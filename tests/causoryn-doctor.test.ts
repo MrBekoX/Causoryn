@@ -29,6 +29,7 @@ import {
   parseRegQueryAutoRun,
   readCommandProcessorAutoRun,
 } from "../packages/causoryn/src/doctor.js";
+import { inspectWindowsAcls } from "../packages/causoryn/src/windows-acl.js";
 import { makeOwnerOnlyDirectory, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 /**
@@ -768,6 +769,25 @@ describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, 
     expect(report.dataDirAcl.status).toBe("warn");
     expect(report.dataDirAcl.detail).toContain("could not run");
     expect(report.dataDirAcl.detail).toContain("ENOENT");
+  });
+
+  it("names ConstrainedLanguage mode (AppLocker/WDAC) as the reason the check cannot run (injected PowerShell output)", () => {
+    const sandbox = createTempDir("acl-clm");
+    const options = baseOptions(sandbox);
+    makeDataDir(options.homeDir);
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (_paths, targets) =>
+        inspectWindowsAcls(targets, {
+          powershellPath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          run: () => ({ status: 0, stdout: JSON.stringify({ v: 1, lm: "ConstrainedLanguage" }) }),
+        }),
+    });
+    expect(report.dataDirAcl.status).toBe("warn");
+    expect(report.dataDirAcl.detail).toContain("could not run");
+    expect(report.dataDirAcl.detail).toContain("ConstrainedLanguage mode (AppLocker or WDAC script enforcement)");
   });
 
   it("also checks ZCODE_PLUGIN_DATA when it is set", () => {

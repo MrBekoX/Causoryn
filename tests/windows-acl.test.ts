@@ -943,6 +943,37 @@ for (const [label, impl] of [
       }
     });
 
+    it("fails closed with an explicit reason when Windows PowerShell runs in ConstrainedLanguage mode (AppLocker/WDAC)", () => {
+      for (const mode of ["ConstrainedLanguage", "RestrictedLanguage", "NoLanguage"]) {
+        const inspection = impl.inspectWindowsAcls(
+          ["C:\\a"],
+          options(runnerReturning({ status: 0, stdout: `${JSON.stringify({ lm: mode, v: 1 })}\r\n` })),
+        );
+        expect(inspection).toEqual({
+          ok: false,
+          failure: `Windows PowerShell runs in ${mode} mode (AppLocker or WDAC script enforcement), so Causoryn cannot check the data directory ACL on this machine`,
+        });
+      }
+      for (const stdout of [
+        JSON.stringify({ v: 1, lm: "Constrained Language; rm -r" }),
+        JSON.stringify({ v: 1, lm: "ConstrainedLanguage", results: [] }),
+        JSON.stringify({ v: 2, lm: "ConstrainedLanguage" }),
+      ]) {
+        expect(impl.inspectWindowsAcls(["C:\\a"], options(runnerReturning({ status: 0, stdout })))).toEqual({
+          ok: false,
+          failure: "Windows PowerShell printed an unexpected result",
+        });
+      }
+    });
+
+    it("checks the language mode first, with nothing but a cmdlet the constrained mode allows", () => {
+      const script = impl.WINDOWS_ACL_SCRIPT;
+      const lines = script.split("\n");
+      expect(lines[1]).toBe("$mode = [string]$ExecutionContext.SessionState.LanguageMode");
+      expect(lines[2]).toBe("if ($mode -ne 'FullLanguage') { ConvertTo-Json -Compress @{ v = 1; lm = $mode }; exit 0 }");
+      expect(script.indexOf("[System.")).toBeGreaterThan(script.indexOf("$ExecutionContext.SessionState.LanguageMode"));
+    });
+
     it("runs no process for an empty path list", () => {
       calls.length = 0;
       expect(impl.inspectWindowsAcls([], options(runnerReturning({ status: 1, stdout: "" })))).toEqual({
@@ -1319,6 +1350,31 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       results: [{ state: "private", narrowed: true }, { state: "private" }],
     });
     expect(readWindowsSddl(graph).aces.some((ace) => ace.endsWith(";;;BU"))).toBe(false);
+  });
+
+  it("reports ConstrainedLanguage mode from a real constrained session instead of failing with a generic error", () => {
+    // AppLocker / WDAC cannot be set up in a test; switching the session first gives the same language mode.
+    const run = (
+      executable: string,
+      args: readonly string[],
+      runOptions: { readonly cwd: string; readonly env: NodeJS.ProcessEnv; readonly timeoutMs: number },
+    ) => {
+      const constrained = [...args.slice(0, -1), `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n${String(args.at(-1))}`];
+      const result = spawnSync(executable, constrained, {
+        cwd: runOptions.cwd,
+        env: runOptions.env,
+        encoding: "latin1",
+        shell: false,
+        windowsHide: true,
+        timeout: runOptions.timeoutMs,
+      });
+      return { status: result.status, stdout: result.stdout ?? "", error: result.error, signal: result.signal };
+    };
+    expect(serverCopy.inspectWindowsAcls([base], { powershellPath, run })).toEqual({
+      ok: false,
+      failure:
+        "Windows PowerShell runs in ConstrainedLanguage mode (AppLocker or WDAC script enforcement), so Causoryn cannot check the data directory ACL on this machine",
+    });
   });
 
   it("fails closed when PowerShell does not exist at the given path", () => {

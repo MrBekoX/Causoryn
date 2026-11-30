@@ -415,7 +415,11 @@ export interface WindowsAclTarget {
  *    compiled with Add-Type); the owner and group are not written. It stops
  *    at the first failure;
  * 5. when it changed anything, reads every path again.
- * It writes one JSON document: the current user's SID, that SID's SDDL form
+ * Before anything else it reports a language mode other than FullLanguage
+ * (`{ v: 1, lm }`: AppLocker or WDAC script enforcement runs `-Command` in
+ * ConstrainedLanguage, which blocks the .NET calls) and stops; the caller
+ * fails closed with that reason. Otherwise it writes one JSON document: the
+ * current user's SID, that SID's SDDL form
  * (an alias such as `LA` for the built-in Administrator account), `g` and,
  * per path in order, the SDDL text (`s`) or an error kind (`e`: missing /
  * error, `t`: the .NET exception type), `c` = 1 when it was created or `ce`
@@ -426,6 +430,10 @@ export interface WindowsAclTarget {
  */
 export const WINDOWS_ACL_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
+  // Under AppLocker / WDAC script enforcement `-Command` runs in ConstrainedLanguage, where the .NET calls
+  // below are blocked: say so first, with nothing but a cmdlet that mode allows (no opt-out; fail closed).
+  "$mode = [string]$ExecutionContext.SessionState.LanguageMode",
+  "if ($mode -ne 'FullLanguage') { ConvertTo-Json -Compress @{ v = 1; lm = $mode }; exit 0 }",
   "$sections = [System.Security.AccessControl.AccessControlSections]'Owner, Group, Access'",
   "$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
   "$token = (New-Object System.Security.AccessControl.RawSecurityDescriptor ('O:' + $sid)).GetSddlForm([System.Security.AccessControl.AccessControlSections]::Owner)",
@@ -1073,6 +1081,22 @@ const ENTRY_KEYS: ReadonlySet<string> = new Set(["s", "e", "t", "c", "ce", "n", 
  * expected shape (including a narrowing or a creation that was not asked
  * for, or a second read of only some paths).
  */
+/** The language mode the script reported instead of a result (`{ v: 1, lm }`, not FullLanguage), if it did. */
+function restrictedLanguageModeOf(stdout: string): string | undefined {
+  let document: unknown;
+  try {
+    document = JSON.parse(stdout.replace(/^(?:﻿|ï»¿)/, "").trim());
+  } catch {
+    return undefined;
+  }
+  if (typeof document !== "object" || document === null || Array.isArray(document)) return undefined;
+  const fields = document as Record<string, unknown>;
+  const keys = Object.keys(fields).sort();
+  if (keys.length !== 2 || keys[0] !== "lm" || keys[1] !== "v" || fields["v"] !== 1) return undefined;
+  const mode = fields["lm"];
+  return typeof mode === "string" && /^[A-Za-z]{1,40}$/.test(mode) && mode !== "FullLanguage" ? mode : undefined;
+}
+
 function parseScriptOutput(
   stdout: string,
   expectedCount: number,
@@ -1311,6 +1335,13 @@ export function inspectWindowsAcls(
     });
     const failure = describeRunFailure(result, timeoutMs, narrowIndexes.size > 0);
     if (failure !== undefined) return { ok: false, failure };
+    const languageMode = restrictedLanguageModeOf(result.stdout);
+    if (languageMode !== undefined) {
+      return {
+        ok: false,
+        failure: `Windows PowerShell runs in ${languageMode} mode (AppLocker or WDAC script enforcement), so Causoryn cannot check the data directory ACL on this machine`,
+      };
+    }
     const parsed = parseScriptOutput(result.stdout, chunk.length, narrowIndexes, createIndexes);
     if (parsed === undefined) return { ok: false, failure: "Windows PowerShell printed an unexpected result" };
     for (const entry of parsed.entries) read.push({ principal: parsed.principal, entry });

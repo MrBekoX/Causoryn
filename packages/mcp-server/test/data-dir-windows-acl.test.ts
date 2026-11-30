@@ -32,6 +32,7 @@ import path from "node:path";
 
 import { isOwnerOnlyDirectoryDacl, readWindowsSddl } from "../../../tests/helpers/windows-sddl.js";
 import { buildWorkspaceAutoConfig, CausorynConfigError, createCausorynContext } from "../src/index.js";
+import { inspectWindowsAcls } from "../src/windows-acl.js";
 import { assertWindowsDataPathsPrivate, assertWindowsDataPathsUnchanged, WindowsDataDirCreateError } from "../src/windows-data-acl.js";
 
 const IS_WIN = process.platform === "win32";
@@ -684,6 +685,24 @@ describe("assertWindowsDataPathsPrivate result handling (every platform, injecte
       expect(error.message).toContain(dir);
       expect(error.message).toContain("fail closed");
     });
+  });
+
+  it("refuses to start with the explicit reason when Windows PowerShell runs in ConstrainedLanguage mode (injected output)", () => {
+    const { dir, file } = setup();
+    const error = configError(() =>
+      assertWindowsDataPathsPrivate(targets(dir, file), {
+        inspect: (_paths, inspected) =>
+          inspectWindowsAcls(inspected, {
+            powershellPath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+            narrowing: "apply",
+            run: () => ({ status: 0, stdout: JSON.stringify({ v: 1, lm: "ConstrainedLanguage" }) }),
+          }),
+      }),
+    );
+    expect(error.message).toContain(
+      "Windows PowerShell runs in ConstrainedLanguage mode (AppLocker or WDAC script enforcement), so Causoryn cannot check the data directory ACL on this machine",
+    );
+    expect(error.message).toContain("fail closed");
   });
 
   it("fails closed when the ACL reader cannot run", () => {
