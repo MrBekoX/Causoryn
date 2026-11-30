@@ -14,7 +14,7 @@
  * entry, a new folder at a drive root).
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -278,24 +278,24 @@ for (const [label, impl] of [
       expect(script.indexOf("if ($gate) {")).toBeLessThan(narrowing);
     });
 
-    it("lets a created directory pass the gate through inherited entries only, and narrows it only while it holds nothing unexpected", () => {
+    it("creates the missing directories with the owner-only DACL from the start, only after every existing path passed its rule", () => {
       const script = impl.WINDOWS_ACL_SCRIPT;
-      expect(script).toContain("$env:CAUSORYN_ACL_CREATED");
-      // Inherited entries are skipped only when asked, after the ACE type checks (an unparsed type still fails).
-      expect(script).toContain("if ($skipInherited -and ([int]$ace.AceFlags -band [int][System.Security.AccessControl.AceFlags]::Inherited) -ne 0) { continue }");
-      expect(script.indexOf("$skipInherited -and")).toBeGreaterThan(script.indexOf("$ace.IsCallback"));
-      expect(script).toContain("Test-Rule $entry.raw $noWriteBits $true");
-      // The emptiness check comes right before and right after the new DACL is written (case-sensitive names).
-      expect(script).toContain("-cnotcontains");
+      expect(script).toContain("$env:CAUSORYN_ACL_CREATE");
+      expect(script).toContain("$env:CAUSORYN_ACL_PARENT");
+      // No relaxation for created directories: they never exist without the owner-only DACL.
+      expect(script).not.toContain("skipInherited");
+      expect(script).not.toContain("AceFlags]::Inherited");
+      const create = script.indexOf("[void][System.IO.Directory]::CreateDirectory($paths[$i], (New-OwnerOnlySecurity))");
+      expect(create).toBeGreaterThan(script.indexOf("if ($gate) {"));
+      expect(create).toBeLessThan(script.indexOf("Set-OwnerOnly $paths[$i]"));
+      expect(script).toContain("SetAccessControl((New-OwnerOnlySecurity))");
+      expect(script).toContain("SetAccessRuleProtection($true, $false)");
+      // The folder a new base is created in: its own rule, TrustedInstaller trusted as its owner.
+      expect(script).toContain("Test-Rule $entry.raw $parentBits $trustedParent");
+      expect(script).toContain(`$parentBits = [int64]${String((0x130c0040 | ~0xf31f01ff) >>> 0)}`);
+      expect(script).toContain("'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'");
       // Windows PowerShell 5.1 throws on -band with a byte enum such as AceFlags: always through [int].
       expect(script).not.toMatch(/\(\$ace\.AceFlags -band/);
-      const narrowing = script.indexOf("Set-OwnerOnly $paths[$i]");
-      const before = script.indexOf("Test-OnlyEntries $paths[$i] $created[$i]");
-      const after = script.lastIndexOf("Test-OnlyEntries $paths[$i] $created[$i]");
-      expect(before).toBeGreaterThan(script.indexOf("if ($gate) {"));
-      expect(before).toBeLessThan(narrowing);
-      expect(after).toBeGreaterThan(narrowing);
-      expect(script.indexOf("$results[$i]['n'] = 1")).toBeGreaterThan(after);
     });
   });
 
@@ -421,99 +421,155 @@ for (const [label, impl] of [
       }
     });
 
-    describe("a directory this start created that inherits write access (a folder at the root of a data drive)", () => {
-      /** The measured shape of a new folder at the root of a non-system drive: Authenticated Users may modify it through inherited entries. */
+    describe("directories the run creates, and the folder a new data directory is created in (a data drive's root)", () => {
+      /** The measured root of a data drive: owned by SYSTEM, Authenticated Users may modify the root itself and new folders. */
+      const DATA_DRIVE_ROOT =
+        "O:SYD:(A;OICIIO;SDGXGWGR;;;AU)(A;;0x1301bf;;;AU)(A;;FA;;;SY)(A;OICIIO;GA;;;SY)(A;OICIIO;GA;;;BA)(A;;FA;;;BA)(A;;0x1200a9;;;BU)(A;OICIIO;GXGR;;;BU)";
+      /** The measured system drive's root: owned by TrustedInstaller, Authenticated Users may create folders. */
+      const SYSTEM_DRIVE_ROOT =
+        "O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464D:(A;;LC;;;AU)(A;OICIIO;SDGXGWGR;;;AU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;BU)";
+      /** What the run creates: a protected DACL, full control for the current user, SYSTEM and Administrators. */
+      const CREATED_DIR = `O:${ME}G:${ME}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${ME})`;
+      /** A new folder at the root of a data drive (what Node's mkdir would have made): inherited Modify for Authenticated Users. */
       const DRIVE_ROOT_CHILD = `O:${ME}G:${ME}D:AI(A;ID;FA;;;BA)(A;OICIIOID;GA;;;BA)(A;ID;FA;;;SY)(A;OICIIOID;GA;;;SY)(A;OICIID;0x1200a9;;;BU)(A;ID;0x1301bf;;;AU)(A;OICIIOID;SDGXGWGR;;;AU)`;
-      const EXPLICIT_AU_WRITE = `O:${ME}G:${ME}D:AI(A;OICI;0x1301bf;;;AU)${PRIVATE_ACES}`;
-      const OTHER_OWNER_CHILD = DRIVE_ROOT_CHILD.replace(`O:${ME}`, `O:${OTHER_USER}`);
-      const created = (entries: readonly string[] = []) => ({ entries });
       const chain = [
-        { path: "D:\\new", created: created(["data"]) },
-        { path: "D:\\new\\data", created: created() },
+        { path: "D:\\", rule: "parent" as const },
+        { path: "D:\\new", create: true },
+        { path: "D:\\new\\data", create: true },
       ];
+      const parentRule = (sddl: string) => impl.evaluateWindowsDataPathSddl(sddl, PRINCIPAL, "parent");
 
-      it("asks the script to narrow it, passes the names it may hold, and accepts it once narrowed", () => {
+      it("asks the script to create them after the gate and accepts them owner-only", () => {
         const seen: NodeJS.ProcessEnv[] = [];
         const inspection = impl.inspectWindowsAcls(chain, {
           powershellPath,
           narrowing: "apply",
           run: runner(
             output([
-              { s: DRIVE_ROOT_CHILD, n: 1, r: NARROWED_DIR },
-              { s: DRIVE_ROOT_CHILD, n: 1, r: NARROWED_DIR },
+              { s: DATA_DRIVE_ROOT, r: DATA_DRIVE_ROOT },
+              { e: "missing", c: 1, r: CREATED_DIR },
+              { e: "missing", c: 1, r: CREATED_DIR },
             ]),
             seen,
           ),
         });
-        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_NARROW"]))).toEqual([0, 1]);
-        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_CREATED"]))).toEqual([
-          { i: 0, n: ["data"] },
-          { i: 1, n: [] },
-        ]);
+        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_PARENT"]))).toEqual([0]);
+        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_CREATE"]))).toEqual([1, 2]);
+        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_NARROW"]))).toEqual([1, 2]);
         expect(inspection).toEqual({
           ok: true,
-          results: [
-            { state: "private", narrowed: true },
-            { state: "private", narrowed: true },
-          ],
+          results: [{ state: "private" }, { state: "private", created: true }, { state: "private", created: true }],
         });
       });
 
-      it("refuses it when it was not narrowed (another path failed, or it was no longer empty)", () => {
-        const notNarrowed = impl.inspectWindowsAcls(chain, {
+      it("accepts the measured drive roots as the parent, and nothing that lets another account delete entries inside it or take it over", () => {
+        expect(parentRule(DATA_DRIVE_ROOT)).toEqual({ ok: true });
+        expect(parentRule(SYSTEM_DRIVE_ROOT)).toEqual({ ok: true });
+        expect(parentRule(`O:${ME}D:AI${PRIVATE_ACES}`)).toEqual({ ok: true });
+        // The no-write rule (an existing data directory) still refuses the data drive's root.
+        expect(impl.evaluateWindowsDataPathSddl(DATA_DRIVE_ROOT, PRINCIPAL, "no-write").ok).toBe(false);
+        for (const rights of ["FA", "GA", "0x40", "WD", "WO", "0x1000000", "0x2000000", "0x1f01ff", "0x200"]) {
+          const verdict = parentRule(`O:SYD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;${rights};;;AU)`);
+          expect(verdict.ok, rights).toBe(false);
+          expect(verdict.ok ? "" : verdict.reason, rights).toContain("S-1-5-11 (Authenticated Users)");
+        }
+        expect(parentRule(`O:SYD:(A;OICI;FA;;;AU)(A;;FA;;;SY)`).ok).toBe(false);
+        const otherOwner = parentRule(`O:${OTHER_USER}D:(A;;FA;;;SY)`);
+        expect(otherOwner.ok).toBe(false);
+        expect(otherOwner.ok ? "" : otherOwner.reason).toContain("TrustedInstaller");
+        // TrustedInstaller is trusted only as a parent.
+        expect(impl.evaluateWindowsDataPathSddl(SYSTEM_DRIVE_ROOT, PRINCIPAL, "no-write").ok).toBe(false);
+      });
+
+      it("creates nothing and refuses the new directories when the parent (or any other path) fails its rule", () => {
+        const inspection = impl.inspectWindowsAcls(chain, {
           powershellPath,
           narrowing: "apply",
-          run: runner(output([{ s: DRIVE_ROOT_CHILD }, { s: DRIVE_ROOT_CHILD }], 0)),
+          run: runner(output([{ s: "O:SYD:(A;OICI;FA;;;AU)(A;;FA;;;SY)" }, { e: "missing" }, { e: "missing" }], 0)),
         });
-        expect(notNarrowed.ok).toBe(true);
-        if (!notNarrowed.ok) return;
-        for (const result of notNarrowed.results) {
+        expect(inspection.ok).toBe(true);
+        if (!inspection.ok) return;
+        expect(JSON.stringify(inspection.results[0])).toContain("delete or rename the entries inside it");
+        for (const result of inspection.results.slice(1)) {
           expect(result).toMatchObject({ state: "refused" });
-          expect(JSON.stringify(result)).toContain("S-1-5-11 (Authenticated Users)");
+          expect(JSON.stringify(result)).toContain("was not created");
         }
-        for (const ne of ["not empty", "not empty after narrowing"]) {
-          const reread = ne === "not empty" ? {} : { r: DRIVE_ROOT_CHILD };
+      });
+
+      it("refuses what the run reports created when another account made it first (another owner, inherited write)", () => {
+        for (const made of [DRIVE_ROOT_CHILD, CREATED_DIR.replace(`O:${ME}`, `O:${OTHER_USER}`)]) {
           const inspection = impl.inspectWindowsAcls(chain, {
             powershellPath,
             narrowing: "apply",
-            run: runner(output([{ s: DRIVE_ROOT_CHILD, ne, ...reread }, { s: DRIVE_ROOT_CHILD, ...reread }])),
+            run: runner(
+              output([
+                { s: DATA_DRIVE_ROOT, r: DATA_DRIVE_ROOT },
+                { e: "missing", c: 1, r: made },
+                { e: "missing", c: 1, r: CREATED_DIR },
+              ]),
+            ),
           });
-          expect(inspection.ok, ne).toBe(true);
-          if (!inspection.ok) continue;
-          expect(JSON.stringify(inspection.results[0])).toContain(`could not be made private to the current user, SYSTEM and Administrators (${ne}`);
-          expect(inspection.results[1]).toMatchObject({ state: "refused" });
+          expect(inspection.ok && inspection.results[1]).toMatchObject({ state: "refused" });
         }
       });
 
-      it("keeps refusing an explicit write entry, another owner, and a directory that was not created by this start", () => {
-        const cases: Array<[string, string, string | { path: string; narrow?: boolean; created?: { entries: readonly string[] } }]> = [
-          ["explicit entry", EXPLICIT_AU_WRITE, { path: "D:\\new", created: created() }],
-          ["another owner", OTHER_OWNER_CHILD, { path: "D:\\new", created: created() }],
-          ["existing owned directory", DRIVE_ROOT_CHILD, { path: "D:\\new", narrow: true }],
-          ["existing user directory", DRIVE_ROOT_CHILD, "D:\\new"],
+      it("judges a directory that exists before the run as it is (no-write, then narrowed), never as created", () => {
+        const inspection = impl.inspectWindowsAcls(chain, {
+          powershellPath,
+          narrowing: "apply",
+          run: runner(output([{ s: DATA_DRIVE_ROOT }, { s: DRIVE_ROOT_CHILD }, { e: "missing" }], 0)),
+        });
+        expect(inspection.ok).toBe(true);
+        if (!inspection.ok) return;
+        expect(JSON.stringify(inspection.results[1])).toContain("S-1-5-11 (Authenticated Users)");
+        expect(inspection.results[2]).toMatchObject({ state: "refused" });
+      });
+
+      it("reports a directory the run could not create, so that the server can use a fallback data directory", () => {
+        const inspection = impl.inspectWindowsAcls(chain, {
+          powershellPath,
+          narrowing: "apply",
+          run: runner(
+            output([
+              { s: DATA_DRIVE_ROOT, r: DATA_DRIVE_ROOT },
+              { e: "missing", ce: "System.UnauthorizedAccessException", re: "missing" },
+              { e: "missing", re: "missing" },
+            ]),
+          ),
+        });
+        expect(inspection.ok).toBe(true);
+        if (!inspection.ok) return;
+        expect(inspection.results[1]).toEqual({
+          state: "refused",
+          reason: "it could not be created (System.UnauthorizedAccessException; fail closed)",
+          createFailed: true,
+        });
+        expect(inspection.results[2]).toMatchObject({ state: "refused" });
+        expect(inspection.results[2]).not.toHaveProperty("createFailed");
+      });
+
+      it("fails closed on a creation it did not ask for, after a failed gate, or of a path that existed", () => {
+        const malformed: Array<[string, string]> = [
+          ["created the parent", output([{ e: "missing", c: 1, r: CREATED_DIR }, { e: "missing", c: 1, r: CREATED_DIR }, { e: "missing", c: 1, r: CREATED_DIR }])],
+          ["created although the gate failed", output([{ s: DATA_DRIVE_ROOT, r: DATA_DRIVE_ROOT }, { e: "missing", c: 1, r: CREATED_DIR }, { e: "missing", re: "missing" }], 0)],
+          ["created a path that existed", output([{ s: DATA_DRIVE_ROOT, r: DATA_DRIVE_ROOT }, { s: DRIVE_ROOT_CHILD, c: 1, r: CREATED_DIR }, { e: "missing", re: "missing" }])],
+          ["created and failed", output([{ s: DATA_DRIVE_ROOT, r: DATA_DRIVE_ROOT }, { e: "missing", c: 1, ce: "System.IO.IOException", r: CREATED_DIR }, { e: "missing", re: "missing" }])],
+          ["created without a second read", output([{ s: DATA_DRIVE_ROOT }, { e: "missing", c: 1 }, { e: "missing" }])],
         ];
-        for (const [name, sddl, target] of cases) {
-          // Even when a (faulty) script reports it narrowed: the first read decides.
-          const narrowable = typeof target !== "string";
-          const inspection = impl.inspectWindowsAcls([target], {
-            powershellPath,
-            narrowing: "apply",
-            run: runner(output([narrowable ? { s: sddl, n: 1, r: NARROWED_DIR } : { s: sddl }])),
-          });
-          expect(inspection.ok, name).toBe(true);
-          if (!inspection.ok) continue;
-          expect(inspection.results[0], name).toMatchObject({ state: "refused" });
+        for (const [name, stdout] of malformed) {
+          const inspection = impl.inspectWindowsAcls(chain, { powershellPath, narrowing: "apply", run: runner(stdout) });
+          expect(inspection.ok, name).toBe(false);
         }
       });
 
-      it("is only a server (apply) notion: doctor's prediction judges such a directory by the no-write rule", () => {
+      it("is a server (apply) notion only: doctor's prediction creates nothing and reports such a directory missing", () => {
         const seen: NodeJS.ProcessEnv[] = [];
         const inspection = impl.inspectWindowsAcls(chain, {
           powershellPath,
-          run: runner(output([{ s: DRIVE_ROOT_CHILD }, { s: DRIVE_ROOT_CHILD }]), seen),
+          run: runner(output([{ s: DATA_DRIVE_ROOT }, { e: "missing" }, { e: "missing" }]), seen),
         });
-        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_CREATED"]))).toEqual([]);
-        expect(inspection.ok && inspection.results.every((result) => result.state === "refused")).toBe(true);
+        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_CREATE"]))).toEqual([]);
+        expect(inspection).toEqual({ ok: true, results: [{ state: "private" }, { state: "missing" }, { state: "missing" }] });
       });
     });
 
@@ -644,10 +700,17 @@ for (const [label, impl] of [
       });
       expect(calls).toHaveLength(1);
       const env = calls[0]?.env ?? {};
-      const { CAUSORYN_ACL_PATHS: pathsJson, CAUSORYN_ACL_NARROW: narrowJson, CAUSORYN_ACL_CREATED: createdJson, ...rest } = env;
+      const {
+        CAUSORYN_ACL_PATHS: pathsJson,
+        CAUSORYN_ACL_NARROW: narrowJson,
+        CAUSORYN_ACL_CREATE: createJson,
+        CAUSORYN_ACL_PARENT: parentJson,
+        ...rest
+      } = env;
       expect(JSON.parse(String(pathsJson))).toEqual(["\\\\?\\C:\\a"]);
       expect(JSON.parse(String(narrowJson))).toEqual([]);
-      expect(JSON.parse(String(createdJson))).toEqual([]);
+      expect(JSON.parse(String(createJson))).toEqual([]);
+      expect(JSON.parse(String(parentJson))).toEqual([]);
       expect(rest).toEqual({
         SystemRoot: "C:\\Windows",
         windir: "C:\\Windows",
@@ -952,46 +1015,45 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     expect(again.ok && again.results.slice(0, 2)).toEqual([{ state: "private" }, { state: "private" }]);
   });
 
-  it("narrows a directory this start created that inherits write access, only while it holds nothing unexpected", () => {
-    const parent = path.join(base, "au-modify");
-    mkdirSync(parent);
-    expect(spawnSync(icacls, [parent, "/grant", "*S-1-5-11:(OI)(CI)M"], { shell: false, windowsHide: true }).status).toBe(0);
-    const created = path.join(parent, "data");
-    mkdirSync(created);
-    const initial = readWindowsSddl(created);
-    expect(initial.aces.some((ace) => /^A;[A-Z]*ID[A-Z]*;0x1301bf;;;AU$/.test(ace)), initial.sddl).toBe(true);
+  it("creates missing directories owner-only from the start in a folder shaped like a data drive's root, and none in a folder that lets others delete what is inside it", () => {
+    const grant = (target: string, ...args: string[]): void => {
+      expect(spawnSync(icacls, [target, ...args], { shell: false, windowsHide: true }).status, args.join(" ")).toBe(0);
+    };
+    // Like D:\: Authenticated Users may modify the folder itself (no Delete subfolders and files) and what is created in it.
+    const driveRootLike = path.join(base, "drive-root-like");
+    mkdirSync(driveRootLike);
+    grant(driveRootLike, "/grant", "*S-1-5-11:M", "/grant", "*S-1-5-11:(OI)(CI)(IO)(GR,GW,GE,D)");
+    expect(readWindowsSddl(driveRootLike).aces).toContain("A;;0x1301bf;;;AU");
+    const created = path.join(driveRootLike, "new");
+    const inner = path.join(created, "data");
     const apply = { powershellPath, narrowing: "apply" as const };
+    const chain = [{ path: driveRootLike, rule: "parent" as const }, { path: created, create: true }, { path: inner, create: true }];
+    const result = serverCopy.inspectWindowsAcls(chain, apply);
+    expect(result).toEqual({
+      ok: true,
+      results: [{ state: "private" }, { state: "private", created: true }, { state: "private", created: true }],
+    });
+    for (const dir of [created, inner]) {
+      const sddl = readWindowsSddl(dir);
+      expect(isOwnerOnlyDirectoryDacl(sddl), sddl.sddl).toBe(true);
+    }
 
-    // Not created by this start (an existing directory Causoryn owns): refused, nothing changes.
-    const existing = serverCopy.inspectWindowsAcls([{ path: created, narrow: true }], apply);
-    expect(existing.ok && existing.results[0]).toMatchObject({ state: "refused" });
-    expect(readWindowsSddl(created).sddl).toBe(initial.sddl);
-
-    // Created, but holding an entry this start did not create: refused, nothing changes.
-    const stray = path.join(created, "planted.txt");
-    writeFileSync(stray, "x");
-    const notEmpty = cliCopy.inspectWindowsAcls([{ path: created, created: { entries: ["workspaces"] } }], apply);
-    expect(notEmpty.ok).toBe(true);
-    expect(JSON.stringify(notEmpty.ok ? notEmpty.results[0] : undefined)).toContain("not empty");
-    expect(readWindowsSddl(created).sddl).toBe(initial.sddl);
-    rmSync(stray);
-
-    // Created and holding only what this start created inside it: narrowed and accepted.
-    mkdirSync(path.join(created, "workspaces"));
-    const applied = serverCopy.inspectWindowsAcls([{ path: created, created: { entries: ["workspaces"] } }], apply);
-    expect(applied).toEqual({ ok: true, results: [{ state: "private", narrowed: true }] });
-    expect(isOwnerOnlyDirectoryDacl(readWindowsSddl(created))).toBe(true);
-    expect(isOwnerOnlyDirectoryDacl(readWindowsSddl(path.join(created, "workspaces")))).toBe(false);
-    expect(readWindowsSddl(path.join(created, "workspaces")).aces.every((ace) => !ace.endsWith(";;;AU"))).toBe(true);
-
-    // An explicit write entry on a created directory is still refused.
-    const explicit = path.join(parent, "explicit");
-    mkdirSync(explicit);
-    expect(spawnSync(icacls, [explicit, "/grant", "*S-1-5-11:(OI)(CI)M"], { shell: false, windowsHide: true }).status).toBe(0);
-    const explicitBefore = readWindowsSddl(explicit).sddl;
-    const refused = cliCopy.inspectWindowsAcls([{ path: explicit, created: { entries: [] } }], apply);
-    expect(refused.ok && refused.results[0]).toMatchObject({ state: "refused" });
-    expect(readWindowsSddl(explicit).sddl).toBe(explicitBefore);
+    // Full control, or only Delete subfolders and files, for Authenticated Users: refused, nothing is created.
+    for (const [name, rights] of [
+      ["full", "*S-1-5-11:(OI)(CI)F"],
+      ["delete-child", "*S-1-5-11:(DC)"],
+    ] as const) {
+      const folder = path.join(base, `parent-${name}`);
+      mkdirSync(folder);
+      grant(folder, "/grant", rights);
+      const target = path.join(folder, "new");
+      const refused = cliCopy.inspectWindowsAcls([{ path: folder, rule: "parent" }, { path: target, create: true }], apply);
+      expect(refused.ok, name).toBe(true);
+      if (!refused.ok) continue;
+      expect(JSON.stringify(refused.results[0]), name).toContain("delete or rename the entries inside it");
+      expect(refused.results[1], name).toMatchObject({ state: "refused" });
+      expect(existsSync(target), name).toBe(false);
+    }
   });
 
   it("fails closed when PowerShell does not exist at the given path", () => {

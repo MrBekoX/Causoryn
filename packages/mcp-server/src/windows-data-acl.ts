@@ -23,14 +23,17 @@ import {
  * `wiki.dataDbPath` (parent directory and existing side files) before it
  * opens them, skipping what the first check already verified for the same
  * configuration (same path and same file identity), so an automatic data
- * directory costs one run per start or roots rebind (two when a directory
- * has to be created inside a base that already existed: the base is checked
- * before anything is created inside it, as on POSIX).
+ * directory costs one run per start or roots rebind.
  *
- * A directory this start created is narrowed even when it inherits an entry
- * that lets another account write it (a folder at the root of a data drive),
- * as long as it holds only the directories this start created inside it
- * (windows-acl.ts, WindowsAclTarget.created); an existing directory keeps the
+ * The data directories that do not exist yet are created by that run, after
+ * every existing one passed its rule (as POSIX checks the base before it
+ * creates anything inside it), with the owner-only DACL from the start
+ * (windows-acl.ts, WindowsAclTarget.create): whatever the folder they are
+ * created in passes on (a data drive's root gives Authenticated Users Modify
+ * on new folders) never reaches them, and nobody else can act on them in
+ * between. When the base itself is created, the existing folder it is
+ * created in must pass the `parent` rule (nobody else may delete or rename
+ * what is inside it, or re-permission it). An existing directory keeps the
  * no-write rule.
  *
  * Rules (windows-acl.ts): the directories Causoryn owns (those POSIX makes
@@ -75,12 +78,26 @@ export interface WindowsDataPathTarget {
   /** A directory Causoryn owns: narrowed to owner-only in the check's run when needed (implies `owner-only`). */
   readonly narrow?: boolean | undefined;
   /**
-   * A directory this start created (implies `narrow`), with the names of the
-   * directories it created inside it: narrowed also when only inherited
-   * entries let another account write it, while it holds nothing else (see
-   * WindowsAclTarget.created).
+   * A required directory that may not exist yet (implies `narrow`): the
+   * check's run creates it owner-only from the start, once every existing
+   * path passed its rule (see WindowsAclTarget.create). List such targets top
+   * down.
    */
-  readonly created?: { readonly entries: readonly string[] } | undefined;
+  readonly create?: boolean | undefined;
+}
+
+/**
+ * The check's run could not create a directory (no other path was refused):
+ * the location cannot hold the index, like a failed mkdir on POSIX.
+ */
+export class WindowsDataDirCreateError extends CausorynConfigError {
+  readonly reason: string;
+
+  constructor(issues: readonly string[], reason: string) {
+    super([...issues]);
+    this.name = "WindowsDataDirCreateError";
+    this.reason = reason;
+  }
 }
 
 const verifiedByConfig = new WeakMap<object, VerifiedWindowsDataPaths>();
@@ -167,22 +184,25 @@ export function assertWindowsDataPathsPrivate(
     if (identity.kind === "link") {
       throw new CausorynConfigError([`${target.subject} must not be a symbolic link or junction (CWE-59): ${target.path}`]);
     }
-    if (identity.kind === "absent" && !target.optional) {
+    if (identity.kind === "absent" && !target.optional && target.create !== true) {
       throw new CausorynConfigError([`${target.subject} does not exist, so its Windows ACL cannot be checked: ${target.path}`]);
     }
     before.set(key, identity);
-    if (!isCovered(preverified, target.path, identity)) toInspect.push(target);
+    if (target.create === true || !isCovered(preverified, target.path, identity)) toInspect.push(target);
   }
+  /** The directories the run created (absent before, owner-only after). */
+  const createdNow = new Set<string>();
 
   if (toInspect.length > 0) {
     const paths = toInspect.map((target) => target.path);
     const aclTargets = toInspect.map((target): Required<WindowsAclTarget> => {
-      const narrow = target.narrow === true || target.created !== undefined;
+      const create = target.create === true;
+      const narrow = target.narrow === true || create;
       return {
         path: target.path,
         rule: narrow ? "owner-only" : (target.rule ?? "no-write"),
         narrow,
-        created: target.created,
+        create: create ? true : undefined,
       };
     });
     const inspection =
@@ -198,17 +218,18 @@ export function assertWindowsDataPathsPrivate(
       ]);
     }
     const issues: string[] = [];
+    const createIssues: string[] = [];
     inspection.results.forEach((result, index) => {
       const target = toInspect[index] as WindowsDataPathTarget;
       const rule = aclTargets[index]?.rule ?? "no-write";
-      if (result.state === "refused") {
-        const advice =
-          rule === "owner-only"
-            ? "Remove the entries that give other accounts access, so that only your account, SYSTEM and Administrators can read or write it (Causoryn makes its own directories private itself only when no data path lets another account write it, except a directory it has just created that inherits such an entry; it never removes an entry set on a file or directory itself)"
-            : "Allow only your account, SYSTEM and Administrators to write it, or choose a data directory inside your user profile";
+      if (result.state === "refused" && result.createFailed === true) {
+        createIssues.push(`${target.subject} could not be created: ${result.reason}: ${target.path}`);
+      } else if (result.state === "refused") {
         issues.push(
-          `${target.subject} is not private on Windows: ${result.reason}; another local user could read or replace the index. ${advice}: ${target.path}`,
+          `${target.subject} is not private on Windows: ${result.reason}; another local user could read or replace the index. ${REFUSAL_ADVICE[rule]}: ${target.path}`,
         );
+      } else if (result.state === "private" && result.created === true) {
+        createdNow.add(comparable(target.path));
       } else if (result.state === "needs-narrowing") {
         // Only a read-only check reports this; the server narrows in the same run.
         issues.push(`${target.subject} was not made private on Windows (fail closed): ${target.path}`);
@@ -220,7 +241,8 @@ export function assertWindowsDataPathsPrivate(
         else issues.push(missingIssue(target));
       }
     });
-    if (issues.length > 0) throw new CausorynConfigError(issues);
+    if (issues.length > 0) throw new CausorynConfigError([...issues, ...createIssues]);
+    if (createIssues.length > 0) throw new WindowsDataDirCreateError(createIssues, createIssues[0] as string);
   }
 
   // Identity re-check: the ACLs read belong to the entries validated before the run.
@@ -240,13 +262,28 @@ export function assertWindowsDataPathsPrivate(
       throw new CausorynConfigError([missingIssue(target)]);
     }
     if (sameIdentity(prior, after)) continue;
-    if (prior?.kind === "absent" && after.kind === "present" && isCovered(verified, target.path, after)) continue;
+    if (prior?.kind === "absent" && after.kind === "present" && createdNow.has(key)) {
+      // Created by the run (owner-only from the start): it is bound to the entry there now.
+      verified.set(key, after);
+      continue;
+    }
+    // A directory to create that appeared without the run creating it is not covered by its parent.
+    const coverable = target.create !== true;
+    if (coverable && prior?.kind === "absent" && after.kind === "present" && isCovered(verified, target.path, after)) continue;
     throw new CausorynConfigError([
       `${target.subject} changed while its Windows ACL was checked (another entry or a link); refusing it: ${target.path}`,
     ]);
   }
   return verified;
 }
+
+/** What to do about a refused path, by its rule. */
+const REFUSAL_ADVICE: Readonly<Record<WindowsAclRule, string>> = {
+  "owner-only":
+    "Remove the entries that give other accounts access, so that only your account, SYSTEM and Administrators can read or write it (Causoryn makes its own directories private itself, and creates new ones private, only when no data path lets another account write it; it never removes an entry set on a file or directory itself)",
+  "no-write": "Allow only your account, SYSTEM and Administrators to write it, or choose a data directory inside your user profile",
+  parent: "Choose a data directory in a folder where other accounts cannot delete, rename or re-permission what you create",
+};
 
 function missingIssue(target: WindowsDataPathTarget): string {
   return `${target.subject} exists but its Windows ACL could not be read (reported missing; fail closed): ${target.path}`;

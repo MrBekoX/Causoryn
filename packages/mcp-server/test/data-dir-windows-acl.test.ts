@@ -32,7 +32,7 @@ import path from "node:path";
 
 import { isOwnerOnlyDirectoryDacl, readWindowsSddl } from "../../../tests/helpers/windows-sddl.js";
 import { buildWorkspaceAutoConfig, CausorynConfigError, createCausorynContext } from "../src/index.js";
-import { assertWindowsDataPathsPrivate } from "../src/windows-data-acl.js";
+import { assertWindowsDataPathsPrivate, WindowsDataDirCreateError } from "../src/windows-data-acl.js";
 
 const IS_WIN = process.platform === "win32";
 const ICACLS = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
@@ -164,18 +164,18 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
       expect(error.message).toContain(dbPath);
     });
 
-    describe("under a folder that passes write access on (like a folder at the root of a data drive)", () => {
-      /** A folder whose ACL gives Authenticated Users Modify, inherited by everything created inside it. */
-      const auModifyFolder = (sandbox: Sandbox): string => {
+    describe("in a folder shaped like the root of a data drive (Authenticated Users may modify it and what is created in it)", () => {
+      /** Like D:\: Modify for Authenticated Users on the folder itself (no Delete subfolders and files) and on what is created in it. */
+      const driveRootLikeFolder = (sandbox: Sandbox): string => {
         const folder = path.join(sandbox.root, "drive-root-like");
         mkdirSync(folder);
-        icacls(folder, "/grant", "*S-1-5-11:(OI)(CI)M");
+        icacls(folder, "/grant", "*S-1-5-11:M", "/grant", "*S-1-5-11:(OI)(CI)(IO)(GR,GW,GE,D)");
         return folder;
       };
 
-      it("creates the data directory and its missing parents, narrows them and what it owns, and starts (POSIX parity: chmod 0700)", () => {
+      it("creates the data directory and its missing parents owner-only from the start, in the run that checks the folder, and starts (POSIX parity: mkdir 0700)", () => {
         const sandbox = makeSandbox();
-        const folder = auModifyFolder(sandbox);
+        const folder = driveRootLikeFolder(sandbox);
         const base = path.join(folder, "nested", "data");
         spawned.powershell = 0;
         const config = buildConfig({ ...sandbox, base });
@@ -183,6 +183,10 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
         expect(spawned.powershell).toBe(1);
         const dbPath = config.storage.dataDbPath as string;
         for (const dir of [path.join(folder, "nested"), base, ...ownedDirs(dbPath)]) {
+          const sddl = readWindowsSddl(dir);
+          expect(sddl.aces.some((ace) => ace.endsWith(";;;AU")), `${dir}: ${sddl.sddl}`).toBe(false);
+        }
+        for (const dir of [path.join(folder, "nested"), base]) {
           const sddl = readWindowsSddl(dir);
           expect(isOwnerOnlyDirectoryDacl(sddl), `${dir}: ${sddl.sddl}`).toBe(true);
         }
@@ -193,9 +197,24 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
         expect(spawned.powershell).toBe(1);
       });
 
+      it("refuses to create a data directory in a folder that lets other accounts delete what is inside it, and creates nothing", () => {
+        for (const rights of ["*S-1-5-11:(OI)(CI)F", "*S-1-5-11:(DC)"]) {
+          const sandbox = makeSandbox();
+          const folder = path.join(sandbox.root, "shared-parent");
+          mkdirSync(folder);
+          icacls(folder, "/grant", rights);
+          const base = path.join(folder, "data");
+          const error = configError(() => buildConfig({ ...sandbox, base }));
+          expect(error.message, rights).toContain("S-1-5-11 (Authenticated Users)");
+          expect(error.message, rights).toContain("the folder the data directory is created in");
+          expect(error.message, rights).toContain(folder);
+          expect(existsSync(base), rights).toBe(false);
+        }
+      });
+
       it("refuses an existing data directory that inherits that write access, before it creates anything inside it", () => {
         const sandbox = makeSandbox();
-        const base = path.join(auModifyFolder(sandbox), "data");
+        const base = path.join(driveRootLikeFolder(sandbox), "data");
         mkdirSync(base);
         const before = readWindowsSddl(base).sddl;
         const error = configError(() => buildConfig({ ...sandbox, base }));
@@ -207,7 +226,7 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
 
       it("refuses an existing data directory with an explicit write entry, before it creates anything inside it", () => {
         const sandbox = makeSandbox();
-        const base = path.join(auModifyFolder(sandbox), "data");
+        const base = path.join(driveRootLikeFolder(sandbox), "data");
         mkdirSync(base);
         icacls(base, "/grant", "*S-1-5-11:(OI)(CI)M");
         const error = configError(() => buildConfig({ ...sandbox, base }));
@@ -216,12 +235,16 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
       });
     });
 
-    it("checks an existing data directory before it creates a new workspace directory in it (two runs on that first start, one afterwards)", () => {
+    it("checks an existing data directory and creates a new workspace directory in it owner-only in the same run (one run per start)", () => {
       const sandbox = makeSandbox();
       mkdirSync(sandbox.base);
       spawned.powershell = 0;
       const config = buildConfig(sandbox);
-      expect(spawned.powershell).toBe(2);
+      expect(spawned.powershell).toBe(1);
+      for (const dir of ownedDirs(config.storage.dataDbPath as string)) {
+        expect(readWindowsSddl(dir).aces.every((ace) => !ace.endsWith(";;;BU"))).toBe(true);
+      }
+      expect(isOwnerOnlyDirectoryDacl(readWindowsSddl(path.join(sandbox.base, "workspaces")))).toBe(true);
       spawned.powershell = 0;
       expect(buildConfig(sandbox).storage.dataDbPath).toBe(config.storage.dataDbPath);
       expect(spawned.powershell).toBe(1);
@@ -442,27 +465,95 @@ describe("assertWindowsDataPathsPrivate result handling (every platform, injecte
     expect(error.message).toContain(file);
   });
 
-  it("passes a created directory and the names it may hold to the ACL reader, and does not claim that every owned directory is made private", () => {
-    const { dir } = setup();
-    const seen: unknown[] = [];
-    const error = configError(() =>
-      assertWindowsDataPathsPrivate(
-        [{ path: dir, subject: "the data directory", optional: false, created: { entries: ["workspaces"] } }],
-        {
-          inspect: (paths, inspected) => {
-            seen.push(...inspected);
-            return {
-              ok: true,
-              results: paths.map(() => ({
-                state: "refused" as const,
-                reason: "its DACL lets S-1-5-11 (Authenticated Users) write, delete or re-permission it (access mask 0x1301bf)",
-              })),
-            };
-          },
+  describe("a directory the run creates", () => {
+    const createTargets = (parent: string, dir: string) => [
+      { path: parent, subject: "the folder the data directory is created in", optional: false, rule: "parent" as const },
+      { path: dir, subject: "the data directory", optional: false, create: true },
+    ];
+
+    it("passes it to the ACL reader although it does not exist yet, and binds it to the directory the run created", () => {
+      const { dir } = setup();
+      const created = path.join(dir, "new");
+      const seen: unknown[] = [];
+      const verified = assertWindowsDataPathsPrivate(createTargets(dir, created), {
+        inspect: (paths, inspected) => {
+          seen.push(...inspected);
+          mkdirSync(created);
+          return {
+            ok: true,
+            results: paths.map((p) => (p === created ? { state: "private" as const, created: true as const } : { state: "private" as const })),
+          };
         },
-      ),
+      });
+      expect(seen).toEqual([
+        { path: dir, rule: "parent", narrow: false },
+        { path: created, rule: "owner-only", narrow: true, create: true },
+      ]);
+      expect([...verified.values()].every((entry) => entry.kind === "present")).toBe(true);
+    });
+
+    it("refuses one that appears without the run reporting it created, and one the reader reports missing", () => {
+      const { dir } = setup();
+      const created = path.join(dir, "new");
+      for (const reported of [{ state: "private" as const }, { state: "missing" as const }]) {
+        rmSync(created, { recursive: true, force: true });
+        const error = configError(() =>
+          assertWindowsDataPathsPrivate(createTargets(dir, created), {
+            inspect: (paths) => {
+              mkdirSync(created);
+              return { ok: true, results: paths.map((p) => (p === created ? reported : { state: "private" as const })) };
+            },
+          }),
+        );
+        expect(error.message).toContain(created);
+      }
+    });
+
+    it("throws WindowsDataDirCreateError when only the creation failed (the location cannot hold the index), CausorynConfigError when a path was refused", () => {
+      const { dir } = setup();
+      const created = path.join(dir, "new");
+      const createFailed = {
+        state: "refused" as const,
+        reason: "it could not be created (System.UnauthorizedAccessException; fail closed)",
+        createFailed: true as const,
+      };
+      const onlyCreate = configError(() =>
+        assertWindowsDataPathsPrivate(createTargets(dir, created), {
+          inspect: (paths) => ({ ok: true, results: paths.map((p) => (p === created ? createFailed : { state: "private" as const })) }),
+        }),
+      );
+      expect(onlyCreate).toBeInstanceOf(WindowsDataDirCreateError);
+      expect(onlyCreate.message).toContain("could not be created");
+      const refusedParent = configError(() =>
+        assertWindowsDataPathsPrivate(createTargets(dir, created), {
+          inspect: (paths) => ({
+            ok: true,
+            results: paths.map((p) =>
+              p === created
+                ? { state: "refused" as const, reason: "it was not created, because another data path was refused or could not be checked (fail closed)" }
+                : { state: "refused" as const, reason: "its DACL lets S-1-5-11 (Authenticated Users) delete or rename the entries inside it" },
+            ),
+          }),
+        }),
+      );
+      expect(refusedParent).not.toBeInstanceOf(WindowsDataDirCreateError);
+      expect(refusedParent.message).toContain("in a folder where other accounts cannot delete, rename or re-permission what you create");
+    });
+  });
+
+  it("does not claim that every owned directory is made private", () => {
+    const { dir } = setup();
+    const error = configError(() =>
+      assertWindowsDataPathsPrivate([{ path: dir, subject: "the data directory", optional: false, narrow: true }], {
+        inspect: (paths) => ({
+          ok: true,
+          results: paths.map(() => ({
+            state: "refused" as const,
+            reason: "its DACL lets S-1-5-11 (Authenticated Users) write, delete or re-permission it (access mask 0x1301bf)",
+          })),
+        }),
+      }),
     );
-    expect(seen).toEqual([{ path: dir, rule: "owner-only", narrow: true, created: { entries: ["workspaces"] } }]);
     expect(error.message).toContain("S-1-5-11 (Authenticated Users)");
     expect(error.message).not.toContain("Causoryn makes its own directories private when it starts");
     expect(error.message).toContain("never removes an entry set on a file or directory itself");

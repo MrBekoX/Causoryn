@@ -60,6 +60,7 @@ import { recordIgnoreDiscoveryNoticeFile, rememberIgnoreDiscoveryOutcome } from 
 import {
   assertWindowsDataPathsPrivate,
   rememberVerifiedWindowsDataPaths,
+  WindowsDataDirCreateError,
   type VerifiedWindowsDataPaths,
   type WindowsDataPathTarget,
 } from "./windows-data-acl.js";
@@ -1386,9 +1387,10 @@ function permissionText(mode: number): string {
  * (0700). A chmod that fails, or a mode that is still too open afterwards (a
  * file system that ignores chmod), stops startup: another local user could
  * otherwise read or replace the index. Windows has no uid: there the ACLs of
- * the data directories are read once for all of them at the end of
- * prepareWorkspaceDataDir, which also narrows the same directories this
- * function makes 0700 (windows-data-acl.ts).
+ * the data directories are read once for all of them in
+ * prepareWorkspaceDataDir, whose run also creates the missing ones and
+ * narrows the same directories this function makes 0700
+ * (windows-data-acl.ts).
  */
 function assertPrivateDataDirectory(dir: string, access: "user-supplied" | "owner-only"): void {
   const inspect = (): Stats => {
@@ -1534,8 +1536,8 @@ function missingPathPrefixes(dir: string): string[] {
  * not relied on, so neither leaves a directory Causoryn made itself open or
  * makes such a startup fatal. A directory that cannot be created or written
  * is DataDirUnusableError (fallback allowed). Returns the directories this
- * run created, shortest first (on Windows they are narrowed with the ACL
- * check instead of chmod: see prepareWorkspaceDataDir).
+ * run created, shortest first (on Windows prepareWorkspaceDataDir's ACL run
+ * has created them owner-only before this is called, so it creates none).
  */
 function ensurePrivateDataDirectory(
   dir: string,
@@ -1873,63 +1875,63 @@ function legacyWorkspaceDatabaseNames(workspaceDataDir: string): string[] {
  * `graph.sqlite`) with their side files, in one PowerShell run, before any
  * database is read (the schema probe, the legacy migration) or opened.
  *
+ * The directories that do not exist yet (`missing`, top down: missing
+ * parents of the base, the base, `workspaces`, the workspace directory,
+ * `exports`) are created by that run, owner-only from the start, once every
+ * existing path passed its rule (POSIX creates them 0700 after it checked
+ * the base); Node creates none of them. When the base is among them, the
+ * existing folder it is created in must pass the `parent` rule.
+ *
  * The directories POSIX makes 0700 are narrowed in that run when another
  * account can still read them, and must then be owner-only: `workspaces`,
  * the workspace directory and `exports` always, and the directories this
- * start created for the base (the base itself and missing parents). A base
+ * start creates for the base (the base itself and missing parents). A base
  * that already existed is the user's: it keeps the no-write rule, as POSIX
- * keeps its mode. A directory this start created is narrowed also when it
- * inherits an entry that lets another account write it, while it holds
- * nothing but the next directory this start created (POSIX chmods it to
- * 0700 whatever its parent passes on). The index files inside the workspace
- * directory must be owner-only (narrowing replaces their inherited entries,
- * never their own).
+ * keeps its mode. The index files inside the workspace directory must be
+ * owner-only (narrowing replaces their inherited entries, never their own).
  *
- * Only the directories that exist are checked (`exists`): the check that
- * runs before anything is created inside an existing base covers the base
- * and what exists in it.
+ * A directory the run could not create (no other path refused) throws
+ * DataDirUnusableError, like a failed mkdir (a fallback base may be used).
  */
 function assertWindowsWorkspaceDataDirPrivate(
   dirs: {
     readonly base: string;
-    /** The directories this start created for the base, shortest first. */
-    readonly createdForBase: readonly string[];
     /** `workspaces`, the workspace directory and `exports`, top down. */
     readonly owned: readonly string[];
-    /** The directories of `owned` this start created. */
-    readonly createdOwned: readonly string[];
-    /** What an earlier check of this start verified (not read again while unchanged). */
-    readonly preverified?: VerifiedWindowsDataPaths | undefined;
+    /** The directories that do not exist yet (the base, missing parents of it and of `exports`), top down. */
+    readonly missing: readonly string[];
   },
   workspaceDataDir: string,
 ): VerifiedWindowsDataPaths {
   const same = (a: string, b: string): boolean => path.resolve(a) === path.resolve(b);
-  const baseCreated = dirs.createdForBase.some((dir) => same(dir, dirs.base));
-  // The directories top down: each created one may hold only the next one (when it exists).
-  const chain = [...dirs.createdForBase.filter((dir) => !same(dir, dirs.base)), dirs.base, ...dirs.owned];
-  const created = new Set([...dirs.createdForBase, ...dirs.createdOwned].map((dir) => path.resolve(dir)));
-  const ownedDir = (dir: string, subject: string): WindowsDataPathTarget => {
-    const index = chain.findIndex((entry) => same(entry, dir));
-    const next = chain[index + 1];
-    return {
-      path: dir,
-      subject,
+  const toCreate = new Set(dirs.missing.map((dir) => path.resolve(dir)));
+  const ownedDir = (dir: string, subject: string): WindowsDataPathTarget => ({
+    path: dir,
+    subject,
+    optional: false,
+    rule: "owner-only",
+    narrow: true,
+    ...(toCreate.has(path.resolve(dir)) ? { create: true } : {}),
+  });
+  const ownedSet = new Set(dirs.owned.map((dir) => path.resolve(dir)));
+  const forBase = dirs.missing.filter((dir) => !ownedSet.has(path.resolve(dir)));
+  const baseMissing = toCreate.has(path.resolve(dirs.base));
+  const targets: WindowsDataPathTarget[] = [];
+  const top = dirs.missing[0];
+  if (baseMissing && top !== undefined) {
+    targets.push({
+      path: path.dirname(top),
+      subject: "the folder the data directory is created in",
       optional: false,
-      rule: "owner-only",
-      narrow: true,
-      ...(created.has(path.resolve(dir))
-        ? { created: { entries: next !== undefined && pathExists(next) ? [path.basename(next)] : [] } }
-        : {}),
-    };
-  };
-  const targets: WindowsDataPathTarget[] = [
-    ...dirs.createdForBase.map((dir) =>
-      ownedDir(dir, same(dir, dirs.base) ? "the data directory" : "a directory created for the data directory"),
-    ),
-    ...(baseCreated ? [] : [{ path: dirs.base, subject: "the data directory", optional: false, rule: "no-write" as const }]),
-    ...dirs.owned.filter(pathExists).map((dir) => ownedDir(dir, "the data directory")),
-  ];
-  if (pathExists(workspaceDataDir)) {
+      rule: "parent",
+    });
+  }
+  for (const dir of forBase) {
+    targets.push(ownedDir(dir, same(dir, dirs.base) ? "the data directory" : "a directory created for the data directory"));
+  }
+  if (!baseMissing) targets.push({ path: dirs.base, subject: "the data directory", optional: false, rule: "no-write" });
+  for (const dir of dirs.owned) targets.push(ownedDir(dir, "the data directory"));
+  if (!toCreate.has(path.resolve(workspaceDataDir))) {
     const databases: Array<[string, string]> = [
       [path.join(workspaceDataDir, SHARED_WORKSPACE_DB_FILE), "the workspace database file"],
       [path.join(workspaceDataDir, versionedWorkspaceDbFileName()), "the workspace database file"],
@@ -1944,16 +1946,11 @@ function assertWindowsWorkspaceDataDirPrivate(
       }
     }
   }
-  return assertWindowsDataPathsPrivate(targets, { preverified: dirs.preverified });
-}
-
-/** Whether an entry exists at `target` (lstat; a link counts: it is refused later). */
-function pathExists(target: string): boolean {
   try {
-    lstatSync(target);
-    return true;
-  } catch {
-    return false;
+    return assertWindowsDataPathsPrivate(targets);
+  } catch (error) {
+    if (error instanceof WindowsDataDirCreateError) throw new DataDirUnusableError(error.reason, error.reason);
+    throw error;
   }
 }
 
@@ -2009,25 +2006,22 @@ function prepareWorkspaceDataDir(
   // F41: created (or reused) top down, each one verified before anything is
   // created inside it: not a link and, on POSIX, owned by the server's uid
   // with no group/other write (the workspace directories owner-only). On
-  // Windows their ACLs are checked (and Causoryn's own directories narrowed)
-  // together below, before any database is read or opened; an existing base
-  // is checked before anything is created inside it.
-  const createdForBase = ensurePrivateDataDirectory(baseDataDir, "user-supplied", { recursive: true, writable: false });
+  // Windows (no uid there) one PowerShell run first checks the ACLs of what
+  // exists (narrowing Causoryn's own directories) and then creates what is
+  // missing, owner-only from the start, before any database is read or
+  // opened; the calls below then find them and only verify them.
   const owned = [workspacesDir, workspaceDataDir, exportsDir];
-  // Windows: like POSIX (assertPrivateDataDirectory above), a base that already
-  // existed is checked before anything is created inside it, in a first
-  // PowerShell run with what exists in it. A base this start created holds
-  // nothing it did not create, which the one run below checks.
-  const baseCreated = createdForBase.some((dir) => path.resolve(dir) === path.resolve(baseDataDir));
-  const windowsPreverified =
-    process.platform === "win32" && !baseCreated && !owned.every(pathExists)
-      ? assertWindowsWorkspaceDataDirPrivate({ base: baseDataDir, createdForBase, owned, createdOwned: [] }, workspaceDataDir)
+  const verifiedWindowsPaths =
+    process.platform === "win32"
+      ? assertWindowsWorkspaceDataDirPrivate(
+          { base: baseDataDir, owned, missing: missingPathPrefixes(exportsDir) },
+          workspaceDataDir,
+        )
       : undefined;
-  const createdOwned = [
-    ...ensurePrivateDataDirectory(workspacesDir, "owner-only", { recursive: false, writable: false }),
-    ...ensurePrivateDataDirectory(workspaceDataDir, "owner-only", { recursive: false, writable: true }),
-    ...ensurePrivateDataDirectory(exportsDir, "owner-only", { recursive: false, writable: true }),
-  ];
+  ensurePrivateDataDirectory(baseDataDir, "user-supplied", { recursive: true, writable: false });
+  ensurePrivateDataDirectory(workspacesDir, "owner-only", { recursive: false, writable: false });
+  ensurePrivateDataDirectory(workspaceDataDir, "owner-only", { recursive: false, writable: true });
+  ensurePrivateDataDirectory(exportsDir, "owner-only", { recursive: false, writable: true });
 
   // Oluşturma sonrası realpath doğrulaması (TOCTOU savunması).
   const realWorkspaceDataDir = stripWin32DevicePrefix(realpathSync(workspaceDataDir));
@@ -2037,16 +2031,6 @@ function prepareWorkspaceDataDir(
     effectiveRoots,
     canonicalRoots,
   );
-
-  // F41 / F48 on Windows (no uid there): the ACLs, in one PowerShell run (what
-  // the first run verified is not read again).
-  const verifiedWindowsPaths =
-    process.platform === "win32"
-      ? assertWindowsWorkspaceDataDirPrivate(
-          { base: baseDataDir, createdForBase, owned, createdOwned, preverified: windowsPreverified },
-          workspaceDataDir,
-        )
-      : undefined;
 
   // Schema forward guard (Task 1.7 criterion 4): never share a file with a
   // newer schema version; fall back to graph.schema-<N>.sqlite instead.
