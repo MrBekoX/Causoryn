@@ -180,7 +180,7 @@ With `--allow-cwd` and no explicit roots, `attachMcpRootsWorkspaceBinder` manage
 
 1. If the cwd is unsafe (typical for desktop IDEs that start servers in `$HOME`, `/` or a plugin folder), the server starts with `allowRoots: []` instead of failing.
 2. On `oninitialized`, before the first tool call, and on every `notifications/roots/list_changed`, it runs a single-flight `roots/list` request (5,000 ms timeout) if the client advertises the `roots` capability.
-3. The `file://` URIs are checked in order with `inspectProjectRootSafety`; the first safe directory is bound atomically through `DynamicCausorynContext.rebind()` (provisioning its data directory when `--auto-data-dir` is on and closing the previous SQLite handles).
+3. The `file://` URIs are checked in order with `inspectProjectRootSafety`; the first safe directory (with `--client antigravity` the last safe one: Antigravity lists `[<agy process directory>, <session directory>]` when the two differ, measured on agy 1.5.16 on Windows) is bound atomically through `DynamicCausorynContext.rebind()` (provisioning its data directory when `--auto-data-dir` is on and closing the previous SQLite handles).
 4. If a later list contains no safe root, the server rebinds to `allowRoots: []`. A cwd that was bound at startup can also be replaced when the client sends `roots/list_changed`.
 
 ### 3.5 Ignore discovery & smart `bin/` handling

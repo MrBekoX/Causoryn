@@ -180,7 +180,7 @@ Herhangi bir dosya sistemi çağrısından önce `isUncOrDevicePath` (`packages/
 
 1. cwd güvensizse (sunucuları `$HOME`, `/` veya bir plugin klasöründe başlatan masaüstü IDE'lerde tipiktir), sunucu başarısız olmak yerine `allowRoots: []` ile başlar.
 2. `oninitialized` anında, ilk araç çağrısından önce ve her `notifications/roots/list_changed` bildiriminde, istemci `roots` yeteneğini bildiriyorsa single-flight bir `roots/list` isteği (5.000 ms zaman aşımı) çalıştırır.
-3. `file://` URI'leri sırayla `inspectProjectRootSafety` ile denetlenir; ilk güvenli dizin `DynamicCausorynContext.rebind()` aracılığıyla atomik olarak bağlanır (`--auto-data-dir` açıksa veri dizini hazırlanır ve önceki SQLite tanıtıcıları kapatılır).
+3. `file://` URI'leri sırayla `inspectProjectRootSafety` ile denetlenir; ilk güvenli dizin (`--client antigravity` ile son güvenli dizin: Antigravity, `agy` sürecinin dizini oturum dizininden farklıysa `[<agy süreç dizini>, <oturum dizini>]` bildirir, agy 1.5.16 Windows'ta ölçüldü) `DynamicCausorynContext.rebind()` aracılığıyla atomik olarak bağlanır (`--auto-data-dir` açıksa veri dizini hazırlanır ve önceki SQLite tanıtıcıları kapatılır).
 4. Sonraki bir liste hiç güvenli kök içermiyorsa sunucu `allowRoots: []` durumuna yeniden bağlanır. Başlangıçta bağlanan bir cwd de istemci `roots/list_changed` gönderdiğinde değiştirilebilir.
 
 ### 3.5 Ignore keşfi ve akıllı `bin/` işleme

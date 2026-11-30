@@ -2240,7 +2240,8 @@ function readCodexSandboxCwd(meta: Readonly<Record<string, unknown>> | undefined
  * - `cwd` reddedildiyse (`$HOME`, `/`, `PLUGIN_DIR` vb.) `allowRoots: []` ile
  *   güvenli başlar ve `oninitialized`, `notifications/roots/list_changed` ile
  *   `beforeToolCall` kancalarında single-flight `listRoots` üzerinden ilk güvenli
- *   `file://` köküne geçiş yapar.
+ *   `file://` köküne geçiş yapar (`--client antigravity` için son güvenli köke:
+ *   Antigravity oturum dizinini listenin sonunda bildirir).
  *
  * `bindCodexSandboxCwd` (`--bind-codex-sandbox-cwd`, açık kök yokken; `allowCwd`
  * olmadan da çalışır, o zaman cwd ve roots/list devre dışıdır): workspace hâlâ
@@ -2383,8 +2384,16 @@ export function attachMcpRootsWorkspaceBinder(
       return true;
     }
 
+    // Antigravity lists its own process directory first and the session
+    // directory last when the two differ, e.g.
+    // ["file:///…/hostcwd", "file:///…/repo"], and a single root when they are
+    // the same (measured on agy 1.5.16, Windows). The session directory is the
+    // workspace, so `--client antigravity` binds the last safe root; every
+    // other client binds the first safe root.
+    const candidates =
+      options.client === "antigravity" ? [...listedRoots].reverse() : listedRoots;
     let selectedRoot: string | null = null;
-    for (const entry of listedRoots) {
+    for (const entry of candidates) {
       const localPath = fileUriToLocalPath(entry.uri);
       if (localPath === null) continue;
       const safety = inspectProjectRootSafety(localPath, safetyOptions);
