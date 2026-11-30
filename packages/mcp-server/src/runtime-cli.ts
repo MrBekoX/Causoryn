@@ -66,7 +66,8 @@ import { discoverWorkspaceIgnoreConfig } from "./workspace-ignore-discovery.js";
  *   `--data-dir`, Causoryn eklenti/bundle kurulum dizinleri, hassas kullanıcı
  *   dizinleri (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.claude`,
  *   `~/.codex`, `~/.zcode`, `~/.config`, `~/.docker`, `~/.azure`, `~/.gcloud`,
- *   `~/.npm`, `~/.cargo`, `~/Library`, `%APPDATA%`, `%LOCALAPPDATA%`) ve OS
+ *   `~/.npm`, `~/.cargo`, `~/Library`, `%APPDATA%`, `%LOCALAPPDATA%`,
+ *   `$CODEX_HOME`, `$CLAUDE_CONFIG_DIR`) ve OS
  *   sistem dizinleri ASLA proje kökü olarak yetkilendirilmez.
  * - Analiz edilen kaynak ağaca tek bayt bile yazılmaz; `--auto-data-dir`
  *   dizinleri oluşturulmadan ÖNCE yetkili köklerin dışında kaldığı doğrulanır.
@@ -801,6 +802,15 @@ const SENSITIVE_HOME_SUBDIRS = [
 /** Environment-named per-user application data directories (Windows profile layout). */
 const SENSITIVE_ENV_DIR_KEYS = ["APPDATA", "LOCALAPPDATA"] as const;
 
+/**
+ * Environment-named host configuration directories that may live anywhere, not
+ * only below the home directory: Codex's `CODEX_HOME` (credentials in
+ * `auth.json`; Codex passes it to the server through `env_vars`) and Claude
+ * Code's `CLAUDE_CONFIG_DIR`. Used only when the value is an absolute local
+ * path; a UNC or device value is ignored, never touched.
+ */
+const SENSITIVE_HOST_CONFIG_ENV_KEYS = ["CODEX_HOME", "CLAUDE_CONFIG_DIR"] as const;
+
 const POSIX_SYSTEM_DIRS = [
   "/etc",
   "/private/etc",
@@ -910,6 +920,18 @@ function deriveSensitiveUserDirs(homeDir: string, env: NodeJS.ProcessEnv): strin
   for (const key of SENSITIVE_ENV_DIR_KEYS) {
     const value = readEnvValue(env, key)?.trim();
     if (value !== undefined && value.length > 0 && path.isAbsolute(value)) {
+      rawDirs.push(value);
+    }
+  }
+  for (const key of SENSITIVE_HOST_CONFIG_ENV_KEYS) {
+    const value = readEnvValue(env, key)?.trim();
+    if (
+      value !== undefined &&
+      value.length > 0 &&
+      !value.includes("\0") &&
+      path.isAbsolute(value) &&
+      !isUncOrDevicePath(value)
+    ) {
       rawDirs.push(value);
     }
   }
@@ -1096,7 +1118,8 @@ export function inspectProjectRootSafety(
   }
 
   // 5) Sensitive credential/tool configuration directories (SENSITIVE_HOME_SUBDIRS,
-  //    %APPDATA%, %LOCALAPPDATA%), compared in lexical, realpath and native forms.
+  //    %APPDATA%, %LOCALAPPDATA%, $CODEX_HOME, $CLAUDE_CONFIG_DIR), compared in
+  //    lexical, realpath and native forms.
   if (isInsideSensitiveUserDir([lexicalCandidate, real, realNative], rawHome, env)) {
     return { safe: false, reason: "sensitive-directory" };
   }

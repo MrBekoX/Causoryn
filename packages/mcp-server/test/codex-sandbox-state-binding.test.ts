@@ -535,6 +535,66 @@ describe("attachMcpRootsWorkspaceBinder — Codex sandbox state binding", { time
 });
 
 /* ------------------------------------------------------------------ */
+/* CODEX_HOME and CLAUDE_CONFIG_DIR are never bound as a workspace      */
+/* ------------------------------------------------------------------ */
+
+/** A custom Codex home and Claude Code config directory outside $HOME, holding credentials. */
+function createHostConfigDirs(sandbox: Sandbox): { readonly codexHome: string; readonly claudeConfig: string } {
+  const codexHome = path.join(sandbox.rootDir, "codex-home");
+  const claudeConfig = path.join(sandbox.rootDir, "claude-config");
+  for (const dir of [codexHome, claudeConfig]) {
+    mkdirSync(path.join(dir, "sessions"), { recursive: true });
+  }
+  writeFileSync(path.join(codexHome, "auth.json"), '{"OPENAI_API_KEY":null}\n', "utf8");
+  writeFileSync(path.join(claudeConfig, ".credentials.json"), "{}\n", "utf8");
+  return { codexHome, claudeConfig };
+}
+
+describe("attachMcpRootsWorkspaceBinder — CODEX_HOME and CLAUDE_CONFIG_DIR are sensitive", { timeout: 120_000 }, () => {
+  it("the Codex sandbox state never binds CODEX_HOME, CLAUDE_CONFIG_DIR or a directory inside them", async () => {
+    const sandbox = createSandbox();
+    try {
+      const { codexHome, claudeConfig } = createHostConfigDirs(sandbox);
+      for (const target of [codexHome, path.join(codexHome, "sessions"), claudeConfig]) {
+        const h = await startInMemory(sandbox, {
+          bindCodexSandboxCwd: true,
+          env: { CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeConfig },
+        });
+        try {
+          const env = await h.findSymbols("computeAlphaScore", codexMeta(pathToFileURL(target).href));
+          expect(env.error?.code, JSON.stringify({ target, env, logs: h.logs })).toBe("WORKSPACE_NOT_AUTHORIZED");
+          expect(h.dynamicContext.config.allowRoots).toEqual([]);
+          expect(countLogs(h.logs, "Codex sandbox state cwd rejected (sensitive-directory)"), JSON.stringify(h.logs)).toBe(1);
+          expect(countLogs(h.logs, BOUND_LOG)).toBe(0);
+        } finally {
+          await h.close();
+        }
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("--allow-cwd never binds CODEX_HOME or CLAUDE_CONFIG_DIR as the start directory", async () => {
+    const sandbox = createSandbox();
+    try {
+      const { codexHome, claudeConfig } = createHostConfigDirs(sandbox);
+      for (const cwd of [codexHome, claudeConfig]) {
+        const h = await startInMemory(sandbox, { cwd, env: { CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeConfig } });
+        try {
+          expect(h.dynamicContext.config.allowRoots).toEqual([]);
+          expect(countLogs(h.logs, "--allow-cwd rejected (sensitive-directory)"), JSON.stringify(h.logs)).toBe(1);
+        } finally {
+          await h.close();
+        }
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+});
+
+/* ------------------------------------------------------------------ */
 /* Binder log lines cannot be forged by a value that holds a line break */
 /* ------------------------------------------------------------------ */
 
@@ -637,15 +697,21 @@ interface StdioRun {
   finish(): Promise<number | null>;
 }
 
-async function startStdio(sandbox: Sandbox, cliFlags: readonly string[]): Promise<StdioRun> {
+async function startStdio(
+  sandbox: Sandbox,
+  cliFlags: readonly string[],
+  options: { readonly cwd?: string; readonly env?: Readonly<Record<string, string>> } = {},
+): Promise<StdioRun> {
   const childEnv: NodeJS.ProcessEnv = {};
+  const overridden = Object.keys(options.env ?? {}).map((key) => key.toUpperCase());
   for (const [key, value] of Object.entries(process.env)) {
     const upper = key.toUpperCase();
-    if (["HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "CAUSORYN_CONFIG"].includes(upper)) continue;
+    if (["HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "CAUSORYN_CONFIG", ...overridden].includes(upper)) continue;
     childEnv[key] = value;
   }
   childEnv["HOME"] = sandbox.fakeHome;
   childEnv["USERPROFILE"] = sandbox.fakeHome;
+  Object.assign(childEnv, options.env);
 
   const child = spawn(
     process.execPath,
@@ -657,7 +723,7 @@ async function startStdio(sandbox: Sandbox, cliFlags: readonly string[]): Promis
       "mcp",
       ...cliFlags,
     ],
-    { cwd: sandbox.fakeHome, env: childEnv, stdio: ["pipe", "pipe", "pipe"] },
+    { cwd: options.cwd ?? sandbox.fakeHome, env: childEnv, stdio: ["pipe", "pipe", "pipe"] },
   );
   const killTimer = setTimeout(() => child.kill("SIGKILL"), 170_000);
   const exit = new Promise<number | null>((resolve, reject) => {
@@ -814,6 +880,29 @@ describe("cli-stdio.ts — --bind-codex-sandbox-cwd end to end", { timeout: 180_
       expect(env.error?.code, run.stderr()).toBe("WORKSPACE_NOT_AUTHORIZED");
       expect(exitCode).toBe(0);
       expect(run.stderr()).not.toContain(BOUND_LOG);
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("a custom CODEX_HOME from the environment is refused by --allow-cwd and by the sandbox state", async () => {
+    const sandbox = createSandbox();
+    try {
+      const { codexHome } = createHostConfigDirs(sandbox);
+      // Codex passes CODEX_HOME to the server (env_vars); here the server even starts in it.
+      const run = await startStdio(
+        sandbox,
+        ["--allow-cwd", "--auto-data-dir", "--data-dir", sandbox.dataDir, "--client", "codex", "--bind-codex-sandbox-cwd"],
+        { cwd: codexHome, env: { CODEX_HOME: codexHome } },
+      );
+      const env = await stdioFindSymbols(run, codexMeta(pathToFileURL(codexHome).href))();
+      const exitCode = await run.finish();
+      expect(env.error?.code, run.stderr()).toBe("WORKSPACE_NOT_AUTHORIZED");
+      expect(exitCode).toBe(0);
+      expect(run.stderr()).toContain("[causoryn] --allow-cwd rejected (sensitive-directory)");
+      expect(run.stderr()).toContain("[causoryn] Codex sandbox state cwd rejected (sensitive-directory)");
+      expect(run.stderr()).not.toContain(BOUND_LOG);
+      expect(run.stderr()).not.toContain("authorized workspace via --allow-cwd");
     } finally {
       sandbox.cleanup();
     }
