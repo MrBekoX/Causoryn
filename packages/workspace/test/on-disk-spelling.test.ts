@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -33,7 +33,9 @@ afterEach(() => {
 });
 
 function makeRoot(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), "causoryn-on-disk-spelling-"));
+  // The policy works on the canonical root; on macOS tmpdir() is below /var,
+  // a link to /private/var, so the simulated tree must use the real path too.
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "causoryn-on-disk-spelling-")));
   cleanups.push(dir);
   return dir;
 }
