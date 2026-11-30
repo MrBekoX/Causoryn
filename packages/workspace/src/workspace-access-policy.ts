@@ -45,8 +45,9 @@ import { WorkspacePolicyError, type PolicyErrorCode } from "./policy-error.js";
  *   5. realpath (symlink/junction) sarmalama kontrolü (CWE-59; TŞ §19)
  *   5b. kanonik gerçek yola ignore kurallarının YENİDEN uygulanması
  *       (kök-içi symlink'in secret-deny listini bypass etmesi engellenir)
- *   5c. Windows/macOS: native long-name path; elsewhere, for caller-supplied
- *       paths: the on-disk spelling from the directory listings (F44)
+ *   5c. Windows/macOS: native long-name path'e ignore re-check
+ *   5d. elsewhere, for caller-supplied paths: ignore re-check on the on-disk
+ *       spelling from the directory listings (F44)
  *   6. uzantı filtresi + boyut limiti (yalnızca checkFile)
  *
  * TŞ §19 "file handle sonrası path tekrar kontrolü" SÖZLEŞMESİ: bu sınıfın
@@ -279,7 +280,7 @@ export class WorkspaceAccessPolicy {
       (spelling?.enabled ?? CHECK_ON_DISK_SPELLING_BY_DEFAULT)
         ? {
             fs: spelling?.fs ?? NODE_ON_DISK_SPELLING_FS,
-            maxSteps: spelling?.maxEntries ?? MAX_ON_DISK_SPELLING_STEPS,
+            maxSteps: spelling?.maxSteps ?? MAX_ON_DISK_SPELLING_STEPS,
           }
         : undefined;
   }

@@ -191,6 +191,13 @@ export interface IndexJobManagerOptions {
    */
   readonly maxPendingJobs?: number;
   /**
+   * Warnings about the configuration this manager indexes with (an ignore
+   * discovery that ran out of a work budget, so the ignore rules may be
+   * incomplete), put in front of every job's warnings so a job report never
+   * hides them.
+   */
+  readonly configWarnings?: readonly string[];
+  /**
    * Called once per index job worker thread, after the thread has exited and
    * the sidecar processes it still reported as running were killed from this
    * thread (`orphanedSidecarPids`; empty when the worker's sidecars had
@@ -198,13 +205,6 @@ export interface IndexJobManagerOptions {
    * settled: a cancelled or failed job settles first. Listener errors are
    * ignored.
    */
-  /**
-   * Warnings about the configuration this manager indexes with (an ignore
-   * discovery that ran out of a work budget, so the ignore rules may be
-   * incomplete), put in front of every job's warnings so a job report never
-   * hides them.
-   */
-  readonly configWarnings?: readonly string[];
   readonly onWorkerReleased?: (release: {
     readonly jobId: string;
     readonly orphanedSidecarPids: readonly number[];

@@ -51,7 +51,7 @@ export interface OnDiskSpellingOptions {
   /** Directory listing and identity lookups (default: node:fs). */
   readonly fs?: OnDiskSpellingFs;
   /** Listed names plus identity lookups one decision may spend (default {@link MAX_ON_DISK_SPELLING_STEPS}). */
-  readonly maxEntries?: number;
+  readonly maxSteps?: number;
 }
 
 /**
@@ -134,7 +134,7 @@ export function resolveOnDiskSpelling(
     try {
       wanted = fs.identity(path.join(parent, segment));
     } catch {
-      return unverified(`a component could not be inspected (${segment})`);
+      return unverified("a component of the path could not be inspected");
     }
     if (wanted === undefined) {
       stored.push(...segments.slice(index));
@@ -153,11 +153,11 @@ export function resolveOnDiskSpelling(
         if (lookAlikeFold(name) === folded) lookAlikes.push(name);
       }
     } catch {
-      return unverified(`a directory could not be listed (${stored.join("/") || "."})`);
+      return unverified("a directory on the path could not be listed");
     }
     if (found === undefined) {
       // Without inode numbers entries cannot be told apart.
-      if (wanted.ino === 0n) return unverified(`the filesystem reports no inode numbers (${segment})`);
+      if (wanted.ino === 0n) return unverified("the filesystem reports no inode numbers, so the stored name cannot be told apart");
       const matchesWanted = (name: string): boolean => {
         const candidate = fs.identity(path.join(parent, name));
         return candidate !== undefined && sameIdentity(candidate, wanted);
@@ -183,10 +183,10 @@ export function resolveOnDiskSpelling(
           }
         }
       } catch {
-        return unverified(`a directory could not be listed (${stored.join("/") || "."})`);
+        return unverified("a directory on the path could not be listed");
       }
       if (found === undefined) {
-        return unverified(`no directory entry is the object the path names (${segment})`);
+        return unverified("no directory entry is the object the path names");
       }
       respelled = true;
     }

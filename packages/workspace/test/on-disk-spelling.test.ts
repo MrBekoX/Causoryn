@@ -216,10 +216,10 @@ describe("WorkspaceAccessPolicy — on-disk spelling re-check (F44 option B, sim
     const ws = await importWorkspaceAs("linux");
     const root = makeRoot();
     seed(root);
-    const ruled = (fs: OnDiskSpellingFs, maxEntries?: number) =>
+    const ruled = (fs: OnDiskSpellingFs, maxSteps?: number) =>
       ws.WorkspaceAccessPolicy.create(
         { allowRoots: [root], ...GITIGNORE_RULE },
-        { onDiskSpelling: { enabled: true, fs, ...(maxEntries === undefined ? {} : { maxEntries }) } },
+        { onDiskSpelling: { enabled: true, fs, ...(maxSteps === undefined ? {} : { maxSteps }) } },
       );
     const ciFs = caseInsensitiveFs(root, SECRETS_TREE);
 
