@@ -629,8 +629,11 @@ function assertWindowsDataFilesPrivate(
   if (config.wiki.dataDbPath !== undefined) declared.push(["wiki.dataDbPath", config.wiki.dataDbPath]);
   if (declared.length === 0) return undefined;
   const targets: WindowsDataPathTarget[] = [];
+  /** The directories and database files re-checked once the databases are open (not their side files). */
+  const bound: string[] = [];
   for (const [fieldName, value] of declared) {
     const resolved = validateDataDbPath(fieldName, value, config.allowRoots);
+    bound.push(path.dirname(resolved), resolved);
     targets.push({
       path: path.dirname(resolved),
       subject: `${fieldName} parent directory`,
@@ -642,13 +645,11 @@ function assertWindowsDataFilesPrivate(
     }
   }
   const verified = assertWindowsDataPathsPrivate(targets, { preverified: verifiedWindowsDataPathsOf(rawConfig) });
-  // After the databases are opened: the paths still name what was verified (stat after open).
+  // After the databases are opened: the directory and the database file still name what was
+  // verified (stat after open). The -wal / -shm / -journal side files are left out: SQLite of
+  // another host may delete and recreate them meanwhile, inside that same verified directory.
   return () => {
-    assertWindowsDataPathsUnchanged(
-      verified,
-      targets.map((target) => target.path),
-      "a database file or its directory",
-    );
+    assertWindowsDataPathsUnchanged(verified, bound, "a database file or its directory");
   };
 }
 
