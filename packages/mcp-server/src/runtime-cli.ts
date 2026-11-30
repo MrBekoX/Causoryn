@@ -2037,17 +2037,24 @@ function prepareWorkspaceDataDir(
   // missing, owner-only from the start, before any database is read or
   // opened; the calls below then find them and only verify them.
   const owned = [workspacesDir, workspaceDataDir, exportsDir];
-  const verifiedWindowsPaths =
-    process.platform === "win32"
-      ? assertWindowsWorkspaceDataDirPrivate(
-          { base: baseDataDir, owned, missing: missingPathPrefixes(exportsDir) },
-          workspaceDataDir,
-        )
-      : undefined;
+  // Where the process has a uid (POSIX), Node creates and chmods them below. A
+  // Windows process has none: there the ACL run creates the missing ones.
+  const createInAclRun = process.platform === "win32" && serverUid() === undefined;
+  const checkedBeforeCreation = createInAclRun
+    ? assertWindowsWorkspaceDataDirPrivate(
+        { base: baseDataDir, owned, missing: missingPathPrefixes(exportsDir) },
+        workspaceDataDir,
+      )
+    : undefined;
   ensurePrivateDataDirectory(baseDataDir, "user-supplied", { recursive: true, writable: false });
   ensurePrivateDataDirectory(workspacesDir, "owner-only", { recursive: false, writable: false });
   ensurePrivateDataDirectory(workspaceDataDir, "owner-only", { recursive: false, writable: true });
   ensurePrivateDataDirectory(exportsDir, "owner-only", { recursive: false, writable: true });
+  const verifiedWindowsPaths =
+    checkedBeforeCreation ??
+    (process.platform === "win32"
+      ? assertWindowsWorkspaceDataDirPrivate({ base: baseDataDir, owned, missing: [] }, workspaceDataDir)
+      : undefined);
 
   // Oluşturma sonrası realpath doğrulaması (TOCTOU savunması).
   const realWorkspaceDataDir = stripWin32DevicePrefix(realpathSync(workspaceDataDir));
