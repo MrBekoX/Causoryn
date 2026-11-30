@@ -29,6 +29,7 @@ import {
   parseRegQueryAutoRun,
   readCommandProcessorAutoRun,
 } from "../packages/causoryn/src/doctor.js";
+import { makeOwnerOnlyDirectory, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 /**
  * Probe that answers like supported sidecar toolchains. Doctor checks the
@@ -665,6 +666,46 @@ describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, 
     expect(seen[0]).not.toContain(path.join(dirs.workspace, "notes.txt"));
   });
 
+  it("judges Causoryn's own directories and index files owner-only and reports the directories the server would narrow", () => {
+    const sandbox = createTempDir("acl-narrow");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const exportsDir = path.join(dirs.workspace, "exports");
+    const seen: unknown[] = [];
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths, targets) => {
+        seen.push(...targets);
+        return {
+          ok: true,
+          results: paths.map((p) =>
+            p === dirs.workspaces || p === dirs.workspace ? { state: "needs-narrowing" as const } : { state: "private" as const },
+          ),
+        };
+      },
+    });
+    const baseline = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader([]) });
+    expect(seen).toEqual([
+      { path: dirs.base, rule: "no-write", narrow: false },
+      { path: dirs.workspaces, rule: "owner-only", narrow: true },
+      { path: dirs.workspace, rule: "owner-only", narrow: true },
+      { path: exportsDir, rule: "owner-only", narrow: true },
+      { path: path.join(dirs.workspace, "graph.sqlite"), rule: "owner-only", narrow: false },
+      { path: path.join(dirs.workspace, "graph.sqlite-wal"), rule: "owner-only", narrow: false },
+    ]);
+    expect(report.dataDirAcl.status).toBe("warn");
+    expect(report.dataDirAcl.refused).toEqual([]);
+    expect(report.dataDirAcl.wouldNarrow).toEqual([dirs.workspaces, dirs.workspace]);
+    expect(report.dataDirAcl.detail).toContain("when it next starts");
+    expect(report.overallStatus).toBe(baseline.overallStatus);
+    expect(baseline.dataDirAcl.wouldNarrow).toEqual([]);
+    const text = formatDoctorReportText(report);
+    expect(text).toContain(`  - ${dirs.workspaces}: other accounts can read it; the MCP server makes it private when it next starts`);
+    expect(text).not.toMatch(/[çğıöşüÇĞİÖŞÜ]/);
+  });
+
   it("warns about a path another account may write, without changing the overall status", () => {
     const sandbox = createTempDir("acl-warn");
     const options = baseOptions(sandbox);
@@ -766,6 +807,8 @@ describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, 
   it.runIf(process.platform === "win32")("reads the real ACLs on Windows: private is OK, an Authenticated Users entry warns", () => {
     const sandbox = createTempDir("acl-real");
     const options = baseOptions(sandbox);
+    // A private home (the test machine's temp tree may give other accounts read access).
+    makeOwnerOnlyDirectory(options.homeDir);
     const dirs = makeDataDir(options.homeDir);
     const ok = runDoctor({ ...options, env: {} });
     expect(ok.dataDirAcl.status, ok.dataDirAcl.detail).toBe("ok");
@@ -777,6 +820,25 @@ describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, 
     const refusedWorkspace = warn.dataDirAcl.refused.find((entry) => entry.path === dirs.workspace);
     expect(refusedWorkspace?.reason).toContain("S-1-5-11 (Authenticated Users)");
   });
+
+  it.runIf(process.platform === "win32")(
+    "predicts on Windows which directories the server would narrow (others may read them) and changes no ACL",
+    () => {
+      const sandbox = createTempDir("acl-real-narrow");
+      const options = baseOptions(sandbox);
+      const icacls = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
+      const grant = spawnSync(icacls, [options.homeDir, "/grant", "*S-1-5-32-545:(OI)(CI)RX"], { shell: false, windowsHide: true });
+      expect(grant.status).toBe(0);
+      const dirs = makeDataDir(options.homeDir);
+      const exportsDir = path.join(dirs.workspace, "exports");
+      const before = [dirs.base, dirs.workspaces, dirs.workspace, exportsDir].map((dir) => readWindowsSddl(dir).sddl);
+      const report = runDoctor({ ...options, env: {} });
+      expect(report.dataDirAcl.status, report.dataDirAcl.detail).toBe("warn");
+      expect(report.dataDirAcl.refused).toEqual([]);
+      expect(report.dataDirAcl.wouldNarrow).toEqual([dirs.workspaces, dirs.workspace, exportsDir]);
+      expect([dirs.base, dirs.workspaces, dirs.workspace, exportsDir].map((dir) => readWindowsSddl(dir).sddl)).toEqual(before);
+    },
+  );
 });
 /**
  * F20 residual: npm starts `npx`'s command through a bare `sh` looked up on a

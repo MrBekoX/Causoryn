@@ -2,7 +2,7 @@ import { readFileSync, type Stats } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { WindowsAclInspection } from "./windows-acl.js";
+import type { WindowsAclInspection, WindowsAclTarget } from "./windows-acl.js";
 
 /**
  * Ortak tipler, sabitler ve hata sınıfları (`packages/causoryn`, K-021).
@@ -366,10 +366,12 @@ export interface DoctorDataDirAclFinding {
 /**
  * Advisory Windows check of the data directory (F41 / F48): the same verdict
  * the MCP server reaches when it starts, for the default data directory
- * (`~/.causoryn`) and `ZCODE_PLUGIN_DATA`, their `workspaces` directories,
- * each workspace directory, its `exports` and its index files. `skipped` off
- * Windows and when no data directory exists yet. A `warn` does not change
- * `overallStatus` or the exit code.
+ * (`~/.causoryn`) and `ZCODE_PLUGIN_DATA` (no other account may write them),
+ * their `workspaces` directories, each workspace directory, its `exports`
+ * and its index files (no other account may read or write them; the server
+ * narrows those directories when it starts, doctor only reports them).
+ * `skipped` off Windows and when no data directory exists yet. A `warn` does
+ * not change `overallStatus` or the exit code.
  */
 export interface DoctorDataDirAclCheck {
   readonly status: "ok" | "warn" | "skipped";
@@ -378,11 +380,20 @@ export interface DoctorDataDirAclCheck {
   /** How many paths had their ACL read. */
   readonly checkedPaths: number;
   readonly refused: readonly DoctorDataDirAclFinding[];
+  /**
+   * Causoryn's own directories that other accounts can read and the MCP
+   * server makes owner-only when it next starts (`workspaces` on any start, a
+   * workspace directory and its `exports` when it starts in that workspace).
+   */
+  readonly wouldNarrow: readonly string[];
   readonly detail: string;
 }
 
-/** Reads and evaluates the Windows ACL of each path (one PowerShell run; injectable for tests). */
-export type WindowsAclReader = (paths: readonly string[]) => WindowsAclInspection;
+/**
+ * Reads and evaluates the Windows ACL of each path (one PowerShell run, read
+ * only; injectable for tests). `targets` carries each path's rule.
+ */
+export type WindowsAclReader = (paths: readonly string[], targets: readonly WindowsAclTarget[]) => WindowsAclInspection;
 
 /**
  * Advisory POSIX check of the host entries that start Causoryn through npx (or

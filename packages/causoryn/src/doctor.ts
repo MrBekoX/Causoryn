@@ -67,7 +67,12 @@ import {
   type ToolchainProbeOutcome,
   type WindowsAclReader,
 } from "./types.js";
-import { inspectWindowsAcls, WINDOWS_POWERSHELL_RELATIVE_PATH, type WindowsAclInspection } from "./windows-acl.js";
+import {
+  inspectWindowsAcls,
+  WINDOWS_POWERSHELL_RELATIVE_PATH,
+  type WindowsAclInspection,
+  type WindowsAclTarget,
+} from "./windows-acl.js";
 
 /**
  * Salt-okunur sağlık ve hizalama denetçisi (`causoryn doctor`, K-021).
@@ -1309,22 +1314,32 @@ const DATA_DIR_ACL_MAX_PATHS = 512;
  * MCP server: buildWindowsAclEnvironment), as the MCP server does when it
  * starts. Off Windows it reports that it cannot run. Read-only.
  */
-export function readWindowsDataPathAcls(paths: readonly string[]): WindowsAclInspection {
+export function readWindowsDataPathAcls(
+  paths: readonly string[],
+  targets: readonly WindowsAclTarget[] = paths.map((target) => ({ path: target })),
+): WindowsAclInspection {
   if (process.platform !== "win32") return { ok: false, failure: "this process is not running on Windows" };
-  return inspectWindowsAcls(paths, {
+  // `narrowing` stays "predict": doctor never changes an ACL.
+  return inspectWindowsAcls(targets, {
     powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH),
+    narrowing: "predict",
   });
 }
 
 /**
- * The paths of one data root the server checks, in order: the root, its
- * `workspaces` directory, each workspace directory, its `exports` and its
- * index files. Links (symbolic links, junctions) and index files with a
- * second hard link are refused here, without reading their ACL, as the
- * server refuses them.
+ * The paths of one data root the server checks, in order, with the server's
+ * rule for each: the root (no-write: it is the user's, never narrowed), its
+ * `workspaces` directory, each workspace directory and its `exports`
+ * (owner-only; the server narrows them) and its index files (owner-only).
+ * Links (symbolic links, junctions) and index files with a second hard link
+ * are refused here, without reading their ACL, as the server refuses them.
  */
-function collectDataRootAclTargets(root: string, toRead: string[], refused: DoctorDataDirAclFinding[]): void {
-  const classify = (target: string, expectDirectory: boolean): "read" | "skip" => {
+function collectDataRootAclTargets(
+  root: string,
+  toRead: Array<Required<WindowsAclTarget>>,
+  refused: DoctorDataDirAclFinding[],
+): void {
+  const classify = (target: string, expectDirectory: boolean, rule: "root" | "owned-dir" | "index-file"): "read" | "skip" => {
     let st;
     try {
       st = lstatSync(target);
@@ -1343,22 +1358,26 @@ function collectDataRootAclTargets(root: string, toRead: string[], refused: Doct
       });
       return "skip";
     }
-    toRead.push(target);
+    toRead.push(
+      rule === "root"
+        ? { path: target, rule: "no-write", narrow: false }
+        : { path: target, rule: "owner-only", narrow: rule === "owned-dir" },
+    );
     return "read";
   };
-  if (classify(root, true) !== "read") return;
+  if (classify(root, true, "root") !== "read") return;
   const workspacesDir = path.join(root, "workspaces");
-  if (classify(workspacesDir, true) !== "read") return;
+  if (classify(workspacesDir, true, "owned-dir") !== "read") return;
   const entries = (readDirEntries(workspacesDir) ?? []).map((entry) => entry.name).sort();
   for (const name of entries) {
     const workspaceDir = path.join(workspacesDir, name);
-    if (classify(workspaceDir, true) !== "read") continue;
-    classify(path.join(workspaceDir, "exports"), true);
+    if (classify(workspaceDir, true, "owned-dir") !== "read") continue;
+    classify(path.join(workspaceDir, "exports"), true, "owned-dir");
     const files = (readDirEntries(workspaceDir) ?? [])
       .map((entry) => entry.name)
       .filter((fileName) => WORKSPACE_INDEX_FILE_PATTERN.test(fileName))
       .sort();
-    for (const fileName of files) classify(path.join(workspaceDir, fileName), false);
+    for (const fileName of files) classify(path.join(workspaceDir, fileName), false, "index-file");
   }
 }
 
@@ -1377,6 +1396,7 @@ function inspectDataDirAcl(params: {
     dataDirs: [],
     checkedPaths: 0,
     refused: [],
+    wouldNarrow: [],
     detail,
   });
   if (params.platform !== "win32") {
@@ -1387,7 +1407,7 @@ function inspectDataDirAcl(params: {
     return skipped("No data directory exists yet; the MCP server creates it and checks its Windows ACL on its first start.");
   }
   const refused: DoctorDataDirAclFinding[] = [];
-  const collected: string[] = [];
+  const collected: Array<Required<WindowsAclTarget>> = [];
   for (const root of dataDirs) collectDataRootAclTargets(root, collected, refused);
   const toRead = collected.slice(0, DATA_DIR_ACL_MAX_PATHS);
   const notChecked = collected.length - toRead.length;
@@ -1395,29 +1415,55 @@ function inspectDataDirAcl(params: {
     notChecked > 0 ? ` ${String(notChecked)} more paths were not checked (doctor reads at most ${String(DATA_DIR_ACL_MAX_PATHS)}).` : "";
   const advisory = " This advisory check does not change the overall status.";
 
-  const inspection = toRead.length === 0 ? { ok: true as const, results: [] } : params.readAcls(toRead);
+  const inspection =
+    toRead.length === 0
+      ? { ok: true as const, results: [] }
+      : params.readAcls(
+          toRead.map((target) => target.path),
+          toRead,
+        );
   if (!inspection.ok) {
     return {
       status: "warn",
       dataDirs,
       checkedPaths: 0,
       refused,
+      wouldNarrow: [],
       detail: `The Windows ACL check could not run (${inspection.failure}); the MCP server refuses to start when it cannot check the data directory.${advisory}`,
     };
   }
+  const wouldNarrow: string[] = [];
   inspection.results.forEach((result, index) => {
-    if (result.state === "refused") refused.push({ path: toRead[index] as string, reason: result.reason });
+    const target = toRead[index]?.path as string;
+    if (result.state === "refused") refused.push({ path: target, reason: result.reason });
+    else if (result.state === "needs-narrowing") wouldNarrow.push(target);
   });
+  const narrowText =
+    wouldNarrow.length > 0
+      ? ` Other local accounts can read ${String(wouldNarrow.length)} of Causoryn's own directories: the MCP server makes them private (only your account, SYSTEM and Administrators) when it next starts, \`workspaces\` on any start and a workspace directory with its \`exports\` when it starts in that workspace. doctor changes nothing.`
+      : "";
   if (refused.length > 0) {
     return {
       status: "warn",
       dataDirs,
       checkedPaths: toRead.length,
       refused,
+      wouldNarrow,
       detail:
-        "The MCP server refuses to start with these data paths: another account owns them or may write them, so another local user could read or replace the index. Allow only your account, SYSTEM and Administrators to write them, or move the data directory inside your user profile." +
+        "The MCP server refuses to start with these data paths: another account owns them or may write them, or may read Causoryn's own index files, so another local user could read or replace the index. Allow only your account, SYSTEM and Administrators to write them (and, for the index files, to read them), or move the data directory inside your user profile." +
+        narrowText +
         notCheckedText +
         advisory,
+    };
+  }
+  if (wouldNarrow.length > 0) {
+    return {
+      status: "warn",
+      dataDirs,
+      checkedPaths: toRead.length,
+      refused,
+      wouldNarrow,
+      detail: `${narrowText.trim()}${notCheckedText}${advisory}`,
     };
   }
   return {
@@ -1425,7 +1471,8 @@ function inspectDataDirAcl(params: {
     dataDirs,
     checkedPaths: toRead.length,
     refused,
-    detail: `The data directory is private: its owner is the current user, SYSTEM or Administrators and only they may write it (${String(toRead.length)} paths checked).${notCheckedText}`,
+    wouldNarrow,
+    detail: `The data directory is private: its owner is the current user, SYSTEM or Administrators, only they may write it, and only they may read Causoryn's own directories and index files (${String(toRead.length)} paths checked).${notCheckedText}`,
   };
 }
 
@@ -1707,6 +1754,9 @@ export function formatDoctorReportText(
     lines.push(`[Data Directory ACL] ${dataDirAcl.status.toUpperCase()} — ${dataDirAcl.detail}`);
     for (const finding of dataDirAcl.refused) {
       lines.push(`  - ${finding.path}: ${finding.reason}`);
+    }
+    for (const dir of dataDirAcl.wouldNarrow) {
+      lines.push(`  - ${dir}: other accounts can read it; the MCP server makes it private when it next starts`);
     }
   }
   const npxLaunch = report.npxLaunch;
