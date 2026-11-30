@@ -6,7 +6,7 @@
 
 **Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It builds evidence-backed graphs for **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, and **Rust** strictly read-only, defaults to a lean **11-tool `core` profile** (with `--tool-profile wiki`, `history`, and backward-compatible `full` covering all 29 legacy tools), and ships **5 canonical agent skills**.
 
-> **Pre-1.0 release status:** `0.3.2` is a **Pre-1.0** release (not `1.0.0`). The default tool surface is now the 11-tool `core` profile; pass `--tool-profile full` to keep the 29 legacy tool names.
+> **Pre-1.0 release status:** `0.4.0` is a **Pre-1.0** release (not `1.0.0`). The default tool surface is now the 11-tool `core` profile; pass `--tool-profile full` to keep the 29 legacy tool names.
 > Package architecture note: `causoryn` is a multi-file runtime package (`dist/mcp-server.mjs`
 > + `dist/index-worker.mjs` + vendored N-API v10 `better-sqlite3` prebuild binaries
 > + `dist/typescript-lib/` + `native/` sidecar workers + 5 canonical `skills/`),
@@ -86,7 +86,7 @@ With no detected host and no `--client`/`--all`, `setup` writes nothing and exit
 3. **Codex** (Codex CLI / Desktop):
    - Run `npx causoryn@latest setup --client codex --yes` (recommended: it registers the absolute Node binary), or add the repository marketplace (`.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json`) via Codex plugin management; the plugin server starts from a launcher in the installed plugin (never a bare `node` looked up from the project) and takes the project from Codex's tool-call sandbox state. Setup writes the server entry (`$CODEX_HOME/config.toml` `[mcp_servers.causoryn]` with `startup_timeout_sec` of at least 30 — a higher value you set is kept — + `~/.agents/skills/`).
 4. **ZCode (GLM)**:
-   - ZCode does not install npm plugin sources, so do not add the GitHub repository as a ZCode marketplace. From the first release after 0.3.2, download `causoryn-zcode-marketplace.json` from the GitHub release (`https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json`) into an empty folder, add that file's local path in **Settings -> Plugin Management -> Discover -> +**, and install `causoryn` (ZCode downloads the release zip and checks its sha256 first).
+   - ZCode does not install npm plugin sources, so do not add the GitHub repository as a ZCode marketplace. From 0.4.0, download `causoryn-zcode-marketplace.json` from the GitHub release (`https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json`) into an empty folder, add that file's local path in **Settings -> Plugin Management -> Discover -> +**, and install `causoryn` (ZCode downloads the release zip and checks its sha256 first).
    - Or run `npx causoryn@latest setup --client zcode --yes` (writes `~/.zcode/cli/config.json` `mcp.servers.causoryn` while preserving any existing `~/.agents/mcp.json` fallback servers, plus `~/.zcode/skills/`).
 
 ---
@@ -174,7 +174,7 @@ Active envelope error codes exported in `CAUSORYN_TOOL_ERROR_CODES` (15 codes):
 - `UNSUPPORTED_LANGUAGE`
 - `INTERNAL_ERROR`
 
-Reserved catalog identifiers not emitted as envelope errors in `0.3.2` (6 codes; 21 total identifiers):
+Reserved catalog identifiers not emitted as envelope errors in `0.4.0` (6 codes; 21 total identifiers):
 - `UNRESOLVED_FLOW`
 - `STALE_PREFLIGHT`
 - `CANCELLED`

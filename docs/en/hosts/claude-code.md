@@ -2,7 +2,7 @@
 
 > **Language:** [Türkçe](../../hosts/claude-code.md) | **English** · [Documentation Hub](../README.md) · [Compatibility Matrix](../compatibility-matrix.md)
 
-> **Status:** reflects Causoryn 0.3.2 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). See [CLI & Configuration](../cli-and-configuration.md) for the full flag reference and [MCP Tool Contracts](../tool-contracts.md) for the tool catalog.
+> **Status:** reflects Causoryn 0.4.0 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). See [CLI & Configuration](../cli-and-configuration.md) for the full flag reference and [MCP Tool Contracts](../tool-contracts.md) for the tool catalog.
 
 > **Sources checked for this page:** `packages/causoryn/src/{setup.ts,doctor.ts,cli.ts}`, `packages/causoryn/scripts/{causoryn.mjs,plugin-mcp-launcher.mjs}`, `packages/causoryn/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`.
 
@@ -10,7 +10,7 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Claude Code CLI runs (the `2026-11-30` row used a local build of the release after 0.3.2; the earlier rows used builds **before 0.3.0**):
+Live Claude Code CLI runs (the `2026-11-30` row used a local build of 0.4.0 before its release; the earlier rows used builds **before 0.3.0**):
 
 | Date | Claude Code | What was executed | Result |
 |---|---|---|---|
@@ -25,7 +25,7 @@ Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-se
 
 | Path | Who it is for | What runs |
 |---|---|---|
-| **A. `npx causoryn@0.3.2 setup`** (recommended) | End users | Packaged entrypoint `scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client claude-code`, registered in `~/.claude.json` with the absolute Node binary |
+| **A. `npx causoryn@0.4.0 setup`** (recommended) | End users | Packaged entrypoint `scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client claude-code`, registered in `~/.claude.json` with the absolute Node binary |
 | **B. Claude Code plugin marketplace** | End users who prefer `/plugin` | Packaged `plugin-mcp-launcher.mjs` from the installed npm package |
 | **C. Manual registration** (`.mcp.json` or `claude mcp add`) | Contributors working from a source checkout | Monorepo bundle `packages/mcp-server/dist/mcp-server.mjs` (configured only through `CAUSORYN_CONFIG`) |
 
@@ -35,16 +35,16 @@ Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-se
 
 ```bash
 # Preview the planned changes without writing anything
-npx causoryn@0.3.2 setup --client claude-code --dry-run
+npx causoryn@0.4.0 setup --client claude-code --dry-run
 
 # Register the MCP server in ~/.claude.json and install the 5 skills into ~/.claude/skills/
-npx causoryn@0.3.2 setup --client claude-code --yes
+npx causoryn@0.4.0 setup --client claude-code --yes
 
 # Read-only health and alignment check
-npx causoryn@0.3.2 doctor --client claude-code
+npx causoryn@0.4.0 doctor --client claude-code
 
 # Clean removal (mcpServers.causoryn + the 5 Causoryn skills)
-npx causoryn@0.3.2 setup --client claude-code --uninstall --yes
+npx causoryn@0.4.0 setup --client claude-code --uninstall --yes
 ```
 
 ### What `setup --client claude-code` writes
@@ -99,7 +99,7 @@ npx causoryn@0.3.2 setup --client claude-code --uninstall --yes
 /plugin install causoryn@causoryn
 ```
 
-The root `.claude-plugin/marketplace.json` declares an npm source (`{ "source": "npm", "package": "causoryn", "version": "0.3.2" }`). The installed package's `.claude-plugin/plugin.json` ships the skills (`"skills": "./skills"`) and registers the server as:
+The root `.claude-plugin/marketplace.json` declares an npm source (`{ "source": "npm", "package": "causoryn", "version": "0.4.0" }`). The installed package's `.claude-plugin/plugin.json` ships the skills (`"skills": "./skills"`) and registers the server as:
 
 ```json
 {
@@ -110,7 +110,7 @@ The root `.claude-plugin/marketplace.json` declares an npm source (`{ "source": 
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
         "--expected-version",
-        "0.3.2",
+        "0.4.0",
         "--project-dir",
         "${CLAUDE_PROJECT_DIR}",
         "--allow-cwd",
@@ -262,7 +262,7 @@ Every Causoryn entrypoint (`causoryn.mjs mcp`, `plugin-mcp-launcher.mjs`, and th
 | `setup` stops with `cli/malformed-json` | `~/.claude.json` is not valid JSON or `mcpServers` is not an object. Fix the file or restore `~/.claude.json.causoryn.backup`; nothing was written. |
 | `setup` refuses to write to a symbolic link | Symlinked config files are refused on purpose. Point `CLAUDE_CONFIG_DIR` at the real directory or replace the link with a regular file. |
 | `setup` reports "confirmation required" | Non-interactive shell without `--yes`. Re-run with `--dry-run` to review, then `--yes`. |
-| `doctor` shows `ERROR` for the entry script | `~/.causoryn/runtime` or the original install was removed. Re-run `npx causoryn@0.3.2 setup --client claude-code --yes`. |
+| `doctor` shows `ERROR` for the entry script | `~/.causoryn/runtime` or the original install was removed. Re-run `npx causoryn@0.4.0 setup --client claude-code --yes`. |
 | `setup` reports `skipped skill <name>: … was not created by Causoryn` (or `… was changed after Causoryn installed it`) | A `SKILL.md` with a Causoryn skill name exists that setup cannot prove it installed: your own skill, or a Causoryn skill you edited. It was kept. Leave it, or move it away and re-run setup to install Causoryn's version. |
 | `setup` stops with `Refusing to use <dir>: it is writable by other users` or `… it is owned by another user` | On POSIX an existing `~/.causoryn` must belong to you and must not be writable by group or others, because it holds the staged runtime and the skill install record. Run `chmod go-w ~/.causoryn`, or remove the directory or give it to your user, then re-run setup; nothing was changed. |
 | `setup` stops with `<file> changed while setup was running, so it was left as it is` | A skill file that setup planned to replace or remove changed during the run (for example while the confirmation prompt was open), and it was left as it is. Run setup again. |

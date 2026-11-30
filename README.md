@@ -17,7 +17,7 @@
 
 **Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It analyzes **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, and **Rust** strictly read-only, exposes a lean **11-tool default `core` profile** (with optional `wiki`, `history`, and backward-compatible `full` profiles), and ships **5 canonical agent skills**.
 
-> **Pre-1.0 Release Status:** `0.3.2` is a **Pre-1.0** release (not `1.0.0`; historical `v0.1.0` remains frozen at `4c9c188f`). Since `0.3.0` the default MCP tool surface is the 11-tool `core` profile (previously 29 tools); start the server with `--tool-profile full` to keep the legacy tool names (see the migration notes in [`CHANGELOG.md`](CHANGELOG.md)). Remaining `1.0.0` release gates are tracked transparently in [`CHANGELOG.md`](CHANGELOG.md) and [`docs/en/implementation-status.md`](docs/en/implementation-status.md).
+> **Pre-1.0 Release Status:** `0.4.0` is a **Pre-1.0** release (not `1.0.0`; historical `v0.1.0` remains frozen at `4c9c188f`). Since `0.3.0` the default MCP tool surface is the 11-tool `core` profile (previously 29 tools); start the server with `--tool-profile full` to keep the legacy tool names (see the migration notes in [`CHANGELOG.md`](CHANGELOG.md)). Remaining `1.0.0` release gates are tracked transparently in [`CHANGELOG.md`](CHANGELOG.md) and [`docs/en/implementation-status.md`](docs/en/implementation-status.md).
 >
 > **New here?** Follow the **[5-Minute Quickstart Tutorial](docs/en/tutorial-5-minutes.md)** on [`examples/fixture-ts-orders`](examples/fixture-ts-orders/README.md) to run `setup -> preflight -> edit -> verify` end to end.
 
@@ -82,7 +82,7 @@ npx causoryn@latest setup --client claude-code --uninstall --yes
   /plugin install causoryn@causoryn
   ```
 - **ZCode (GLM):**
-  ZCode does not install npm plugin sources, so do not add this repository as a ZCode marketplace. From the first release after 0.3.2, download `causoryn-zcode-marketplace.json` from the release (`https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json`) into an empty folder, add that file's local path in **Settings -> Plugin Management -> Discover -> +**, and install `causoryn`: ZCode downloads the release zip and checks its sha256 before installing it. Or run `npx causoryn@latest setup --client zcode --yes`. See the [ZCode guide](docs/en/hosts/zcode.md).
+  ZCode does not install npm plugin sources, so do not add this repository as a ZCode marketplace. From 0.4.0, download `causoryn-zcode-marketplace.json` from the release (`https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json`) into an empty folder, add that file's local path in **Settings -> Plugin Management -> Discover -> +**, and install `causoryn`: ZCode downloads the release zip and checks its sha256 before installing it. Or run `npx causoryn@latest setup --client zcode --yes`. See the [ZCode guide](docs/en/hosts/zcode.md).
 - **Codex:**
   Run `npx causoryn@latest setup --client codex --yes` (recommended: it registers the absolute Node binary), or install the repository marketplace (`.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json`), whose server starts from a launcher in the installed plugin (never a bare `node` looked up from the project) and takes the project from Codex's tool-call sandbox state.
 - **Antigravity:**
@@ -227,7 +227,7 @@ Running `causoryn_preflight_change` before editing `src/services/orders-service.
 
 ## Supported Hosts
 
-Causoryn ships as a multi-file npm distribution package (`causoryn` `0.3.2`) and multi-host plugin repository supporting:
+Causoryn ships as a multi-file npm distribution package (`causoryn` `0.4.0`) and multi-host plugin repository supporting:
 
 1. **Antigravity** (`agy` / Antigravity IDE)
 2. **Claude Code**
