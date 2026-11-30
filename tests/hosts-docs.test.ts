@@ -28,6 +28,12 @@ const DOCS = {
   codexDoc: fileURLToPath(
     new URL("../docs/hosts/codex.md", import.meta.url),
   ),
+  codexDocEn: fileURLToPath(
+    new URL("../docs/en/hosts/codex.md", import.meta.url),
+  ),
+  codexManifest: fileURLToPath(
+    new URL("../packages/causoryn/.codex-plugin/mcp.json", import.meta.url),
+  ),
   antigravityDoc: fileURLToPath(
     new URL("../docs/hosts/antigravity.md", import.meta.url),
   ),
@@ -314,6 +320,27 @@ describe("docs/hosts/codex.md (F4)", () => {
     // 0.163.0 canlı koşu: geçersiz yol (node Z:/definitely/not/here.mjs)
     // list'te enabled görünür — spawn doğrulaması YOK; dürüst sınırlar.
     expect(text).toContain("health-check yapmaz");
+  });
+
+  it("TR + EN: plugin manifest örneği gerçek .codex-plugin/mcp.json ile birebir aynı; plugin kökü başlatıcısı ve sandbox-state bağlaması anlatılır", () => {
+    const manifest: unknown = JSON.parse(readFileSync(DOCS.codexManifest, "utf8"));
+    for (const doc of [DOCS.codexDoc, DOCS.codexDocEn]) {
+      expect(existsSync(doc), `${doc} mevcut olmalı`).toBe(true);
+      const text = readFileSync(doc, "utf8");
+      const jsonBlocks = [...text.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((match) => {
+        try {
+          return JSON.parse(match[1] ?? "") as unknown;
+        } catch {
+          return undefined;
+        }
+      });
+      expect(jsonBlocks, doc).toContainEqual(manifest);
+      expect(text, doc).toContain("scripts/causoryn-plugin.cmd");
+      expect(text, doc).toContain("codex/sandbox-state");
+      // The inline bootstrap is gone; the docs must not describe it.
+      expect(text, doc).not.toContain("--eval");
+      expect(text, doc).not.toContain("[causoryn-codex]");
+    }
   });
 });
 

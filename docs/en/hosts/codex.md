@@ -4,7 +4,7 @@
 
 > **Status:** reflects Causoryn 0.3.2 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). See [CLI & Configuration](../cli-and-configuration.md) for the full flag reference and [MCP Tool Contracts](../tool-contracts.md) for the tool catalog.
 
-> **Sources checked for this page:** `packages/causoryn/src/{setup.ts,toml-patch.ts,doctor.ts,cli.ts}`, `packages/causoryn/.codex-plugin/{plugin.json,mcp.json}`, `.agents/plugins/marketplace.json`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`.
+> **Sources checked for this page:** `packages/causoryn/src/{setup.ts,toml-patch.ts,doctor.ts,cli.ts}`, `packages/causoryn/.codex-plugin/{plugin.json,mcp.json}`, `packages/causoryn/scripts/{causoryn-plugin,causoryn-plugin.cmd,plugin-mcp-launcher.mjs}`, `.agents/plugins/marketplace.json`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`.
 
 Causoryn is a local, deterministic MCP server for code intelligence. It makes no LLM or network API calls. Unlike Claude Code, `codex mcp add` **has no project or local scope**: registrations go to the user-wide `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`). Use a dedicated name such as `causoryn-smoke` for temporary smoke runs and clean up with `codex mcp remove`.
 
@@ -25,7 +25,7 @@ Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-se
 | Path | Who it is for | What runs |
 |---|---|---|
 | **A. `npx causoryn@0.3.2 setup`** (recommended) | End users | Packaged entrypoint `scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client codex`, registered in `config.toml` with the absolute Node binary |
-| **B. Codex plugin marketplace** | End users who prefer plugins | `node --eval <bootstrap> -- --expected-version 0.3.2 --allow-cwd …` from `.codex-plugin/mcp.json`; the bootstrap loads the launcher from Codex's plugin cache under `CODEX_HOME` |
+| **B. Codex plugin marketplace** | End users who prefer plugins | The plugin-root launcher `./scripts/causoryn-plugin` (Windows: `scripts/causoryn-plugin.cmd`) from `.codex-plugin/mcp.json`, started in the installed plugin; the project comes from Codex's tool-call sandbox state |
 | **C. Manual registration** (`codex mcp add` or `config.toml`) | Contributors working from a source checkout | Monorepo bundle `packages/mcp-server/dist/mcp-server.mjs` (configured only through `CAUSORYN_CONFIG`) |
 
 ---
@@ -91,17 +91,15 @@ The installed package's `.codex-plugin/plugin.json` ships the skills (`"skills":
 {
   "mcpServers": {
     "causoryn": {
-      "command": "node",
+      "command": "./scripts/causoryn-plugin",
+      "cwd": ".",
       "args": [
-        "--eval",
-        "<bootstrap: see below>",
-        "--",
         "--expected-version",
         "0.3.2",
-        "--allow-cwd",
         "--auto-data-dir",
         "--client",
-        "codex"
+        "codex",
+        "--bind-codex-sandbox-cwd"
       ],
       "env": {
         "NoDefaultCurrentDirectoryInExePath": "1"
@@ -115,9 +113,13 @@ The installed package's `.codex-plugin/plugin.json` ships the skills (`"skills":
 }
 ```
 
-The manifest has no `cwd`, so Codex starts the server in the session (project) directory and `--allow-cwd` binds the project after its usual safety check. Codex starts the process with a cleared environment that holds its default variables, `CODEX_HOME` (`env_vars`) and the manifest's `env` map, which is applied last. That map sets `NoDefaultCurrentDirectoryInExePath`, so `cmd.exe` (when `PATH` leads to a `.cmd` / `.bat` shim that starts `node` by name) and the server's child processes do not search the current directory for a command. The bare `node` is resolved by Codex from `PATH` only (it does not search the current directory for a command name without a separator), and Node reads no `node.config.json`, `.env` or `package.json` for `--eval` without explicit flags. The inline bootstrap (the full text is in `.codex-plugin/mcp.json`) imports only `node:` built-ins. It stops with exit code `2` and a `[causoryn-codex] …` line on `stderr` when the running `node` binary lies inside the workspace; when a `PATH` entry before the one that supplies `node` is empty or not an absolute local path (on Windows also a drive-relative entry such as `C:tools`, or a UNC or device path); when `--expected-version` is missing or invalid; when `CODEX_HOME` is not absolute; when the cache path passes through a link; when no plugin of that version is installed; or when the install lies inside the workspace. Otherwise it loads the launcher by its absolute real path in Codex's plugin cache, `<CODEX_HOME or ~/.codex>/plugins/cache/causoryn/causoryn/<version>/scripts/plugin-mcp-launcher.mjs` (`env_vars` passes `CODEX_HOME` through), and the launcher checks the package version again. No npm process runs and no project file is loaded.
+**The launcher lives in the plugin root.** Codex expands no variables in a plugin MCP configuration, and it resolves a bare command such as `node` through `PATH` from its own working directory, so an empty or relative `PATH` entry could select a `node` that a repository (or the directory Codex was started from) contains. This manifest names no bare command. Codex resolves `"cwd": "."` against the installed plugin, and a command that contains a separator against that `cwd`, never through `PATH`. On macOS and Linux it runs `scripts/causoryn-plugin`, a small `sh` script that the package ships with its executable bit; on Windows `PATHEXT` selects the sibling `scripts/causoryn-plugin.cmd`, which Codex runs with `cmd.exe /d /c`. Either launcher first changes to the plugin root (the parent of its own directory), so `node` is looked up from the plugin root even if a host passes another working directory: an empty, `.` or other relative `PATH` entry, and `cmd.exe`'s search of the current directory, then resolve inside the installed plugin. It then runs `node scripts/plugin-mcp-launcher.mjs` with the manifest's arguments unchanged and writes nothing to `stdout`. `scripts/plugin-mcp-launcher.mjs` checks the package version (`--expected-version`) and loads the server bundle; no npm process runs and no project file is loaded.
 
-**Residual:** the bootstrap's checks run inside the `node` that `PATH` selected. An empty or relative `PATH` entry before Node's directory lets a repository that contains a `node` executable supply it; that binary then runs instead of Node and the bootstrap never runs. On a launch where the real Node was found, the bootstrap refuses such a `PATH`, so it is fixed before a repository can use it. Codex resolves an empty or relative entry against its own working directory on Windows and against the server's working directory (the project) on macOS and Linux. The manifest cannot avoid this: Codex expands no variables in a plugin MCP configuration and has no per-platform command, so the manifest cannot name an absolute Node binary. Option A is not affected because it registers the absolute Node binary. A different marketplace name, a remote executor or a changed Codex cache layout makes the bootstrap stop with exit code `2` instead of loading anything else.
+**The project comes from the tool-call sandbox state.** The server runs in the plugin root without `--allow-cwd`, so its working directory never becomes the workspace. With `--bind-codex-sandbox-cwd` it declares the `codex/sandbox-state` capability, and Codex sends the session's sandbox working directory in the `_meta` of each tool call (`"codex/sandbox-state": {"sandboxCwd": …}`). The server binds that directory as the workspace, and the first tool call starts indexing it.
+
+Codex starts the process with a cleared environment that holds its default variables, `CODEX_HOME` (`env_vars`) and the manifest's `env` map, which is applied last. That map sets `NoDefaultCurrentDirectoryInExePath`, so `cmd.exe` and the server's child processes do not search the current directory for a command.
+
+**Residual:** an absolute `PATH` entry that points into a repository still supplies `node` from there; that is the user's own `PATH` configuration, as for every program. If no `node` is found on `PATH`, the launcher exits before the server starts and Codex shows only a closed connection; Option A registers the absolute Node binary instead.
 
 ## 3. Tool profiles in Codex
 
@@ -154,7 +156,8 @@ CAUSORYN_TOOL_PROFILE = "full"
 - Releases before 0.3.0 used per-host `graph-<client>.sqlite` files. When `graph.sqlite` does not exist yet, the first 0.3.0 start copies the newest valid one into it once; the legacy files stay in place and `causoryn doctor` lists them so you can delete them. The `fp3` analyzer fingerprint still makes the first 0.3.0 start re-index once.
 - Directories are created with mode `0700` and must lie strictly outside every authorized project root. Nothing is written into the analyzed source tree.
 - Indexing runs in a `worker_threads` worker. With the packaged entrypoint (Options A and B), a tool call made before the first index is published waits up to `CAUSORYN_INDEX_WAIT_MS` (default `15000`; `0` = do not wait) and then returns `status: "partial"` with `data.status: "indexing"`, `jobId`, `progress`, and `retryAfterMs`. `causoryn_status` answers immediately.
-- `--allow-cwd` binds the directory Codex starts the server in, after a safety check that refuses `$HOME`, filesystem roots, system directories, `~/.codex`, plugin install directories, and the Causoryn data directory. When the start directory is refused, the server waits for a safe root from MCP `roots/list`; until then workspace tools return `WORKSPACE_NOT_AUTHORIZED`. Start Codex inside the project, or add `"--root", "/path/to/your-project"` to `args`.
+- Option A: `--allow-cwd` binds the directory Codex starts the server in, after a safety check that refuses `$HOME`, filesystem roots, system directories, `~/.codex`, plugin install directories, and the Causoryn data directory. When the start directory is refused, the server waits for a safe root from MCP `roots/list`; until then workspace tools return `WORKSPACE_NOT_AUTHORIZED`. Start Codex inside the project, or add `"--root", "/path/to/your-project"` to `args`.
+- Option B: the plugin server starts in the installed plugin and takes the project from the `codex/sandbox-state` metadata of each tool call (section 2); the first tool call starts indexing.
 
 ---
 
@@ -250,7 +253,7 @@ sha256sum ~/.codex/config.toml   # after; restore the backup if formatting drift
 
 ## 6. `stdout` hygiene
 
-Every Causoryn entrypoint writes **only MCP JSON-RPC 2.0 frames** to `stdout`; all diagnostics go to `stderr` with a `[causoryn]` (or `[causoryn-launcher]`) prefix, so log lines never interfere with Codex's JSON-RPC pipe.
+Every Causoryn entrypoint writes **only MCP JSON-RPC 2.0 frames** to `stdout`; all diagnostics go to `stderr` with a `[causoryn]` (or `[causoryn-launcher]`) prefix, so log lines never interfere with Codex's JSON-RPC pipe. The plugin-root launchers write nothing at all. When the plugin launcher refuses to start (Node.js older than 24, a version mismatch, a missing server bundle, a rejected `CAUSORYN_ASSET_ROOT`, …), it logs the reason to `stderr`, answers Codex's `initialize` request with the JSON-RPC error `-32000` `Causoryn could not start: <reason>` and exits with code `2`.
 
 ## 7. Troubleshooting
 
@@ -265,7 +268,8 @@ Every Causoryn entrypoint writes **only MCP JSON-RPC 2.0 frames** to `stdout`; a
 | Server exits at start with "Unsupported Node.js version" | Node.js < 24. Install Node.js 24+ and re-run `setup`. |
 | Extra `args` disappeared | Re-running `setup` regenerates the argument list and keeps only your `--tool-profile` and `--output-schema` arguments (plus `[mcp_servers.causoryn.env]` and other keys of the table). Re-apply other arguments, or use `setup --tool-profile <list>` for the profile. |
 | Workspace tools return `WORKSPACE_NOT_AUTHORIZED` | The start directory was refused by `--allow-cwd` and no usable root was reported, or the bare bundle has no `allowRoots`. See section 4 or 5.1. |
-| The Codex plugin server exits at start with `[causoryn-codex] …` (exit `2`) | The message names the cause. `PATH entry … is empty or not an absolute local path`: remove that entry from `PATH` (an empty entry often comes from `;;` or a trailing separator) or move Node's directory before it. `node runs from inside the workspace`: start Codex with a Node.js installed outside the repository. Otherwise the bootstrap could not prove where the installed plugin is: `CODEX_HOME` is relative, no Causoryn plugin of that version is in `<CODEX_HOME or ~/.codex>/plugins/cache/causoryn/causoryn/`, a link lies on that path, or the install is inside the workspace. Reinstall the plugin, fix `CODEX_HOME`, or use Option A (`npx causoryn@0.3.2 setup --client codex --yes`). |
+| Codex shows `MCP client for causoryn failed to start: … -32000: Causoryn could not start: <reason>` | The plugin launcher refused to start and names the cause. `version mismatch`: the installed package is not the version the manifest pins; reinstall the plugin. `Unsupported Node.js version`: install Node.js 24+. `MCP server bundle not found` or `the MCP server bundle could not be loaded`: the install is incomplete; reinstall the plugin. `CAUSORYN_ASSET_ROOT rejected`: unset that variable. Or use Option A (`npx causoryn@0.3.2 setup --client codex --yes`). |
+| The Codex plugin server stops with only `connection closed: initialize response` | The launcher could not start Node.js: `node` is not on `PATH` (the plugin launcher looks it up from the installed plugin). Install Node.js 24+ on `PATH`, or use Option A, which registers the absolute Node binary. |
 | Wiki or history tools are missing from `tools/list` | Default `core` profile. See section 3. |
 
 ## Related pages
