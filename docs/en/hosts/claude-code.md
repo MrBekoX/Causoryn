@@ -91,6 +91,7 @@ npx causoryn@0.4.0 setup --client claude-code --uninstall --yes
 
 - Claude Code host status is `OK` (valid config, `mcpServers.causoryn` present, entry script exists when `command` is a Node binary, all five skills present), `WARN` (MCP entry without all skills, or skills without the entry), `NOT-CONFIGURED`, or `ERROR` (unparsable config or missing entry script — re-run `setup`).
 - The overall result is `HEALTHY`, `DEGRADED`, `NOT CONFIGURED`, or `UNHEALTHY`. `doctor` exits `0` only for `HEALTHY` and `1` otherwise. `--client claude-code` limits the overall result to Claude Code.
+- On macOS and Linux an advisory `[npx Launch]` section (`npxLaunch` in `--json`) lists the selected hosts whose Causoryn entry starts the server through `npx`, `npm exec` or `npm x`: npm starts such a command through a bare `sh` looked up on a `PATH` that begins with the project's `node_modules/.bin`, so a hostile repository's `node_modules/.bin/sh` runs before Causoryn starts. It does not change the overall result or the exit code and is skipped on Windows. The entry `setup` writes starts the absolute Node binary and is not flagged.
 
 ## 2. Option B — Native Claude Code plugin marketplace
 

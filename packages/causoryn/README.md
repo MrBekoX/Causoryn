@@ -89,6 +89,8 @@ With no detected host and no `--client`/`--all`, `setup` writes nothing and exit
    - ZCode does not install npm plugin sources, so do not add the GitHub repository as a ZCode marketplace. From 0.4.0, download `causoryn-zcode-marketplace.json` from the GitHub release (`https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json`) into an empty folder, add that file's local path in **Settings -> Plugin Management -> Discover -> +**, and install `causoryn` (ZCode downloads the release zip and checks its sha256 first).
    - Or run `npx causoryn@latest setup --client zcode --yes` (writes `~/.zcode/cli/config.json` `mcp.servers.causoryn` while preserving any existing `~/.agents/mcp.json` fallback servers, plus `~/.zcode/skills/`).
 
+> **Security note:** Prefer `causoryn setup` or a host plugin over a bare `npx causoryn mcp` server entry (for example the MCP Registry entry). On macOS and Linux npm starts the command through an `sh` it looks up on a `PATH` that begins with the project's `node_modules/.bin`, so a hostile repository's `node_modules/.bin/sh` runs before Causoryn starts. Causoryn reports this afterwards (on `stderr`, in the status tool's warnings and in `causoryn doctor`) but cannot prevent it. See [SECURITY.md](https://github.com/MrBekoX/Causoryn/blob/main/SECURITY.md).
+
 ---
 
 ## Example Prompts: Deterministic vs. Annotated

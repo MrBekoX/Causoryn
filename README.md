@@ -92,6 +92,8 @@ npx causoryn@latest setup --client claude-code --uninstall --yes
   npx skills add MrBekoX/Causoryn
   ```
 
+> **Security note:** Prefer `causoryn setup` or a host plugin over a bare `npx causoryn mcp` server entry (for example the MCP Registry entry). On macOS and Linux npm starts the command through an `sh` it looks up on a `PATH` that begins with the project's `node_modules/.bin`, so a hostile repository's `node_modules/.bin/sh` runs before Causoryn starts. Causoryn reports this afterwards (`stderr`, `causoryn_status`, `causoryn doctor`) but cannot prevent it. See [`SECURITY.md`](SECURITY.md).
+
 ---
 
 ## Example Prompts: Deterministic Analysis vs. Annotated Architecture Portals

@@ -44,6 +44,8 @@ Performance benchmarks are intentionally isolated from the correctness suite (`v
 npm run bench
 ```
 
+Property-based tests live in `packages/<pkg>/test/*.property.test.ts` and use fast-check with a fixed `seed` and a bounded `numRuns`, so a CI failure reproduces locally with the same command; to explore new inputs, change the seed locally and keep the committed seed fixed.
+
 ## Non-Negotiable Architectural Red Lines
 
 Every pull request must preserve Causoryn's core invariants:

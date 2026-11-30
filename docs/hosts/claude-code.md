@@ -91,6 +91,7 @@ npx causoryn@0.4.0 setup --client claude-code --uninstall --yes
 
 - Claude Code host durumu `OK` (geçerli config, `mcpServers.causoryn` mevcut, `command` bir Node binary'si olduğunda giriş betiği mevcut, beş skill'in tamamı mevcut), `WARN` (tüm skill'ler olmadan MCP girdisi ya da girdi olmadan skill'ler), `NOT-CONFIGURED` veya `ERROR` (ayrıştırılamayan config ya da eksik giriş betiği — `setup`'ı yeniden çalıştırın) olur.
 - Genel sonuç `HEALTHY`, `DEGRADED`, `NOT CONFIGURED` veya `UNHEALTHY` olur. `doctor` yalnızca `HEALTHY` için `0`, diğer tüm durumlarda `1` ile çıkar. `--client claude-code`, genel sonucu Claude Code ile sınırlar.
+- macOS ve Linux'ta tavsiye niteliğindeki `[npx Launch]` bölümü (`--json` içinde `npxLaunch`), Causoryn girdisi sunucuyu `npx`, `npm exec` veya `npm x` ile başlatan seçili host'ları listeler: npm böyle bir komutu, projenin `node_modules/.bin` dizini ile başlayan bir `PATH` üzerinde aradığı çıplak bir `sh` ile başlatır; bu yüzden kötü niyetli bir deponun `node_modules/.bin/sh` dosyası Causoryn başlamadan önce çalışır. Genel sonucu veya çıkış kodunu değiştirmez ve Windows'ta atlanır. `setup`'ın yazdığı girdi mutlak Node binary'sini başlatır ve işaretlenmez.
 
 ## 2. Seçenek B — Yerel Claude Code plugin pazaryeri
 
