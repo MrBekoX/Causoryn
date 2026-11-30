@@ -19,11 +19,16 @@ import { afterEach, describe, expect, it } from "vitest";
  * A host only shows why an MCP server did not start when the server answers
  * its `initialize` request with a JSON-RPC error (Codex 0.172.0: "MCP client
  * for `x` failed to start: … -32000: <message>"); a process that just exits
- * shows "connection closed: initialize response". Every refusal of the
- * launcher therefore logs the reason to stderr, answers the first JSON-RPC
- * request with error -32000 "Causoryn could not start: <reason>", and exits
- * 2; it also exits 2 when stdin ends or no request arrives in time. Nothing
- * else ever reaches stdout.
+ * shows "connection closed: initialize response". Not every host sends
+ * `initialize` first: Claude Code 2.1.332's default MCP runtime sends
+ * `server/discover` before it, so a launcher that exited after its first
+ * answer left `initialize` to a dead process ("CONNECTION_CLOSED"). Every
+ * refusal of the launcher therefore logs the reason to stderr, answers every
+ * JSON-RPC request (any method, numeric or string id; notifications and
+ * `id: null` are skipped) with error -32000 "Causoryn could not start:
+ * <reason>", and exits 2 once the `initialize` answer is written; it also
+ * exits 2 when stdin ends or no `initialize` arrives in time. Nothing else
+ * ever reaches stdout.
  */
 
 const PKG_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -37,6 +42,9 @@ const INITIALIZE = {
   method: "initialize",
   params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "startup-error-test", version: "0.0.0" } },
 };
+
+/** What Claude Code 2.1.332's default MCP runtime sends before `initialize`. */
+const DISCOVER = { jsonrpc: "2.0", id: 0, method: "server/discover", params: {} };
 
 const tempDirs: string[] = [];
 function tempDir(prefix: string): string {
@@ -100,16 +108,15 @@ function runWithInput(launcher: string, args: readonly string[], input: string, 
   };
 }
 
-/** The single stdout line must be the JSON-RPC error answering request `id` with `reason`. */
-function expectStartupError(run: Refusal, id: number | string, reason: string | RegExp): void {
-  expect(run.status, run.stderr).toBe(2);
-  expect(run.stdoutLines, run.stderr).toHaveLength(1);
-  const response = JSON.parse(run.stdoutLines[0] ?? "") as {
+/** `line` must be the JSON-RPC error answering request `id` with `reason`; returns the reason text. */
+function expectStartupErrorLine(line: string | undefined, id: number | string, reason: string | RegExp): string {
+  const response = JSON.parse(line ?? "") as {
     jsonrpc?: unknown;
     id?: unknown;
     result?: unknown;
     error?: { code?: unknown; message?: unknown; data?: unknown };
   };
+  expect(Object.keys(response).sort()).toEqual(["error", "id", "jsonrpc"]);
   expect(response.jsonrpc).toBe("2.0");
   expect(response.id).toBe(id);
   expect(response.result).toBeUndefined();
@@ -119,8 +126,23 @@ function expectStartupError(run: Refusal, id: number | string, reason: string | 
   const detail = message.slice("Causoryn could not start: ".length);
   if (typeof reason === "string") expect(detail).toBe(reason);
   else expect(detail).toMatch(reason);
-  // The same reason is logged on stderr for the host's log.
-  expect(run.stderr).toContain(`[causoryn-launcher] ${detail}`);
+  return detail;
+}
+
+/** stdout must hold exactly one JSON-RPC error per id in `ids`, in order, each with `reason`. */
+function expectStartupErrors(run: Refusal, ids: ReadonlyArray<number | string>, reason: string | RegExp): void {
+  expect(run.status, run.stderr).toBe(2);
+  expect(run.stdoutLines, run.stderr).toHaveLength(ids.length);
+  ids.forEach((id, index) => {
+    const detail = expectStartupErrorLine(run.stdoutLines[index], id, reason);
+    // The same reason is logged on stderr for the host's log.
+    expect(run.stderr).toContain(`[causoryn-launcher] ${detail}`);
+  });
+}
+
+/** The single stdout line must be the JSON-RPC error answering request `id` with `reason`. */
+function expectStartupError(run: Refusal, id: number | string, reason: string | RegExp): void {
+  expectStartupErrors(run, [id], reason);
 }
 
 describe("plugin-mcp-launcher answers the host's first request when it refuses to start", () => {
@@ -142,6 +164,84 @@ describe("plugin-mcp-launcher answers the host's first request when it refuses t
     const run = runWithInput(LAUNCHER, ["--expected-version", "9.9.9"], input);
     expectStartupError(run, "init-1", `version mismatch: expected 9.9.9, found ${PACKAGE_VERSION}`);
   });
+
+  it("answers every request up to initialize (server/discover first, as Claude Code sends it) and nothing after it", () => {
+    const input = [
+      JSON.stringify(DISCOVER),
+      JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 0 } }),
+      JSON.stringify({ jsonrpc: "2.0", id: null, method: "ping" }),
+      JSON.stringify({ jsonrpc: "2.0", id: "probe-1", method: "ping" }),
+      JSON.stringify(INITIALIZE),
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      "",
+    ].join("\n");
+    const run = runWithInput(LAUNCHER, ["--expected-version", "9.9.9"], input);
+    expectStartupErrors(run, [0, "probe-1", 1], `version mismatch: expected 9.9.9, found ${PACKAGE_VERSION}`);
+  });
+
+  it("answers the requests it got and exits 2 when stdin ends before initialize", () => {
+    const run = runWithInput(LAUNCHER, ["--expected-version", "9.9.9"], `${JSON.stringify(DISCOVER)}\n`);
+    expectStartupErrors(run, [0], `version mismatch: expected 9.9.9, found ${PACKAGE_VERSION}`);
+  });
+
+  it(
+    "stays up after answering server/discover, so the initialize the host sends next is answered too",
+    { timeout: 40_000 },
+    async () => {
+      const child = spawn(process.execPath, [LAUNCHER, "--expected-version", "9.9.9"], {
+        cwd: PKG_DIR,
+        env: cleanEnv(),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      const lines: string[] = [];
+      const waiters: Array<() => void> = [];
+      let buffer = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        buffer += chunk;
+        let newline = buffer.indexOf("\n");
+        while (newline >= 0) {
+          lines.push(buffer.slice(0, newline));
+          buffer = buffer.slice(newline + 1);
+          newline = buffer.indexOf("\n");
+          waiters.shift()?.();
+        }
+      });
+      let stderr = "";
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      const exited = new Promise<number | null>((resolve) => child.on("close", (code) => resolve(code)));
+      const lineCount = (count: number): Promise<void> =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`no stdout line ${String(count)}; stderr=${stderr}`)), 20_000);
+          const check = (): void => {
+            if (lines.length >= count) {
+              clearTimeout(timer);
+              resolve();
+            } else {
+              waiters.push(check);
+            }
+          };
+          check();
+        });
+      try {
+        // A host that waits for the server/discover answer before it sends initialize.
+        child.stdin.write(`${JSON.stringify(DISCOVER)}\n`);
+        await lineCount(1);
+        expect(child.exitCode, stderr).toBeNull();
+        child.stdin.write(`${JSON.stringify(INITIALIZE)}\n`);
+        await lineCount(2);
+        expect(await exited, stderr).toBe(2);
+      } finally {
+        child.kill("SIGKILL");
+      }
+      const reason = `version mismatch: expected 9.9.9, found ${PACKAGE_VERSION}`;
+      expect(lines).toHaveLength(2);
+      expectStartupErrorLine(lines[0], 0, reason);
+      expectStartupErrorLine(lines[1], 1, reason);
+      expect(buffer).toBe("");
+    },
+  );
 
   it("reports every refusal of the launcher the same way", () => {
     const request = `${JSON.stringify(INITIALIZE)}\n`;

@@ -253,7 +253,7 @@ sha256sum ~/.codex/config.toml   # after; restore the backup if formatting drift
 
 ## 6. `stdout` hygiene
 
-Every Causoryn entrypoint writes **only MCP JSON-RPC 2.0 frames** to `stdout`; all diagnostics go to `stderr` with a `[causoryn]` (or `[causoryn-launcher]`) prefix, so log lines never interfere with Codex's JSON-RPC pipe. The plugin-root launchers write nothing at all. When the plugin launcher refuses to start (Node.js older than 24, a version mismatch, a missing server bundle, a rejected `CAUSORYN_ASSET_ROOT`, …), it logs the reason to `stderr`, answers Codex's `initialize` request with the JSON-RPC error `-32000` `Causoryn could not start: <reason>` and exits with code `2`.
+Every Causoryn entrypoint writes **only MCP JSON-RPC 2.0 frames** to `stdout`; all diagnostics go to `stderr` with a `[causoryn]` (or `[causoryn-launcher]`) prefix, so log lines never interfere with Codex's JSON-RPC pipe. The plugin-root launchers write nothing at all. When the plugin launcher refuses to start (Node.js older than 24, a version mismatch, a missing server bundle, a rejected `CAUSORYN_ASSET_ROOT`, …), it logs the reason to `stderr`, answers every JSON-RPC request up to and including Codex's `initialize` with the JSON-RPC error `-32000` `Causoryn could not start: <reason>` and then exits with code `2`.
 
 ## 7. Troubleshooting
 

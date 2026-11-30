@@ -27,10 +27,12 @@
  * error (a process that just exits shows "connection closed"). Every refusal
  * (Node.js version, arguments, package.json, server bundle, CAUSORYN_ASSET_ROOT,
  * a bundle that fails to load) goes through `failStartup`: the reason goes to
- * stderr, the first JSON-RPC request on stdin is answered with error -32000
- * "Causoryn could not start: <reason>" on stdout, and the launcher exits 2. It
- * also exits 2 when stdin ends, or no request arrives within
- * STARTUP_ERROR_WAIT_MS. Nothing else is written to stdout.
+ * stderr, every JSON-RPC request on stdin (whatever its method; Claude Code
+ * sends `server/discover` before `initialize`) is answered with error -32000
+ * "Causoryn could not start: <reason>" on stdout, and the launcher exits 2 once
+ * the `initialize` answer is written. It also exits 2 when stdin ends, or no
+ * `initialize` arrives within STARTUP_ERROR_WAIT_MS. Nothing else is written to
+ * stdout.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -40,14 +42,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveAssetRootOverride } from "./lib/asset-root.mjs";
 import { checkSupportedNodeVersion } from "./lib/node-version-guard.mjs";
 
-/** How long a refused start waits for the host's first request before it exits. */
+/** How long a refused start waits for the host's `initialize` request before it exits. */
 const STARTUP_ERROR_WAIT_MS = 10_000;
 
 /** JSON-RPC server error code of a refused start (implementation-defined range). */
 const STARTUP_ERROR_CODE = -32000;
 
-/** The id of a JSON-RPC request line, or undefined for a notification, a response or anything else. */
-function requestIdOf(line) {
+/**
+ * The id and method of a JSON-RPC request line, or undefined for a
+ * notification, an `id: null` request, a response, a batch or anything else.
+ */
+function requestOf(line) {
   let message;
   try {
     message = JSON.parse(line);
@@ -56,42 +61,50 @@ function requestIdOf(line) {
   }
   if (typeof message !== "object" || message === null || Array.isArray(message)) return undefined;
   if (typeof message.method !== "string") return undefined;
-  return typeof message.id === "string" || typeof message.id === "number" ? message.id : undefined;
+  if (typeof message.id !== "string" && typeof message.id !== "number") return undefined;
+  return { id: message.id, method: message.method };
 }
 
 /**
- * Refuses the start visibly and never resolves: logs `reason` to stderr,
- * answers the host's first JSON-RPC request with error -32000, then exits 2.
- * Exits 2 without writing to stdout when stdin ends first or no request
- * arrives in time.
+ * Refuses the start visibly and never resolves: logs `reason` to stderr and
+ * answers every JSON-RPC request with error -32000 until the host's
+ * `initialize` request is answered, then exits 2. Hosts differ in what they
+ * send first (Claude Code's default runtime sends `server/discover` before
+ * `initialize`), so answering only the first request would leave `initialize`
+ * to a dead process. Also exits 2 when stdin ends (after the answers already
+ * written are flushed) or when no `initialize` arrives in time.
  */
 function failStartup(reason) {
   console.error(`[causoryn-launcher] ${reason}`);
   return new Promise(() => {
-    let settled = false;
-    const exit = () => {
-      if (settled) return;
-      settled = true;
-      process.exit(2);
-    };
+    const message = `Causoryn could not start: ${reason}`;
+    let finished = false;
+    let pendingWrites = 0;
+    const exit = () => process.exit(2);
     const timer = setTimeout(exit, STARTUP_ERROR_WAIT_MS);
-    // A host that already closed stdout cannot read the answer either.
-    process.stdout.on("error", () => process.exit(2));
+    // No more requests are answered; exit once the answers in flight are written.
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (pendingWrites === 0) exit();
+    };
+    // A host that already closed stdout cannot read the answers either.
+    process.stdout.on("error", exit);
     const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
     lines.on("line", (line) => {
-      if (settled) return;
-      const id = requestIdOf(line);
-      if (id === undefined) return;
-      settled = true;
-      clearTimeout(timer);
-      const response = {
-        jsonrpc: "2.0",
-        id,
-        error: { code: STARTUP_ERROR_CODE, message: `Causoryn could not start: ${reason}` },
-      };
-      process.stdout.write(`${JSON.stringify(response)}\n`, () => process.exit(2));
+      if (finished) return;
+      const request = requestOf(line);
+      if (request === undefined) return;
+      const response = { jsonrpc: "2.0", id: request.id, error: { code: STARTUP_ERROR_CODE, message } };
+      pendingWrites += 1;
+      process.stdout.write(`${JSON.stringify(response)}\n`, () => {
+        pendingWrites -= 1;
+        if (finished && pendingWrites === 0) exit();
+      });
+      if (request.method === "initialize") finish();
     });
-    lines.on("close", exit);
+    lines.on("close", finish);
   });
 }
 

@@ -253,7 +253,7 @@ sha256sum ~/.codex/config.toml   # sonrası; biçim kaydıysa yedeği geri yükl
 
 ## 6. `stdout` hijyeni
 
-Her Causoryn giriş noktası `stdout`'a **yalnızca MCP JSON-RPC 2.0 çerçeveleri** yazar; tüm tanılama çıktıları `[causoryn]` (veya `[causoryn-launcher]`) önekiyle `stderr`'e gider; böylece log satırları Codex'in JSON-RPC hattına asla karışmaz. Plugin kökü başlatıcıları hiçbir şey yazmaz. Plugin başlatıcısı başlamayı reddettiğinde (24'ten eski Node.js, sürüm uyuşmazlığı, eksik sunucu bundle'ı, reddedilen `CAUSORYN_ASSET_ROOT`, …) nedeni `stderr`'e yazar, Codex'in `initialize` isteğini `-32000` kodlu `Causoryn could not start: <reason>` JSON-RPC hatasıyla yanıtlar ve `2` koduyla çıkar.
+Her Causoryn giriş noktası `stdout`'a **yalnızca MCP JSON-RPC 2.0 çerçeveleri** yazar; tüm tanılama çıktıları `[causoryn]` (veya `[causoryn-launcher]`) önekiyle `stderr`'e gider; böylece log satırları Codex'in JSON-RPC hattına asla karışmaz. Plugin kökü başlatıcıları hiçbir şey yazmaz. Plugin başlatıcısı başlamayı reddettiğinde (24'ten eski Node.js, sürüm uyuşmazlığı, eksik sunucu bundle'ı, reddedilen `CAUSORYN_ASSET_ROOT`, …) nedeni `stderr`'e yazar, Codex'in `initialize` isteği dahil ona kadar gelen her JSON-RPC isteğini `-32000` kodlu `Causoryn could not start: <reason>` JSON-RPC hatasıyla yanıtlar ve ardından `2` koduyla çıkar.
 
 ## 7. Sorun giderme
 
