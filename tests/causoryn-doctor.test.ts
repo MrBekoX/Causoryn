@@ -871,6 +871,8 @@ describe("doctor: npx launch advisory (npm's sh lookup, POSIX)", { timeout: 30_0
       ["npm", ["exec", "causoryn"]],
       ["/usr/bin/npm", ["--yes", "x", "causoryn"]],
       ["npm", ["--prefix=~/", "exec", "--", "causoryn"]],
+      ["npm", ["--prefix", "/opt/tools", "exec", "causoryn"]],
+      ["npm", ["-C", "/opt/tools", "--loglevel", "silent", "x", "causoryn"]],
     ] as const) {
       expect(isNpxLaunchCommand(command, args), `${command} ${args.join(" ")}`).toBe(true);
     }
@@ -878,6 +880,7 @@ describe("doctor: npx launch advisory (npm's sh lookup, POSIX)", { timeout: 30_0
       ["node", ["/opt/causoryn/scripts/causoryn.mjs", "mcp"]],
       ["/usr/bin/node", ["npx"]],
       ["npm", ["run", "exec"]],
+      ["npm", ["--prefix", "exec", "run", "x"]],
       ["npm", []],
       ["npm", "exec"],
       ["npxx", []],

@@ -646,17 +646,39 @@ export function isNodeExecutableCommand(command: unknown): command is string {
   return base === "node" || base === "node.exe";
 }
 
+/** npm options written before the command that take their value as the next argument. */
+const NPM_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
+  "--prefix",
+  "-C",
+  "--userconfig",
+  "--globalconfig",
+  "--cache",
+  "--registry",
+  "--workspace",
+  "-w",
+  "--loglevel",
+]);
+
 /**
  * Whether a host entry starts the server through npm exec: `npx ...`, or
- * `npm exec ...` / `npm x ...` (the first argument that is not an option).
+ * `npm exec ...` / `npm x ...` (the first argument that is neither an option
+ * nor the value of one of NPM_OPTIONS_WITH_VALUE).
  */
 export function isNpxLaunchCommand(command: unknown, args: unknown): boolean {
   if (typeof command !== "string") return false;
   const base = commandBaseName(command);
   if (base === "npx") return true;
   if (base !== "npm" || !Array.isArray(args)) return false;
-  const subcommand: unknown = args.find((arg: unknown) => typeof arg !== "string" || !arg.startsWith("-"));
-  return subcommand === "exec" || subcommand === "x";
+  for (let index = 0; index < args.length; index += 1) {
+    const arg: unknown = args[index];
+    if (typeof arg !== "string") return false;
+    if (NPM_OPTIONS_WITH_VALUE.has(arg)) {
+      index += 1;
+      continue;
+    }
+    if (!arg.startsWith("-")) return arg === "exec" || arg === "x";
+  }
+  return false;
 }
 
 function checkEntrypointExists(command: unknown, args: unknown): boolean | null {
