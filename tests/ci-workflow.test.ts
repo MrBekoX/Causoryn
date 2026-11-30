@@ -260,7 +260,10 @@ function isPublishVerifyStep(step: WorkflowStep): boolean {
  * `run:` scripts of release.yml are executed here against fixture artifacts.
  * They need bash with GNU coreutils/findutils/diffutils (`sha256sum`, `find -printf`, `cmp`):
  * present on Linux runners and in Git Bash; the behavioral cases are skipped
- * where they are missing (e.g. BSD userland on macOS).
+ * where they are missing (e.g. BSD userland on macOS). On Windows only the
+ * shell the GitHub runner uses for `shell: bash` (Git Bash / MSYS2, or Cygwin)
+ * counts: a `bash` that resolves to WSL runs the steps in a Linux VM whose
+ * files in the Windows temp directory cannot be removed afterwards (EPERM).
  */
 const GNU_BASH_AVAILABLE = ((): boolean => {
   const probe = spawnSync(
@@ -269,11 +272,12 @@ const GNU_BASH_AVAILABLE = ((): boolean => {
       "--noprofile",
       "--norc",
       "-c",
-      "command -v sha256sum >/dev/null && command -v cmp >/dev/null && find . -maxdepth 0 -printf '' && grep -Fxq x <<< x",
+      "command -v sha256sum >/dev/null && command -v cmp >/dev/null && find . -maxdepth 0 -printf '' && grep -Fxq x <<< x && uname -s",
     ],
     { encoding: "utf8", shell: false, timeout: 15_000 },
   );
-  return probe.status === 0;
+  if (probe.status !== 0) return false;
+  return process.platform !== "win32" || /^(MINGW|MSYS|CYGWIN)/.test(probe.stdout.trim());
 })();
 
 interface BashStepResult {
