@@ -633,8 +633,10 @@ describe("writeDocumentation (izinli output dizinine atomik yazma)", () => {
     // Hedef, izinli dizinde DÜZENLİ dosya olarak yazılmış olmalı (kanonik realpath).
     expect(result.path).toBe(path.join(realpathSync(outputDir), EXPORT_DEFAULT_FILE_NAMES.json));
     expect(existsSync(target)).toBe(true);
-    expect(lstatSync(target).isSymbolicLink()).toBe(false);
+    // Read first, then check the link: an lstat-then-read pair on one path is
+    // a check/use race pattern (CodeQL js/file-system-race).
     expect(readFileSync(target, "utf8")).toBe(serializeDocumentation(snapshot, "json"));
+    expect(lstatSync(target).isSymbolicLink()).toBe(false);
     // CAU-08: the planted entry is not this export's temp file, so it is
     // left in place (formerly the export removed it); the export leaves
     // no temp file of its own.
