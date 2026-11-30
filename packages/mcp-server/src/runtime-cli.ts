@@ -2431,6 +2431,20 @@ export function attachMcpRootsWorkspaceBinder(
     return true;
   };
 
+  /**
+   * One queue for every binding change. A roots/list sync and a Codex
+   * sandbox-state binding (both active only with --allow-cwd and
+   * --bind-codex-sandbox-cwd) never interleave, so the bound context,
+   * `currentBoundRoot` and `sandboxBoundRoot` always change together, and in
+   * the order the requests arrived.
+   */
+  let bindingQueue: Promise<void> = Promise.resolve();
+  const serializeBinding = (task: () => Promise<void>): Promise<void> => {
+    const next = bindingQueue.then(task);
+    bindingQueue = next.catch(() => undefined);
+    return next;
+  };
+
   let inFlight: Promise<void> | null = null;
   let pendingResync = false;
 
@@ -2447,7 +2461,7 @@ export function attachMcpRootsWorkspaceBinder(
     if (inFlight !== null) {
       return inFlight;
     }
-    inFlight = (async (): Promise<void> => {
+    inFlight = serializeBinding(async (): Promise<void> => {
       try {
         while (pendingResync || !initialSyncDone) {
           const wasForced = pendingResync;
@@ -2464,7 +2478,7 @@ export function attachMcpRootsWorkspaceBinder(
       } finally {
         inFlight = null;
       }
-    })();
+    });
     return inFlight;
   };
 
@@ -2554,15 +2568,11 @@ export function attachMcpRootsWorkspaceBinder(
     dynamicContext.startDeferredIndex?.();
   };
 
-  // Serialized: concurrent first tools/calls bind once; later calls take the fast path.
-  let sandboxQueue: Promise<void> = Promise.resolve();
+  // Serialized with the roots/list sync: concurrent first tools/calls bind
+  // once; later calls take the fast path.
   const syncFromCodexSandboxState = (
     meta: Readonly<Record<string, unknown>> | undefined,
-  ): Promise<void> => {
-    const next = sandboxQueue.then(() => applyCodexSandboxState(meta));
-    sandboxQueue = next.catch(() => undefined);
-    return next;
-  };
+  ): Promise<void> => serializeBinding(() => applyCodexSandboxState(meta));
 
   const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
     "causoryn_status",
