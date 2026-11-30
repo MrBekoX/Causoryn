@@ -21,6 +21,8 @@ export {
   type CommandProcessorHive,
   type DirectoryOwnershipProbe,
   type DoctorAutoRunValue,
+  type DoctorDataDirAclCheck,
+  type DoctorDataDirAclFinding,
   type DoctorHostStatus,
   type DoctorIgnoreDiscoveryCheck,
   type DoctorIgnoreDiscoveryNotice,
@@ -45,6 +47,7 @@ export {
   type StagePersistentRuntimeResult,
   type ToolchainProbeFn,
   type ToolchainProbeOutcome,
+  type WindowsAclReader,
 } from "./types.js";
 
 export {

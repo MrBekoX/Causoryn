@@ -1,10 +1,13 @@
+import { spawnSync } from "node:child_process";
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -585,5 +588,172 @@ describe("doctor: Windows launch checks (Command Processor AutoRun, PATH entries
       expect(report.windowsLaunch.status, platform).toBe("skipped");
       expect(formatDoctorReportText(report, [...clients])).not.toContain("[Windows Launch]");
     }
+  });
+});
+
+describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, () => {
+  const baseOptions = (sandbox: string) => {
+    const fakeHome = path.join(sandbox, "home");
+    mkdirSync(fakeHome, { recursive: true });
+    return {
+      homeDir: fakeHome,
+      codexHomeDir: path.join(fakeHome, ".codex"),
+      packageRoot: createFakePkg(sandbox),
+      nodeVersion: "24.10.0",
+      probeToolchain: supportedToolchainProbe,
+    };
+  };
+
+  /** `~/.causoryn` with one workspace (exports, graph.sqlite + WAL) and an unrelated file. */
+  const makeDataDir = (home: string) => {
+    const base = path.join(home, ".causoryn");
+    const workspaces = path.join(base, "workspaces");
+    const workspace = path.join(workspaces, "app-aaaaaaaaaaaa");
+    mkdirSync(path.join(workspace, "exports"), { recursive: true });
+    writeFileSync(path.join(workspace, "graph.sqlite"), "db", "utf8");
+    writeFileSync(path.join(workspace, "graph.sqlite-wal"), "wal", "utf8");
+    writeFileSync(path.join(workspace, "notes.txt"), "x", "utf8");
+    return { base, workspaces, workspace };
+  };
+
+  const privateReader = (seen: string[][]) => (paths: readonly string[]) => {
+    seen.push([...paths]);
+    return { ok: true as const, results: paths.map(() => ({ state: "private" as const })) };
+  };
+
+  it("reports OK when every data path is private, reading all of them at once and changing nothing", () => {
+    const sandbox = createTempDir("acl-ok");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const seen: string[][] = [];
+    const before = snapshotTree(options.homeDir);
+    const report = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader(seen) });
+    expect(snapshotTree(options.homeDir)).toEqual(before);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual([
+      dirs.base,
+      dirs.workspaces,
+      dirs.workspace,
+      path.join(dirs.workspace, "exports"),
+      path.join(dirs.workspace, "graph.sqlite"),
+      path.join(dirs.workspace, "graph.sqlite-wal"),
+    ]);
+    expect(report.dataDirAcl.status).toBe("ok");
+    expect(report.dataDirAcl.refused).toEqual([]);
+    expect(report.dataDirAcl.dataDirs).toEqual([dirs.base]);
+    expect(formatDoctorReportText(report)).toContain("[Data Directory ACL] OK");
+  });
+
+  it("warns about a path another account may write, without changing the overall status", () => {
+    const sandbox = createTempDir("acl-warn");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const reason = "its DACL lets S-1-5-11 (Authenticated Users) write, delete or re-permission it (access mask 0x1301bf)";
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths) => ({
+        ok: true,
+        results: paths.map((p) => (p === dirs.workspace ? { state: "refused" as const, reason } : { state: "private" as const })),
+      }),
+    });
+    const baseline = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader([]) });
+    expect(report.dataDirAcl.status).toBe("warn");
+    expect(report.dataDirAcl.refused).toEqual([{ path: dirs.workspace, reason }]);
+    expect(report.dataDirAcl.detail).toContain("refuses to start");
+    expect(report.overallStatus).toBe(baseline.overallStatus);
+    expect(report.healthy).toBe(baseline.healthy);
+    const text = formatDoctorReportText(report);
+    expect(text).toContain("[Data Directory ACL] WARN");
+    expect(text).toContain(`${dirs.workspace}: ${reason}`);
+    expect(text).not.toMatch(/[çğıöşüÇĞİÖŞÜ]/);
+  });
+
+  it("refuses links and database files with a second hard link without reading their ACL", () => {
+    const sandbox = createTempDir("acl-links");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const target = path.join(sandbox, "elsewhere");
+    mkdirSync(target, { recursive: true });
+    const linked = path.join(dirs.workspaces, "linked-bbbbbbbbbbbb");
+    symlinkSync(target, linked, "junction");
+    linkSync(path.join(dirs.workspace, "graph.sqlite"), path.join(target, "copy.sqlite"));
+    const seen: string[][] = [];
+    const report = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader(seen) });
+    expect(report.dataDirAcl.status).toBe("warn");
+    const refusedPaths = report.dataDirAcl.refused.map((entry) => entry.path);
+    expect(refusedPaths).toContain(linked);
+    expect(refusedPaths).toContain(path.join(dirs.workspace, "graph.sqlite"));
+    expect(report.dataDirAcl.refused.find((entry) => entry.path === linked)?.reason).toMatch(/symbolic link or junction/);
+    expect(
+      report.dataDirAcl.refused.find((entry) => entry.path === path.join(dirs.workspace, "graph.sqlite"))?.reason,
+    ).toMatch(/hard links/);
+    expect(seen.flat()).not.toContain(linked);
+    expect(seen.flat()).not.toContain(path.join(dirs.workspace, "graph.sqlite"));
+  });
+
+  it("warns when the check cannot run (the server would refuse to start)", () => {
+    const sandbox = createTempDir("acl-fail");
+    const options = baseOptions(sandbox);
+    makeDataDir(options.homeDir);
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: () => ({ ok: false, failure: "Windows PowerShell could not be started (ENOENT)" }),
+    });
+    expect(report.dataDirAcl.status).toBe("warn");
+    expect(report.dataDirAcl.detail).toContain("could not run");
+    expect(report.dataDirAcl.detail).toContain("ENOENT");
+  });
+
+  it("also checks ZCODE_PLUGIN_DATA when it is set", () => {
+    const sandbox = createTempDir("acl-zcode");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const zcodeData = path.join(sandbox, "zcode-data");
+    mkdirSync(zcodeData, { recursive: true });
+    const seen: string[][] = [];
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: { ZCODE_PLUGIN_DATA: zcodeData },
+      readWindowsAcls: privateReader(seen),
+    });
+    expect(report.dataDirAcl.dataDirs).toEqual([dirs.base, zcodeData]);
+    expect(seen[0]).toContain(zcodeData);
+  });
+
+  it("is skipped off Windows and when no data directory exists, without reading any ACL", () => {
+    const sandbox = createTempDir("acl-skip");
+    const options = baseOptions(sandbox);
+    const reader = (): never => {
+      throw new Error("no ACL may be read");
+    };
+    const empty = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: reader });
+    expect(empty.dataDirAcl.status).toBe("skipped");
+    expect(formatDoctorReportText(empty)).not.toContain("[Data Directory ACL]");
+    makeDataDir(options.homeDir);
+    for (const platform of ["linux", "darwin"] as const) {
+      const report = runDoctor({ ...options, platform, env: {}, readWindowsAcls: reader });
+      expect(report.dataDirAcl.status, platform).toBe("skipped");
+      expect(formatDoctorReportText(report)).not.toContain("[Data Directory ACL]");
+    }
+  });
+
+  it.runIf(process.platform === "win32")("reads the real ACLs on Windows: private is OK, an Authenticated Users entry warns", () => {
+    const sandbox = createTempDir("acl-real");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const ok = runDoctor({ ...options, env: {} });
+    expect(ok.dataDirAcl.status, ok.dataDirAcl.detail).toBe("ok");
+    const icacls = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
+    const grant = spawnSync(icacls, [dirs.workspace, "/grant", "*S-1-5-11:(OI)(CI)M"], { shell: false, windowsHide: true });
+    expect(grant.status).toBe(0);
+    const warn = runDoctor({ ...options, env: {} });
+    expect(warn.dataDirAcl.status).toBe("warn");
+    const refusedWorkspace = warn.dataDirAcl.refused.find((entry) => entry.path === dirs.workspace);
+    expect(refusedWorkspace?.reason).toContain("S-1-5-11 (Authenticated Users)");
   });
 });

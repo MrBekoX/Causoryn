@@ -4,6 +4,7 @@ import {
   constants as fsConstants,
   existsSync,
   fstatSync,
+  lstatSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -45,6 +46,8 @@ import {
   type CommandProcessorAutoRunReader,
   type CommandProcessorHive,
   type DoctorAutoRunValue,
+  type DoctorDataDirAclCheck,
+  type DoctorDataDirAclFinding,
   type DoctorHostStatus,
   type DoctorIgnoreDiscoveryCheck,
   type DoctorIgnoreDiscoveryNotice,
@@ -61,7 +64,9 @@ import {
   type SidecarToolchainId,
   type ToolchainProbeFn,
   type ToolchainProbeOutcome,
+  type WindowsAclReader,
 } from "./types.js";
+import { inspectWindowsAcls, WINDOWS_POWERSHELL_RELATIVE_PATH, type WindowsAclInspection } from "./windows-acl.js";
 
 /**
  * Salt-okunur sağlık ve hizalama denetçisi (`causoryn doctor`, K-021).
@@ -870,13 +875,13 @@ const SHARED_INDEX_FILE_NAME = "graph.sqlite";
 const SQLITE_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
 
 /**
- * `workspaces/` directories that may hold per-workspace data dirs: the default
- * `~/.causoryn` data root and, when the environment applies, `ZCODE_PLUGIN_DATA`.
+ * The data roots doctor inspects: the default `~/.causoryn` and, when the
+ * environment applies, `ZCODE_PLUGIN_DATA` (deduplicated, in that order).
  */
-export function resolveLegacyIndexScanDirs(
+function resolveDataDirRoots(
   homeDir: string,
-  explicitHomeProvided = false,
-  env: NodeJS.ProcessEnv = process.env,
+  explicitHomeProvided: boolean,
+  env: NodeJS.ProcessEnv,
 ): string[] {
   const roots = [path.join(homeDir, ".causoryn")];
   if (!explicitHomeProvided || env !== process.env) {
@@ -891,16 +896,27 @@ export function resolveLegacyIndexScanDirs(
     }
   }
   const seen = new Set<string>();
-  const dirs: string[] = [];
+  const unique: string[] = [];
   for (const root of roots) {
-    const dir = path.join(root, "workspaces");
-    const key = process.platform === "win32" ? dir.toLowerCase() : dir;
+    const key = process.platform === "win32" ? root.toLowerCase() : root;
     if (!seen.has(key)) {
       seen.add(key);
-      dirs.push(dir);
+      unique.push(root);
     }
   }
-  return dirs;
+  return unique;
+}
+
+/**
+ * `workspaces/` directories that may hold per-workspace data dirs: the default
+ * `~/.causoryn` data root and, when the environment applies, `ZCODE_PLUGIN_DATA`.
+ */
+export function resolveLegacyIndexScanDirs(
+  homeDir: string,
+  explicitHomeProvided = false,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  return resolveDataDirRoots(homeDir, explicitHomeProvided, env).map((root) => path.join(root, "workspaces"));
 }
 
 function readDirEntries(dir: string): Dirent[] | null {
@@ -1224,6 +1240,147 @@ function inspectWindowsLaunch(params: {
   return { status: "warn", autoRun, relativePathEntries, detail: parts.join(" ") };
 }
 
+/** The workspace index files the server checks: graph.sqlite, graph.schema-<N>.sqlite and their side files. */
+const WORKSPACE_INDEX_FILE_PATTERN = /^graph(?:\.schema-\d+)?\.sqlite(?:-wal|-shm|-journal)?$/;
+
+/** Upper bound of the paths whose ACL doctor reads (the rest is reported as not checked). */
+const DATA_DIR_ACL_MAX_PATHS = 512;
+
+/**
+ * Reads the Windows ACL of each path with Windows PowerShell
+ * (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`, no shell,
+ * the paths in an environment variable), as the MCP server does when it
+ * starts. Off Windows it reports that it cannot run. Read-only.
+ */
+export function readWindowsDataPathAcls(paths: readonly string[]): WindowsAclInspection {
+  if (process.platform !== "win32") return { ok: false, failure: "this process is not running on Windows" };
+  return inspectWindowsAcls(paths, {
+    powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH),
+    env: buildDoctorProbeEnv(process.env),
+  });
+}
+
+/**
+ * The paths of one data root the server checks, in order: the root, its
+ * `workspaces` directory, each workspace directory, its `exports` and its
+ * index files. Links (symbolic links, junctions) and index files with a
+ * second hard link are refused here, without reading their ACL, as the
+ * server refuses them.
+ */
+function collectDataRootAclTargets(root: string, toRead: string[], refused: DoctorDataDirAclFinding[]): void {
+  const classify = (target: string, expectDirectory: boolean): "read" | "skip" => {
+    let st;
+    try {
+      st = lstatSync(target);
+    } catch {
+      return "skip";
+    }
+    if (st.isSymbolicLink()) {
+      refused.push({ path: target, reason: "it is a symbolic link or junction (the server refuses links in the data directory)" });
+      return "skip";
+    }
+    if (expectDirectory !== st.isDirectory()) return "skip";
+    if (!expectDirectory && st.nlink > 1) {
+      refused.push({
+        path: target,
+        reason: `it has ${String(st.nlink)} hard links (another path could read or replace the index; the server refuses it)`,
+      });
+      return "skip";
+    }
+    toRead.push(target);
+    return "read";
+  };
+  if (classify(root, true) !== "read") return;
+  const workspacesDir = path.join(root, "workspaces");
+  if (classify(workspacesDir, true) !== "read") return;
+  const entries = (readDirEntries(workspacesDir) ?? []).map((entry) => entry.name).sort();
+  for (const name of entries) {
+    const workspaceDir = path.join(workspacesDir, name);
+    if (classify(workspaceDir, true) !== "read") continue;
+    classify(path.join(workspaceDir, "exports"), true);
+    const files = (readDirEntries(workspaceDir) ?? [])
+      .map((entry) => entry.name)
+      .filter((fileName) => WORKSPACE_INDEX_FILE_PATTERN.test(fileName))
+      .sort();
+    for (const fileName of files) classify(path.join(workspaceDir, fileName), false);
+  }
+}
+
+/**
+ * Advisory Windows check of the data directory ACLs (see
+ * `DoctorDataDirAclCheck`): the same verdict the MCP server reaches when it
+ * starts. Read-only; one PowerShell run.
+ */
+function inspectDataDirAcl(params: {
+  readonly platform: NodeJS.Platform;
+  readonly dataRoots: readonly string[];
+  readonly readAcls: WindowsAclReader;
+}): DoctorDataDirAclCheck {
+  const skipped = (detail: string): DoctorDataDirAclCheck => ({
+    status: "skipped",
+    dataDirs: [],
+    checkedPaths: 0,
+    refused: [],
+    detail,
+  });
+  if (params.platform !== "win32") {
+    return skipped("Not Windows: the MCP server checks the data directory's owner and mode when it starts.");
+  }
+  const dataDirs = params.dataRoots.filter((root) => existsSync(root) || isLink(root));
+  if (dataDirs.length === 0) {
+    return skipped("No data directory exists yet; the MCP server creates it and checks its Windows ACL on its first start.");
+  }
+  const refused: DoctorDataDirAclFinding[] = [];
+  const collected: string[] = [];
+  for (const root of dataDirs) collectDataRootAclTargets(root, collected, refused);
+  const toRead = collected.slice(0, DATA_DIR_ACL_MAX_PATHS);
+  const notChecked = collected.length - toRead.length;
+  const notCheckedText =
+    notChecked > 0 ? ` ${String(notChecked)} more paths were not checked (doctor reads at most ${String(DATA_DIR_ACL_MAX_PATHS)}).` : "";
+  const advisory = " This advisory check does not change the overall status.";
+
+  const inspection = toRead.length === 0 ? { ok: true as const, results: [] } : params.readAcls(toRead);
+  if (!inspection.ok) {
+    return {
+      status: "warn",
+      dataDirs,
+      checkedPaths: 0,
+      refused,
+      detail: `The Windows ACL check could not run (${inspection.failure}); the MCP server refuses to start when it cannot check the data directory.${advisory}`,
+    };
+  }
+  inspection.results.forEach((result, index) => {
+    if (result.state === "refused") refused.push({ path: toRead[index] as string, reason: result.reason });
+  });
+  if (refused.length > 0) {
+    return {
+      status: "warn",
+      dataDirs,
+      checkedPaths: toRead.length,
+      refused,
+      detail:
+        "The MCP server refuses to start with these data paths: another account owns them or may write them, so another local user could read or replace the index. Allow only your account, SYSTEM and Administrators to write them, or move the data directory inside your user profile." +
+        notCheckedText +
+        advisory,
+    };
+  }
+  return {
+    status: "ok",
+    dataDirs,
+    checkedPaths: toRead.length,
+    refused,
+    detail: `The data directory is private: its owner is the current user, SYSTEM or Administrators and only they may write it (${String(toRead.length)} paths checked).${notCheckedText}`,
+  };
+}
+
+function isLink(target: string): boolean {
+  try {
+    return lstatSync(target).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 export type DoctorOverallStatus = "HEALTHY" | "DEGRADED" | "NOT CONFIGURED" | "UNHEALTHY";
 
 export type DoctorReportWithStatus = DoctorReport & {
@@ -1335,6 +1492,11 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     readAutoRun:
       options.readCommandProcessorAutoRun ?? ((hive) => readCommandProcessorAutoRun(hive, effectiveEnv)),
   });
+  const dataDirAcl = inspectDataDirAcl({
+    platform,
+    dataRoots: resolveDataDirRoots(homeDir, explicitHomeProvided, effectiveEnv),
+    readAcls: options.readWindowsAcls ?? readWindowsDataPathAcls,
+  });
 
   const baseReport: DoctorReport = {
     healthy: false,
@@ -1346,6 +1508,7 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     legacyIndexFiles,
     ignoreDiscovery,
     windowsLaunch,
+    dataDirAcl,
   };
   const { overallStatus, configuredCount } = computeDoctorOverallStatus(baseReport, targetClients);
   const healthy = overallStatus === "HEALTHY";
@@ -1445,6 +1608,14 @@ export function formatDoctorReportText(
     }
     for (const entry of windowsLaunch.relativePathEntries) {
       lines.push(`  - PATH entry not fully qualified: ${JSON.stringify(entry)}`);
+    }
+  }
+  const dataDirAcl = report.dataDirAcl;
+  if (dataDirAcl.status !== "skipped") {
+    lines.push("");
+    lines.push(`[Data Directory ACL] ${dataDirAcl.status.toUpperCase()} — ${dataDirAcl.detail}`);
+    for (const finding of dataDirAcl.refused) {
+      lines.push(`  - ${finding.path}: ${finding.reason}`);
     }
   }
   return `${lines.join("\n")}\n`;

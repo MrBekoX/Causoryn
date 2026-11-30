@@ -2,6 +2,8 @@ import { readFileSync, type Stats } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { WindowsAclInspection } from "./windows-acl.js";
+
 /**
  * Ortak tipler, sabitler ve hata sınıfları (`packages/causoryn`, K-021).
  */
@@ -355,6 +357,33 @@ export interface DoctorWindowsLaunchCheck {
   readonly detail: string;
 }
 
+/** A data path the Windows ACL check refused, and why (the reason never names the current user). */
+export interface DoctorDataDirAclFinding {
+  readonly path: string;
+  readonly reason: string;
+}
+
+/**
+ * Advisory Windows check of the data directory (F41 / F48): the same verdict
+ * the MCP server reaches when it starts, for the default data directory
+ * (`~/.causoryn`) and `ZCODE_PLUGIN_DATA`, their `workspaces` directories,
+ * each workspace directory, its `exports` and its index files. `skipped` off
+ * Windows and when no data directory exists yet. A `warn` does not change
+ * `overallStatus` or the exit code.
+ */
+export interface DoctorDataDirAclCheck {
+  readonly status: "ok" | "warn" | "skipped";
+  /** The data directories that exist and were checked. */
+  readonly dataDirs: readonly string[];
+  /** How many paths had their ACL read. */
+  readonly checkedPaths: number;
+  readonly refused: readonly DoctorDataDirAclFinding[];
+  readonly detail: string;
+}
+
+/** Reads and evaluates the Windows ACL of each path (one PowerShell run; injectable for tests). */
+export type WindowsAclReader = (paths: readonly string[]) => WindowsAclInspection;
+
 export interface DoctorReport {
   readonly healthy: boolean;
   readonly version: string;
@@ -365,6 +394,7 @@ export interface DoctorReport {
   readonly legacyIndexFiles: DoctorLegacyIndexCheck;
   readonly ignoreDiscovery: DoctorIgnoreDiscoveryCheck;
   readonly windowsLaunch: DoctorWindowsLaunchCheck;
+  readonly dataDirAcl: DoctorDataDirAclCheck;
 }
 
 export interface DoctorOptions {
@@ -378,6 +408,8 @@ export interface DoctorOptions {
   readonly probeToolchain?: ToolchainProbeFn | undefined;
   /** Registry reader for the Command Processor AutoRun check (default: `reg.exe query`, Windows only). */
   readonly readCommandProcessorAutoRun?: CommandProcessorAutoRunReader | undefined;
+  /** ACL reader for the data directory check (default: Windows PowerShell, Windows only). */
+  readonly readWindowsAcls?: WindowsAclReader | undefined;
 }
 
 export interface CliIo {
