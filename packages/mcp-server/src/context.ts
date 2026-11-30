@@ -168,8 +168,10 @@ export interface CausorynContext {
   readonly historyMaxFreshAnalyses?: number;
   /**
    * Warnings about how this context was configured (an ignore discovery that ran
-   * out of a work budget, see ignore-discovery-notice.ts); causoryn_status and
-   * every index job report them. Absent or empty when there is nothing to say.
+   * out of a work budget, see ignore-discovery-notice.ts), which causoryn_status
+   * and every index job report, followed by the launch warnings of
+   * ContextOverrides (causoryn_status only). Absent or empty when there is
+   * nothing to say.
    */
   readonly startupWarnings?: readonly string[];
 }
@@ -194,6 +196,13 @@ export interface ContextOverrides {
    * precedence over `CAUSORYN_HISTORY_MAX_ANALYSES` and the tool defaults.
    */
   readonly historyMaxFreshAnalyses?: number;
+  /**
+   * Warnings about how this process was started (the shell npm ran for npx, see
+   * npx-shell-tripwire.ts), appended to the startup warnings that
+   * causoryn_status reports. They are not about the configuration, so index
+   * jobs do not repeat them.
+   */
+  readonly launchWarnings?: readonly string[];
 }
 
 /**
@@ -209,7 +218,8 @@ export function createCausorynContext(
 ): CausorynContext {
   const config = parseCausorynServerConfig(rawConfig);
   // Recorded against the configuration object buildWorkspaceAutoConfig returned.
-  const startupWarnings = ignoreDiscoveryWarningsOf(rawConfig);
+  const configWarnings = ignoreDiscoveryWarningsOf(rawConfig);
+  const startupWarnings = Object.freeze([...configWarnings, ...(overrides.launchWarnings ?? [])]);
   if (
     overrides.historyMaxFreshAnalyses !== undefined &&
     (!Number.isSafeInteger(overrides.historyMaxFreshAnalyses) || overrides.historyMaxFreshAnalyses < 0)
@@ -255,7 +265,7 @@ export function createCausorynContext(
       indexService,
       policy,
       clock,
-      ...(startupWarnings.length === 0 ? {} : { configWarnings: startupWarnings }),
+      ...(configWarnings.length === 0 ? {} : { configWarnings }),
     });
 
     // Sprint-3 C6/C8: export çıktı yetkilendirmesi — explicit beyanlı liste
