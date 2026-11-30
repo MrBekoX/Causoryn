@@ -66,6 +66,12 @@ export default function setup(): () => void {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    try {
+      rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      // A process a test started may still hold a file; the run's result does not depend on it.
+      const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
+      console.warn(`private temp root: could not remove ${root} (${code}); remove it by hand`);
+    }
   };
 }
