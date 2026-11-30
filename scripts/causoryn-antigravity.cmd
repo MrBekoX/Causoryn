@@ -22,6 +22,13 @@ rem pinned package and the server's flags) are constant and forwarded as they ar
 rem cmd.exe parses them once more. Nothing is written to stdout, which carries the
 rem MCP protocol.
 setlocal EnableExtensions DisableDelayedExpansion
+rem A drive-relative PATH entry (C:bin, C:.) is resolved against the current
+rem directory of that drive, which Antigravity passes on from the shell it was
+rem started in (the hidden =C: variables), and cd /d changes it only for the
+rem plugin root's drive. Every drive whose current directory is not its root is
+rem reset to the root first (%%~fD is computed from the name; only such a drive is
+rem touched).
+for %%D in (A:. B:. C:. D:. E:. F:. G:. H:. I:. J:. K:. L:. M:. N:. O:. P:. Q:. R:. S:. T:. U:. V:. W:. X:. Y:. Z:.) do if /i not "%%~fD"=="%%~dD\" cd %%~dD\ 2>nul
 cd /d "%~dp0.." || exit /b 2
 set CAUSORYN_LF=^
 
@@ -55,4 +62,7 @@ if not defined CAUSORYN_OK (
   echo [causoryn-antigravity] refusing to start: PLUGIN_DATA must be a fully qualified local path; Antigravity sets it to the plugin's data directory 1>&2
   exit /b 2
 )
-npx -y --ignore-scripts --prefix "%CAUSORYN_PREFIX%" %*
+rem The launcher's own variables are removed before npx starts. cmd.exe expands
+rem the whole line when it reads it, so the npx command still gets the checked
+rem prefix.
+set "CAUSORYN_LF=" & set "CAUSORYN_OK=" & set "CAUSORYN_PREFIX=" & npx -y --ignore-scripts --prefix "%CAUSORYN_PREFIX%" %*

@@ -176,6 +176,19 @@ function plantRepository(sandbox: string): { readonly repo: string; readonly mar
   return { repo, marker };
 }
 
+/** A directory holding only a planted `node` (node.cmd / node.bat on Windows) that writes `marker`. */
+function plantNodeIn(dir: string, marker: string): void {
+  mkdirSync(dir, { recursive: true });
+  if (IS_WINDOWS) {
+    for (const name of ["node.cmd", "node.bat"]) {
+      writeFileSync(path.join(dir, name), `@echo off\r\necho planted ${name}>> "${marker}"\r\n`);
+    }
+  } else {
+    writeFileSync(path.join(dir, "node"), `#!/bin/sh\necho planted node >> '${marker}'\n`);
+    chmodSync(path.join(dir, "node"), 0o755);
+  }
+}
+
 /**
  * The child environment: PATH as given, the few variables a Windows process
  * needs, and nothing else. NoDefaultCurrentDirectoryInExePath stays unset
@@ -364,19 +377,6 @@ describe("plugin-root launcher run as Codex runs it", () => {
     expect(seen?.argv, where).toEqual(entry.args);
   }
 
-  /** A directory holding only a planted `node` (node.cmd / node.bat on Windows) that writes `marker`. */
-  function plantNodeIn(dir: string, marker: string): void {
-    mkdirSync(dir, { recursive: true });
-    if (IS_WINDOWS) {
-      for (const name of ["node.cmd", "node.bat"]) {
-        writeFileSync(path.join(dir, name), `@echo off\r\necho planted ${name}>> "${marker}"\r\n`);
-      }
-    } else {
-      writeFileSync(path.join(dir, "node"), `#!/bin/sh\necho planted node >> '${marker}'\n`);
-      chmodSync(path.join(dir, "node"), 0o755);
-    }
-  }
-
   /**
    * A drive-relative PATH entry (`C:relative-bin`) is resolved against the
    * current directory of that drive. Started in the repository, that is the
@@ -385,11 +385,12 @@ describe("plugin-root launcher run as Codex runs it", () => {
    * launcher's `cd /d` to the plugin root changes the current directory of
    * the plugin root's drive too, so the same entry then names
    * `<plugin root>\relative-bin`, which does not exist, and the real node on
-   * the next entry runs. Covered: an entry naming the plugin root's drive (the
-   * repository here is on the same drive). An entry naming another drive
-   * resolves against that drive's current directory, which `cd /d` does not
-   * change; Codex starts the server with a cleared environment, so cmd.exe
-   * then falls back to that drive's root, which a repository cannot supply.
+   * the next entry runs. Covered here: an entry naming the plugin root's
+   * drive (the repository here is on the same drive). An entry naming another
+   * drive resolves against that drive's current directory, which the
+   * launcher resets to the drive's root before `cd /d` (covered with an
+   * inherited `=C:` in the Antigravity block below; Codex starts the server
+   * with a cleared environment, so that directory is the root already).
    */
   it.runIf(IS_WINDOWS)("resolves a drive-relative PATH entry against the plugin root, not the repository", () => {
     const sandbox = tempDir("drive-relative");
@@ -523,9 +524,14 @@ describe("plugin-root launcher run as Codex runs it", () => {
  * launcher: `"command": "scripts/causoryn-plugin"` with `"cwd":
  * "${PLUGIN_ROOT}"`. Antigravity joins a relative command that contains a
  * separator to the plugin root, and on Windows PATHEXT selects the sibling
- * `.cmd` (measured on agy 1.5.16: `bin/launch` ran `bin/launch.cmd`). Windows
- * starts a batch file through `cmd.exe /c` without `/v:OFF`, so delayed
- * expansion follows the user's registry default; both settings are run.
+ * `.cmd` (measured on agy 1.5.16: `bin/launch` ran `bin/launch.cmd`). Go
+ * starts it through CreateProcess, and Windows runs a batch file given to
+ * CreateProcess as `%SystemRoot%\system32\cmd.exe /c "<path>" <args>` (a .cmd
+ * started that way recorded exactly this `%cmdcmdline%`, measured on Windows
+ * 11): no `/d`, so the user's AutoRun runs, and no `/v:OFF`, so delayed
+ * expansion follows the user's registry default; both settings are run. Node
+ * refuses to spawn a batch file without a shell, so the tests build the same
+ * command line for cmd.exe (`windowsVerbatimArguments`).
  */
 describe("plugin-root launcher run as Antigravity runs it", () => {
   interface AntigravityEntry {
@@ -558,15 +564,15 @@ describe("plugin-root launcher run as Antigravity runs it", () => {
     cwd: string,
     env: NodeJS.ProcessEnv,
     delayedExpansion: boolean,
+    args: readonly string[] = entry.args,
   ): SpawnSyncReturns<string> {
     const options = { cwd, env, encoding: "utf8" as const, timeout: 60_000 };
     return IS_WINDOWS
-      ? spawnSync(
-          CMD_EXE,
-          [...(delayedExpansion ? ["/v:ON"] : []), "/d", "/c", `""${launcher}" ${entry.args.join(" ")}"`],
-          { ...options, windowsVerbatimArguments: true },
-        )
-      : spawnSync(launcher, [...entry.args], options);
+      ? spawnSync(CMD_EXE, [...(delayedExpansion ? ["/v:ON"] : []), "/c", `"${launcher}" ${args.join(" ")}`], {
+          ...options,
+          windowsVerbatimArguments: true,
+        })
+      : spawnSync(launcher, [...args], options);
   }
 
   for (const startDir of ["plugin root", "repository"] as const) {
@@ -598,4 +604,108 @@ describe("plugin-root launcher run as Antigravity runs it", () => {
       }
     });
   }
+
+  /**
+   * An install path holding `!`, with delayed expansion on (a user whose
+   * registry turns it on; Antigravity passes no `/v:OFF`). The launcher turns
+   * delayed expansion off before `%~dp0` is used, so `cd /d` enters the real
+   * plugin root and the real node runs there. A `!NAME!` of a defined
+   * variable is already expanded on cmd.exe's own `/c` command line, before
+   * the file runs, so the file is not found and nothing runs (fail closed,
+   * docs/hosts/antigravity.md).
+   */
+  it.runIf(IS_WINDOWS)(
+    "starts from an install path holding ! with delayed expansion on and off; a defined !NAME! with delayed expansion on fails closed",
+    () => {
+      const sandbox = tempDir("antigravity-bang");
+      const report = path.join(sandbox, "report.json");
+      const { repo, marker } = plantRepository(sandbox);
+      const envFor = (root: string): NodeJS.ProcessEnv =>
+        childEnv([".", ...NORMAL_PATH], repo, {
+          PLUGIN_ROOT: root.split(path.sep).join("/"),
+          PLUGIN_DATA: path.join(sandbox, "plugin-data").split(path.sep).join("/"),
+        });
+      const stage = (name: string): string => {
+        const parent = path.join(sandbox, name);
+        mkdirSync(parent);
+        return stageStubPluginRoot(parent, report);
+      };
+
+      for (const name of ["a!x!b", "root!one", "a!PATHEXT!b"]) {
+        const root = stage(name);
+        for (const delayedExpansion of [false, true]) {
+          for (const startDir of [root, repo]) {
+            rmSync(report, { force: true });
+            const run = runLikeAntigravity(launcherPathLikeAntigravity(root), startDir, envFor(root), delayedExpansion);
+            const where = `${name}, delayed expansion ${String(delayedExpansion)}, started in ${startDir}: status ${String(run.status)} stdout ${run.stdout} stderr ${run.stderr}`;
+            expect(existsSync(marker), `planted code ran (${where})`).toBe(false);
+            expect(run.stdout, where).toBe("");
+            const seen = readReport(report);
+            if (delayedExpansion && name === "a!PATHEXT!b") {
+              expect(run.status, where).not.toBe(0);
+              expect(seen, where).toBeUndefined();
+              continue;
+            }
+            expect(run.status, where).toBe(0);
+            expect(seen, where).toBeDefined();
+            expect(samePath(seen?.execPath ?? "", process.execPath), `${where}: ran ${seen?.execPath ?? ""}`).toBe(true);
+            expect(samePath(seen?.cwd ?? "", root), `${where}: cwd ${seen?.cwd ?? ""}`).toBe(true);
+            expect(seen?.cwd, where).toContain(name);
+            expect(seen?.argv, where).toEqual(entry.args);
+          }
+        }
+      }
+    },
+  );
+
+  /**
+   * A drive-relative PATH entry (`C:bin`, `C:.`) is resolved against the
+   * current directory of that drive. Antigravity passes its own environment
+   * on, and with it the per-drive current directories (`=C:`) of the shell it
+   * was started from; `cd /d` changes only the plugin root's drive. When that
+   * shell stood in a repository on another drive, the entry named the
+   * repository's `bin\node.cmd` (the control below shows that a plain
+   * `cmd.exe /c node` does). The launcher resets the current directory of
+   * every other drive to its root first, so the entry names `C:\bin` and the
+   * real node on the next entry runs.
+   *
+   * It needs the plugin root on another drive than the repository: the
+   * package directory of this checkout is the plugin root (nothing is written
+   * there) and the repository is in the temporary directory. A version pin
+   * that does not match makes the real Node launcher refuse at once, which
+   * proves that the real node ran it from the plugin root.
+   */
+  const CHECKOUT_DRIVE = path.parse(PKG_DIR).root.slice(0, 2).toUpperCase();
+  const TEMP_DRIVE = path.parse(os.tmpdir()).root.slice(0, 2).toUpperCase();
+  it.runIf(IS_WINDOWS && /^[A-Z]:$/.test(TEMP_DRIVE) && CHECKOUT_DRIVE !== TEMP_DRIVE)(
+    "resolves a drive-relative PATH entry naming another drive against that drive's root, not the inherited current directory of that drive",
+    () => {
+      const sandbox = tempDir("other-drive");
+      const marker = path.join(sandbox, "PLANTED-CODE-RAN");
+      const repo = path.join(sandbox, "repo");
+      plantNodeIn(repo, marker);
+      plantNodeIn(path.join(repo, "bin"), marker);
+      const args = ["--expected-version", "0.0.0-drive-relative-test", "--allow-cwd", "--client", "antigravity"];
+
+      for (const driveRelative of [`${TEMP_DRIVE}bin`, `${TEMP_DRIVE}.`]) {
+        // The parent's per-drive current directory of the repository's drive.
+        const env = childEnv([driveRelative, ...NORMAL_PATH], repo, { [`=${TEMP_DRIVE}`]: repo });
+
+        // Control: cmd.exe started in the plugin root runs the planted node through the entry.
+        rmSync(marker, { force: true });
+        const control = spawnSync(CMD_EXE, ["/d", "/c", "node --version"], { cwd: PKG_DIR, env, encoding: "utf8", timeout: 60_000 });
+        expect(existsSync(marker), `control ${driveRelative}: the entry did not select the planted node (${control.stdout}${control.stderr})`).toBe(true);
+        rmSync(marker, { force: true });
+
+        for (const delayedExpansion of [false, true]) {
+          const run = runLikeAntigravity(launcherPathLikeAntigravity(PKG_DIR), PKG_DIR, env, delayedExpansion, args);
+          const where = `${driveRelative}, delayed expansion ${String(delayedExpansion)}: status ${String(run.status)} stdout ${run.stdout} stderr ${run.stderr}`;
+          expect(existsSync(marker), `planted code ran (${where})`).toBe(false);
+          expect(run.status, where).toBe(2);
+          expect(run.stdout, where).toBe("");
+          expect(run.stderr, where).toContain("version mismatch: expected 0.0.0-drive-relative-test");
+        }
+      }
+    },
+  );
 });

@@ -309,9 +309,9 @@ function antigravityLauncherViolations(
  */
 const PLUGIN_ROOT_LAUNCHER_SHA256: Readonly<Record<string, string>> = {
   "packages/causoryn/scripts/causoryn-plugin": "9191d3b11c476c31cd5d2d169e76e75abde86bb2d9637918599ef4c5b7bbb51d",
-  "packages/causoryn/scripts/causoryn-plugin.cmd": "8dca31b8cb0fe7bd05bc21bb37d2445f111b0b119c9b21b886c6f6bc22760302",
+  "packages/causoryn/scripts/causoryn-plugin.cmd": "585bd53d9431956054b2e2affcbf76d53ab2fb7e55d22c5862358e46606708d5",
   "scripts/causoryn-antigravity": "227a7172a1858b6037f8c4dd37fe7b3bd279f0bf26026491e95ed306df26d23b",
-  "scripts/causoryn-antigravity.cmd": "a5c4d9912ab5c68fd70b27755b726ad405b0957d4d588ad8b68119a31ad6fbe4",
+  "scripts/causoryn-antigravity.cmd": "22e0a4010c79e1fd9b5ca79d1a22f0e4a85088123906d7c757bf1be194e57a83",
 };
 
 /** Every deviation of an entry from the pinned Codex plugin-root launcher form. */

@@ -16,6 +16,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { antigravitySpawnForm } from "./helpers/antigravity-plugin-launch.js";
+
 /**
  * Repository-root Antigravity plugin launcher (`scripts/causoryn-antigravity`,
  * `scripts/causoryn-antigravity.cmd`).
@@ -103,7 +105,8 @@ function stageStubNpx(sandbox: string, report: string): string {
     [
       'import { readFileSync, writeFileSync } from "node:fs";',
       'const stdin = readFileSync(0, "utf8");',
-      `writeFileSync(${JSON.stringify(report)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), execPath: process.execPath, stdin }));`,
+      "const helperEnv = Object.keys(process.env).filter((key) => /^CAUSORYN_/i.test(key) && !/^CAUSORYN_TEST_/i.test(key));",
+      `writeFileSync(${JSON.stringify(report)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), execPath: process.execPath, stdin, helperEnv }));`,
       'if (process.env["CAUSORYN_TEST_STUB_ECHO"] === "1") process.stdout.write(stdin);',
       'process.exitCode = Number(process.env["CAUSORYN_TEST_STUB_EXIT"] ?? "0");',
       "",
@@ -171,9 +174,11 @@ function launcherLikeAntigravity(root: string): string {
 }
 
 /**
- * Runs the launcher as Antigravity does: Windows starts the `.cmd` through
- * `cmd.exe /c` without `/v:OFF`, so delayed expansion follows the registry
- * default (`/v:ON` models a user who turned it on); POSIX runs it directly.
+ * Runs the launcher as Antigravity does: Go starts the `.cmd` through
+ * CreateProcess, which Windows turns into `cmd.exe /c "<path>" <args>` (no
+ * `/d`, no `/v:OFF`: delayed expansion follows the registry, `/v:ON` models a
+ * user who turned it on; see tests/helpers/antigravity-plugin-launch.ts);
+ * POSIX runs it directly.
  */
 function runLikeAntigravity(
   launcher: string,
@@ -181,15 +186,15 @@ function runLikeAntigravity(
   env: NodeJS.ProcessEnv,
   options: { readonly delayedExpansion?: boolean; readonly input?: string } = {},
 ): SpawnSyncReturns<string> {
-  const args = rootEntry().args;
-  const spawnOptions = { cwd, env, encoding: "utf8" as const, timeout: 60_000, input: options.input ?? "" };
-  return IS_WINDOWS
-    ? spawnSync(
-        CMD_EXE,
-        [...(options.delayedExpansion === true ? ["/v:ON"] : []), "/d", "/c", `""${launcher}" ${args.join(" ")}"`],
-        { ...spawnOptions, windowsVerbatimArguments: true },
-      )
-    : spawnSync(launcher, [...args], spawnOptions);
+  const form = antigravitySpawnForm(launcher, rootEntry().args, { delayedExpansion: options.delayedExpansion === true });
+  return spawnSync(form.command, [...form.args], {
+    cwd,
+    env,
+    encoding: "utf8",
+    timeout: 60_000,
+    input: options.input ?? "",
+    windowsVerbatimArguments: form.windowsVerbatimArguments,
+  });
 }
 
 interface Report {
@@ -197,6 +202,8 @@ interface Report {
   readonly cwd: string;
   readonly execPath: string;
   readonly stdin: string;
+  /** CAUSORYN_* variables (other than the test's own CAUSORYN_TEST_*) that reached npx. */
+  readonly helperEnv: readonly string[];
 }
 
 function readReport(report: string): Report | undefined {
@@ -305,10 +312,57 @@ describe("repository-root Antigravity launcher run as Antigravity runs it", () =
           expect(seen?.argv, where).toEqual(["-y", "--ignore-scripts", "--prefix", pluginData, ...rootEntry().args]);
           expect(samePath(seen?.cwd ?? "", root), `${where}: cwd ${seen?.cwd ?? ""}`).toBe(true);
           expect(samePath(seen?.execPath ?? "", process.execPath), where).toBe(true);
+          // The launcher's own helper variables stay in the launcher.
+          expect(seen?.helperEnv, where).toEqual([]);
         }
       }
     });
   }
+
+  /**
+   * A drive-relative PATH entry (`C:bin`, `C:.`) is resolved against the
+   * current directory of that drive, which Antigravity passes on from the
+   * shell it was started in (`=C:`); `cd /d` changes only the plugin root's
+   * drive. The launcher resets every other drive's current directory to its
+   * root first, so the repository on another drive cannot supply `npx`. The
+   * checkout's own `scripts/` is the plugin root (nothing is written there)
+   * and the repository is in the temporary directory, on another drive.
+   */
+  const CHECKOUT_DRIVE = path.parse(REPO_ROOT).root.slice(0, 2).toUpperCase();
+  const TEMP_DRIVE = path.parse(os.tmpdir()).root.slice(0, 2).toUpperCase();
+  it.runIf(IS_WINDOWS && /^[A-Z]:$/.test(TEMP_DRIVE) && CHECKOUT_DRIVE !== TEMP_DRIVE)(
+    "resolves a drive-relative PATH entry naming another drive against that drive's root, not the inherited current directory of that drive",
+    () => {
+      const sandbox = tempDir("other-drive");
+      const report = path.join(sandbox, "report.json");
+      const marker = path.join(sandbox, "PLANTED-CODE-RAN");
+      const stub = stageStubNpx(sandbox, report);
+      const repo = plantRepository(sandbox, marker);
+      const pluginData = antigravityPath(path.join(sandbox, "data"));
+      const launcher = launcherLikeAntigravity(REPO_ROOT);
+      for (const driveRelative of [`${TEMP_DRIVE}bin`, `${TEMP_DRIVE}.`]) {
+        const env = childEnv([driveRelative, stub, NODE_DIR, ...SYSTEM_DIRS], repo, pluginData, { [`=${TEMP_DRIVE}`]: repo });
+
+        // Control: cmd.exe started in the plugin root runs the planted npx through the entry.
+        rmSync(marker, { force: true });
+        const control = spawnSync(CMD_EXE, ["/d", "/c", "npx --version"], { cwd: REPO_ROOT, env, encoding: "utf8", timeout: 60_000 });
+        expect(existsSync(marker), `control ${driveRelative}: the entry did not select the planted npx (${control.stdout}${control.stderr})`).toBe(true);
+        rmSync(marker, { force: true });
+
+        for (const delayedExpansion of DELAYED_EXPANSION) {
+          rmSync(report, { force: true });
+          const run = runLikeAntigravity(launcher, REPO_ROOT, env, { delayedExpansion });
+          const where = `${driveRelative}, delayed expansion ${String(delayedExpansion)}: status ${String(run.status)} stdout ${run.stdout} stderr ${run.stderr}`;
+          expect(existsSync(marker), `planted code ran (${where})`).toBe(false);
+          expect(run.status, where).toBe(0);
+          expect(run.stdout, where).toBe("");
+          const seen = readReport(report);
+          expect(seen?.argv, where).toEqual(["-y", "--ignore-scripts", "--prefix", pluginData, ...rootEntry().args]);
+          expect(samePath(seen?.cwd ?? "", REPO_ROOT), `${where}: cwd ${seen?.cwd ?? ""}`).toBe(true);
+        }
+      }
+    },
+  );
 
   it("passes the protocol streams through and returns npx's exit code", () => {
     const sandbox = tempDir("streams");

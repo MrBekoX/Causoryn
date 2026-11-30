@@ -13,9 +13,18 @@
  * - A bare `command` is looked up through PATH from Antigravity's own process
  *   directory (and refused when that reaches a planted executable); the helper
  *   refuses it, the manifests never use one.
- * - Windows starts a `.cmd` / `.bat` file through `cmd.exe /c`. Node refuses to
- *   spawn a batch file directly, so the helper builds the cmd.exe command line
- *   itself (`/d`: the test machine's AutoRun stays out of it).
+ * - Go starts the resolved file with CreateProcess, and Windows runs a batch
+ *   file given to CreateProcess as `%SystemRoot%\system32\cmd.exe /c <command
+ *   line>`: a `.cmd` started through CreateProcessW with the command line
+ *   `"<path>" causoryn@0.3.2 mcp` recorded `%cmdcmdline%` =
+ *   `C:\WINDOWS\system32\cmd.exe /c "<path>" causoryn@0.3.2 mcp` (measured on
+ *   Windows 11, 2026-11-30). There is no `/d`, so the user's AutoRun runs
+ *   first, and no `/v:OFF`, so delayed expansion follows the registry; cmd.exe
+ *   keeps the quotes around the path (its `/c` quote rule 2). Node refuses to
+ *   spawn a batch file without a shell, so `antigravitySpawnForm` builds that
+ *   same command line for cmd.exe itself (`windowsVerbatimArguments`). A test
+ *   machine whose AutoRun writes to stdout fails these tests the way the
+ *   plugin fails under Antigravity there.
  */
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
@@ -64,13 +73,26 @@ export function resolveAntigravityCommand(pluginRoot: string, command: string, e
   throw new Error(`${command} not found below ${pluginRoot} (tried ${candidates.join(", ")})`);
 }
 
-/** How the resolved file is started: batch files through cmd.exe, anything else directly. */
-export function antigravitySpawnForm(file: string, args: readonly string[]): SpawnForm {
+/**
+ * How the resolved file is started: a batch file the way CreateProcess starts
+ * it (`cmd.exe /c "<path>" <args>`, see the module comment; `delayedExpansion`
+ * adds `/v:ON`, which models a user whose registry turns delayed expansion
+ * on), anything else directly.
+ */
+export function antigravitySpawnForm(
+  file: string,
+  args: readonly string[],
+  options: { readonly delayedExpansion?: boolean } = {},
+): SpawnForm {
   if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(file)) {
     const comspec = path.join(process.env["SYSTEMROOT"] ?? "C:\\Windows", "System32", "cmd.exe");
     return {
       command: comspec,
-      args: ["/d", "/c", `""${file}"${args.map((arg) => ` ${arg}`).join("")}"`],
+      args: [
+        ...(options.delayedExpansion === true ? ["/v:ON"] : []),
+        "/c",
+        `"${file}"${args.map((arg) => ` ${arg}`).join("")}`,
+      ],
       windowsVerbatimArguments: true,
     };
   }
