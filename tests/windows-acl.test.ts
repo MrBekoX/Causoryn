@@ -1173,6 +1173,9 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       mkdirSync(target);
       expect(spawnSync(icacls, [target, "/grant", "*S-1-5-32-545:(OI)(CI)RX"], { shell: false, windowsHide: true }).status).toBe(0);
       symlinkSync(target, junction, "junction");
+      // The junction's own descriptor must need narrowing too, whatever the test root passes on (on a
+      // GitHub runner it is already owner-only); /L applies the grant to the link itself.
+      expect(spawnSync(icacls, [junction, "/grant", "*S-1-5-32-545:(RX)", "/L"], { shell: false, windowsHide: true }).status).toBe(0);
       const before = readWindowsSddl(target).sddl;
       const inspection = serverCopy.inspectWindowsAcls([{ path: junction, narrow: true }], { powershellPath, narrowing: "apply" });
       expect(inspection.ok).toBe(true);

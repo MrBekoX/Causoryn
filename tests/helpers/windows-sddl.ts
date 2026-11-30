@@ -11,12 +11,16 @@ const SCRIPT = [
   "$p = $env:CAUSORYN_TEST_SDDL_PATH",
   "if ([System.IO.Directory]::Exists($p)) { $acl = [System.IO.Directory]::GetAccessControl($p) } else { $acl = [System.IO.File]::GetAccessControl($p) }",
   "$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-  "[Console]::Out.Write($user + '|' + $acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]'Owner, Access'))",
+  // How Windows writes the user in SDDL: an alias such as LA for the built-in Administrator (a GitHub runner), else the SID.
+  "$token = [System.Security.AccessControl.RawSecurityDescriptor]::new('O:' + $user).GetSddlForm([System.Security.AccessControl.AccessControlSections]::Owner).Substring(2)",
+  "[Console]::Out.Write($user + '|' + $token + '|' + $acl.GetSecurityDescriptorSddlForm([System.Security.AccessControl.AccessControlSections]'Owner, Access'))",
 ].join("\n");
 
 export interface WindowsSddl {
   /** The current user's SID. */
   readonly user: string;
+  /** The current user as SDDL writes it: an alias such as `LA` (built-in Administrator) or the SID. */
+  readonly userToken: string;
   /** The owner SID or alias as Windows writes it. */
   readonly owner: string;
   /** Whether the DACL is protected (inherits nothing from the parent). */
@@ -35,14 +39,14 @@ export function readWindowsSddl(target: string): WindowsSddl {
     encoding: "latin1",
     env: { ...process.env, CAUSORYN_TEST_SDDL_PATH: target },
   });
-  const [user, sddl] = (result.stdout ?? "").replace(/^\uFEFF|^ï»¿/, "").trim().split("|");
-  if (result.status !== 0 || user === undefined || sddl === undefined) {
+  const [user, userToken, sddl] = (result.stdout ?? "").replace(/^\uFEFF|^ï»¿/, "").trim().split("|");
+  if (result.status !== 0 || user === undefined || userToken === undefined || sddl === undefined) {
     throw new Error(`could not read the SDDL of ${target}: ${result.stderr ?? ""}`);
   }
   const owner = /^O:([^:]+?)(?=D:)/.exec(sddl)?.[1] ?? "";
   const daclFlags = /D:([A-Z]*)/.exec(sddl)?.[1] ?? "";
   const aces = [...sddl.matchAll(/\(([^()]*)\)/g)].map((match) => match[1] as string);
-  return { user, owner, protectedDacl: daclFlags.startsWith("P"), aces, sddl };
+  return { user, userToken, owner, protectedDacl: daclFlags.startsWith("P"), aces, sddl };
 }
 
 /**
@@ -68,6 +72,6 @@ export function makeOwnerOnlyDirectory(dir: string): void {
  */
 export function isOwnerOnlyDirectoryDacl(sddl: WindowsSddl): boolean {
   if (!sddl.protectedDacl || sddl.aces.length !== 3) return false;
-  const expected = new Set([`A;OICI;FA;;;SY`, `A;OICI;FA;;;BA`, `A;OICI;FA;;;${sddl.user}`]);
+  const expected = new Set([`A;OICI;FA;;;SY`, `A;OICI;FA;;;BA`, `A;OICI;FA;;;${sddl.userToken}`]);
   return sddl.aces.every((ace) => expected.has(ace));
 }

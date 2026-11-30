@@ -132,7 +132,9 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
       for (const dir of [base, ...ownedDirs(dbPath)]) {
         const sddl = readWindowsSddl(dir);
         expect(isOwnerOnlyDirectoryDacl(sddl), `${dir}: ${sddl.sddl}`).toBe(true);
-        expect(sddl.owner).toBe(sddl.user);
+        // The creator's default owner: the user, or the Administrators group for an elevated administrator
+        // (a GitHub runner); both are owners the rules trust.
+        expect([sddl.userToken, "BA"]).toContain(sddl.owner);
       }
       expect(readWindowsSddl(dbPath).aces.some((ace) => ace.endsWith(";;;BU"))).toBe(false);
     });
