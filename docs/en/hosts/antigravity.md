@@ -1,10 +1,10 @@
-# Antigravity Host Integration — `plugin.json` + `mcp_config.json` + `mcp.json`
+# Antigravity Host Integration — `plugin.json` + `mcp_config.json`
 
 > **Language:** [Türkçe](../../hosts/antigravity.md) | **English** · [Documentation Hub](../README.md) · [Compatibility Matrix](../compatibility-matrix.md)
 
-> **Status:** reflects Causoryn 0.3.2 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). The Antigravity `agy` CLI leg is **`NOT RUN`** (see section 3).
+> **Status:** reflects Causoryn 0.3.2 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). `agy plugin validate --strict` was run with `agy` 1.5.16 and the host's server launch behaviour was measured with a stub plugin (2026-11-30, Windows); a live Antigravity session that starts Causoryn is **`NOT RUN`** (see section 3).
 
-> **Sources checked for this page:** `packages/causoryn/src/{setup.ts,doctor.ts}`, root `plugin.json` / `mcp_config.json` / `mcp.json` / `server.json`, `packages/causoryn/{plugin.json,mcp_config.json}`, `integrations/antigravity/causoryn/{plugin.json,mcp_config.json,mcp.json,README.md}`, `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`. Loader behaviour is taken from the Antigravity built-in plugin documentation (`agy-customizations/docs/plugins.md`, `plugin/SKILL.md`).
+> **Sources checked for this page:** `packages/causoryn/src/{setup.ts,doctor.ts}`, root `plugin.json` / `mcp_config.json` / `mcp.json` / `server.json`, `packages/causoryn/{plugin.json,mcp_config.json}`, `packages/causoryn/scripts/{causoryn-plugin,causoryn-plugin.cmd}`, `scripts/{causoryn-antigravity,causoryn-antigravity.cmd}`, `integrations/antigravity/causoryn/{plugin.json,mcp_config.json,README.md}`, `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts`, `tests/{host-manifest-launch-safety,antigravity-root-launcher}.test.ts`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`. Loader behaviour is taken from the Antigravity built-in plugin documentation (`agy-customizations/docs/plugins.md`, `plugin/SKILL.md`) and from measurements on `agy` 1.5.16 (section 3).
 
 Causoryn is a local, deterministic MCP server for code intelligence. It makes no LLM or network API calls. Antigravity uses the model the user selects; Causoryn never selects or overrides models.
 
@@ -61,42 +61,60 @@ npx causoryn@0.3.2 setup --client antigravity --uninstall --yes
 
 ## 2. Installing from the repository root or the npm package directory
 
-End users can also point Antigravity's plugin loader at the repository root (`https://github.com/MrBekoX/Causoryn`) or at an installed `causoryn` npm package directory. These manifests are validated by `tests/open-source-distribution.test.ts`; loading them inside Antigravity has **not** been executed (section 3).
+End users can also point Antigravity's plugin loader at the repository root (`https://github.com/MrBekoX/Causoryn`) or at an installed `causoryn` npm package directory. Both `mcp_config.json` files start the server through a launcher named relative to the plugin root; their shapes are pinned by `tests/host-manifest-launch-safety.test.ts` and `tests/open-source-distribution.test.ts`. Starting these plugins in an Antigravity session has **not** been executed yet (section 3).
 
 | Location | `plugin.json` | `mcp_config.json` server launch |
 |---|---|---|
-| Repository root | `name`, `displayName`, `version` `0.3.2`, `description`, `author`, `homepage`, `repository`, `suggestedPrompts` | `npx -y --ignore-scripts --prefix ${PLUGIN_DATA} causoryn@0.3.2 mcp --allow-cwd --auto-data-dir --client antigravity` with `cwd: ${PLUGIN_ROOT}` |
-| `packages/causoryn` (published npm package) | Same fields | `node ${PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs --expected-version 0.3.2 --allow-cwd --auto-data-dir --client antigravity` with `cwd: ${PLUGIN_ROOT}` |
+| Repository root | `name`, `displayName`, `version` `0.3.2`, `description`, `author`, `homepage`, `repository`, `suggestedPrompts` | `"command": "scripts/causoryn-antigravity"`, `"cwd": "${PLUGIN_ROOT}"`, constant arguments `causoryn@0.3.2 mcp --allow-cwd --auto-data-dir --client antigravity`; the launcher runs `npx -y --ignore-scripts --prefix <PLUGIN_DATA> causoryn@0.3.2 mcp --allow-cwd --auto-data-dir --client antigravity` |
+| `packages/causoryn` (published npm package) | Same fields | `"command": "scripts/causoryn-plugin"`, `"cwd": "${PLUGIN_ROOT}"`, constant arguments `--expected-version 0.3.2 --allow-cwd --auto-data-dir --client antigravity`; the launcher runs `node scripts/plugin-mcp-launcher.mjs` |
 
-The package-directory variant uses `plugin-mcp-launcher.mjs`: it checks that the installed `package.json` is `causoryn` at exactly `--expected-version` (and agrees with `CAUSORYN_EXPECTED_VERSION` if set), exits `2` with a `[causoryn-launcher]` message on `stderr` on any mismatch, and otherwise imports `dist/mcp-server.mjs` directly without a nested `npx` process. The launcher path is anchored with `${PLUGIN_ROOT}`, which Antigravity expands to the plugin directory in a plugin's `mcp_config.json` (built-in `mcp-app-development` skill documentation); a bare relative path would be resolved by `node` against the working directory the host starts the server in.
+**Why a launcher (measured on agy 1.5.16, section 3):** Antigravity looks a `command` without a separator (`node`, `npx`) up through `PATH` from its own process directory. When a `node.exe`/`node.cmd` sits there, or a relative `PATH` entry (`bin`, `.`) reaches one, Go's `os/exec` lookup is refused (`ErrDot`) and the server does not start at all: the planted file did not run, but a repository could make the plugin unusable. A relative `command` that contains a separator is joined to the plugin root instead and started with the real `node` in the plugin root in every scenario; on Windows the extensionless `bin/launch` resolved to the sibling `.cmd` through `PATHEXT`. Antigravity does not expand `${PLUGIN_ROOT}` in `command` (only in `args`, `env` and `cwd`) and puts `PLUGIN_ROOT` and `PLUGIN_DATA` (forward slashes, `C:/path/…`) into the server's environment. Both manifests therefore name a launcher relative to the plugin root: on Windows `PATHEXT` selects the sibling `.cmd` (Windows runs it through `cmd.exe /c`), on POSIX the `sh` script runs directly (git mode `100755`; `agy plugin install` kept mode `755` with agy 1.5.20 on WSL).
 
-The `npx` manifests pass `--ignore-scripts`: the published `causoryn` package has no dependencies and no install scripts (the SQLite native addon ships prebuilt inside `dist/`), so nothing needs to run at install time. Every Antigravity manifest starts the server with `cwd: ${PLUGIN_ROOT}`, and the `npx` manifests also pin npm's prefix to the plugin's data directory (`--prefix ${PLUGIN_DATA}`), so the analyzed project's npm configuration, `node_modules` and `node_modules/.bin` take no part in resolving the server. Because `--allow-cwd` refuses the plugin directory, the workspace is bound from MCP `roots/list`.
+- **`scripts/causoryn-plugin` (npm package):** the launcher the Codex plugin uses as well. It changes to the plugin root before it looks `node` up, so an empty, `.` or other relative `PATH` entry resolves inside the installed plugin, and then starts `scripts/plugin-mcp-launcher.mjs`. That launcher checks that the installed `package.json` is `causoryn` at exactly `--expected-version` (and agrees with `CAUSORYN_EXPECTED_VERSION` if set) and imports `dist/mcp-server.mjs` directly without a nested `npx` process (`packages/causoryn/test/plugin-root-launcher.test.ts`, in Antigravity's `cmd.exe /c` form, with delayed expansion off and on).
+- **`scripts/causoryn-antigravity` (repository root):** changes to the plugin root first and then looks `npx` up. npm's prefix is the `PLUGIN_DATA` Antigravity exports, so the analyzed project's `.npmrc`, `node_modules` and `node_modules/.bin` take no part in resolving the server (`--ignore-scripts`: the published `causoryn` package has no dependencies and no install scripts; the SQLite native addon ships prebuilt inside `dist/`). When `PLUGIN_DATA` is unset, empty, relative or a network path (`//host`), the launcher writes `[causoryn-antigravity] refusing to start: …` to `stderr` and exits `2`. The Windows `.cmd` reads the value with delayed expansion (substituted after the line is parsed) and refuses a value that does not start with a drive letter, `:` and a separator (relative, drive-relative, root-relative, UNC or device paths) or that holds a double quote, a line feed (LF), a carriage return (CR) or a trailing backslash; the value is only put on the command line inside quotes, never through `%*`. `tests/antigravity-root-launcher.test.ts` runs both launchers with a stub `npx` on an absolute `PATH` entry instead of the network: `npx`/`node` planted in a repository and its `bin/`, `.`, `bin` and empty `PATH` entries, started in the plugin root and in the repository, delayed expansion off and on, special-character and hostile `PLUGIN_DATA` values.
+- **Constant arguments only:** the Windows launchers are `.cmd` files and `cmd.exe` parses `%*` again, so no manifest passes a host-substituted value (a path) through them. The bytes of every launcher are pinned by sha256 in `tests/host-manifest-launch-safety.test.ts`.
+- **Workspace:** the server's working directory is the plugin root; `--allow-cwd` refuses it as a plugin install directory and the workspace is bound through MCP `roots/list`. agy sends `[<agy process directory>, <session directory>]` when the two differ; with `--client antigravity` Causoryn binds the last safe root (the session directory), every other client binds the first safe root.
+- **Visible startup refusals:** when `plugin-mcp-launcher.mjs` or the server refuses to start (Node.js version, version pin, package, server bundle, CLI arguments, `CAUSORYN_CONFIG`), the reason goes to `stderr` and every JSON-RPC request of the host up to and including `initialize` is answered with error `-32000` `Causoryn could not start: <reason>`, so the host gets the reason instead of only a closed connection (how Antigravity displays it was not measured). The `[causoryn-antigravity]` refusal (missing or invalid `PLUGIN_DATA`) is only the `stderr` line and exit `2`; no Node runs at that point.
 
 Two further root manifests serve other MCP clients: `mcp.json` (portable `mcpServers.causoryn` with `type: "stdio"`, `cwd: ${PLUGIN_ROOT}` and `npx -y --ignore-scripts --prefix ${PLUGIN_DATA} causoryn@0.3.2 mcp --allow-cwd --auto-data-dir`) and `server.json` (MCP Registry entry `io.github.mrbekox/causoryn`, npm package `causoryn`, `stdio` transport, runtime arguments `--ignore-scripts --prefix=~/`, package arguments `mcp --allow-cwd --auto-data-dir`, environment variable `NoDefaultCurrentDirectoryInExePath=1`). The registry format has no working-directory or plugin-root field, so a registry client may run `npx` in the project directory. `--prefix=~/` (expanded by npm itself) makes npm use the home directory as the project, so the project's `.npmrc` and a committed `node_modules/causoryn` no longer decide what npm runs; the server still starts in the client's working directory, so `--allow-cwd` keeps binding the workspace. `NoDefaultCurrentDirectoryInExePath=1` keeps `cmd.exe` on Windows from searching the project directory for `causoryn` or `node`. npm still puts `<cwd>/node_modules/.bin` on `PATH`, so the package's bin is a launcher without a shebang (`scripts/causoryn.cmd`, read by POSIX `sh` and by `cmd.exe`) that starts the CLI with the absolute Node npm runs (`npm_node_execpath`) instead of a `node` found on `PATH`, passing Node no option (worker threads inherit them). On Windows it never lets `cmd.exe` parse the arguments again: it echoes them unparsed in UTF-8 into two files under `%LOCALAPPDATA%\causoryn\argv` (by default writable only by the user, SYSTEM and administrators; whoever can write those files chooses the arguments) and Node takes them from there, so they reach the CLI exactly as before; only an argument with a `FOR` variable reference (`%~`, `%#`, `%]`) is refused (exit `2`). Documented residuals: on POSIX the registry entry gives no protection against a hostile repository, because npm starts the command through a bare `sh` found on that `PATH` and the repository's `node_modules/.bin/sh` runs first; the client resolves `npx` itself; a global install run from PowerShell or Git Bash goes through `cmd.exe /c`, which acts on `&`, `|`, `<`, `>`, `^` and `%NAME%` in an argument without spaces; and a client that starts the installed bin without a shell can get `Exec format error` (no shebang; for example on macOS). `causoryn setup` avoids all of them by registering the absolute Node binary and runtime path.
 
 ---
 
-## 3. Verification status — `NOT RUN` (`agy` CLI) vs direct `stdio` verification
+## 3. Verification status — `agy` 1.5.16 measurements and the steps still `NOT RUN`
 
-**The `agy` CLI was not found — CLI plugin installation and smoke tests were `NOT RUN` on the verification host.**
+**The `agy` CLI is installed on the verification host: `agy` 1.5.16 (Windows).** The launch measurements were made with a signed-in account, without a model call, using a stub plugin with several servers; each server recorded which `node` started it, in which directory and with which MCP roots. The Causoryn plugin itself was not started in an Antigravity session.
 
-Machine evidence (`2026-11-08` / `2026-11-18`):
+| Measurement (agy 1.5.16, Windows) | Result |
+|---|---|
+| Bare `"command": "node"` (with or without `cwd`), with a `node.exe`/`node.cmd` in agy's process directory or reached through a relative `PATH` entry (`bin`, `.`) (6 scenarios) | The server **did not start at all** (Go `os/exec` `ErrDot`); the planted file did not run |
+| Relative `command` with a separator: `bin/launch.cmd`, `bin\launch.cmd` and the extensionless `bin/launch` | Joined to the plugin root; started with the real `node` and `cwd` = plugin root in all 6 scenarios and in clean runs (the extensionless form resolved to the `.cmd` through `PATHEXT`) |
+| `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` | Expanded in `args`, `env` and `cwd`, not in `command`; the server's environment holds `PLUGIN_ROOT` and `PLUGIN_DATA` (forward slashes, `C:/path/…`) |
+| MCP roots sent to plugin servers | `[<agy process directory>, <session directory>]` when the two differ, for example `["file:///…/hostcwd","file:///…/repo"]`; a single root when they are the same |
+| A repository's own `.agents/mcp_config.json` and `.agents/plugins/<x>` | Not started |
+| `agy plugin install <dir>` (Linux, WSL, agy 1.5.20) | Mode `755` kept (`444` → `644`); a POSIX launcher stays executable |
 
-- The **Antigravity IDE is installed** (`%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe`, an Electron desktop app), but the installation directory contains no `agy` binary (no `agy*` match, no `bin/` subdirectory).
-- `agy --version` → `bash: line 3: agy: command not found`
-- `command -v agy` → empty output.
+`agy plugin validate --strict` (no sign-in; isolated `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, so agy does not read the token from Windows Credential Manager):
 
-Rule applied: if the `agy` CLI is absent, report explicitly that the CLI steps were not run.
+| Directory | Result |
+|---|---|
+| `packages/causoryn` (the package staged by `build-package`) | `✔ Validation passed` — `skills 5 · agents 0 · rules 0 · hooks 0 · mcpServers 1 · sidecars 0` |
+| `integrations/antigravity/causoryn` (after removing `mcp.json`) | `✔ Validation passed` — `skills 0 · agents 0 · rules 0 · hooks 0 · mcpServers 1 · sidecars 0` |
+| Repository root | Fails (exit `1`): `⚠ mcp.json: never loaded: mcp.json is read only for Agent Plugins plugins (plugin.json "$schema": …). Move the servers to mcp_config.json` → `Error: validation failed in strict mode: 1 warning`. The root `mcp.json` stays because it serves other MCP clients; Antigravity starts the server from `mcp_config.json` |
+
+All three also show the informational note `plugin.json: no logo` (it does not fail strict validation).
+
+Rule applied: steps that were not executed are reported explicitly.
 
 **Verification boundary:**
 
 1. **Direct `stdio` protocol verification (automated, 0.3.0 code):** after `npm run build:bundle --workspace packages/mcp-server` stages `integrations/antigravity/causoryn/scripts/mcp-server.mjs` (plus `index-worker.mjs` and the vendored `better-sqlite3`), `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts` spawns a real child process in the plugin directory with the exact `command`, `args`, and `env` from `mcp_config.json` and checks: `initialize` → `serverInfo.name` `causoryn` and the current `SERVER_VERSION`; `tools/list` → exactly the 11 `core` tools; `causoryn_status` → `status: "ok"` with `data.authorized: false`; `causoryn_map_system` → `WORKSPACE_NOT_AUTHORIZED`; exactly four JSON-RPC 2.0 lines on `stdout`; the ready message on `stderr`; exit code `0`. The test is skipped when the bundle has not been staged.
 2. **Packaged `setup` / `doctor` / `--uninstall`:** verified in an isolated temporary `$HOME` (`packages/causoryn/test/setup-and-doctor.test.ts`, `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`). The real `~/.gemini` profile of the verification host was not modified.
-3. **`agy` CLI install/smoke commands and in-IDE plugin loading (`NOT RUN`):** the `agy plugin validate --strict`, `agy plugin install`, and `agy plugin list` commands in section 6 are documentation examples. None of them was executed, and no CLI or IDE installation claim is made.
+3. **Manifest shapes and launchers (automated):** `tests/host-manifest-launch-safety.test.ts` pins both Antigravity manifests to their exact shape; its end-to-end tests resolve the command as Antigravity does (joined to the plugin root, `PATHEXT`), start the staged package and bind the session directory from the roots `[agy start directory, session directory]` (the repository-root test uses a stub `npx` instead of the network). `packages/causoryn/test/plugin-root-launcher.test.ts` and `tests/antigravity-root-launcher.test.ts` run the launchers against the planted `node`/`npx` matrix.
+4. **Live Antigravity session (`NOT RUN`):** installing the Causoryn plugin with `agy plugin install`, `agy plugin list`, tool discovery in a session and representative tool calls need a signed-in user account and were not run. macOS was not measured.
 
 ## 4. Prerequisites for the monorepo fixture
 
-1. **`agy` CLI** — required for the CLI `validate` / `install` / `list` workflow; absent on the verification host (`NOT RUN`). The built-in Antigravity plugin loader reads `plugin.json` + `mcp_config.json` directly from the plugin directory.
+1. **`agy` CLI** — `agy plugin validate --strict` runs without signing in (section 3); `install` / `list` and a live session need a signed-in account. The built-in Antigravity plugin loader reads `plugin.json` + `mcp_config.json` directly from the plugin directory.
 2. **Node.js ≥ 24** (root `package.json` → `engines.node`).
 3. **Compiled and staged bundle:** `npm run build:bundle --workspace packages/mcp-server`. The script is defined only in `packages/mcp-server/package.json`; running it at the root without `--workspace` fails with `Missing script`. It writes `bundle-manifest.json` (36 SHA-256 entries), `mcp-server.mjs`, `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt`, and `node_modules/better-sqlite3/` (LICENSE, `package.json`, `lib/`, `prebuilds/`) under `packages/mcp-server/dist/`, then copies the same files into `integrations/antigravity/causoryn/scripts/` (gitignored). The artifact is **not a standalone file**: `better-sqlite3` is a native addon whose `.node` binaries esbuild cannot embed, so `mcp-server.mjs` must travel with its adjacent `node_modules/better-sqlite3/` directory.
 
@@ -105,18 +123,18 @@ Rule applied: if the `agy` CLI is absent, report explicitly that the CLI steps w
 | Component | Status |
 |---|---|
 | `plugin.json` | Present (`$schema` omitted; only keys the built-in loader accepts) |
-| `mcp_config.json` | Present (primary MCP definition read by the built-in loader; `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"`) |
-| `mcp.json` | Present (portable manifest counterpart; `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"`) |
-| `README.md` | Present (setup, security model, and `NOT RUN` disclosure) |
+| `mcp_config.json` | Present (the only MCP definition, read by the built-in loader; `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"`) |
+| `mcp.json` | Absent: `agy plugin validate --strict` reports an `mcp.json` in a plugin without the Agent Plugins `$schema` as `mcp.json: never loaded` and strict validation fails |
+| `README.md` | Present (setup, security model, and verification status) |
 | `scripts/mcp-server.mjs` (+ `index-worker.mjs`, `node_modules/better-sqlite3/`, `bundle-manifest.json`) | Staged deterministically by `npm run build:bundle --workspace packages/mcp-server` (gitignored) |
 | `skills/` | Not part of the fixture. The five canonical skills are published in the repository `skills/` directory and in the `packages/causoryn` package. |
 | `agents/`, `rules/`, `hooks.json` | Not included (optional, not started) |
 
-**Dual manifest and path resolution:**
+**Manifest and path resolution:**
 
 - The built-in Antigravity plugin loader (`agy-customizations/docs/plugins.md`, `plugin/SKILL.md:200-266`) reads **`mcp_config.json`** at the plugin root and expands `${PLUGIN_ROOT}` to the plugin directory (`mcp-app-development/SKILL.md`), so the entry is `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"`. A bare relative path (`scripts/mcp-server.mjs` without the token) would be resolved by `node` against the host's working directory, which can be an analyzed repository; the fixture test rejects that form.
-- The portable plugin contract uses **`mcp.json`** with the same `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"`. Both manifests point at the same staged entrypoint without parent-directory traversal.
-- MCP server names share one namespace across Antigravity plugins (`plugin/SKILL.md:304-306`), so both manifests use the plugin-specific key **`causoryn`** rather than a generic name.
+- MCP server names share one namespace across Antigravity plugins (`plugin/SKILL.md:304-306`), so the manifest uses the plugin-specific key **`causoryn`** rather than a generic name.
+- This development fixture starts the staged bundle with a bare `node`. When a planted `node` sits in agy's process directory or is reached through a relative `PATH` entry, Antigravity does not start this server (section 3; the file does not run). The shipped plugins use the plugin-root launchers for that reason (section 2).
 
 ### `plugin.json` (exact fixture contents)
 
@@ -163,51 +181,32 @@ Rule applied: if the `agy` CLI is absent, report explicitly that the CLI steps w
 }
 ```
 
-### `mcp.json` (portable counterpart)
-
-```json
-{
-  "mcpServers": {
-    "causoryn": {
-      "command": "node",
-      "args": [
-        "${PLUGIN_ROOT}/scripts/mcp-server.mjs"
-      ],
-      "cwd": "${PLUGIN_ROOT}",
-      "env": {
-        "CAUSORYN_CONFIG": "{\"allowRoots\":[]}"
-      }
-    }
-  }
-}
-```
-
 | Field | Value | Rule |
 |---|---|---|
 | `mcpServers.causoryn` | Server key `causoryn` | Avoids collisions in the shared server namespace |
 | `command` | `node` | Local `stdio` process; no LLM or external API calls |
-| `args[0]` | `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"` in both `mcp_config.json` and `mcp.json` | Staged compiled esbuild output; raw `.ts` entrypoints, bare relative or absolute paths, and parent-directory escapes are rejected by the fixture test |
-| `cwd` | `"${PLUGIN_ROOT}"` in both manifests | The server starts in the plugin directory, never in an analyzed project; the fixture test rejects a project-directory `cwd` |
+| `args[0]` | `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"` | Staged compiled esbuild output; raw `.ts` entrypoints, bare relative or absolute paths, and parent-directory escapes are rejected by the fixture test |
+| `cwd` | `"${PLUGIN_ROOT}"` | The server starts in the plugin directory, never in an analyzed project; the fixture test rejects a project-directory `cwd` |
 | `env.CAUSORYN_CONFIG` | `{"allowRoots":[]}` | **Default deny**, validated by `parseCausorynServerConfig` (strict object, absolute `allowRoots`); workspace tools return `WORKSPACE_NOT_AUTHORIZED` until a root is authorized |
 
 ### Bare `stdio.ts` vs packaged `cli-stdio.ts`
 
-- **Bare monorepo entrypoint (`packages/mcp-server/src/stdio.ts`, used by this fixture):** does not read `process.argv`. Its configuration comes only from `CAUSORYN_CONFIG` and `CAUSORYN_TOOL_PROFILE`, which is why the fixture manifests pass no `--data-dir`; data paths are declared inside `CAUSORYN_CONFIG`. Without `storage.dataDbPath` the graph is kept in memory.
+- **Bare monorepo entrypoint (`packages/mcp-server/src/stdio.ts`, used by this fixture):** does not read `process.argv`. Its configuration comes only from `CAUSORYN_CONFIG` and `CAUSORYN_TOOL_PROFILE`, which is why the fixture manifest passes no `--data-dir`; data paths are declared inside `CAUSORYN_CONFIG`. Without `storage.dataDbPath` the graph is kept in memory.
 - **Packaged entrypoint (`packages/causoryn/dist/mcp-server.mjs`, built from `packages/mcp-server/src/cli-stdio.ts`):** supports `--allow-cwd`, `--root`, `--auto-data-dir`, `--data-dir`, `--client`, `--tool-profile`, and `--output-schema`, plus dynamic MCP `roots/list` workspace binding. `npx causoryn@0.3.2 setup --client antigravity --yes` registers this entrypoint.
 
 **Cross-host rule:** never copy `mcp.json` verbatim across hosts. Claude Code ([claude-code.md](claude-code.md)), Codex ([codex.md](codex.md)), and ZCode ([zcode.md](zcode.md)) each use their own configuration format and variable tokens.
 
-## 6. Installation steps — documentation example, `NOT RUN`
+## 6. Installation steps — `validate` run, installation and session `NOT RUN`
 
 ```bash
 # 0) Build the bundle and stage it into the fixture's scripts/ (deterministic;
 #    --workspace is required because the root package.json has no build:bundle script)
 npm run build:bundle --workspace packages/mcp-server
 
-# 1) Manifest validation — requires the agy CLI; NOT RUN on the verification host
+# 1) Manifest validation — run with agy 1.5.16 without signing in (section 3): ✔ Validation passed
 agy plugin validate --strict ./integrations/antigravity/causoryn
 
-# 2) Installation — NOT RUN
+# 2) Installation — needs a signed-in account; NOT RUN
 agy plugin install ./integrations/antigravity/causoryn
 
 # 3) Listing — NOT RUN
@@ -217,7 +216,7 @@ agy plugin list
 #    the 11 core tools (CORE_TOOL_NAMES in packages/mcp-server/src/version.ts).
 ```
 
-These commands are documentation examples and were not executed while preparing this page. Once the `agy` CLI is available, steps 1–4 will be run live and recorded in the [Compatibility Matrix](../compatibility-matrix.md).
+Step 1 was run with the output in section 3. Steps 2–4 are documentation examples and were not executed while preparing this page; they will be run live with a signed-in account and recorded in the [Compatibility Matrix](../compatibility-matrix.md).
 
 **Cleanup protocol:** a live smoke run must leave no permanent change in the user's real configuration: install in an isolated test scope and **remove the plugin at the end of the smoke run**. The exact `agy` uninstall subcommand is still unverified (`NOT RUN`); it corresponds to `claude mcp remove` and `codex mcp remove` on the other hosts.
 
@@ -245,7 +244,7 @@ CAUSORYN_CONFIG='{"allowRoots":["/path/to/your-project"],"storage":{"dataDbPath"
 
 **Data directory.** The packaged entrypoint with `--auto-data-dir` stores the index at `<base>/workspaces/<slug>-<hash12>/graph.sqlite` (exports under `.../exports/`), with base `--data-dir` > `~/.causoryn` for every host (`ZCODE_PLUGIN_DATA` only as a fallback when `~/.causoryn` is unusable). All hosts share this one database per workspace; `--client antigravity` is only a diagnostic label (`build_leases.host_label`), and the `build_leases` single-writer lease prevents two processes from publishing a snapshot at the same time. Per-host `graph-<client>.sqlite` files from releases before 0.3.0 are copied once into a missing `graph.sqlite` (the newest valid one) and left in place; `causoryn doctor` lists them. Directories are created `0700` and must lie strictly outside every authorized root.
 
-**First run.** Indexing runs in a `worker_threads` worker. With the packaged entrypoint, a tool call made before the first index is published waits up to `CAUSORYN_INDEX_WAIT_MS` (default `15000`) and then returns `status: "partial"` with `data.status: "indexing"` and `retryAfterMs`. `--allow-cwd` refuses unsafe start directories (`$HOME`, filesystem roots, system directories, `~/.gemini`, plugin install directories, the data directory) and then binds the first safe root reported through MCP `roots/list`.
+**First run.** Indexing runs in a `worker_threads` worker. With the packaged entrypoint, a tool call made before the first index is published waits up to `CAUSORYN_INDEX_WAIT_MS` (default `15000`) and then returns `status: "partial"` with `data.status: "indexing"` and `retryAfterMs`. `--allow-cwd` refuses unsafe start directories (`$HOME`, filesystem roots, system directories, `~/.gemini`, plugin install directories, the data directory) and then binds the last safe root reported through MCP `roots/list`: with `--client antigravity`, the session directory Antigravity lists last (other clients bind the first safe root).
 
 ### Troubleshooting
 
@@ -258,6 +257,9 @@ CAUSORYN_CONFIG='{"allowRoots":["/path/to/your-project"],"storage":{"dataDbPath"
 | `setup` stops with `Refusing to use <dir>: it is writable by other users` or `… it is owned by another user` | On POSIX an existing `~/.causoryn` must belong to you and must not be writable by group or others, because it holds the staged runtime and the skill install record. Run `chmod go-w ~/.causoryn`, or remove the directory or give it to your user, then re-run setup; nothing was changed. |
 | `setup` stops with `<file> changed while setup was running, so it was left as it is` | A skill file that setup planned to replace or remove changed during the run (for example while the confirmation prompt was open), and it was left as it is. Run setup again. |
 | `[causoryn-launcher]` version mismatch (exit `2`) | The package directory does not match `--expected-version`. Reinstall the matching package version. |
+| The host's `initialize` is answered with `-32000` `Causoryn could not start: <reason>` | The launcher or the server refused to start (Node.js version, version pin, package, bundle, CLI arguments, `CAUSORYN_CONFIG`); the reason names the check that refused, details are on `stderr`. |
+| `[causoryn-antigravity] refusing to start: PLUGIN_DATA …` (exit `2`) | The repository-root launcher found `PLUGIN_DATA` missing, relative, a network path or unquotable. Antigravity sets this variable; when you run the launcher by hand, give it an absolute local directory. |
+| The plugin's server never starts (an older install with `"command": "node"` or `"npx"`) | Antigravity looks a bare command up from its own process directory and refuses it when a planted `node`/`npx` sits there or is reached through a relative `PATH` entry. Reinstall the plugin with this release's manifests (plugin-root launcher). |
 | Workspace tools return `WORKSPACE_NOT_AUTHORIZED` | `--allow-cwd` refused the start directory and no safe root came from `roots/list`, or the fixture still has `allowRoots: []`. Open the project folder, or declare the root (section 7). |
 | Wiki or history tools are missing from `tools/list` | Default `core` profile. See the tool profile notes above. |
 
@@ -265,20 +267,26 @@ CAUSORYN_CONFIG='{"allowRoots":["/path/to/your-project"],"storage":{"dataDbPath"
 
 | Integration | Model usage | MCP installation | Conformance tests | Status on the verification host |
 |---|---|---|---|---|
-| Antigravity | User-selected Antigravity model (Causoryn never selects or overrides models) | `npx causoryn@0.3.2 setup --client antigravity --yes`, or plugin: `plugin.json` + `mcp_config.json` (built-in loader) + `mcp.json` (portable) | Direct `stdio` spawn (11 core tools) and isolated `setup`/`doctor` verified; `agy validate` / `install` / `list` | **`NOT RUN` — `agy` CLI not found** (direct `stdio` handshake verified in automated tests) |
+| Antigravity | User-selected Antigravity model (Causoryn never selects or overrides models) | `npx causoryn@0.3.2 setup --client antigravity --yes`, or plugin: `plugin.json` + `mcp_config.json` (built-in loader; plugin-root launcher `scripts/causoryn-plugin` / `scripts/causoryn-antigravity`) | Direct `stdio` spawn (11 core tools), isolated `setup`/`doctor`, launcher matrices; `agy plugin validate --strict` (agy 1.5.16) run: the package and the fixture pass, the repository root fails because of the root `mcp.json` | **`NOT RUN` — live Antigravity session** (host launch behaviour measured with a stub plugin) |
 
 Cross-host parity is defined at the MCP tool schema and contract level. Equivalent host UI or permission behaviour is not claimed, and Causoryn cannot force a host model to call a tool.
 
-## 10. Open items (the `agy` CLI leg stays open and is not marked Done)
+## 10. Open items (the live Antigravity leg stays open and is not marked Done)
 
-1. **Checklist once the `agy` CLI is available (`NOT RUN`):** `agy plugin validate --strict`, `agy plugin install`, `agy plugin list`, live tool discovery inside Antigravity (11 core tools expected with the default profile), representative `causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` calls, and plugin removal at the end with the user config left untouched.
-2. **Optional plugin customizations:** `agents/`, `rules/`, `hooks.json` — not started.
+1. **Live Antigravity session (`NOT RUN`, to be done with the user's account):** `agy plugin install` for the package directory and the repository root, `agy plugin list`, live tool discovery inside Antigravity (11 core tools expected with the default profile), representative `causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` calls, the planted `node`/`npx` scenarios repeated with the Causoryn plugin, and plugin removal at the end with the user config left untouched.
+2. **macOS not measured:** Antigravity's command resolution, roots order and mode handling at install on macOS were not measured (Windows: agy 1.5.16; Linux mode handling: agy 1.5.20 on WSL).
+3. **Strict validation of the repository root:** the root `mcp.json` stays for other MCP clients, so `agy plugin validate --strict` fails for the repository root. Antigravity starts the server from `mcp_config.json` (agy's own warning: `mcp.json` "never loaded").
+4. **The development fixture uses a bare `node`** (section 5): a planted `node` can keep the fixture from starting; it is not run.
+5. **The `[causoryn-antigravity]` refusal is not visible over JSON-RPC:** a missing or invalid `PLUGIN_DATA` gives only the `stderr` line and exit `2` (no `-32000` answer; no Node runs at that point); Antigravity sets `PLUGIN_DATA` for every plugin server (measured).
+6. **Optional plugin customizations:** `agents/`, `rules/`, `hooks.json` — not started.
 
 ## Related files and guides
 
 - `integrations/antigravity/causoryn/plugin.json` — fixture plugin manifest (`$schema`-free for the built-in loader)
-- `integrations/antigravity/causoryn/mcp_config.json` — primary MCP config for the built-in loader
-- `integrations/antigravity/causoryn/mcp.json` — portable MCP manifest counterpart
+- `integrations/antigravity/causoryn/mcp_config.json` — the fixture's only MCP config for the built-in loader
+- `mcp_config.json`, `scripts/causoryn-antigravity`, `scripts/causoryn-antigravity.cmd` — repository-root Antigravity plugin and its launchers
+- `packages/causoryn/mcp_config.json`, `packages/causoryn/scripts/causoryn-plugin`, `packages/causoryn/scripts/causoryn-plugin.cmd` — npm package Antigravity plugin and the plugin-root launcher
+- `tests/host-manifest-launch-safety.test.ts`, `tests/antigravity-root-launcher.test.ts`, `packages/causoryn/test/plugin-root-launcher.test.ts` — launch forms, launcher bytes and the planted `node`/`npx` matrices
 - `integrations/antigravity/causoryn/README.md` — user-facing setup and security documentation
 - `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts` — manifest schema, staged `stdio` spawn, negative, and honesty tests
 - `packages/mcp-server/scripts/build-bundle.mjs` — `dist/` build and deterministic staging into `integrations/antigravity/causoryn/scripts/`

@@ -82,10 +82,11 @@ const EXPECTED_SUGGESTED_PROMPTS = [
 ] as const;
 
 /**
- * Dürüstlük beyanı — birebir metin. Dokümanda AYNEN bu cümle bulunmalıdır;
- * agy CLI bulunamadığından kurulum/smoke koşulmamıştır.
+ * agy CLI doğrulama hostunda yokken yazılmış bayat beyan. agy 1.5.16 artık
+ * kurulu ve ölçüldü (`agy plugin validate --strict` ve stub eklentili host
+ * koşuları); doküman bu beyanı bir daha taşımamalıdır.
  */
-const NOT_RUN_STATEMENT = "agy CLI bulunamadı — bu hostta kurulum/smoke koşulmadı";
+const STALE_NOT_FOUND_STATEMENT = "agy CLI bulunamadı — bu hostta kurulum/smoke koşulmadı";
 
 /**
  * Plugin manifest'inde YASAK kalıplar (görev sözleşmesi): manifest hiçbir
@@ -1033,10 +1034,16 @@ describe("negatif durumlar: bozuk/eksik/yasak manifest alanları açık reddedil
 /* Partial (dürüstlük): dokümandaki birebir NOT RUN beyanı + yeni durum */
 /* ------------------------------------------------------------------ */
 
-describe("docs/hosts/antigravity.md — dürüstlük beyanı ve çift manifest gerçekliği (TŞ §22)", () => {
-  it("agy CLI bulunamadı beyanını BİREBİR taşır — kurulum/smoke koşulmadı", () => {
+describe("docs/hosts/antigravity.md — dürüstlük beyanı ve manifest gerçekliği (TŞ §22)", () => {
+  it("bayat 'agy CLI bulunamadı' beyanını TAŞIMAZ; ölçülen agy 1.5.16 sonuçlarını ve canlı oturumun NOT RUN durumunu taşır", () => {
     const docRaw = readFileSync(DOC_PATH, "utf8");
-    expect(docRaw.includes(NOT_RUN_STATEMENT)).toBe(true);
+    expect(docRaw.includes(STALE_NOT_FOUND_STATEMENT)).toBe(false);
+    expect(docRaw).toContain("agy 1.5.16");
+    expect(docRaw).toContain("✔ Validation passed");
+    expect(docRaw).toContain("mcp.json: never loaded");
+    expect(docRaw).toContain("ErrDot");
+    expect(docRaw).toContain("-32000");
+    expect(docRaw).toMatch(/canlı Antigravity oturumu[^\n]*NOT RUN/);
   });
 
   it("TŞ §17.1 agy komutlarını doküman örneği olarak listeler ve koşulmadığını söyler", () => {
@@ -1047,14 +1054,18 @@ describe("docs/hosts/antigravity.md — dürüstlük beyanı ve çift manifest g
     expect(docRaw.includes("NOT RUN")).toBe(true);
   });
 
-  it("plugin.json ($schema'sız), mcp_config.json, mcp.json, README.md ve sahnelenmiş scripts/mcp-server.mjs gerçekliğini belgeler; bayat engine/üst-dizin iddialarını taşımaz", () => {
+  it("plugin.json ($schema'sız), mcp_config.json, README.md, eklenti kökü başlatıcıları ve sahnelenmiş scripts/mcp-server.mjs gerçekliğini belgeler; bayat engine/üst-dizin/çıplak node iddialarını taşımaz", () => {
     const docRaw = readFileSync(DOC_PATH, "utf8");
     expect(docRaw.includes("integrations/antigravity/causoryn/mcp_config.json")).toBe(true);
     expect(docRaw.includes("integrations/antigravity/causoryn/README.md")).toBe(true);
     // Both manifests are documented with the plugin-root anchored entry; the bare relative form is gone.
     expect(docRaw.includes('"scripts/mcp-server.mjs"')).toBe(false);
     expect(docRaw.includes(`"${PLUGIN_ROOT_TOKEN}/scripts/mcp-server.mjs"`)).toBe(true);
-    expect(docRaw.includes(`${PLUGIN_ROOT_TOKEN}/scripts/plugin-mcp-launcher.mjs`)).toBe(true);
+    // The Antigravity manifests run plugin-root launchers; the bare node / npx forms are gone.
+    expect(docRaw.includes("`scripts/causoryn-plugin`")).toBe(true);
+    expect(docRaw.includes("`scripts/causoryn-antigravity`")).toBe(true);
+    expect(docRaw.includes(`node ${PLUGIN_ROOT_TOKEN}/scripts/plugin-mcp-launcher.mjs`)).toBe(false);
+    expect(docRaw.includes("integrations/antigravity/causoryn/mcp.json")).toBe(false);
     expect(docRaw.includes("bundle-manifest.json")).toBe(true);
     expect(docRaw.includes("CAUSORYN_CONFIG")).toBe(true);
     expect(docRaw.includes("$schema")).toBe(true);
