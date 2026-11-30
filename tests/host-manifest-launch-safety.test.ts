@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -164,6 +165,24 @@ const CODEX_PLUGIN_ROOT_LAUNCHER = {
   env: { NoDefaultCurrentDirectoryInExePath: "1" },
   envVars: ["CODEX_HOME"],
 } as const;
+
+/**
+ * The exact bytes of the plugin-root launchers. They decide which `node` the
+ * Codex plugin runs (each enters the plugin root before `node` is looked up),
+ * and the Windows one is parsed by `cmd.exe`, where a small edit (a missing
+ * quote, `%*` inside an expression, delayed expansion) changes what runs. A
+ * change to either file must be deliberate and get the same security review
+ * as the original: rerun packages/causoryn/test/plugin-root-launcher.test.ts
+ * (planted `node` executables, relative / empty / drive-relative PATH entries,
+ * special-character install paths) on Windows and POSIX and check the
+ * SECURITY.md and docs/hosts/codex.md statements, then update the digest here.
+ * Both files are stored with LF line endings on every platform (.gitattributes
+ * `eol=lf`), so the digest does not depend on the checkout.
+ */
+const PLUGIN_ROOT_LAUNCHER_SHA256: Readonly<Record<string, string>> = {
+  "packages/causoryn/scripts/causoryn-plugin": "9191d3b11c476c31cd5d2d169e76e75abde86bb2d9637918599ef4c5b7bbb51d",
+  "packages/causoryn/scripts/causoryn-plugin.cmd": "8dca31b8cb0fe7bd05bc21bb37d2445f111b0b119c9b21b886c6f6bc22760302",
+};
 
 /** Every deviation of an entry from the pinned Codex plugin-root launcher form. */
 function codexLauncherViolations(where: string, entry: Record<string, unknown>): string[] {
@@ -425,6 +444,20 @@ describe("host launch manifests never start the server from the analyzed project
     expect(servers.length).toBeGreaterThanOrEqual(9);
     const violations = servers.flatMap(launchViolations);
     expect(violations).toEqual([]);
+  });
+
+  it("pins the bytes of the plugin-root launchers: a change must be deliberate and re-reviewed", () => {
+    for (const [file, digest] of Object.entries(PLUGIN_ROOT_LAUNCHER_SHA256)) {
+      const actual = createHash("sha256").update(readFileSync(path.join(REPO_ROOT, ...file.split("/")))).digest("hex");
+      expect(
+        actual,
+        `${file} changed: review it again as described at PLUGIN_ROOT_LAUNCHER_SHA256 before updating the digest`,
+      ).toBe(digest);
+    }
+    // Every launcher the Codex manifest can select is pinned.
+    expect(Object.keys(PLUGIN_ROOT_LAUNCHER_SHA256).sort()).toEqual(
+      ["scripts/causoryn-plugin", "scripts/causoryn-plugin.cmd"].map((variant) => `packages/causoryn/${variant}`),
+    );
   });
 
   it("uses --allow-cwd with npx only where the npm context is pinned or as the documented registry residual", () => {

@@ -341,6 +341,147 @@ describe("plugin-root launcher run as Codex runs it", () => {
     expect(seen?.worker).toBe("worker-ok");
   });
 
+  /** Runs the stub launcher as Codex does and checks that the real node ran it in the plugin root with the manifest arguments. */
+  function expectRealNodeInPluginRoot(
+    root: string,
+    report: string,
+    marker: string,
+    entries: readonly string[],
+    startDir: string,
+    extraEnv: Record<string, string> = {},
+  ): void {
+    rmSync(report, { force: true });
+    const env = { ...childEnv(entries, startDir), ...extraEnv };
+    const run = runLikeCodex(launcherPathLikeCodex(root, entry), entry.args, startDir, env);
+    const where = `PATH ${JSON.stringify(entries.slice(0, 1))}, started in ${startDir}: status ${String(run.status)} stderr ${run.stderr}`;
+    expect(existsSync(marker), `planted code ran (${where}): ${existsSync(marker) ? readFileSync(marker, "utf8") : ""}`).toBe(false);
+    expect(run.status, where).toBe(0);
+    expect(run.stdout, where).toBe("");
+    const seen = readReport(report);
+    expect(seen, where).toBeDefined();
+    expect(samePath(seen?.execPath ?? "", process.execPath), `${where}: ran ${seen?.execPath ?? ""}`).toBe(true);
+    expect(samePath(seen?.cwd ?? "", root), `${where}: cwd ${seen?.cwd ?? ""}`).toBe(true);
+    expect(seen?.argv, where).toEqual(entry.args);
+  }
+
+  /** A directory holding only a planted `node` (node.cmd / node.bat on Windows) that writes `marker`. */
+  function plantNodeIn(dir: string, marker: string): void {
+    mkdirSync(dir, { recursive: true });
+    if (IS_WINDOWS) {
+      for (const name of ["node.cmd", "node.bat"]) {
+        writeFileSync(path.join(dir, name), `@echo off\r\necho planted ${name}>> "${marker}"\r\n`);
+      }
+    } else {
+      writeFileSync(path.join(dir, "node"), `#!/bin/sh\necho planted node >> '${marker}'\n`);
+      chmodSync(path.join(dir, "node"), 0o755);
+    }
+  }
+
+  /**
+   * A drive-relative PATH entry (`C:relative-bin`) is resolved against the
+   * current directory of that drive. Started in the repository, that is the
+   * repository, so the entry selects the repository's `relative-bin\node.cmd`
+   * (the control below shows it does for a plain `cmd.exe /c node`). The
+   * launcher's `cd /d` to the plugin root changes the current directory of
+   * the plugin root's drive too, so the same entry then names
+   * `<plugin root>\relative-bin`, which does not exist, and the real node on
+   * the next entry runs. Covered: an entry naming the plugin root's drive (the
+   * repository here is on the same drive). An entry naming another drive
+   * resolves against that drive's current directory, which `cd /d` does not
+   * change; Codex starts the server with a cleared environment, so cmd.exe
+   * then falls back to that drive's root, which a repository cannot supply.
+   */
+  it.runIf(IS_WINDOWS)("resolves a drive-relative PATH entry against the plugin root, not the repository", () => {
+    const sandbox = tempDir("drive-relative");
+    const report = path.join(sandbox, "report.json");
+    const marker = path.join(sandbox, "PLANTED-CODE-RAN");
+    const root = stageStubPluginRoot(sandbox, report);
+    const repo = path.join(sandbox, "repo");
+    plantNodeIn(path.join(repo, "relative-bin"), marker);
+    const drive = path.parse(repo).root.slice(0, 2);
+    expect(path.parse(root).root.slice(0, 2).toLowerCase()).toBe(drive.toLowerCase());
+    const entries = [`${drive}relative-bin`, ...NORMAL_PATH];
+
+    // Control: without the launcher, cmd.exe started in the repository runs the planted node.
+    const control = spawnSync(CMD_EXE, ["/d", "/c", "node --version"], {
+      cwd: repo,
+      env: childEnv(entries, repo),
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    expect(existsSync(marker), `control: the drive-relative entry did not select the planted node (${control.stdout}${control.stderr})`).toBe(true);
+    rmSync(marker, { force: true });
+
+    for (const startDir of [repo, root]) {
+      expectRealNodeInPluginRoot(root, report, marker, entries, startDir);
+    }
+  });
+
+  /**
+   * POSIX sh does not expand `~` in PATH entries, so `~/bin` is a relative
+   * entry (a directory named `~` below the current directory). HOME points to
+   * an empty directory, so a shell that does expand it finds nothing there.
+   */
+  it.runIf(!IS_WINDOWS)("treats a ~/bin PATH entry as relative to the plugin root, not the repository", () => {
+    const sandbox = tempDir("tilde-bin");
+    const report = path.join(sandbox, "report.json");
+    const marker = path.join(sandbox, "PLANTED-CODE-RAN");
+    const root = stageStubPluginRoot(sandbox, report);
+    const repo = path.join(sandbox, "repo");
+    plantNodeIn(path.join(repo, "~", "bin"), marker);
+    const emptyHome = path.join(sandbox, "empty-home");
+    mkdirSync(emptyHome);
+    for (const startDir of [repo, root]) {
+      expectRealNodeInPluginRoot(root, report, marker, ["~/bin", ...NORMAL_PATH], startDir, { HOME: emptyHome });
+    }
+  });
+
+  /**
+   * A PATH entry naming a device that does not exist (Windows device
+   * namespace `\\.\`, never a network share; on POSIX a path below
+   * /dev/null) is skipped: the lookup goes on to the real node, without
+   * hanging and without touching the network.
+   */
+  it("skips a PATH entry naming a device path that does not exist", () => {
+    const sandbox = tempDir("device-entry");
+    const report = path.join(sandbox, "report.json");
+    const root = stageStubPluginRoot(sandbox, report);
+    const { repo, marker } = plantRepository(sandbox);
+    const deviceEntry = IS_WINDOWS ? "\\\\.\\CausorynNoSuchDevice\\bin" : "/dev/null/causoryn-bin";
+    for (const startDir of [repo, root]) {
+      expectRealNodeInPluginRoot(root, report, marker, [deviceEntry, ...NORMAL_PATH], startDir);
+    }
+  });
+
+  /**
+   * Codex runs the `.cmd` file as `cmd.exe /e:ON /v:OFF /d /c ""<path>" <args>"`
+   * (Rust's batch-file quoting), so the install path is parsed by cmd.exe
+   * twice: on that command line and inside the file (`%~dp0`). Characters
+   * that cmd.exe treats specially outside quotes must keep their meaning as
+   * text in both places. Not covered here, because they fail closed instead
+   * (docs/hosts/codex.md): `%NAME%` of a defined variable (expanded on the
+   * command line, so the file is not found), `!` with delayed expansion on
+   * (Codex passes /v:OFF) and a UNC plugin root (`cd /d` refuses it).
+   */
+  it.runIf(IS_WINDOWS)(
+    "starts from an install path with spaces, ( ) & ^ ; , = and non-ASCII letters, with the arguments unchanged",
+    () => {
+      const sandbox = tempDir("special-path");
+      const report = path.join(sandbox, "report.json");
+      const special = path.join(sandbox, "Codex Home (x86) & ^caret; a,b =c şğüİ 日本");
+      mkdirSync(special);
+      const root = stageStubPluginRoot(special, report);
+      const { repo, marker } = plantRepository(sandbox);
+      for (const startDir of [root, repo]) {
+        expectRealNodeInPluginRoot(root, report, marker, NORMAL_PATH, startDir);
+        const seen = readReport(report);
+        // Byte-exact: the launcher forwards the manifest arguments as they are.
+        expect(Buffer.from(JSON.stringify(seen?.argv)).equals(Buffer.from(JSON.stringify(entry.args)))).toBe(true);
+        expect(seen?.cwd.normalize("NFC")).toContain("şğüİ 日本");
+      }
+    },
+  );
+
   it("passes a refused start through to the host as a JSON-RPC error on stdout", () => {
     const sandbox = tempDir("refused");
     const report = path.join(sandbox, "report.json");
