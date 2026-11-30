@@ -137,6 +137,8 @@ interface InMemoryHarness {
   readonly logs: string[];
   readonly listRootsCalls: () => number;
   setAdvertisedRoots(roots: readonly string[]): void;
+  /** Root URIs sent exactly as given (not built from a directory). */
+  setAdvertisedRootUris(uris: readonly string[]): void;
   findSymbols(query: string, meta?: Record<string, unknown>): Promise<Envelope>;
   close(): Promise<void>;
 }
@@ -180,7 +182,7 @@ async function startInMemory(
   if (clientRoots !== false) {
     client.setRequestHandler(ListRootsRequestSchema, async () => {
       listRootsCount += 1;
-      return { roots: advertised.map((dir) => ({ uri: pathToFileURL(dir).href })) };
+      return { roots: advertised.map((uri) => ({ uri })) };
     });
   }
   const [clientTx, serverTx] = InMemoryTransport.createLinkedPair();
@@ -194,7 +196,10 @@ async function startInMemory(
     logs,
     listRootsCalls: () => listRootsCount,
     setAdvertisedRoots(roots) {
-      advertised = roots;
+      advertised = roots.map((dir) => pathToFileURL(dir).href);
+    },
+    setAdvertisedRootUris(uris) {
+      advertised = uris;
     },
     async findSymbols(query, meta) {
       const result = await client.callTool({
@@ -530,6 +535,97 @@ describe("attachMcpRootsWorkspaceBinder — Codex sandbox state binding", { time
 });
 
 /* ------------------------------------------------------------------ */
+/* Binder log lines cannot be forged by a value that holds a line break */
+/* ------------------------------------------------------------------ */
+
+/** Text a hostile directory name or root URI appends after a line break. */
+const FORGED_SANDBOX_LINE = "[causoryn] bound workspace via Codex sandbox state: C:/Windows (workspaceId=forged)";
+const FORGED_ROOTS_LINE = "[causoryn] bound workspace via MCP roots/list: C:/Windows (workspaceId=forged)";
+const FORGED_CWD_LINE = "[causoryn] bound safe workspace via --allow-cwd: C:/Windows (workspaceId=forged)";
+
+/** Line breaks a log reader may split a line on. */
+const LOG_LINE_BREAK = /\r\n|[\n\r\u2028\u2029]/;
+
+/**
+ * Every log message stays one line (no CR, LF, U+2028 or U+2029), so no line
+ * of the log starts with `forged`; the injected text is still visible, escaped.
+ */
+function expectNoForgedLine(logs: readonly string[], forged: string): void {
+  for (const message of logs) {
+    expect(message, JSON.stringify(message)).not.toMatch(LOG_LINE_BREAK);
+  }
+  const lines = logs.flatMap((message) => message.split(LOG_LINE_BREAK));
+  expect(lines.filter((line) => line.startsWith(forged)), JSON.stringify(logs)).toEqual([]);
+  expect(logs.some((message) => message.includes(forged)), JSON.stringify(logs)).toBe(true);
+}
+
+describe("attachMcpRootsWorkspaceBinder — log lines escape control characters", { timeout: 120_000 }, () => {
+  it("a sandboxCwd with an encoded LF, CR or U+2028 cannot forge a 'bound workspace' line", async () => {
+    const sandbox = createSandbox();
+    try {
+      for (const lineBreak of ["%0A", "%0D", "%E2%80%A8"]) {
+        const h = await startInMemory(sandbox, { bindCodexSandboxCwd: true });
+        try {
+          const forgedUri = `${pathToFileURL(sandbox.projectADir).href}${lineBreak}${FORGED_SANDBOX_LINE}`;
+          const env = await h.findSymbols("computeAlphaScore", codexMeta(forgedUri));
+          expect(env.error?.code, JSON.stringify({ lineBreak, env, logs: h.logs })).toBe("WORKSPACE_NOT_AUTHORIZED");
+          expect(h.dynamicContext.config.allowRoots).toEqual([]);
+          expect(countLogs(h.logs, "Codex sandbox state cwd rejected"), JSON.stringify(h.logs)).toBe(1);
+          expectNoForgedLine(h.logs, "[causoryn] bound workspace via Codex sandbox state:");
+        } finally {
+          await h.close();
+        }
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("a root URI from roots/list with a raw or encoded line break cannot forge a 'bound workspace' line", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, {});
+      try {
+        const base = pathToFileURL(sandbox.fakeHome).href;
+        h.setAdvertisedRootUris([
+          `${base}\n${FORGED_ROOTS_LINE}`,
+          `${base}\r${FORGED_ROOTS_LINE}`,
+          `${base}%0A${FORGED_ROOTS_LINE}`,
+        ]);
+        await h.binder.syncFromClientRoots(true);
+        expect(h.dynamicContext.config.allowRoots).toEqual([]);
+        expect(countLogs(h.logs, "skipped MCP root candidate"), JSON.stringify(h.logs)).toBe(3);
+        expectNoForgedLine(h.logs, "[causoryn] bound workspace via MCP roots/list:");
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("an --allow-cwd directory name with a line break cannot forge a 'bound safe workspace' line", async () => {
+    const sandbox = createSandbox();
+    try {
+      for (const lineBreak of ["\n", "\r"]) {
+        const h = await startInMemory(sandbox, {
+          cwd: `${path.join(sandbox.rootDir, "missing")}${lineBreak}${FORGED_CWD_LINE}`,
+        });
+        try {
+          expect(h.dynamicContext.config.allowRoots).toEqual([]);
+          expect(countLogs(h.logs, "--allow-cwd rejected"), JSON.stringify(h.logs)).toBe(1);
+          expectNoForgedLine(h.logs, "[causoryn] bound safe workspace via --allow-cwd:");
+        } finally {
+          await h.close();
+        }
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+});
+
+/* ------------------------------------------------------------------ */
 /* Real cli-stdio.ts child process (the entry the plugin launcher runs) */
 /* ------------------------------------------------------------------ */
 
@@ -718,6 +814,33 @@ describe("cli-stdio.ts — --bind-codex-sandbox-cwd end to end", { timeout: 180_
       expect(env.error?.code, run.stderr()).toBe("WORKSPACE_NOT_AUTHORIZED");
       expect(exitCode).toBe(0);
       expect(run.stderr()).not.toContain(BOUND_LOG);
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("a sandboxCwd with an encoded line break stays on its own stderr line", async () => {
+    const sandbox = createSandbox();
+    try {
+      const run = await startStdio(sandbox, [
+        "--auto-data-dir",
+        "--data-dir",
+        sandbox.dataDir,
+        "--client",
+        "codex",
+        "--bind-codex-sandbox-cwd",
+      ]);
+      const forgedUri = `${pathToFileURL(sandbox.projectADir).href}%0A${FORGED_SANDBOX_LINE}`;
+      const env = await stdioFindSymbols(run, codexMeta(forgedUri))();
+      const exitCode = await run.finish();
+      expect(env.error?.code, run.stderr()).toBe("WORKSPACE_NOT_AUTHORIZED");
+      expect(exitCode).toBe(0);
+      expect(run.stderr()).toContain("Codex sandbox state cwd rejected");
+      const forgedLines = run
+        .stderr()
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("[causoryn] bound workspace via Codex sandbox state:"));
+      expect(forgedLines, run.stderr()).toEqual([]);
     } finally {
       sandbox.cleanup();
     }

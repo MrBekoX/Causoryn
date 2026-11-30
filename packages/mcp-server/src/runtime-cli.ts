@@ -47,6 +47,7 @@ import {
   type ContextOverrides,
   type WaitForInitialIndexOptions,
 } from "./context.js";
+import { logLine } from "./log-escape.js";
 import type { PreflightManifestStore } from "./preflight-store.js";
 import type { BeforeToolCallContext, OutputSchemaProfile } from "./server.js";
 import { tryParseToolProfile } from "./tool-profile.js";
@@ -2313,11 +2314,11 @@ export function attachMcpRootsWorkspaceBinder(
       currentBoundRoot = cwdCheck.canonicalRoot;
       initialSyncDone = true;
       log(
-        `[causoryn] bound safe workspace via --allow-cwd: ${cwdCheck.canonicalRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
+        logLine`[causoryn] bound safe workspace via --allow-cwd: ${cwdCheck.canonicalRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
       );
     } else {
       log(
-        `[causoryn] --allow-cwd rejected (${cwdCheck.reason}); starting with allowRoots: [] and waiting for MCP roots/list${sandboxEnabled ? " or the Codex sandbox state" : ""}`,
+        logLine`[causoryn] --allow-cwd rejected (${cwdCheck.reason}); starting with allowRoots: [] and waiting for MCP roots/list${sandboxEnabled ? " or the Codex sandbox state" : ""}`,
       );
     }
   }
@@ -2354,7 +2355,7 @@ export function attachMcpRootsWorkspaceBinder(
       listedRoots = response.roots;
     } catch (error) {
       log(
-        `[causoryn] could not fetch MCP roots/list: ${error instanceof Error ? error.message : String(error)}`,
+        logLine`[causoryn] could not fetch MCP roots/list: ${error instanceof Error ? error.message : String(error)}`,
       );
       return true;
     }
@@ -2365,7 +2366,7 @@ export function attachMcpRootsWorkspaceBinder(
       if (localPath === null) continue;
       const safety = inspectProjectRootSafety(localPath, safetyOptions);
       if (!safety.safe) {
-        log(`[causoryn] skipped MCP root candidate (${safety.reason}): ${entry.uri}`);
+        log(logLine`[causoryn] skipped MCP root candidate (${safety.reason}): ${entry.uri}`);
         continue;
       }
       selectedRoot = safety.canonicalRoot;
@@ -2381,7 +2382,7 @@ export function attachMcpRootsWorkspaceBinder(
           log("[causoryn] MCP roots/list contains no safe root; reverted to allowRoots: []");
         } catch (error) {
           log(
-            `[causoryn] reverting to an empty binding failed: ${error instanceof Error ? error.message : String(error)}`,
+            logLine`[causoryn] reverting to an empty binding failed: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
       }
@@ -2397,11 +2398,11 @@ export function attachMcpRootsWorkspaceBinder(
       currentBoundRoot = selectedRoot;
       sandboxBoundRoot = null;
       log(
-        `[causoryn] bound workspace via MCP roots/list: ${selectedRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
+        logLine`[causoryn] bound workspace via MCP roots/list: ${selectedRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
       );
     } catch (error) {
       log(
-        `[causoryn] could not bind the MCP roots/list workspace (${selectedRoot}): ${error instanceof Error ? error.message : String(error)}`,
+        logLine`[causoryn] could not bind the MCP roots/list workspace (${selectedRoot}): ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     return true;
@@ -2483,7 +2484,7 @@ export function attachMcpRootsWorkspaceBinder(
         return;
       }
       log(
-        `[causoryn] Codex sandbox state names another directory (${JSON.stringify(sandboxCwd)}); keeping the bound workspace ${currentBoundRoot}`,
+        logLine`[causoryn] Codex sandbox state names another directory (${JSON.stringify(sandboxCwd)}); keeping the bound workspace ${currentBoundRoot}`,
       );
       return;
     }
@@ -2498,7 +2499,7 @@ export function attachMcpRootsWorkspaceBinder(
     if (localPath === null) {
       noteSandboxOnce(
         `uri:${sandboxCwd}`,
-        `[causoryn] Codex sandbox state cwd is not a local file:// URI; the workspace stays unbound: ${JSON.stringify(sandboxCwd)}`,
+        logLine`[causoryn] Codex sandbox state cwd is not a local file:// URI; the workspace stays unbound: ${JSON.stringify(sandboxCwd)}`,
       );
       return;
     }
@@ -2507,7 +2508,7 @@ export function attachMcpRootsWorkspaceBinder(
     if (!safety.safe) {
       noteSandboxOnce(
         `unsafe:${sandboxCwd}`,
-        `[causoryn] Codex sandbox state cwd rejected (${safety.reason}); the workspace stays unbound: ${JSON.stringify(sandboxCwd)}`,
+        logLine`[causoryn] Codex sandbox state cwd rejected (${safety.reason}); the workspace stays unbound: ${JSON.stringify(sandboxCwd)}`,
       );
       return;
     }
@@ -2516,7 +2517,7 @@ export function attachMcpRootsWorkspaceBinder(
     } catch (error) {
       noteSandboxOnce(
         `bind:${sandboxCwd}`,
-        `[causoryn] could not bind the Codex sandbox workspace (${safety.canonicalRoot}): ${error instanceof Error ? error.message : String(error)}`,
+        logLine`[causoryn] could not bind the Codex sandbox workspace (${safety.canonicalRoot}): ${error instanceof Error ? error.message : String(error)}`,
       );
       return;
     }
@@ -2524,7 +2525,7 @@ export function attachMcpRootsWorkspaceBinder(
     sandboxBoundRoot = safety.canonicalRoot;
     lastSandboxCwdSeen = sandboxCwd;
     log(
-      `[causoryn] bound workspace via Codex sandbox state: ${safety.canonicalRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
+      logLine`[causoryn] bound workspace via Codex sandbox state: ${safety.canonicalRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
     );
     // Like the --allow-cwd startup path: the initial index runs in the background.
     dynamicContext.startDeferredIndex?.();

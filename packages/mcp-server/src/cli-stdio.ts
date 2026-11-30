@@ -1,6 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { createCausorynContext, type CausorynContext } from "./context.js";
+import { logLine } from "./log-escape.js";
 import {
   attachMcpRootsWorkspaceBinder,
   buildWorkspaceAutoConfig,
@@ -132,7 +133,7 @@ async function main(): Promise<void> {
             }),
           );
           activeContext.logger(
-            `[causoryn] authorized workspace via --allow-cwd: ${cwdSafety.canonicalRoot} (workspaceId=${activeContext.config.workspaceId})`,
+            logLine`[causoryn] authorized workspace via --allow-cwd: ${cwdSafety.canonicalRoot} (workspaceId=${activeContext.config.workspaceId})`,
           );
         } else {
           const fallbackConfig = buildWorkspaceAutoConfig({
