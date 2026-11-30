@@ -43,7 +43,12 @@ export interface WindowsDataPathTarget {
   readonly path: string;
   /** What the path is, for the refusal ("the data directory", "storage.dataDbPath target/side file"). */
   readonly subject: string;
-  /** An absent entry is fine (SQLite side files); a required one must exist. */
+  /**
+   * An absent entry is fine (SQLite side files), also one that disappears
+   * during the check (SQLite of another host removing its -wal / -shm /
+   * -journal); a required one must exist. Another entry or a link appearing
+   * in its place is refused either way.
+   */
   readonly optional: boolean;
 }
 
@@ -119,6 +124,8 @@ export function assertWindowsDataPathsPrivate(
   const preverified: VerifiedWindowsDataPaths = options.preverified ?? new Map();
   const before = new Map<string, PathIdentity>();
   const toInspect: WindowsDataPathTarget[] = [];
+  /** Optional targets the ACL reader reported missing (accepted only if still absent afterwards). */
+  const reportedMissing = new Set<string>();
   for (const [key, target] of unique) {
     const identity = identityOf(target.path, target.subject);
     if (identity.kind === "link") {
@@ -150,11 +157,11 @@ export function assertWindowsDataPathsPrivate(
           `${target.subject} is not private on Windows: ${result.reason}; another local user could read or replace the index. Allow only your account, SYSTEM and Administrators to write it, or choose a data directory inside your user profile: ${target.path}`,
         );
       } else if (result.state === "missing") {
-        // Only entries lstat found are read: Windows disagreeing about it (or the entry
-        // vanishing meanwhile) leaves it unevaluated, so it is refused.
-        issues.push(
-          `${target.subject} exists but its Windows ACL could not be read (reported missing; fail closed): ${target.path}`,
-        );
+        // Only entries lstat found are read. An optional SQLite side file that another
+        // process (SQLite of another host) removed meanwhile is fine if it is still
+        // absent at the identity re-check below; anything else stays unevaluated.
+        if (target.optional) reportedMissing.add(comparable(target.path));
+        else issues.push(missingIssue(target));
       }
     });
     if (issues.length > 0) throw new CausorynConfigError(issues);
@@ -166,6 +173,16 @@ export function assertWindowsDataPathsPrivate(
   for (const [key, target] of unique) {
     const prior = before.get(key);
     const after = identityOf(target.path, target.subject);
+    if (target.optional && after.kind === "absent") {
+      // An optional side file removed during the check (reported missing or read
+      // before it went): nothing is left to protect, and it is recorded as absent.
+      verified.set(key, after);
+      continue;
+    }
+    if (reportedMissing.has(key)) {
+      // Reported missing but there now: its ACL was never read (fail closed).
+      throw new CausorynConfigError([missingIssue(target)]);
+    }
     if (sameIdentity(prior, after)) continue;
     if (prior?.kind === "absent" && after.kind === "present" && isCovered(verified, target.path, after)) continue;
     throw new CausorynConfigError([
@@ -173,4 +190,8 @@ export function assertWindowsDataPathsPrivate(
     ]);
   }
   return verified;
+}
+
+function missingIssue(target: WindowsDataPathTarget): string {
+  return `${target.subject} exists but its Windows ACL could not be read (reported missing; fail closed): ${target.path}`;
 }

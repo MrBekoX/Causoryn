@@ -26,7 +26,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 });
 
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -243,6 +243,89 @@ describe("assertWindowsDataPathsPrivate result handling (every platform, injecte
     );
     expect(error.message).toContain(file);
     expect(error.message).toContain("fail closed");
+  });
+
+  describe("an optional SQLite side file that another process removes during the check", () => {
+    const withWal = (): { dir: string; file: string; wal: string; all: ReturnType<typeof targets> } => {
+      const { dir, file } = setup();
+      const wal = `${file}-wal`;
+      writeFileSync(wal, "");
+      return {
+        dir,
+        file,
+        wal,
+        all: [...targets(dir, file), { path: wal, subject: "the workspace database file", optional: true }],
+      };
+    };
+
+    it("accepts it when the ACL reader reports it missing and it is still absent afterwards", () => {
+      const { all, wal } = withWal();
+      const verified = assertWindowsDataPathsPrivate(all, {
+        inspect: (paths) => {
+          rmSync(wal);
+          return { ok: true, results: paths.map((p) => (p === wal ? { state: "missing" as const } : { state: "private" as const })) };
+        },
+      });
+      expect([...verified.values()].filter((entry) => entry.kind === "absent")).toHaveLength(1);
+    });
+
+    it("accepts it when it was read as private and is gone before the identity re-check", () => {
+      const { all, wal } = withWal();
+      expect(() =>
+        assertWindowsDataPathsPrivate(all, {
+          inspect: (paths) => {
+            rmSync(wal);
+            return { ok: true, results: paths.map(() => ({ state: "private" as const })) };
+          },
+        }),
+      ).not.toThrow();
+    });
+
+    it("still refuses another entry created in its place", () => {
+      const { all, wal } = withWal();
+      const error = configError(() =>
+        assertWindowsDataPathsPrivate(all, {
+          inspect: (paths) => {
+            rmSync(wal);
+            const keep = `${wal}.keep`;
+            writeFileSync(keep, "other");
+            renameSync(keep, wal);
+            return { ok: true, results: paths.map((p) => (p === wal ? { state: "missing" as const } : { state: "private" as const })) };
+          },
+        }),
+      );
+      expect(error.message).toContain(wal);
+    });
+
+    it("still refuses a link created in its place", () => {
+      const { all, wal, dir } = withWal();
+      const elsewhere = path.join(path.dirname(dir), "elsewhere");
+      mkdirSync(elsewhere);
+      const error = configError(() =>
+        assertWindowsDataPathsPrivate(all, {
+          inspect: (paths) => {
+            rmSync(wal);
+            symlinkSync(elsewhere, wal, "junction");
+            return { ok: true, results: paths.map(() => ({ state: "private" as const })) };
+          },
+        }),
+      );
+      expect(error.message).toContain(wal);
+    });
+
+    it("still refuses a required directory the ACL reader reports missing", () => {
+      const { dir, file } = setup();
+      const error = configError(() =>
+        assertWindowsDataPathsPrivate(targets(dir, file), {
+          inspect: (paths) => ({
+            ok: true,
+            results: paths.map((p) => (p === dir ? { state: "missing" as const } : { state: "private" as const })),
+          }),
+        }),
+      );
+      expect(error.message).toContain(dir);
+      expect(error.message).toContain("fail closed");
+    });
   });
 
   it("fails closed when the ACL reader cannot run", () => {
