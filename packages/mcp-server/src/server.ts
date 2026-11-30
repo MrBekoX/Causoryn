@@ -408,7 +408,9 @@ function runStatusTool(
     snapshotId: idxEnvelope.snapshotId,
     status,
     coverage: idxEnvelope.coverage,
-    warnings: idxEnvelope.warnings,
+    // Startup warnings (an ignore discovery that ran out of a budget) ride in
+    // warnings only: the status data schema stays as it is.
+    warnings: [...idxEnvelope.warnings, ...(context.startupWarnings ?? [])],
     data: {
       capabilities,
       authorized: true,

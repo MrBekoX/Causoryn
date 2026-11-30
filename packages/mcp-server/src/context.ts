@@ -33,6 +33,7 @@ import {
   parseCausorynServerConfig,
   type CausorynServerConfig,
 } from "./config.js";
+import { ignoreDiscoveryWarningsOf } from "./ignore-discovery-notice.js";
 import { PreflightManifestStore } from "./preflight-store.js";
 
 /**
@@ -160,6 +161,12 @@ export interface CausorynContext {
   readonly getActiveIndexJob?: () => ActiveIndexJobInfo | null;
   /** Per-call fresh commit analysis budget of the history tools (ContextOverrides). */
   readonly historyMaxFreshAnalyses?: number;
+  /**
+   * Warnings about how this context was configured (an ignore discovery that ran
+   * out of a work budget, see ignore-discovery-notice.ts); causoryn_status and
+   * every index job report them. Absent or empty when there is nothing to say.
+   */
+  readonly startupWarnings?: readonly string[];
 }
 
 export interface ContextOverrides {
@@ -196,6 +203,8 @@ export function createCausorynContext(
   overrides: ContextOverrides = {},
 ): CausorynContext {
   const config = parseCausorynServerConfig(rawConfig);
+  // Recorded against the configuration object buildWorkspaceAutoConfig returned.
+  const startupWarnings = ignoreDiscoveryWarningsOf(rawConfig);
   if (
     overrides.historyMaxFreshAnalyses !== undefined &&
     (!Number.isSafeInteger(overrides.historyMaxFreshAnalyses) || overrides.historyMaxFreshAnalyses < 0)
@@ -240,6 +249,7 @@ export function createCausorynContext(
       indexService,
       policy,
       clock,
+      ...(startupWarnings.length === 0 ? {} : { configWarnings: startupWarnings }),
     });
 
     // Sprint-3 C6/C8: export çıktı yetkilendirmesi — explicit beyanlı liste
@@ -547,6 +557,7 @@ export function createCausorynContext(
       startDeferredIndex,
       waitForInitialIndex,
       getActiveIndexJob,
+      startupWarnings,
       ...(overrides.historyMaxFreshAnalyses === undefined
         ? {}
         : { historyMaxFreshAnalyses: overrides.historyMaxFreshAnalyses }),

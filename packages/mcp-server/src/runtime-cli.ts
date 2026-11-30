@@ -52,7 +52,8 @@ import type { PreflightManifestStore } from "./preflight-store.js";
 import type { BeforeToolCallContext, OutputSchemaProfile } from "./server.js";
 import { tryParseToolProfile } from "./tool-profile.js";
 import type { ToolProfile } from "./version.js";
-import { discoverWorkspaceIgnoreConfig } from "./workspace-ignore-discovery.js";
+import { rememberIgnoreDiscoveryOutcome } from "./ignore-discovery-notice.js";
+import { discoverWorkspaceIgnoreConfig, type IgnoreDiscoveryBudgets } from "./workspace-ignore-discovery.js";
 
 /**
  * K-021 — Sıfır-ayar MCP CLI bayrakları, güvenli `--allow-cwd` kök filtresi,
@@ -1639,14 +1640,20 @@ function assertDataDirAncestorsSafe(
 /**
  * Ignore discovery of `root`; a run that stopped at one of its total work
  * budgets (F46 / F49) is reported on stderr, and startup goes on with the
- * patterns accepted before that point.
+ * patterns accepted before that point. buildWorkspaceAutoConfig also records the
+ * outcome with the configuration (ignore-discovery-notice.ts), so causoryn_status
+ * and the index jobs report it too.
  */
 function discoverIgnoreConfigReported(
   root: string,
   hasExplicitIgnore: boolean,
   logger: ((message: string) => void) | undefined,
+  budgets: IgnoreDiscoveryBudgets | undefined,
 ): ReturnType<typeof discoverWorkspaceIgnoreConfig> {
-  const discovery = discoverWorkspaceIgnoreConfig(root, { hasExplicitIgnore });
+  const discovery = discoverWorkspaceIgnoreConfig(root, {
+    hasExplicitIgnore,
+    ...(budgets === undefined ? {} : { budgets }),
+  });
   if (discovery.limitReached !== undefined) {
     const log =
       logger ??
@@ -1718,6 +1725,8 @@ export interface WorkspaceAutoConfigOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** stderr logger for data-dir notices (default `console.error`). */
   readonly logger?: (message: string) => void;
+  /** Lower total budgets for ignore discovery than the defaults (tests). */
+  readonly ignoreDiscoveryBudgets?: IgnoreDiscoveryBudgets;
 }
 
 /** Shared per-workspace database file used by every MCP host client. */
@@ -1935,10 +1944,10 @@ export function buildWorkspaceAutoConfig(
       path.isAbsolute(firstRoot) &&
       !firstRoot.includes("\0");
     const discovery = canDiscoverPrimary
-      ? discoverIgnoreConfigReported(firstRoot, hasExplicitIgnore, options.logger)
+      ? discoverIgnoreConfigReported(firstRoot, hasExplicitIgnore, options.logger, options.ignoreDiscoveryBudgets)
       : undefined;
     const extraIgnore = mergeExtraIgnore(baseExtraIgnore, discovery?.extraIgnore ?? []);
-    return parseCausorynServerConfig({
+    const config = parseCausorynServerConfig({
       ...rawBase,
       allowRoots: effectiveRoots,
       ...(!hasExplicitIgnore && discovery?.refinedDefaultIgnore !== undefined
@@ -1947,6 +1956,8 @@ export function buildWorkspaceAutoConfig(
       ...(extraIgnore !== undefined ? { extraIgnore } : {}),
       ...gitignoreOriginFields(rawBase, baseExtraIgnore, discovery),
     });
+    rememberIgnoreDiscoveryOutcome(config, discovery?.limitReached);
+    return config;
   }
 
   if (options.client !== undefined && !SAFE_CLIENT_ID_PATTERN.test(options.client)) {
@@ -2019,7 +2030,12 @@ export function buildWorkspaceAutoConfig(
   const baseStorage = isPlainObject(rawBase["storage"]) ? rawBase["storage"] : {};
   const baseWiki = isPlainObject(rawBase["wiki"]) ? rawBase["wiki"] : {};
   const baseOutput = isPlainObject(rawBase["output"]) ? rawBase["output"] : {};
-  const discovery = discoverIgnoreConfigReported(primaryRoot, hasExplicitIgnore, options.logger);
+  const discovery = discoverIgnoreConfigReported(
+    primaryRoot,
+    hasExplicitIgnore,
+    options.logger,
+    options.ignoreDiscoveryBudgets,
+  );
   const extraIgnore = mergeExtraIgnore(baseExtraIgnore, discovery.extraIgnore);
 
   const mergedConfig: Record<string, unknown> = {
@@ -2051,7 +2067,9 @@ export function buildWorkspaceAutoConfig(
     },
   };
 
-  return parseCausorynServerConfig(mergedConfig);
+  const config = parseCausorynServerConfig(mergedConfig);
+  rememberIgnoreDiscoveryOutcome(config, discovery.limitReached);
+  return config;
 }
 
 export interface DynamicCausorynContext extends CausorynContext {
@@ -2152,6 +2170,9 @@ export function createDynamicCausorynContext(
     },
     get logger(): (message: string) => void {
       return target().logger;
+    },
+    get startupWarnings(): readonly string[] {
+      return target().startupWarnings ?? [];
     },
     startDeferredIndex(): void {
       target().startDeferredIndex?.();
