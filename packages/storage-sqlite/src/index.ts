@@ -42,8 +42,10 @@ export {
   legacyMigrationTempPrefix,
   listLegacyWorkspaceDatabases,
   migrateLegacyWorkspaceDatabase,
+  removeLeftoverMigrationTemps,
 } from "./legacy-migration.js";
 export type {
+  LeftoverMigrationTempCleanup,
   LegacyDbCandidateReport,
   LegacyMigrationOptions,
   LegacyMigrationResult,

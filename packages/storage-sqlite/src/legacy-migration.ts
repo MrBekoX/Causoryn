@@ -7,6 +7,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
 } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -144,6 +145,62 @@ function errnoOf(error: unknown): string | undefined {
  */
 export function legacyMigrationTempPrefix(targetFileName: string): string {
   return `.${targetFileName}.migrating-`;
+}
+
+export interface LeftoverMigrationTempCleanup {
+  /** The temp files removed (each was a second hard link of the target). */
+  readonly removed: readonly string[];
+  /** Those that could not be removed, with the error code. */
+  readonly failed: ReadonlyArray<{ readonly path: string; readonly code: string }>;
+}
+
+/**
+ * Removes the temp files (`.<target name>.migrating-…`) a legacy migration
+ * left next to `targetPath` that are the same file as it (same device and
+ * inode, regular files, not links): a migration whose temp file could not be
+ * removed (on Windows a sharing lock holds every name of the file, so the
+ * target usually could not be withdrawn either) leaves the target with that
+ * second hard link, which the server refuses. Any other entry is left alone;
+ * a removal that fails is reported, not thrown (the hard-link refusal then
+ * names the file). Call it only for a directory whose privacy the caller
+ * verified (Causoryn's own workspace directory), before the database is
+ * opened.
+ */
+export function removeLeftoverMigrationTemps(
+  targetPath: string,
+  options: { readonly removeFile?: ((filePath: string) => void) | undefined } = {},
+): LeftoverMigrationTempCleanup {
+  const removeFile = options.removeFile ?? ((filePath: string): void => unlinkSync(filePath));
+  const target = path.resolve(targetPath);
+  const removed: string[] = [];
+  const failed: Array<{ readonly path: string; readonly code: string }> = [];
+  let targetStat;
+  let names: string[];
+  try {
+    targetStat = lstatSync(target, { bigint: true });
+    if (!targetStat.isFile() || targetStat.nlink < 2n) return { removed, failed };
+    names = readdirSync(path.dirname(target));
+  } catch {
+    return { removed, failed };
+  }
+  const prefix = legacyMigrationTempPrefix(path.basename(target));
+  for (const name of names.sort()) {
+    if (!name.startsWith(prefix)) continue;
+    const candidate = path.join(path.dirname(target), name);
+    try {
+      const st = lstatSync(candidate, { bigint: true });
+      if (!st.isFile() || st.dev !== targetStat.dev || st.ino !== targetStat.ino) continue;
+    } catch {
+      continue;
+    }
+    try {
+      removeFile(candidate);
+      removed.push(candidate);
+    } catch (error) {
+      failed.push({ path: candidate, code: errorCodeText(error) });
+    }
+  }
+  return { removed, failed };
 }
 
 export interface LegacyMigrationOptions {

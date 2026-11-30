@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -277,6 +277,81 @@ describe("legacy graph-<client>.sqlite migration", { timeout: 120_000 }, () => {
       }
       expect(String(refusal)).toContain("hard links");
       expect(String(refusal)).toContain(path.join(dataDir, temp as string));
+    });
+  });
+
+  describe("a temp file left as a second hard link of graph.sqlite (a sharing lock held both names)", () => {
+    const busy = (filePath: string): Error =>
+      Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${filePath}'`), { code: "EBUSY" });
+    const autoConfig = (workspaceDir: string, baseDataDir: string, logger?: (message: string) => void) =>
+      runtimeCli.buildWorkspaceAutoConfig({
+        roots: [workspaceDir],
+        autoDataDir: true,
+        dataDir: baseDataDir,
+        ...(logger === undefined ? {} : { logger }),
+      });
+
+    it("logs what happened instead of a fresh start, and the next start removes the temp file and opens the migrated graph.sqlite", async () => {
+      const workspaceDir = makeWorkspace();
+      const baseDataDir = path.join(tempRoot, "causoryn-data");
+      const config = autoConfig(workspaceDir, baseDataDir);
+      const sharedPath = config.storage.dataDbPath as string;
+      const dataDir = path.dirname(sharedPath);
+      makeLegacyDb(path.join(dataDir, "graph-codex.sqlite"), "legacy/locked.ts", workspaceDir);
+      const lines: string[] = [];
+      await runtimeCli.prepareWorkspaceDatabase(config, {
+        logger: (message) => lines.push(message),
+        migration: {
+          retryDelayMs: 1,
+          removeFile: (filePath) => {
+            throw busy(filePath);
+          },
+        },
+      });
+      expect(lstatSync(sharedPath).nlink).toBe(2);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).not.toContain("starting with a fresh");
+      expect(lines[0]).toContain("graph.sqlite keeps a second hard link");
+      expect(lines[0]).toContain("the next start removes");
+
+      // The lock is gone: the next start removes the temp file (it is the same file) and continues.
+      const next: string[] = [];
+      const again = autoConfig(workspaceDir, baseDataDir, (message) => next.push(message));
+      expect(lstatSync(sharedPath).nlink).toBe(1);
+      expect(readdirSync(dataDir).filter((name) => name.startsWith(".graph.sqlite.migrating-"))).toEqual([]);
+      expect(next.some((message) => message.includes("removed the leftover legacy-migration temp file"))).toBe(true);
+      const context = createCausorynContext(again, { logger: () => {}, deferAutoIndex: true });
+      try {
+        expect(context.repository.listFiles("project").map((f) => f.relativePath)).toContain("legacy/locked.ts");
+      } finally {
+        context.close();
+      }
+    });
+
+    it("removes only a temp file that is the same file as graph.sqlite, and reports one it cannot remove", () => {
+      const dataDir = path.join(tempRoot, "cleanup");
+      mkdirSync(dataDir);
+      const target = path.join(dataDir, "graph.sqlite");
+      writeFileSync(target, "");
+      const sameFile = path.join(dataDir, ".graph.sqlite.migrating-1-same");
+      const otherFile = path.join(dataDir, ".graph.sqlite.migrating-2-other");
+      const unrelated = path.join(dataDir, "graph-copy.sqlite");
+      linkSync(target, sameFile);
+      linkSync(target, unrelated);
+      writeFileSync(otherFile, "");
+      const failed = legacyMigration.removeLeftoverMigrationTemps(target, {
+        removeFile: (filePath) => {
+          throw busy(filePath);
+        },
+      });
+      expect(failed).toEqual({ removed: [], failed: [{ path: sameFile, code: "EBUSY" }] });
+      expect(existsSync(sameFile)).toBe(true);
+      const cleaned = legacyMigration.removeLeftoverMigrationTemps(target);
+      expect(cleaned).toEqual({ removed: [sameFile], failed: [] });
+      expect(existsSync(sameFile)).toBe(false);
+      expect(existsSync(otherFile)).toBe(true);
+      expect(existsSync(unrelated)).toBe(true);
+      expect(legacyMigration.removeLeftoverMigrationTemps(path.join(dataDir, "absent.sqlite"))).toEqual({ removed: [], failed: [] });
     });
   });
 

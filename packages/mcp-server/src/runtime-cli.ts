@@ -22,7 +22,9 @@ import {
   LEGACY_WORKSPACE_DB_PATTERN,
   migrateLegacyWorkspaceDatabase,
   readSqliteUserVersion,
+  removeLeftoverMigrationTemps,
   SCHEMA_VERSION as STORAGE_SCHEMA_VERSION,
+  type LegacyMigrationOptions,
   type SqliteWikiStore,
 } from "@causoryn/storage-sqlite";
 import type { WikiSearchStore } from "@causoryn/wiki";
@@ -1810,7 +1812,11 @@ export function selectWorkspaceDbPath(
  */
 export async function prepareWorkspaceDatabase(
   config: CausorynServerConfig,
-  options: { readonly logger?: (message: string) => void } = {},
+  options: {
+    readonly logger?: (message: string) => void;
+    /** Passed to the migration (its file remover and retry delay; injectable for tests). */
+    readonly migration?: LegacyMigrationOptions | undefined;
+  } = {},
 ): Promise<void> {
   const log =
     options.logger ??
@@ -1826,7 +1832,7 @@ export async function prepareWorkspaceDatabase(
     // (identity only; nothing else may write it) before the migration reads it.
     const verified = verifiedWindowsDataPathsOf(config);
     if (verified !== undefined) assertWindowsDataPathsUnchanged(verified, [path.dirname(dbPath)], "the workspace data directory");
-    const result = await migrateLegacyWorkspaceDatabase(dbPath);
+    const result = await migrateLegacyWorkspaceDatabase(dbPath, options.migration);
     if (result.migrated) {
       log(
         `[causoryn] migrated legacy database ${path.basename(result.source)} (schema v${String(result.sourceSchemaVersion)}) into ${result.target}; legacy files were left in place`,
@@ -1841,9 +1847,23 @@ export async function prepareWorkspaceDatabase(
     }
   } catch (error) {
     log(
-      `[causoryn] legacy database migration failed: ${error instanceof Error ? error.message : String(error)}; starting with a fresh ${SHARED_WORKSPACE_DB_FILE}`,
+      `[causoryn] legacy database migration failed: ${error instanceof Error ? error.message : String(error)}; ${describeDatabaseAfterFailedMigration(dbPath)}`,
     );
   }
+}
+
+/** What a start finds after a failed legacy migration, for its log line. */
+function describeDatabaseAfterFailedMigration(dbPath: string): string {
+  let st: Stats;
+  try {
+    st = lstatSync(dbPath);
+  } catch {
+    return `starting with a fresh ${SHARED_WORKSPACE_DB_FILE}`;
+  }
+  if (st.isFile() && st.nlink > 1) {
+    return `${SHARED_WORKSPACE_DB_FILE} keeps a second hard link (that temp file), which the server refuses: this start stops, and the next start removes the temp file when ${SHARED_WORKSPACE_DB_FILE} is in Causoryn's own workspace directory and no other program holds it (otherwise delete it)`;
+  }
+  return `continuing with the existing ${SHARED_WORKSPACE_DB_FILE}`;
 }
 
 interface PreparedWorkspaceDataDir {
@@ -2037,6 +2057,26 @@ function prepareWorkspaceDataDir(
     effectiveRoots,
     canonicalRoots,
   );
+
+  // A legacy migration whose temp file could not be removed leaves graph.sqlite
+  // with that second hard link, which the server refuses on every start (on
+  // Windows a sharing lock holds every name of the file, so the migration
+  // usually could not withdraw graph.sqlite either). In this verified, private
+  // workspace directory such a temp file is Causoryn's own leftover: removed.
+  const log =
+    logger ??
+    ((message: string): void => {
+      console.error(message);
+    });
+  const cleanup = removeLeftoverMigrationTemps(sharedDbPath);
+  for (const removed of cleanup.removed) {
+    log(`[causoryn] removed the leftover legacy-migration temp file ${removed} (a second hard link of ${SHARED_WORKSPACE_DB_FILE})`);
+  }
+  for (const failed of cleanup.failed) {
+    log(
+      `[causoryn] the leftover legacy-migration temp file ${failed.path} could not be removed (${failed.code}); ${SHARED_WORKSPACE_DB_FILE} keeps a second hard link, which the server refuses: close the program that holds it, or delete the file`,
+    );
+  }
 
   // Schema forward guard (Task 1.7 criterion 4): never share a file with a
   // newer schema version; fall back to graph.schema-<N>.sqlite instead.
