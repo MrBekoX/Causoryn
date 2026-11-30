@@ -26,8 +26,13 @@
  * user, SYSTEM and Administrators only; the owner is kept. Windows passes the
  * new inheritable entries on to the entries inside that inherit (an entry set
  * on a file itself stays, and such a file is refused). Then every path is
- * read again and judged by its rule. `causoryn doctor` never narrows: it
- * reports what the server would narrow.
+ * read again and judged by its rule. A directory this start created (POSIX
+ * chmods it to 0700 whatever its parent passes on) may fail the no-write
+ * rule through inherited entries only (a folder at the root of a data drive
+ * passes write access for Authenticated Users on): it is narrowed as well
+ * while it holds nothing but the directories this start created inside it;
+ * an entry set on it explicitly is refused. `causoryn doctor` never narrows:
+ * it reports what the server would narrow.
  * Anything it cannot evaluate fails closed: a NULL or missing DACL, a
  * descriptor it cannot parse, an ACE type it does not fully parse
  * (conditional, callback, object, resource attribute ...), an access mask
@@ -55,6 +60,12 @@ const PATHS_ENV_VAR = "CAUSORYN_ACL_PATHS";
 
 /** Environment variable that carries the JSON array of the (0-based) indexes of the directories to narrow. */
 const NARROW_ENV_VAR = "CAUSORYN_ACL_NARROW";
+
+/**
+ * Environment variable that carries the directories this start created, as a
+ * JSON array of `{ "i": index, "n": [names it may hold] }`.
+ */
+const CREATED_ENV_VAR = "CAUSORYN_ACL_CREATED";
 
 /** Upper bound of one PowerShell run (startup is about 0.3-0.5 s). */
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -298,6 +309,15 @@ export interface WindowsAclTarget {
    * (`narrowing: "apply"`) and doctor reports it (`"predict"`).
    */
   readonly narrow?: boolean | undefined;
+  /**
+   * A directory this start created (implies `narrow`; only with `narrowing:
+   * "apply"`). When the only entries that fail the no-write rule are
+   * inherited ones (`ID`) and its owner is trusted, it is narrowed anyway,
+   * provided it holds no entry but `entries` (the names of the directories
+   * this start created inside it) right before and right after its new DACL
+   * is written; otherwise it is refused like any other path.
+   */
+  readonly created?: { readonly entries: readonly string[] } | undefined;
 }
 
 /**
@@ -309,12 +329,16 @@ export interface WindowsAclTarget {
  * 2. checks every descriptor with the no-write rule (the same rule as
  *    evaluateWindowsDataPathSddl, on the binary descriptor: owner, DACL
  *    present, only allow/deny entries, no write-capable or unknown right for
- *    another SID); `g` = 1 when every path passed and none was unreadable;
+ *    another SID); a directory this start created (CAUSORYN_ACL_CREATED)
+ *    also passes when only inherited entries fail it, and must then be
+ *    narrowed; `g` = 1 when every path passed and none was unreadable;
  * 3. only then narrows each listed directory that is not owner-only yet
- *    (refusing a reparse point): a new DACL, protected, that gives full
- *    control (object and container inherit) to the current user, SYSTEM and
- *    Administrators by SID; the owner and group are not written. It stops at
- *    the first failure;
+ *    (refusing a reparse point; a created directory that passed through its
+ *    inherited entries only while it holds nothing but the names listed for
+ *    it, checked right before and right after the new DACL is written): a
+ *    new DACL, protected, that gives full control (object and container
+ *    inherit) to the current user, SYSTEM and Administrators by SID; the
+ *    owner and group are not written. It stops at the first failure;
  * 4. when it changed anything, reads every path again.
  * It writes one JSON document: the current user's SID, that SID's SDDL form
  * (an alias such as `LA` for the built-in Administrator account), `g` and,
@@ -348,7 +372,7 @@ export const WINDOWS_ACL_SCRIPT = [
   "    return @{ out = @{ e = 'error'; t = $x.GetType().FullName }; raw = $null }",
   "  }",
   "}",
-  "function Test-Rule($raw, [int64]$bits) {",
+  "function Test-Rule($raw, [int64]$bits, [bool]$skipInherited) {",
   "  if ($null -eq $raw.Owner -or $trusted -notcontains $raw.Owner.Value) { return $false }",
   "  if (($raw.ControlFlags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -eq 0 -or $null -eq $raw.DiscretionaryAcl) { return $false }",
   "  foreach ($ace in $raw.DiscretionaryAcl) {",
@@ -358,9 +382,16 @@ export const WINDOWS_ACL_SCRIPT = [
   "    $who = $ace.SecurityIdentifier.Value",
   "    if ($trusted -contains $who -or $who -eq 'S-1-3-4') { continue }",
   "    if ($who -eq 'S-1-3-0' -and ($ace.AceFlags -band [System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }",
+  "    if ($skipInherited -and ([int]$ace.AceFlags -band [int][System.Security.AccessControl.AceFlags]::Inherited) -ne 0) { continue }",
   "    $mask = [int64]$ace.AccessMask",
   "    if ($mask -lt 0) { $mask += 4294967296 }",
   "    if (($mask -band $bits) -ne 0) { return $false }",
+  "  }",
+  "  return $true",
+  "}",
+  "function Test-OnlyEntries([string]$p, [string[]]$names) {",
+  "  foreach ($name in [System.IO.Directory]::GetFileSystemEntries($p)) {",
+  "    if ($names -cnotcontains [System.IO.Path]::GetFileName($name)) { return $false }",
   "  }",
   "  return $true",
   "}",
@@ -381,25 +412,34 @@ export const WINDOWS_ACL_SCRIPT = [
   "foreach ($item in (ConvertFrom-Json $env:CAUSORYN_ACL_PATHS)) { $paths.Add([string]$item) }",
   "$narrow = New-Object System.Collections.Generic.List[int]",
   "foreach ($item in (ConvertFrom-Json $env:CAUSORYN_ACL_NARROW)) { $narrow.Add([int]$item) }",
+  "$created = @{}",
+  "foreach ($item in (ConvertFrom-Json $env:CAUSORYN_ACL_CREATED)) { $created[[int]$item.i] = [string[]]@($item.n) }",
   "$entries = New-Object System.Collections.Generic.List[object]",
   "$results = New-Object System.Collections.Generic.List[object]",
+  "$inheritedOnly = @{}",
   "$gate = $true",
-  "foreach ($p in $paths) {",
-  "  $entry = Read-Entry $p",
+  "for ($i = 0; $i -lt $paths.Count; $i++) {",
+  "  $entry = Read-Entry $paths[$i]",
   "  $entries.Add($entry)",
   "  $results.Add($entry.out)",
-  "  if ($null -ne $entry.raw) { if (-not (Test-Rule $entry.raw $noWriteBits)) { $gate = $false } } elseif ($entry.out.e -ne 'missing') { $gate = $false }",
+  "  if ($null -ne $entry.raw) {",
+  "    if (-not (Test-Rule $entry.raw $noWriteBits $false)) {",
+  "      if ($created.ContainsKey($i) -and $narrow.Contains($i) -and (Test-Rule $entry.raw $noWriteBits $true)) { $inheritedOnly[$i] = $true } else { $gate = $false }",
+  "    }",
+  "  } elseif ($entry.out.e -ne 'missing') { $gate = $false }",
   "}",
   "$changed = $false",
   "if ($gate) {",
   "  foreach ($i in $narrow) {",
   "    $raw = $entries[$i].raw",
-  "    if ($null -eq $raw -or (Test-Rule $raw $ownerOnlyBits)) { continue }",
+  "    if ($null -eq $raw -or (Test-Rule $raw $ownerOnlyBits $false)) { continue }",
   "    try {",
+  "      if ($inheritedOnly.ContainsKey($i) -and -not (Test-OnlyEntries $paths[$i] $created[$i])) { $results[$i]['ne'] = 'not empty'; break }",
   "      $refusal = Set-OwnerOnly $paths[$i]",
   "      if ($null -ne $refusal) { $results[$i]['ne'] = $refusal; break }",
-  "      $results[$i]['n'] = 1",
   "      $changed = $true",
+  "      if ($inheritedOnly.ContainsKey($i) -and -not (Test-OnlyEntries $paths[$i] $created[$i])) { $results[$i]['ne'] = 'not empty after narrowing'; break }",
+  "      $results[$i]['n'] = 1",
   "    } catch {",
   "      $results[$i]['ne'] = (Get-Inner $_.Exception).GetType().FullName",
   "      $changed = $true",
@@ -846,6 +886,12 @@ interface RawEntry {
   readonly after?: RawRead | undefined;
 }
 
+/** What the script's own narrowing refusals mean. */
+const NARROW_ERROR_DETAILS: Readonly<Record<string, string>> = {
+  "not empty": "it holds an entry this start did not create",
+  "not empty after narrowing": "an entry this start did not create appeared in it while it was narrowed",
+};
+
 /** A .NET exception type name as the script prints it. */
 const TYPE_NAME_PATTERN = /^[A-Za-z0-9_.+`]{1,200}$/;
 
@@ -927,12 +973,15 @@ interface NormalizedTarget {
   readonly path: string;
   readonly rule: WindowsAclRule;
   readonly narrow: boolean;
+  /** The names a directory this start created may hold (apply only), or undefined. */
+  readonly createdEntries: readonly string[] | undefined;
 }
 
-function normalizeTarget(target: string | WindowsAclTarget): NormalizedTarget {
-  if (typeof target === "string") return { path: target, rule: "no-write", narrow: false };
-  const narrow = target.narrow === true;
-  return { path: target.path, rule: narrow ? "owner-only" : (target.rule ?? "no-write"), narrow };
+function normalizeTarget(target: string | WindowsAclTarget, apply: boolean): NormalizedTarget {
+  if (typeof target === "string") return { path: target, rule: "no-write", narrow: false, createdEntries: undefined };
+  const createdEntries = apply && target.created !== undefined ? [...target.created.entries] : undefined;
+  const narrow = target.narrow === true || target.created !== undefined;
+  return { path: target.path, rule: narrow ? "owner-only" : (target.rule ?? "no-write"), narrow, createdEntries };
 }
 
 function comparableWindowsPath(target: string): string {
@@ -958,14 +1007,22 @@ function judge(
   const refused = (reason: string): WindowsAclPathResult => ({ state: "refused", reason });
   const { before } = entry;
   if ("error" in before && before.error === "error") return refused(`its ACL could not be read (${before.type}; fail closed)`);
-  // Every path must pass the no-write rule as it was before anything changed.
+  // Every path must pass the no-write rule as it was before anything changed; a directory
+  // this start created also when only its inherited entries failed it and this run narrowed it.
   if ("sddl" in before) {
     const verdict = evaluateWindowsDataPathSddl(before.sddl, principal, "no-write");
-    if (!verdict.ok) return refused(verdict.reason);
+    const inheritedOnlyCreated =
+      !verdict.ok &&
+      target.createdEntries !== undefined &&
+      evaluateWindowsDataPathSddl(before.sddl, principal, "no-write", { ignoreInherited: true }).ok;
+    if (!verdict.ok && !(inheritedOnlyCreated && (entry.narrowed || entry.narrowError !== undefined))) {
+      return refused(verdict.reason);
+    }
   }
   if (entry.narrowError !== undefined) {
+    const detail = Object.hasOwn(NARROW_ERROR_DETAILS, entry.narrowError) ? NARROW_ERROR_DETAILS[entry.narrowError] : undefined;
     return refused(
-      `it could not be made private to the current user, SYSTEM and Administrators (${entry.narrowError}; fail closed)`,
+      `it could not be made private to the current user, SYSTEM and Administrators (${entry.narrowError}${detail === undefined ? "" : `: ${detail}`}; fail closed)`,
     );
   }
   const final = entry.after ?? before;
@@ -983,7 +1040,11 @@ function judge(
   const verdict = evaluateWindowsDataPathSddl(final.sddl, principal, target.rule, {
     ignoreInherited: predict && parentNeedsNarrowing,
   });
-  if (!verdict.ok) return refused(verdict.reason);
+  if (!verdict.ok) {
+    // An owned directory left as it was because another data path was refused (or an earlier narrowing failed).
+    const leftAsItWas = !predict && target.narrow && !entry.narrowed && needsNarrowing(entry, principal);
+    return refused(leftAsItWas ? `${verdict.reason}; Causoryn makes it private itself once no other data path is refused` : verdict.reason);
+  }
   return entry.narrowed ? { state: "private", narrowed: true } : { state: "private" };
 }
 
@@ -1002,8 +1063,8 @@ export function inspectWindowsAcls(
   options: InspectWindowsAclsOptions,
 ): WindowsAclInspection {
   if (targets.length === 0) return { ok: true, results: [] };
-  const normalized = targets.map(normalizeTarget);
   const apply = options.narrowing === "apply";
+  const normalized = targets.map((target) => normalizeTarget(target, apply));
   const chunks = chunkPaths(normalized.map((target) => target.path));
   if (chunks === undefined) return { ok: false, failure: "a path is too long to pass to Windows PowerShell" };
   if (apply && chunks.length > 1 && normalized.some((target) => target.narrow)) {
@@ -1017,9 +1078,12 @@ export function inspectWindowsAcls(
   let offset = 0;
   for (const chunk of chunks) {
     const narrowIndexes = new Set<number>();
+    const created: Array<{ readonly i: number; readonly n: readonly string[] }> = [];
     if (apply) {
       chunk.forEach((_, index) => {
-        if (normalized[offset + index]?.narrow === true) narrowIndexes.add(index);
+        const target = normalized[offset + index];
+        if (target?.narrow === true) narrowIndexes.add(index);
+        if (target?.createdEntries !== undefined) created.push({ i: index, n: target.createdEntries });
       });
     }
     const result = run(options.powershellPath, [...POWERSHELL_ARGS, WINDOWS_ACL_SCRIPT], {
@@ -1028,6 +1092,7 @@ export function inspectWindowsAcls(
         ...baseEnv,
         [PATHS_ENV_VAR]: JSON.stringify(chunk),
         [NARROW_ENV_VAR]: JSON.stringify([...narrowIndexes]),
+        [CREATED_ENV_VAR]: JSON.stringify(created),
       },
       timeoutMs,
       maxOutputBytes: MAX_OUTPUT_BYTES,

@@ -1876,8 +1876,16 @@ function legacyWorkspaceDatabaseNames(workspaceDataDir: string): string[] {
  * the workspace directory and `exports` always, and the directories this
  * start created for the base (the base itself and missing parents). A base
  * that already existed is the user's: it keeps the no-write rule, as POSIX
- * keeps its mode. The index files inside the workspace directory must be
- * owner-only (narrowing replaces their inherited entries, never their own).
+ * keeps its mode. A directory this start created is narrowed also when it
+ * inherits an entry that lets another account write it, while it holds
+ * nothing but the next directory this start created (POSIX chmods it to
+ * 0700 whatever its parent passes on). The index files inside the workspace
+ * directory must be owner-only (narrowing replaces their inherited entries,
+ * never their own).
+ *
+ * Only the directories that exist are checked (`exists`): the check that
+ * runs before anything is created inside an existing base covers the base
+ * and what exists in it.
  */
 function assertWindowsWorkspaceDataDirPrivate(
   dirs: {
@@ -1886,38 +1894,65 @@ function assertWindowsWorkspaceDataDirPrivate(
     readonly createdForBase: readonly string[];
     /** `workspaces`, the workspace directory and `exports`, top down. */
     readonly owned: readonly string[];
+    /** The directories of `owned` this start created. */
+    readonly createdOwned: readonly string[];
+    /** What an earlier check of this start verified (not read again while unchanged). */
+    readonly preverified?: VerifiedWindowsDataPaths | undefined;
   },
   workspaceDataDir: string,
 ): VerifiedWindowsDataPaths {
-  const ownedDir = (dir: string, subject: string): WindowsDataPathTarget => ({
-    path: dir,
-    subject,
-    optional: false,
-    rule: "owner-only",
-    narrow: true,
-  });
-  const baseCreated = dirs.createdForBase.some((dir) => path.resolve(dir) === path.resolve(dirs.base));
+  const same = (a: string, b: string): boolean => path.resolve(a) === path.resolve(b);
+  const baseCreated = dirs.createdForBase.some((dir) => same(dir, dirs.base));
+  // The directories top down: each created one may hold only the next one (when it exists).
+  const chain = [...dirs.createdForBase.filter((dir) => !same(dir, dirs.base)), dirs.base, ...dirs.owned];
+  const created = new Set([...dirs.createdForBase, ...dirs.createdOwned].map((dir) => path.resolve(dir)));
+  const ownedDir = (dir: string, subject: string): WindowsDataPathTarget => {
+    const index = chain.findIndex((entry) => same(entry, dir));
+    const next = chain[index + 1];
+    return {
+      path: dir,
+      subject,
+      optional: false,
+      rule: "owner-only",
+      narrow: true,
+      ...(created.has(path.resolve(dir))
+        ? { created: { entries: next !== undefined && pathExists(next) ? [path.basename(next)] : [] } }
+        : {}),
+    };
+  };
   const targets: WindowsDataPathTarget[] = [
     ...dirs.createdForBase.map((dir) =>
-      ownedDir(dir, path.resolve(dir) === path.resolve(dirs.base) ? "the data directory" : "a directory created for the data directory"),
+      ownedDir(dir, same(dir, dirs.base) ? "the data directory" : "a directory created for the data directory"),
     ),
     ...(baseCreated ? [] : [{ path: dirs.base, subject: "the data directory", optional: false, rule: "no-write" as const }]),
-    ...dirs.owned.map((dir) => ownedDir(dir, "the data directory")),
+    ...dirs.owned.filter(pathExists).map((dir) => ownedDir(dir, "the data directory")),
   ];
-  const databases: Array<[string, string]> = [
-    [path.join(workspaceDataDir, SHARED_WORKSPACE_DB_FILE), "the workspace database file"],
-    [path.join(workspaceDataDir, versionedWorkspaceDbFileName()), "the workspace database file"],
-    ...legacyWorkspaceDatabaseNames(workspaceDataDir).map((name): [string, string] => [
-      path.join(workspaceDataDir, name),
-      "the legacy per-client database file",
-    ]),
-  ];
-  for (const [database, subject] of databases) {
-    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-      targets.push({ path: `${database}${suffix}`, subject, optional: true, rule: "owner-only" });
+  if (pathExists(workspaceDataDir)) {
+    const databases: Array<[string, string]> = [
+      [path.join(workspaceDataDir, SHARED_WORKSPACE_DB_FILE), "the workspace database file"],
+      [path.join(workspaceDataDir, versionedWorkspaceDbFileName()), "the workspace database file"],
+      ...legacyWorkspaceDatabaseNames(workspaceDataDir).map((name): [string, string] => [
+        path.join(workspaceDataDir, name),
+        "the legacy per-client database file",
+      ]),
+    ];
+    for (const [database, subject] of databases) {
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        targets.push({ path: `${database}${suffix}`, subject, optional: true, rule: "owner-only" });
+      }
     }
   }
-  return assertWindowsDataPathsPrivate(targets);
+  return assertWindowsDataPathsPrivate(targets, { preverified: dirs.preverified });
+}
+
+/** Whether an entry exists at `target` (lstat; a link counts: it is refused later). */
+function pathExists(target: string): boolean {
+  try {
+    lstatSync(target);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1960,11 +1995,24 @@ function prepareWorkspaceDataDir(
   // created inside it: not a link and, on POSIX, owned by the server's uid
   // with no group/other write (the workspace directories owner-only). On
   // Windows their ACLs are checked (and Causoryn's own directories narrowed)
-  // together below, before any database is read or opened.
+  // together below, before any database is read or opened; an existing base
+  // is checked before anything is created inside it.
   const createdForBase = ensurePrivateDataDirectory(baseDataDir, "user-supplied", { recursive: true, writable: false });
-  ensurePrivateDataDirectory(workspacesDir, "owner-only", { recursive: false, writable: false });
-  ensurePrivateDataDirectory(workspaceDataDir, "owner-only", { recursive: false, writable: true });
-  ensurePrivateDataDirectory(exportsDir, "owner-only", { recursive: false, writable: true });
+  const owned = [workspacesDir, workspaceDataDir, exportsDir];
+  // Windows: like POSIX (assertPrivateDataDirectory above), a base that already
+  // existed is checked before anything is created inside it, in a first
+  // PowerShell run with what exists in it. A base this start created holds
+  // nothing it did not create, which the one run below checks.
+  const baseCreated = createdForBase.some((dir) => path.resolve(dir) === path.resolve(baseDataDir));
+  const windowsPreverified =
+    process.platform === "win32" && !baseCreated && !owned.every(pathExists)
+      ? assertWindowsWorkspaceDataDirPrivate({ base: baseDataDir, createdForBase, owned, createdOwned: [] }, workspaceDataDir)
+      : undefined;
+  const createdOwned = [
+    ...ensurePrivateDataDirectory(workspacesDir, "owner-only", { recursive: false, writable: false }),
+    ...ensurePrivateDataDirectory(workspaceDataDir, "owner-only", { recursive: false, writable: true }),
+    ...ensurePrivateDataDirectory(exportsDir, "owner-only", { recursive: false, writable: true }),
+  ];
 
   // Oluşturma sonrası realpath doğrulaması (TOCTOU savunması).
   const realWorkspaceDataDir = stripWin32DevicePrefix(realpathSync(workspaceDataDir));
@@ -1975,11 +2023,12 @@ function prepareWorkspaceDataDir(
     canonicalRoots,
   );
 
-  // F41 / F48 on Windows (no uid there): the ACLs, in one PowerShell run.
+  // F41 / F48 on Windows (no uid there): the ACLs, in one PowerShell run (what
+  // the first run verified is not read again).
   const verifiedWindowsPaths =
     process.platform === "win32"
       ? assertWindowsWorkspaceDataDirPrivate(
-          { base: baseDataDir, createdForBase, owned: [workspacesDir, workspaceDataDir, exportsDir] },
+          { base: baseDataDir, createdForBase, owned, createdOwned, preverified: windowsPreverified },
           workspaceDataDir,
         )
       : undefined;

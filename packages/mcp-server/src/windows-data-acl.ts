@@ -23,7 +23,15 @@ import {
  * `wiki.dataDbPath` (parent directory and existing side files) before it
  * opens them, skipping what the first check already verified for the same
  * configuration (same path and same file identity), so an automatic data
- * directory costs one run per start or roots rebind.
+ * directory costs one run per start or roots rebind (two when a directory
+ * has to be created inside a base that already existed: the base is checked
+ * before anything is created inside it, as on POSIX).
+ *
+ * A directory this start created is narrowed even when it inherits an entry
+ * that lets another account write it (a folder at the root of a data drive),
+ * as long as it holds only the directories this start created inside it
+ * (windows-acl.ts, WindowsAclTarget.created); an existing directory keeps the
+ * no-write rule.
  *
  * Rules (windows-acl.ts): the directories Causoryn owns (those POSIX makes
  * 0700) are `owner-only` and narrowed in that run when another account can
@@ -66,6 +74,13 @@ export interface WindowsDataPathTarget {
   readonly rule?: WindowsAclRule | undefined;
   /** A directory Causoryn owns: narrowed to owner-only in the check's run when needed (implies `owner-only`). */
   readonly narrow?: boolean | undefined;
+  /**
+   * A directory this start created (implies `narrow`), with the names of the
+   * directories it created inside it: narrowed also when only inherited
+   * entries let another account write it, while it holds nothing else (see
+   * WindowsAclTarget.created).
+   */
+  readonly created?: { readonly entries: readonly string[] } | undefined;
 }
 
 const verifiedByConfig = new WeakMap<object, VerifiedWindowsDataPaths>();
@@ -162,8 +177,13 @@ export function assertWindowsDataPathsPrivate(
   if (toInspect.length > 0) {
     const paths = toInspect.map((target) => target.path);
     const aclTargets = toInspect.map((target): Required<WindowsAclTarget> => {
-      const narrow = target.narrow === true;
-      return { path: target.path, rule: narrow ? "owner-only" : (target.rule ?? "no-write"), narrow };
+      const narrow = target.narrow === true || target.created !== undefined;
+      return {
+        path: target.path,
+        rule: narrow ? "owner-only" : (target.rule ?? "no-write"),
+        narrow,
+        created: target.created,
+      };
     });
     const inspection =
       options.inspect !== undefined
@@ -184,7 +204,7 @@ export function assertWindowsDataPathsPrivate(
       if (result.state === "refused") {
         const advice =
           rule === "owner-only"
-            ? "Remove the entries that give other accounts access, so that only your account, SYSTEM and Administrators can read or write it (Causoryn makes its own directories private when it starts, but it never removes an entry set on a file itself)"
+            ? "Remove the entries that give other accounts access, so that only your account, SYSTEM and Administrators can read or write it (Causoryn makes its own directories private itself only when no data path lets another account write it, except a directory it has just created that inherits such an entry; it never removes an entry set on a file or directory itself)"
             : "Allow only your account, SYSTEM and Administrators to write it, or choose a data directory inside your user profile";
         issues.push(
           `${target.subject} is not private on Windows: ${result.reason}; another local user could read or replace the index. ${advice}: ${target.path}`,

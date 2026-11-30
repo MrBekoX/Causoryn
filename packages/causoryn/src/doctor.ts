@@ -1326,6 +1326,9 @@ export function readWindowsDataPathAcls(
   });
 }
 
+/** A path doctor reads with the server's rule (doctor creates nothing, so no target is `created`). */
+type DoctorAclTarget = Required<Pick<WindowsAclTarget, "path" | "rule" | "narrow">>;
+
 /**
  * The paths of one data root the server checks, in order, with the server's
  * rule for each: the root (no-write: it is the user's, never narrowed), its
@@ -1336,7 +1339,7 @@ export function readWindowsDataPathAcls(
  */
 function collectDataRootAclTargets(
   root: string,
-  toRead: Array<Required<WindowsAclTarget>>,
+  toRead: DoctorAclTarget[],
   refused: DoctorDataDirAclFinding[],
 ): void {
   const classify = (target: string, expectDirectory: boolean, rule: "root" | "owned-dir" | "index-file"): "read" | "skip" => {
@@ -1407,7 +1410,7 @@ function inspectDataDirAcl(params: {
     return skipped("No data directory exists yet; the MCP server creates it and checks its Windows ACL on its first start.");
   }
   const refused: DoctorDataDirAclFinding[] = [];
-  const collected: Array<Required<WindowsAclTarget>> = [];
+  const collected: DoctorAclTarget[] = [];
   for (const root of dataDirs) collectDataRootAclTargets(root, collected, refused);
   const toRead = collected.slice(0, DATA_DIR_ACL_MAX_PATHS);
   const notChecked = collected.length - toRead.length;
