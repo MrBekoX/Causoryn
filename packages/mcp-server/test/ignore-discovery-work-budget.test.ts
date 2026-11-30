@@ -67,10 +67,10 @@ function attemptBound(...budgets: number[]): number {
   return budgets.reduce((sum, budget) => sum + Math.ceil(budget / IGNORE_PATTERN_ATTEMPT_STEPS) + 1, 0);
 }
 
-function makeRepo(prefix: string): string {
+function makeRepo(prefix: string, repoName = "repo"): string {
   const base = mkdtempSync(path.join(tmpdir(), prefix));
   dirs.push(base);
-  const repo = path.join(base, "repo");
+  const repo = path.join(base, repoName);
   mkdirSync(repo, { recursive: true });
   return repo;
 }
@@ -104,8 +104,8 @@ function negationConflictLines(entryCount: number): string[] {
   return lines;
 }
 
-function makeNegationAttackRepo(prefix: string, nestedFiles: number): string {
-  const repo = makeRepo(prefix);
+function makeNegationAttackRepo(prefix: string, nestedFiles: number, repoName = "repo"): string {
+  const repo = makeRepo(prefix, repoName);
   writeFileSync(path.join(repo, ".gitignore"), negationConflictLines(3_936).join("\n"), "utf8");
   for (let nested = 0; nested < nestedFiles; nested += 1) {
     const nestedDir = path.join(repo, `pkg${String(nested)}`);
@@ -202,6 +202,24 @@ describe("ignore discovery — negation-conflict budget (F46)", () => {
     });
     expect(config.allowRoots).toEqual([repo]);
     expect(logs.some((line) => line.includes("ignore discovery") && line.includes("negation-work"))).toBe(true);
+  });
+
+  /**
+   * The root is a directory name, which can hold a bidirectional control
+   * (U+202E reverses what a terminal shows after it) and, on POSIX, a line
+   * break that would start a forged line. Both are escaped in the budget line.
+   */
+  it("escapes the workspace root in the reported budget line", () => {
+    const bidi = String.fromCharCode(0x202e);
+    const repoName = process.platform === "win32" ? `repo${bidi}evil` : `repo${bidi}evil\n[causoryn] forged`;
+    const repo = makeNegationAttackRepo("causoryn-ign-budget-logname-", 4, repoName);
+    const logs: string[] = [];
+    buildWorkspaceAutoConfig({ roots: [repo], autoDataDir: false, logger: (message) => logs.push(message) });
+    const line = logs.find((message) => message.includes("ignore discovery") && message.includes("negation-work"));
+    expect(line, JSON.stringify(logs)).toBeDefined();
+    expect(line).not.toContain(bidi);
+    expect(line).toContain(`repo${String.fromCharCode(0x5c)}u202eevil`);
+    expect(line?.split(/\r\n|[\n\r]/)).toHaveLength(1);
   });
 });
 

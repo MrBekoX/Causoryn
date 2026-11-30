@@ -37,6 +37,25 @@ describe("escapeLogValue", () => {
     }
   });
 
+  /**
+   * Bidirectional formatting controls reorder what a terminal or log viewer
+   * shows (Trojan Source, CVE-2021-42574): a directory named with U+202E
+   * would display the rest of the line reversed. LRM/RLM, the Arabic letter
+   * mark and the embeddings, overrides and isolates are escaped.
+   */
+  it("escapes the bidirectional formatting controls as \\uXXXX", () => {
+    const codes = [0x200e, 0x200f, 0x061c, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069];
+    for (const code of codes) {
+      const hex = code.toString(16).padStart(4, "0");
+      expect(escapeLogValue(`x${String.fromCharCode(code)}y`), hex).toBe(`x${escaped(hex)}y`);
+    }
+    // Neighbours that are not bidi controls stay as they are.
+    for (const code of [0x200d, 0x2010, 0x061b, 0x2030, 0x2065, 0x206a]) {
+      const text = `x${String.fromCharCode(code)}y`;
+      expect(escapeLogValue(text), code.toString(16)).toBe(text);
+    }
+  });
+
   it("keeps backslashes, printable ASCII and non-ASCII text unchanged", () => {
     for (const value of [
       "C:\\Users\\dev\\proj (1)\\src",

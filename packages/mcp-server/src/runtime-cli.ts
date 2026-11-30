@@ -1655,8 +1655,8 @@ function discoverIgnoreConfigReported(
       });
     log(
       discovery.limitReached === "negation-work"
-        ? `[causoryn] ignore discovery reached its negation-work budget in ${root}; later ignore entries were kept without the negation check, so files that a "!" rule re-includes may be ignored (the workspace has unusually large ignore files)`
-        : `[causoryn] ignore discovery stopped at its ${discovery.limitReached} budget in ${root}; the ignore patterns accepted before that point are used and later nested .gitignore files were not read, so files they ignore may be indexed (the workspace has unusually large ignore files or unusually wide directories)`,
+        ? logLine`[causoryn] ignore discovery reached its negation-work budget in ${root}; later ignore entries were kept without the negation check, so files that a "!" rule re-includes may be ignored (the workspace has unusually large ignore files)`
+        : logLine`[causoryn] ignore discovery stopped at its ${discovery.limitReached} budget in ${root}; the ignore patterns accepted before that point are used and later nested .gitignore files were not read, so files they ignore may be indexed (the workspace has unusually large ignore files or unusually wide directories)`,
     );
   }
   return discovery;
@@ -2348,6 +2348,8 @@ export function attachMcpRootsWorkspaceBinder(
   }
   /** Root bound from the Codex sandbox state; an empty roots/list never reverts it. */
   let sandboxBoundRoot: string | null = null;
+  /** The last `--client antigravity` session-directory refusal logged, so a repeated sync does not repeat it. */
+  let lastSessionRootRefusal: string | null = null;
 
   const listRootsTimeoutMs =
     options.listRootsTimeoutMs !== undefined &&
@@ -2388,21 +2390,40 @@ export function attachMcpRootsWorkspaceBinder(
     // directory last when the two differ, e.g.
     // ["file:///…/hostcwd", "file:///…/repo"], and a single root when they are
     // the same (measured on agy 1.5.16, Windows). The session directory is the
-    // workspace, so `--client antigravity` binds the last safe root; every
-    // other client binds the first safe root.
-    const candidates =
-      options.client === "antigravity" ? [...listedRoots].reverse() : listedRoots;
+    // workspace, so `--client antigravity` considers only the last root: when
+    // it is unsafe (for example $HOME), the server stays unbound instead of
+    // falling back to agy's own process directory. Every other client binds
+    // the first safe root.
     let selectedRoot: string | null = null;
-    for (const entry of candidates) {
-      const localPath = fileUriToLocalPath(entry.uri);
-      if (localPath === null) continue;
-      const safety = inspectProjectRootSafety(localPath, safetyOptions);
-      if (!safety.safe) {
-        log(logLine`[causoryn] skipped MCP root candidate (${safety.reason}): ${entry.uri}`);
-        continue;
+    if (options.client === "antigravity") {
+      const last = listedRoots[listedRoots.length - 1];
+      const localPath = last === undefined ? null : fileUriToLocalPath(last.uri);
+      let refusal: string | null = null;
+      if (last !== undefined && localPath === null) {
+        refusal = logLine`[causoryn] the last MCP root (the Antigravity session directory) is not a local file URI; staying unbound: ${last.uri}`;
+      } else if (last !== undefined && localPath !== null) {
+        const safety = inspectProjectRootSafety(localPath, safetyOptions);
+        if (safety.safe) {
+          selectedRoot = safety.canonicalRoot;
+        } else {
+          refusal = logLine`[causoryn] the last MCP root (the Antigravity session directory) is not a safe workspace (${safety.reason}); staying unbound: ${last.uri}`;
+        }
       }
-      selectedRoot = safety.canonicalRoot;
-      break;
+      // Each refused session directory is reported once, not on every roots/list sync.
+      if (refusal !== null && refusal !== lastSessionRootRefusal) log(refusal);
+      lastSessionRootRefusal = refusal;
+    } else {
+      for (const entry of listedRoots) {
+        const localPath = fileUriToLocalPath(entry.uri);
+        if (localPath === null) continue;
+        const safety = inspectProjectRootSafety(localPath, safetyOptions);
+        if (!safety.safe) {
+          log(logLine`[causoryn] skipped MCP root candidate (${safety.reason}): ${entry.uri}`);
+          continue;
+        }
+        selectedRoot = safety.canonicalRoot;
+        break;
+      }
     }
 
     if (selectedRoot === null) {

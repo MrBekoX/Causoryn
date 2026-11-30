@@ -1260,8 +1260,9 @@ describe("DynamicCausorynContext + attachMcpRootsWorkspaceBinder — dinamik MCP
    * Antigravity (agy 1.5.16, measured on Windows) lists its own process
    * directory first and the session directory last when the two differ:
    * `[<agy process cwd>, <session cwd>]`. The session directory is the
-   * workspace, so `--client antigravity` binds the last safe root; every
-   * other client keeps the first safe root.
+   * workspace, so `--client antigravity` considers only the last root (an
+   * unsafe one leaves the server unbound); every other client keeps the first
+   * safe root.
    */
   const bindFromRoots = async (
     sandbox: TempSandbox,
@@ -1305,7 +1306,7 @@ describe("DynamicCausorynContext + attachMcpRootsWorkspaceBinder — dinamik MCP
     }
   };
 
-  it("--client antigravity binds the session directory, the last safe root of [agy process cwd, session cwd]; other clients keep the first safe root", async () => {
+  it("--client antigravity binds the session directory, the last root of [agy process cwd, session cwd], and stays unbound when that root is unsafe; other clients keep the first safe root", async () => {
     const sandbox = createTempSandbox();
     try {
       const hostCwd = sandbox.projectADir; // where agy was started
@@ -1323,13 +1324,27 @@ describe("DynamicCausorynContext + attachMcpRootsWorkspaceBinder — dinamik MCP
       const single = await bindFromRoots(sandbox, "antigravity", [sessionDir]);
       expectRoot(single.bound, sessionDir, JSON.stringify(single.logs));
 
-      // An unsafe last root is skipped; the last safe one is bound.
-      const unsafeLast = await bindFromRoots(sandbox, "antigravity", [hostCwd, sessionDir, sandbox.fakeHome]);
-      expectRoot(unsafeLast.bound, sessionDir, JSON.stringify(unsafeLast.logs));
+      // Only the session directory (the last root) is a candidate: when it is
+      // unsafe (here $HOME), an earlier root (here agy's own process
+      // directory, the root the rule avoids) is not bound in its place.
+      for (const roots of [
+        [sessionDir, sandbox.fakeHome],
+        [hostCwd, sessionDir, sandbox.fakeHome],
+      ]) {
+        const unsafeLast = await bindFromRoots(sandbox, "antigravity", roots);
+        expect(unsafeLast.bound, JSON.stringify(unsafeLast.logs)).toEqual([]);
+        const refusals = unsafeLast.logs.filter((m) => m.includes("last MCP root"));
+        expect(refusals, JSON.stringify(unsafeLast.logs)).toHaveLength(1);
+        expect(refusals[0]).toContain(pathToFileURL(sandbox.fakeHome).href);
+        expect(unsafeLast.logs.some((m) => m.includes("bound workspace via MCP roots/list"))).toBe(false);
+      }
 
       for (const other of [undefined, "zcode", "claude-code", "codex", "desktop"]) {
         const run = await bindFromRoots(sandbox, other, [hostCwd, sessionDir]);
         expectRoot(run.bound, hostCwd, `${String(other)}: ${JSON.stringify(run.logs)}`);
+        // Other clients keep skipping an unsafe root and binding the first safe one.
+        const skipped = await bindFromRoots(sandbox, other, [sandbox.fakeHome, sessionDir]);
+        expectRoot(skipped.bound, sessionDir, `${String(other)}: ${JSON.stringify(skipped.logs)}`);
       }
     } finally {
       sandbox.cleanup();
