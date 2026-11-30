@@ -735,6 +735,8 @@ describe("2. Repo-root & packages/causoryn 4-host manifests (0.3.2 parity + zero
       `${CLAUDE_PLUGIN_ROOT_TOKEN}/scripts/plugin-mcp-launcher.mjs`,
       "--expected-version",
       "0.3.2",
+      "--project-dir",
+      "${CLAUDE_PROJECT_DIR}",
       "--allow-cwd",
       "--auto-data-dir",
       "--client",
