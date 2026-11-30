@@ -563,7 +563,8 @@ export function readBoundedTextFileSync(
 
   let fd: number;
   try {
-    fd = openSync(readPlan.openPath, OPEN_FLAGS);
+    // Read-only open (no file is created); the mode argument only documents that.
+    fd = openSync(readPlan.openPath, OPEN_FLAGS, 0o600);
   } catch {
     return rejected("read-failed");
   }
@@ -625,7 +626,8 @@ export async function readBoundedTextFile(
 
   let handle: Awaited<ReturnType<typeof open>>;
   try {
-    handle = await open(readPlan.openPath, OPEN_FLAGS);
+    // Read-only open (no file is created); the mode argument only documents that.
+    handle = await open(readPlan.openPath, OPEN_FLAGS, 0o600);
   } catch {
     return rejected("read-failed");
   }
