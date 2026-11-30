@@ -67,9 +67,12 @@ import { inspectLinkTargets, isUncOrDevicePath, LINK_TARGET_INSPECTION_ENABLED }
  * never matches on it). On a case-insensitive Linux filesystem (9p/drvfs,
  * casefold ext4) a path spelled in another letter case than on disk is not
  * reliably refused here: the kernel may report the looked-up spelling for the
- * descriptor, so step 5 can pass. The workspace policy folds look-alike
- * spellings for the secret / VCS deny rules on every platform; other ignore
- * patterns keep the platform's case rule.
+ * descriptor, so step 5 can pass. The workspace policy covers it before the
+ * read (Claude Security F44): it matches a caller-supplied path again in the
+ * spelling the directory listings store (Linux and the BSDs), folds the
+ * configuration's deny patterns and the secret / VCS rules on every platform,
+ * and folds `.gitignore` patterns when the repository's core.ignorecase is
+ * true; other ignore patterns keep the platform's case rule.
  */
 
 /** (dev, ino) of the opened file. */

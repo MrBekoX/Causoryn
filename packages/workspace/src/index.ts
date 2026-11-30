@@ -17,6 +17,8 @@ export type {
   PolicyDeny,
 } from "./workspace-access-policy.js";
 export { WorkspaceAccessPolicy } from "./workspace-access-policy.js";
+export { MAX_ON_DISK_SPELLING_STEPS } from "./on-disk-spelling.js";
+export type { OnDiskIdentity, OnDiskSpellingFs, OnDiskSpellingOptions } from "./on-disk-spelling.js";
 
 export {
   DEFAULT_BINARY_EXTENSIONS,

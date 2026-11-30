@@ -714,8 +714,11 @@ async function collectCommitInventory(
     }
     // The full policy decision also depends on the working tree (a link on the
     // path, a Windows name alias): a file it refuses is reported as skipped.
+    // Content comes from git objects, so the working tree's on-disk spelling is
+    // not what is read (namesFromDirectoryListing skips that re-check).
     const decision = deps.policy.checkFile(canonicalRoot, path.resolve(canonicalRoot, entry.path), 0, {
       ignoreWork,
+      namesFromDirectoryListing: true,
     });
     if (!decision.allowed) {
       skippedFiles += 1;
