@@ -642,18 +642,24 @@ describe("2. Repo-root & packages/causoryn 4-host manifests (0.3.2 parity + zero
     }
     expect(rootAgyPlugin["version"]).toBe(SERVER_VERSION);
 
-    // npx runs from the plugin root with npm's prefix pinned to the plugin's
-    // data directory, so the analyzed project's .npmrc, node_modules and
-    // node_modules/.bin never resolve the server (tests/host-manifest-launch-safety.test.ts).
+    // The root launcher (joined to the plugin root by Antigravity; never a
+    // PATH lookup from Antigravity's directory) enters the plugin root and
+    // runs npx with --ignore-scripts and npm's prefix pinned to PLUGIN_DATA,
+    // which it reads from the environment, so the analyzed project's .npmrc,
+    // node_modules and node_modules/.bin never resolve the server
+    // (tests/antigravity-root-launcher.test.ts,
+    // tests/host-manifest-launch-safety.test.ts). Only constant arguments.
     const rootAgyMcp = readJsonObject(path.join(REPO_ROOT, "mcp_config.json"));
     const agyServers = rootAgyMcp["mcpServers"] as Record<string, Record<string, unknown>>;
-    expect(agyServers["causoryn"]?.["command"]).toBe("npx");
+    expect(agyServers["causoryn"]?.["command"]).toBe("scripts/causoryn-antigravity");
     expect(agyServers["causoryn"]?.["cwd"]).toBe(ANTIGRAVITY_PLUGIN_ROOT_TOKEN);
+    expect(agyServers["causoryn"]?.["env"]).toBeUndefined();
+    for (const launcher of ["causoryn-antigravity", "causoryn-antigravity.cmd"]) {
+      const bytes = readFileSync(path.join(REPO_ROOT, "scripts", launcher));
+      expect(bytes.includes(0x0d), `scripts/${launcher} contains CR bytes`).toBe(false);
+      expect(bytes.toString("utf8")).toContain("--ignore-scripts --prefix");
+    }
     expect(agyServers["causoryn"]?.["args"]).toEqual([
-      "-y",
-      "--ignore-scripts",
-      "--prefix",
-      ANTIGRAVITY_PLUGIN_DATA_TOKEN,
       "causoryn@0.3.2",
       "mcp",
       "--allow-cwd",

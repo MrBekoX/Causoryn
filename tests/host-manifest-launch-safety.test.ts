@@ -235,6 +235,13 @@ const ANTIGRAVITY_PLUGIN_ROOT_LAUNCHERS: Readonly<Record<string, PluginRootLaunc
     launcherFiles: ["packages/causoryn/scripts/causoryn-plugin", "packages/causoryn/scripts/causoryn-plugin.cmd"],
     shippedBy: "packages/causoryn/package.json",
   },
+  // The repository-root plugin (installed from a clone): the launchers are
+  // tracked files of the repository (tests/antigravity-root-launcher.test.ts).
+  "mcp_config.json": {
+    command: "scripts/causoryn-antigravity",
+    launcherArgs: ["causoryn@0.3.2", "mcp", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
+    launcherFiles: ["scripts/causoryn-antigravity", "scripts/causoryn-antigravity.cmd"],
+  },
 };
 
 /** Every deviation of an entry from its pinned Antigravity plugin-root launcher form. */
@@ -285,21 +292,27 @@ function antigravityLauncherViolations(
 }
 
 /**
- * The exact bytes of the plugin-root launchers. They decide which `node` the
- * Codex plugin runs (each enters the plugin root before `node` is looked up),
- * and the Windows one is parsed by `cmd.exe`, where a small edit (a missing
- * quote, `%*` inside an expression, delayed expansion) changes what runs. A
- * change to either file must be deliberate and get the same security review
+ * The exact bytes of the plugin-root launchers. They decide which `node` (and,
+ * for the repository-root Antigravity plugin, which `npx` and npm prefix) the
+ * Codex and Antigravity plugins run (each enters the plugin root before
+ * anything is looked up), and the Windows ones are parsed by `cmd.exe`, where
+ * a small edit (a missing quote, `%*` inside an expression, a host value
+ * expanded before it is checked, delayed expansion) changes what runs. A
+ * change to any of them must be deliberate and get the same security review
  * as the original: rerun packages/causoryn/test/plugin-root-launcher.test.ts
  * (planted `node` executables, relative / empty / drive-relative PATH entries,
- * special-character install paths) on Windows and POSIX and check the
- * SECURITY.md and docs/hosts/codex.md statements, then update the digest here.
- * Both files are stored with LF line endings on every platform (.gitattributes
- * `eol=lf`), so the digest does not depend on the checkout.
+ * special-character install paths) or tests/antigravity-root-launcher.test.ts
+ * (planted `npx` / `node`, hostile PLUGIN_DATA values) on Windows and POSIX
+ * and check the SECURITY.md, docs/hosts/codex.md and docs/hosts/antigravity.md
+ * statements, then update the digest here. The files are stored with LF line
+ * endings on every platform (.gitattributes `eol=lf`), so the digest does not
+ * depend on the checkout.
  */
 const PLUGIN_ROOT_LAUNCHER_SHA256: Readonly<Record<string, string>> = {
   "packages/causoryn/scripts/causoryn-plugin": "9191d3b11c476c31cd5d2d169e76e75abde86bb2d9637918599ef4c5b7bbb51d",
   "packages/causoryn/scripts/causoryn-plugin.cmd": "8dca31b8cb0fe7bd05bc21bb37d2445f111b0b119c9b21b886c6f6bc22760302",
+  "scripts/causoryn-antigravity": "227a7172a1858b6037f8c4dd37fe7b3bd279f0bf26026491e95ed306df26d23b",
+  "scripts/causoryn-antigravity.cmd": "a5c4d9912ab5c68fd70b27755b726ad405b0957d4d588ad8b68119a31ad6fbe4",
 };
 
 /** Every deviation of an entry from the pinned Codex plugin-root launcher form. */
@@ -618,10 +631,14 @@ describe("host launch manifests never start the server from the analyzed project
         `${file} changed: review it again as described at PLUGIN_ROOT_LAUNCHER_SHA256 before updating the digest`,
       ).toBe(digest);
     }
-    // Every launcher the Codex manifest can select is pinned.
-    expect(Object.keys(PLUGIN_ROOT_LAUNCHER_SHA256).sort()).toEqual(
+    // Every launcher the Codex and Antigravity manifests can select is pinned.
+    const selectable = new Set<string>(
       ["scripts/causoryn-plugin", "scripts/causoryn-plugin.cmd"].map((variant) => `packages/causoryn/${variant}`),
     );
+    for (const form of Object.values(ANTIGRAVITY_PLUGIN_ROOT_LAUNCHERS)) {
+      for (const file of form.launcherFiles) selectable.add(file);
+    }
+    expect(Object.keys(PLUGIN_ROOT_LAUNCHER_SHA256).sort()).toEqual([...selectable].sort());
   });
 
   it("uses --allow-cwd with npx only where the npm context is pinned or as the documented registry residual", () => {
@@ -788,6 +805,27 @@ describe("host launch manifests never start the server from the analyzed project
         },
       ],
       ...antigravityRejectedForms("packages/causoryn/mcp_config.json"),
+      ...antigravityRejectedForms("mcp_config.json"),
+      [
+        "Antigravity root: the earlier bare npx with the prefix in a host-substituted argument",
+        {
+          file: "mcp_config.json",
+          name: "causoryn",
+          entry: {
+            command: "npx",
+            args: ["-y", "--ignore-scripts", "--prefix", token("PLUGIN_DATA"), "causoryn@0.3.2", "mcp", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
+            cwd: token("PLUGIN_ROOT"),
+          },
+        },
+      ],
+      [
+        "Antigravity root: the launcher given npm options as well",
+        {
+          file: "mcp_config.json",
+          name: "causoryn",
+          entry: { ...manifestEntry("mcp_config.json"), args: ["--prefix", "/tmp/x", ...stringArgs(manifestEntry("mcp_config.json"))] },
+        },
+      ],
       [
         "Antigravity package: the earlier bare node with a plugin-root entry script",
         {
@@ -1159,33 +1197,113 @@ describe.runIf(STAGED_PACKAGE_PRESENT)("manifest launch forms start the staged p
       const vars = antigravityPluginVars(PKG_DIR, pluginData);
       const cwd = expandAntigravityVars(String(server["cwd"]), vars);
       expect(samePath(cwd, PKG_DIR)).toBe(true);
-      // Antigravity's environment plus the two variables it exports; PATH
-      // starts with relative entries, which the launcher resolves in the
-      // plugin root.
-      const hostPath = Object.entries(env).find(([key]) => /^PATH$/i.test(key))?.[1] ?? "";
-      const agyEnv: NodeJS.ProcessEnv = { ...env, ...vars };
-      for (const key of Object.keys(agyEnv)) {
-        if (/^NoDefaultCurrentDirectoryInExePath$/i.test(key) || /^PATH$/i.test(key)) delete agyEnv[key];
-      }
-      agyEnv["PATH"] = [".", "bin", "", path.dirname(process.execPath), hostPath].join(path.delimiter);
+      const agyEnv = antigravityHostEnv(vars, []);
       const file = resolveAntigravityCommand(PKG_DIR, String(server["command"]), agyEnv);
       expect(samePath(path.dirname(file), path.join(PKG_DIR, "scripts")), file).toBe(true);
-      // agy was started in another (safe) directory: it lists that first and
-      // the session directory last.
-      const agyStartDir = path.join(sandbox, "agy-start-dir");
-      mkdirSync(path.join(agyStartDir, "src"), { recursive: true });
-      writeFileSync(path.join(agyStartDir, "src", "other.ts"), "export const other = 1;\n");
       const form = antigravitySpawnForm(file, stringArgs(server).map((arg) => expandAntigravityVars(arg, vars)));
       const run = await launchAndReadStatus(
         form.command,
         form.args,
         cwd,
         agyEnv,
-        [agyStartDir, projectDir],
+        [agyStartDir(), projectDir],
         form.windowsVerbatimArguments,
       );
       expect(run.authorized, run.stderr).toBe(true);
       expectLoggedRoot(run.stderr, "bound workspace via MCP roots/list", projectDir);
     },
   );
+
+  /**
+   * The repository-root plugin, installed as Antigravity installs it (a copy
+   * below ~/.gemini/config/plugins). The real npx would download the pinned
+   * package; a stub npx on an absolute PATH entry checks the npm options the
+   * launcher passes and then runs the staged package's CLI with the
+   * remaining arguments, in the directory npx was started in.
+   */
+  it(
+    "Antigravity repository root: the manifest command resolves to the root launcher, whose npx command line starts causoryn mcp in the plugin root and binds the session directory",
+    { timeout: 60_000 },
+    async () => {
+      const server = manifestServer("mcp_config.json");
+      const pluginRoot = path.join(fakeHome, ".gemini", "config", "plugins", "causoryn");
+      const pluginData = path.join(fakeHome, ".gemini", "antigravity-cli", "plugin_data", "causoryn");
+      mkdirSync(path.join(pluginRoot, "scripts"), { recursive: true });
+      mkdirSync(pluginData, { recursive: true });
+      for (const rel of ["plugin.json", "mcp_config.json", "scripts/causoryn-antigravity", "scripts/causoryn-antigravity.cmd"]) {
+        cpSync(path.join(REPO_ROOT, ...rel.split("/")), path.join(pluginRoot, ...rel.split("/")));
+      }
+      if (process.platform !== "win32") chmodSync(path.join(pluginRoot, "scripts", "causoryn-antigravity"), 0o755);
+
+      const vars = antigravityPluginVars(pluginRoot, pluginData);
+      const stubDir = path.join(sandbox, "stub-npx");
+      const npxLog = path.join(sandbox, "npx-argv.json");
+      mkdirSync(stubDir, { recursive: true });
+      const stubScript = path.join(stubDir, "npx-run.mjs");
+      writeFileSync(
+        stubScript,
+        [
+          'import { spawnSync } from "node:child_process";',
+          'import { writeFileSync } from "node:fs";',
+          "const argv = process.argv.slice(2);",
+          `writeFileSync(${JSON.stringify(npxLog)}, JSON.stringify({ argv, cwd: process.cwd() }));`,
+          `const expected = ["-y", "--ignore-scripts", "--prefix", ${JSON.stringify(vars["PLUGIN_DATA"])}, ${JSON.stringify(stringArgs(server)[0])}];`,
+          'if (JSON.stringify(argv.slice(0, 5)) !== JSON.stringify(expected)) { console.error("stub npx: unexpected options " + JSON.stringify(argv)); process.exit(3); }',
+          `const run = spawnSync(process.execPath, [${JSON.stringify(path.join(PKG_DIR, "scripts", "causoryn.mjs"))}, ...argv.slice(5)], { stdio: "inherit" });`,
+          "process.exit(run.status ?? 1);",
+          "",
+        ].join("\n"),
+      );
+      if (process.platform === "win32") {
+        writeFileSync(path.join(stubDir, "npx.cmd"), `@ECHO OFF\r\nSETLOCAL\r\n"${process.execPath}" "%~dp0\\npx-run.mjs" %*\r\n`);
+      } else {
+        const quote = (value: string): string => `'${value.split("'").join("'\\''")}'`;
+        writeFileSync(path.join(stubDir, "npx"), `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(stubScript)} "$@"\n`);
+        chmodSync(path.join(stubDir, "npx"), 0o755);
+      }
+
+      const cwd = expandAntigravityVars(String(server["cwd"]), vars);
+      expect(samePath(cwd, pluginRoot)).toBe(true);
+      const agyEnv = antigravityHostEnv(vars, [stubDir]);
+      const file = resolveAntigravityCommand(pluginRoot, String(server["command"]), agyEnv);
+      expect(samePath(path.dirname(file), path.join(pluginRoot, "scripts")), file).toBe(true);
+      const form = antigravitySpawnForm(file, stringArgs(server).map((arg) => expandAntigravityVars(arg, vars)));
+      const run = await launchAndReadStatus(
+        form.command,
+        form.args,
+        cwd,
+        agyEnv,
+        [agyStartDir(), projectDir],
+        form.windowsVerbatimArguments,
+      );
+      expect(run.authorized, run.stderr).toBe(true);
+      expectLoggedRoot(run.stderr, "bound workspace via MCP roots/list", projectDir);
+      const seen = JSON.parse(readFileSync(npxLog, "utf8")) as { argv: string[]; cwd: string };
+      expect(seen.argv).toEqual(["-y", "--ignore-scripts", "--prefix", vars["PLUGIN_DATA"], ...stringArgs(server)]);
+      expect(samePath(seen.cwd, pluginRoot), seen.cwd).toBe(true);
+    },
+  );
+
+  /**
+   * Antigravity's environment plus the two variables it exports. PATH starts
+   * with `extraFirst` (absolute) and then relative entries, which the
+   * launchers resolve in the plugin root.
+   */
+  function antigravityHostEnv(vars: Readonly<Record<string, string>>, extraFirst: readonly string[]): NodeJS.ProcessEnv {
+    const hostPath = Object.entries(env).find(([key]) => /^PATH$/i.test(key))?.[1] ?? "";
+    const agyEnv: NodeJS.ProcessEnv = { ...env, ...vars };
+    for (const key of Object.keys(agyEnv)) {
+      if (/^NoDefaultCurrentDirectoryInExePath$/i.test(key) || /^PATH$/i.test(key)) delete agyEnv[key];
+    }
+    agyEnv["PATH"] = [...extraFirst, ".", "bin", "", path.dirname(process.execPath), hostPath].join(path.delimiter);
+    return agyEnv;
+  }
+
+  /** A safe project directory agy was started in: it lists that first and the session directory last. */
+  function agyStartDir(): string {
+    const dir = path.join(sandbox, "agy-start-dir");
+    mkdirSync(path.join(dir, "src"), { recursive: true });
+    writeFileSync(path.join(dir, "src", "other.ts"), "export const other = 1;\n");
+    return dir;
+  }
 });
