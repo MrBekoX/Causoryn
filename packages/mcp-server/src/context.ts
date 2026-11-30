@@ -608,7 +608,9 @@ export function createCausorynContext(
  * database and side files that exist) are validated as everywhere (links,
  * hard links, roots), then their Windows ACLs are read in one PowerShell run;
  * what `buildWorkspaceAutoConfig` already verified for this configuration
- * object is not read again (windows-data-acl.ts).
+ * object is not read again (windows-data-acl.ts). A declared path is the
+ * user's, so it keeps the no-write rule, as validateDataDbPath applies on
+ * POSIX (owner and no group/other write; nothing is narrowed).
  */
 function assertWindowsDataFilesPrivate(
   rawConfig: unknown,
@@ -624,9 +626,14 @@ function assertWindowsDataFilesPrivate(
   const targets: WindowsDataPathTarget[] = [];
   for (const [fieldName, value] of declared) {
     const resolved = validateDataDbPath(fieldName, value, config.allowRoots);
-    targets.push({ path: path.dirname(resolved), subject: `${fieldName} parent directory`, optional: false });
+    targets.push({
+      path: path.dirname(resolved),
+      subject: `${fieldName} parent directory`,
+      optional: false,
+      rule: "no-write",
+    });
     for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-      targets.push({ path: `${resolved}${suffix}`, subject: `${fieldName} target/side file`, optional: true });
+      targets.push({ path: `${resolved}${suffix}`, subject: `${fieldName} target/side file`, optional: true, rule: "no-write" });
     }
   }
   assertWindowsDataPathsPrivate(targets, { preverified: verifiedWindowsDataPathsOf(rawConfig) });

@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import * as cliCopy from "../packages/causoryn/src/windows-acl.js";
 import * as serverCopy from "../packages/mcp-server/src/windows-acl.js";
+import { isOwnerOnlyDirectoryDacl, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 const IS_WIN = process.platform === "win32";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -200,6 +201,235 @@ for (const [label, impl] of [
     });
   });
 
+  describe(`owner-only rule: Causoryn's own directories and index files (${label})`, () => {
+    const ownerOnly = (sddl: string, options?: { ignoreInherited?: boolean }) =>
+      impl.evaluateWindowsDataPathSddl(sddl, PRINCIPAL, "owner-only", options);
+    const expectOwnerOnlyRefused = (sddl: string, ...fragments: string[]): void => {
+      const verdict = ownerOnly(sddl);
+      expect(verdict.ok, sddl).toBe(false);
+      for (const fragment of fragments) expect(verdict.ok ? "" : verdict.reason).toContain(fragment);
+    };
+
+    it("refuses a directory that inherits Read & Execute for another group (measured sandbox-group shape); no-write accepts it", () => {
+      const sddl = `O:${ME}G:${ME}D:AI(A;OICIID;0x1200a9;;;${SANDBOX_GROUP})${PRIVATE_ACES}`;
+      expect(evaluate(sddl)).toEqual({ ok: true });
+      expect(impl.evaluateWindowsDataPathSddl(sddl, PRINCIPAL, "no-write")).toEqual({ ok: true });
+      expectOwnerOnlyRefused(sddl, SANDBOX_GROUP, "read it", "0x1200a9");
+    });
+
+    it("refuses a database file with its own read entry for Everyone", () => {
+      expectOwnerOnlyRefused(`O:${ME}G:${ME}D:AI(A;;FR;;;WD)(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;${ME})`, "S-1-1-0 (Everyone)");
+    });
+
+    it("accepts the DACL the server sets (protected, full control for the current user, SYSTEM and Administrators)", () => {
+      expect(ownerOnly(`O:${ME}G:${ME}D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${ME})`)).toEqual({ ok: true });
+      expect(ownerOnly(`O:${ME}G:${ME}D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;${ME})`)).toEqual({ ok: true });
+    });
+
+    it("refuses every read-capable right (FILE_READ_DATA, GENERIC_READ and the rights that contain them)", () => {
+      for (const rights of ["FR", "GR", "CC", "0x1", "0x80000000", "0x120089", "0x1200a9", "FA", "GA", "0x2000000"]) {
+        const verdict = ownerOnly(`O:${ME}D:AI${PRIVATE_ACES}(A;;${rights};;;BU)`);
+        expect(verdict.ok, rights).toBe(false);
+        expect(verdict.ok ? "" : verdict.reason, rights).toContain("S-1-5-32-545 (Users)");
+      }
+    });
+
+    it("accepts rights that do not reveal the contents (attributes, extended attributes, READ_CONTROL, SYNCHRONIZE, execute/traverse)", () => {
+      for (const rights of ["FX", "RC", "GX", "0x80", "0x8", "0x100000", "0x20", "0x1200a0", "0x20088"]) {
+        expect(ownerOnly(`O:${ME}D:AI${PRIVATE_ACES}(A;;${rights};;;BU)`), rights).toEqual({ ok: true });
+      }
+    });
+
+    it("applies to inherit-only entries, but not to CREATOR OWNER inherit-only or OWNER RIGHTS entries", () => {
+      expectOwnerOnlyRefused(`O:${ME}D:AI${PRIVATE_ACES}(A;OICIIO;FR;;;BU)`, "S-1-5-32-545 (Users)", "new entries");
+      expect(ownerOnly(`O:${ME}D:AI${PRIVATE_ACES}(A;OICIIO;GA;;;CO)(A;;FR;;;OW)`)).toEqual({ ok: true });
+    });
+
+    it("can judge a file without its inherited entries (they are replaced when its directory is narrowed)", () => {
+      const inherited = `O:${ME}D:AI(A;ID;0x1200a9;;;${SANDBOX_GROUP})(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;${ME})`;
+      expect(ownerOnly(inherited).ok).toBe(false);
+      expect(ownerOnly(inherited, { ignoreInherited: true })).toEqual({ ok: true });
+      const explicit = `O:${ME}D:AI(A;;FR;;;WD)(A;ID;0x1200a9;;;${SANDBOX_GROUP})(A;ID;FA;;;SY)`;
+      expect(ownerOnly(explicit, { ignoreInherited: true }).ok).toBe(false);
+      // Inherited write access is never ignored by the no-write rule.
+      expect(evaluate(`O:${ME}D:AI(A;ID;0x1301bf;;;${SANDBOX_GROUP})${PRIVATE_ACES}`).ok).toBe(false);
+    });
+  });
+
+  describe(`narrowing script (${label})`, () => {
+    it("narrows by SID with a protected DACL, only after the no-write check of every path, then reads every path again", () => {
+      const script = impl.WINDOWS_ACL_SCRIPT;
+      expect(script).not.toContain('"');
+      expect(script).toContain("$env:CAUSORYN_ACL_NARROW");
+      expect(script).toContain("$trusted = @($sid, 'S-1-5-18', 'S-1-5-32-544')");
+      expect(script).toContain("SetAccessRuleProtection($true, $false)");
+      expect(script).toContain("[System.Security.AccessControl.FileSystemRights]::FullControl");
+      expect(script).toContain("'ContainerInherit, ObjectInherit'");
+      expect(script).toContain("ReparsePoint");
+      // The same bit sets as the TypeScript rules (write-capable or unknown; plus read-capable).
+      expect(script).toContain(`$noWriteBits = [int64]${String((0x530d0156 | ~0xf31f01ff) >>> 0)}`);
+      expect(script).toContain(`$ownerOnlyBits = [int64]${String((0x530d0156 | ~0xf31f01ff | 0x92000001) >>> 0)}`);
+      const gate = script.indexOf("Test-Rule $entry.raw $noWriteBits");
+      const narrowing = script.indexOf("Set-OwnerOnly $paths[$i]");
+      const secondRead = script.indexOf("Read-Entry $paths[$i]");
+      expect(gate).toBeGreaterThan(0);
+      expect(narrowing).toBeGreaterThan(gate);
+      expect(secondRead).toBeGreaterThan(narrowing);
+      expect(script.indexOf("if ($gate) {")).toBeLessThan(narrowing);
+    });
+  });
+
+  describe(`inspectWindowsAcls narrowing with an injected runner (${label})`, () => {
+    const powershellPath = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+    const SANDBOX_RX_DIR = `O:${ME}G:${ME}D:AI(A;OICIID;0x1200a9;;;${SANDBOX_GROUP})${PRIVATE_ACES}`;
+    const SANDBOX_RX_FILE = `O:${ME}G:${ME}D:AI(A;ID;0x1200a9;;;${SANDBOX_GROUP})(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;${ME})`;
+    const EXPLICIT_READ_FILE = `O:${ME}G:${ME}D:AI(A;;FR;;;WD)(A;ID;0x1200a9;;;${SANDBOX_GROUP})(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;${ME})`;
+    const NARROWED_DIR = `O:${ME}G:${ME}D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${ME})`;
+    const PRIVATE_FILE = `O:${ME}G:${ME}D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;${ME})`;
+    const EXPLICIT_READ_AFTER = `O:${ME}G:${ME}D:AI(A;;FR;;;WD)(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;${ME})`;
+    const AU_MODIFY_DIR = `O:${ME}G:${ME}D:AI(A;OICIID;0x1301bf;;;AU)${PRIVATE_ACES}`;
+    const targets = [
+      "C:\\data",
+      { path: "C:\\data\\workspaces", narrow: true },
+      { path: "C:\\data\\workspaces\\app-aaaaaaaaaaaa", narrow: true },
+      { path: "C:\\data\\workspaces\\app-aaaaaaaaaaaa\\graph.sqlite", rule: "owner-only" as const },
+      { path: "C:\\data\\workspaces\\app-aaaaaaaaaaaa\\graph.sqlite-wal", rule: "owner-only" as const },
+    ];
+    const output = (results: unknown[], g = 1): string => JSON.stringify({ v: 1, user: ME, userToken: `O:${ME}`, g, results });
+    const runner = (stdout: string, seen: Array<NodeJS.ProcessEnv> = []) => (
+      _executable: string,
+      _args: readonly string[],
+      options: { readonly env: NodeJS.ProcessEnv },
+    ) => {
+      seen.push(options.env);
+      return { status: 0, stdout };
+    };
+
+    it("predicts by default: changes nothing, reports the directories to narrow, and judges their files without inherited entries", () => {
+      const seen: NodeJS.ProcessEnv[] = [];
+      const inspection = impl.inspectWindowsAcls(targets, {
+        powershellPath,
+        run: runner(
+          output([{ s: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR }, { s: SANDBOX_RX_FILE }, { s: EXPLICIT_READ_FILE }]),
+          seen,
+        ),
+      });
+      expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_NARROW"]))).toEqual([]);
+      expect(inspection.ok).toBe(true);
+      if (!inspection.ok) return;
+      expect(inspection.results.slice(0, 4)).toEqual([
+        { state: "private" },
+        { state: "needs-narrowing" },
+        { state: "needs-narrowing" },
+        { state: "private" },
+      ]);
+      expect(inspection.results[4]).toMatchObject({ state: "refused" });
+      expect(JSON.stringify(inspection.results[4])).toContain("S-1-1-0 (Everyone)");
+    });
+
+    it("applies: asks the script to narrow the owned directories and judges the second read", () => {
+      const seen: NodeJS.ProcessEnv[] = [];
+      const inspection = impl.inspectWindowsAcls(targets, {
+        powershellPath,
+        narrowing: "apply",
+        run: runner(
+          output([
+            { s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR },
+            { s: SANDBOX_RX_DIR, n: 1, r: NARROWED_DIR },
+            { s: SANDBOX_RX_DIR, n: 1, r: NARROWED_DIR },
+            { s: SANDBOX_RX_FILE, r: PRIVATE_FILE },
+            { s: EXPLICIT_READ_FILE, r: EXPLICIT_READ_AFTER },
+          ]),
+          seen,
+        ),
+      });
+      expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_NARROW"]))).toEqual([1, 2]);
+      expect(inspection.ok).toBe(true);
+      if (!inspection.ok) return;
+      expect(inspection.results.slice(0, 4)).toEqual([
+        { state: "private" },
+        { state: "private", narrowed: true },
+        { state: "private", narrowed: true },
+        { state: "private" },
+      ]);
+      expect(inspection.results[4]).toMatchObject({ state: "refused" });
+      expect(JSON.stringify(inspection.results[4])).toContain("read it");
+    });
+
+    it("refuses an owned directory that was not narrowed because another path failed the no-write rule", () => {
+      const inspection = impl.inspectWindowsAcls(targets, {
+        powershellPath,
+        narrowing: "apply",
+        run: runner(
+          output([{ s: AU_MODIFY_DIR }, { s: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR }, { s: PRIVATE_FILE }, { e: "missing" }], 0),
+        ),
+      });
+      expect(inspection.ok).toBe(true);
+      if (!inspection.ok) return;
+      expect(JSON.stringify(inspection.results[0])).toContain("S-1-5-11 (Authenticated Users)");
+      expect(inspection.results[1]).toMatchObject({ state: "refused" });
+      expect(inspection.results[2]).toMatchObject({ state: "refused" });
+      expect(inspection.results[3]).toEqual({ state: "private" });
+      expect(inspection.results[4]).toEqual({ state: "missing" });
+    });
+
+    it("refuses a directory the script could not narrow (fail closed)", () => {
+      for (const [ne, reread] of [
+        ["System.UnauthorizedAccessException", true],
+        ["not a plain directory", false],
+      ] as const) {
+        const second = (sddl: string) => (reread ? { r: sddl } : {});
+        const inspection = impl.inspectWindowsAcls(targets, {
+          powershellPath,
+          narrowing: "apply",
+          run: runner(
+            output([
+              { s: SANDBOX_RX_DIR, ...second(SANDBOX_RX_DIR) },
+              { s: SANDBOX_RX_DIR, ne, ...second(SANDBOX_RX_DIR) },
+              { s: SANDBOX_RX_DIR, ...second(SANDBOX_RX_DIR) },
+              { s: PRIVATE_FILE, ...second(PRIVATE_FILE) },
+              { e: "missing", ...(reread ? { re: "missing" } : {}) },
+            ]),
+          ),
+        });
+        expect(inspection.ok, ne).toBe(true);
+        if (!inspection.ok) continue;
+        expect(inspection.results[1]).toMatchObject({ state: "refused" });
+        expect(JSON.stringify(inspection.results[1])).toContain("could not be made private");
+        expect(JSON.stringify(inspection.results[1])).toContain(ne);
+        expect(inspection.results[2]).toMatchObject({ state: "refused" });
+      }
+    });
+
+    it("fails closed on a narrowing it did not ask for, a partial second read or a malformed gate", () => {
+      const malformed: Array<[string, string, "apply" | "predict"]> = [
+        ["narrowed in predict mode", output([{ s: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR, n: 1, r: NARROWED_DIR }, { s: SANDBOX_RX_DIR }, { e: "missing" }, { e: "missing" }]), "predict"],
+        ["narrowed a file", output([{ s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR }, { s: PRIVATE_FILE, n: 1, r: PRIVATE_FILE }, { e: "missing", re: "missing" }]), "apply"],
+        ["narrowed although the gate failed", output([{ s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR, n: 1, r: NARROWED_DIR }, { s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR }, { s: PRIVATE_FILE, r: PRIVATE_FILE }, { e: "missing", re: "missing" }], 0), "apply"],
+        ["partial second read", output([{ s: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR, n: 1, r: NARROWED_DIR }, { s: SANDBOX_RX_DIR }, { s: PRIVATE_FILE }, { e: "missing" }]), "apply"],
+        ["second read without a change", output([{ s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR }, { s: PRIVATE_FILE, r: PRIVATE_FILE }, { e: "missing", re: "missing" }]), "apply"],
+        ["gate 2", output([{ s: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR }, { s: PRIVATE_FILE }, { e: "missing" }], 2), "apply"],
+        ["unknown key", output([{ s: SANDBOX_RX_DIR, x: 1 }, { s: SANDBOX_RX_DIR }, { s: SANDBOX_RX_DIR }, { s: PRIVATE_FILE }, { e: "missing" }]), "apply"],
+      ];
+      for (const [name, stdout, narrowing] of malformed) {
+        const inspection = impl.inspectWindowsAcls(targets, { powershellPath, narrowing, run: runner(stdout) });
+        expect(inspection.ok, name).toBe(false);
+      }
+    });
+
+    it("refuses to narrow when the paths do not fit one PowerShell run", () => {
+      const many = Array.from({ length: 300 }, (_, i) => `C:\\${"d".repeat(200)}\\${String(i)}`);
+      const inspection = impl.inspectWindowsAcls([{ path: "C:\\data\\workspaces", narrow: true }, ...many], {
+        powershellPath,
+        narrowing: "apply",
+        run: () => {
+          throw new Error("no run expected");
+        },
+      });
+      expect(inspection).toEqual({ ok: false, failure: "too many paths to check and narrow in one Windows PowerShell run" });
+    });
+  });
+
   describe(`describeWindowsSid (${label})`, () => {
     it("gives well-known SIDs and aliases their English names", () => {
       expect(impl.describeWindowsSid("S-1-5-11")).toBe("S-1-5-11 (Authenticated Users)");
@@ -280,8 +510,9 @@ for (const [label, impl] of [
       });
       expect(calls).toHaveLength(1);
       const env = calls[0]?.env ?? {};
-      const { CAUSORYN_ACL_PATHS: pathsJson, ...rest } = env;
+      const { CAUSORYN_ACL_PATHS: pathsJson, CAUSORYN_ACL_NARROW: narrowJson, ...rest } = env;
       expect(JSON.parse(String(pathsJson))).toEqual(["C:\\a"]);
+      expect(JSON.parse(String(narrowJson))).toEqual([]);
       expect(rest).toEqual({
         SystemRoot: "C:\\Windows",
         windir: "C:\\Windows",
@@ -492,6 +723,62 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       ok: true,
       results: [{ state: "missing" }],
     });
+  });
+
+  it("narrows a directory Causoryn owns only when told to, only after the no-write check, and keeps its owner", () => {
+    const shared = path.join(base, "shared-read");
+    mkdirSync(shared);
+    expect(spawnSync(icacls, [shared, "/grant", "*S-1-5-32-545:(OI)(CI)RX"], { shell: false, windowsHide: true }).status).toBe(0);
+    const owned = path.join(shared, "owned");
+    mkdirSync(owned);
+    const graph = path.join(owned, "graph.sqlite");
+    const extra = path.join(owned, "extra.sqlite");
+    writeFileSync(graph, "x");
+    writeFileSync(extra, "x");
+    expect(spawnSync(icacls, [extra, "/grant", "*S-1-1-0:(R)"], { shell: false, windowsHide: true }).status).toBe(0);
+    const open = path.join(base, "open-for-narrowing");
+    mkdirSync(open);
+    expect(spawnSync(icacls, [open, "/grant", "*S-1-5-11:(OI)(CI)M"], { shell: false, windowsHide: true }).status).toBe(0);
+    const targets = [
+      { path: owned, narrow: true },
+      { path: graph, rule: "owner-only" as const },
+      { path: extra, rule: "owner-only" as const },
+    ];
+    const initial = readWindowsSddl(owned);
+    expect(initial.aces.some((ace) => ace.endsWith(";;;BU"))).toBe(true);
+
+    // predict (the default, doctor): nothing changes.
+    const predicted = serverCopy.inspectWindowsAcls(targets, { powershellPath });
+    expect(predicted.ok, predicted.ok ? "" : predicted.failure).toBe(true);
+    if (!predicted.ok) return;
+    expect(predicted.results.slice(0, 2)).toEqual([{ state: "needs-narrowing" }, { state: "private" }]);
+    expect(predicted.results[2]).toMatchObject({ state: "refused" });
+    expect(readWindowsSddl(owned).sddl).toBe(initial.sddl);
+
+    // Another path fails the no-write rule: nothing is narrowed.
+    const gated = cliCopy.inspectWindowsAcls([...targets, open], { powershellPath, narrowing: "apply" });
+    expect(gated.ok).toBe(true);
+    if (!gated.ok) return;
+    expect(gated.results[0]).toMatchObject({ state: "refused" });
+    expect(JSON.stringify(gated.results[3])).toContain("S-1-5-11 (Authenticated Users)");
+    expect(readWindowsSddl(owned).sddl).toBe(initial.sddl);
+
+    // apply (the server): narrowed in the same run, the file's inherited entries follow, its own entry stays.
+    const applied = serverCopy.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply" });
+    expect(applied.ok, applied.ok ? "" : applied.failure).toBe(true);
+    if (!applied.ok) return;
+    expect(applied.results.slice(0, 2)).toEqual([{ state: "private", narrowed: true }, { state: "private" }]);
+    expect(applied.results[2]).toMatchObject({ state: "refused" });
+    expect(JSON.stringify(applied.results[2])).toContain("S-1-1-0 (Everyone)");
+    const narrowed = readWindowsSddl(owned);
+    expect(isOwnerOnlyDirectoryDacl(narrowed), narrowed.sddl).toBe(true);
+    expect(narrowed.owner).toBe(initial.owner);
+    expect(readWindowsSddl(graph).aces.every((ace) => !ace.endsWith(";;;BU"))).toBe(true);
+    expect(readWindowsSddl(extra).aces).toContain("A;;FR;;;WD");
+
+    // Already owner-only: nothing more to do.
+    const again = serverCopy.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply" });
+    expect(again.ok && again.results.slice(0, 2)).toEqual([{ state: "private" }, { state: "private" }]);
   });
 
   it("fails closed when PowerShell does not exist at the given path", () => {

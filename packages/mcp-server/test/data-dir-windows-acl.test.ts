@@ -30,6 +30,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, symli
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { isOwnerOnlyDirectoryDacl, readWindowsSddl } from "../../../tests/helpers/windows-sddl.js";
 import { buildWorkspaceAutoConfig, CausorynConfigError, createCausorynContext } from "../src/index.js";
 import { assertWindowsDataPathsPrivate } from "../src/windows-data-acl.js";
 
@@ -102,6 +103,76 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
       context.close();
     }
     expect(spawned.powershell).toBe(1);
+  });
+
+  describe("the directories Causoryn owns are made owner-only (Windows form of chmod 0700)", () => {
+    /** A folder whose ACL gives Users inherited Read & Execute (like a sandbox group on a user profile). */
+    const sharedFolder = (sandbox: Sandbox): string => {
+      const shared = path.join(sandbox.root, "shared");
+      mkdirSync(shared);
+      icacls(shared, "/grant", "*S-1-5-32-545:(OI)(CI)RX");
+      return shared;
+    };
+    const ownedDirs = (dbPath: string): string[] => {
+      const workspace = path.dirname(dbPath);
+      return [path.dirname(workspace), workspace, path.join(workspace, "exports")];
+    };
+
+    it("accepts a data directory created under a folder others may read, narrows it and what it owns, in one PowerShell run", () => {
+      const sandbox = makeSandbox();
+      const base = path.join(sharedFolder(sandbox), "data");
+      spawned.powershell = 0;
+      const config = buildConfig({ ...sandbox, base });
+      const context = createCausorynContext(config, { deferAutoIndex: true, logger: () => {} });
+      context.close();
+      expect(spawned.powershell).toBe(1);
+      const dbPath = config.storage.dataDbPath as string;
+      // The base was created by this start, so it is narrowed like POSIX chmods it to 0700.
+      for (const dir of [base, ...ownedDirs(dbPath)]) {
+        const sddl = readWindowsSddl(dir);
+        expect(isOwnerOnlyDirectoryDacl(sddl), `${dir}: ${sddl.sddl}`).toBe(true);
+        expect(sddl.owner).toBe(sddl.user);
+      }
+      expect(readWindowsSddl(dbPath).aces.some((ace) => ace.endsWith(";;;BU"))).toBe(false);
+    });
+
+    it("leaves an existing --data-dir as it is and narrows only workspaces, the workspace directory and exports", () => {
+      const sandbox = makeSandbox();
+      const base = path.join(sharedFolder(sandbox), "data");
+      mkdirSync(base);
+      const before = readWindowsSddl(base);
+      const config = buildConfig({ ...sandbox, base });
+      createCausorynContext(config, { deferAutoIndex: true, logger: () => {} }).close();
+      expect(readWindowsSddl(base).sddl).toBe(before.sddl);
+      expect(before.aces.some((ace) => ace.endsWith(";;;BU"))).toBe(true);
+      for (const dir of ownedDirs(config.storage.dataDbPath as string)) {
+        expect(isOwnerOnlyDirectoryDacl(readWindowsSddl(dir)), dir).toBe(true);
+      }
+      // Already owner-only: the next start changes nothing and still starts.
+      const again = buildConfig({ ...sandbox, base });
+      expect(again.storage.dataDbPath).toBe(config.storage.dataDbPath);
+    });
+
+    it("refuses a graph.sqlite that has its own read entry for Everyone, before the database is read", () => {
+      const sandbox = makeSandbox();
+      const dbPath = buildConfig(sandbox).storage.dataDbPath as string;
+      writeFileSync(dbPath, "");
+      icacls(dbPath, "/grant", "*S-1-1-0:(R)");
+      const error = configError(() => buildConfig(sandbox));
+      expect(error.message).toContain("S-1-1-0 (Everyone)");
+      expect(error.message).toContain("read it");
+      expect(error.message).toContain(dbPath);
+    });
+
+    it("does not narrow a workspace directory another account may write (refused as before)", () => {
+      const sandbox = makeSandbox();
+      const workspace = path.dirname(buildConfig(sandbox).storage.dataDbPath as string);
+      icacls(workspace, "/grant", "*S-1-5-32-545:(OI)(CI)W");
+      const before = readWindowsSddl(workspace).sddl;
+      const error = configError(() => buildConfig(sandbox));
+      expect(error.message).toContain("S-1-5-32-545 (Users)");
+      expect(readWindowsSddl(workspace).sddl).toBe(before);
+    });
   });
 
   it("refuses a --data-dir that Authenticated Users may modify and names the SID and the path", () => {
@@ -262,6 +333,58 @@ describe("assertWindowsDataPathsPrivate result handling (every platform, injecte
     );
     expect(error.message).toContain(file);
     expect(error.message).toContain("fail closed");
+  });
+
+  it("passes each target's rule and narrowing to the ACL reader and asks for owner-only advice on an owner-only refusal", () => {
+    const { dir, file } = setup();
+    const seen: unknown[] = [];
+    const error = configError(() =>
+      assertWindowsDataPathsPrivate(
+        [
+          { path: dir, subject: "the data directory", optional: false, rule: "owner-only", narrow: true },
+          { path: file, subject: "the workspace database file", optional: true, rule: "owner-only" },
+        ],
+        {
+          inspect: (paths, targets) => {
+            seen.push(...targets);
+            return {
+              ok: true,
+              results: paths.map((p) =>
+                p === file
+                  ? { state: "refused" as const, reason: "its DACL lets S-1-1-0 (Everyone) read it (access mask 0x120089)" }
+                  : { state: "private" as const, narrowed: true as const },
+              ),
+            };
+          },
+        },
+      ),
+    );
+    expect(seen).toEqual([
+      { path: dir, rule: "owner-only", narrow: true },
+      { path: file, rule: "owner-only", narrow: false },
+    ]);
+    expect(error.message).toContain("S-1-1-0 (Everyone)");
+    expect(error.message).toContain("only your account, SYSTEM and Administrators can read or write it");
+    expect(error.message).toContain(file);
+  });
+
+  it("defaults to the no-write rule and refuses a directory left unnarrowed (fail closed)", () => {
+    const { dir, file } = setup();
+    const seen: unknown[] = [];
+    const error = configError(() =>
+      assertWindowsDataPathsPrivate(targets(dir, file), {
+        inspect: (paths, inspected) => {
+          seen.push(...inspected);
+          return { ok: true, results: paths.map(() => ({ state: "needs-narrowing" as const })) };
+        },
+      }),
+    );
+    expect(seen).toEqual([
+      { path: dir, rule: "no-write", narrow: false },
+      { path: file, rule: "no-write", narrow: false },
+    ]);
+    expect(error.message).toContain("fail closed");
+    expect(error.message).toContain(dir);
   });
 
   describe("an optional SQLite side file that another process removes during the check", () => {

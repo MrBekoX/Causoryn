@@ -4,7 +4,13 @@ import path from "node:path";
 import { resolveWindowsSystemExecutable } from "@causoryn/graph";
 
 import { CausorynConfigError } from "./config.js";
-import { inspectWindowsAcls, WINDOWS_POWERSHELL_RELATIVE_PATH, type WindowsAclInspection } from "./windows-acl.js";
+import {
+  inspectWindowsAcls,
+  WINDOWS_POWERSHELL_RELATIVE_PATH,
+  type WindowsAclInspection,
+  type WindowsAclRule,
+  type WindowsAclTarget,
+} from "./windows-acl.js";
 
 /**
  * F41 / F48 on Windows: the server's use of the ACL check in windows-acl.ts.
@@ -18,6 +24,12 @@ import { inspectWindowsAcls, WINDOWS_POWERSHELL_RELATIVE_PATH, type WindowsAclIn
  * opens them, skipping what the first check already verified for the same
  * configuration (same path and same file identity), so an automatic data
  * directory costs one run per start or roots rebind.
+ *
+ * Rules (windows-acl.ts): the directories Causoryn owns (those POSIX makes
+ * 0700) are `owner-only` and narrowed in that run when another account can
+ * still read them; the index files inside them are `owner-only`; paths it
+ * does not own (a data directory the user supplied, a declared database and
+ * its directory) keep the `no-write` rule, as on POSIX.
  *
  * Links are refused with lstat before anything is read (a junction or
  * symbolic link is never inspected), and every path's device and file id
@@ -50,6 +62,10 @@ export interface WindowsDataPathTarget {
    * in its place is refused either way.
    */
   readonly optional: boolean;
+  /** Default `no-write`; see windows-acl.ts. */
+  readonly rule?: WindowsAclRule | undefined;
+  /** A directory Causoryn owns: narrowed to owner-only in the check's run when needed (implies `owner-only`). */
+  readonly narrow?: boolean | undefined;
 }
 
 const verifiedByConfig = new WeakMap<object, VerifiedWindowsDataPaths>();
@@ -112,8 +128,13 @@ export function assertWindowsDataPathsPrivate(
   targets: readonly WindowsDataPathTarget[],
   options: {
     readonly preverified?: VerifiedWindowsDataPaths | undefined;
-    /** Reads and evaluates the ACLs (default: one Windows PowerShell run; injectable for tests). */
-    readonly inspect?: ((paths: readonly string[]) => WindowsAclInspection) | undefined;
+    /**
+     * Reads, narrows and evaluates the ACLs (default: one Windows PowerShell
+     * run that narrows the `narrow` targets; injectable for tests).
+     */
+    readonly inspect?:
+      | ((paths: readonly string[], targets: readonly Required<WindowsAclTarget>[]) => WindowsAclInspection)
+      | undefined;
   } = {},
 ): VerifiedWindowsDataPaths {
   const unique = new Map<string, WindowsDataPathTarget>();
@@ -140,10 +161,17 @@ export function assertWindowsDataPathsPrivate(
 
   if (toInspect.length > 0) {
     const paths = toInspect.map((target) => target.path);
+    const aclTargets = toInspect.map((target): Required<WindowsAclTarget> => {
+      const narrow = target.narrow === true;
+      return { path: target.path, rule: narrow ? "owner-only" : (target.rule ?? "no-write"), narrow };
+    });
     const inspection =
       options.inspect !== undefined
-        ? options.inspect(paths)
-        : inspectWindowsAcls(paths, { powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH) });
+        ? options.inspect(paths, aclTargets)
+        : inspectWindowsAcls(aclTargets, {
+            powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH),
+            narrowing: "apply",
+          });
     if (!inspection.ok) {
       throw new CausorynConfigError([
         `the Windows ACL of the data directory could not be checked (${inspection.failure}); refusing a data directory other local users might write (fail closed): ${toInspect[0]?.path ?? ""}`,
@@ -152,10 +180,18 @@ export function assertWindowsDataPathsPrivate(
     const issues: string[] = [];
     inspection.results.forEach((result, index) => {
       const target = toInspect[index] as WindowsDataPathTarget;
+      const rule = aclTargets[index]?.rule ?? "no-write";
       if (result.state === "refused") {
+        const advice =
+          rule === "owner-only"
+            ? "Remove the entries that give other accounts access, so that only your account, SYSTEM and Administrators can read or write it (Causoryn makes its own directories private when it starts, but it never removes an entry set on a file itself)"
+            : "Allow only your account, SYSTEM and Administrators to write it, or choose a data directory inside your user profile";
         issues.push(
-          `${target.subject} is not private on Windows: ${result.reason}; another local user could read or replace the index. Allow only your account, SYSTEM and Administrators to write it, or choose a data directory inside your user profile: ${target.path}`,
+          `${target.subject} is not private on Windows: ${result.reason}; another local user could read or replace the index. ${advice}: ${target.path}`,
         );
+      } else if (result.state === "needs-narrowing") {
+        // Only a read-only check reports this; the server narrows in the same run.
+        issues.push(`${target.subject} was not made private on Windows (fail closed): ${target.path}`);
       } else if (result.state === "missing") {
         // Only entries lstat found are read. An optional SQLite side file that another
         // process (SQLite of another host) removed meanwhile is fine if it is still

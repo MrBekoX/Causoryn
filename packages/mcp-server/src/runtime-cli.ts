@@ -1385,7 +1385,8 @@ function permissionText(mode: number): string {
  * file system that ignores chmod), stops startup: another local user could
  * otherwise read or replace the index. Windows has no uid: there the ACLs of
  * the data directories are read once for all of them at the end of
- * prepareWorkspaceDataDir (windows-data-acl.ts).
+ * prepareWorkspaceDataDir, which also narrows the same directories this
+ * function makes 0700 (windows-data-acl.ts).
  */
 function assertPrivateDataDirectory(dir: string, access: "user-supplied" | "owner-only"): void {
   const inspect = (): Stats => {
@@ -1530,13 +1531,15 @@ function missingPathPrefixes(dir: string): string[] {
  * is reduced by the umask and shaped by a default ACL of the parent, and is
  * not relied on, so neither leaves a directory Causoryn made itself open or
  * makes such a startup fatal. A directory that cannot be created or written
- * is DataDirUnusableError (fallback allowed).
+ * is DataDirUnusableError (fallback allowed). Returns the directories this
+ * run created, shortest first (on Windows they are narrowed with the ACL
+ * check instead of chmod: see prepareWorkspaceDataDir).
  */
 function ensurePrivateDataDirectory(
   dir: string,
   access: "user-supplied" | "owner-only",
   options: { readonly recursive: boolean; readonly writable: boolean },
-): void {
+): readonly string[] {
   const unusable = (error: unknown): DataDirUnusableError => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
     return new DataDirUnusableError(
@@ -1557,12 +1560,13 @@ function ensurePrivateDataDirectory(
   }
   const createdNow = created.some((createdDir) => path.resolve(createdDir) === path.resolve(dir));
   assertPrivateDataDirectory(dir, createdNow ? "owner-only" : access);
-  if (!options.writable) return;
+  if (!options.writable) return created;
   try {
     accessSync(dir, fsConstants.W_OK);
   } catch (error) {
     throw unusable(error);
   }
+  return created;
 }
 
 function enumeratePathPrefixes(targetPath: string): string[] {
@@ -1866,16 +1870,40 @@ function legacyWorkspaceDatabaseNames(workspaceDataDir: string): string[] {
  * (`graph-<client>.sqlite`, which the legacy migration opens and copies into
  * `graph.sqlite`) with their side files, in one PowerShell run, before any
  * database is read (the schema probe, the legacy migration) or opened.
+ *
+ * The directories POSIX makes 0700 are narrowed in that run when another
+ * account can still read them, and must then be owner-only: `workspaces`,
+ * the workspace directory and `exports` always, and the directories this
+ * start created for the base (the base itself and missing parents). A base
+ * that already existed is the user's: it keeps the no-write rule, as POSIX
+ * keeps its mode. The index files inside the workspace directory must be
+ * owner-only (narrowing replaces their inherited entries, never their own).
  */
 function assertWindowsWorkspaceDataDirPrivate(
-  dirs: readonly string[],
+  dirs: {
+    readonly base: string;
+    /** The directories this start created for the base, shortest first. */
+    readonly createdForBase: readonly string[];
+    /** `workspaces`, the workspace directory and `exports`, top down. */
+    readonly owned: readonly string[];
+  },
   workspaceDataDir: string,
 ): VerifiedWindowsDataPaths {
-  const targets: WindowsDataPathTarget[] = dirs.map((dir) => ({
+  const ownedDir = (dir: string, subject: string): WindowsDataPathTarget => ({
     path: dir,
-    subject: "the data directory",
+    subject,
     optional: false,
-  }));
+    rule: "owner-only",
+    narrow: true,
+  });
+  const baseCreated = dirs.createdForBase.some((dir) => path.resolve(dir) === path.resolve(dirs.base));
+  const targets: WindowsDataPathTarget[] = [
+    ...dirs.createdForBase.map((dir) =>
+      ownedDir(dir, path.resolve(dir) === path.resolve(dirs.base) ? "the data directory" : "a directory created for the data directory"),
+    ),
+    ...(baseCreated ? [] : [{ path: dirs.base, subject: "the data directory", optional: false, rule: "no-write" as const }]),
+    ...dirs.owned.map((dir) => ownedDir(dir, "the data directory")),
+  ];
   const databases: Array<[string, string]> = [
     [path.join(workspaceDataDir, SHARED_WORKSPACE_DB_FILE), "the workspace database file"],
     [path.join(workspaceDataDir, versionedWorkspaceDbFileName()), "the workspace database file"],
@@ -1886,7 +1914,7 @@ function assertWindowsWorkspaceDataDirPrivate(
   ];
   for (const [database, subject] of databases) {
     for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-      targets.push({ path: `${database}${suffix}`, subject, optional: true });
+      targets.push({ path: `${database}${suffix}`, subject, optional: true, rule: "owner-only" });
     }
   }
   return assertWindowsDataPathsPrivate(targets);
@@ -1931,9 +1959,9 @@ function prepareWorkspaceDataDir(
   // F41: created (or reused) top down, each one verified before anything is
   // created inside it: not a link and, on POSIX, owned by the server's uid
   // with no group/other write (the workspace directories owner-only). On
-  // Windows their ACLs are checked together below, before any database is
-  // read or opened.
-  ensurePrivateDataDirectory(baseDataDir, "user-supplied", { recursive: true, writable: false });
+  // Windows their ACLs are checked (and Causoryn's own directories narrowed)
+  // together below, before any database is read or opened.
+  const createdForBase = ensurePrivateDataDirectory(baseDataDir, "user-supplied", { recursive: true, writable: false });
   ensurePrivateDataDirectory(workspacesDir, "owner-only", { recursive: false, writable: false });
   ensurePrivateDataDirectory(workspaceDataDir, "owner-only", { recursive: false, writable: true });
   ensurePrivateDataDirectory(exportsDir, "owner-only", { recursive: false, writable: true });
@@ -1951,7 +1979,7 @@ function prepareWorkspaceDataDir(
   const verifiedWindowsPaths =
     process.platform === "win32"
       ? assertWindowsWorkspaceDataDirPrivate(
-          [baseDataDir, workspacesDir, workspaceDataDir, exportsDir],
+          { base: baseDataDir, createdForBase, owned: [workspacesDir, workspaceDataDir, exportsDir] },
           workspaceDataDir,
         )
       : undefined;
