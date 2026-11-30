@@ -15,8 +15,8 @@
  * Where `node` is looked up depends on the host (Windows searches the current
  * directory before PATH; an empty, `.` or other relative PATH entry resolves
  * against the current directory everywhere):
- * - ZCode and Antigravity start this launcher with a plugin-root `cwd`, so the
- *   bare `node` is never resolved against the analyzed repository.
+ * - ZCode starts this launcher with a plugin-root `cwd`, so the bare `node`
+ *   is never resolved against the analyzed repository.
  * - Claude Code has no `cwd` field and starts the server in the project. On
  *   Windows its own check rewrites a bare `node` that the start folder or a
  *   relative PATH entry would supply to the copy on an absolute PATH entry, or
@@ -24,9 +24,11 @@
  *   an empty, `.` or other relative PATH entry lets a `node` in the repository
  *   run (documented residual, derived from the PATH search rules, not measured
  *   on POSIX).
- * - Codex runs the plugin-root launcher `scripts/causoryn-plugin` (the `.cmd`
- *   sibling on Windows), which enters the plugin root before `node` is looked
- *   up, and passes no `--project-dir`.
+ * - Codex and Antigravity run the plugin-root launcher `scripts/causoryn-plugin`
+ *   (the `.cmd` sibling on Windows), which enters the plugin root before
+ *   `node` is looked up, and pass no `--project-dir`. Antigravity looks a bare
+ *   `node` up from its own process directory and refuses to start the server
+ *   when that reaches a planted executable (measured on agy 1.5.16).
  *
  * `--project-dir <dir>` (ZCode, Claude Code): the project directory, passed
  * explicitly instead of being left to the spawn directory. A usable value

@@ -18,6 +18,12 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
+  antigravityPluginVars,
+  antigravitySpawnForm,
+  expandAntigravityVars,
+  resolveAntigravityCommand,
+} from "./helpers/antigravity-plugin-launch.js";
+import {
   codexServerEnv,
   codexSpawnForm,
   openStdioSession,
@@ -51,8 +57,12 @@ import {
  *   in the plugin root).
  *
  * How each host finds `node`:
- * - ZCode and Antigravity: a plugin-root `cwd`, so the bare `node` is never
- *   looked up in the analyzed project.
+ * - ZCode: a plugin-root `cwd`, so the bare `node` is never looked up in the
+ *   analyzed project.
+ * - Antigravity: a plugin-root launcher named relative to the plugin root
+ *   (ANTIGRAVITY_PLUGIN_ROOT_LAUNCHERS); a bare `node` or `npx` is looked up
+ *   from Antigravity's own process directory and denied outright when that
+ *   lookup reaches a planted executable (measured on agy 1.5.16).
  * - Claude Code: no `cwd` field, the server starts in the project (see
  *   HOST_WITHOUT_CWD_FIELD). On Windows Claude Code's own check guards the
  *   bare `node` (measured on 2.1.332); on POSIX an empty, `.` or other
@@ -63,7 +73,7 @@ import {
  *
  * The exceptions below are pinned to their exact shape, so none can widen
  * silently. Claude Code and the registry entry are host limitations; the
- * Codex plugin-root launcher is a source-verified and measured form.
+ * Codex and Antigravity plugin-root launchers are measured forms.
  */
 
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -184,6 +194,97 @@ const CODEX_PLUGIN_ROOT_LAUNCHER = {
 } as const;
 
 /**
+ * Antigravity (agy 1.5.16, measured on Windows with a stub plugin) resolves a
+ * bare `command` such as `node` or `npx` through PATH from its own process
+ * directory: whenever a `node.exe`/`node.cmd` sits there, or a relative PATH
+ * entry (`bin`, `.`) reaches one, Go's os/exec refuses the lookup (ErrDot) and
+ * the server does not start at all. A relative `command` that contains a
+ * separator is joined to the plugin root instead and started with the real
+ * `node` in every measured hijack scenario: `bin/launch.cmd`, `bin\launch.cmd`
+ * and the extensionless `bin/launch`, which PATHEXT resolves to the sibling
+ * `.cmd`. Antigravity does not expand `${PLUGIN_ROOT}` in `command` (only in
+ * `args`, `env` and `cwd`) and exports PLUGIN_ROOT and PLUGIN_DATA into the
+ * server's environment. Both Antigravity manifests therefore run a launcher
+ * named relative to the plugin root, with `cwd` pinned to the plugin root and
+ * only constant arguments (the Windows launchers are `.cmd` files, which
+ * cmd.exe parses again, so a host-substituted value never goes through them):
+ * - the npm package (`packages/causoryn/mcp_config.json`) runs the shared
+ *   plugin-root launcher `scripts/causoryn-plugin`, which enters the plugin
+ *   root and starts `node scripts/plugin-mcp-launcher.mjs`;
+ * - the repository-root plugin (`mcp_config.json`) runs
+ *   `scripts/causoryn-antigravity`, which enters the plugin root, reads
+ *   PLUGIN_DATA from the environment (refusing a missing, relative or UNC
+ *   value) and starts `npx -y --ignore-scripts --prefix <PLUGIN_DATA>` with
+ *   the manifest arguments (tests/antigravity-root-launcher.test.ts).
+ * The server keeps `--allow-cwd`: its cwd, the plugin root, is refused as a
+ * plugin install directory, so the workspace comes from MCP roots/list.
+ */
+interface PluginRootLauncherForm {
+  readonly command: string;
+  readonly launcherArgs: readonly string[];
+  /** Repository paths of the files the command can select (POSIX script, Windows `.cmd`). */
+  readonly launcherFiles: readonly string[];
+  /** The package.json whose "files" must ship the launchers, when the plugin is an npm package. */
+  readonly shippedBy?: string;
+}
+
+const ANTIGRAVITY_PLUGIN_ROOT_LAUNCHERS: Readonly<Record<string, PluginRootLauncherForm>> = {
+  "packages/causoryn/mcp_config.json": {
+    command: "scripts/causoryn-plugin",
+    launcherArgs: ["--expected-version", "0.3.2", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
+    launcherFiles: ["packages/causoryn/scripts/causoryn-plugin", "packages/causoryn/scripts/causoryn-plugin.cmd"],
+    shippedBy: "packages/causoryn/package.json",
+  },
+};
+
+/** Every deviation of an entry from its pinned Antigravity plugin-root launcher form. */
+function antigravityLauncherViolations(
+  where: string,
+  form: PluginRootLauncherForm,
+  entry: Record<string, unknown>,
+): string[] {
+  const violations: string[] = [];
+  const command = entry["command"];
+  const args = stringArgs(entry);
+  if (typeof command !== "string" || !command.includes("/")) {
+    violations.push(`${where}: a bare command is looked up through PATH from Antigravity's process directory (${String(command)})`);
+  } else if (command.includes(DOLLAR_BRACE) || path.isAbsolute(command) || /^[A-Za-z]:/.test(command)) {
+    violations.push(`${where}: Antigravity joins a relative command to the plugin root and expands no variable in it (${command})`);
+  }
+  if (command !== form.command) {
+    violations.push(`${where}: command must be the plugin-root launcher ${form.command}`);
+  } else {
+    const shipped = form.shippedBy === undefined ? undefined : (readJson(form.shippedBy) as { files?: unknown })["files"];
+    for (const file of form.launcherFiles) {
+      if (!existsSync(path.join(REPO_ROOT, ...file.split("/")))) {
+        violations.push(`${where}: ${file} does not exist`);
+      }
+      if (form.shippedBy !== undefined) {
+        const rel = toPosix(path.relative(path.dirname(path.join(REPO_ROOT, form.shippedBy)), path.join(REPO_ROOT, file)));
+        if (!Array.isArray(shipped) || !shipped.includes(rel)) {
+          violations.push(`${where}: ${form.shippedBy} "files" does not ship ${rel}`);
+        }
+      }
+    }
+  }
+  if (entry["cwd"] !== token("PLUGIN_ROOT")) {
+    violations.push(`${where}: cwd must be ${token("PLUGIN_ROOT")} (the plugin root), found ${JSON.stringify(entry["cwd"])}`);
+  }
+  for (const arg of args) {
+    if (arg.includes(DOLLAR_BRACE)) {
+      violations.push(`${where}: a host-substituted value (${arg}) would be parsed again by the .cmd launcher`);
+    }
+  }
+  if (JSON.stringify(entry["args"]) !== JSON.stringify(form.launcherArgs)) {
+    violations.push(`${where}: args do not match the pinned launcher arguments`);
+  }
+  if (entry["env"] !== undefined) {
+    violations.push(`${where}: the launcher form sets no environment variables`);
+  }
+  return violations;
+}
+
+/**
  * The exact bytes of the plugin-root launchers. They decide which `node` the
  * Codex plugin runs (each enters the plugin root before `node` is looked up),
  * and the Windows one is parsed by `cmd.exe`, where a small edit (a missing
@@ -254,6 +355,17 @@ function codexEntry(): Record<string, unknown> {
 
 function codexEntryWithout(key: string): Record<string, unknown> {
   return Object.fromEntries(Object.entries(codexEntry()).filter(([name]) => name !== key));
+}
+
+function manifestEntry(file: string): Record<string, unknown> {
+  const servers = (readJson(file) as Record<string, Record<string, unknown>>)["mcpServers"];
+  const entry = servers?.["causoryn"];
+  if (!isRecord(entry)) throw new Error(`no causoryn server in ${file}`);
+  return entry;
+}
+
+function manifestEntryWithout(file: string, key: string): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(manifestEntry(file)).filter(([name]) => name !== key));
 }
 
 /**
@@ -399,6 +511,10 @@ function launchViolations(server: ServerEntry): string[] {
   if (file === CODEX_PLUGIN_ROOT_LAUNCHER.file) {
     return [...violations, ...codexLauncherViolations(where, entry)];
   }
+  const antigravityLauncher = ANTIGRAVITY_PLUGIN_ROOT_LAUNCHERS[file];
+  if (antigravityLauncher !== undefined) {
+    return [...violations, ...antigravityLauncherViolations(where, antigravityLauncher, entry)];
+  }
   if (hostWithoutCwd === undefined) {
     if (!isPluginRootCwd(cwd)) {
       violations.push(`${where}: cwd must be pinned to the plugin root, found ${JSON.stringify(cwd)}`);
@@ -445,6 +561,37 @@ function launchViolations(server: ServerEntry): string[] {
     }
   });
   return violations;
+}
+
+/** Unsafe variants of an Antigravity plugin-root launcher entry, each of which the scan must reject. */
+function antigravityRejectedForms(file: string): Array<[string, ServerEntry]> {
+  const entry = manifestEntry(file);
+  const command = String(entry["command"]);
+  const args = stringArgs(entry);
+  const variant = (label: string, changed: Record<string, unknown>): [string, ServerEntry] => [
+    `Antigravity (${file}): ${label}`,
+    { file, name: "causoryn", entry: changed },
+  ];
+  return [
+    variant("bare node, looked up from Antigravity's process directory", { ...entry, command: "node" }),
+    variant("bare npx, looked up from Antigravity's process directory", { ...entry, command: "npx" }),
+    variant("the launcher named without a separator", { ...entry, command: command.split("/").pop() }),
+    variant("the launcher through the plugin-root variable, which Antigravity leaves unexpanded in command", {
+      ...entry,
+      command: `${token("PLUGIN_ROOT")}/${command}`,
+    }),
+    variant("an absolute launcher path", { ...entry, command: `C:/plugins/causoryn/${command}` }),
+    variant("a launcher outside the plugin root", { ...entry, command: `../${command}` }),
+    variant("no cwd", manifestEntryWithout(file, "cwd")),
+    variant("a cwd other than the plugin root", { ...entry, cwd: token("PLUGIN_DATA") }),
+    variant("a relative cwd", { ...entry, cwd: "." }),
+    variant("a host-substituted value in the arguments, parsed again by the .cmd launcher", {
+      ...entry,
+      args: [...args, "--data-dir", token("PLUGIN_DATA")],
+    }),
+    variant("other arguments", { ...entry, args: args.filter((arg) => arg !== "--allow-cwd") }),
+    variant("environment variables", { ...entry, env: { NODE_OPTIONS: "--require x" } }),
+  ];
 }
 
 describe("host launch manifests never start the server from the analyzed project", () => {
@@ -640,6 +787,27 @@ describe("host launch manifests never start the server from the analyzed project
           entry: { ...codexEntry(), env_vars: ["CODEX_HOME", "NODE_OPTIONS"] },
         },
       ],
+      ...antigravityRejectedForms("packages/causoryn/mcp_config.json"),
+      [
+        "Antigravity package: the earlier bare node with a plugin-root entry script",
+        {
+          file: "packages/causoryn/mcp_config.json",
+          name: "causoryn",
+          entry: {
+            command: "node",
+            args: [`${token("PLUGIN_ROOT")}/scripts/plugin-mcp-launcher.mjs`, "--expected-version", "0.3.2", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
+            cwd: token("PLUGIN_ROOT"),
+          },
+        },
+      ],
+      [
+        "Antigravity package: a launcher the package does not ship",
+        {
+          file: "packages/causoryn/mcp_config.json",
+          name: "causoryn",
+          entry: { ...manifestEntry("packages/causoryn/mcp_config.json"), command: "scripts/causoryn-plugin-x" },
+        },
+      ],
       [
         "project variable passed as --root",
         {
@@ -719,8 +887,15 @@ async function launchAndReadStatus(
   cwd: string,
   env: NodeJS.ProcessEnv,
   clientRoots: readonly string[] | undefined,
+  windowsVerbatimArguments = false,
 ): Promise<LaunchResult> {
-  const child = spawn(command, [...args], { cwd, env, shell: false, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(command, [...args], {
+    cwd,
+    env,
+    shell: false,
+    stdio: ["pipe", "pipe", "pipe"],
+    windowsVerbatimArguments,
+  });
   let stderr = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk: string) => {
@@ -975,17 +1150,39 @@ describe.runIf(STAGED_PACKAGE_PRESENT)("manifest launch forms start the staged p
   );
 
   it(
-    "Antigravity package: node starts in the plugin root and binds the workspace from MCP roots/list",
+    "Antigravity package: the manifest command resolves to the plugin-root launcher, which starts node in the plugin root; the workspace is the session directory, the last entry of MCP roots/list",
     { timeout: 60_000 },
     async () => {
       const server = manifestServer("packages/causoryn/mcp_config.json");
-      const vars = { PLUGIN_ROOT: PKG_DIR };
+      const pluginData = path.join(fakeHome, ".gemini", "antigravity-cli", "plugin_data", "causoryn");
+      mkdirSync(pluginData, { recursive: true });
+      const vars = antigravityPluginVars(PKG_DIR, pluginData);
+      const cwd = expandAntigravityVars(String(server["cwd"]), vars);
+      expect(samePath(cwd, PKG_DIR)).toBe(true);
+      // Antigravity's environment plus the two variables it exports; PATH
+      // starts with relative entries, which the launcher resolves in the
+      // plugin root.
+      const hostPath = Object.entries(env).find(([key]) => /^PATH$/i.test(key))?.[1] ?? "";
+      const agyEnv: NodeJS.ProcessEnv = { ...env, ...vars };
+      for (const key of Object.keys(agyEnv)) {
+        if (/^NoDefaultCurrentDirectoryInExePath$/i.test(key) || /^PATH$/i.test(key)) delete agyEnv[key];
+      }
+      agyEnv["PATH"] = [".", "bin", "", path.dirname(process.execPath), hostPath].join(path.delimiter);
+      const file = resolveAntigravityCommand(PKG_DIR, String(server["command"]), agyEnv);
+      expect(samePath(path.dirname(file), path.join(PKG_DIR, "scripts")), file).toBe(true);
+      // agy was started in another (safe) directory: it lists that first and
+      // the session directory last.
+      const agyStartDir = path.join(sandbox, "agy-start-dir");
+      mkdirSync(path.join(agyStartDir, "src"), { recursive: true });
+      writeFileSync(path.join(agyStartDir, "src", "other.ts"), "export const other = 1;\n");
+      const form = antigravitySpawnForm(file, stringArgs(server).map((arg) => expandAntigravityVars(arg, vars)));
       const run = await launchAndReadStatus(
-        String(server["command"]),
-        stringArgs(server).map((arg) => expandTokens(arg, vars)),
-        expandTokens(String(server["cwd"]), vars),
-        env,
-        [projectDir],
+        form.command,
+        form.args,
+        cwd,
+        agyEnv,
+        [agyStartDir, projectDir],
+        form.windowsVerbatimArguments,
       );
       expect(run.authorized, run.stderr).toBe(true);
       expectLoggedRoot(run.stderr, "bound workspace via MCP roots/list", projectDir);

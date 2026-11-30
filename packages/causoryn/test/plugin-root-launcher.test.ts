@@ -517,3 +517,85 @@ describe("plugin-root launcher run as Codex runs it", () => {
     expect(run.stderr).toContain("version mismatch");
   });
 });
+
+/**
+ * The npm package's Antigravity manifest (`mcp_config.json`) runs the same
+ * launcher: `"command": "scripts/causoryn-plugin"` with `"cwd":
+ * "${PLUGIN_ROOT}"`. Antigravity joins a relative command that contains a
+ * separator to the plugin root, and on Windows PATHEXT selects the sibling
+ * `.cmd` (measured on agy 1.5.16: `bin/launch` ran `bin/launch.cmd`). Windows
+ * starts a batch file through `cmd.exe /c` without `/v:OFF`, so delayed
+ * expansion follows the user's registry default; both settings are run.
+ */
+describe("plugin-root launcher run as Antigravity runs it", () => {
+  interface AntigravityEntry {
+    readonly command: string;
+    readonly cwd?: unknown;
+    readonly env?: unknown;
+    readonly args: readonly string[];
+  }
+  const parsed = JSON.parse(readFileSync(path.join(PKG_DIR, "mcp_config.json"), "utf8")) as {
+    mcpServers: Record<string, AntigravityEntry>;
+  };
+  const found = parsed.mcpServers["causoryn"];
+  if (found === undefined) throw new Error("no causoryn server in the Antigravity manifest");
+  const entry: AntigravityEntry = found;
+
+  it("names the launcher relative to the plugin root, with the plugin root as cwd and constant arguments", () => {
+    expect(entry.command).toBe("scripts/causoryn-plugin");
+    expect(entry.cwd).toBe(`${"$"}{PLUGIN_ROOT}`);
+    expect(entry.env).toBeUndefined();
+    for (const arg of entry.args) expect(arg.includes("$")).toBe(false);
+  });
+
+  function launcherPathLikeAntigravity(root: string): string {
+    const base = path.join(root, ...entry.command.split("/"));
+    return IS_WINDOWS ? `${base}.cmd` : base;
+  }
+
+  function runLikeAntigravity(
+    launcher: string,
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+    delayedExpansion: boolean,
+  ): SpawnSyncReturns<string> {
+    const options = { cwd, env, encoding: "utf8" as const, timeout: 60_000 };
+    return IS_WINDOWS
+      ? spawnSync(
+          CMD_EXE,
+          [...(delayedExpansion ? ["/v:ON"] : []), "/d", "/c", `""${launcher}" ${entry.args.join(" ")}"`],
+          { ...options, windowsVerbatimArguments: true },
+        )
+      : spawnSync(launcher, [...entry.args], options);
+  }
+
+  for (const startDir of ["plugin root", "repository"] as const) {
+    it(`starts the plugin root's Node launcher with the real node and the manifest arguments when started in the ${startDir}`, () => {
+      const sandbox = tempDir("antigravity-matrix");
+      const report = path.join(sandbox, "report.json");
+      const root = stageStubPluginRoot(sandbox, report);
+      const { repo, marker } = plantRepository(sandbox);
+      const launcher = launcherPathLikeAntigravity(root);
+      expect(existsSync(launcher), launcher).toBe(true);
+      for (const delayedExpansion of IS_WINDOWS ? [false, true] : [false]) {
+        for (const [label, entries] of PATH_VARIANTS) {
+          rmSync(report, { force: true });
+          const env = childEnv(entries, repo, {
+            PLUGIN_ROOT: root.split(path.sep).join("/"),
+            PLUGIN_DATA: path.join(sandbox, "plugin-data").split(path.sep).join("/"),
+          });
+          const run = runLikeAntigravity(launcher, startDir === "plugin root" ? root : repo, env, delayedExpansion);
+          const where = `${label}, delayed expansion ${String(delayedExpansion)}, started in the ${startDir}: status ${String(run.status)} stderr ${run.stderr}`;
+          expect(existsSync(marker), `planted code ran (${where}): ${existsSync(marker) ? readFileSync(marker, "utf8") : ""}`).toBe(false);
+          expect(run.status, where).toBe(0);
+          expect(run.stdout, where).toBe("");
+          const seen = readReport(report);
+          expect(seen, where).toBeDefined();
+          expect(samePath(seen?.execPath ?? "", process.execPath), `${where}: ran ${seen?.execPath ?? ""}`).toBe(true);
+          expect(samePath(seen?.cwd ?? "", root), `${where}: cwd ${seen?.cwd ?? ""}`).toBe(true);
+          expect(seen?.argv, where).toEqual(entry.args);
+        }
+      }
+    });
+  }
+});

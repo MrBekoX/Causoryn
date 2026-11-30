@@ -783,11 +783,14 @@ describe("2. Repo-root & packages/causoryn 4-host manifests (0.3.2 parity + zero
 
     const pkgAgyMcp = readJsonObject(path.join(PKG_DIR, "mcp_config.json"));
     const pkgAgyServers = pkgAgyMcp["mcpServers"] as Record<string, Record<string, unknown>>;
-    expect(pkgAgyServers["causoryn"]?.["command"]).toBe("node");
+    // Antigravity joins a relative command to the plugin root (no PATH
+    // lookup; on Windows PATHEXT selects the sibling .cmd), and the launcher
+    // enters the plugin root before it looks node up. Only constant
+    // arguments: the .cmd launcher's %* is parsed by cmd.exe again.
+    expect(pkgAgyServers["causoryn"]?.["command"]).toBe("scripts/causoryn-plugin");
     expect(pkgAgyServers["causoryn"]?.["cwd"]).toBe(ANTIGRAVITY_PLUGIN_ROOT_TOKEN);
-    // Anchored at the plugin root, so the host's working directory never selects the launcher:
+    expect(pkgAgyServers["causoryn"]?.["env"]).toBeUndefined();
     expect(pkgAgyServers["causoryn"]?.["args"]).toEqual([
-      `${ANTIGRAVITY_PLUGIN_ROOT_TOKEN}/scripts/plugin-mcp-launcher.mjs`,
       "--expected-version",
       "0.3.2",
       "--allow-cwd",
