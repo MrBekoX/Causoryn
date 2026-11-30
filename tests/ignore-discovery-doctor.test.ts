@@ -93,8 +93,8 @@ describe("doctor: ignore discovery budget notices of the workspace data director
     const { home, repo } = makeSandbox();
     const dataDir = buildConfig(home, repo, { maxDirectoryEntries: 2 });
     const noticeFile = path.join(dataDir, NOTICE_FILE);
-    expect(lstatSync(noticeFile).isFile()).toBe(true);
     expect(JSON.parse(readFileSync(noticeFile, "utf8"))).toMatchObject({ limitReached: "directory-entries", root: repo });
+    expect(lstatSync(noticeFile).isFile()).toBe(true);
 
     const before = snapshotTree(home);
     const report = doctorOf(home);
