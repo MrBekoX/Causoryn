@@ -288,7 +288,7 @@ for (const [label, impl] of [
       expect(reparseBranch).toBeLessThan(script.indexOf("SetAccessControl((New-OwnerOnlySecurity))"));
       // The tag is read with FindFirstFileW (dwReserved0); the helper is compiled only when a reparse point is met.
       expect(script).toContain("FindFirstFileW");
-      expect(script.indexOf("Add-Type -TypeDefinition $reparseSource")).toBeGreaterThan(script.indexOf("function Get-ReparseTag"));
+      expect(script.indexOf("CompileAssemblyFromSource($options, $reparseSource)")).toBeGreaterThan(script.indexOf("function Get-ReparseTag"));
       expect(script).not.toContain('"');
     });
 
@@ -966,12 +966,26 @@ for (const [label, impl] of [
       }
     });
 
-    it("checks the language mode first, with nothing but a cmdlet the constrained mode allows", () => {
+    it("checks the language mode first, with nothing but a plain string the constrained mode allows", () => {
       const script = impl.WINDOWS_ACL_SCRIPT;
       const lines = script.split("\n");
-      expect(lines[1]).toBe("$mode = [string]$ExecutionContext.SessionState.LanguageMode");
-      expect(lines[2]).toBe("if ($mode -ne 'FullLanguage') { ConvertTo-Json -Compress @{ v = 1; lm = $mode }; exit 0 }");
+      expect(lines[2]).toBe("$mode = [string]$ExecutionContext.SessionState.LanguageMode");
+      expect(lines[3]).toBe(
+        "if ($mode -ne 'FullLanguage') { $dq = [string][char]34; '{' + $dq + 'v' + $dq + ':1,' + $dq + 'lm' + $dq + ':' + $dq + $mode + $dq + '}'; exit 0 }",
+      );
       expect(script.indexOf("[System.")).toBeGreaterThan(script.indexOf("$ExecutionContext.SessionState.LanguageMode"));
+    });
+
+    it("never auto-loads a module: .NET only, JSON through the framework serializer (a cmdlet that needs a module fails at once)", () => {
+      const script = impl.WINDOWS_ACL_SCRIPT;
+      const lines = script.split("\n");
+      expect(lines[0]).toBe("$ErrorActionPreference = 'Stop'");
+      expect(lines[1]).toBe("$PSModuleAutoLoadingPreference = 'None'");
+      // Measured on a GitHub windows runner with the minimal environment: each of these cost 17-26 s.
+      for (const cmdlet of ["New-Object", "ConvertFrom-Json", "ConvertTo-Json", "Add-Type"]) expect(script).not.toContain(cmdlet);
+      expect(script).toContain("[System.Web.Script.Serialization.JavaScriptSerializer]::new()");
+      expect(script).toContain("$json.DeserializeObject($env:CAUSORYN_ACL_PATHS)");
+      expect(script).toContain("[Console]::Out.Write($json.Serialize(@{ v = 1;");
     });
 
     it("runs no process for an empty path list", () => {
@@ -1088,9 +1102,9 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     const runPart = (body: string, extraEnv: Record<string, string> = {}): string => {
       const result = spawnSync(
         powershellPath,
-        ["-NoProfile", "-NonInteractive", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", `$ErrorActionPreference = 'Stop'\n${reparsePart()}\n${body}`],
+        ["-NoProfile", "-NonInteractive", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", `$ErrorActionPreference = 'Stop'\n$PSModuleAutoLoadingPreference = 'None'\n$reparseType = $null\n${reparsePart()}\n${body}`],
         {
-          // The same minimal environment as the server's run (Add-Type needs TEMP only).
+          // The same minimal environment as the server's run (the CodeDom compiler needs TEMP only).
           env: { ...serverCopy.buildWindowsAclEnvironment(powershellPath), ...extraEnv },
           encoding: "latin1",
           shell: false,
@@ -1121,7 +1135,8 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       const out = runPart(
         [
           "$results = @()",
-          "foreach ($tag in (ConvertFrom-Json $env:CAUSORYN_TEST_TAGS)) {",
+          "$null = [System.Reflection.Assembly]::Load('System.Web.Extensions, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')",
+          "foreach ($tag in [System.Web.Script.Serialization.JavaScriptSerializer]::new().DeserializeObject($env:CAUSORYN_TEST_TAGS)) {",
           "  $script:fakeTag = [int64]$tag",
           "  function Get-ReparseTag([string]$p) { return $script:fakeTag }",
           "  $refusal = Get-ReparseRefusal 'unused'",
