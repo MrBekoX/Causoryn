@@ -9,6 +9,7 @@ import {
   statSync,
 } from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import Database from "better-sqlite3";
 
@@ -137,13 +138,71 @@ function errnoOf(error: unknown): string | undefined {
 }
 
 /**
+ * Prefix of the migration's temp file next to the target
+ * (`.<target name>.migrating-<pid>-<uuid>`); the server names such a file
+ * when it refuses a database that has a second hard link.
+ */
+export function legacyMigrationTempPrefix(targetFileName: string): string {
+  return `.${targetFileName}.migrating-`;
+}
+
+export interface LegacyMigrationOptions {
+  /** Removes one file; a missing file is fine (default: rmSync with force). Injectable for tests. */
+  readonly removeFile?: ((filePath: string) => void) | undefined;
+  /** Delay before the second removal attempt, doubled for each later one (default 50 ms). */
+  readonly retryDelayMs?: number | undefined;
+}
+
+/** Removal attempts of the temp file (and of a withdrawn target): EBUSY / EPERM from a scanner holding the file pass. */
+const REMOVE_ATTEMPTS = 5;
+const DEFAULT_RETRY_DELAY_MS = 50;
+
+const removeFileDefault = (filePath: string): void => {
+  rmSync(filePath, { force: true });
+};
+
+/** Removes `filePath`, retrying with a doubling delay; returns the last error when every attempt failed. */
+async function removeWithRetries(
+  filePath: string,
+  removeFile: (filePath: string) => void,
+  retryDelayMs: number,
+): Promise<unknown> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < REMOVE_ATTEMPTS; attempt += 1) {
+    if (attempt > 0) await delay(retryDelayMs * 2 ** (attempt - 1));
+    try {
+      removeFile(filePath);
+      return undefined;
+    } catch (error) {
+      lastError = error ?? new Error("unknown error");
+    }
+  }
+  return lastError;
+}
+
+function errorCodeText(error: unknown): string {
+  return errnoOf(error) ?? errorText(error);
+}
+
+/**
  * Migrates the newest valid legacy per-client DB into `targetPath` once.
  * Never throws for an invalid/absent legacy file; I/O failures while
  * publishing the copy propagate after the temp file is removed.
+ *
+ * The copy is published as a hard link of the temp file, which is removed
+ * right after (with retries). If it cannot be removed, the target would keep
+ * a second hard link, which the server refuses (CWE-62), and the migration
+ * would never run again because the target exists: the target is withdrawn
+ * instead (with retries) and an error is thrown, so this start continues
+ * with a fresh database. If the target cannot be withdrawn either, the error
+ * names the temp file to delete.
  */
 export async function migrateLegacyWorkspaceDatabase(
   targetPath: string,
+  options: LegacyMigrationOptions = {},
 ): Promise<LegacyMigrationResult> {
+  const removeFile = options.removeFile ?? removeFileDefault;
+  const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const target = path.resolve(targetPath);
   if (existsSync(target)) {
     return { migrated: false, reason: "target-exists", target, candidates: [] };
@@ -167,7 +226,7 @@ export async function migrateLegacyWorkspaceDatabase(
 
   const tempPath = path.join(
     dataDir,
-    `.${path.basename(target)}.migrating-${String(process.pid)}-${randomUUID()}`,
+    `${legacyMigrationTempPrefix(path.basename(target))}${String(process.pid)}-${randomUUID()}`,
   );
   const source = new Database(chosen.path, { readonly: true, fileMustExist: true });
   try {
@@ -176,33 +235,57 @@ export async function migrateLegacyWorkspaceDatabase(
     createPrivateDatabaseFile(tempPath);
     await source.backup(tempPath);
   } catch (error) {
-    rmSync(tempPath, { force: true });
+    await removeWithRetries(tempPath, removeFile, retryDelayMs);
     throw error;
   } finally {
     source.close();
   }
 
+  let published: boolean;
+  /** The target is a hard link of the temp file until the temp file is removed. */
+  let linked = false;
   try {
     if (existsSync(target)) {
-      return { migrated: false, reason: "lost-race", target, candidates };
-    }
-    try {
-      linkSync(tempPath, target);
-    } catch (error) {
-      const code = errnoOf(error);
-      if (code === "EEXIST") {
-        return { migrated: false, reason: "lost-race", target, candidates };
+      published = false;
+    } else {
+      try {
+        linkSync(tempPath, target);
+        linked = true;
+        published = true;
+      } catch (error) {
+        const code = errnoOf(error);
+        if (code === "EEXIST" || existsSync(target)) {
+          published = false;
+        } else {
+          // Filesystems without hard links: rename, still refusing to clobber.
+          renameSync(tempPath, target);
+          published = true;
+        }
       }
-      // Filesystems without hard links: rename, still refusing to clobber.
-      if (existsSync(target)) {
-        return { migrated: false, reason: "lost-race", target, candidates };
-      }
-      renameSync(tempPath, target);
     }
-  } finally {
-    rmSync(tempPath, { force: true });
+  } catch (error) {
+    await removeWithRetries(tempPath, removeFile, retryDelayMs);
+    throw error;
   }
 
+  const tempError = await removeWithRetries(tempPath, removeFile, retryDelayMs);
+  if (tempError !== undefined) {
+    const reason = `the migration temp file ${tempPath} could not be removed (${errorCodeText(tempError)})`;
+    if (!linked) throw new Error(`${reason}; delete it`);
+    const targetError = await removeWithRetries(target, removeFile, retryDelayMs);
+    if (targetError === undefined) {
+      throw new Error(
+        `${reason}; the migrated ${path.basename(target)} was withdrawn so that it does not keep a second hard link; delete the temp file`,
+      );
+    }
+    throw new Error(
+      `${reason} and it is a second hard link of ${target}, which the server refuses; delete ${tempPath} before the next start`,
+    );
+  }
+
+  if (!published) {
+    return { migrated: false, reason: "lost-race", target, candidates };
+  }
   return {
     migrated: true,
     source: chosen.path,

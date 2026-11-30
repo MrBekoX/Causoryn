@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -11,6 +11,15 @@ import { createCausorynContext } from "@causoryn/mcp-server";
 import { SqliteGraphRepository } from "@causoryn/storage-sqlite";
 
 import * as runtimeCli from "../packages/mcp-server/src/runtime-cli.js";
+import * as legacyMigration from "../packages/storage-sqlite/src/legacy-migration.js";
+
+/** The migration from the storage package's source, with the cleanup options (injected remover, short retry delay). */
+function migrateFromSource(
+  target: string,
+  options?: legacyMigration.LegacyMigrationOptions,
+): Promise<legacyMigration.LegacyMigrationResult> {
+  return legacyMigration.migrateLegacyWorkspaceDatabase(target, options);
+}
 
 /**
  * Task 1.7 criteria 4 (schema version key) and the legacy per-client DB
@@ -188,6 +197,87 @@ describe("legacy graph-<client>.sqlite migration", { timeout: 120_000 }, () => {
     const again: string[] = [];
     await prepare!(config, { logger: (message) => again.push(message) });
     expect(again).toEqual([]);
+  });
+
+  describe("a temp file that cannot be removed after the copy was published", () => {
+    const busy = (filePath: string): Error =>
+      Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${filePath}'`), { code: "EBUSY" });
+    const isMigrationTemp = (filePath: string): boolean => path.basename(filePath).startsWith(".graph.sqlite.migrating-");
+    const legacySetup = (): { workspaceDir: string; dataDir: string; target: string } => {
+      const workspaceDir = makeWorkspace();
+      const dataDir = path.join(tempRoot, "legacy-cleanup");
+      mkdirSync(dataDir);
+      makeLegacyDb(path.join(dataDir, "graph-codex.sqlite"), "legacy/cleanup.ts", workspaceDir);
+      return { workspaceDir, dataDir, target: path.join(dataDir, "graph.sqlite") };
+    };
+    const temps = (dataDir: string): string[] =>
+      readdirSync(dataDir).filter((name) => name.startsWith(".graph.sqlite.migrating-"));
+
+    it("retries the removal and publishes graph.sqlite with a single link", async () => {
+      const { dataDir, target } = legacySetup();
+      let failures = 0;
+      const result = await migrateFromSource(target, {
+        retryDelayMs: 1,
+        removeFile: (filePath) => {
+          if (isMigrationTemp(filePath) && failures < 2) {
+            failures += 1;
+            throw busy(filePath);
+          }
+          rmSync(filePath, { force: true });
+        },
+      });
+      expect(result.migrated).toBe(true);
+      expect(failures).toBe(2);
+      expect(lstatSync(target).nlink).toBe(1);
+      expect(temps(dataDir)).toEqual([]);
+    });
+
+    it("withdraws graph.sqlite instead of leaving it with a second hard link, so the server is not trapped", async () => {
+      const { dataDir, target } = legacySetup();
+      await expect(
+        migrateFromSource(target, {
+          retryDelayMs: 1,
+          removeFile: (filePath) => {
+            if (isMigrationTemp(filePath)) throw busy(filePath);
+            rmSync(filePath, { force: true });
+          },
+        }),
+      ).rejects.toThrow(/migration temp file .*could not be removed/);
+      expect(existsSync(target)).toBe(false);
+      // The temp file was released later: the next start migrates again.
+      for (const name of temps(dataDir)) rmSync(path.join(dataDir, name));
+      const again = await migrateFromSource(target);
+      expect(again.migrated).toBe(true);
+      expect(lstatSync(target).nlink).toBe(1);
+    });
+
+    it("names the temp file when neither name can be removed, and the server's refusal names it too", async () => {
+      const { workspaceDir, dataDir, target } = legacySetup();
+      const error = await migrateFromSource(target, {
+        retryDelayMs: 1,
+        removeFile: (filePath) => {
+          throw busy(filePath);
+        },
+      }).then(
+        () => undefined,
+        (failure: unknown) => failure,
+      );
+      const [temp] = temps(dataDir);
+      expect(temp).toBeDefined();
+      expect(String(error)).toContain(path.join(dataDir, temp as string));
+      expect(lstatSync(target).nlink).toBe(2);
+      let refusal: unknown;
+      try {
+        createCausorynContext(
+          { workspaceId: "project", allowRoots: [workspaceDir], autoIndex: false, storage: { dataDbPath: target } },
+          { logger: () => {} },
+        ).close();
+      } catch (failure) {
+        refusal = failure;
+      }
+      expect(String(refusal)).toContain("hard links");
+      expect(String(refusal)).toContain(path.join(dataDir, temp as string));
+    });
   });
 
   it("the stdio CLI migrates a legacy DB before opening graph.sqlite (end to end)", async () => {

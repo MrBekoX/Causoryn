@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { lstatSync, realpathSync, statSync, type Stats } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
 import path from "node:path";
 
 import { GraphRepositoryError, InMemoryGraphRepository } from "@causoryn/graph";
@@ -22,6 +22,7 @@ import {
 } from "@causoryn/workspace";
 import {
   hardenSqliteConnection,
+  legacyMigrationTempPrefix,
   SqliteGraphRepository,
   SqliteWikiStore,
   WikiStoreError,
@@ -632,6 +633,28 @@ function assertWindowsDataFilesPrivate(
 }
 
 /**
+ * The legacy migration's temp file (`.<name>.migrating-…`, a sibling) that is
+ * the same file as `artifactPath`, if any: a migration whose temp file could
+ * not be removed leaves the database with that second hard link.
+ */
+function leftoverMigrationTempOf(artifactPath: string): string | undefined {
+  const dir = path.dirname(artifactPath);
+  const prefix = legacyMigrationTempPrefix(path.basename(artifactPath));
+  try {
+    const artifact = lstatSync(artifactPath, { bigint: true });
+    for (const name of readdirSync(dir).sort()) {
+      if (!name.startsWith(prefix)) continue;
+      const candidate = path.join(dir, name);
+      const st = lstatSync(candidate, { bigint: true });
+      if (st.isFile() && st.dev === artifact.dev && st.ino === artifact.ino) return candidate;
+    }
+  } catch {
+    // Only a hint for the refusal message.
+  }
+  return undefined;
+}
+
+/**
  * Why a data directory or database file is not trusted on POSIX (another
  * owner, or group/other write permission), or undefined. The same rule as the
  * history cache and the automatic data directory (F41 / F48); without a uid
@@ -800,8 +823,13 @@ function validateDataDbPath(
       }
       // F48: a second name (hard link) elsewhere would reach the same index.
       if (artifactLstat.nlink > 1) {
+        const leftover = leftoverMigrationTempOf(artifactPath);
+        const hint =
+          leftover === undefined
+            ? ""
+            : `; the other name is the leftover legacy-migration temp file ${leftover}: delete it and start again`;
         throw new CausorynConfigError([
-          `${fieldName} target/side file has ${String(artifactLstat.nlink)} hard links (another path could read or replace the database; CWE-62): ${artifactPath}`,
+          `${fieldName} target/side file has ${String(artifactLstat.nlink)} hard links (another path could read or replace the database; CWE-62): ${artifactPath}${hint}`,
         ]);
       }
       const artifactProblem = dataFileOwnershipProblem(artifactLstat);
