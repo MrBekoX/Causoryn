@@ -1,5 +1,16 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+  type Dirent,
+} from "node:fs";
 import path from "node:path";
 
 import { describeJsonSyntaxError } from "./diagnostics.js";
@@ -35,8 +46,11 @@ import {
   type CommandProcessorHive,
   type DoctorAutoRunValue,
   type DoctorHostStatus,
+  type DoctorIgnoreDiscoveryCheck,
+  type DoctorIgnoreDiscoveryNotice,
   type DoctorLegacyIndexCheck,
   type DoctorLegacyIndexFile,
+  type IgnoreDiscoveryBudgetName,
   type DoctorNodeCheck,
   type DoctorOptions,
   type DoctorReport,
@@ -964,6 +978,115 @@ export function inspectLegacyIndexFiles(scanDirs: readonly string[]): DoctorLega
   };
 }
 
+/**
+ * The notice the MCP server writes into a workspace data directory when that
+ * workspace's ignore discovery ran out of a work budget, and removes after a
+ * complete run (packages/mcp-server/src/ignore-discovery-notice.ts; this package
+ * has no dependency on that one, tests/ignore-discovery-doctor.test.ts checks
+ * the two together).
+ */
+const IGNORE_DISCOVERY_NOTICE_FILE = "ignore-discovery-notice.json";
+const IGNORE_DISCOVERY_NOTICE_FORMAT = "causoryn-ignore-discovery-notice";
+const MAX_IGNORE_DISCOVERY_NOTICE_BYTES = 16 * 1024;
+const MAX_NOTICE_ROOT_LENGTH = 4_096;
+const IGNORE_DISCOVERY_BUDGET_NAMES: ReadonlySet<string> = new Set<IgnoreDiscoveryBudgetName>([
+  "directory-entries",
+  "match-work",
+  "negation-work",
+]);
+const OPEN_READ_NOFOLLOW =
+  fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
+
+/** The text of a regular file of at most `maxBytes` bytes, opened without following a link; null otherwise. */
+function readSmallRegularFile(file: string, maxBytes: number): string | null {
+  let fd: number;
+  try {
+    fd = openSync(file, OPEN_READ_NOFOLLOW);
+  } catch {
+    return null;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let length = 0;
+    while (length <= maxBytes) {
+      const read = readSync(fd, buffer, length, maxBytes + 1 - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    return length > maxBytes ? null : buffer.subarray(0, length).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function parseIgnoreDiscoveryNotice(text: string): { root: string; limitReached: IgnoreDiscoveryBudgetName } | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(value)) return null;
+  const { format, version, limitReached, root } = value;
+  if (format !== IGNORE_DISCOVERY_NOTICE_FORMAT || version !== 1) return null;
+  if (typeof limitReached !== "string" || !IGNORE_DISCOVERY_BUDGET_NAMES.has(limitReached)) return null;
+  if (typeof root !== "string" || root.length === 0 || root.length > MAX_NOTICE_ROOT_LENGTH || root.includes("\0")) {
+    return null;
+  }
+  return { root, limitReached: limitReached as IgnoreDiscoveryBudgetName };
+}
+
+/**
+ * Read-only scan of the workspace data directories for workspaces whose last
+ * ignore discovery ran out of a work budget (their ignore rules may be
+ * incomplete). A notice that is not a small regular JSON file of the expected
+ * form is skipped. Does not descend into symbolic-link entries and never
+ * creates, changes, or deletes anything.
+ */
+export function inspectIgnoreDiscoveryNotices(scanDirs: readonly string[]): DoctorIgnoreDiscoveryCheck {
+  const workspaces: DoctorIgnoreDiscoveryNotice[] = [];
+  for (const workspacesDir of scanDirs) {
+    const workspaceEntries = readDirEntries(workspacesDir);
+    if (workspaceEntries === null) continue;
+    for (const workspaceEntry of workspaceEntries) {
+      if (!workspaceEntry.isDirectory()) continue;
+      const workspaceDataDir = path.join(workspacesDir, workspaceEntry.name);
+      const text = readSmallRegularFile(
+        path.join(workspaceDataDir, IGNORE_DISCOVERY_NOTICE_FILE),
+        MAX_IGNORE_DISCOVERY_NOTICE_BYTES,
+      );
+      const notice = text === null ? null : parseIgnoreDiscoveryNotice(text);
+      if (notice !== null) workspaces.push({ workspaceDataDir, ...notice });
+    }
+  }
+  workspaces.sort((a, b) => (a.workspaceDataDir < b.workspaceDataDir ? -1 : a.workspaceDataDir > b.workspaceDataDir ? 1 : 0));
+  if (workspaces.length === 0) {
+    return {
+      status: "ok",
+      workspaces,
+      detail: "No workspace data directory records an ignore discovery that ran out of a work budget.",
+    };
+  }
+  return {
+    status: "warn",
+    workspaces,
+    detail:
+      `${String(workspaces.length)} workspace(s) ran out of an ignore discovery work budget when the MCP server last built their configuration, so their ignore rules may be incomplete: ` +
+      "after the directory-entries or match-work budget later nested .gitignore files were not read (files they ignore may be indexed); " +
+      'after the negation-work budget files a "!" rule re-includes may be left out of the index. ' +
+      "causoryn_status shows the same warning while the server runs; add the missing patterns to extraIgnore, or reduce very large ignore files or very wide directories.",
+  };
+}
+
+/** `text` with control characters escaped, for one line of the text report. */
+function printableLine(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 const COMMAND_PROCESSOR_KEY = "Software\\Microsoft\\Command Processor";
 const REG_QUERY_TIMEOUT_MS = 5_000;
 
@@ -1202,9 +1325,9 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     );
   }
 
-  const legacyIndexFiles = inspectLegacyIndexFiles(
-    resolveLegacyIndexScanDirs(homeDir, explicitHomeProvided, effectiveEnv),
-  );
+  const workspaceScanDirs = resolveLegacyIndexScanDirs(homeDir, explicitHomeProvided, effectiveEnv);
+  const legacyIndexFiles = inspectLegacyIndexFiles(workspaceScanDirs);
+  const ignoreDiscovery = inspectIgnoreDiscoveryNotices(workspaceScanDirs);
   const windowsLaunch = inspectWindowsLaunch({
     platform,
     env: effectiveEnv,
@@ -1221,6 +1344,7 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     toolchains,
     hosts,
     legacyIndexFiles,
+    ignoreDiscovery,
     windowsLaunch,
   };
   const { overallStatus, configuredCount } = computeDoctorOverallStatus(baseReport, targetClients);
@@ -1303,6 +1427,14 @@ export function formatDoctorReportText(
     for (const sidecar of file.sidecars) {
       lines.push(`    sidecar: ${sidecar}`);
     }
+  }
+  const ignoreDiscovery = report.ignoreDiscovery;
+  lines.push("");
+  lines.push(`[Ignore Discovery] ${ignoreDiscovery.status.toUpperCase()} — ${ignoreDiscovery.detail}`);
+  for (const workspace of ignoreDiscovery.workspaces) {
+    lines.push(
+      `  - ${printableLine(workspace.root)}: ${workspace.limitReached} budget (data dir ${printableLine(workspace.workspaceDataDir)})`,
+    );
   }
   const windowsLaunch = report.windowsLaunch;
   if (windowsLaunch.status !== "skipped") {

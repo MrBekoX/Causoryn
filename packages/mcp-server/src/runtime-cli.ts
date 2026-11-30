@@ -52,7 +52,7 @@ import type { PreflightManifestStore } from "./preflight-store.js";
 import type { BeforeToolCallContext, OutputSchemaProfile } from "./server.js";
 import { tryParseToolProfile } from "./tool-profile.js";
 import type { ToolProfile } from "./version.js";
-import { rememberIgnoreDiscoveryOutcome } from "./ignore-discovery-notice.js";
+import { recordIgnoreDiscoveryNoticeFile, rememberIgnoreDiscoveryOutcome } from "./ignore-discovery-notice.js";
 import { discoverWorkspaceIgnoreConfig, type IgnoreDiscoveryBudgets } from "./workspace-ignore-discovery.js";
 
 /**
@@ -2036,6 +2036,14 @@ export function buildWorkspaceAutoConfig(
     options.logger,
     options.ignoreDiscoveryBudgets,
   );
+  // For `causoryn doctor`, which lists the workspace data directories.
+  try {
+    recordIgnoreDiscoveryNoticeFile(path.dirname(dbPath), primaryRoot, discovery.limitReached);
+  } catch (error) {
+    (options.logger ?? ((message: string): void => console.error(message)))(
+      logLine`[causoryn] could not record the ignore discovery outcome for causoryn doctor in ${path.dirname(dbPath)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   const extraIgnore = mergeExtraIgnore(baseExtraIgnore, discovery.extraIgnore);
 
   const mergedConfig: Record<string, unknown> = {

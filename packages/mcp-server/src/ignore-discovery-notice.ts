@@ -1,4 +1,75 @@
+import { randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants as fsConstants,
+  lstatSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import path from "node:path";
+
 import type { IgnoreDiscoveryLimit } from "./workspace-ignore-discovery.js";
+
+/**
+ * The file in a workspace data directory (`<data>/workspaces/<slug>-<hash>/`)
+ * that tells `causoryn doctor` the last ignore discovery of that workspace ran
+ * out of a work budget. packages/causoryn/src/doctor.ts reads it (the CLI
+ * package has no dependency on this one, so the name and format are repeated
+ * there and checked together by tests/ignore-discovery-doctor.test.ts).
+ */
+export const IGNORE_DISCOVERY_NOTICE_FILE = "ignore-discovery-notice.json";
+const IGNORE_DISCOVERY_NOTICE_FORMAT = "causoryn-ignore-discovery-notice";
+
+const CREATE_NEW_NOFOLLOW =
+  fsConstants.O_WRONLY |
+  fsConstants.O_CREAT |
+  fsConstants.O_EXCL |
+  (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
+
+/**
+ * Records (or, for a complete run, removes) the doctor notice of a workspace
+ * data directory that buildWorkspaceAutoConfig has validated (owner-only, not a
+ * link, outside the workspace roots). The notice is written to a new file and
+ * renamed into place; a directory in its place is left alone. Throws on a
+ * filesystem error; the caller logs it and goes on.
+ */
+export function recordIgnoreDiscoveryNoticeFile(
+  workspaceDataDir: string,
+  root: string,
+  limit: IgnoreDiscoveryLimit | undefined,
+): void {
+  const target = path.join(workspaceDataDir, IGNORE_DISCOVERY_NOTICE_FILE);
+  if (limit === undefined) {
+    let isDirectory: boolean;
+    try {
+      isDirectory = lstatSync(target).isDirectory();
+    } catch {
+      return; // no notice
+    }
+    if (!isDirectory) unlinkSync(target);
+    return;
+  }
+  const body = `${JSON.stringify({ format: IGNORE_DISCOVERY_NOTICE_FORMAT, version: 1, limitReached: limit, root })}\n`;
+  const temporary = `${target}.${String(process.pid)}.${randomBytes(6).toString("hex")}.tmp`;
+  const fd = openSync(temporary, CREATE_NEW_NOFOLLOW, 0o600);
+  try {
+    writeSync(fd, body);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    renameSync(temporary, target);
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Nothing more to clean up.
+    }
+    throw error;
+  }
+}
 
 /**
  * The outcome of the ignore discovery that built a configuration, when one of

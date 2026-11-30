@@ -303,6 +303,29 @@ export interface DoctorLegacyIndexCheck {
   readonly detail: string;
 }
 
+/** The ignore discovery work budgets of the MCP server (the one that ran out first). */
+export type IgnoreDiscoveryBudgetName = "directory-entries" | "match-work" | "negation-work";
+
+/** A workspace whose last ignore discovery ran out of a work budget, as its data directory records it. */
+export interface DoctorIgnoreDiscoveryNotice {
+  readonly workspaceDataDir: string;
+  /** The canonical workspace root the MCP server discovered. */
+  readonly root: string;
+  readonly limitReached: IgnoreDiscoveryBudgetName;
+}
+
+/**
+ * Advisory check of the workspace data directories for an ignore discovery
+ * that ran out of a work budget when the MCP server last built that
+ * workspace's configuration (its ignore rules may be incomplete). A `warn` does
+ * not change `overallStatus` or the exit code.
+ */
+export interface DoctorIgnoreDiscoveryCheck {
+  readonly status: "ok" | "warn";
+  readonly workspaces: readonly DoctorIgnoreDiscoveryNotice[];
+  readonly detail: string;
+}
+
 /** A registry hive whose `Software\Microsoft\Command Processor` AutoRun cmd.exe runs (HKLM first, then HKCU). */
 export type CommandProcessorHive = "HKLM" | "HKCU";
 
@@ -340,6 +363,7 @@ export interface DoctorReport {
   readonly toolchains: Readonly<Record<SidecarToolchainId, DoctorToolchainStatus>>;
   readonly hosts: Readonly<Record<HostClientId, DoctorHostStatus>>;
   readonly legacyIndexFiles: DoctorLegacyIndexCheck;
+  readonly ignoreDiscovery: DoctorIgnoreDiscoveryCheck;
   readonly windowsLaunch: DoctorWindowsLaunchCheck;
 }
 
