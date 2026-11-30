@@ -25,6 +25,10 @@ Before `1.0.0`, a breaking change bumps the minor version.
 - Bundle fidelity decision for the bare monorepo bundle's default lib (`.d.ts`) files (`packages/causoryn` already ships `dist/typescript-lib/lib*.d.ts` and reaches `state: "ready"`; the bare `packages/mcp-server/dist/` bundle does not include them).
 - Rate-limit/concurrency resource budget enforcement across concurrent MCP requests (currently out of scope; only the history tools' fresh commit analyses have their own byte, time and concurrency limits, see Changed). Already closed: the dedicated secret-scan gate (`scripts/secret-scan.mjs` over 13 directory roots + 13 root files) and `npm audit` with **0 vulnerabilities**.
 
+### Added
+
+- **ZCode release marketplace:** ZCode (measured on 3.18.2) refuses npm plugin sources, so the repository marketplace never installed in ZCode. Each GitHub release now also carries `causoryn-zcode-plugin-<version>.zip` (exactly the npm tarball's files, built deterministically by `scripts/build-zcode-plugin.mjs`) and `causoryn-zcode-marketplace.json` (one `causoryn` plugin whose zip source is pinned by its release URL and SHA-256; ZCode checks the SHA-256 before extracting). ZCode treats `github.com/<owner>/<repo>/…` URLs as git repositories, so the manifest is downloaded into an empty folder and added by its local path; see the [ZCode guide](docs/en/hosts/zcode.md). `npx causoryn setup --client zcode --yes` is unchanged, and Claude Code keeps the npm source.
+
 ### Changed
 
 - **History tools are annotated as writing:** `causoryn_compare_architecture` and `causoryn_architecture_timeline` now declare `readOnlyHint: false`, like the other tools that write under the data root, and their descriptions no longer call them read-only. They store analyzed commits in `<data root>/history/` and never modify the workspace or git state. Hosts that run read-only tools without asking may now ask before these two.

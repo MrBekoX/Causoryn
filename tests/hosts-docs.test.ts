@@ -40,6 +40,19 @@ const DOCS = {
   zcodeDoc: fileURLToPath(
     new URL("../docs/hosts/zcode.md", import.meta.url),
   ),
+  zcodeDocEn: fileURLToPath(
+    new URL("../docs/en/hosts/zcode.md", import.meta.url),
+  ),
+  zcodeDevMarketplace: fileURLToPath(
+    new URL("../integrations/zcode/.claude-plugin/marketplace.json", import.meta.url),
+  ),
+  rootReadme: fileURLToPath(new URL("../README.md", import.meta.url)),
+  packageReadme: fileURLToPath(
+    new URL("../packages/causoryn/README.md", import.meta.url),
+  ),
+  zcodeFixtureReadme: fileURLToPath(
+    new URL("../integrations/zcode/causoryn/README.md", import.meta.url),
+  ),
   bundleEntry: fileURLToPath(
     new URL("../packages/mcp-server/dist/mcp-server.mjs", import.meta.url),
   ),
@@ -419,6 +432,48 @@ describe("NEGATİF: host dokümanları yanlış/tehlikeli iddia taşımaz", () =
     expect(zcodeText).toContain("ZCODE_PROJECT_DIR");
     expect(zcodeText).toContain("ZCODE_PLUGIN_DATA");
     expect(zcodeText).toContain("NOT RUN");
+  });
+
+  /**
+   * ZCode 3.18.2 (measured with its bundled CLI module in an isolated profile): the repository
+   * marketplace lists an npm source, which ZCode refuses ("recognized but not supported"), and a
+   * github.com/<owner>/<repo>/… URL is treated as a git repository, so the release manifest URL
+   * cannot be added directly. The guides must route ZCode users to the release marketplace file
+   * (downloaded into an empty folder and added as a local file) or to `npx causoryn setup`.
+   */
+  it("zcode.md (TR + EN) §2: release marketplace file + sha256 check + npx alternative; never tells ZCode users to add the repository", () => {
+    for (const docPath of [DOCS.zcodeDoc, DOCS.zcodeDocEn]) {
+      const text = readFileSync(docPath, "utf8");
+      const section2 = text.slice(text.indexOf("## 2."), text.indexOf("## 3."));
+      expect(section2.length, `${docPath}: section 2 exists`).toBeGreaterThan(0);
+      expect(section2).toContain(
+        "https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json",
+      );
+      expect(section2).toContain("/releases/download/v");
+      expect(section2).toContain("causoryn-zcode-plugin-");
+      expect(section2).toContain("sha256");
+      expect(section2).toContain("npx causoryn@0.3.2 setup --client zcode --yes");
+      expect(section2).toContain("recognized but not supported");
+      expect(section2).toContain("System Git is required");
+      // The old, wrong instruction (add the GitHub repository / root marketplace.json in ZCode) is gone.
+      expect(text).not.toMatch(/Add the repository marketplace in the ZCode desktop UI/);
+      expect(text).not.toMatch(/Depo pazaryerini ZCode masaüstü arayüzünde/);
+    }
+  });
+
+  it("READMEs and the ZCode dev marketplace no longer claim the repository marketplace installs in ZCode", () => {
+    for (const docPath of [DOCS.rootReadme, DOCS.packageReadme]) {
+      const text = readFileSync(docPath, "utf8");
+      expect(text, docPath).not.toMatch(/reads root `marketplace\.json` \+ `\.zcode-plugin\/plugin\.json`/);
+      expect(text, docPath).not.toMatch(/uses root `marketplace\.json` and `\.zcode-plugin\/plugin\.json`/);
+      expect(text, docPath).toContain("causoryn-zcode-marketplace.json");
+    }
+    const fixtureReadme = readFileSync(DOCS.zcodeFixtureReadme, "utf8");
+    expect(fixtureReadme).not.toContain("by adding the repository root marketplace");
+    expect(fixtureReadme).toContain("causoryn-zcode-marketplace.json");
+    const devMarketplace = JSON.parse(readFileSync(DOCS.zcodeDevMarketplace, "utf8")) as { description?: string };
+    expect(devMarketplace.description).not.toContain("or the repository root `marketplace.json`");
+    expect(devMarketplace.description).toContain("causoryn-zcode-marketplace.json");
   });
 });
 

@@ -4,17 +4,17 @@
 
 > **Durum:** Causoryn 0.3.2'i yansıtır (11 araçlı varsayılan `core` araç profili; tüm hostlar için workspace başına tek ortak `graph.sqlite`). Etkileşimli ZCode masaüstü GUI kurulumu **`NOT RUN`** durumundadır (bkz. doğrulama bölümü).
 
-> **Bu sayfa için kontrol edilen kaynaklar:** `packages/causoryn/src/{setup.ts,doctor.ts,cli.ts,runtime-stage.ts}`, kök `marketplace.json`, `packages/causoryn/.zcode-plugin/plugin.json`, `packages/causoryn/scripts/plugin-mcp-launcher.mjs`, `integrations/zcode/.claude-plugin/marketplace.json`, `integrations/zcode/causoryn/{.zcode-plugin/plugin.json,README.md}`, `packages/mcp-server/src/{runtime-cli.ts,cli-stdio.ts,stdio.ts}`.
+> **Bu sayfa için kontrol edilen kaynaklar:** `packages/causoryn/src/{setup.ts,doctor.ts,cli.ts,runtime-stage.ts}`, `scripts/build-zcode-plugin.mjs`, `.github/workflows/release.yml`, kök `marketplace.json`, `.claude-plugin/marketplace.json`, `packages/causoryn/.zcode-plugin/plugin.json`, `packages/causoryn/scripts/plugin-mcp-launcher.mjs`, `integrations/zcode/.claude-plugin/marketplace.json`, `integrations/zcode/causoryn/{.zcode-plugin/plugin.json,README.md}`, `packages/mcp-server/src/{runtime-cli.ts,cli-stdio.ts,stdio.ts}`.
 
 Causoryn, kod istihbaratı için yerel ve deterministik bir MCP sunucusudur. Hiçbir LLM veya ağ API çağrısı yapmaz. ZCode (GLM) üzerinde **iki kurulum yüzeyi** sunar:
 
 1. **CLI kurulumu (önerilen):** `npx causoryn@0.3.2 setup --client zcode --yes`, `~/.zcode/cli/config.json` (`mcp.servers.causoryn`) ve `~/.zcode/skills/` dosyalarını yapılandırır.
-2. **ZCode plugin pazaryeri:** depo kökündeki `marketplace.json` (npm kaynağı) ve paketlenmiş `.zcode-plugin/plugin.json`; sürüm, `plugin-mcp-launcher.mjs --expected-version 0.3.2` ile sabitlenir.
+2. **ZCode plugin pazaryeri:** release varlığı `causoryn-zcode-marketplace.json`; release zip'i `causoryn-zcode-plugin-<sürüm>.zip` dosyasını (npm paketinin dosyaları, SHA-256 ile sabitlenmiş) paketlenmiş `.zcode-plugin/plugin.json` ile kurar; sürüm, `plugin-mcp-launcher.mjs --expected-version` ile sabitlenir. Release varlıkları 0.3.2'den sonraki ilk sürümle başlar (bölüm 2). Depo pazaryeri ZCode'da **kurulmaz** (npm kaynağı listeler).
 
 ## Doğrulama durumu — masaüstü GUI (`NOT RUN`) ve otomatik şema/CLI testleri
 
-- **Etkileşimli ZCode masaüstü GUI kurulumu: `NOT RUN`.** ZCode komut satırından çalışan bir plugin yükleyicisi sunmaz (`zcode --help` / `zcode plugin --help` mevcut değildir; pazaryeri kurulumu yalnızca masaüstü GUI'de yapılır). Otomatik doğrulama bir geliştiricinin gerçek ZCode masaüstü profilini hiçbir zaman değiştirmez; bu nedenle GUI içi kurulum ve GUI içinde `tools/list` gözlemi çalıştırılmadı.
-- **Otomatik olarak doğrulananlar (0.3.0 kodu):** kök `marketplace.json`, paketlenmiş `packages/causoryn/.zcode-plugin/plugin.json`, monorepo geliştirme fikstürü (`integrations/zcode/.claude-plugin/marketplace.json` + `integrations/zcode/causoryn/`), izole bir geçici `$HOME` içinde paketlenmiş `setup` / `doctor` / `--uninstall` yaşam döngüsü (`~/.agents/mcp.json` fallback kopyası dahil) ve paketlenmiş `.tgz` üzerinden `stdio` el sıkışması (`tools/list`, `outputSchema` olmadan ve 15.000 karakterin altında tam olarak 11 core aracını döndürür). Test paketleri: `integrations/zcode/causoryn/test/plugin-package.test.ts`, `integrations/zcode/causoryn/test/plugin-dev-marketplace.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts`, `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `tests/open-source-distribution.test.ts`.
+- **Etkileşimli ZCode masaüstü GUI kurulumu: `NOT RUN`.** Masaüstü uygulaması plugin kurulumunu yalnızca GUI'de belgeler; pazaryeri ve kurulum adımları bunun yerine ZCode 3.18.2'nin paketlediği ajan modülünün (`resources/glm/zcode.cjs`, CLI `0.17.1`) `plugins` komutlarıyla, izole bir geçici profilde ölçüldü (bkz. bölüm 2). Modülün koduna göre masaüstü plugin yöneticisi **+** alanına girilen metni aynı pazaryeri ayrıştırıcısına verir (koddan çıkarım; GUI'de ölçülmedi). Otomatik doğrulama bir geliştiricinin gerçek ZCode masaüstü profilini hiçbir zaman değiştirmez; bu nedenle GUI içi kurulum ve GUI içinde `tools/list` gözlemi çalıştırılmadı.
+- **Otomatik olarak doğrulananlar (0.3.0 kodu):** kök `marketplace.json`, paketlenmiş `packages/causoryn/.zcode-plugin/plugin.json`, monorepo geliştirme fikstürü (`integrations/zcode/.claude-plugin/marketplace.json` + `integrations/zcode/causoryn/`), izole bir geçici `$HOME` içinde paketlenmiş `setup` / `doctor` / `--uninstall` yaşam döngüsü (`~/.agents/mcp.json` fallback kopyası dahil) ve paketlenmiş `.tgz` üzerinden `stdio` el sıkışması (`tools/list`, `outputSchema` olmadan ve 15.000 karakterin altında tam olarak 11 core aracını döndürür). Test paketleri: `integrations/zcode/causoryn/test/plugin-package.test.ts`, `integrations/zcode/causoryn/test/plugin-dev-marketplace.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts`, `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `tests/open-source-distribution.test.ts`. Release zip'i ve marketplace üreticisi ile release iş akışı denetimleri: `tests/zcode-plugin-zip.test.ts`, `tests/ci-workflow.test.ts`.
 
 ---
 
@@ -73,9 +73,47 @@ Ortak davranış: ZCode, `~/.zcode` veya `~/.zcode/cli/config.json` mevcutsa alg
 
 ---
 
-## 2. ZCode plugin pazaryeri (`marketplace.json` + `.zcode-plugin/plugin.json`)
+## 2. ZCode plugin pazaryeri (release zip'i + `.zcode-plugin/plugin.json`)
 
-Depo pazaryerini ZCode masaüstü arayüzünde (**Settings → Plugin Management → Discover → +**) GitHub deposundan (`https://github.com/MrBekoX/Causoryn`) veya yerel bir checkout'tan ekleyin. Kök `marketplace.json`, İngilizce ve Türkçe `description_i18n` meta verisiyle bir npm plugin kaynağı (`{ "source": "npm", "package": "causoryn", "version": "0.3.2" }`) tanımlar. (Bu GUI adımı doğrulamada `NOT RUN` durumundadır.)
+ZCode npm plugin kaynaklarını kurmaz. Deponun pazaryerleri (ZCode'un kök `marketplace.json` dosyasından önce okuduğu `.claude-plugin/marketplace.json` ve kök `marketplace.json`) Claude Code için `{ "source": "npm", "package": "causoryn", … }` listeler; ZCode bu girdiyi `Plugin source is recognized but not supported in this runtime: npm` ile reddeder. Bu nedenle 0.3.2'den sonraki ilk sürümden itibaren her GitHub release'i, release iş akışında aynı paketlenmiş npm tarball'undan üretilen (`scripts/build-zcode-plugin.mjs`) iki ZCode'a özel varlık taşır:
+
+- `causoryn-zcode-plugin-<sürüm>.zip`: `causoryn-<sürüm>.tgz` dosyasının tam olarak aynı dosyaları; düz yapı (`.zcode-plugin/plugin.json` zip kökünde), sıralı girdiler, sabit zaman damgaları ve yalnızca normal dosyalar; iki kez üretmek aynı baytları verir;
+- `causoryn-zcode-marketplace.json`: `causoryn` adlı, tek plugin'i `causoryn` olan bir pazaryeri; kaynağı `{ "source": "url", "type": "zip", "url": "https://github.com/MrBekoX/Causoryn/releases/download/v<sürüm>/causoryn-zcode-plugin-<sürüm>.zip", "sha256": "<zip'in SHA-256 değeri>" }`.
+
+**sha256 denetimi.** ZCode zip'i indirir, SHA-256 değerini hesaplar ve değer manifestteki `sha256` ile aynı değilse zip'i açmayı reddeder (`Plugin zip sha256 mismatch: expected=…, actual=…`); bu durumda hiçbir şey kurulmaz. Bağlantı (link) olan zip girdilerini de reddeder. İki dosya da release'in `SHA256SUMS.txt` dosyasında listelenir ve build provenance attestation'ı kapsamındadır; release iş akışı, hiçbir şey yayımlamadan önce manifestin tam olarak o release'in zip'ini sabitlediğini denetler.
+
+**ZCode'da kurulum:**
+
+1. Pazaryeri dosyasını yeni ve boş bir klasöre indirin. ZCode, yerel bir pazaryeri dosyasını içeren klasörün tamamını kendi pazaryeri dizinine kopyalar; bu yüzden başka dosyalar içeren bir klasör (ör. İndirilenler) kullanmayın:
+
+   ```bash
+   mkdir causoryn-zcode && cd causoryn-zcode
+   curl -fsSLO https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json
+   ```
+
+   `latest`, ön sürüm olmayan en yeni release'e çözümlenir. Sabit bir sürüm için bunun yerine `https://github.com/MrBekoX/Causoryn/releases/download/v<sürüm>/causoryn-zcode-marketplace.json` dosyasını indirin. Windows'ta `curl.exe -fsSLO <URL>` veya `Invoke-WebRequest -Uri <URL> -OutFile causoryn-zcode-marketplace.json` aynı işi yapar.
+2. ZCode'da **Settings → Plugin Management → Discover → +** yolunu açın ve indirilen `causoryn-zcode-marketplace.json` dosyasının tam yolunu girin (yerel bir `.json` dosyasının yolu dosya pazaryeri olarak eklenir).
+3. `causoryn` pazaryerinden **causoryn**'i kurun. ZCode release zip'ini indirir, sha256 değerini denetler ve plugin'i `~/.zcode/cli/plugins/cache/causoryn/causoryn/<sürüm>/` altına kurar.
+
+**GitHub deposunu veya bir GitHub URL'sini ZCode pazaryeri olarak eklemeyin:**
+
+- `https://github.com/MrBekoX/Causoryn` (veya `MrBekoX/Causoryn`), tek girdisi npm kaynağı olan depo pazaryerini ekler; buradan `causoryn` kurulumu `Plugin source is recognized but not supported in this runtime: npm` ile başarısız olur.
+- ZCode, yukarıdaki release indirme URL'leri dahil her `https://github.com/<sahip>/<depo>/…` adresini bir git deposu sayar: `…/causoryn-zcode-marketplace.json.git` adresini klonlamaya çalışır (`PATH` üzerinde git yoksa `System Git is required for plugin source …` ile durur). Dosyanın önce indirilip yerel yoluyla eklenmesinin nedeni budur.
+
+Pazaryeri olmadan `npx causoryn@0.3.2 setup --client zcode --yes` (bölüm 1) ZCode'u doğrudan yapılandırır. GitHub release'inde ZCode varlıkları bulunmayan 0.3.2'nin kendisini kurmanın yolu da budur.
+
+**ZCode 3.18.2 üzerinde ölçüldü** (paketli ajan modülü, CLI `0.17.1`, izole geçici profilde `plugins marketplace add` / `plugins install`; oturum açma ve model çağrısı yok; yerelde paketlenmiş bir 0.3.2 paketi, ZCode'un düz HTTP'ye izin verdiği `127.0.0.1` üzerinden sunuldu; gerçek ZCode profili önce ve sonra bayt bayt aynıydı):
+
+| Durum | Sonuç |
+|---|---|
+| Release biçimindeki manifest URL ile eklendi, ardından `causoryn` kuruldu | `causoryn@causoryn (0.3.2)` kuruldu: plugin önbelleği tarball'un 216 dosyasının tamamını bayt bayt aynı tutar, `.zcode-plugin/plugin.json` ve `dist/mcp-server.mjs` dahil; 5 skill ve `causoryn` MCP sunucusu kaydedildi, tanılama yok |
+| Manifest ve zip, her biri iki çapraz-origin `302` yönlendirmesinin arkasında | Aynı sonuç |
+| Manifest bir klasöre indirildi ve yerel yoluyla eklendi | Aynı sonuç; klasördeki diğer dosyalar ZCode'un pazaryeri dizinine kopyalandı |
+| Zip kaynağı, yanlış `sha256` ile v0.3.2 GitHub release varlığını gösteriyor | ZCode GitHub'ın yönlendirmesini izledi, varlığı indirdi ve reddetti: `Plugin zip sha256 mismatch` (`actual` değeri o varlığın yayımlanmış SHA-256'sı); hiçbir şey kurulmadı |
+| `https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json` (ve `…/download/v0.3.2/…`) | Git deposu sayıldı: `System Git is required for plugin source …causoryn-zcode-marketplace.json.git` |
+| `https://github.com/MrBekoX/Causoryn` | Pazaryeri eklendi; `causoryn` kurulumu başarısız: `Plugin source is recognized but not supported in this runtime: npm` |
+
+Ölçülmeyenler: doğru `sha256` ile gerçek bir release zip'inin ZCode'da kurulması (henüz hiçbir release bu varlıkları taşımıyor; ZCode yukarıdaki yönlendirme durumundaki indiriciyi kullanır) ve masaüstü GUI'nin **+** iletişim kutusu (`NOT RUN`).
 
 Paketlenmiş `packages/causoryn/.zcode-plugin/plugin.json`, skill'leri taşır (`"skills": "skills"`) ve sunucuyu şöyle bağlar:
 
@@ -190,6 +228,9 @@ Fikstür manifesti derlenmiş monorepo bundle'ını başlatır ve kullanıcı ko
 | `setup`, `<file> changed while setup was running, so it was left as it is` ile duruyor | Setup'ın değiştirmeyi veya kaldırmayı planladığı bir skill dosyası koşum sırasında değişti (örneğin onay istemi açıkken) ve olduğu gibi bırakıldı. Setup'ı yeniden çalıştırın. |
 | `setup`, `Refusing to read the ZCode fallback config …` ile duruyor | `~/.agents/mcp.json` sembolik bağlantı, normal bir dosya değil veya 1 MiB'tan büyük (yolundaki link olan bir dizin `Refusing to read through a symbolic link or junction …` olarak raporlanır). Normal bir dosyayla değiştirin ya da sunucularını `~/.zcode/cli/config.json` içindeki `mcp.servers` altına elle ekleyin, ardından setup'ı yeniden çalıştırın. |
 | `[causoryn-launcher]` sürüm uyuşmazlığı (çıkış `2`) | Kurulu eklenti paketi `--expected-version` ile eşleşmiyor. Eklentiyi güncelleyin veya yeniden kurun. |
+| `causoryn` kurulumu `Plugin source is recognized but not supported in this runtime: npm` ile başarısız oluyor | Pazaryeri olarak GitHub deposu eklenmiş. O `causoryn` pazaryerini kaldırın ve yerine release pazaryeri dosyasını ekleyin (bölüm 2). |
+| Pazaryeri eklenirken `System Git is required for plugin source …causoryn-zcode-marketplace.json.git` (veya bir git klonlama hatası) | Bir GitHub URL'si girilmiş; ZCode bunu git deposu sayar. Dosyayı indirip yerel yolunu ekleyin (bölüm 2). |
+| Kurulum `Plugin zip sha256 mismatch` ile başarısız oluyor | İndirilen zip, manifestin sabitlediği zip değil (değişmiş veya bozuk indirme ya da başka bir release'in manifesti). Pazaryeri dosyasını istediğiniz release'ten yeniden indirin; `sha256` değerini asla düzenlemeyin. |
 | Sunucu başlangıçta "Unsupported Node.js version" ile çıkıyor | Node.js < 24. Node.js 24+ kurun ve `setup` komutunu yeniden çalıştırın. |
 | Workspace araçları `WORKSPACE_NOT_AUTHORIZED` döndürüyor | `ZCODE_PROJECT_DIR` reddedildi (ya da başlatıcı `--project-dir` değerini yok saydı; `stderr` üzerindeki `[causoryn-launcher]` satırına bakın) ve `roots/list` üzerinden güvenli bir kök gelmedi ya da fikstürde `allowRoots` yok. Proje klasörünün kendisini ZCode'da açın veya kökü beyan edin. |
 | Wiki veya history araçları `tools/list` içinde yok | Varsayılan `core` profili. Bkz. bölüm 3. |

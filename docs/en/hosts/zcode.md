@@ -4,17 +4,17 @@
 
 > **Status:** reflects Causoryn 0.3.2 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). Interactive ZCode desktop GUI installation is **`NOT RUN`** (see the verification section).
 
-> **Sources checked for this page:** `packages/causoryn/src/{setup.ts,doctor.ts,cli.ts,runtime-stage.ts}`, root `marketplace.json`, `packages/causoryn/.zcode-plugin/plugin.json`, `packages/causoryn/scripts/plugin-mcp-launcher.mjs`, `integrations/zcode/.claude-plugin/marketplace.json`, `integrations/zcode/causoryn/{.zcode-plugin/plugin.json,README.md}`, `packages/mcp-server/src/{runtime-cli.ts,cli-stdio.ts,stdio.ts}`.
+> **Sources checked for this page:** `packages/causoryn/src/{setup.ts,doctor.ts,cli.ts,runtime-stage.ts}`, `scripts/build-zcode-plugin.mjs`, `.github/workflows/release.yml`, root `marketplace.json`, `.claude-plugin/marketplace.json`, `packages/causoryn/.zcode-plugin/plugin.json`, `packages/causoryn/scripts/plugin-mcp-launcher.mjs`, `integrations/zcode/.claude-plugin/marketplace.json`, `integrations/zcode/causoryn/{.zcode-plugin/plugin.json,README.md}`, `packages/mcp-server/src/{runtime-cli.ts,cli-stdio.ts,stdio.ts}`.
 
 Causoryn is a local, deterministic MCP server for code intelligence. It makes no LLM or network API calls. On ZCode (GLM) it offers **two installation surfaces**:
 
 1. **CLI setup (recommended):** `npx causoryn@0.3.2 setup --client zcode --yes` configures `~/.zcode/cli/config.json` (`mcp.servers.causoryn`) and `~/.zcode/skills/`.
-2. **ZCode plugin marketplace:** the repository root `marketplace.json` (npm source) and the packaged `.zcode-plugin/plugin.json`, version-pinned through `plugin-mcp-launcher.mjs --expected-version 0.3.2`.
+2. **ZCode plugin marketplace:** the release asset `causoryn-zcode-marketplace.json`, which installs the release zip `causoryn-zcode-plugin-<version>.zip` (the npm package's files, pinned by SHA-256) with its packaged `.zcode-plugin/plugin.json`, version-pinned through `plugin-mcp-launcher.mjs --expected-version`. Release assets start with the first release after 0.3.2 (section 2). The repository marketplace does **not** install in ZCode (it lists an npm source).
 
 ## Verification status — desktop GUI (`NOT RUN`) vs automated schema and CLI tests
 
-- **Interactive ZCode desktop GUI installation: `NOT RUN`.** ZCode exposes no command-line plugin installer (`zcode --help` / `zcode plugin --help` are not available; marketplace installation happens only in the desktop GUI). Automated verification never modifies a developer's real ZCode desktop profile, so in-GUI installation and in-GUI `tools/list` observation were not run.
-- **Automatically verified (0.3.0 code):** the root `marketplace.json`, the packaged `packages/causoryn/.zcode-plugin/plugin.json`, the monorepo development fixture (`integrations/zcode/.claude-plugin/marketplace.json` + `integrations/zcode/causoryn/`), the packaged `setup` / `doctor` / `--uninstall` lifecycle in an isolated temporary `$HOME` (including the `~/.agents/mcp.json` fallback copy), and the packed `.tgz` `stdio` handshake (`tools/list` returns exactly the 11 core tools, under 15,000 characters, without `outputSchema`). Suites: `integrations/zcode/causoryn/test/plugin-package.test.ts`, `integrations/zcode/causoryn/test/plugin-dev-marketplace.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts`, `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `tests/open-source-distribution.test.ts`.
+- **Interactive ZCode desktop GUI installation: `NOT RUN`.** The desktop app documents plugin installation in its GUI only; the marketplace and install steps were measured instead with the `plugins` commands of the agent module ZCode 3.18.2 bundles (`resources/glm/zcode.cjs`, CLI `0.17.1`), run in an isolated temporary profile (see section 2). Per the module's code the desktop plugin manager passes the text entered in **+** to the same marketplace parser (derived, not measured in the GUI). Automated verification never modifies a developer's real ZCode desktop profile, so in-GUI installation and in-GUI `tools/list` observation were not run.
+- **Automatically verified (0.3.0 code):** the root `marketplace.json`, the packaged `packages/causoryn/.zcode-plugin/plugin.json`, the monorepo development fixture (`integrations/zcode/.claude-plugin/marketplace.json` + `integrations/zcode/causoryn/`), the packaged `setup` / `doctor` / `--uninstall` lifecycle in an isolated temporary `$HOME` (including the `~/.agents/mcp.json` fallback copy), and the packed `.tgz` `stdio` handshake (`tools/list` returns exactly the 11 core tools, under 15,000 characters, without `outputSchema`). Suites: `integrations/zcode/causoryn/test/plugin-package.test.ts`, `integrations/zcode/causoryn/test/plugin-dev-marketplace.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts`, `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `tests/open-source-distribution.test.ts`. The release zip and marketplace builder and its release-workflow checks: `tests/zcode-plugin-zip.test.ts`, `tests/ci-workflow.test.ts`.
 
 ---
 
@@ -73,9 +73,47 @@ Common behaviour: ZCode counts as detected when `~/.zcode` or `~/.zcode/cli/conf
 
 ---
 
-## 2. ZCode plugin marketplace (`marketplace.json` + `.zcode-plugin/plugin.json`)
+## 2. ZCode plugin marketplace (release zip + `.zcode-plugin/plugin.json`)
 
-Add the repository marketplace in the ZCode desktop UI (**Settings → Plugin Management → Discover → +**) from the GitHub repository (`https://github.com/MrBekoX/Causoryn`) or a local checkout. The root `marketplace.json` declares an npm plugin source (`{ "source": "npm", "package": "causoryn", "version": "0.3.2" }`) with English and Turkish `description_i18n` metadata. (This GUI step is `NOT RUN` in verification.)
+ZCode does not install npm plugin sources. The repository's marketplaces (`.claude-plugin/marketplace.json`, which ZCode reads before the root `marketplace.json`, and the root `marketplace.json`) list `{ "source": "npm", "package": "causoryn", … }` for Claude Code, and ZCode refuses that entry with `Plugin source is recognized but not supported in this runtime: npm`. From the first release after 0.3.2 on, every GitHub release therefore carries two ZCode-only assets, built in the release workflow from the same packed npm tarball (`scripts/build-zcode-plugin.mjs`):
+
+- `causoryn-zcode-plugin-<version>.zip`: exactly the files of `causoryn-<version>.tgz`, flat (`.zcode-plugin/plugin.json` at the zip root), with sorted entries, fixed timestamps and regular files only, so building it twice gives the same bytes;
+- `causoryn-zcode-marketplace.json`: a marketplace named `causoryn` with one plugin, `causoryn`, whose source is `{ "source": "url", "type": "zip", "url": "https://github.com/MrBekoX/Causoryn/releases/download/v<version>/causoryn-zcode-plugin-<version>.zip", "sha256": "<SHA-256 of the zip>" }`.
+
+**The sha256 check.** ZCode downloads the zip, computes its SHA-256 and refuses to extract it when the value differs from the manifest's `sha256` (`Plugin zip sha256 mismatch: expected=…, actual=…`); nothing is installed then. It also refuses zip entries that are links. Both files are listed in the release's `SHA256SUMS.txt` and covered by its build provenance attestation; the release workflow checks that the manifest pins exactly that release's zip before it publishes anything.
+
+**Install in ZCode:**
+
+1. Download the marketplace file into a new, empty folder. ZCode copies the whole folder that holds a local marketplace file into its own marketplace directory, so do not use a folder with other files (such as Downloads):
+
+   ```bash
+   mkdir causoryn-zcode && cd causoryn-zcode
+   curl -fsSLO https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json
+   ```
+
+   `latest` resolves to the newest release that is not a prerelease. For a pinned version, download `https://github.com/MrBekoX/Causoryn/releases/download/v<version>/causoryn-zcode-marketplace.json` instead. On Windows, `curl.exe -fsSLO <URL>` or `Invoke-WebRequest -Uri <URL> -OutFile causoryn-zcode-marketplace.json` does the same.
+2. In ZCode, open **Settings → Plugin Management → Discover → +** and enter the full path of the downloaded `causoryn-zcode-marketplace.json` (a path to a local `.json` file is added as a file marketplace).
+3. Install **causoryn** from the `causoryn` marketplace. ZCode downloads the release zip, checks its sha256 and installs the plugin under `~/.zcode/cli/plugins/cache/causoryn/causoryn/<version>/`.
+
+**Do not add the GitHub repository, or a GitHub URL, as a ZCode marketplace:**
+
+- `https://github.com/MrBekoX/Causoryn` (or `MrBekoX/Causoryn`) adds the repository marketplace, whose only entry is the npm source; installing `causoryn` from it fails with `Plugin source is recognized but not supported in this runtime: npm`.
+- ZCode treats every `https://github.com/<owner>/<repo>/…` address as a git repository, the release download URLs above included: it tries to clone `…/causoryn-zcode-marketplace.json.git` (without git on `PATH` it stops with `System Git is required for plugin source …`). That is why the file is downloaded first and added by its local path.
+
+Without a marketplace, `npx causoryn@0.3.2 setup --client zcode --yes` (section 1) configures ZCode directly. It is also the way to install 0.3.2 itself, whose GitHub release has no ZCode assets.
+
+**Measured on ZCode 3.18.2** (bundled agent module, CLI `0.17.1`, `plugins marketplace add` / `plugins install` in an isolated temporary profile, no sign-in, no model call; a 0.3.2 package packed locally and served from `127.0.0.1`, which ZCode allows over plain HTTP; the real ZCode profile was byte-identical before and after):
+
+| Case | Result |
+|---|---|
+| Release-format manifest added by URL, then `causoryn` installed | Installed `causoryn@causoryn (0.3.2)`: the plugin cache holds all 216 files of the tarball, byte-identical, including `.zcode-plugin/plugin.json` and `dist/mcp-server.mjs`; 5 skills and the `causoryn` MCP server registered, no diagnostics |
+| Manifest and zip each behind two cross-origin `302` redirects | Same result |
+| Manifest downloaded into a folder and added by its local path | Same result; the folder's other files were copied into ZCode's marketplace directory |
+| Zip source pointing at the v0.3.2 GitHub release asset with a wrong `sha256` | ZCode followed GitHub's redirect, downloaded the asset and refused it: `Plugin zip sha256 mismatch` (the `actual` value is the published SHA-256 of that asset); nothing installed |
+| `https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json` (also `…/download/v0.3.2/…`) | Treated as a git repository: `System Git is required for plugin source …causoryn-zcode-marketplace.json.git` |
+| `https://github.com/MrBekoX/Causoryn` | Marketplace added; installing `causoryn` fails: `Plugin source is recognized but not supported in this runtime: npm` |
+
+Not measured: a ZCode install of a real release's zip with the correct `sha256` (no release has the assets yet; ZCode uses the same downloader as in the redirect case above), and the **+** dialog of the desktop GUI (`NOT RUN`).
 
 The packaged `packages/causoryn/.zcode-plugin/plugin.json` ships the skills (`"skills": "skills"`) and wires the server as:
 
@@ -190,6 +228,9 @@ Across `causoryn.mjs mcp`, `plugin-mcp-launcher.mjs`, and the bare `mcp-server.m
 | `setup` stops with `<file> changed while setup was running, so it was left as it is` | A skill file that setup planned to replace or remove changed during the run (for example while the confirmation prompt was open), and it was left as it is. Run setup again. |
 | `setup` stops with `Refusing to read the ZCode fallback config …` | `~/.agents/mcp.json` is a symbolic link, not a regular file, or larger than 1 MiB (a linked directory on its path is reported as `Refusing to read through a symbolic link or junction …`). Replace it with a regular file, or add its servers to `mcp.servers` in `~/.zcode/cli/config.json` by hand, then re-run setup. |
 | `[causoryn-launcher]` version mismatch (exit `2`) | The installed plugin package does not match `--expected-version`. Update or reinstall the plugin. |
+| Installing `causoryn` fails with `Plugin source is recognized but not supported in this runtime: npm` | The GitHub repository was added as the marketplace. Remove that `causoryn` marketplace and add the release marketplace file instead (section 2). |
+| Adding the marketplace fails with `System Git is required for plugin source …causoryn-zcode-marketplace.json.git` (or a git clone error) | A GitHub URL was entered; ZCode treats it as a git repository. Download the file and add its local path (section 2). |
+| Installing fails with `Plugin zip sha256 mismatch` | The downloaded zip is not the one the manifest pins (a changed or broken download, or a manifest from another release). Download the marketplace file again from the release you want; never edit its `sha256`. |
 | Server exits at start with "Unsupported Node.js version" | Node.js < 24. Install Node.js 24+ and re-run `setup`. |
 | Workspace tools return `WORKSPACE_NOT_AUTHORIZED` | `ZCODE_PROJECT_DIR` was refused (or the launcher ignored `--project-dir`; see the `[causoryn-launcher]` line on `stderr`) and no safe root came from `roots/list`, or the fixture has no `allowRoots`. Open the project folder itself in ZCode, or declare the root. |
 | Wiki or history tools are missing from `tools/list` | Default `core` profile. See section 3. |
