@@ -2240,8 +2240,9 @@ function readCodexSandboxCwd(meta: Readonly<Record<string, unknown>> | undefined
  * - `cwd` reddedildiyse (`$HOME`, `/`, `PLUGIN_DIR` vb.) `allowRoots: []` ile
  *   güvenli başlar ve `oninitialized`, `notifications/roots/list_changed` ile
  *   `beforeToolCall` kancalarında single-flight `listRoots` üzerinden ilk güvenli
- *   `file://` köküne geçiş yapar (`--client antigravity` için son güvenli köke:
- *   Antigravity oturum dizinini listenin sonunda bildirir).
+ *   `file://` köküne geçiş yapar (`--client antigravity` için yalnızca listenin
+ *   son köküne: Antigravity oturum dizinini listenin sonunda bildirir; bu kök
+ *   güvensizse bağsız kalır).
  *
  * `bindCodexSandboxCwd` (`--bind-codex-sandbox-cwd`, açık kök yokken; `allowCwd`
  * olmadan da çalışır, o zaman cwd ve roots/list devre dışıdır): workspace hâlâ
