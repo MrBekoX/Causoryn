@@ -87,10 +87,17 @@ export interface ParsedMcpCliArgs {
   readonly client?: string;
   readonly outputSchemaProfile?: OutputSchemaProfile;
   readonly toolProfile?: string;
+  /**
+   * `--bind-codex-sandbox-cwd`: declare `capabilities.experimental["codex/sandbox-state"]`
+   * and bind the session directory Codex sends in every tools/call `_meta`
+   * (present only when the flag is given).
+   */
+  readonly bindCodexSandboxCwd?: boolean;
 }
 
 const KNOWN_FLAGS = new Set([
   "--allow-cwd",
+  "--bind-codex-sandbox-cwd",
   "--root",
   "--auto-data-dir",
   "--data-dir",
@@ -145,6 +152,7 @@ export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
   }
 
   let allowCwd = false;
+  let bindCodexSandboxCwd = false;
   let autoDataDir = false;
   let dataDir: string | undefined;
   let client: string | undefined;
@@ -183,6 +191,13 @@ export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
           throw new McpCliUsageError("--allow-cwd does not take a value");
         }
         allowCwd = true;
+        break;
+      }
+      case "--bind-codex-sandbox-cwd": {
+        if (inlineValue !== undefined) {
+          throw new McpCliUsageError("--bind-codex-sandbox-cwd does not take a value");
+        }
+        bindCodexSandboxCwd = true;
         break;
       }
       case "--auto-data-dir": {
@@ -244,6 +259,7 @@ export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
     ...(client !== undefined ? { client } : {}),
     ...(outputSchemaProfile !== undefined ? { outputSchemaProfile } : {}),
     ...(toolProfile !== undefined ? { toolProfile } : {}),
+    ...(bindCodexSandboxCwd ? { bindCodexSandboxCwd } : {}),
   };
 }
 
@@ -2125,6 +2141,12 @@ export function createDynamicCausorynContext(
 
 export interface AttachMcpRootsBinderOptions {
   readonly allowCwd?: boolean;
+  /**
+   * `--bind-codex-sandbox-cwd`: declares `capabilities.experimental["codex/sandbox-state"]`
+   * (attach before `server.connect`) and, while the workspace is unbound, binds
+   * the first safe `params._meta["codex/sandbox-state"].sandboxCwd` of a tools/call.
+   */
+  readonly bindCodexSandboxCwd?: boolean;
   readonly explicitRoots?: readonly string[];
   readonly cwd?: string;
   readonly autoDataDir?: boolean;
@@ -2168,6 +2190,26 @@ function fileUriToLocalPath(uri: string): string | null {
   }
 }
 
+const CODEX_SANDBOX_STATE_KEY = "codex/sandbox-state";
+/**
+ * Codex (0.172.0, codex-mcp connection_manager.rs) adds the same sandbox state
+ * object under both keys of every tools/call `_meta` once the server declares
+ * `capabilities.experimental["codex/sandbox-state"]`; the `-meta` copy is the fallback.
+ */
+const CODEX_SANDBOX_STATE_META_KEYS = [CODEX_SANDBOX_STATE_KEY, "codex/sandbox-state-meta"];
+
+/** `sandboxCwd` (a `file://` URI string) of the Codex sandbox state, or undefined. */
+function readCodexSandboxCwd(meta: Readonly<Record<string, unknown>> | undefined): string | undefined {
+  if (meta === undefined) return undefined;
+  for (const key of CODEX_SANDBOX_STATE_META_KEYS) {
+    const state = Object.hasOwn(meta, key) ? meta[key] : undefined;
+    if (isPlainObject(state) && typeof state["sandboxCwd"] === "string") {
+      return state["sandboxCwd"];
+    }
+  }
+  return undefined;
+}
+
 /**
  * `--allow-cwd` etkin ve açık `--root` / `CAUSORYN_CONFIG.allowRoots` verilmemişken:
  * - `cwd` güvenliyse anında bağlar,
@@ -2175,6 +2217,13 @@ function fileUriToLocalPath(uri: string): string | null {
  *   güvenli başlar ve `oninitialized`, `notifications/roots/list_changed` ile
  *   `beforeToolCall` kancalarında single-flight `listRoots` üzerinden ilk güvenli
  *   `file://` köküne geçiş yapar.
+ *
+ * `bindCodexSandboxCwd` (`--bind-codex-sandbox-cwd`, açık kök yokken; `allowCwd`
+ * olmadan da çalışır, o zaman cwd ve roots/list devre dışıdır): workspace hâlâ
+ * bağlı değilse her tools/call `_meta["codex/sandbox-state"].sandboxCwd` değerini
+ * aynı güvenlik filtresinden geçirip bağlar ve ilk indeksi arka planda başlatır.
+ * Bağlama yapışkandır (Codex gibi): farklı bir sandboxCwd ilk bağlamayı değiştirmez
+ * ve boş bir roots/list sandbox'tan bağlanan workspace'i geri almaz.
  */
 export function attachMcpRootsWorkspaceBinder(
   server: McpServer,
@@ -2185,13 +2234,21 @@ export function attachMcpRootsWorkspaceBinder(
   const hasExplicitRoots =
     (options.explicitRoots !== undefined && options.explicitRoots.length > 0) ||
     hasExplicitBaseAllowRoots(options.rawBaseConfig);
+  const rootsEnabled = allowCwd && !hasExplicitRoots;
+  const sandboxEnabled = options.bindCodexSandboxCwd === true && !hasExplicitRoots;
 
-  if (!allowCwd || hasExplicitRoots) {
+  if (!rootsEnabled && !sandboxEnabled) {
     return {
       beforeToolCall: async (): Promise<void> => {},
       syncFromClientRoots: async (): Promise<void> => {},
     };
   }
+
+  if (sandboxEnabled) {
+    // Codex adds the sandbox state to tools/call `_meta` only for servers that declare it.
+    server.server.registerCapabilities({ experimental: { [CODEX_SANDBOX_STATE_KEY]: {} } });
+  }
+  const clientTag = options.client !== undefined ? `, client=${options.client}` : "";
 
   const log =
     options.logger ??
@@ -2249,22 +2306,23 @@ export function attachMcpRootsWorkspaceBinder(
       : null;
   let initialSyncDone = currentBoundRoot !== null;
 
-  if (currentBoundRoot === null && options.cwd !== undefined) {
+  if (rootsEnabled && currentBoundRoot === null && options.cwd !== undefined) {
     const cwdCheck = inspectProjectRootSafety(options.cwd, safetyOptions);
     if (cwdCheck.safe) {
       rebindRoot(cwdCheck.canonicalRoot);
       currentBoundRoot = cwdCheck.canonicalRoot;
       initialSyncDone = true;
-      const clientTag = options.client !== undefined ? `, client=${options.client}` : "";
       log(
         `[causoryn] bound safe workspace via --allow-cwd: ${cwdCheck.canonicalRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
       );
     } else {
       log(
-        `[causoryn] --allow-cwd rejected (${cwdCheck.reason}); starting with allowRoots: [] and waiting for MCP roots/list`,
+        `[causoryn] --allow-cwd rejected (${cwdCheck.reason}); starting with allowRoots: [] and waiting for MCP roots/list${sandboxEnabled ? " or the Codex sandbox state" : ""}`,
       );
     }
   }
+  /** Root bound from the Codex sandbox state; an empty roots/list never reverts it. */
+  let sandboxBoundRoot: string | null = null;
 
   const listRootsTimeoutMs =
     options.listRootsTimeoutMs !== undefined &&
@@ -2315,7 +2373,8 @@ export function attachMcpRootsWorkspaceBinder(
     }
 
     if (selectedRoot === null) {
-      if (currentBoundRoot !== null) {
+      // Codex lists no roots at all: a workspace bound from its sandbox state stays bound.
+      if (currentBoundRoot !== null && currentBoundRoot !== sandboxBoundRoot) {
         try {
           rebindRoot(null);
           currentBoundRoot = null;
@@ -2336,7 +2395,7 @@ export function attachMcpRootsWorkspaceBinder(
     try {
       await rebindRootAsync(selectedRoot);
       currentBoundRoot = selectedRoot;
-      const clientTag = options.client !== undefined ? `, client=${options.client}` : "";
+      sandboxBoundRoot = null;
       log(
         `[causoryn] bound workspace via MCP roots/list: ${selectedRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
       );
@@ -2352,6 +2411,9 @@ export function attachMcpRootsWorkspaceBinder(
   let pendingResync = false;
 
   const syncFromClientRoots = (force = false): Promise<void> => {
+    if (!rootsEnabled) {
+      return Promise.resolve();
+    }
     if (!force && initialSyncDone && !pendingResync) {
       return inFlight ?? Promise.resolve();
     }
@@ -2382,17 +2444,101 @@ export function attachMcpRootsWorkspaceBinder(
     return inFlight;
   };
 
-  const previousOnInitialized = server.server.oninitialized;
-  server.server.oninitialized = (): void => {
-    previousOnInitialized?.();
-    if (!initialSyncDone) {
-      void syncFromClientRoots(false);
-    }
+  if (rootsEnabled) {
+    const previousOnInitialized = server.server.oninitialized;
+    server.server.oninitialized = (): void => {
+      previousOnInitialized?.();
+      if (!initialSyncDone) {
+        void syncFromClientRoots(false);
+      }
+    };
+
+    server.server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
+      await syncFromClientRoots(true);
+    });
+  }
+
+  /** Last sandboxCwd compared against an existing binding (each new value is reported once). */
+  let lastSandboxCwdSeen: string | undefined;
+  /** Dedupe key of the last "stays unbound" note, so a repeated refusal logs once. */
+  let lastSandboxNote: string | undefined;
+  const noteSandboxOnce = (key: string, message: string): void => {
+    if (lastSandboxNote === key) return;
+    lastSandboxNote = key;
+    log(message);
   };
 
-  server.server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
-    await syncFromClientRoots(true);
-  });
+  const applyCodexSandboxState = async (
+    meta: Readonly<Record<string, unknown>> | undefined,
+  ): Promise<void> => {
+    const sandboxCwd = readCodexSandboxCwd(meta);
+    if (currentBoundRoot !== null) {
+      // Sticky like Codex: the first binding stays; another directory is only reported.
+      if (sandboxCwd === undefined || sandboxCwd === lastSandboxCwdSeen) return;
+      lastSandboxCwdSeen = sandboxCwd;
+      const localPath = fileUriToLocalPath(sandboxCwd);
+      const safety =
+        localPath === null ? undefined : inspectProjectRootSafety(localPath, safetyOptions);
+      if (safety?.safe === true && isSameComparablePath(safety.canonicalRoot, currentBoundRoot)) {
+        return;
+      }
+      log(
+        `[causoryn] Codex sandbox state names another directory (${JSON.stringify(sandboxCwd)}); keeping the bound workspace ${currentBoundRoot}`,
+      );
+      return;
+    }
+    if (sandboxCwd === undefined) {
+      noteSandboxOnce(
+        "missing",
+        "[causoryn] tools/call carries no Codex sandbox state (codex/sandbox-state.sandboxCwd); the workspace stays unbound",
+      );
+      return;
+    }
+    const localPath = fileUriToLocalPath(sandboxCwd);
+    if (localPath === null) {
+      noteSandboxOnce(
+        `uri:${sandboxCwd}`,
+        `[causoryn] Codex sandbox state cwd is not a local file:// URI; the workspace stays unbound: ${JSON.stringify(sandboxCwd)}`,
+      );
+      return;
+    }
+    // The same project-root filter as --allow-cwd and roots/list (UNC/device paths are refused lexically).
+    const safety = inspectProjectRootSafety(localPath, safetyOptions);
+    if (!safety.safe) {
+      noteSandboxOnce(
+        `unsafe:${sandboxCwd}`,
+        `[causoryn] Codex sandbox state cwd rejected (${safety.reason}); the workspace stays unbound: ${JSON.stringify(sandboxCwd)}`,
+      );
+      return;
+    }
+    try {
+      await rebindRootAsync(safety.canonicalRoot);
+    } catch (error) {
+      noteSandboxOnce(
+        `bind:${sandboxCwd}`,
+        `[causoryn] could not bind the Codex sandbox workspace (${safety.canonicalRoot}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return;
+    }
+    currentBoundRoot = safety.canonicalRoot;
+    sandboxBoundRoot = safety.canonicalRoot;
+    lastSandboxCwdSeen = sandboxCwd;
+    log(
+      `[causoryn] bound workspace via Codex sandbox state: ${safety.canonicalRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
+    );
+    // Like the --allow-cwd startup path: the initial index runs in the background.
+    dynamicContext.startDeferredIndex?.();
+  };
+
+  // Serialized: concurrent first tools/calls bind once; later calls take the fast path.
+  let sandboxQueue: Promise<void> = Promise.resolve();
+  const syncFromCodexSandboxState = (
+    meta: Readonly<Record<string, unknown>> | undefined,
+  ): Promise<void> => {
+    const next = sandboxQueue.then(() => applyCodexSandboxState(meta));
+    sandboxQueue = next.catch(() => undefined);
+    return next;
+  };
 
   const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
     "causoryn_status",
@@ -2407,6 +2553,9 @@ export function attachMcpRootsWorkspaceBinder(
       hookContext?: BeforeToolCallContext,
     ): Promise<void> => {
       await syncFromClientRoots(false);
+      if (sandboxEnabled) {
+        await syncFromCodexSandboxState(hookContext?.meta);
+      }
       if (toolName === "causoryn_status" || toolName === "causoryn_index_status") {
         dynamicContext.startDeferredIndex?.();
         return;

@@ -1,0 +1,752 @@
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ListRootsRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { describe, expect, it } from "vitest";
+
+import {
+  attachMcpRootsWorkspaceBinder,
+  createCausorynContext,
+  createCausorynMcpServer,
+  createDynamicCausorynContext,
+  parseMcpCliArgs,
+  McpCliUsageError,
+  type AttachMcpRootsBinderOptions,
+  type BeforeToolCallContext,
+  type DynamicCausorynContext,
+  type McpRootsWorkspaceBinder,
+} from "../src/index.js";
+
+/**
+ * `--bind-codex-sandbox-cwd`: Codex (0.172.0) starts the server in the plugin
+ * root, sends no MCP roots (`roots/list` answers `{"roots":[]}`) and carries the
+ * session directory only in `params._meta["codex/sandbox-state"].sandboxCwd` of
+ * every tools/call — and only when the server declares
+ * `capabilities.experimental["codex/sandbox-state"]`.
+ *
+ * These tests drive the real MCP server (InMemoryTransport and the real
+ * cli-stdio.ts child process). Every directory lives under os.tmpdir() and the
+ * analyzed project trees are never written to.
+ */
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const PKG_DIR = path.dirname(TEST_DIR);
+const STDIO_ENTRY = path.join(PKG_DIR, "src", "cli-stdio.ts");
+const LOADER_ENTRY = path.join(TEST_DIR, "loader", "register-strip.mjs");
+const READY_MARKER = "causoryn mcp server ready";
+const SANDBOX_STATE_KEY = "codex/sandbox-state";
+const SANDBOX_STATE_META_KEY = "codex/sandbox-state-meta";
+const BOUND_LOG = "bound workspace via Codex sandbox state:";
+
+interface Sandbox {
+  readonly rootDir: string;
+  readonly fakeHome: string;
+  readonly dataDir: string;
+  readonly projectADir: string;
+  readonly projectBDir: string;
+  readonly cleanup: () => void;
+}
+
+function createSandbox(): Sandbox {
+  const rootDir = mkdtempSync(path.join(tmpdir(), "causoryn-codex-sandbox-"));
+  const fakeHome = path.join(rootDir, "home");
+  const dataDir = path.join(rootDir, "custom-data");
+  const projectADir = path.join(fakeHome, "projects", "alpha-service");
+  const projectBDir = path.join(fakeHome, "projects", "beta-billing");
+  mkdirSync(path.join(projectADir, "src"), { recursive: true });
+  mkdirSync(path.join(projectBDir, "src"), { recursive: true });
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(
+    path.join(projectADir, "src", "alpha.ts"),
+    "export function computeAlphaScore(seed: number): number { return seed + 1; }\n",
+    "utf8",
+  );
+  writeFileSync(
+    path.join(projectBDir, "src", "beta.ts"),
+    "export function settleBetaInvoice(amount: number): number { return amount * 2; }\n",
+    "utf8",
+  );
+  return {
+    rootDir,
+    fakeHome,
+    dataDir,
+    projectADir,
+    projectBDir,
+    cleanup: () => {
+      rmSync(rootDir, { recursive: true, force: true });
+    },
+  };
+}
+
+function listTree(dir: string): string[] {
+  const out: string[] = [];
+  const walk = (current: string, prefix: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const rel = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
+      out.push(entry.isDirectory() ? `${rel}/` : rel);
+      if (entry.isDirectory()) walk(path.join(current, entry.name), rel);
+    }
+  };
+  walk(dir, "");
+  return out.sort();
+}
+
+/** The `_meta` Codex 0.172.0 adds to every tools/call once the capability is declared. */
+function codexMeta(
+  sandboxCwd: string,
+  keys: "both" | "meta-only" = "both",
+): Record<string, unknown> {
+  const state = {
+    permissionProfile: { type: "workspace-write" },
+    codexLinuxSandboxExe: null,
+    sandboxCwd,
+    useLegacyLandlock: false,
+    useMxc: false,
+  };
+  return {
+    ...(keys === "both" ? { [SANDBOX_STATE_KEY]: state } : {}),
+    [SANDBOX_STATE_META_KEY]: { ...state },
+    threadId: "0199c0de-0000-7000-8000-000000000001",
+  };
+}
+
+interface Envelope {
+  readonly status?: string;
+  readonly workspaceId?: string;
+  readonly error?: { readonly code?: string };
+  readonly data?: {
+    readonly hits?: readonly unknown[];
+    readonly indexing?: boolean;
+    readonly retryAfterMs?: number;
+  };
+}
+
+function envelopeOf(result: unknown): Envelope {
+  return ((result as CallToolResult).structuredContent ?? {}) as Envelope;
+}
+
+interface InMemoryHarness {
+  readonly client: Client;
+  readonly dynamicContext: DynamicCausorynContext;
+  readonly binder: McpRootsWorkspaceBinder;
+  readonly logs: string[];
+  readonly listRootsCalls: () => number;
+  setAdvertisedRoots(roots: readonly string[]): void;
+  findSymbols(query: string, meta?: Record<string, unknown>): Promise<Envelope>;
+  close(): Promise<void>;
+}
+
+async function startInMemory(
+  sandbox: Sandbox,
+  binderOptions: Partial<AttachMcpRootsBinderOptions> & { readonly clientRoots?: boolean },
+): Promise<InMemoryHarness> {
+  const dynamicContext = createDynamicCausorynContext(
+    createCausorynContext({ allowRoots: [], autoIndex: true }, { logger: () => {} }),
+  );
+  const hookRef: {
+    current?: (toolName: string, hookContext?: BeforeToolCallContext) => Promise<void>;
+  } = {};
+  const server = createCausorynMcpServer(dynamicContext, {
+    outputSchemaProfile: "omit",
+    beforeToolCall: async (toolName, hookContext) => {
+      await hookRef.current?.(toolName, hookContext);
+    },
+  });
+  const logs: string[] = [];
+  const { clientRoots, ...rest } = binderOptions;
+  const binder = attachMcpRootsWorkspaceBinder(server, dynamicContext, {
+    allowCwd: true,
+    cwd: sandbox.fakeHome, // Codex starts the server outside the project: $HOME is refused.
+    autoDataDir: true,
+    dataDir: sandbox.dataDir,
+    client: "codex",
+    homeDir: sandbox.fakeHome,
+    logger: (message) => logs.push(message),
+    ...rest,
+  });
+  hookRef.current = binder.beforeToolCall;
+
+  let advertised: readonly string[] = [];
+  let listRootsCount = 0;
+  const client = new Client(
+    { name: "codex-mcp-client", version: "0.172.0" },
+    { capabilities: clientRoots === false ? {} : { roots: { listChanged: true } } },
+  );
+  if (clientRoots !== false) {
+    client.setRequestHandler(ListRootsRequestSchema, async () => {
+      listRootsCount += 1;
+      return { roots: advertised.map((dir) => ({ uri: pathToFileURL(dir).href })) };
+    });
+  }
+  const [clientTx, serverTx] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverTx);
+  await client.connect(clientTx);
+
+  return {
+    client,
+    dynamicContext,
+    binder,
+    logs,
+    listRootsCalls: () => listRootsCount,
+    setAdvertisedRoots(roots) {
+      advertised = roots;
+    },
+    async findSymbols(query, meta) {
+      const result = await client.callTool({
+        name: "causoryn_find_symbols",
+        arguments: { query },
+        ...(meta === undefined ? {} : { _meta: meta }),
+      });
+      return envelopeOf(result);
+    },
+    async close() {
+      await client.close();
+      await server.close();
+      dynamicContext.close();
+    },
+  };
+}
+
+/** Condition-based wait: retries while the server answers `partial` + `data.indexing`. */
+async function findUntilIndexed(
+  call: () => Promise<Envelope>,
+  timeoutMs = 90_000,
+): Promise<{ readonly first: Envelope; readonly last: Envelope }> {
+  const first = await call();
+  let last = first;
+  const deadline = Date.now() + timeoutMs;
+  while (last.status === "partial" && last.data?.indexing === true && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(last.data?.retryAfterMs ?? 500, 1_000)));
+    last = await call();
+  }
+  return { first, last };
+}
+
+function countLogs(logs: readonly string[], needle: string): number {
+  return logs.filter((line) => line.includes(needle)).length;
+}
+
+describe("parseMcpCliArgs — --bind-codex-sandbox-cwd", () => {
+  it("accepts the flag without a value and leaves it absent otherwise", () => {
+    expect(
+      parseMcpCliArgs(["mcp", "--allow-cwd", "--client", "codex", "--bind-codex-sandbox-cwd"])
+        .bindCodexSandboxCwd,
+    ).toBe(true);
+    expect(parseMcpCliArgs(["--bind-codex-sandbox-cwd"]).hasCliActivation).toBe(true);
+    expect(parseMcpCliArgs(["mcp", "--allow-cwd"]).bindCodexSandboxCwd).toBeUndefined();
+    expect(() => parseMcpCliArgs(["--bind-codex-sandbox-cwd=yes"])).toThrow(McpCliUsageError);
+  });
+});
+
+describe("attachMcpRootsWorkspaceBinder — Codex sandbox state binding", { timeout: 120_000 }, () => {
+  it("declares capabilities.experimental['codex/sandbox-state'] only with bindCodexSandboxCwd", async () => {
+    const sandbox = createSandbox();
+    try {
+      const withFlag = await startInMemory(sandbox, { bindCodexSandboxCwd: true });
+      try {
+        expect(withFlag.client.getServerCapabilities()?.experimental?.[SANDBOX_STATE_KEY]).toEqual({});
+      } finally {
+        await withFlag.close();
+      }
+      const withoutFlag = await startInMemory(sandbox, {});
+      try {
+        expect(withoutFlag.client.getServerCapabilities()?.experimental).toBeUndefined();
+      } finally {
+        await withoutFlag.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("binds a safe sandboxCwd on the first tools/call, starts the initial index and serves the project", async () => {
+    const sandbox = createSandbox();
+    try {
+      const treeBefore = listTree(sandbox.projectADir);
+      const h = await startInMemory(sandbox, { bindCodexSandboxCwd: true });
+      try {
+        expect(h.dynamicContext.config.allowRoots).toEqual([]);
+        const meta = codexMeta(pathToFileURL(sandbox.projectADir).href);
+        const { first, last } = await findUntilIndexed(() => h.findSymbols("computeAlphaScore", meta));
+
+        // The first call never answers "not authorized": it is bound before the tool runs.
+        expect(first.error?.code, JSON.stringify({ first, logs: h.logs })).not.toBe(
+          "WORKSPACE_NOT_AUTHORIZED",
+        );
+        expect(last.status, JSON.stringify({ last, logs: h.logs })).toBe("ok");
+        expect(last.workspaceId).toBe("alpha-service");
+        expect((last.data?.hits ?? []).length).toBeGreaterThan(0);
+        expect(h.dynamicContext.config.allowRoots).toEqual([realpathSync(sandbox.projectADir)]);
+
+        expect(countLogs(h.logs, BOUND_LOG)).toBe(1);
+        expect(
+          h.logs.find((line) => line.includes(BOUND_LOG)),
+        ).toContain(`${realpathSync(sandbox.projectADir)} (workspaceId=alpha-service, client=codex)`);
+        // Codex sent no roots: roots/list was asked once at most and bound nothing.
+        expect(h.listRootsCalls()).toBeLessThanOrEqual(1);
+        expect(listTree(sandbox.projectADir)).toEqual(treeBefore);
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("falls back to codex/sandbox-state-meta when codex/sandbox-state is absent", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, { bindCodexSandboxCwd: true });
+      try {
+        const meta = codexMeta(pathToFileURL(sandbox.projectADir).href, "meta-only");
+        const { last } = await findUntilIndexed(() => h.findSymbols("computeAlphaScore", meta));
+        expect(last.status, JSON.stringify({ last, logs: h.logs })).toBe("ok");
+        expect(last.workspaceId).toBe("alpha-service");
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("stays unbound for $HOME, a filesystem root, UNC, non-file and missing values and logs each refusal once", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, { bindCodexSandboxCwd: true });
+      try {
+        const refused: ReadonlyArray<Record<string, unknown> | undefined> = [
+          codexMeta(pathToFileURL(sandbox.fakeHome).href),
+          codexMeta(pathToFileURL(path.parse(sandbox.rootDir).root).href),
+          codexMeta("file://server/share/x"),
+          codexMeta("https://example.com/repo"),
+          codexMeta(""),
+          { threadId: "0199c0de-0000-7000-8000-000000000002" },
+          { [SANDBOX_STATE_KEY]: { sandboxCwd: 42 } },
+          undefined,
+        ];
+        for (const meta of refused) {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const env = await h.findSymbols("computeAlphaScore", meta);
+            expect(env.status, JSON.stringify({ meta, env })).toBe("error");
+            expect(env.error?.code).toBe("WORKSPACE_NOT_AUTHORIZED");
+            expect(h.dynamicContext.config.allowRoots).toEqual([]);
+          }
+        }
+        expect(countLogs(h.logs, BOUND_LOG)).toBe(0);
+        for (const value of [
+          pathToFileURL(sandbox.fakeHome).href,
+          "file://server/share/x",
+          "https://example.com/repo",
+        ]) {
+          // One stderr line per refused value, even though each was sent twice.
+          expect(countLogs(h.logs, value), JSON.stringify(h.logs)).toBe(1);
+        }
+        expect(countLogs(h.logs, "no Codex sandbox state")).toBe(1);
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("ignores _meta and declares nothing without bindCodexSandboxCwd", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, {});
+      try {
+        const env = await h.findSymbols(
+          "computeAlphaScore",
+          codexMeta(pathToFileURL(sandbox.projectADir).href),
+        );
+        expect(env.error?.code).toBe("WORKSPACE_NOT_AUTHORIZED");
+        expect(h.dynamicContext.config.allowRoots).toEqual([]);
+        expect(countLogs(h.logs, "Codex sandbox")).toBe(0);
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("explicit roots take precedence: with explicitRoots the flag declares nothing and binds nothing", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, {
+        bindCodexSandboxCwd: true,
+        explicitRoots: [sandbox.projectBDir],
+      });
+      try {
+        expect(h.client.getServerCapabilities()?.experimental).toBeUndefined();
+        await h.findSymbols("computeAlphaScore", codexMeta(pathToFileURL(sandbox.projectADir).href));
+        expect(h.dynamicContext.config.allowRoots).toEqual([]);
+        expect(countLogs(h.logs, "Codex sandbox")).toBe(0);
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("keeps the first binding when a later call names a different sandboxCwd and logs that once", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, { bindCodexSandboxCwd: true });
+      try {
+        const metaA = codexMeta(pathToFileURL(sandbox.projectADir).href);
+        const metaB = codexMeta(pathToFileURL(sandbox.projectBDir).href);
+        const { last } = await findUntilIndexed(() => h.findSymbols("computeAlphaScore", metaA));
+        expect(last.status).toBe("ok");
+        const boundContext = h.dynamicContext.current;
+
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const env = await h.findSymbols("computeAlphaScore", metaB);
+          expect(env.status).toBe("ok");
+          expect(env.workspaceId).toBe("alpha-service");
+        }
+        expect(h.dynamicContext.current).toBe(boundContext);
+        expect(h.dynamicContext.config.allowRoots).toEqual([realpathSync(sandbox.projectADir)]);
+        expect(countLogs(h.logs, BOUND_LOG)).toBe(1);
+        expect(countLogs(h.logs, pathToFileURL(sandbox.projectBDir).href), JSON.stringify(h.logs)).toBe(1);
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("binds once when two first tools/calls arrive concurrently", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, { bindCodexSandboxCwd: true });
+      try {
+        const meta = codexMeta(pathToFileURL(sandbox.projectADir).href);
+        const [one, two] = await Promise.all([
+          findUntilIndexed(() => h.findSymbols("computeAlphaScore", meta)),
+          findUntilIndexed(() => h.findSymbols("computeAlphaScore", meta)),
+        ]);
+        expect(one.last.status, JSON.stringify({ one, logs: h.logs })).toBe("ok");
+        expect(two.last.status, JSON.stringify({ two, logs: h.logs })).toBe("ok");
+        expect(countLogs(h.logs, BOUND_LOG)).toBe(1);
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("an empty roots/list after sandbox binding does not unbind the workspace", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, { bindCodexSandboxCwd: true });
+      try {
+        const meta = codexMeta(pathToFileURL(sandbox.projectADir).href);
+        const { last } = await findUntilIndexed(() => h.findSymbols("computeAlphaScore", meta));
+        expect(last.status).toBe("ok");
+        const boundContext = h.dynamicContext.current;
+        const callsBefore = h.listRootsCalls();
+
+        h.setAdvertisedRoots([]);
+        await h.client.sendRootsListChanged();
+        const deadline = Date.now() + 10_000;
+        while (h.listRootsCalls() === callsBefore && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        expect(h.listRootsCalls()).toBe(callsBefore + 1);
+        await h.binder.syncFromClientRoots(); // joins the in-flight roots sync
+        await h.binder.syncFromClientRoots(true); // and one more explicit empty roots/list
+
+        expect(h.dynamicContext.current).toBe(boundContext);
+        expect(h.dynamicContext.config.allowRoots).toEqual([realpathSync(sandbox.projectADir)]);
+        expect(countLogs(h.logs, "reverted to allowRoots: []"), JSON.stringify(h.logs)).toBe(0);
+
+        // A tool call without any sandbox state (another client, a retry) still sees the binding.
+        const env = await h.findSymbols("computeAlphaScore");
+        expect(env.status).toBe("ok");
+        expect(env.workspaceId).toBe("alpha-service");
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("characterization: a workspace bound via roots/list still reverts on an empty roots/list with the flag on", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, { bindCodexSandboxCwd: true });
+      try {
+        h.setAdvertisedRoots([sandbox.projectBDir]);
+        await h.binder.syncFromClientRoots(true);
+        expect(h.dynamicContext.config.allowRoots).toEqual([realpathSync(sandbox.projectBDir)]);
+
+        h.setAdvertisedRoots([]);
+        await h.binder.syncFromClientRoots(true);
+        expect(h.dynamicContext.config.allowRoots).toEqual([]);
+        expect(countLogs(h.logs, "reverted to allowRoots: []")).toBe(1);
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("without allowCwd the flag binds only from the sandbox state: no cwd binding and no roots/list", async () => {
+    const sandbox = createSandbox();
+    try {
+      const h = await startInMemory(sandbox, {
+        allowCwd: false,
+        cwd: sandbox.projectBDir, // safe, but --allow-cwd was not given
+        bindCodexSandboxCwd: true,
+      });
+      try {
+        h.setAdvertisedRoots([sandbox.projectBDir]);
+        expect(h.dynamicContext.config.allowRoots).toEqual([]);
+        const { last } = await findUntilIndexed(() =>
+          h.findSymbols("computeAlphaScore", codexMeta(pathToFileURL(sandbox.projectADir).href)),
+        );
+        expect(last.status, JSON.stringify({ last, logs: h.logs })).toBe("ok");
+        expect(last.workspaceId).toBe("alpha-service");
+        expect(h.listRootsCalls()).toBe(0);
+      } finally {
+        await h.close();
+      }
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Real cli-stdio.ts child process (the entry the plugin launcher runs) */
+/* ------------------------------------------------------------------ */
+
+interface StdioRun {
+  readonly initResult: Record<string, unknown>;
+  readonly stdoutLines: string[];
+  readonly stderr: () => string;
+  request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>>;
+  finish(): Promise<number | null>;
+}
+
+async function startStdio(sandbox: Sandbox, cliFlags: readonly string[]): Promise<StdioRun> {
+  const childEnv: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    const upper = key.toUpperCase();
+    if (["HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "CAUSORYN_CONFIG"].includes(upper)) continue;
+    childEnv[key] = value;
+  }
+  childEnv["HOME"] = sandbox.fakeHome;
+  childEnv["USERPROFILE"] = sandbox.fakeHome;
+
+  const child = spawn(
+    process.execPath,
+    [
+      "--experimental-transform-types",
+      "--import",
+      pathToFileURL(LOADER_ENTRY).href,
+      STDIO_ENTRY,
+      "mcp",
+      ...cliFlags,
+    ],
+    { cwd: sandbox.fakeHome, env: childEnv, stdio: ["pipe", "pipe", "pipe"] },
+  );
+  const killTimer = setTimeout(() => child.kill("SIGKILL"), 170_000);
+  const exit = new Promise<number | null>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (code) => {
+      clearTimeout(killTimer);
+      resolve(code);
+    });
+  });
+
+  const pending = new Map<number, (msg: Record<string, unknown>) => void>();
+  const stdoutLines: string[] = [];
+  let stdoutBuffer = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    stdoutBuffer += chunk;
+    let idx = stdoutBuffer.indexOf("\n");
+    while (idx >= 0) {
+      const line = stdoutBuffer.slice(0, idx).trim();
+      stdoutBuffer = stdoutBuffer.slice(idx + 1);
+      idx = stdoutBuffer.indexOf("\n");
+      if (line.length === 0) continue;
+      stdoutLines.push(line);
+      const msg = JSON.parse(line) as Record<string, unknown>;
+      if (msg["method"] === "roots/list" && msg["id"] !== undefined) {
+        // Codex 0.172.0 declares roots but lists none.
+        child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: msg["id"], result: { roots: [] } })}\n`);
+        continue;
+      }
+      const id = typeof msg["id"] === "number" ? msg["id"] : undefined;
+      if (id !== undefined) {
+        pending.get(id)?.(msg);
+        pending.delete(id);
+      }
+    }
+  });
+  let stderr = "";
+  const ready = new Promise<void>((resolve) => {
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+      if (stderr.includes(READY_MARKER)) resolve();
+    });
+  });
+  await Promise.race([
+    ready,
+    exit.then((code) => {
+      throw new Error(`cli-stdio exited early (${String(code)}): ${stderr}`);
+    }),
+  ]);
+
+  let nextId = 1;
+  const request = (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const id = nextId;
+    nextId += 1;
+    const reply = new Promise<Record<string, unknown>>((resolve, reject) => {
+      pending.set(id, resolve);
+      void exit.then(() => reject(new Error(`cli-stdio closed before answering ${method}: ${stderr}`)));
+    });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    return reply;
+  };
+
+  const init = await request("initialize", {
+    protocolVersion: "2025-11-25",
+    capabilities: { roots: { listChanged: true } },
+    clientInfo: { name: "codex-mcp-client", version: "0.172.0" },
+  });
+  child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
+
+  return {
+    initResult: (init["result"] ?? {}) as Record<string, unknown>,
+    stdoutLines,
+    stderr: () => stderr,
+    request,
+    finish: async () => {
+      child.stdin.end();
+      return await exit;
+    },
+  };
+}
+
+function stdioFindSymbols(run: StdioRun, meta: Record<string, unknown>): () => Promise<Envelope> {
+  return async () =>
+    envelopeOf(
+      (
+        await run.request("tools/call", {
+          name: "causoryn_find_symbols",
+          arguments: { query: "computeAlphaScore" },
+          _meta: { ...meta, progressToken: 1 },
+        })
+      )["result"],
+    );
+}
+
+describe("cli-stdio.ts — --bind-codex-sandbox-cwd end to end", { timeout: 180_000 }, () => {
+  it("Codex launch shape: declares the capability, binds the sandboxCwd, indexes it and keeps stdout pure JSON-RPC", async () => {
+    const sandbox = createSandbox();
+    try {
+      const treeBefore = listTree(sandbox.projectADir);
+      const run = await startStdio(sandbox, [
+        "--allow-cwd",
+        "--auto-data-dir",
+        "--data-dir",
+        sandbox.dataDir,
+        "--client",
+        "codex",
+        "--bind-codex-sandbox-cwd",
+      ]);
+      const capabilities = run.initResult["capabilities"] as {
+        experimental?: Record<string, unknown>;
+      };
+      expect(capabilities.experimental?.[SANDBOX_STATE_KEY]).toEqual({});
+
+      const { first, last } = await findUntilIndexed(
+        stdioFindSymbols(run, codexMeta(pathToFileURL(sandbox.projectADir).href)),
+      );
+      const exitCode = await run.finish();
+
+      expect(first.error?.code, run.stderr()).not.toBe("WORKSPACE_NOT_AUTHORIZED");
+      expect(last.status, JSON.stringify({ last, stderr: run.stderr() })).toBe("ok");
+      expect(last.workspaceId).toBe("alpha-service");
+      expect((last.data?.hits ?? []).length).toBeGreaterThan(0);
+      expect(exitCode).toBe(0);
+      expect(run.stderr()).toContain(
+        `[causoryn] ${BOUND_LOG} ${realpathSync(sandbox.projectADir)} (workspaceId=alpha-service, client=codex)`,
+      );
+      for (const line of run.stdoutLines) {
+        expect((JSON.parse(line) as { jsonrpc?: string }).jsonrpc).toBe("2.0");
+      }
+      expect(listTree(sandbox.projectADir)).toEqual(treeBefore);
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("without the flag: no capability and the sandbox state is ignored", async () => {
+    const sandbox = createSandbox();
+    try {
+      const run = await startStdio(sandbox, [
+        "--allow-cwd",
+        "--auto-data-dir",
+        "--data-dir",
+        sandbox.dataDir,
+        "--client",
+        "codex",
+      ]);
+      const capabilities = run.initResult["capabilities"] as {
+        experimental?: Record<string, unknown>;
+      };
+      expect(capabilities.experimental).toBeUndefined();
+      const env = await stdioFindSymbols(run, codexMeta(pathToFileURL(sandbox.projectADir).href))();
+      const exitCode = await run.finish();
+      expect(env.error?.code, run.stderr()).toBe("WORKSPACE_NOT_AUTHORIZED");
+      expect(exitCode).toBe(0);
+      expect(run.stderr()).not.toContain(BOUND_LOG);
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+
+  it("the flag alone (no --allow-cwd) binds from the sandbox state", async () => {
+    const sandbox = createSandbox();
+    try {
+      const run = await startStdio(sandbox, [
+        "--auto-data-dir",
+        "--data-dir",
+        sandbox.dataDir,
+        "--client",
+        "codex",
+        "--bind-codex-sandbox-cwd",
+      ]);
+      const capabilities = run.initResult["capabilities"] as {
+        experimental?: Record<string, unknown>;
+      };
+      expect(capabilities.experimental?.[SANDBOX_STATE_KEY]).toEqual({});
+      const { last } = await findUntilIndexed(
+        stdioFindSymbols(run, codexMeta(pathToFileURL(sandbox.projectADir).href)),
+      );
+      const exitCode = await run.finish();
+      expect(last.status, JSON.stringify({ last, stderr: run.stderr() })).toBe("ok");
+      expect(last.workspaceId).toBe("alpha-service");
+      expect(exitCode).toBe(0);
+    } finally {
+      sandbox.cleanup();
+    }
+  });
+});

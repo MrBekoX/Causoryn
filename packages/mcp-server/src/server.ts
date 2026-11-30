@@ -1084,6 +1084,11 @@ export type OutputSchemaProfile = "full" | "omit";
 export interface BeforeToolCallContext {
   readonly toolName: string;
   readonly progressToken?: string | number;
+  /**
+   * The tools/call request `params._meta` as the client sent it (for example
+   * Codex's `codex/sandbox-state`). Untrusted client data.
+   */
+  readonly meta?: Readonly<Record<string, unknown>>;
   readonly sendProgress: (update: {
     readonly progress: number;
     readonly total?: number;
@@ -1148,6 +1153,7 @@ export function createCausorynMcpServer(
         const hookContext: BeforeToolCallContext = {
           toolName: registration.name,
           ...(progressToken === undefined ? {} : { progressToken }),
+          ...(extra._meta === undefined ? {} : { meta: extra._meta }),
           signal: extra.signal,
           sendProgress: async (update) => {
             if (progressToken === undefined) return;

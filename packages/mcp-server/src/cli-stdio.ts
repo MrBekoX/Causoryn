@@ -89,6 +89,11 @@ async function main(): Promise<void> {
     } else {
       const explicitRoots = cliArgs.roots.length > 0 || hasNonEmptyAllowRoots(parsed);
       if (explicitRoots) {
+        if (cliArgs.bindCodexSandboxCwd === true) {
+          console.error(
+            "[causoryn] --bind-codex-sandbox-cwd ignored: the workspace is authorized by --root / CAUSORYN_CONFIG.allowRoots",
+          );
+        }
         const config = buildWorkspaceAutoConfig({
           roots: cliArgs.roots,
           autoDataDir: cliArgs.autoDataDir,
@@ -104,11 +109,14 @@ async function main(): Promise<void> {
             ...(cliArgs.client === undefined ? {} : { hostLabel: cliArgs.client }),
           }),
         );
-      } else if (cliArgs.allowCwd) {
-        const cwdSafety = inspectProjectRootSafety(process.cwd(), {
-          ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
-        });
-        if (cwdSafety.safe) {
+      } else if (cliArgs.allowCwd || cliArgs.bindCodexSandboxCwd === true) {
+        // Without --allow-cwd the cwd is never inspected: only the Codex sandbox state may bind.
+        const cwdSafety = cliArgs.allowCwd
+          ? inspectProjectRootSafety(process.cwd(), {
+              ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
+            })
+          : undefined;
+        if (cwdSafety?.safe === true) {
           const config = buildWorkspaceAutoConfig({
             roots: [cwdSafety.canonicalRoot],
             autoDataDir: cliArgs.autoDataDir,
@@ -198,8 +206,11 @@ async function main(): Promise<void> {
       server,
       activeContext as ReturnType<typeof createDynamicCausorynContext>,
       {
-        allowCwd: true,
-        ...(activeContext.config.allowRoots.length === 0 ? { cwd: process.cwd() } : {}),
+        allowCwd: cliArgs.allowCwd,
+        ...(cliArgs.bindCodexSandboxCwd === true ? { bindCodexSandboxCwd: true } : {}),
+        ...(cliArgs.allowCwd && activeContext.config.allowRoots.length === 0
+          ? { cwd: process.cwd() }
+          : {}),
         autoDataDir: cliArgs.autoDataDir,
         ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
         ...(cliArgs.client !== undefined ? { client: cliArgs.client } : {}),
