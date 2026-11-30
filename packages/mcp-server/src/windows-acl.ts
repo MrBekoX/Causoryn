@@ -1,0 +1,675 @@
+/**
+ * Windows ACL check of Causoryn's data paths (F41 / F48 on Windows).
+ *
+ * On POSIX the data directories and database files are refused when another
+ * uid owns them or group/others can write them. Windows has no uid: Node's
+ * `fs.stat` reports uid 0 and synthetic modes, and `chmod` changes nothing.
+ * This module reads each path's security descriptor once per check with
+ * Windows PowerShell (one process for every path; the paths travel as JSON in
+ * an environment variable, never in the script or the command line) and
+ * applies the same rule: the owner must be the current user, SYSTEM or
+ * Administrators, and no allow entry may give any other SID a right that
+ * writes, deletes, renames or re-permissions the entry. Read-only access by
+ * others is allowed (POSIX parity). Anything it cannot evaluate fails closed:
+ * a NULL or missing DACL, a descriptor it cannot parse, an ACE type it does
+ * not fully parse (conditional, callback, object, resource attribute ...), an
+ * access mask with unknown bits, and a PowerShell that is missing, blocked,
+ * times out, exits non-zero or prints something unexpected.
+ *
+ * The SDDL parser and the policy are pure (tested on every platform).
+ *
+ * NOTE: this file is a self-contained copy shared by
+ * `packages/mcp-server/src/windows-acl.ts` (the server's startup check) and
+ * `packages/causoryn/src/windows-acl.ts` (`causoryn doctor`; the published
+ * CLI package has no runtime dependencies, so it cannot import the server).
+ * Keep the copies in sync; `tests/windows-acl.test.ts` runs one suite against
+ * both and checks that their code below this header is identical.
+ */
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+
+/** `%SystemRoot%\System32\` + this = Windows PowerShell 5.1 (present on every supported Windows). */
+export const WINDOWS_POWERSHELL_RELATIVE_PATH = "WindowsPowerShell\\v1.0\\powershell.exe";
+
+/** Environment variable that carries the JSON array of paths to the script. */
+const PATHS_ENV_VAR = "CAUSORYN_ACL_PATHS";
+
+/** Upper bound of one PowerShell run (startup is about 0.3-0.5 s). */
+const DEFAULT_TIMEOUT_MS = 15_000;
+
+/** Upper bound of the script's stdout. */
+const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+
+/** Longest JSON path list passed in one run (a Windows environment variable holds at most 32,767 characters). */
+const MAX_PATHS_JSON_LENGTH = 30_000;
+
+/**
+ * The fixed script. It reads the paths from $env:CAUSORYN_ACL_PATHS, reads
+ * each security descriptor through .NET (owner, group and DACL; no module
+ * load, so it is faster than Get-Acl) and writes one JSON document: the
+ * current user's SID, that SID's SDDL form (an alias such as `LA` for the
+ * built-in Administrator account) and, per path in order, the SDDL text (`s`)
+ * or an error kind (`e`: missing / error, `t`: the .NET exception type).
+ * Output is ASCII (SIDs, SDDL, type names); no path is printed back.
+ */
+export const WINDOWS_ACL_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "$sections = [System.Security.AccessControl.AccessControlSections]'Owner, Group, Access'",
+  "$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
+  "$token = (New-Object System.Security.AccessControl.RawSecurityDescriptor ('O:' + $sid)).GetSddlForm([System.Security.AccessControl.AccessControlSections]::Owner)",
+  "$results = New-Object System.Collections.Generic.List[object]",
+  "$paths = ConvertFrom-Json $env:CAUSORYN_ACL_PATHS",
+  "foreach ($item in $paths) {",
+  "  $p = [string]$item",
+  "  try {",
+  "    $attributes = [System.IO.File]::GetAttributes($p)",
+  "    if (($attributes -band [System.IO.FileAttributes]::Directory) -ne 0) { $acl = [System.IO.Directory]::GetAccessControl($p, $sections) } else { $acl = [System.IO.File]::GetAccessControl($p, $sections) }",
+  "    $results.Add(@{ s = $acl.GetSecurityDescriptorSddlForm($sections) })",
+  "  } catch {",
+  "    $x = $_.Exception",
+  "    while ($x -is [System.Management.Automation.MethodInvocationException] -and $null -ne $x.InnerException) { $x = $x.InnerException }",
+  "    if ($x -is [System.IO.FileNotFoundException] -or $x -is [System.IO.DirectoryNotFoundException]) { $results.Add(@{ e = 'missing' }) } else { $results.Add(@{ e = 'error'; t = $x.GetType().FullName }) }",
+  "  }",
+  "}",
+  "[Console]::Out.Write((ConvertTo-Json -Compress -Depth 4 @{ v = 1; user = $sid; userToken = $token; results = $results.ToArray() }))",
+].join("\n");
+
+const POWERSHELL_ARGS = ["-NoProfile", "-NonInteractive", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command"] as const;
+
+const SYSTEM_SID = "S-1-5-18";
+const ADMINISTRATORS_SID = "S-1-5-32-544";
+const CREATOR_OWNER_SID = "S-1-3-0";
+const OWNER_RIGHTS_SID = "S-1-3-4";
+
+/** SDDL SID aliases that name the same SID on every machine. */
+const SDDL_SID_ALIASES: Readonly<Record<string, string>> = {
+  AA: "S-1-5-32-579",
+  AC: "S-1-15-2-1",
+  AN: "S-1-5-7",
+  AO: "S-1-5-32-548",
+  AS: "S-1-18-1",
+  AU: "S-1-5-11",
+  BA: "S-1-5-32-544",
+  BG: "S-1-5-32-546",
+  BO: "S-1-5-32-551",
+  BU: "S-1-5-32-545",
+  CD: "S-1-5-32-574",
+  CG: "S-1-3-1",
+  CO: "S-1-3-0",
+  CY: "S-1-5-32-569",
+  ED: "S-1-5-9",
+  ER: "S-1-5-32-573",
+  ES: "S-1-5-32-576",
+  HA: "S-1-5-32-578",
+  HI: "S-1-16-12288",
+  IS: "S-1-5-32-568",
+  IU: "S-1-5-4",
+  LS: "S-1-5-19",
+  LU: "S-1-5-32-559",
+  LW: "S-1-16-4096",
+  ME: "S-1-16-8192",
+  MP: "S-1-16-8448",
+  MS: "S-1-5-32-577",
+  MU: "S-1-5-32-558",
+  NO: "S-1-5-32-556",
+  NS: "S-1-5-20",
+  NU: "S-1-5-2",
+  OW: "S-1-3-4",
+  PO: "S-1-5-32-550",
+  PS: "S-1-5-10",
+  PU: "S-1-5-32-547",
+  RA: "S-1-5-32-575",
+  RC: "S-1-5-12",
+  RD: "S-1-5-32-555",
+  RE: "S-1-5-32-552",
+  RM: "S-1-5-32-580",
+  RU: "S-1-5-32-554",
+  SI: "S-1-16-16384",
+  SO: "S-1-5-32-549",
+  SS: "S-1-18-2",
+  SU: "S-1-5-6",
+  SY: "S-1-5-18",
+  UD: "S-1-5-84-0-0-0-0-0",
+  WD: "S-1-1-0",
+  WR: "S-1-5-33",
+};
+
+/**
+ * SDDL aliases relative to the machine or domain (their SID depends on it).
+ * They stay aliases: such a principal is never SYSTEM or Administrators, and
+ * the current user is recognised through the alias the script reports.
+ */
+const SDDL_DOMAIN_RELATIVE_ALIASES: Readonly<Record<string, string>> = {
+  AP: "Protected Users",
+  CA: "Cert Publishers",
+  CN: "Cloneable Domain Controllers",
+  DA: "Domain Admins",
+  DC: "Domain Computers",
+  DD: "Domain Controllers",
+  DG: "Domain Guests",
+  DU: "Domain Users",
+  EA: "Enterprise Admins",
+  EK: "Enterprise Key Admins",
+  KA: "Key Admins",
+  LA: "local Administrator account",
+  LG: "local Guest account",
+  PA: "Group Policy Creator Owners",
+  RO: "Enterprise Read-only Domain Controllers",
+  RS: "RAS and IAS Servers",
+  SA: "Schema Admins",
+};
+
+/** English names of well-known SIDs, used in refusal reasons. */
+const WELL_KNOWN_SID_NAMES: Readonly<Record<string, string>> = {
+  "S-1-1-0": "Everyone",
+  "S-1-2-0": "LOCAL",
+  "S-1-2-1": "CONSOLE LOGON",
+  "S-1-3-0": "CREATOR OWNER",
+  "S-1-3-1": "CREATOR GROUP",
+  "S-1-3-4": "OWNER RIGHTS",
+  "S-1-5-1": "DIALUP",
+  "S-1-5-2": "NETWORK",
+  "S-1-5-3": "BATCH",
+  "S-1-5-4": "INTERACTIVE",
+  "S-1-5-6": "SERVICE",
+  "S-1-5-7": "ANONYMOUS LOGON",
+  "S-1-5-9": "ENTERPRISE DOMAIN CONTROLLERS",
+  "S-1-5-10": "SELF",
+  "S-1-5-11": "Authenticated Users",
+  "S-1-5-12": "RESTRICTED",
+  "S-1-5-13": "TERMINAL SERVER USER",
+  "S-1-5-14": "REMOTE INTERACTIVE LOGON",
+  "S-1-5-15": "This Organization",
+  "S-1-5-18": "SYSTEM",
+  "S-1-5-19": "LOCAL SERVICE",
+  "S-1-5-20": "NETWORK SERVICE",
+  "S-1-5-32-544": "Administrators",
+  "S-1-5-32-545": "Users",
+  "S-1-5-32-546": "Guests",
+  "S-1-5-32-547": "Power Users",
+  "S-1-5-32-548": "Account Operators",
+  "S-1-5-32-549": "Server Operators",
+  "S-1-5-32-550": "Print Operators",
+  "S-1-5-32-551": "Backup Operators",
+  "S-1-5-32-552": "Replicator",
+  "S-1-5-32-554": "Pre-Windows 2000 Compatible Access",
+  "S-1-5-32-555": "Remote Desktop Users",
+  "S-1-5-32-556": "Network Configuration Operators",
+  "S-1-5-32-558": "Performance Monitor Users",
+  "S-1-5-32-559": "Performance Log Users",
+  "S-1-5-32-562": "Distributed COM Users",
+  "S-1-5-32-568": "IIS_IUSRS",
+  "S-1-5-32-569": "Cryptographic Operators",
+  "S-1-5-32-573": "Event Log Readers",
+  "S-1-5-32-574": "Certificate Service DCOM Access",
+  "S-1-5-32-575": "RDS Remote Access Servers",
+  "S-1-5-32-576": "RDS Endpoint Servers",
+  "S-1-5-32-577": "RDS Management Servers",
+  "S-1-5-32-578": "Hyper-V Administrators",
+  "S-1-5-32-579": "Access Control Assistance Operators",
+  "S-1-5-32-580": "Remote Management Users",
+  "S-1-5-33": "WRITE RESTRICTED",
+  "S-1-5-80-0": "ALL SERVICES",
+  "S-1-5-84-0-0-0-0-0": "USER MODE DRIVERS",
+  "S-1-5-113": "Local account",
+  "S-1-5-114": "Local account and member of Administrators group",
+  "S-1-15-2-1": "ALL APPLICATION PACKAGES",
+  "S-1-15-2-2": "ALL RESTRICTED APPLICATION PACKAGES",
+  "S-1-16-4096": "Low Mandatory Level",
+  "S-1-16-8192": "Medium Mandatory Level",
+  "S-1-16-8448": "Medium Plus Mandatory Level",
+  "S-1-16-12288": "High Mandatory Level",
+  "S-1-16-16384": "System Mandatory Level",
+  "S-1-18-1": "Authentication authority asserted identity",
+  "S-1-18-2": "Service asserted identity",
+};
+
+/** SDDL access-right strings and their masks (generic, standard, directory-service-named and file/key composites). */
+const ACCESS_RIGHT_CODES: Readonly<Record<string, number>> = {
+  GA: 0x10000000,
+  GR: 0x80000000,
+  GW: 0x40000000,
+  GX: 0x20000000,
+  RC: 0x00020000,
+  SD: 0x00010000,
+  WD: 0x00040000,
+  WO: 0x00080000,
+  CC: 0x00000001,
+  DC: 0x00000002,
+  LC: 0x00000004,
+  SW: 0x00000008,
+  RP: 0x00000010,
+  WP: 0x00000020,
+  DT: 0x00000040,
+  LO: 0x00000080,
+  CR: 0x00000100,
+  FA: 0x001f01ff,
+  FR: 0x00120089,
+  FW: 0x00120116,
+  FX: 0x001200a0,
+  KA: 0x000f003f,
+  KR: 0x00020019,
+  KW: 0x00020006,
+  KX: 0x00020019,
+};
+
+/**
+ * Rights that let a principal change the entry, its contents, name, owner or
+ * permissions: FILE_WRITE_DATA / ADD_FILE (0x2), FILE_APPEND_DATA /
+ * ADD_SUBDIRECTORY (0x4), FILE_WRITE_EA (0x10), FILE_DELETE_CHILD (0x40),
+ * FILE_WRITE_ATTRIBUTES (0x100), DELETE, WRITE_DAC, WRITE_OWNER,
+ * ACCESS_SYSTEM_SECURITY, MAXIMUM_ALLOWED, GENERIC_ALL and GENERIC_WRITE.
+ */
+const WRITE_CAPABLE_RIGHTS = 0x530d0156;
+
+/**
+ * Every right a file or directory ACE can carry: the nine specific rights
+ * (0x1FF), DELETE / READ_CONTROL / WRITE_DAC / WRITE_OWNER / SYNCHRONIZE,
+ * ACCESS_SYSTEM_SECURITY, MAXIMUM_ALLOWED and the four generic rights. A bit
+ * outside this set is refused (fail closed).
+ */
+const KNOWN_FILE_RIGHTS = 0xf31f01ff;
+
+const ACE_FLAG_CODES: ReadonlySet<string> = new Set(["OI", "CI", "NP", "IO", "ID", "SA", "FA", "TP", "CR"]);
+
+/** The current user, as the SID and as the SDDL token Windows writes for it (an alias such as `LA`, or the SID). */
+export interface WindowsAclPrincipal {
+  readonly userSid: string;
+  readonly userToken?: string | undefined;
+}
+
+export type WindowsAclVerdict = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+class SddlParseError extends Error {}
+
+interface ParsedAce {
+  readonly type: string;
+  /** Only `A` (allow) and `D` (deny) ACEs are fully parsed. */
+  readonly supported: boolean;
+  readonly flags: ReadonlySet<string>;
+  readonly mask: number;
+  /** Full SID, or a machine/domain-relative alias such as `LA`. */
+  readonly sid: string;
+}
+
+type ParsedDacl =
+  | { readonly kind: "absent" }
+  | { readonly kind: "null" }
+  | { readonly kind: "present"; readonly aces: readonly ParsedAce[] };
+
+interface ParsedSecurityDescriptor {
+  readonly owner: string | undefined;
+  readonly dacl: ParsedDacl;
+}
+
+const SID_PATTERN = /^S-1-\d{1,15}(?:-\d{1,10})+$/;
+
+function isSectionTag(sddl: string, index: number): boolean {
+  return /^[OGDS]:/.test(sddl.slice(index, index + 2));
+}
+
+/** A SID token: `S-1-…` or a two-letter alias, normalised to the full SID where the alias is machine-independent. */
+function normalizeSidToken(token: string): string {
+  if (SID_PATTERN.test(token)) return token;
+  if (/^[A-Z]{2}$/.test(token)) {
+    const full = SDDL_SID_ALIASES[token];
+    if (full !== undefined) return full;
+    if (SDDL_DOMAIN_RELATIVE_ALIASES[token] !== undefined) return token;
+  }
+  throw new SddlParseError(`unknown SID ${JSON.stringify(token)}`);
+}
+
+/** Reads the owner or group SID that starts at `index`; returns it and the index after it. */
+function readSectionSid(sddl: string, index: number): [string, number] {
+  let end = index;
+  if (sddl.startsWith("S-", index)) {
+    while (end < sddl.length && /[S0-9-]/.test(sddl.charAt(end)) && !isSectionTag(sddl, end)) end += 1;
+  } else {
+    end = index + 2;
+  }
+  return [normalizeSidToken(sddl.slice(index, end)), end];
+}
+
+/** The text of the parenthesised ACE at `index` (without its parentheses) and the index after it. */
+function readAceText(sddl: string, index: number): [string, number] {
+  let depth = 0;
+  let quoted = false;
+  for (let i = index; i < sddl.length; i += 1) {
+    const ch = sddl.charAt(i);
+    if (quoted) {
+      if (ch === '"') quoted = false;
+      continue;
+    }
+    if (ch === '"') quoted = true;
+    else if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return [sddl.slice(index + 1, i), i + 1];
+    }
+  }
+  throw new SddlParseError("an ACE is not closed");
+}
+
+function parseAccessMask(rights: string): number {
+  if (/^0[xX][0-9a-fA-F]{1,8}$/.test(rights)) return Number.parseInt(rights.slice(2), 16) >>> 0;
+  if (rights.length % 2 !== 0) throw new SddlParseError(`unknown access rights ${JSON.stringify(rights)}`);
+  let mask = 0;
+  for (let i = 0; i < rights.length; i += 2) {
+    const code = rights.slice(i, i + 2);
+    const value = ACCESS_RIGHT_CODES[code];
+    if (value === undefined) throw new SddlParseError(`unknown access right ${JSON.stringify(code)}`);
+    mask = (mask | value) >>> 0;
+  }
+  return mask;
+}
+
+function parseAceFlags(flags: string): ReadonlySet<string> {
+  if (flags.length % 2 !== 0) throw new SddlParseError(`unknown ACE flags ${JSON.stringify(flags)}`);
+  const parsed = new Set<string>();
+  for (let i = 0; i < flags.length; i += 2) {
+    const code = flags.slice(i, i + 2);
+    if (!ACE_FLAG_CODES.has(code)) throw new SddlParseError(`unknown ACE flag ${JSON.stringify(code)}`);
+    parsed.add(code);
+  }
+  return parsed;
+}
+
+function parseAce(text: string): ParsedAce {
+  const typeMatch = /^([A-Z]{1,2});/.exec(text);
+  if (typeMatch === null) throw new SddlParseError("an ACE has no type");
+  const type = typeMatch[1] as string;
+  if (type !== "A" && type !== "D") {
+    return { type, supported: false, flags: new Set(), mask: 0, sid: "" };
+  }
+  const fields = text.split(";");
+  if (fields.length !== 6) throw new SddlParseError(`an ${type} ACE has ${String(fields.length)} fields instead of 6`);
+  const [, flags, rights, objectGuid, inheritObjectGuid, sid] = fields as [string, string, string, string, string, string];
+  if (objectGuid.length > 0 || inheritObjectGuid.length > 0) {
+    throw new SddlParseError(`an ${type} ACE carries an object GUID`);
+  }
+  return { type, supported: true, flags: parseAceFlags(flags), mask: parseAccessMask(rights), sid: normalizeSidToken(sid) };
+}
+
+/** Parses the owner and DACL of an SDDL string (the group and the SACL are read past, not evaluated). */
+function parseSecurityDescriptor(sddl: string): ParsedSecurityDescriptor {
+  if (!/^[\x20-\x7e]*$/.test(sddl)) throw new SddlParseError("the descriptor is not printable ASCII");
+  let owner: string | undefined;
+  let dacl: ParsedDacl = { kind: "absent" };
+  const seen = new Set<string>();
+  let i = 0;
+  while (i < sddl.length) {
+    if (!isSectionTag(sddl, i)) throw new SddlParseError(`unexpected text at offset ${String(i)}`);
+    const tag = sddl.charAt(i);
+    if (seen.has(tag)) throw new SddlParseError(`section ${tag}: appears twice`);
+    seen.add(tag);
+    i += 2;
+    if (tag === "O" || tag === "G") {
+      const [sid, next] = readSectionSid(sddl, i);
+      if (tag === "O") owner = sid;
+      i = next;
+      continue;
+    }
+    const flags = new Set<string>();
+    while (i < sddl.length && sddl.charAt(i) !== "(" && !isSectionTag(sddl, i)) {
+      const flag = ["NO_ACCESS_CONTROL", "AI", "AR", "P"].find((candidate) => sddl.startsWith(candidate, i));
+      if (flag === undefined) throw new SddlParseError(`unknown ACL flag at offset ${String(i)}`);
+      flags.add(flag);
+      i += flag.length;
+    }
+    const aces: ParsedAce[] = [];
+    while (i < sddl.length && sddl.charAt(i) === "(") {
+      const [text, next] = readAceText(sddl, i);
+      i = next;
+      // The SACL (audit and mandatory-label entries) never grants access: it is read past, not evaluated.
+      if (tag === "D") aces.push(parseAce(text));
+    }
+    if (tag === "D") {
+      dacl = flags.has("NO_ACCESS_CONTROL") ? { kind: "null" } : { kind: "present", aces };
+    }
+  }
+  return { owner, dacl };
+}
+
+/** `S-1-5-11 (Authenticated Users)`, `DU (Domain Users)`, or the bare SID. */
+export function describeWindowsSid(sid: string): string {
+  const name = WELL_KNOWN_SID_NAMES[sid] ?? SDDL_DOMAIN_RELATIVE_ALIASES[sid];
+  return name === undefined ? sid : `${sid} (${name})`;
+}
+
+function hexMask(mask: number): string {
+  return `0x${(mask >>> 0).toString(16)}`;
+}
+
+/**
+ * Whether an SDDL descriptor leaves a Causoryn data path private: owned by
+ * the current user, SYSTEM or Administrators, with no allow entry that gives
+ * another SID a write-capable right (see WRITE_CAPABLE_RIGHTS). Inherit-only
+ * entries count too (they reach the files created inside later), except
+ * CREATOR OWNER ones, which Windows replaces with the creator; OWNER RIGHTS
+ * entries apply to the owner, which is already checked. Deny entries never
+ * grant anything and are skipped. Refusal reasons never name the current
+ * user.
+ */
+export function evaluateWindowsDataPathSddl(sddl: string, principal: WindowsAclPrincipal): WindowsAclVerdict {
+  let parsed: ParsedSecurityDescriptor;
+  try {
+    parsed = parseSecurityDescriptor(sddl);
+  } catch (error) {
+    const detail = error instanceof SddlParseError ? error.message : "unexpected parser error";
+    return { ok: false, reason: `its security descriptor could not be parsed (${detail}; fail closed)` };
+  }
+  const userToken = principal.userToken === undefined ? undefined : safeNormalize(principal.userToken);
+  const trusted = (sid: string): boolean =>
+    sid === principal.userSid || (userToken !== undefined && sid === userToken) || sid === SYSTEM_SID || sid === ADMINISTRATORS_SID;
+  if (parsed.owner === undefined) {
+    return { ok: false, reason: "its owner could not be read (fail closed)" };
+  }
+  if (!trusted(parsed.owner)) {
+    return {
+      ok: false,
+      reason: `it is owned by ${describeWindowsSid(parsed.owner)}, not by the current user, SYSTEM or Administrators`,
+    };
+  }
+  if (parsed.dacl.kind === "absent") {
+    return { ok: false, reason: "it has no DACL, so every user has full access" };
+  }
+  if (parsed.dacl.kind === "null") {
+    return { ok: false, reason: "it has a NULL DACL (NO_ACCESS_CONTROL), so every user has full access" };
+  }
+  for (const ace of parsed.dacl.aces) {
+    if (!ace.supported) {
+      return {
+        ok: false,
+        reason: `its DACL holds a ${ace.type} entry (a conditional, callback, object or other ACE type Causoryn does not evaluate; fail closed)`,
+      };
+    }
+    if (ace.type === "D" || trusted(ace.sid) || ace.sid === OWNER_RIGHTS_SID) continue;
+    if (ace.sid === CREATOR_OWNER_SID && ace.flags.has("IO")) continue;
+    const unknownBits = (ace.mask & ~KNOWN_FILE_RIGHTS) >>> 0;
+    if (unknownBits !== 0) {
+      return {
+        ok: false,
+        reason: `its DACL grants ${describeWindowsSid(ace.sid)} access rights Causoryn does not recognise (access mask ${hexMask(ace.mask)}; fail closed)`,
+      };
+    }
+    if ((ace.mask & WRITE_CAPABLE_RIGHTS) !== 0) {
+      const scope = ace.flags.has("IO") ? ", inherited by new entries created inside it" : "";
+      return {
+        ok: false,
+        reason: `its DACL lets ${describeWindowsSid(ace.sid)} write, delete or re-permission it (access mask ${hexMask(ace.mask)}${scope})`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+function safeNormalize(token: string): string | undefined {
+  try {
+    return normalizeSidToken(token);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Result of one path: private, absent, or refused with a reason (no path in it). */
+export type WindowsAclPathResult =
+  | { readonly state: "private" }
+  | { readonly state: "missing" }
+  | { readonly state: "refused"; readonly reason: string };
+
+/** Per-path results in input order, or why the check itself could not run (always fail closed). */
+export type WindowsAclInspection =
+  | { readonly ok: true; readonly results: readonly WindowsAclPathResult[] }
+  | { readonly ok: false; readonly failure: string };
+
+export interface WindowsAclRunOptions {
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly timeoutMs: number;
+  readonly maxOutputBytes: number;
+}
+
+export interface WindowsAclRunResult {
+  readonly status: number | null;
+  readonly stdout: string;
+  readonly error?: Error | undefined;
+  readonly signal?: NodeJS.Signals | null | undefined;
+}
+
+/** Starts one process and waits for it (injectable for tests; the default is spawnSync without a shell). */
+export type WindowsAclRunner = (
+  executable: string,
+  args: readonly string[],
+  options: WindowsAclRunOptions,
+) => WindowsAclRunResult;
+
+export interface InspectWindowsAclsOptions {
+  /** Absolute path of powershell.exe (`%SystemRoot%\System32\` + WINDOWS_POWERSHELL_RELATIVE_PATH). */
+  readonly powershellPath: string;
+  /** Environment of the PowerShell process (default process.env); the path list is added to a copy. */
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly timeoutMs?: number | undefined;
+  readonly run?: WindowsAclRunner | undefined;
+}
+
+const defaultRunner: WindowsAclRunner = (executable, args, options) => {
+  const result = spawnSync(executable, [...args], {
+    cwd: options.cwd,
+    env: options.env,
+    shell: false,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: options.timeoutMs,
+    maxBuffer: options.maxOutputBytes,
+    encoding: "latin1",
+  });
+  return { status: result.status, stdout: result.stdout ?? "", error: result.error, signal: result.signal };
+};
+
+/** Splits the path list so each JSON chunk fits one environment variable. */
+function chunkPaths(paths: readonly string[]): string[][] | undefined {
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  let length = 2;
+  for (const entry of paths) {
+    const entryLength = JSON.stringify(entry).length + 1;
+    if (entryLength + 2 > MAX_PATHS_JSON_LENGTH) return undefined;
+    if (current.length > 0 && length + entryLength > MAX_PATHS_JSON_LENGTH) {
+      chunks.push(current);
+      current = [];
+      length = 2;
+    }
+    current.push(entry);
+    length += entryLength;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+function describeRunFailure(result: WindowsAclRunResult, timeoutMs: number): string | undefined {
+  if (result.error !== undefined) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    if (code === "ETIMEDOUT") return `Windows PowerShell did not finish within ${String(timeoutMs / 1000)} s`;
+    if (code === "ENOBUFS") return "Windows PowerShell printed more output than expected";
+    return `Windows PowerShell could not be started (${code ?? "unknown error"})`;
+  }
+  if (result.signal !== undefined && result.signal !== null) return `Windows PowerShell was stopped (${result.signal})`;
+  if (result.status !== 0) return `Windows PowerShell exited with code ${String(result.status)}`;
+  return undefined;
+}
+
+type RawEntry = { readonly sddl: string } | { readonly error: "missing" } | { readonly error: "error"; readonly type: string };
+
+/** Validates the script's JSON document; undefined when it does not have the expected shape. */
+function parseScriptOutput(
+  stdout: string,
+  expectedCount: number,
+): { readonly principal: WindowsAclPrincipal; readonly entries: readonly RawEntry[] } | undefined {
+  let document: unknown;
+  try {
+    document = JSON.parse(stdout.trim());
+  } catch {
+    return undefined;
+  }
+  if (typeof document !== "object" || document === null || Array.isArray(document)) return undefined;
+  const { v, user, userToken, results } = document as Record<string, unknown>;
+  if (v !== 1 || typeof user !== "string" || !SID_PATTERN.test(user)) return undefined;
+  if (typeof userToken !== "string" || !userToken.startsWith("O:")) return undefined;
+  const token = userToken.slice(2);
+  if (token !== user && !(/^[A-Z]{2}$/.test(token) && SDDL_DOMAIN_RELATIVE_ALIASES[token] !== undefined)) return undefined;
+  if (!Array.isArray(results) || results.length !== expectedCount) return undefined;
+  const entries: RawEntry[] = [];
+  for (const item of results as unknown[]) {
+    if (typeof item !== "object" || item === null) return undefined;
+    const { s, e, t } = item as Record<string, unknown>;
+    if (typeof s === "string" && e === undefined) entries.push({ sddl: s });
+    else if (s === undefined && e === "missing") entries.push({ error: "missing" });
+    else if (s === undefined && e === "error") {
+      entries.push({ error: "error", type: typeof t === "string" && /^[A-Za-z0-9_.+`]{1,200}$/.test(t) ? t : "unknown error" });
+    } else return undefined;
+  }
+  return { principal: { userSid: user, userToken: token }, entries };
+}
+
+/**
+ * Reads the security descriptor of every path with Windows PowerShell (one
+ * run for any realistic list; a list too large for one environment variable
+ * is split) and evaluates it with evaluateWindowsDataPathSddl. Links are not
+ * resolved or refused here: callers refuse them with lstat first and re-check
+ * each path's identity afterwards.
+ */
+export function inspectWindowsAcls(paths: readonly string[], options: InspectWindowsAclsOptions): WindowsAclInspection {
+  if (paths.length === 0) return { ok: true, results: [] };
+  const chunks = chunkPaths(paths);
+  if (chunks === undefined) return { ok: false, failure: "a path is too long to pass to Windows PowerShell" };
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const run = options.run ?? defaultRunner;
+  const baseEnv: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(options.env ?? process.env)) {
+    if (key.toUpperCase() !== PATHS_ENV_VAR) baseEnv[key] = value;
+  }
+  const results: WindowsAclPathResult[] = [];
+  for (const chunk of chunks) {
+    const result = run(options.powershellPath, [...POWERSHELL_ARGS, WINDOWS_ACL_SCRIPT], {
+      cwd: path.win32.dirname(options.powershellPath),
+      env: { ...baseEnv, [PATHS_ENV_VAR]: JSON.stringify(chunk) },
+      timeoutMs,
+      maxOutputBytes: MAX_OUTPUT_BYTES,
+    });
+    const failure = describeRunFailure(result, timeoutMs);
+    if (failure !== undefined) return { ok: false, failure };
+    const parsed = parseScriptOutput(result.stdout, chunk.length);
+    if (parsed === undefined) return { ok: false, failure: "Windows PowerShell printed an unexpected result" };
+    for (const entry of parsed.entries) {
+      if ("sddl" in entry) {
+        const verdict = evaluateWindowsDataPathSddl(entry.sddl, parsed.principal);
+        results.push(verdict.ok ? { state: "private" } : { state: "refused", reason: verdict.reason });
+      } else if (entry.error === "missing") {
+        results.push({ state: "missing" });
+      } else {
+        results.push({ state: "refused", reason: `its ACL could not be read (${entry.type}; fail closed)` });
+      }
+    }
+  }
+  return { ok: true, results };
+}

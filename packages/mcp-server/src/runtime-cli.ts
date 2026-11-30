@@ -53,6 +53,12 @@ import type { BeforeToolCallContext, OutputSchemaProfile } from "./server.js";
 import { tryParseToolProfile } from "./tool-profile.js";
 import type { ToolProfile } from "./version.js";
 import { recordIgnoreDiscoveryNoticeFile, rememberIgnoreDiscoveryOutcome } from "./ignore-discovery-notice.js";
+import {
+  assertWindowsDataPathsPrivate,
+  rememberVerifiedWindowsDataPaths,
+  type VerifiedWindowsDataPaths,
+  type WindowsDataPathTarget,
+} from "./windows-data-acl.js";
 import { discoverWorkspaceIgnoreConfig, type IgnoreDiscoveryBudgets } from "./workspace-ignore-discovery.js";
 
 /**
@@ -1375,9 +1381,9 @@ function permissionText(mode: number): string {
  * `workspaces`, workspace and `exports` directories are made owner-only
  * (0700). A chmod that fails, or a mode that is still too open afterwards (a
  * file system that ignores chmod), stops startup: another local user could
- * otherwise read or replace the index. Windows ACLs are not inspected here
- * (no uid there; the history cache trusts only a data root inside the user's
- * profile).
+ * otherwise read or replace the index. Windows has no uid: there the ACLs of
+ * the data directories are read once for all of them at the end of
+ * prepareWorkspaceDataDir (windows-data-acl.ts).
  */
 function assertPrivateDataDirectory(dir: string, access: "user-supplied" | "owner-only"): void {
   const inspect = (): Stats => {
@@ -1827,6 +1833,35 @@ export async function prepareWorkspaceDatabase(
 interface PreparedWorkspaceDataDir {
   readonly exportsDir: string;
   readonly dbPath: string;
+  /** Windows: the paths whose ACL was verified (createCausorynContext does not read them again). */
+  readonly verifiedWindowsPaths?: VerifiedWindowsDataPaths;
+}
+
+/**
+ * The Windows ACL check of an automatic data directory (F41 / F48): the base,
+ * `workspaces`, the workspace directory, `exports` and the existing database
+ * files of both database names, in one PowerShell run, before any database is
+ * read (the schema probe, the legacy migration) or opened.
+ */
+function assertWindowsWorkspaceDataDirPrivate(
+  dirs: readonly string[],
+  workspaceDataDir: string,
+): VerifiedWindowsDataPaths {
+  const targets: WindowsDataPathTarget[] = dirs.map((dir) => ({
+    path: dir,
+    subject: "the data directory",
+    optional: false,
+  }));
+  for (const fileName of [SHARED_WORKSPACE_DB_FILE, versionedWorkspaceDbFileName()]) {
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      targets.push({
+        path: path.join(workspaceDataDir, `${fileName}${suffix}`),
+        subject: "the workspace database file",
+        optional: true,
+      });
+    }
+  }
+  return assertWindowsDataPathsPrivate(targets);
 }
 
 /**
@@ -1867,7 +1902,9 @@ function prepareWorkspaceDataDir(
 
   // F41: created (or reused) top down, each one verified before anything is
   // created inside it: not a link and, on POSIX, owned by the server's uid
-  // with no group/other write (the workspace directories owner-only).
+  // with no group/other write (the workspace directories owner-only). On
+  // Windows their ACLs are checked together below, before any database is
+  // read or opened.
   ensurePrivateDataDirectory(baseDataDir, "user-supplied", { recursive: true, writable: false });
   ensurePrivateDataDirectory(workspacesDir, "owner-only", { recursive: false, writable: false });
   ensurePrivateDataDirectory(workspaceDataDir, "owner-only", { recursive: false, writable: true });
@@ -1882,10 +1919,23 @@ function prepareWorkspaceDataDir(
     canonicalRoots,
   );
 
+  // F41 / F48 on Windows (no uid there): the ACLs, in one PowerShell run.
+  const verifiedWindowsPaths =
+    process.platform === "win32"
+      ? assertWindowsWorkspaceDataDirPrivate(
+          [baseDataDir, workspacesDir, workspaceDataDir, exportsDir],
+          workspaceDataDir,
+        )
+      : undefined;
+
   // Schema forward guard (Task 1.7 criterion 4): never share a file with a
   // newer schema version; fall back to graph.schema-<N>.sqlite instead.
   const dbPath = selectWorkspaceDbPath(workspaceDataDir, logger);
-  return { exportsDir, dbPath };
+  return {
+    exportsDir,
+    dbPath,
+    ...(verifiedWindowsPaths === undefined ? {} : { verifiedWindowsPaths }),
+  };
 }
 
 /**
@@ -2025,7 +2075,7 @@ export function buildWorkspaceAutoConfig(
       options.logger,
     );
   }
-  const { exportsDir, dbPath } = prepared;
+  const { exportsDir, dbPath, verifiedWindowsPaths } = prepared;
 
   const baseStorage = isPlainObject(rawBase["storage"]) ? rawBase["storage"] : {};
   const baseWiki = isPlainObject(rawBase["wiki"]) ? rawBase["wiki"] : {};
@@ -2077,6 +2127,7 @@ export function buildWorkspaceAutoConfig(
 
   const config = parseCausorynServerConfig(mergedConfig);
   rememberIgnoreDiscoveryOutcome(config, discovery.limitReached);
+  if (verifiedWindowsPaths !== undefined) rememberVerifiedWindowsDataPaths(config, verifiedWindowsPaths);
   return config;
 }
 

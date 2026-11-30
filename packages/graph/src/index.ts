@@ -124,6 +124,8 @@ export type {
 // workspace ignore discovery that reads core.ignorecase (Claude Security F44).
 export { parseGitConfig } from "./git-repository-layout.js";
 export type { GitConfigEntry } from "./git-repository-layout.js";
+// Absolute `%SystemRoot%\System32\<tool>` path (the server's Windows ACL check starts PowerShell with it).
+export { resolveWindowsSystemExecutable } from "./executable-resolution.js";
 export type {
   FileRecord,
   GraphRepository,

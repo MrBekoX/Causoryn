@@ -1349,7 +1349,9 @@ describe("DynamicCausorynContext + attachMcpRootsWorkspaceBinder — dinamik MCP
     } finally {
       sandbox.cleanup();
     }
-  });
+    // 13 binds with an automatic data directory: on Windows each one reads the
+    // data directory ACLs with one PowerShell run (about 0.5 s, more under load).
+  }, 120_000);
 });
 
 describe("stdio.ts — gerçek alt-süreç CLI modları ve geriye dönük uyumluluk", { timeout: 180_000 }, () => {

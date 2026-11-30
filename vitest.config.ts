@@ -24,6 +24,9 @@ const config = {
     ],
     exclude: ["**/node_modules/**", "**/dist/**", "tests/bench-release/**"],
     environment: "node",
+    // Windows: a private TEMP root for the run (the server refuses data
+    // directories other accounts can write; see the file's header).
+    globalSetup: ["tests/helpers/private-temp-root.ts"],
     // The default 5 s is too tight for slow CI runners (the macOS Intel merge
     // gate saturates its 4 vCPUs while suites spawn toolchains, and short
     // in-memory tests then see multi-second scheduling stalls). Tests that need

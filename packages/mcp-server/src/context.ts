@@ -35,6 +35,11 @@ import {
 } from "./config.js";
 import { ignoreDiscoveryWarningsOf } from "./ignore-discovery-notice.js";
 import { PreflightManifestStore } from "./preflight-store.js";
+import {
+  assertWindowsDataPathsPrivate,
+  verifiedWindowsDataPathsOf,
+  type WindowsDataPathTarget,
+} from "./windows-data-acl.js";
 
 /**
  * Uygulama bağlamı: konfigürasyon → WorkspaceAccessPolicy → GraphRepository
@@ -230,6 +235,7 @@ export function createCausorynContext(
     ((message: string): void => {
       console.error(message);
     });
+  if (process.platform === "win32") assertWindowsDataFilesPrivate(rawConfig, config, overrides);
   const storage = openStorageRepository(config, overrides, clock, logger);
   let wiki: ReturnType<typeof openWikiStores> | undefined;
   try {
@@ -586,10 +592,41 @@ export function createCausorynContext(
 }
 
 /**
+ * F41 / F48 on Windows, before any database is opened: the declared
+ * storage.dataDbPath and wiki.dataDbPath (their parent directories and the
+ * database and side files that exist) are validated as everywhere (links,
+ * hard links, roots), then their Windows ACLs are read in one PowerShell run;
+ * what `buildWorkspaceAutoConfig` already verified for this configuration
+ * object is not read again (windows-data-acl.ts).
+ */
+function assertWindowsDataFilesPrivate(
+  rawConfig: unknown,
+  config: CausorynServerConfig,
+  overrides: ContextOverrides,
+): void {
+  const declared: Array<["storage.dataDbPath" | "wiki.dataDbPath", string]> = [];
+  if (overrides.repository === undefined && config.storage.dataDbPath !== undefined) {
+    declared.push(["storage.dataDbPath", config.storage.dataDbPath]);
+  }
+  if (config.wiki.dataDbPath !== undefined) declared.push(["wiki.dataDbPath", config.wiki.dataDbPath]);
+  if (declared.length === 0) return;
+  const targets: WindowsDataPathTarget[] = [];
+  for (const [fieldName, value] of declared) {
+    const resolved = validateDataDbPath(fieldName, value, config.allowRoots);
+    targets.push({ path: path.dirname(resolved), subject: `${fieldName} parent directory`, optional: false });
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      targets.push({ path: `${resolved}${suffix}`, subject: `${fieldName} target/side file`, optional: true });
+    }
+  }
+  assertWindowsDataPathsPrivate(targets, { preverified: verifiedWindowsDataPathsOf(rawConfig) });
+}
+
+/**
  * Why a data directory or database file is not trusted on POSIX (another
  * owner, or group/other write permission), or undefined. The same rule as the
  * history cache and the automatic data directory (F41 / F48); without a uid
- * (Windows) nothing is checked here.
+ * (Windows) nothing is checked here: the Windows ACLs are read by
+ * assertWindowsDataFilesPrivate.
  */
 function dataFileOwnershipProblem(stat: Stats): string | undefined {
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -612,8 +649,10 @@ function dataFileOwnershipProblem(stat: Stats): string | undefined {
  * - üst dizinin (ve dosya mevcutsa dosyanın kendisinin) realpath'i TÜM
  *   allowRoots realpath'lerinin kesinlikle dışında olmalı,
  * - the database and its -wal/-shm/-journal side files must not be symbolic
- *   links, and on POSIX they and the parent directory must be owned by the
- *   server's uid and not writable by group or others (F48).
+ *   links or have a second hard link, and on POSIX they and the parent
+ *   directory must be owned by the server's uid and not writable by group or
+ *   others (F48; on Windows their ACLs are checked by
+ *   assertWindowsDataFilesPrivate).
  */
 function validateDataDbPath(
   fieldName: "storage.dataDbPath" | "wiki.dataDbPath",
@@ -747,6 +786,12 @@ function validateDataDbPath(
       if (artifactLstat.isSymbolicLink()) {
         throw new CausorynConfigError([
           `${fieldName} target/side file must not be a symbolic link (CWE-59): ${artifactPath}`,
+        ]);
+      }
+      // F48: a second name (hard link) elsewhere would reach the same index.
+      if (artifactLstat.nlink > 1) {
+        throw new CausorynConfigError([
+          `${fieldName} target/side file has ${String(artifactLstat.nlink)} hard links (another path could read or replace the database; CWE-62): ${artifactPath}`,
         ]);
       }
       const artifactProblem = dataFileOwnershipProblem(artifactLstat);
