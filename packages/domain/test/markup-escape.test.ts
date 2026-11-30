@@ -428,6 +428,14 @@ describe("escapeMermaidLabel", () => {
     expect(escapeMermaidLabel("&&&&&&&", 3)).toBe("&amp;&amp;…");
   });
 
+  it("does not split a surrogate pair when it clips (no lone surrogate in the label)", () => {
+    const grin = String.fromCodePoint(0x1f600);
+    expect(escapeMermaidLabel(`${grin}${grin}`, 2)).toBe("…");
+    expect(escapeMermaidLabel(`a${grin}b`, 3)).toBe("a…");
+    expect(escapeMermaidLabel(`a${grin}b`, 4)).toBe(`a${grin}b`);
+    expect(escapeMermaidLabel(`ab${grin}cd`, 5)).toBe(`ab${grin}…`);
+  });
+
   it("property: no quote, fence, directive or line-break character survives and the label decodes back", () => {
     for (const sample of SAMPLES) {
       const label = escapeMermaidLabel(sample);
