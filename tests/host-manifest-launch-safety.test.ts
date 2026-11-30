@@ -131,7 +131,6 @@ const KNOWN_MANIFESTS: readonly string[] = [
   "mcp.json",
   "mcp_config.json",
   "server.json",
-  "integrations/antigravity/causoryn/mcp.json",
   "integrations/antigravity/causoryn/mcp_config.json",
   "integrations/zcode/causoryn/.zcode-plugin/plugin.json",
   "packages/causoryn/.claude-plugin/plugin.json",
@@ -618,7 +617,13 @@ describe("host launch manifests never start the server from the analyzed project
 
   it("pins every stdio server to the plugin root and keeps npm out of the project context", () => {
     const servers = manifests.flatMap(serverEntriesOf);
-    expect(servers.length).toBeGreaterThanOrEqual(9);
+    // At least one server per known MCP manifest (server.json declares packages instead).
+    const knownServerManifests = KNOWN_MANIFESTS.filter((file) => {
+      const parsed = readJson(file);
+      return isRecord(parsed) && isRecord(parsed["mcpServers"]);
+    });
+    expect(knownServerManifests).toHaveLength(KNOWN_MANIFESTS.length - 1);
+    expect(servers.length).toBeGreaterThanOrEqual(knownServerManifests.length);
     const violations = servers.flatMap(launchViolations);
     expect(violations).toEqual([]);
   });

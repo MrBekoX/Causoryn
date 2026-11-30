@@ -18,8 +18,10 @@ import {
 /**
  * Antigravity host eklenti paketi testleri:
  * - plugin.json (yerel Antigravity yükleyicisi izinli alan şeması — $schema yok)
- * - mcp_config.json (yerel Antigravity eklenti keşfi birincil dosyası)
- * - mcp.json (TŞ v2.1 §17.1 taşınabilir manifest karşılığı, PLUGIN_ROOT token + /scripts/mcp-server.mjs)
+ * - mcp_config.json (yerel Antigravity eklenti keşfi; eklentinin tek MCP tanımı)
+ * - mcp.json YOK: agy 1.5.16 `plugin validate --strict`, Agent Plugins `$schema`'sı
+ *   olmayan bir eklentideki mcp.json için "never loaded" uyarısı verir ve doğrulama
+ *   strict modda başarısız olur
  * - README.md (kullanıcı dokümanı + dürüst NOT RUN beyanı)
  * - Sahnelenmiş scripts/mcp-server.mjs üzerinde gerçek child_process.spawn stdio el sıkışması
  * - docs/hosts/antigravity.md dürüstlük ve denetim gardları (TŞ §17.1, §17.4, §22, ADR-010)
@@ -326,11 +328,6 @@ function readMcpConfigJsonRaw(): string {
   return readFileSync(MCP_CONFIG_JSON_PATH, "utf8");
 }
 
-function readMcpJsonRaw(): string {
-  expect(existsSync(MCP_JSON_PATH), "mcp.json mevcut olmalı").toBe(true);
-  return readFileSync(MCP_JSON_PATH, "utf8");
-}
-
 function readReadmeRaw(): string {
   expect(existsSync(README_PATH), "integrations/antigravity/causoryn/README.md mevcut olmalı").toBe(
     true,
@@ -356,7 +353,7 @@ const STAGED_BUNDLE_SKIP_REASON = STAGED_BUNDLE_PRESENT
   ? false
   : ("sahnelenmiş bundle yok — önce npm run build:bundle --workspace packages/mcp-server" as const);
 
-/** mcp.json'daki ilk arg'ın eklenti köküne göre çözümlenmiş yolu. */
+/** MCP manifest'indeki ilk arg'ın eklenti köküne göre çözümlenmiş yolu. */
 function resolvedPortableBundleArg(manifest: AntigravityMcpManifest): string {
   const firstArg = manifest.mcpServers[EXPECTED_SERVER_KEY]?.args[0] ?? "";
   const requiredPrefix = `${PLUGIN_ROOT_TOKEN}/`;
@@ -609,14 +606,13 @@ describe("antigravity plugin.json (yerel yükleyici izinli alanlar + TŞ §17.1)
     expect(manifest.suggestedPrompts).toEqual([...EXPECTED_SUGGESTED_PROMPTS]);
   });
 
-  it("sunucu kablolamasını İÇERMEZ — mcp_config.json ve mcp.json ayrı dosyalardır", () => {
+  it("sunucu kablolamasını İÇERMEZ — sunucu tanımı ayrı mcp_config.json dosyasındadır", () => {
     expect(readPluginJsonRaw().includes("mcpServers")).toBe(false);
   });
 
   it("kimlik bilgisi kalıbı TAŞIMAZ — yetkilendirme CAUSORYN_CONFIG ile kullanıcıdadır", () => {
     expect(CREDENTIAL_PATTERN.test(readPluginJsonRaw())).toBe(false);
     expect(CREDENTIAL_PATTERN.test(readMcpConfigJsonRaw())).toBe(false);
-    expect(CREDENTIAL_PATTERN.test(readMcpJsonRaw())).toBe(false);
   });
 });
 
@@ -639,55 +635,35 @@ describe("antigravity mcp_config.json (yerel Antigravity eklenti yükleyicisi bi
   });
 });
 
-describe("antigravity mcp.json (TŞ §17.1 taşınabilir manifest + gerçek sunucu sözleşmesi)", () => {
-  it("geçerli JSON'dur; mcpServers.causoryn stdio node sürecini tanımlar (generic engine YOK)", () => {
-    const manifest = validateMcpManifest(
-      parseJsonStrict(readMcpJsonRaw(), "mcp.json"),
-      "mcp.json",
-      "portable",
-    );
-    expect(manifest.mcpServers["causoryn"]?.command).toBe("node");
-    expect(manifest.mcpServers["causoryn"]?.args).toEqual([EXPECTED_PORTABLE_ENTRY]);
-    expect(manifest.mcpServers["engine"]).toBeUndefined();
+describe("Agent Plugins biçimi: agy plugin validate --strict (agy 1.5.16)", () => {
+  /**
+   * agy 1.5.16 (Windows, oturum açmadan ölçüldü), Agent Plugins `$schema`'sı
+   * olmayan bir eklentideki mcp.json için "mcp.json: never loaded: mcp.json is
+   * read only for Agent Plugins plugins" uyarısı verir ve `--strict` ile
+   * doğrulama başarısız olur. Yerleşik yükleyici sunucuları yalnızca
+   * mcp_config.json'dan okur; fikstür bu yüzden tek MCP tanımı taşır.
+   */
+  it("mcp.json TAŞIMAZ — sunucu tanımı yalnızca mcp_config.json'dadır", () => {
+    expect(existsSync(MCP_JSON_PATH), "mcp.json, agy strict doğrulamasında 'never loaded' uyarısı verir").toBe(false);
+    expect(existsSync(MCP_CONFIG_JSON_PATH)).toBe(true);
   });
 
-  it(`giriş noktası ${EXPECTED_PORTABLE_ENTRY}'tir; kırılgan üst-dizin yolu ve kaynak .ts YASAK`, () => {
+  it("mcp_config.json giriş noktası derlenmiş bundle'dır: --data-dir argv'si, kaynak .ts ve üst-dizin kaçışı YOK", () => {
     const manifest = validateMcpManifest(
-      parseJsonStrict(readMcpJsonRaw(), "mcp.json"),
-      "mcp.json",
-      "portable",
+      parseJsonStrict(readMcpConfigJsonRaw(), "mcp_config.json"),
+      "mcp_config.json",
+      "local",
     );
     const args = manifest.mcpServers["causoryn"]?.args ?? [];
     expect(args).toEqual([EXPECTED_PORTABLE_ENTRY]);
-    expect(args.some((a) => a.endsWith(".ts") || a.includes("src/") || a.includes(DOT_DOT))).toBe(
-      false,
-    );
-  });
-
-  it("--data-dir argv TAŞIMAZ — yayımlanan sunucu argv okumaz (stdio.ts CAUSORYN_CONFIG okur)", () => {
-    const manifest = validateMcpManifest(
-      parseJsonStrict(readMcpJsonRaw(), "mcp.json"),
-      "mcp.json",
-      "portable",
-    );
-    const args = manifest.mcpServers["causoryn"]?.args ?? [];
     expect(args.includes("--data-dir")).toBe(false);
-  });
-
-  it("env.CAUSORYN_CONFIG gerçek sunucu şemasından (parseCausorynServerConfig) geçer ve default-deny taşır", () => {
-    const manifest = validateMcpManifest(
-      parseJsonStrict(readMcpJsonRaw(), "mcp.json"),
-      "mcp.json",
-      "portable",
-    );
-    const rawConfig = manifest.mcpServers["causoryn"]?.env["CAUSORYN_CONFIG"] ?? "";
-    const parsedConfig = parseCausorynServerConfig(JSON.parse(rawConfig));
-    expect(parsedConfig.allowRoots).toEqual([]);
+    expect(args.some((a) => a.endsWith(".ts") || a.includes("src/") || a.includes(DOT_DOT))).toBe(false);
+    expect(manifest.mcpServers["engine"]).toBeUndefined();
   });
 });
 
 describe("integrations/antigravity/causoryn/README.md (kullanıcı dokümanı + negatif yüzey)", () => {
-  it("Node >= 24, default-deny allowRoots, salt-okunur garanti, çift manifest, build:bundle ve NOT RUN beyanını içerir", () => {
+  it("Node >= 24, default-deny allowRoots, salt-okunur garanti, tek MCP tanımı, build:bundle ve agy doğrulama beyanını içerir", () => {
     const readme = readReadmeRaw();
     expect(readme).toMatch(/Node\.js\s*>=\s*24|Node\.js\s*≥\s*24/);
     expect(readme).toContain("CAUSORYN_CONFIG");
@@ -695,7 +671,9 @@ describe("integrations/antigravity/causoryn/README.md (kullanıcı dokümanı + 
     expect(readme).toContain("WORKSPACE_NOT_AUTHORIZED");
     expect(readme).toMatch(/read-only|salt[- ]okunur/i);
     expect(readme).toContain("mcp_config.json");
-    expect(readme).toContain("mcp.json");
+    // mcp.json is not shipped: the README says why instead of claiming a dual manifest.
+    expect(readme).toContain("never loaded");
+    expect(readme).not.toMatch(/Dual MCP Manifest|two synchronized MCP server definitions/);
     expect(readme).toContain("npm run build:bundle --workspace packages/mcp-server");
     expect(readme).toContain("scripts/mcp-server.mjs");
     expect(readme).toContain("better-sqlite3");
@@ -716,19 +694,13 @@ describe("integrations/antigravity/causoryn/README.md (kullanıcı dokümanı + 
 
 describe("sahnelenmiş bundle bağlantısı + gerçek stdio el sıkışması (cwd: PLUGIN_DIR, disk-bağlı)", () => {
   it.skipIf(STAGED_BUNDLE_SKIP_REASON)(
-    "mcp.json ve mcp_config.json giriş yolları sahnelenmiş scripts/mcp-server.mjs (+ vendored better-sqlite3) artefaktına çözülür",
+    "mcp_config.json giriş yolu sahnelenmiş scripts/mcp-server.mjs (+ vendored better-sqlite3) artefaktına çözülür",
     () => {
-      const portableManifest = validateMcpManifest(
-        parseJsonStrict(readMcpJsonRaw(), "mcp.json"),
-        "mcp.json",
-        "portable",
-      );
       const localManifest = validateMcpManifest(
         parseJsonStrict(readMcpConfigJsonRaw(), "mcp_config.json"),
         "mcp_config.json",
         "local",
       );
-      expect(resolvedPortableBundleArg(portableManifest)).toBe(STAGED_BUNDLE_PATH);
       expect(resolvedPortableBundleArg(localManifest)).toBe(STAGED_BUNDLE_PATH);
       withStagingRetrySync(() => {
         expect(existsSync(STAGED_BUNDLE_PATH)).toBe(true);
