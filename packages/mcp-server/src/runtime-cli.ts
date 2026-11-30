@@ -1681,6 +1681,33 @@ function mergeExtraIgnore(
   return merged;
 }
 
+/**
+ * The `.gitignore`-origin fields of the merged configuration (Claude Security
+ * F44): the discovered patterns that the caller's own `extraIgnore` does not
+ * already hold are marked as `gitignorePatterns` (a caller's entry stays a
+ * configuration pattern, folded on every platform), and `gitignoreIgnoreCase`
+ * is set when the repository's `core.ignorecase` is true.
+ */
+function gitignoreOriginFields(
+  rawBase: Record<string, unknown>,
+  baseExtraIgnore: unknown,
+  discovery: ReturnType<typeof discoverWorkspaceIgnoreConfig> | undefined,
+): Record<string, unknown> {
+  if (discovery === undefined) return {};
+  const callerEntries = new Set(
+    (Array.isArray(baseExtraIgnore) ? baseExtraIgnore : []).filter((x): x is string => typeof x === "string"),
+  );
+  const added = discovery.extraIgnore.filter((pattern) => !callerEntries.has(pattern));
+  const gitignorePatterns = mergeExtraIgnore(
+    Object.hasOwn(rawBase, "gitignorePatterns") ? rawBase["gitignorePatterns"] : undefined,
+    added,
+  );
+  return {
+    ...(gitignorePatterns !== undefined ? { gitignorePatterns } : {}),
+    ...(discovery.gitignoreIgnoreCase === true ? { gitignoreIgnoreCase: true } : {}),
+  };
+}
+
 export interface WorkspaceAutoConfigOptions {
   readonly roots: readonly string[];
   readonly autoDataDir: boolean;
@@ -1918,6 +1945,7 @@ export function buildWorkspaceAutoConfig(
         ? { ignore: [...discovery.refinedDefaultIgnore] }
         : {}),
       ...(extraIgnore !== undefined ? { extraIgnore } : {}),
+      ...gitignoreOriginFields(rawBase, baseExtraIgnore, discovery),
     });
   }
 
@@ -2001,6 +2029,7 @@ export function buildWorkspaceAutoConfig(
       ? { ignore: [...discovery.refinedDefaultIgnore] }
       : {}),
     ...(extraIgnore !== undefined ? { extraIgnore } : {}),
+    ...gitignoreOriginFields(rawBase, baseExtraIgnore, discovery),
     workspaceId: Object.hasOwn(rawBase, "workspaceId") ? rawBase["workspaceId"] : slug,
     storage: {
       ...baseStorage,

@@ -208,6 +208,8 @@ export function createCausorynContext(
     allowRoots: [...config.allowRoots],
     ignore: [...config.ignore],
     extraIgnore: [...config.extraIgnore],
+    gitignorePatterns: [...config.gitignorePatterns],
+    gitignoreIgnoreCase: config.gitignoreIgnoreCase,
     binaryExtensions: [...config.binaryExtensions],
     extensionFilterMode: config.extensionFilterMode,
     allowedExtensions: [...config.allowedExtensions],

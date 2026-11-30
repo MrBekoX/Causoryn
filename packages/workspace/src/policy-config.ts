@@ -56,6 +56,30 @@ export const DEFAULT_IGNORE_PATTERNS: readonly string[] = [
   "**/*.min.mjs",
 ];
 
+/**
+ * The `.NET` build output patterns that ignore discovery puts in place of the
+ * blunt `**\/bin/**` default when the caller gives no `ignore` list (smart `bin/`
+ * handling, AC-4).
+ */
+export const SMART_BIN_IGNORE_PATTERNS: readonly string[] = [
+  "**/bin/Debug/**",
+  "**/bin/Release/**",
+  "**/bin/x64/**",
+  "**/bin/x86/**",
+  "**/bin/AnyCPU/**",
+];
+
+/**
+ * Causoryn's built-in ignore patterns (build output, caches, dependencies): in
+ * `ignore` they keep the platform's case rule, so a Kubernetes `pods/` directory
+ * is not the CocoaPods `Pods/` rule on Linux. The `.git` / `.env*` / `*.pem`
+ * secret rules among them are folded on every platform all the same.
+ */
+const BUILT_IN_IGNORE_PATTERNS: ReadonlySet<string> = new Set([
+  ...DEFAULT_IGNORE_PATTERNS,
+  ...SMART_BIN_IGNORE_PATTERNS,
+]);
+
 /** Binary (metin olmayan) uzantı default kara listesi; politika lower-case karşılaştırır. */
 export const DEFAULT_BINARY_EXTENSIONS: readonly string[] = [
   ".png",
@@ -180,6 +204,21 @@ export const workspacePolicyConfigSchema = z.strictObject({
   ignore: z.array(noNullByte("ignore pattern")).default([...DEFAULT_IGNORE_PATTERNS]),
   /** Kullanıcı ignore'ları default'ların/ignore'un ÜZERİNE eklenir (birleşim). */
   extraIgnore: z.array(noNullByte("extraIgnore pattern")).default([]),
+  /**
+   * The `extraIgnore` entries that ignore discovery read from the workspace's own
+   * `.gitignore` files and `.git/info/exclude` (Claude Security F44). They follow
+   * git's case rule (see `gitignoreIgnoreCase`) instead of being folded like the
+   * configuration's deny patterns. Only marks entries: a pattern listed here and
+   * not in `extraIgnore` is not matched, and an entry that is also in `ignore`
+   * stays a configuration pattern.
+   */
+  gitignorePatterns: z.array(noNullByte("gitignorePatterns entry")).default([]),
+  /**
+   * The workspace repository's `core.ignorecase` (read from its own `.git/config`
+   * by ignore discovery): when true, `gitignorePatterns` also match other letter
+   * cases, as git matches them. False keeps the platform's case rule.
+   */
+  gitignoreIgnoreCase: z.boolean().default(false),
   /** Binary uzantı kara listesi (blacklist modunda kullanılır). */
   binaryExtensions: z.array(extensionSchema).default([...DEFAULT_BINARY_EXTENSIONS]),
   /** Uzantı filtresi modu: blacklist (default) veya whitelist. */
@@ -203,6 +242,35 @@ export function effectiveIgnorePatterns(config: WorkspacePolicyConfig): readonly
   return [...config.ignore, ...config.extraIgnore];
 }
 
+/** The input of `compileIgnoreRuleSet` for a policy configuration; see {@link ignoreRuleSetInputOf}. */
+export interface IgnoreRuleSetInput {
+  /** Every ignore pattern in decision order (`ignore`, then `extraIgnore`). */
+  readonly patterns: readonly string[];
+  /** The patterns that also match letter-case and look-alike spellings on every platform. */
+  readonly foldedPatterns: readonly string[];
+}
+
+/**
+ * Which ignore patterns of `config` are folded (Claude Security F44, option C):
+ * the configuration's deny patterns (`ignore` entries other than Causoryn's
+ * built-in defaults, and `extraIgnore` entries not marked as `.gitignore`-derived)
+ * on every platform; the `.gitignore`-derived ones only when the repository's
+ * `core.ignorecase` is true. A pattern that qualifies through any of its entries
+ * is folded, and the secret rules always are (compileIgnoreRuleSet), so nothing a
+ * repository writes can unfold a configuration rule.
+ */
+export function ignoreRuleSetInputOf(config: WorkspacePolicyConfig): IgnoreRuleSetInput {
+  const fromGitignore = new Set(config.gitignorePatterns);
+  const folded = new Set<string>();
+  for (const pattern of config.ignore) {
+    if (!BUILT_IN_IGNORE_PATTERNS.has(pattern)) folded.add(pattern);
+  }
+  for (const pattern of config.extraIgnore) {
+    if (!fromGitignore.has(pattern) || config.gitignoreIgnoreCase) folded.add(pattern);
+  }
+  return { patterns: effectiveIgnorePatterns(config), foldedPatterns: [...folded] };
+}
+
 export type ParsedPolicyConfig =
   | { readonly ok: true; readonly config: WorkspacePolicyConfig }
   | {
@@ -216,6 +284,8 @@ function deepFreezeConfig(config: WorkspacePolicyConfig): WorkspacePolicyConfig 
     allowRoots: Object.freeze([...config.allowRoots]),
     ignore: Object.freeze([...config.ignore]),
     extraIgnore: Object.freeze([...config.extraIgnore]),
+    gitignorePatterns: Object.freeze([...config.gitignorePatterns]),
+    gitignoreIgnoreCase: config.gitignoreIgnoreCase,
     binaryExtensions: Object.freeze([...config.binaryExtensions]),
     extensionFilterMode: config.extensionFilterMode,
     allowedExtensions: Object.freeze([...config.allowedExtensions]),

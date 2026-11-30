@@ -20,7 +20,7 @@ import {
   type PolicyEnvironment,
 } from "./path-safety.js";
 import {
-  effectiveIgnorePatterns,
+  ignoreRuleSetInputOf,
   parseWorkspacePolicyConfig,
   type WorkspacePolicyConfig,
 } from "./policy-config.js";
@@ -192,8 +192,7 @@ function windowsSegmentDeny(code: PolicyErrorCode, rawPath: string, label: strin
 
 export class WorkspaceAccessPolicy {
   private readonly canonicalRoots: readonly string[];
-  private readonly ignorePatterns: readonly string[];
-  /** The ignore decision (exact rules, then look-alike folded secret / VCS rules). */
+  /** The ignore decision (every rule exactly, then the folded rules with look-alike folding). */
   private readonly ignoreRules: IgnoreRuleSet;
   /**
    * Lexical forms of the declared allowRoots. Their components were inspected for
@@ -246,8 +245,8 @@ export class WorkspaceAccessPolicy {
       ...this.canonicalRoots,
       ...[...this.declaredRoots, ...this.canonicalRoots].map((root) => normalizeRootLevelAlias(root, this.rootLinks)),
     ]);
-    this.ignorePatterns = effectiveIgnorePatterns(config);
-    this.ignoreRules = compileIgnoreRuleSet(this.ignorePatterns);
+    const ignoreInput = ignoreRuleSetInputOf(config);
+    this.ignoreRules = compileIgnoreRuleSet(ignoreInput.patterns, { foldedPatterns: ignoreInput.foldedPatterns });
   }
 
   /**
@@ -566,8 +565,9 @@ export class WorkspaceAccessPolicy {
    * ancestor first, then pattern order); the last segment is treated as a directory
    * unless `absoluteForFileCheck` is a file. All ancestors are matched in one pass
    * under a budget of its own (F32), whose spending is added to `meter`. The
-   * configured secret / VCS deny rules are then matched again with look-alike
-   * folding (F44).
+   * folded rules (configuration deny patterns, the secret / VCS rules, and the
+   * `.gitignore` patterns of a repository with core.ignorecase) are then matched
+   * again with look-alike folding (F44, see ignoreRuleSetInputOf).
    */
   private matchIgnoreRules(
     posixRelative: string,

@@ -2008,6 +2008,10 @@ export class IndexService {
       extensionFilterMode: policyConfig.extensionFilterMode,
       allowedExtensions: [...policyConfig.allowedExtensions],
       maxFileBytes: policyConfig.maxFileBytes,
+      // F44: only a repository with core.ignorecase changes the hash (its
+      // .gitignore patterns then match other letter cases); every other
+      // configuration keeps the hash it had.
+      ...(policyConfig.gitignoreIgnoreCase ? { gitignoreIgnoreCase: true } : {}),
     };
     this.configHash = sha256Hex(utf8Encode(canonicalJson(hashInput)));
     const assetRoot = resolveIndexingAssetRoot();
@@ -2348,6 +2352,8 @@ export class IndexService {
         allowRoots: [...this.policy.config.allowRoots],
         ignore: [...this.policy.config.ignore],
         extraIgnore: [...this.policy.config.extraIgnore],
+        gitignorePatterns: [...this.policy.config.gitignorePatterns],
+        gitignoreIgnoreCase: this.policy.config.gitignoreIgnoreCase,
         binaryExtensions: [...this.policy.config.binaryExtensions],
         extensionFilterMode: this.policy.config.extensionFilterMode,
         allowedExtensions: [...this.policy.config.allowedExtensions],

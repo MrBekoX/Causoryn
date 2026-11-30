@@ -14,11 +14,13 @@ import {
 } from "node:fs";
 import path from "node:path";
 
+import { parseGitConfig, type GitConfigEntry } from "@causoryn/graph";
 import {
   compileIgnorePattern,
   DEFAULT_IGNORE_PATTERNS,
   findMatchingIgnorePatternWithBudget,
   matchesIgnorePatternWithBudget,
+  SMART_BIN_IGNORE_PATTERNS,
   type CompiledIgnorePattern,
   type IgnoreMatchBudget,
 } from "@causoryn/workspace";
@@ -38,6 +40,9 @@ import {
 //      <= 4 sınırlı taramada bulunan `.csproj`/`.fsproj`/`.vbproj` dizinlerinin
 //      en fazla 128 `<dir>/bin/**` deseni konur; böylece Node (`bin/cli.ts`) ve
 //      Rust (`src/bin/main.rs`) kaynakları gizlenmez.
+//   5. The repository's own `core.ignorecase` (`.git/config`, see
+//      readRepositoryIgnoreCase): when true, the discovered patterns match other
+//      letter cases as git matches them (Claude Security F44).
 //
 // Total work budgets of one discovery run (F46 / F49): the per-file and
 // per-walk caps above are each bounded, but their product is not. Matching is
@@ -92,14 +97,6 @@ const DOTNET_PROJECT_FILE_RE = /\.(?:csproj|fsproj|vbproj)$/i;
 const OPEN_READ_NOFOLLOW_FLAGS =
   fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
 
-const SMART_BIN_SUBDIR_PATTERNS: readonly string[] = [
-  "**/bin/Debug/**",
-  "**/bin/Release/**",
-  "**/bin/x64/**",
-  "**/bin/x86/**",
-  "**/bin/AnyCPU/**",
-];
-
 /**
  * The total work budget of a discovery run that ran out: "directory-entries"
  * and "match-work" stopped the walk; "negation-work" kept the later entries
@@ -128,6 +125,12 @@ export interface WorkspaceIgnoreDiscoveryResult {
    * walk is reported in preference to the negation budget.
    */
   readonly limitReached?: IgnoreDiscoveryLimit;
+  /**
+   * Present (true) when the repository's own `.git/config` sets
+   * `core.ignorecase`: `extraIgnore` then matches other letter cases, as git
+   * matches it (Claude Security F44).
+   */
+  readonly gitignoreIgnoreCase?: true;
 }
 
 /** The total budgets of one discovery run (see the header comment). */
@@ -294,12 +297,13 @@ function isRegularNonSymlinkFile(targetPath: string): boolean {
  * Tek bir normal (symlink olmayan), `canonicalRoot` içine sarmalanmış dosyayı
  * `O_NOFOLLOW` + `(dev, ino)` eşleşmesiyle en fazla `maxBytes` bayt olacak şekilde
  * salt-okunur okur (CWE-59 + TOCTOU koruması, SEC-07). Koşul sağlanmazsa `null`
- * döner ve fırlatmaz.
+ * döner ve fırlatmaz. `encoding`: `latin1` keeps one character per byte (git config).
  */
-function readSafeRegularFileUtf8(
+function readSafeRegularFileText(
   filePath: string,
   canonicalRoot: string,
   maxBytes: number,
+  encoding: BufferEncoding = "utf8",
 ): string | null {
   try {
     const st = lstatSync(filePath);
@@ -330,7 +334,7 @@ function readSafeRegularFileUtf8(
       if (totalRead > maxBytes) {
         return null;
       }
-      return buf.subarray(0, totalRead).toString("utf8");
+      return buf.subarray(0, totalRead).toString(encoding);
     } finally {
       closeSync(fd);
     }
@@ -671,11 +675,83 @@ function readGitInfoExclude(canonicalRoot: string, maxPatterns: number, budget: 
     return [];
   }
   const excludeFile = path.join(infoDir, "exclude");
-  const content = readSafeRegularFileUtf8(excludeFile, canonicalRoot, MAX_IGNORE_FILE_BYTES);
+  const content = readSafeRegularFileText(excludeFile, canonicalRoot, MAX_IGNORE_FILE_BYTES);
   if (content === null) {
     return [];
   }
   return parseSafeIgnoreFileContent(content, "", maxPatterns, budget);
+}
+
+/** A UTF-8 byte order mark read as Latin-1 text (one character per byte). */
+const UTF8_BOM_AS_LATIN1 = String.fromCharCode(0xef, 0xbb, 0xbf);
+
+/** git's limit for a config file it reads as metadata (git-repository-layout). */
+const MAX_GIT_CONFIG_BYTES = 1024 * 1024;
+
+/** An integer as git's strtoimax(value, &end, 0) reads it, with an optional k/m/g unit. */
+const GIT_INTEGER_RE = /^[+-]?(?:0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)[kmg]?$/i;
+
+/**
+ * A config boolean as git reads it (config.c git_config_bool): no `=` is true;
+ * true/yes/on and false/no/off/"" in any case; an integer is true unless it is 0.
+ * git refuses any other value; it counts as true here, the side that ignores more.
+ */
+function gitConfigBool(value: string | null): boolean {
+  if (value === null) return true;
+  const text = value.toLowerCase();
+  if (text === "true" || text === "yes" || text === "on") return true;
+  if (text === "" || text === "false" || text === "no" || text === "off") return false;
+  if (GIT_INTEGER_RE.test(text)) {
+    const digits = text.replace(/[kmg]$/, "").replace(/^[+-]/, "");
+    return digits.startsWith("0x") ? Number.parseInt(digits.slice(2), 16) !== 0 : !/^0+$/.test(digits);
+  }
+  return true;
+}
+
+/** The last `[<section>] <key>` entry of `entries` (git: the last value wins), or undefined. */
+function lastConfigEntry(entries: readonly GitConfigEntry[], section: string, key: string): GitConfigEntry | undefined {
+  let found: GitConfigEntry | undefined;
+  for (const entry of entries) {
+    if (entry.section === section && entry.subsection === null && entry.key === key) found = entry;
+  }
+  return found;
+}
+
+function readGitConfigEntries(file: string, canonicalRoot: string): readonly GitConfigEntry[] | undefined {
+  const content = readSafeRegularFileText(file, canonicalRoot, MAX_GIT_CONFIG_BYTES, "latin1");
+  if (content === null) return undefined;
+  // git skips a UTF-8 BOM at the start of a config file (config.c).
+  const body = content.startsWith(UTF8_BOM_AS_LATIN1) ? content.slice(3) : content;
+  return parseGitConfig(body) ?? undefined;
+}
+
+/**
+ * The workspace repository's own `core.ignorecase` (Claude Security F44): git
+ * matches `.gitignore` patterns case-insensitively when it is true, which clone
+ * and init set on case-insensitive filesystems (macOS, Windows). Read only from
+ * `<root>/.git/config`, and `<root>/.git/config.worktree` when
+ * `extensions.worktreeConfig` is on, when `.git` is a real directory inside the
+ * root, with the reader `.git/info/exclude` uses (no link followed, `(dev, ino)`
+ * checked); never global or system config, never by running git. Includes are not
+ * followed. Undefined when the key is absent or a file is missing, unreadable or
+ * not valid git config: the caller then keeps the platform's case rule.
+ */
+function readRepositoryIgnoreCase(canonicalRoot: string): boolean | undefined {
+  const gitDir = path.join(canonicalRoot, ".git");
+  if (!isVerifiedChildDirectory(gitDir, canonicalRoot)) {
+    return undefined;
+  }
+  const entries = readGitConfigEntries(path.join(gitDir, "config"), canonicalRoot);
+  if (entries === undefined) {
+    return undefined;
+  }
+  let ignoreCase = lastConfigEntry(entries, "core", "ignorecase");
+  const worktreeConfig = lastConfigEntry(entries, "extensions", "worktreeconfig");
+  if (worktreeConfig !== undefined && gitConfigBool(worktreeConfig.value)) {
+    const worktreeEntries = readGitConfigEntries(path.join(gitDir, "config.worktree"), canonicalRoot);
+    ignoreCase = (worktreeEntries === undefined ? undefined : lastConfigEntry(worktreeEntries, "core", "ignorecase")) ?? ignoreCase;
+  }
+  return ignoreCase === undefined ? undefined : gitConfigBool(ignoreCase.value);
 }
 
 interface WalkQueueItem {
@@ -770,7 +846,7 @@ function buildRefinedDefaultIgnore(dotnetProjectDirs: readonly string[]): readon
 
   for (const pattern of DEFAULT_IGNORE_PATTERNS) {
     if (pattern === "**/bin/**") {
-      for (const smartSubdir of SMART_BIN_SUBDIR_PATTERNS) {
+      for (const smartSubdir of SMART_BIN_IGNORE_PATTERNS) {
         pushUnique(smartSubdir);
       }
       let csprojBinCount = 0;
@@ -858,7 +934,7 @@ function collectNestedGitignorePatterns(
         (d) => !d.isSymbolicLink() && d.isFile() && isGitignoreFileName(d.name),
       );
       if (gitignoreEntry !== undefined) {
-        const content = readSafeRegularFileUtf8(
+        const content = readSafeRegularFileText(
           path.join(current.absDir, gitignoreEntry.name),
           canonicalRoot,
           MAX_IGNORE_FILE_BYTES,
@@ -947,7 +1023,7 @@ export function discoverWorkspaceIgnoreConfig(
   const budget = new DiscoveryBudget(options.budgets);
 
   // Kaynak 1: Kök .gitignore
-  const rootGitignoreRaw = readSafeRegularFileUtf8(
+  const rootGitignoreRaw = readSafeRegularFileText(
     path.join(canonicalRoot, ".gitignore"),
     canonicalRoot,
     MAX_IGNORE_FILE_BYTES,
@@ -999,5 +1075,6 @@ export function discoverWorkspaceIgnoreConfig(
     extraIgnore,
     ...(refinedDefaultIgnore !== undefined ? { refinedDefaultIgnore } : {}),
     ...(budget.limitReached !== undefined ? { limitReached: budget.limitReached } : {}),
+    ...(readRepositoryIgnoreCase(canonicalRoot) === true ? { gitignoreIgnoreCase: true as const } : {}),
   };
 }
