@@ -607,7 +607,8 @@ function parseScriptOutput(
 ): { readonly principal: WindowsAclPrincipal; readonly entries: readonly RawEntry[] } | undefined {
   let document: unknown;
   try {
-    document = JSON.parse(stdout.trim());
+    // A console set to UTF-8 may put a byte order mark first (decoded as latin1 here).
+    document = JSON.parse(stdout.replace(/^(?:﻿|ï»¿)/, "").trim());
   } catch {
     return undefined;
   }

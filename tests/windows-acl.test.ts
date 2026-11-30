@@ -278,6 +278,16 @@ for (const [label, impl] of [
       expect(JSON.stringify(inspection.results[1])).toContain("System.UnauthorizedAccessException");
     });
 
+    it("accepts the output after a UTF-8 byte order mark (a console set to UTF-8)", () => {
+      for (const bom of ["\u00EF\u00BB\u00BF", "\uFEFF"]) {
+        const inspection = impl.inspectWindowsAcls(
+          ["C:\\a"],
+          options(runnerReturning({ status: 0, stdout: `${bom}${okOutput([{ e: "missing" }])}\r\n` })),
+        );
+        expect(inspection).toEqual({ ok: true, results: [{ state: "missing" }] });
+      }
+    });
+
     it("uses the current user's SDDL alias from the output", () => {
       const inspection = impl.inspectWindowsAcls(
         ["C:\\a"],
