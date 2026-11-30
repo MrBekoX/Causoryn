@@ -10,13 +10,14 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Codex CLI runs (all on builds **before 0.3.0**; a live re-run against 0.3.0 is not recorded yet):
+Live Codex CLI runs (the `2026-11-30` row used a local build of the release after 0.3.2; the earlier rows used builds **before 0.3.0**):
 
 | Date | Codex CLI | What was executed | Result |
 |---|---|---|---|
 | `2026-11-08` | `codex-cli 0.163.0` | `codex mcp --help`, `codex mcp add --help`, `codex mcp list --help`, `codex mcp remove --help`; manual `stdout` check on `causoryn@0.1.0` | Syntax confirmed; `stdout` carried 2 pure JSON-RPC lines (`initialize`, `tools/list` with the 29-tool catalog of that release) |
 | `2026-11-10` | `codex-cli 0.163.0` | `codex mcp add causoryn-smoke` → `codex mcp list` (present) → `codex mcp remove` → `codex mcp list` (absent), monorepo bundle | Lifecycle confirmed; `config.toml` restored from backup afterwards (see the re-serialization note in section 5.5) |
 | `2026-11-19` | `codex-cli 0.169.0` | `codex plugin marketplace add` (root `.agents/plugins/marketplace.json`), `codex mcp add` / `codex mcp list`, packaged `causoryn setup` | Marketplace accepted; registration listed |
+| `2026-11-30` | `codex-cli 0.172.0` | Plugin from a local build of the next release installed into the user's Codex profile (`codex plugin marketplace add` → `codex plugin add`), then `codex exec` in a sample project | Codex called `causoryn_find_symbols` and `causoryn_get_symbol_context` through the plugin-root launcher; the project was bound from the tool-call sandbox state and the answer named the right files. An older Option A `[mcp_servers.causoryn]` table shadowed the plugin server until it was removed (see section 7). Plugin removed afterwards |
 
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`, TOML patching), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake and manifest parity), and `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size).
 
@@ -279,6 +280,7 @@ Every Causoryn entrypoint writes **only MCP JSON-RPC 2.0 frames** to `stdout`; a
 | Codex shows `MCP client for causoryn failed to start: … -32000: Causoryn could not start: <reason>` | The plugin launcher refused to start and names the cause. `version mismatch`: the installed package is not the version the manifest pins; reinstall the plugin. `Unsupported Node.js version`: install Node.js 24+. `MCP server bundle not found` or `the MCP server bundle could not be loaded`: the install is incomplete; reinstall the plugin. `CAUSORYN_ASSET_ROOT rejected`: unset that variable. Or use Option A (`npx causoryn@0.3.2 setup --client codex --yes`). |
 | The Codex plugin server stops with only `connection closed: initialize response` | The launcher could not start Node.js: `node` is not on `PATH` (the plugin launcher looks it up from the installed plugin). Install Node.js 24+ on `PATH`, or use Option A, which registers the absolute Node binary. |
 | Wiki or history tools are missing from `tools/list` | Default `core` profile. See section 3. |
+| The plugin is installed, but Codex still starts the old `causoryn` command | A `[mcp_servers.causoryn]` table written by Option A (`causoryn setup --client codex`) has the same server name and shadows the plugin's server (measured on Codex 0.172.0; `codex mcp list` shows only the table). Keep one of the two: remove the table (or run `npx causoryn@0.3.2 setup --client codex --uninstall --yes`) to use the plugin. |
 
 ## Related pages
 

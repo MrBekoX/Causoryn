@@ -10,13 +10,14 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Claude Code CLI runs (all on builds **before 0.3.0**; a live re-run against 0.3.0 is not recorded yet):
+Live Claude Code CLI runs (the `2026-11-30` row used a local build of the release after 0.3.2; the earlier rows used builds **before 0.3.0**):
 
 | Date | Claude Code | What was executed | Result |
 |---|---|---|---|
 | `2026-11-08` | `2.1.319` | `claude mcp --help`, `claude mcp add --help` syntax check; manual `stdout` check on `causoryn@0.1.0` | Syntax confirmed; `stdout` carried 2 pure JSON-RPC lines (`initialize`, `tools/list` with the 29-tool catalog of that release) |
 | `2026-11-10` | `2.1.322` | `claude mcp add` → `claude mcp list` → `claude mcp remove` inside a redirected temporary `CLAUDE_CONFIG_DIR` (monorepo bundle) | `✔ Connected`; `sha256sum ~/.claude.json` identical before and after; invalid path probe reported `✘ Failed to connect — CONNECTION_CLOSED` |
 | `2026-11-19` | `2.1.328` | `claude plugin validate --strict` against the root `.claude-plugin/marketplace.json`; packaged `causoryn setup`; `claude mcp list` | Validation passed; `√ Connected` |
+| `2026-11-30` | `2.1.332` | Plugin from a local build of the next release installed into the user's profile (`claude plugin marketplace add` → `claude plugin install`), `claude mcp list`, then `claude -p` in a sample project with only the plugin's tools allowed | `--project-dir` expanded to the sample project and the server connected; Claude Code called `causoryn_find_symbols` and `causoryn_get_symbol_context` and answered with the right files. Plugin and marketplace removed afterwards; settings unchanged by hash |
 
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size), and `tests/hosts-docs.test.ts` (monorepo bundle presence and manifest hash).
 

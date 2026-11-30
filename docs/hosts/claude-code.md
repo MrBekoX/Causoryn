@@ -10,13 +10,14 @@ Causoryn, kod zekâsı (code intelligence) için yerel ve deterministik bir MCP 
 
 ## Doğrulama kaydı
 
-Canlı Claude Code CLI koşuları (hepsi **0.3.0 öncesi** derlemeler üzerinde; 0.3.0'a karşı canlı bir yeniden koşu henüz kayda geçmedi):
+Canlı Claude Code CLI koşuları (`2026-11-30` satırı 0.3.2'den sonraki sürümün yerel build'iyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
 
 | Tarih | Claude Code | Ne çalıştırıldı | Sonuç |
 |---|---|---|---|
 | `2026-11-08` | `2.1.319` | `claude mcp --help`, `claude mcp add --help` sözdizimi kontrolü; `causoryn@0.1.0` üzerinde elle `stdout` kontrolü | Sözdizimi doğrulandı; `stdout` 2 satır saf JSON-RPC taşıdı (`initialize` ve o sürümün 29 araçlık kataloğuyla `tools/list`) |
 | `2026-11-10` | `2.1.322` | Yönlendirilmiş geçici bir `CLAUDE_CONFIG_DIR` içinde `claude mcp add` → `claude mcp list` → `claude mcp remove` (monorepo bundle) | `✔ Connected`; `sha256sum ~/.claude.json` öncesinde ve sonrasında birebir aynı; geçersiz yol denemesi `✘ Failed to connect — CONNECTION_CLOSED` raporladı |
 | `2026-11-19` | `2.1.328` | Kök `.claude-plugin/marketplace.json` üzerinde `claude plugin validate --strict`; paketli `causoryn setup`; `claude mcp list` | Doğrulama geçti; `√ Connected` |
+| `2026-11-30` | `2.1.332` | Sonraki sürümün yerel build'inden plugin kullanıcının profiline kuruldu (`claude plugin marketplace add` → `claude plugin install`), `claude mcp list`, ardından örnek bir projede yalnızca plugin araçlarına izinle `claude -p` | `--project-dir` örnek projeye genişledi ve sunucu bağlandı; Claude Code `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı ve doğru dosyalarla cevap verdi. Sonra plugin ve marketplace kaldırıldı; ayarlar hash ile değişmedi |
 
 Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (izole geçici `$HOME`), `tests/open-source-distribution.test.ts` (paketlenmiş `.tgz` handshake'i), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` boyutu) ve `tests/hosts-docs.test.ts` (monorepo bundle varlığı ve manifest hash'i).
 

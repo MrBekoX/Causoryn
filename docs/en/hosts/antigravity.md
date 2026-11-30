@@ -264,6 +264,7 @@ CAUSORYN_CONFIG='{"allowRoots":["/path/to/your-project"],"storage":{"dataDbPath"
 | The plugin's server never starts (an older install with `"command": "node"` or `"npx"`) | Antigravity looks a bare command up from its own process directory and refuses it when a planted `node`/`npx` sits there or is reached through a relative `PATH` entry. Reinstall the plugin with this release's manifests (plugin-root launcher). |
 | Workspace tools return `WORKSPACE_NOT_AUTHORIZED` | `--allow-cwd` refused the start directory and no safe root came from `roots/list`, or the fixture still has `allowRoots: []`. Open the project folder, or declare the root (section 7). |
 | Wiki or history tools are missing from `tools/list` | Default `core` profile. See the tool profile notes above. |
+| `agy -p` ends with "a tool required the "mcp" permission that headless mode cannot prompt for, so it was auto-denied" | Headless print mode cannot ask before an MCP tool call. Allow the plugin's server in `permissions.allow` of `settings.json`, or for one run only with `--settings '{"permissions":{"allow":["mcp(causoryn_causoryn)"]}}'` (the packaged plugin's server is named `<plugin>_<server>`, i.e. `causoryn_causoryn`). |
 
 ## 9. Compatibility row — Antigravity
 
@@ -275,7 +276,7 @@ Cross-host parity is defined at the MCP tool schema and contract level. Equivale
 
 ## 10. Open items (the live Antigravity leg stays open and is not marked Done)
 
-1. **Live Antigravity session (`NOT RUN`, to be done with the user's account):** `agy plugin install` for the package directory and the repository root, `agy plugin list`, live tool discovery inside Antigravity (11 core tools expected with the default profile), representative `causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` calls, the planted `node`/`npx` scenarios repeated with the Causoryn plugin, and plugin removal at the end with the user config left untouched.
+1. **Live Antigravity session — package directory done on Windows (2026-11-30, agy 1.5.16, local build of the next release, the user's account):** `agy plugin install` of the package directory, server `causoryn_causoryn` started through `scripts/causoryn-plugin`, `agy -p` in a sample project called `causoryn_status`, `causoryn_find_symbols` and `causoryn_get_symbol_context` (one-run `--settings` permission) with the session root bound, then `agy plugin uninstall` with the user config unchanged by hash. Still `NOT RUN`: the repository-root plugin live, the planted `node`/`npx` scenarios repeated with Causoryn itself (measured with a stub plugin), and representative `causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` calls.
 2. **macOS not measured:** Antigravity's command resolution, roots order and mode handling at install on macOS were not measured (Windows: agy 1.5.16; Linux mode handling: agy 1.5.20 on WSL).
 3. **Strict validation of the repository root:** the root `mcp.json` stays for other MCP clients, so `agy plugin validate --strict` fails for the repository root. Antigravity starts the server from `mcp_config.json` (agy's own warning: `mcp.json` "never loaded").
 4. **The development fixture uses a bare `node`** (section 5): a planted `node` can keep the fixture from starting; it is not run.

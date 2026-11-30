@@ -10,13 +10,14 @@ Causoryn, kod zekâsı (code intelligence) için yerel ve deterministik bir MCP 
 
 ## Doğrulama kaydı
 
-Canlı Codex CLI koşuları (hepsi **0.3.0 öncesi** derlemeler üzerinde; 0.3.0'a karşı canlı bir yeniden koşu henüz kayda geçmedi):
+Canlı Codex CLI koşuları (`2026-11-30` satırı 0.3.2'den sonraki sürümün yerel build'iyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
 
 | Tarih | Codex CLI | Ne çalıştırıldı | Sonuç |
 |---|---|---|---|
 | `2026-11-08` | `codex-cli 0.163.0` | `codex mcp --help`, `codex mcp add --help`, `codex mcp list --help`, `codex mcp remove --help`; `causoryn@0.1.0` üzerinde elle `stdout` kontrolü | Sözdizimi doğrulandı; `stdout` 2 satır saf JSON-RPC taşıdı (`initialize` ve o sürümün 29 araçlık kataloğuyla `tools/list`) |
 | `2026-11-10` | `codex-cli 0.163.0` | `codex mcp add causoryn-smoke` → `codex mcp list` (görünüyor) → `codex mcp remove` → `codex mcp list` (yok), monorepo bundle | Yaşam döngüsü doğrulandı; `config.toml` sonrasında yedekten geri yüklendi (bkz. bölüm 5.5'teki yeniden serileştirme notu) |
 | `2026-11-19` | `codex-cli 0.169.0` | `codex plugin marketplace add` (kök `.agents/plugins/marketplace.json`), `codex mcp add` / `codex mcp list`, paketli `causoryn setup` | Pazaryeri kabul edildi; kayıt listelendi |
+| `2026-11-30` | `codex-cli 0.172.0` | Sonraki sürümün yerel build'inden plugin, kullanıcının Codex profiline kuruldu (`codex plugin marketplace add` → `codex plugin add`), ardından örnek bir projede `codex exec` | Codex, plugin kökü başlatıcısı üzerinden `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı; proje araç çağrısının sandbox durumundan bağlandı ve cevap doğru dosyaları gösterdi. Eski bir Seçenek A `[mcp_servers.causoryn]` tablosu, kaldırılana kadar plugin sunucusunu gölgeledi (bölüm 7). Sonra plugin kaldırıldı |
 
 Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (izole geçici `$HOME`, TOML yaması), `tests/open-source-distribution.test.ts` (paketlenmiş `.tgz` handshake'i ve manifest paritesi) ve `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` boyutu).
 
@@ -279,6 +280,7 @@ Her Causoryn giriş noktası `stdout`'a **yalnızca MCP JSON-RPC 2.0 çerçevele
 | Codex `MCP client for causoryn failed to start: … -32000: Causoryn could not start: <reason>` gösteriyor | Plugin başlatıcısı başlamayı reddetti ve nedeni belirtir. `version mismatch`: kurulu paket manifestin sabitlediği sürüm değil; plugin'i yeniden kurun. `Unsupported Node.js version`: Node.js 24+ kurun. `MCP server bundle not found` veya `the MCP server bundle could not be loaded`: kurulum eksik; plugin'i yeniden kurun. `CAUSORYN_ASSET_ROOT rejected`: bu değişkeni kaldırın. Ya da Seçenek A'yı (`npx causoryn@0.3.2 setup --client codex --yes`) kullanın. |
 | Codex plugin sunucusu yalnızca `connection closed: initialize response` ile duruyor | Başlatıcı Node.js'i başlatamadı: `node`, `PATH` üzerinde yok (plugin başlatıcısı onu kurulu plugin'den arar). `PATH` üzerine Node.js 24+ kurun ya da mutlak Node binary'sini kaydeden Seçenek A'yı kullanın. |
 | Wiki veya history araçları `tools/list` içinde yok | Varsayılan `core` profili etkin. Bkz. bölüm 3. |
+| Plugin kurulu ama Codex hâlâ eski `causoryn` komutunu başlatıyor | Seçenek A'nın (`causoryn setup --client codex`) yazdığı `[mcp_servers.causoryn]` tablosu aynı sunucu adını taşır ve plugin sunucusunu gölgeler (Codex 0.172.0'da ölçüldü; `codex mcp list` yalnızca tabloyu gösterir). İkisinden birini tutun: plugin'i kullanmak için tabloyu kaldırın (ya da `npx causoryn@0.3.2 setup --client codex --uninstall --yes` çalıştırın). |
 
 ## İlgili sayfalar
 
