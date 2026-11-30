@@ -677,8 +677,15 @@ describe("plugin-root launcher run as Antigravity runs it", () => {
    */
   const CHECKOUT_DRIVE = path.parse(PKG_DIR).root.slice(0, 2).toUpperCase();
   const TEMP_DRIVE = path.parse(os.tmpdir()).root.slice(0, 2).toUpperCase();
-  it.runIf(IS_WINDOWS && /^[A-Z]:$/.test(TEMP_DRIVE) && CHECKOUT_DRIVE !== TEMP_DRIVE)(
-    "resolves a drive-relative PATH entry naming another drive against that drive's root, not the inherited current directory of that drive",
+  const OTHER_DRIVE_AVAILABLE = IS_WINDOWS && /^[A-Z]:$/.test(TEMP_DRIVE) && /^[A-Z]:$/.test(CHECKOUT_DRIVE) && CHECKOUT_DRIVE !== TEMP_DRIVE;
+  it.runIf(OTHER_DRIVE_AVAILABLE)(
+    `resolves a drive-relative PATH entry naming another drive against that drive's root, not the inherited current directory of that drive${
+      OTHER_DRIVE_AVAILABLE
+        ? ""
+        : IS_WINDOWS
+          ? " (skipped: the checkout and the temporary directory are on the same drive, and this test needs two drives)"
+          : " (Windows only)"
+    }`,
     () => {
       const sandbox = tempDir("other-drive");
       const marker = path.join(sandbox, "PLANTED-CODE-RAN");
