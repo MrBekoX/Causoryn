@@ -132,6 +132,25 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
     expect(error.message).toContain(dbPath);
   });
 
+  it("refuses a legacy per-client database (or its side file) that Everyone may write, before the migration reads it", () => {
+    const sandbox = makeSandbox();
+    const workspace = path.dirname(buildConfig(sandbox).storage.dataDbPath as string);
+    const legacy = path.join(workspace, "graph-codex.sqlite");
+    writeFileSync(legacy, "");
+    icacls(legacy, "/grant", "*S-1-1-0:M");
+    const error = configError(() => buildConfig(sandbox));
+    expect(error.message).toContain("S-1-1-0 (Everyone)");
+    expect(error.message).toContain(legacy);
+
+    rmSync(legacy, { force: true });
+    writeFileSync(legacy, "");
+    const legacyWal = `${legacy}-wal`;
+    writeFileSync(legacyWal, "");
+    icacls(legacyWal, "/grant", "*S-1-1-0:M");
+    const sideError = configError(() => buildConfig(sandbox));
+    expect(sideError.message).toContain(legacyWal);
+  });
+
   it("refuses a declared storage.dataDbPath whose directory others may write", () => {
     const sandbox = makeSandbox();
     const dataDir = path.join(sandbox.root, "declared");

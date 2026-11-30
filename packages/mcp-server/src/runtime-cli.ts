@@ -5,6 +5,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   realpathSync,
   statSync,
   type Stats,
@@ -18,6 +19,7 @@ import { sha256Hex, utf8Encode } from "@causoryn/domain";
 import type { GraphRepository, SymbolSearchStore } from "@causoryn/graph";
 import type { IndexJobManager, IndexService } from "@causoryn/indexing";
 import {
+  LEGACY_WORKSPACE_DB_PATTERN,
   migrateLegacyWorkspaceDatabase,
   readSqliteUserVersion,
   SCHEMA_VERSION as STORAGE_SCHEMA_VERSION,
@@ -1838,10 +1840,32 @@ interface PreparedWorkspaceDataDir {
 }
 
 /**
+ * The legacy per-client database names (`graph-<client>.sqlite`) present in
+ * `workspaceDataDir`, also when only a side file of one is left, sorted.
+ */
+function legacyWorkspaceDatabaseNames(workspaceDataDir: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(workspaceDataDir);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
+    throw new CausorynConfigError([`the workspace data directory could not be listed: ${workspaceDataDir} (${code})`]);
+  }
+  const databases = new Set<string>();
+  for (const name of names) {
+    const database = name.replace(/-(?:wal|shm|journal)$/, "");
+    if (LEGACY_WORKSPACE_DB_PATTERN.test(database)) databases.add(database);
+  }
+  return [...databases].sort();
+}
+
+/**
  * The Windows ACL check of an automatic data directory (F41 / F48): the base,
- * `workspaces`, the workspace directory, `exports` and the existing database
- * files of both database names, in one PowerShell run, before any database is
- * read (the schema probe, the legacy migration) or opened.
+ * `workspaces`, the workspace directory, `exports`, the existing database
+ * files of both database names and the legacy per-client databases
+ * (`graph-<client>.sqlite`, which the legacy migration opens and copies into
+ * `graph.sqlite`) with their side files, in one PowerShell run, before any
+ * database is read (the schema probe, the legacy migration) or opened.
  */
 function assertWindowsWorkspaceDataDirPrivate(
   dirs: readonly string[],
@@ -1852,13 +1876,17 @@ function assertWindowsWorkspaceDataDirPrivate(
     subject: "the data directory",
     optional: false,
   }));
-  for (const fileName of [SHARED_WORKSPACE_DB_FILE, versionedWorkspaceDbFileName()]) {
+  const databases: Array<[string, string]> = [
+    [path.join(workspaceDataDir, SHARED_WORKSPACE_DB_FILE), "the workspace database file"],
+    [path.join(workspaceDataDir, versionedWorkspaceDbFileName()), "the workspace database file"],
+    ...legacyWorkspaceDatabaseNames(workspaceDataDir).map((name): [string, string] => [
+      path.join(workspaceDataDir, name),
+      "the legacy per-client database file",
+    ]),
+  ];
+  for (const [database, subject] of databases) {
     for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-      targets.push({
-        path: path.join(workspaceDataDir, `${fileName}${suffix}`),
-        subject: "the workspace database file",
-        optional: true,
-      });
+      targets.push({ path: `${database}${suffix}`, subject, optional: true });
     }
   }
   return assertWindowsDataPathsPrivate(targets);

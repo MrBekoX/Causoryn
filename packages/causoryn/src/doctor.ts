@@ -1290,8 +1290,14 @@ function inspectWindowsLaunch(params: {
   return { status: "warn", autoRun, relativePathEntries, detail: parts.join(" ") };
 }
 
-/** The workspace index files the server checks: graph.sqlite, graph.schema-<N>.sqlite and their side files. */
-const WORKSPACE_INDEX_FILE_PATTERN = /^graph(?:\.schema-\d+)?\.sqlite(?:-wal|-shm|-journal)?$/;
+/**
+ * The workspace index files the server checks: graph.sqlite,
+ * graph.schema-<N>.sqlite, the legacy per-client databases it migrates
+ * (graph-<client>.sqlite, the storage package's LEGACY_WORKSPACE_DB_PATTERN)
+ * and their side files.
+ */
+const WORKSPACE_INDEX_FILE_PATTERN =
+  /^graph(?:\.schema-\d+|-[a-z0-9][a-z0-9._-]{0,63})?\.sqlite(?:-wal|-shm|-journal)?$/;
 
 /** Upper bound of the paths whose ACL doctor reads (the rest is reported as not checked). */
 const DATA_DIR_ACL_MAX_PATHS = 512;

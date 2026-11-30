@@ -650,6 +650,21 @@ describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, 
     expect(formatDoctorReportText(report)).toContain("[Data Directory ACL] OK");
   });
 
+  it("also reads the legacy per-client databases (graph-<client>.sqlite) and their side files the server migrates", () => {
+    const sandbox = createTempDir("acl-legacy");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    writeFileSync(path.join(dirs.workspace, "graph-codex.sqlite"), "db", "utf8");
+    writeFileSync(path.join(dirs.workspace, "graph-codex.sqlite-wal"), "wal", "utf8");
+    writeFileSync(path.join(dirs.workspace, "graph-claude-code.sqlite-shm"), "shm", "utf8");
+    const seen: string[][] = [];
+    runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader(seen) });
+    expect(seen[0]).toContain(path.join(dirs.workspace, "graph-codex.sqlite"));
+    expect(seen[0]).toContain(path.join(dirs.workspace, "graph-codex.sqlite-wal"));
+    expect(seen[0]).toContain(path.join(dirs.workspace, "graph-claude-code.sqlite-shm"));
+    expect(seen[0]).not.toContain(path.join(dirs.workspace, "notes.txt"));
+  });
+
   it("warns about a path another account may write, without changing the overall status", () => {
     const sandbox = createTempDir("acl-warn");
     const options = baseOptions(sandbox);
