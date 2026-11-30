@@ -187,26 +187,48 @@ export function buildCycloneDxSbom(options = {}) {
   };
 }
 
+const ZCODE_MARKETPLACE_NAME = "causoryn-zcode-marketplace.json";
+
 /**
- * Verilen release-artifacts dizinindeki tek `.tgz` için `causoryn-sbom.cdx.json`
- * ve `SHA256SUMS.txt` dosyalarını üretir.
+ * Verilen release-artifacts dizinindeki tek `causoryn-<sürüm>.tgz` için
+ * `causoryn-sbom.cdx.json` ve `SHA256SUMS.txt` dosyalarını üretir. Dizin, aynı
+ * tarball'dan `scripts/build-zcode-plugin.mjs` ile üretilmiş
+ * `causoryn-zcode-plugin-<sürüm>.zip` ve `causoryn-zcode-marketplace.json`
+ * dosyalarını da içermelidir; biri eksikse veya zip başka bir sürüme aitse hiçbir
+ * şey yazılmaz. `SHA256SUMS.txt` sırası: tarball, SBOM, ZCode zip, ZCode marketplace.
  *
  * @param {{ repoRoot?: string, artifactsDir: string }} options
  */
 export function generateReleaseArtifacts(options) {
   const repoRoot = path.resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
   const artifactsDir = path.resolve(options.artifactsDir);
-  const tgzFiles = readdirSync(artifactsDir)
-    .filter((f) => f.endsWith(".tgz"))
-    .sort();
+  const entries = readdirSync(artifactsDir).sort();
+  const tgzFiles = entries.filter((f) => f.endsWith(".tgz"));
   if (tgzFiles.length !== 1) {
     throw new Error(
       `[generate-sbom] Expected exactly 1 packed tarball in ${artifactsDir}, found: ${tgzFiles.join(", ")}`,
     );
   }
   const tgzName = tgzFiles[0];
-  const tgzPath = path.join(artifactsDir, tgzName);
-  const tgzSha = sha256File(tgzPath);
+  const version = /^causoryn-(.+)\.tgz$/.exec(tgzName)?.[1];
+  if (version === undefined) {
+    throw new Error(`[generate-sbom] Packed tarball must be named causoryn-<version>.tgz, found: ${tgzName}`);
+  }
+  const zipName = `causoryn-zcode-plugin-${version}.zip`;
+  const zipFiles = entries.filter((f) => f.endsWith(".zip"));
+  if (zipFiles.length !== 1 || zipFiles[0] !== zipName) {
+    throw new Error(
+      `[generate-sbom] Expected exactly one ZCode zip (${zipName}, built by scripts/build-zcode-plugin.mjs) in ${artifactsDir}, found: ${zipFiles.join(", ")}`,
+    );
+  }
+  if (!entries.includes(ZCODE_MARKETPLACE_NAME)) {
+    throw new Error(
+      `[generate-sbom] Missing ${ZCODE_MARKETPLACE_NAME} (built by scripts/build-zcode-plugin.mjs) in ${artifactsDir}`,
+    );
+  }
+  const tgzSha = sha256File(path.join(artifactsDir, tgzName));
+  const zipSha = sha256File(path.join(artifactsDir, zipName));
+  const marketplaceSha = sha256File(path.join(artifactsDir, ZCODE_MARKETPLACE_NAME));
 
   const sbom = buildCycloneDxSbom({ repoRoot, tarballSha256: tgzSha });
   const sbomName = "causoryn-sbom.cdx.json";
@@ -214,10 +236,26 @@ export function generateReleaseArtifacts(options) {
   writeFileSync(sbomPath, `${JSON.stringify(sbom, null, 2)}\n`, "utf8");
 
   const sbomSha = sha256File(sbomPath);
-  const sums = `${tgzSha}  ${tgzName}\n${sbomSha}  ${sbomName}\n`;
+  const sums = [
+    `${tgzSha}  ${tgzName}`,
+    `${sbomSha}  ${sbomName}`,
+    `${zipSha}  ${zipName}`,
+    `${marketplaceSha}  ${ZCODE_MARKETPLACE_NAME}`,
+    "",
+  ].join("\n");
   writeFileSync(path.join(artifactsDir, "SHA256SUMS.txt"), sums, "utf8");
 
-  return { tgzName, tgzSha, sbomName, sbomSha, componentCount: sbom.components.length };
+  return {
+    tgzName,
+    tgzSha,
+    sbomName,
+    sbomSha,
+    zipName,
+    zipSha,
+    marketplaceName: ZCODE_MARKETPLACE_NAME,
+    marketplaceSha,
+    componentCount: sbom.components.length,
+  };
 }
 
 function parseCliArgs(argv) {
@@ -249,7 +287,7 @@ if (isMainModule) {
     const cli = parseCliArgs(process.argv.slice(2));
     const res = generateReleaseArtifacts(cli);
     console.log(
-      `[generate-sbom] ok — ${res.sbomName} (${res.componentCount} components) + SHA256SUMS.txt generated for ${res.tgzName}`,
+      `[generate-sbom] ok — ${res.sbomName} (${res.componentCount} components) + SHA256SUMS.txt generated for ${res.tgzName}, ${res.zipName} and ${res.marketplaceName}`,
     );
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));

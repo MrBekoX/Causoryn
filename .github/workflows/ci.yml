@@ -23,7 +23,9 @@ jobs:
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The Intel macOS pool runs the full suite in 12-26 minutes depending on load;
+    # 30 cancelled a passing run, so the limit leaves room above the slowest seen.
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:

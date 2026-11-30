@@ -4,7 +4,7 @@
     "name": "Causoryn Contributors",
     "url": "https://github.com/MrBekoX/Causoryn"
   },
-  "description": "Local development marketplace for the Causoryn ZCode plugin. Add this directory (integrations/zcode) via Settings -> Plugin Management -> Discover -> the + button as a local directory, then install causoryn from the list. Development and testing only; end users should install via `npx causoryn@0.3.2 setup --client zcode --yes` or the repository root `marketplace.json`.",
+  "description": "Local development marketplace for the Causoryn ZCode plugin. Add this directory (integrations/zcode) via Settings -> Plugin Management -> Discover -> the + button as a local directory, then install causoryn from the list. Development and testing only; end users should install via `npx causoryn@0.3.2 setup --client zcode --yes` or, from the first release after 0.3.2, the release marketplace file causoryn-zcode-marketplace.json (sha256-pinned release zip; see docs/en/hosts/zcode.md). Do not add the GitHub repository in ZCode: its marketplace lists an npm source, which ZCode does not support.",
   "plugins": [
     {
       "name": "causoryn",

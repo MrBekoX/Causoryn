@@ -1,0 +1,18 @@
+#!/bin/sh
+# Causoryn plugin launcher, for hosts that run a command relative to the plugin
+# root (Codex: "command": "./scripts/causoryn-plugin" with "cwd": "."). Windows
+# hosts run causoryn-plugin.cmd next to this file instead.
+#
+# It enters the plugin root (the parent of this file's directory) before
+# anything is looked up, so PATH is searched from there: an empty, "." or other
+# relative PATH entry can never select a node from the analyzed repository or
+# from the directory the host was started in. No external command runs before
+# the cd (${0%/*} instead of dirname, which is itself found through PATH), and
+# CDPATH is cleared so cd neither searches it nor prints the directory.
+#
+# Hosts pass only the constant manifest arguments; "$@" forwards them as they
+# are, without parsing them again. Nothing is written to stdout, which carries
+# the MCP protocol.
+unset CDPATH
+cd -- "${0%/*}/.." || exit 2
+exec node scripts/plugin-mcp-launcher.mjs "$@"

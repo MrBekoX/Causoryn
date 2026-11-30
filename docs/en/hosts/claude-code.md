@@ -10,13 +10,14 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Claude Code CLI runs (all on builds **before 0.3.0**; a live re-run against 0.3.0 is not recorded yet):
+Live Claude Code CLI runs (the `2026-11-30` row used a local build of the release after 0.3.2; the earlier rows used builds **before 0.3.0**):
 
 | Date | Claude Code | What was executed | Result |
 |---|---|---|---|
 | `2026-11-08` | `2.1.319` | `claude mcp --help`, `claude mcp add --help` syntax check; manual `stdout` check on `causoryn@0.1.0` | Syntax confirmed; `stdout` carried 2 pure JSON-RPC lines (`initialize`, `tools/list` with the 29-tool catalog of that release) |
 | `2026-11-10` | `2.1.322` | `claude mcp add` → `claude mcp list` → `claude mcp remove` inside a redirected temporary `CLAUDE_CONFIG_DIR` (monorepo bundle) | `✔ Connected`; `sha256sum ~/.claude.json` identical before and after; invalid path probe reported `✘ Failed to connect — CONNECTION_CLOSED` |
 | `2026-11-19` | `2.1.328` | `claude plugin validate --strict` against the root `.claude-plugin/marketplace.json`; packaged `causoryn setup`; `claude mcp list` | Validation passed; `√ Connected` |
+| `2026-11-30` | `2.1.332` | Plugin from a local build of the next release installed into the user's profile (`claude plugin marketplace add` → `claude plugin install`), `claude mcp list`, then `claude -p` in a sample project with only the plugin's tools allowed | `--project-dir` expanded to the sample project and the server connected; Claude Code called `causoryn_find_symbols` and `causoryn_get_symbol_context` and answered with the right files. Plugin and marketplace removed afterwards; settings unchanged by hash |
 
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size), and `tests/hosts-docs.test.ts` (monorepo bundle presence and manifest hash).
 
@@ -110,6 +111,8 @@ The root `.claude-plugin/marketplace.json` declares an npm source (`{ "source": 
         "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
         "--expected-version",
         "0.3.2",
+        "--project-dir",
+        "${CLAUDE_PROJECT_DIR}",
         "--allow-cwd",
         "--auto-data-dir",
         "--client",
@@ -120,7 +123,7 @@ The root `.claude-plugin/marketplace.json` declares an npm source (`{ "source": 
 }
 ```
 
-`plugin-mcp-launcher.mjs` checks that the installed `package.json` is `causoryn` at exactly the `--expected-version` (and that `CAUSORYN_EXPECTED_VERSION`, if set, agrees). It does not spawn a nested `npx` process. On a mismatch or a missing bundle it exits `2` with a `[causoryn-launcher]` message on `stderr`. Otherwise it sets `CAUSORYN_ASSET_ROOT` and imports `dist/mcp-server.mjs` directly, keeping `stdout` reserved for MCP frames. `${CLAUDE_PLUGIN_ROOT}` is never accepted as an analyzed project root. Claude Code's plugin MCP config has no `cwd` field, so Claude Code chooses the directory the server starts in (the session directory, bound through `--allow-cwd` or MCP `roots/list`); the entry script is anchored at `${CLAUDE_PLUGIN_ROOT}`, and how Claude Code resolves the bare `node` command is up to the host. `causoryn setup` (Option A) writes the absolute Node binary instead.
+`plugin-mcp-launcher.mjs` checks that the installed `package.json` is `causoryn` at exactly the `--expected-version` (and that `CAUSORYN_EXPECTED_VERSION`, if set, agrees). It does not spawn a nested `npx` process. On a mismatch or a missing bundle it writes a `[causoryn-launcher]` message to `stderr`, answers the host's JSON-RPC requests (Claude Code sends `server/discover` before `initialize`) with error `-32000` `Causoryn could not start: <reason>` and exits `2`. Otherwise it sets `CAUSORYN_ASSET_ROOT` and imports `dist/mcp-server.mjs` directly, keeping `stdout` reserved for MCP frames. `${CLAUDE_PLUGIN_ROOT}` is never accepted as an analyzed project root. Claude Code's plugin MCP config has no `cwd` field (a given one is ignored); the server starts in Claude Code's working directory, the project. The project is therefore not left to the spawn directory but passed explicitly with `--project-dir ${CLAUDE_PROJECT_DIR}` (Claude Code writes the value with forward slashes on Windows; the launcher accepts that form). If the variable is not substituted, the launcher ignores it and `--allow-cwd` binds the spawn directory; MCP `roots/list` is a further fallback. The command deliberately stays a bare `node`: on Windows, Claude Code 2.1.332 rewrites a bare command name that could resolve through the start folder or a relative PATH entry to the copy on an absolute PATH entry, or refuses to start the server (measured: a `node.cmd`/`node.exe` planted in the repository or behind a relative PATH entry did not run). An absolute launcher bypasses that check, and a `node` behind a relative PATH entry ran in the measurement. Residual: the check is undocumented and can be switched off on Claude Code's side. On macOS and Linux there is no such check: Claude Code starts `node` in the project, so an empty, `.` or other relative `PATH` entry lets a `node` in the repository run instead of Node (residual, derived from the `PATH` search rules, not measured on POSIX). `causoryn setup` (Option A) writes the absolute Node binary instead.
 
 ## 3. Tool profiles in Claude Code
 

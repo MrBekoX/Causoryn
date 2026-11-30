@@ -10,13 +10,14 @@ Causoryn, kod zekâsı (code intelligence) için yerel ve deterministik bir MCP 
 
 ## Doğrulama kaydı
 
-Canlı Claude Code CLI koşuları (hepsi **0.3.0 öncesi** derlemeler üzerinde; 0.3.0'a karşı canlı bir yeniden koşu henüz kayda geçmedi):
+Canlı Claude Code CLI koşuları (`2026-11-30` satırı 0.3.2'den sonraki sürümün yerel build'iyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
 
 | Tarih | Claude Code | Ne çalıştırıldı | Sonuç |
 |---|---|---|---|
 | `2026-11-08` | `2.1.319` | `claude mcp --help`, `claude mcp add --help` sözdizimi kontrolü; `causoryn@0.1.0` üzerinde elle `stdout` kontrolü | Sözdizimi doğrulandı; `stdout` 2 satır saf JSON-RPC taşıdı (`initialize` ve o sürümün 29 araçlık kataloğuyla `tools/list`) |
 | `2026-11-10` | `2.1.322` | Yönlendirilmiş geçici bir `CLAUDE_CONFIG_DIR` içinde `claude mcp add` → `claude mcp list` → `claude mcp remove` (monorepo bundle) | `✔ Connected`; `sha256sum ~/.claude.json` öncesinde ve sonrasında birebir aynı; geçersiz yol denemesi `✘ Failed to connect — CONNECTION_CLOSED` raporladı |
 | `2026-11-19` | `2.1.328` | Kök `.claude-plugin/marketplace.json` üzerinde `claude plugin validate --strict`; paketli `causoryn setup`; `claude mcp list` | Doğrulama geçti; `√ Connected` |
+| `2026-11-30` | `2.1.332` | Sonraki sürümün yerel build'inden plugin kullanıcının profiline kuruldu (`claude plugin marketplace add` → `claude plugin install`), `claude mcp list`, ardından örnek bir projede yalnızca plugin araçlarına izinle `claude -p` | `--project-dir` örnek projeye genişledi ve sunucu bağlandı; Claude Code `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı ve doğru dosyalarla cevap verdi. Sonra plugin ve marketplace kaldırıldı; ayarlar hash ile değişmedi |
 
 Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (izole geçici `$HOME`), `tests/open-source-distribution.test.ts` (paketlenmiş `.tgz` handshake'i), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` boyutu) ve `tests/hosts-docs.test.ts` (monorepo bundle varlığı ve manifest hash'i).
 
@@ -110,6 +111,8 @@ Kök `.claude-plugin/marketplace.json` bir npm kaynağı beyan eder (`{ "source"
         "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
         "--expected-version",
         "0.3.2",
+        "--project-dir",
+        "${CLAUDE_PROJECT_DIR}",
         "--allow-cwd",
         "--auto-data-dir",
         "--client",
@@ -120,7 +123,7 @@ Kök `.claude-plugin/marketplace.json` bir npm kaynağı beyan eder (`{ "source"
 }
 ```
 
-`plugin-mcp-launcher.mjs`, kurulu `package.json` dosyasının tam olarak `--expected-version` sürümündeki `causoryn` paketi olduğunu (ve tanımlıysa `CAUSORYN_EXPECTED_VERSION` değeriyle uyuştuğunu) denetler. İç içe bir `npx` süreci başlatmaz. Sürüm uyuşmazlığında ya da bundle eksikse `stderr` üzerine bir `[causoryn-launcher]` mesajı yazarak `2` ile çıkar. Aksi halde `CAUSORYN_ASSET_ROOT` değerini atar ve `dist/mcp-server.mjs` modülünü doğrudan import eder; böylece `stdout` MCP çerçevelerine ayrılmış kalır. `${CLAUDE_PLUGIN_ROOT}` hiçbir zaman analiz edilen proje kökü olarak kabul edilmez. Claude Code'un plugin MCP yapılandırmasında `cwd` alanı yoktur; sunucunun başladığı dizini Claude Code seçer (`--allow-cwd` veya MCP `roots/list` ile bağlanan oturum dizini). Giriş betiği `${CLAUDE_PLUGIN_ROOT}`'a bağlıdır; çıplak `node` komutunun nasıl çözüleceği host'a kalmıştır. `causoryn setup` (Seçenek A) bunun yerine mutlak Node binary'sini yazar.
+`plugin-mcp-launcher.mjs`, kurulu `package.json` dosyasının tam olarak `--expected-version` sürümündeki `causoryn` paketi olduğunu (ve tanımlıysa `CAUSORYN_EXPECTED_VERSION` değeriyle uyuştuğunu) denetler. İç içe bir `npx` süreci başlatmaz. Sürüm uyuşmazlığında ya da bundle eksikse `stderr` üzerine bir `[causoryn-launcher]` mesajı yazar, host'un JSON-RPC isteklerini (Claude Code `initialize`'dan önce `server/discover` gönderir) `-32000` kodlu `Causoryn could not start: <reason>` hatasıyla yanıtlar ve `2` ile çıkar. Aksi halde `CAUSORYN_ASSET_ROOT` değerini atar ve `dist/mcp-server.mjs` modülünü doğrudan import eder; böylece `stdout` MCP çerçevelerine ayrılmış kalır. `${CLAUDE_PLUGIN_ROOT}` hiçbir zaman analiz edilen proje kökü olarak kabul edilmez. Claude Code'un plugin MCP yapılandırmasında `cwd` alanı yoktur (verilirse yok sayılır); sunucu Claude Code'un çalışma dizininde, yani projede başlar. Proje bu yüzden spawn dizinine bırakılmaz, `--project-dir ${CLAUDE_PROJECT_DIR}` ile açıkça verilir (Claude Code değeri Windows'ta ileri eğik çizgiyle yazar; başlatıcı bu biçimi kabul eder). Değişken genişletilmezse başlatıcı onu yok sayar ve `--allow-cwd` spawn dizinini bağlar; MCP `roots/list` de yedektir. Komut bilerek çıplak `node` kalır: Claude Code 2.1.332 Windows'ta çıplak bir komut adı başlangıç klasöründen ya da göreli bir PATH girdisinden çözülebiliyorsa onu mutlak PATH girdisindeki kopyaya yeniden yazar, yoksa sunucuyu başlatmaz (ölçüldü; repoya ve göreli PATH girdisine konan `node.cmd`/`node.exe` çalışmadı). Mutlak yollu bir başlatıcı bu denetimi atlar ve göreli PATH girdisindeki `node` ölçümde çalıştı. Kalan risk: bu denetim belgelenmemiştir ve Claude Code tarafında kapatılabilir. macOS ve Linux'ta böyle bir denetim yoktur: Claude Code `node`'u projede başlatır; bu yüzden boş, `.` veya başka göreli bir `PATH` girdisi Node yerine depodaki bir `node`'un çalışmasına yol açar (kalan risk; `PATH` arama kurallarından çıkarılmıştır, POSIX'te ölçülmedi). `causoryn setup` (Seçenek A) bunun yerine mutlak Node binary'sini yazar.
 
 ## 3. Claude Code'da araç profilleri
 

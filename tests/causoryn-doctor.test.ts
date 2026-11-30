@@ -19,7 +19,7 @@ import {
   runSetup,
   type ToolchainProbeFn,
 } from "../packages/causoryn/src/index.js";
-import { defaultToolchainProbe } from "../packages/causoryn/src/doctor.js";
+import { defaultToolchainProbe, parseRegQueryAutoRun, readCommandProcessorAutoRun } from "../packages/causoryn/src/doctor.js";
 
 /**
  * Probe that answers like supported sidecar toolchains. Doctor checks the
@@ -441,5 +441,149 @@ describe("Task 1.1 & 1.8b — doctor.ts probe cwd isolation, absolute node path 
     expect(mixedReport.hosts["codex"].status).toBe("warn");
     expect(mixedReport.overallStatus).toBe("DEGRADED");
     expect(mixedReport.healthy).toBe(false);
+  });
+});
+
+/**
+ * Windows checks for the plugin-root `.cmd` launchers. Antigravity starts them
+ * through CreateProcess, which Windows runs as `cmd.exe /c "<path>" <args>`
+ * without `/d`, so a Command Processor AutoRun (HKLM, then HKCU) runs first
+ * and whatever it writes to stdout reaches the host before the first JSON-RPC
+ * line. A PATH entry that is not fully qualified is resolved against a
+ * current directory. The registry is read through an injected reader here:
+ * the tests never write to the registry.
+ */
+describe("doctor: Windows launch checks (Command Processor AutoRun, PATH entries)", { timeout: 30_000 }, () => {
+  const baseOptions = (sandbox: string) => {
+    const fakeHome = path.join(sandbox, "home");
+    mkdirSync(fakeHome, { recursive: true });
+    return {
+      homeDir: fakeHome,
+      codexHomeDir: path.join(fakeHome, ".codex"),
+      packageRoot: createFakePkg(sandbox),
+      nodeVersion: "24.10.0",
+      probeToolchain: supportedToolchainProbe,
+    };
+  };
+
+  it("warns about an AutoRun value and PATH entries that are not fully qualified, without changing the overall status", () => {
+    const sandbox = createTempDir("win-launch-warn");
+    const options = baseOptions(sandbox);
+    const asked: string[] = [];
+    const pathValue = [
+      "C:\\Windows\\System32",
+      "bin",
+      "",
+      "C:bin",
+      "C:.",
+      "\\tools",
+      '"C:\\Program Files\\nodejs"',
+      "\\\\server\\share\\bin",
+      ".",
+    ].join(";");
+    const report = runDoctor({
+      ...options,
+      clients: ["antigravity"],
+      platform: "win32",
+      env: { Path: pathValue },
+      readCommandProcessorAutoRun: (hive) => {
+        asked.push(hive);
+        return hive === "HKCU" ? "chcp 65001" : null;
+      },
+    });
+    expect(asked.sort()).toEqual(["HKCU", "HKLM"]);
+    const check = report.windowsLaunch;
+    expect(check.status).toBe("warn");
+    expect(check.autoRun).toEqual([{ hive: "HKCU", value: "chcp 65001" }]);
+    expect(check.relativePathEntries).toEqual(["bin", "", "C:bin", "C:.", "\\tools", "."]);
+    expect(check.detail).toContain("AutoRun");
+    expect(check.detail).toContain("stdout");
+    expect(check.detail).toContain("drive-relative");
+    // Advisory: the overall status (and the exit code) do not depend on it.
+    const baseline = runDoctor({
+      ...options,
+      clients: ["antigravity"],
+      platform: "win32",
+      env: { PATH: "C:\\Windows\\System32" },
+      readCommandProcessorAutoRun: () => null,
+    });
+    expect(baseline.windowsLaunch.status).toBe("ok");
+    expect(report.overallStatus).toBe(baseline.overallStatus);
+    expect(report.healthy).toBe(baseline.healthy);
+
+    const text = formatDoctorReportText(report, ["antigravity"]);
+    expect(text).toContain("[Windows Launch] WARN");
+    expect(text).toContain('AutoRun (HKCU): "chcp 65001"');
+    expect(text).toContain('PATH entry not fully qualified: "C:bin"');
+    expect(text).toContain('PATH entry not fully qualified: ""');
+    expect(text).not.toMatch(/[çğıöşüÇĞİÖŞÜ]/);
+  });
+
+  it("reports OK for no AutoRun and a fully qualified PATH; Codex alone does not read AutoRun (it starts the launchers with /d)", () => {
+    const sandbox = createTempDir("win-launch-ok");
+    const options = baseOptions(sandbox);
+    const clean = runDoctor({
+      ...options,
+      clients: ["antigravity"],
+      platform: "win32",
+      env: { PATH: "C:\\Windows\\System32;C:\\Program Files\\nodejs\\" },
+      readCommandProcessorAutoRun: () => null,
+    });
+    expect(clean.windowsLaunch.status).toBe("ok");
+    expect(clean.windowsLaunch.autoRun).toEqual([]);
+    expect(clean.windowsLaunch.relativePathEntries).toEqual([]);
+    expect(formatDoctorReportText(clean, ["antigravity"])).toContain("[Windows Launch] OK");
+
+    const asked: string[] = [];
+    const codex = runDoctor({
+      ...options,
+      clients: ["codex"],
+      platform: "win32",
+      env: { PATH: "C:\\Windows\\System32;C:bin" },
+      readCommandProcessorAutoRun: (hive) => {
+        asked.push(hive);
+        return "echo hi";
+      },
+    });
+    expect(asked).toEqual([]);
+    expect(codex.windowsLaunch.status).toBe("warn");
+    expect(codex.windowsLaunch.autoRun).toEqual([]);
+    expect(codex.windowsLaunch.relativePathEntries).toEqual(["C:bin"]);
+  });
+
+  it("reads the AutoRun value from reg.exe query output (REG_SZ, REG_EXPAND_SZ; absent or empty is null)", () => {
+    const key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Command Processor";
+    expect(parseRegQueryAutoRun(`\r\n${key}\r\n    AutoRun    REG_SZ    chcp 65001\r\n\r\n`)).toBe("chcp 65001");
+    expect(parseRegQueryAutoRun(`\r\n${key}\r\n    AutoRun    REG_EXPAND_SZ    %USERPROFILE%\\init.cmd\r\n`)).toBe(
+      "%USERPROFILE%\\init.cmd",
+    );
+    expect(parseRegQueryAutoRun(`\r\n${key}\r\n    AutoRun    REG_SZ    \r\n`)).toBeNull();
+    expect(parseRegQueryAutoRun(`\r\n${key}\r\n    EnableExtensions    REG_DWORD    0x1\r\n`)).toBeNull();
+    expect(parseRegQueryAutoRun("")).toBeNull();
+    // Off Windows the default reader never starts reg.exe.
+    if (process.platform !== "win32") expect(readCommandProcessorAutoRun("HKCU")).toBeNull();
+  });
+
+  it("is skipped off Windows and for hosts that do not start the .cmd launchers, without reading the registry", () => {
+    const sandbox = createTempDir("win-launch-skip");
+    const options = baseOptions(sandbox);
+    const reader = (): string => {
+      throw new Error("the registry must not be read");
+    };
+    for (const [platform, clients] of [
+      ["linux", ["antigravity", "codex"]],
+      ["darwin", ["antigravity"]],
+      ["win32", ["claude-code", "zcode"]],
+    ] as const) {
+      const report = runDoctor({
+        ...options,
+        clients: [...clients],
+        platform,
+        env: { PATH: "bin::." },
+        readCommandProcessorAutoRun: reader,
+      });
+      expect(report.windowsLaunch.status, platform).toBe("skipped");
+      expect(formatDoctorReportText(report, [...clients])).not.toContain("[Windows Launch]");
+    }
   });
 });

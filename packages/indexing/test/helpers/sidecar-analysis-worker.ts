@@ -11,6 +11,7 @@ import {
   FAKE_GRANDCHILD,
   FAKE_SIDECAR,
   never,
+  spinForever,
   startSidecar,
   whenExists,
 } from "./fake-sidecar.js";
@@ -55,9 +56,7 @@ async function analyze(task: InventoryAnalysisTask): Promise<InventoryAnalysisRe
     case "busy":
       void startSidecar(FAKE_SIDECAR, pidFile);
       await whenExists(pidFile);
-      for (;;) {
-        // Spins without ever yielding, like a long synchronous analyzer phase.
-      }
+      spinForever(pidFile);
     case "crash":
     case "tree":
       void (task.workspaceId === "tree"

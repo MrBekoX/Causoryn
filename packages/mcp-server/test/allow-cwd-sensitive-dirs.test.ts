@@ -137,6 +137,51 @@ describe("inspectProjectRootSafety — sensitive user directories", () => {
     expect(inspectProjectRootSafety(sandbox.project, { homeDir: sandbox.home, env }).safe).toBe(true);
   });
 
+  it("rejects the CODEX_HOME and CLAUDE_CONFIG_DIR directories named by the environment and everything inside them", () => {
+    const sandbox = makeSandbox();
+    // Custom locations outside the home directory, as Codex and Claude Code allow.
+    const codexHome = path.join(sandbox.base, "custom-codex");
+    const claudeConfig = path.join(sandbox.base, "custom-claude");
+    for (const dir of [codexHome, claudeConfig]) {
+      mkdirSync(path.join(dir, "sessions"), { recursive: true });
+    }
+    writeFileSync(path.join(codexHome, "auth.json"), "{}\n");
+    const env = { CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: claudeConfig };
+    for (const dir of [codexHome, path.join(codexHome, "sessions"), claudeConfig, path.join(claudeConfig, "sessions")]) {
+      expect(inspectProjectRootSafety(dir, { homeDir: sandbox.home, env }), dir).toEqual({
+        safe: false,
+        reason: "sensitive-directory",
+      });
+    }
+    // Only the named directories: the project and a look-alike sibling stay usable.
+    expect(inspectProjectRootSafety(sandbox.project, { homeDir: sandbox.home, env }).safe).toBe(true);
+    const lookalike = path.join(sandbox.base, "custom-codex-project");
+    mkdirSync(lookalike);
+    expect(inspectProjectRootSafety(lookalike, { homeDir: sandbox.home, env }).safe).toBe(true);
+    // Without the variables the same directories are ordinary directories.
+    expect(inspectProjectRootSafety(codexHome, { homeDir: sandbox.home, env: {} }).safe).toBe(true);
+  });
+
+  it.skipIf(!IS_WIN)("reads CODEX_HOME and CLAUDE_CONFIG_DIR case-insensitively on Windows", () => {
+    const sandbox = makeSandbox();
+    const codexHome = path.join(sandbox.base, "custom-codex");
+    mkdirSync(codexHome);
+    expect(inspectProjectRootSafety(codexHome, { homeDir: sandbox.home, env: { codex_home: codexHome } })).toEqual({
+      safe: false,
+      reason: "sensitive-directory",
+    });
+  });
+
+  it("ignores empty, relative and UNC values of CODEX_HOME and CLAUDE_CONFIG_DIR", () => {
+    const sandbox = makeSandbox();
+    for (const value of ["", "   ", "relative-codex", "\\\\server\\share\\codex", "//server/share/codex"]) {
+      const env = { CODEX_HOME: value, CLAUDE_CONFIG_DIR: value };
+      expect(inspectProjectRootSafety(sandbox.project, { homeDir: sandbox.home, env }).safe, JSON.stringify(value)).toBe(
+        true,
+      );
+    }
+  });
+
   it("keeps a project inside the OS temp directory usable when a sensitive directory contains it", () => {
     const sandbox = makeSandbox();
     // Windows: %LOCALAPPDATA% contains %TEMP%. Model it on every platform with the

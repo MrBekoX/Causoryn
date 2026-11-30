@@ -18,8 +18,10 @@
  *   ardından `npm pack` → `publish` OIDC/environment), hermetik derleme (`cache: npm` YOK),
  *   `fetch-depth: 0` + `origin/main` ata doğrulaması, tek-tarball doğrulaması, derin izole smoke
  *   testi (`--version`, `doctor --json`, MCP `initialize`), CycloneDX SBOM (gömülü SQLite dahil),
- *   smoke öncesi job `outputs` olarak dışa aktarılan tarball/SBOM SHA-256 özetleri ve publish'te
- *   bu çıktılarla yeniden karşılaştırma (betikler fikstür artefaktlarında da çalıştırılır),
+ *   `npm pack`'in hemen ardından aynı tarball'dan üretilen ZCode zip'i + ZCode marketplace
+ *   manifesti (`scripts/build-zcode-plugin.mjs`; manifest zip'i release URL'si + sha256 ile sabitler),
+ *   smoke öncesi job `outputs` olarak dışa aktarılan tarball/SBOM/zip/manifest SHA-256 özetleri ve
+ *   publish'te bu çıktılarla yeniden karşılaştırma (betikler fikstür artefaktlarında da çalıştırılır),
  *   `sha256sum -c`, `attest-build-provenance`, prerelease-farkında OIDC `npm publish`
  *   (`--tag next`) ve üzerine yazmayan (`--clobber` yok) `gh release create --verify-tag`.
  * - Security (`security.yml`): fail-closed `zizmor`, PR `dependency-review-action` (yüksek açık +
@@ -304,14 +306,53 @@ function sha256Hex(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
+const ZCODE_MARKETPLACE_NAME = "causoryn-zcode-marketplace.json";
+
 interface ReleaseArtifactFixture {
   readonly root: string;
+  readonly version: string;
   readonly tgzName: string;
   readonly tgzSha256: string;
   readonly sbomSha256: string;
+  readonly zipName: string;
+  readonly zipSha256: string;
+  readonly marketplaceSha256: string;
 }
 
-/** Creates `<tmp>/release-artifacts/{causoryn-<version>.tgz, causoryn-sbom.cdx.json, SHA256SUMS.txt}` in the generate-sbom.mjs format. */
+/** The release URL the ZCode marketplace must pin for `causoryn-zcode-plugin-<version>.zip`. */
+function zcodeZipReleaseUrl(version: string): string {
+  return `https://github.com/MrBekoX/Causoryn/releases/download/v${version}/causoryn-zcode-plugin-${version}.zip`;
+}
+
+/** A ZCode marketplace manifest (build-zcode-plugin.mjs shape) pinning `url` + `sha256`. */
+function zcodeMarketplaceBody(version: string, url: string, sha256: string): string {
+  return `${JSON.stringify(
+    {
+      name: "causoryn",
+      owner: { name: "Causoryn Contributors", url: "https://github.com/MrBekoX/Causoryn" },
+      plugins: [{ name: "causoryn", source: { source: "url", type: "zip", url, sha256 }, version }],
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+/** The four SHA256SUMS.txt records generate-sbom.mjs writes: tarball, SBOM, ZCode zip, ZCode marketplace. */
+function expectedSumsRecords(fx: ReleaseArtifactFixture): string {
+  return [
+    `${fx.tgzSha256}  ${fx.tgzName}`,
+    `${fx.sbomSha256}  causoryn-sbom.cdx.json`,
+    `${fx.zipSha256}  ${fx.zipName}`,
+    `${fx.marketplaceSha256}  ${ZCODE_MARKETPLACE_NAME}`,
+    "",
+  ].join("\n");
+}
+
+/**
+ * Creates `<tmp>/release-artifacts/{causoryn-<version>.tgz, causoryn-sbom.cdx.json,
+ * causoryn-zcode-plugin-<version>.zip, causoryn-zcode-marketplace.json, SHA256SUMS.txt}` in the
+ * generate-sbom.mjs / build-zcode-plugin.mjs formats.
+ */
 function makeReleaseArtifactFixture(version: string): ReleaseArtifactFixture {
   const root = mkdtempSync(path.join(os.tmpdir(), "causoryn-release-step-"));
   const dir = path.join(root, "release-artifacts");
@@ -319,16 +360,38 @@ function makeReleaseArtifactFixture(version: string): ReleaseArtifactFixture {
   const tgzName = `causoryn-${version}.tgz`;
   const tgzBody = `fixture tarball ${version}\n`;
   const sbomBody = '{"bomFormat":"CycloneDX"}\n';
+  const zipName = `causoryn-zcode-plugin-${version}.zip`;
+  const zipBody = `fixture zcode zip ${version}\n`;
   writeFileSync(path.join(dir, tgzName), tgzBody, "utf8");
   writeFileSync(path.join(dir, "causoryn-sbom.cdx.json"), sbomBody, "utf8");
-  const tgzSha256 = sha256Hex(tgzBody);
-  const sbomSha256 = sha256Hex(sbomBody);
-  writeFileSync(
-    path.join(dir, "SHA256SUMS.txt"),
-    `${tgzSha256}  ${tgzName}\n${sbomSha256}  causoryn-sbom.cdx.json\n`,
-    "utf8",
-  );
-  return { root, tgzName, tgzSha256, sbomSha256 };
+  writeFileSync(path.join(dir, zipName), zipBody, "utf8");
+  const zipSha256 = sha256Hex(zipBody);
+  const marketplaceBody = zcodeMarketplaceBody(version, zcodeZipReleaseUrl(version), zipSha256);
+  writeFileSync(path.join(dir, ZCODE_MARKETPLACE_NAME), marketplaceBody, "utf8");
+  const fx: ReleaseArtifactFixture = {
+    root,
+    version,
+    tgzName,
+    tgzSha256: sha256Hex(tgzBody),
+    sbomSha256: sha256Hex(sbomBody),
+    zipName,
+    zipSha256,
+    marketplaceSha256: sha256Hex(marketplaceBody),
+  };
+  writeFileSync(path.join(dir, "SHA256SUMS.txt"), expectedSumsRecords(fx), "utf8");
+  return fx;
+}
+
+/**
+ * Rewrites the fixture's ZCode marketplace (e.g. pinning another URL or sha256) and keeps
+ * SHA256SUMS.txt consistent with it, so only the pinning check can catch the difference.
+ */
+function rewriteFixtureMarketplace(fx: ReleaseArtifactFixture, body: string): ReleaseArtifactFixture {
+  const dir = path.join(fx.root, "release-artifacts");
+  writeFileSync(path.join(dir, ZCODE_MARKETPLACE_NAME), body, "utf8");
+  const updated = { ...fx, marketplaceSha256: sha256Hex(body) };
+  writeFileSync(path.join(dir, "SHA256SUMS.txt"), expectedSumsRecords(updated), "utf8");
+  return updated;
 }
 
 describe("Tüm GitHub Actions iş akışları — ortak tedarik zinciri güvenlik sözleşmesi (K-025)", () => {
@@ -744,6 +807,17 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
     );
     expect(attest, "actions/attest-build-provenance (veya actions/attest) SHA-sabitli adımı bulunmalı").toBeDefined();
     expect(String(attest?.with?.["subject-path"] ?? "")).toContain("release-artifacts");
+    // Provenance covers the npm tarball and both ZCode release assets (newline-delimited subject list).
+    expect(
+      String(attest?.with?.["subject-path"] ?? "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ).toEqual([
+      "release-artifacts/*.tgz",
+      "release-artifacts/causoryn-zcode-plugin-*.zip",
+      "release-artifacts/causoryn-zcode-marketplace.json",
+    ]);
   });
 
   it("fail-closed sıra ile verify-and-test, hermetik build-and-pack (verify-package-ready.mjs HEMEN ÖNCE npm pack), tek-tarball + derin MCP smoke testi, SBOM, sha256sum -c, prerelease-farkında OIDC publish ve idempotent GitHub Release yürütür", () => {
@@ -817,6 +891,7 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
       (s.run ?? "").includes(PREPACK_VERIFY_CMD),
     );
     const bpPackIdx = findIdx(buildPackSteps, (s) => (s.run ?? "").includes("npm pack"));
+    const bpZcodeIdx = findIdx(buildPackSteps, (s) => (s.run ?? "").includes("scripts/build-zcode-plugin.mjs"));
     const bpSmokeIdx = findIdx(
       buildPackSteps,
       (s) =>
@@ -840,6 +915,7 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
       ["buildPack.package", bpPkgBuildIdx],
       ["buildPack.verifyReady", bpVerifyReadyIdx],
       ["buildPack.pack", bpPackIdx],
+      ["buildPack.zcode", bpZcodeIdx],
       ["buildPack.sbom", bpSbomIdx],
       ["buildPack.smoke", bpSmokeIdx],
       ["buildPack.upload", bpUploadIdx],
@@ -861,12 +937,26 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
       bpPackIdx - bpVerifyReadyIdx,
       "verify-package-ready.mjs, build-and-pack içinde npm pack adımının HEMEN öncesindeki son kapı olmalı",
     ).toBe(1);
-    // SHA256SUMS.txt + SBOM are generated IMMEDIATELY after npm pack, before any smoke/test
-    // step runs against the packed tarball, so the checksums describe the artifact exactly as packed.
+    // The ZCode zip + marketplace are built IMMEDIATELY after npm pack from the packed tarball
+    // (the builder only parses the tarball's bytes; it runs no packaged code), and SHA256SUMS.txt +
+    // SBOM IMMEDIATELY after that, before any smoke/test step runs against the packed tarball, so
+    // the checksums describe all artifacts exactly as built.
     expect(
-      bpSbomIdx - bpPackIdx,
-      "generate-sbom.mjs (SHA256SUMS.txt + SBOM) must be the step immediately after npm pack in build-and-pack",
+      bpZcodeIdx - bpPackIdx,
+      "build-zcode-plugin.mjs must be the step immediately after npm pack in build-and-pack",
     ).toBe(1);
+    expect(
+      bpSbomIdx - bpZcodeIdx,
+      "generate-sbom.mjs (SHA256SUMS.txt + SBOM) must be the step immediately after build-zcode-plugin.mjs in build-and-pack",
+    ).toBe(1);
+    const zcodeStep = buildPackSteps[bpZcodeIdx];
+    expect(zcodeStep?.env).toEqual({ RELEASE_TAG: "${{ github.ref_name }}" });
+    expect(
+      (zcodeStep?.run ?? "").trim(),
+      "the ZCode step runs only the builder, on the tarball named after the release tag",
+    ).toBe(
+      'node scripts/build-zcode-plugin.mjs --tarball "release-artifacts/causoryn-${RELEASE_TAG#v}.tgz" --out-dir release-artifacts',
+    );
 
     // Job 3: publish
     const pDownloadIdx = findIdx(publishSteps, (s) =>
@@ -927,13 +1017,16 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
     expect(raw).not.toContain("NODE_AUTH_TOKEN");
   });
 
-  it("build-and-pack exports the tarball and SBOM SHA-256 as job outputs before any package code runs, and re-checks them after the smoke test", () => {
+  it("build-and-pack exports the tarball, SBOM, ZCode zip and ZCode marketplace SHA-256 as job outputs before any package code runs, and re-checks them after the smoke test", () => {
     const { doc } = loadWorkflow(RELEASE_WORKFLOW_PATH, ".github/workflows/release.yml");
     const buildPackJob = doc.jobs?.["build-and-pack"];
     expect(buildPackJob?.outputs).toEqual({
       tarball_name: "${{ steps.digests.outputs.tarball_name }}",
       tarball_sha256: "${{ steps.digests.outputs.tarball_sha256 }}",
       sbom_sha256: "${{ steps.digests.outputs.sbom_sha256 }}",
+      zcode_zip_name: "${{ steps.digests.outputs.zcode_zip_name }}",
+      zcode_zip_sha256: "${{ steps.digests.outputs.zcode_zip_sha256 }}",
+      zcode_marketplace_sha256: "${{ steps.digests.outputs.zcode_marketplace_sha256 }}",
     });
 
     const steps = buildPackJob?.steps ?? [];
@@ -953,16 +1046,27 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
     const digestsRun = digestsStep?.run ?? "";
     for (const fragment of [
       "sha256sum",
-      // SHA256SUMS.txt must be byte-for-byte the two records generate-sbom.mjs writes (CAU-11).
-      `printf '%s  %s\\n%s  %s\\n' "$TGZ_SHA256" "$TGZ_NAME" "$SBOM_SHA256" "causoryn-sbom.cdx.json"`,
+      'ZIP_NAME="causoryn-zcode-plugin-${RELEASE_TAG#v}.zip"',
+      // SHA256SUMS.txt must be byte-for-byte the four records generate-sbom.mjs writes (CAU-11).
+      `printf '%s  %s\\n%s  %s\\n%s  %s\\n%s  %s\\n' "$TGZ_SHA256" "$TGZ_NAME" "$SBOM_SHA256" "causoryn-sbom.cdx.json" "$ZIP_SHA256" "$ZIP_NAME" "$MARKETPLACE_SHA256" "causoryn-zcode-marketplace.json"`,
       "| cmp -s - release-artifacts/SHA256SUMS.txt",
+      // The ZCode marketplace must pin exactly this zip by its release URL and sha256.
+      'EXPECTED_ZIP_URL="https://github.com/MrBekoX/Causoryn/releases/download/${RELEASE_TAG}/${ZIP_NAME}"',
       'echo "tarball_name=$TGZ_NAME"',
       'echo "tarball_sha256=$TGZ_SHA256"',
       'echo "sbom_sha256=$SBOM_SHA256"',
+      'echo "zcode_zip_name=$ZIP_NAME"',
+      'echo "zcode_zip_sha256=$ZIP_SHA256"',
+      'echo "zcode_marketplace_sha256=$MARKETPLACE_SHA256"',
       '>> "$GITHUB_OUTPUT"',
     ]) {
       expect(digestsRun, `digests step must contain: ${fragment}`).toContain(fragment);
     }
+    // Outputs are written only after every check.
+    expect(digestsRun.indexOf("EXPECTED_ZIP_URL=")).toBeLessThan(digestsRun.indexOf('>> "$GITHUB_OUTPUT"'));
+    expect(digestsRun.indexOf("| cmp -s - release-artifacts/SHA256SUMS.txt")).toBeLessThan(
+      digestsRun.indexOf('>> "$GITHUB_OUTPUT"'),
+    );
 
     // After the smoke test and before the upload, the artifacts still match the exported digests.
     expect(reverifyIdx).toBeGreaterThan(smokeIdx);
@@ -971,12 +1075,15 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
       TGZ_NAME: "${{ steps.digests.outputs.tarball_name }}",
       TGZ_SHA256: "${{ steps.digests.outputs.tarball_sha256 }}",
       SBOM_SHA256: "${{ steps.digests.outputs.sbom_sha256 }}",
+      ZIP_NAME: "${{ steps.digests.outputs.zcode_zip_name }}",
+      ZIP_SHA256: "${{ steps.digests.outputs.zcode_zip_sha256 }}",
+      MARKETPLACE_SHA256: "${{ steps.digests.outputs.zcode_marketplace_sha256 }}",
     });
     expect(steps[reverifyIdx]?.run ?? "").toContain("sha256sum --strict -c");
     expect(steps[reverifyIdx]?.run ?? "").toContain("find release-artifacts -mindepth 1 -printf");
   });
 
-  it("publish recomputes the downloaded digests against the build-and-pack job outputs and requires SHA256SUMS.txt to be byte-for-byte the expected two-record list (fail-closed, CAU-11)", () => {
+  it("publish recomputes the downloaded digests against the build-and-pack job outputs and requires SHA256SUMS.txt to be byte-for-byte the expected four-record list (fail-closed, CAU-11)", () => {
     const { doc } = loadWorkflow(RELEASE_WORKFLOW_PATH, ".github/workflows/release.yml");
     const publishSteps = doc.jobs?.["publish"]?.steps ?? [];
     const verifyStep = publishSteps.find(isPublishVerifyStep);
@@ -986,17 +1093,24 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
       EXPECTED_TGZ_NAME: "${{ needs.build-and-pack.outputs.tarball_name }}",
       EXPECTED_TGZ_SHA256: "${{ needs.build-and-pack.outputs.tarball_sha256 }}",
       EXPECTED_SBOM_SHA256: "${{ needs.build-and-pack.outputs.sbom_sha256 }}",
+      EXPECTED_ZIP_NAME: "${{ needs.build-and-pack.outputs.zcode_zip_name }}",
+      EXPECTED_ZIP_SHA256: "${{ needs.build-and-pack.outputs.zcode_zip_sha256 }}",
+      EXPECTED_MARKETPLACE_SHA256: "${{ needs.build-and-pack.outputs.zcode_marketplace_sha256 }}",
     });
     const run = verifyStep?.run ?? "";
-    const buildList = `printf '%s  %s\\n%s  %s\\n' "$EXPECTED_TGZ_SHA256" "$EXPECTED_TGZ" "$EXPECTED_SBOM_SHA256" "causoryn-sbom.cdx.json" > "$EXPECTED_SUMS"`;
+    const buildList = `printf '%s  %s\\n%s  %s\\n%s  %s\\n%s  %s\\n' "$EXPECTED_TGZ_SHA256" "$EXPECTED_TGZ" "$EXPECTED_SBOM_SHA256" "causoryn-sbom.cdx.json" "$EXPECTED_ZIP_SHA256" "$EXPECTED_ZIP" "$EXPECTED_MARKETPLACE_SHA256" "causoryn-zcode-marketplace.json" > "$EXPECTED_SUMS"`;
     const byteCompare = 'cmp -s "$EXPECTED_SUMS" release-artifacts/SHA256SUMS.txt';
     const localCheck = 'sha256sum --strict -c "$EXPECTED_SUMS"';
     for (const fragment of [
       "^[0-9a-f]{64}$",
       'EXPECTED_TGZ="causoryn-${RELEASE_TAG#v}.tgz"',
+      'EXPECTED_ZIP="causoryn-zcode-plugin-${RELEASE_TAG#v}.zip"',
       '"$EXPECTED_TGZ_NAME" != "$EXPECTED_TGZ"',
+      '"$EXPECTED_ZIP_NAME" != "$EXPECTED_ZIP"',
       '"$ACTUAL_TGZ_SHA256" != "$EXPECTED_TGZ_SHA256"',
       '"$ACTUAL_SBOM_SHA256" != "$EXPECTED_SBOM_SHA256"',
+      '"$ACTUAL_ZIP_SHA256" != "$EXPECTED_ZIP_SHA256"',
+      '"$ACTUAL_MARKETPLACE_SHA256" != "$EXPECTED_MARKETPLACE_SHA256"',
       'EXPECTED_SUMS="$RUNNER_TEMP/',
       buildList,
       byteCompare,
@@ -1060,41 +1174,101 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
         EXPECTED_TGZ_NAME: fx.tgzName,
         EXPECTED_TGZ_SHA256: fx.tgzSha256,
         EXPECTED_SBOM_SHA256: fx.sbomSha256,
+        EXPECTED_ZIP_NAME: fx.zipName,
+        EXPECTED_ZIP_SHA256: fx.zipSha256,
+        EXPECTED_MARKETPLACE_SHA256: fx.marketplaceSha256,
         RUNNER_TEMP: fx.root,
       });
-      try {
-        // 1. digests step writes the three outputs for consistent artifacts.
-        const ok = fresh();
-        const outputFile = path.join(ok.root, "github-output.txt");
+      const runDigests = (fx: ReleaseArtifactFixture): BashStepResult & { readonly outputs: string } => {
+        const outputFile = path.join(fx.root, "github-output.txt");
         writeFileSync(outputFile, "", "utf8");
-        const digests = runBashStep(digestsRun, ok.root, { RELEASE_TAG: "v9.8.7", GITHUB_OUTPUT: outputFile });
+        const result = runBashStep(digestsRun, fx.root, { RELEASE_TAG: `v${fx.version}`, GITHUB_OUTPUT: outputFile });
+        return { ...result, outputs: readFileSync(outputFile, "utf8") };
+      };
+      try {
+        // 1. digests step writes the six outputs for consistent artifacts.
+        const ok = fresh();
+        const digests = runDigests(ok);
         expect(digests.status, digests.stderr).toBe(0);
-        expect(readFileSync(outputFile, "utf8").split(/\r?\n/).filter(Boolean)).toEqual([
+        expect(digests.outputs.split(/\r?\n/).filter(Boolean)).toEqual([
           `tarball_name=${ok.tgzName}`,
           `tarball_sha256=${ok.tgzSha256}`,
           `sbom_sha256=${ok.sbomSha256}`,
+          `zcode_zip_name=${ok.zipName}`,
+          `zcode_zip_sha256=${ok.zipSha256}`,
+          `zcode_marketplace_sha256=${ok.marketplaceSha256}`,
         ]);
 
-        // 2. digests step refuses a SHA256SUMS.txt that omits the tarball line.
+        // 2. digests step refuses a SHA256SUMS.txt that omits the tarball line or a ZCode line.
         const missingLine = fresh();
         writeFileSync(
           path.join(artifactsDir(missingLine), "SHA256SUMS.txt"),
-          `${missingLine.sbomSha256}  causoryn-sbom.cdx.json\n`,
+          `${missingLine.sbomSha256}  causoryn-sbom.cdx.json\n${missingLine.zipSha256}  ${missingLine.zipName}\n${missingLine.marketplaceSha256}  ${ZCODE_MARKETPLACE_NAME}\n`,
           "utf8",
         );
-        const missingOut = path.join(missingLine.root, "github-output.txt");
-        writeFileSync(missingOut, "", "utf8");
-        expectRejected(
-          runBashStep(digestsRun, missingLine.root, { RELEASE_TAG: "v9.8.7", GITHUB_OUTPUT: missingOut }),
-          /SHA256SUMS\.txt does not list exactly/,
+        const missingResult = runDigests(missingLine);
+        expectRejected(missingResult, /SHA256SUMS\.txt does not list exactly/);
+        expect(missingResult.outputs).toBe("");
+        const oldFormat = fresh();
+        writeFileSync(
+          path.join(artifactsDir(oldFormat), "SHA256SUMS.txt"),
+          `${oldFormat.tgzSha256}  ${oldFormat.tgzName}\n${oldFormat.sbomSha256}  causoryn-sbom.cdx.json\n`,
+          "utf8",
         );
-        expect(readFileSync(missingOut, "utf8")).toBe("");
+        const oldFormatResult = runDigests(oldFormat);
+        expectRejected(oldFormatResult, /SHA256SUMS\.txt does not list exactly/);
+        expect(oldFormatResult.outputs).toBe("");
+
+        // 2b. digests step refuses a missing or misnamed ZCode zip, a missing marketplace, and a
+        // marketplace that pins another zip (other sha256 or other URL), with no outputs written.
+        const noZip = fresh();
+        rmSync(path.join(artifactsDir(noZip), noZip.zipName));
+        const noZipResult = runDigests(noZip);
+        expectRejected(noZipResult, /Expected exactly release-artifacts\/causoryn-zcode-plugin-9\.8\.7\.zip/);
+        expect(noZipResult.outputs).toBe("");
+        const wrongZipName = fresh();
+        writeFileSync(path.join(artifactsDir(wrongZipName), "causoryn-zcode-plugin-9.8.6.zip"), "old\n", "utf8");
+        rmSync(path.join(artifactsDir(wrongZipName), wrongZipName.zipName));
+        expectRejected(runDigests(wrongZipName), /Expected exactly release-artifacts\/causoryn-zcode-plugin-9\.8\.7\.zip/);
+        const noMarketplace = fresh();
+        rmSync(path.join(artifactsDir(noMarketplace), ZCODE_MARKETPLACE_NAME));
+        const noMarketplaceResult = runDigests(noMarketplace);
+        expectRejected(noMarketplaceResult, /causoryn-zcode-marketplace\.json/);
+        expect(noMarketplaceResult.outputs).toBe("");
+        const otherSha = rewriteFixtureMarketplace(
+          fresh(),
+          zcodeMarketplaceBody("9.8.7", zcodeZipReleaseUrl("9.8.7"), "0".repeat(64)),
+        );
+        const otherShaResult = runDigests(otherSha);
+        expectRejected(otherShaResult, /does not pin causoryn-zcode-plugin-9\.8\.7\.zip/);
+        expect(otherShaResult.outputs).toBe("");
+        const otherUrlFx = fresh();
+        const otherUrl = rewriteFixtureMarketplace(
+          otherUrlFx,
+          zcodeMarketplaceBody("9.8.7", zcodeZipReleaseUrl("9.8.6"), otherUrlFx.zipSha256),
+        );
+        expectRejected(runDigests(otherUrl), /does not pin causoryn-zcode-plugin-9\.8\.7\.zip/);
+        const twoPluginsFx = fresh();
+        const twoPlugins = rewriteFixtureMarketplace(
+          twoPluginsFx,
+          `${JSON.stringify({
+            name: "causoryn",
+            plugins: [
+              JSON.parse(zcodeMarketplaceBody("9.8.7", zcodeZipReleaseUrl("9.8.7"), twoPluginsFx.zipSha256)).plugins[0],
+              { name: "causoryn-extra", source: "./x", version: "9.8.7" },
+            ],
+          })}\n`,
+        );
+        expectRejected(runDigests(twoPlugins), /does not pin causoryn-zcode-plugin-9\.8\.7\.zip/);
 
         // 3. re-verify step passes untouched artifacts and rejects a tarball changed during the smoke test.
         const reverifyEnv = (fx: ReleaseArtifactFixture): Record<string, string> => ({
           TGZ_NAME: fx.tgzName,
           TGZ_SHA256: fx.tgzSha256,
           SBOM_SHA256: fx.sbomSha256,
+          ZIP_NAME: fx.zipName,
+          ZIP_SHA256: fx.zipSha256,
+          MARKETPLACE_SHA256: fx.marketplaceSha256,
           RUNNER_TEMP: fx.root,
         });
         const untouched = fresh();
@@ -1106,9 +1280,18 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
           runBashStep(reverifyRun, changedDuringSmoke.root, reverifyEnv(changedDuringSmoke)),
           /FAILED/,
         );
+        for (const name of ["zip", "marketplace"] as const) {
+          const zcodeChanged = fresh();
+          const file = name === "zip" ? zcodeChanged.zipName : ZCODE_MARKETPLACE_NAME;
+          writeFileSync(path.join(artifactsDir(zcodeChanged), file), "changed\n", "utf8");
+          expectRejected(runBashStep(reverifyRun, zcodeChanged.root, reverifyEnv(zcodeChanged)), /FAILED/);
+        }
         const extraFile = fresh();
         writeFileSync(path.join(artifactsDir(extraFile), "extra.txt"), "x\n", "utf8");
         expectRejected(runBashStep(reverifyRun, extraFile.root, reverifyEnv(extraFile)), /must contain exactly/);
+        const zipGone = fresh();
+        rmSync(path.join(artifactsDir(zipGone), zipGone.zipName));
+        expectRejected(runBashStep(reverifyRun, zipGone.root, reverifyEnv(zipGone)), /FAILED|must contain exactly/);
 
         // 4. publish verification accepts the exact build output ...
         const good = fresh();
@@ -1116,39 +1299,82 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
         expect(publishOk.status, publishOk.stderr).toBe(0);
 
         // ... and rejects a self-consistent bundle that differs from the build output
-        // (tarball and SHA256SUMS.txt both replaced, so `sha256sum -c` alone would pass):
+        // (an artifact and SHA256SUMS.txt both replaced, so `sha256sum -c` alone would pass):
         const swapped = fresh();
         const swappedBody = "swapped tarball\n";
         writeFileSync(path.join(artifactsDir(swapped), swapped.tgzName), swappedBody, "utf8");
         writeFileSync(
           path.join(artifactsDir(swapped), "SHA256SUMS.txt"),
-          `${sha256Hex(swappedBody)}  ${swapped.tgzName}\n${swapped.sbomSha256}  causoryn-sbom.cdx.json\n`,
+          expectedSumsRecords({ ...swapped, tgzSha256: sha256Hex(swappedBody) }),
           "utf8",
         );
         expectRejected(runBashStep(publishRun, swapped.root, publishEnv(swapped)), /Tarball digest mismatch/);
+        const swappedZip = fresh();
+        const swappedZipBody = "swapped zcode zip\n";
+        writeFileSync(path.join(artifactsDir(swappedZip), swappedZip.zipName), swappedZipBody, "utf8");
+        writeFileSync(
+          path.join(artifactsDir(swappedZip), "SHA256SUMS.txt"),
+          expectedSumsRecords({ ...swappedZip, zipSha256: sha256Hex(swappedZipBody) }),
+          "utf8",
+        );
+        expectRejected(runBashStep(publishRun, swappedZip.root, publishEnv(swappedZip)), /ZCode zip digest mismatch/);
+        const swappedMarketplaceFx = fresh();
+        const swappedMarketplace = rewriteFixtureMarketplace(
+          swappedMarketplaceFx,
+          zcodeMarketplaceBody("9.8.7", "https://example.invalid/evil.zip", swappedMarketplaceFx.zipSha256),
+        );
+        expectRejected(
+          runBashStep(publishRun, swappedMarketplace.root, publishEnv(swappedMarketplaceFx)),
+          /ZCode marketplace digest mismatch/,
+        );
 
-        // ... a SHA256SUMS.txt that does not list the tarball:
+        // ... a SHA256SUMS.txt that does not list the tarball, or still has the old two-record format:
         const unlisted = fresh();
         writeFileSync(
           path.join(artifactsDir(unlisted), "SHA256SUMS.txt"),
-          `${unlisted.sbomSha256}  causoryn-sbom.cdx.json\n`,
+          expectedSumsRecords(unlisted).split("\n").slice(1).join("\n"),
           "utf8",
         );
         expectRejected(runBashStep(publishRun, unlisted.root, publishEnv(unlisted)), /SHA256SUMS\.txt does not list exactly/);
+        const twoRecords = fresh();
+        writeFileSync(
+          path.join(artifactsDir(twoRecords), "SHA256SUMS.txt"),
+          `${twoRecords.tgzSha256}  ${twoRecords.tgzName}\n${twoRecords.sbomSha256}  causoryn-sbom.cdx.json\n`,
+          "utf8",
+        );
+        expectRejected(runBashStep(publishRun, twoRecords.root, publishEnv(twoRecords)), /SHA256SUMS\.txt does not list exactly/);
 
-        // ... an extra file, a missing/invalid exported digest, and a tag/name mismatch:
+        // ... an extra or missing file, a missing/invalid exported digest, and a tag/name mismatch:
         const extra = fresh();
         writeFileSync(path.join(artifactsDir(extra), "causoryn-other.tgz"), "x\n", "utf8");
         expectRejected(runBashStep(publishRun, extra.root, publishEnv(extra)), /must contain exactly/);
+        const missingMarketplace = fresh();
+        rmSync(path.join(artifactsDir(missingMarketplace), ZCODE_MARKETPLACE_NAME));
+        expectRejected(runBashStep(publishRun, missingMarketplace.root, publishEnv(missingMarketplace)), /must contain exactly/);
         const noOutputs = fresh();
         expectRejected(
           runBashStep(publishRun, noOutputs.root, { ...publishEnv(noOutputs), EXPECTED_TGZ_SHA256: "" }),
           /did not export valid SHA-256 digests/,
         );
+        for (const key of ["EXPECTED_ZIP_SHA256", "EXPECTED_MARKETPLACE_SHA256"] as const) {
+          const noZcodeOutput = fresh();
+          expectRejected(
+            runBashStep(publishRun, noZcodeOutput.root, { ...publishEnv(noZcodeOutput), [key]: "not-a-digest" }),
+            /did not export valid SHA-256 digests/,
+          );
+        }
         const wrongTag = fresh();
         expectRejected(
           runBashStep(publishRun, wrongTag.root, { ...publishEnv(wrongTag), RELEASE_TAG: "v9.8.8" }),
           /Tarball identity mismatch/,
+        );
+        const wrongZipOutput = fresh();
+        expectRejected(
+          runBashStep(publishRun, wrongZipOutput.root, {
+            ...publishEnv(wrongZipOutput),
+            EXPECTED_ZIP_NAME: "causoryn-zcode-plugin-9.8.6.zip",
+          }),
+          /ZCode zip identity mismatch/,
         );
       } finally {
         for (const fx of fixtures) rmSync(fx.root, { recursive: true, force: true });
@@ -1158,7 +1384,7 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
   );
 
   it.runIf(GNU_BASH_AVAILABLE)(
-    "CAU-11: the digests and publish steps reject a SHA256SUMS.txt that is not byte-for-byte the two expected records, and sha256sum never reads a path the list names",
+    "CAU-11: the digests and publish steps reject a SHA256SUMS.txt that is not byte-for-byte the four expected records, and sha256sum never reads a path the list names",
     () => {
       const { doc } = loadWorkflow(RELEASE_WORKFLOW_PATH, ".github/workflows/release.yml");
       const digestsRun = (doc.jobs?.["build-and-pack"]?.steps ?? []).find((s) => s.id === "digests")?.run ?? "";
@@ -1173,19 +1399,21 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
         return fx;
       };
       const sumsPath = (fx: ReleaseArtifactFixture): string => path.join(fx.root, "release-artifacts", "SHA256SUMS.txt");
-      const expectedRecords = (fx: ReleaseArtifactFixture): string =>
-        `${fx.tgzSha256}  ${fx.tgzName}\n${fx.sbomSha256}  causoryn-sbom.cdx.json\n`;
+      const expectedRecords = expectedSumsRecords;
       const publishEnv = (fx: ReleaseArtifactFixture): Record<string, string> => ({
         RELEASE_TAG: "v9.8.7",
         EXPECTED_TGZ_NAME: fx.tgzName,
         EXPECTED_TGZ_SHA256: fx.tgzSha256,
         EXPECTED_SBOM_SHA256: fx.sbomSha256,
+        EXPECTED_ZIP_NAME: fx.zipName,
+        EXPECTED_ZIP_SHA256: fx.zipSha256,
+        EXPECTED_MARKETPLACE_SHA256: fx.marketplaceSha256,
         RUNNER_TEMP: fx.root,
       });
       /**
-       * Both expected records plus a third one with no trailing newline: `wc -l` still
-       * counts 2 and both expected lines are present, so only a byte-exact comparison
-       * catches it. The third record names a file outside release-artifacts/ that a
+       * All four expected records plus a fifth one with no trailing newline: `wc -l` still
+       * counts 4 and every expected line is present, so only a byte-exact comparison
+       * catches it. The fifth record names a file outside release-artifacts/ that a
        * `sha256sum -c` over this list would open.
        */
       const withUnterminatedExtraRecord = (fx: ReleaseArtifactFixture): void => {
@@ -1194,13 +1422,15 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
         writeFileSync(sumsPath(fx), `${expectedRecords(fx)}${sha256Hex(outsideBody)}  ../outside.txt`, "utf8");
       };
       try {
-        // Publish: the exact build output passes, and sha256sum reports only the two artifacts.
+        // Publish: the exact build output passes, and sha256sum reports only the four artifacts.
         const good = fresh();
         const ok = runBashStep(publishRun, good.root, publishEnv(good));
         expect(ok.status, ok.stderr).toBe(0);
         expect(ok.stdout.split(/\r?\n/).filter(Boolean)).toEqual([
           "causoryn-9.8.7.tgz: OK",
           "causoryn-sbom.cdx.json: OK",
+          "causoryn-zcode-plugin-9.8.7.zip: OK",
+          "causoryn-zcode-marketplace.json: OK",
         ]);
 
         // Publish: an unterminated extra record is rejected before any checksum list is read.
@@ -1212,12 +1442,16 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
 
         // Publish: the right records in the wrong order, or with CRLF line ends, are not the build output.
         const reordered = fresh();
-        writeFileSync(
-          sumsPath(reordered),
-          `${reordered.sbomSha256}  causoryn-sbom.cdx.json\n${reordered.tgzSha256}  ${reordered.tgzName}\n`,
-          "utf8",
-        );
+        const [first = "", second = "", ...rest] = expectedRecords(reordered).split("\n");
+        writeFileSync(sumsPath(reordered), [second, first, ...rest].join("\n"), "utf8");
         expectRejected(runBashStep(publishRun, reordered.root, publishEnv(reordered)), /SHA256SUMS\.txt does not list exactly/);
+        const zcodeReordered = fresh();
+        const records = expectedRecords(zcodeReordered).split("\n");
+        writeFileSync(sumsPath(zcodeReordered), [records[0], records[1], records[3], records[2], ""].join("\n"), "utf8");
+        expectRejected(
+          runBashStep(publishRun, zcodeReordered.root, publishEnv(zcodeReordered)),
+          /SHA256SUMS\.txt does not list exactly/,
+        );
         const crlf = fresh();
         writeFileSync(sumsPath(crlf), expectedRecords(crlf).replace(/\n/g, "\r\n"), "utf8");
         expectRejected(runBashStep(publishRun, crlf.root, publishEnv(crlf)), /SHA256SUMS\.txt does not list exactly/);
@@ -1246,6 +1480,20 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
       (s.run ?? "").includes("gh release create"),
     );
     const run = ghReleaseStep?.run ?? "";
+    // The release carries the npm tarball, its checksums and SBOM, and the two ZCode assets.
+    const assetsBlock = /ASSETS=\(\n([\s\S]*?)\n\s*\)/.exec(run)?.[1] ?? "";
+    expect(
+      assetsBlock
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+    ).toEqual([
+      "release-artifacts/*.tgz",
+      "release-artifacts/SHA256SUMS.txt",
+      "release-artifacts/causoryn-sbom.cdx.json",
+      '"release-artifacts/causoryn-zcode-plugin-${RELEASE_TAG#v}.zip"',
+      "release-artifacts/causoryn-zcode-marketplace.json",
+    ]);
     for (const fragment of [
       "gh release view \"$RELEASE_TAG\" --repo \"$GH_REPO\" --json assets --jq '.assets[].name'",
       'gh release download "$RELEASE_TAG" --repo "$GH_REPO" --pattern "$name" --dir "$DOWNLOAD_DIR"',
@@ -1330,12 +1578,12 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
         log.filter((line) => line.startsWith("release upload ")).map((line) => path.basename(line.split(" ").pop() ?? ""));
 
       try {
-        // New release: a single `gh release create --verify-tag` with all three assets, no upload.
+        // New release: a single `gh release create --verify-tag` with all five assets, no upload.
         const created = runRelease(fresh(), null);
         expect(created.status, created.stderr).toBe(0);
         const createLine = created.log.find((line) => line.startsWith("release create v9.8.7 --repo owner/repo"));
         expect(createLine).toContain(
-          "release-artifacts/causoryn-9.8.7.tgz release-artifacts/SHA256SUMS.txt release-artifacts/causoryn-sbom.cdx.json",
+          "release-artifacts/causoryn-9.8.7.tgz release-artifacts/SHA256SUMS.txt release-artifacts/causoryn-sbom.cdx.json release-artifacts/causoryn-zcode-plugin-9.8.7.zip release-artifacts/causoryn-zcode-marketplace.json",
         );
         expect(createLine).toContain("--verify-tag");
         expect(createLine).not.toContain("--prerelease");
@@ -1345,7 +1593,9 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
         fixtures.push(pre);
         const prerelease = runRelease(pre, null, "v9.8.7-rc.1");
         expect(prerelease.status, prerelease.stderr).toBe(0);
-        expect(prerelease.log.find((line) => line.startsWith("release create"))).toContain("--prerelease");
+        const preCreate = prerelease.log.find((line) => line.startsWith("release create"));
+        expect(preCreate).toContain("--prerelease");
+        expect(preCreate).toContain("release-artifacts/causoryn-zcode-plugin-9.8.7-rc.1.zip");
 
         // Existing release with identical assets: nothing is uploaded again.
         const same = fresh();
@@ -1353,16 +1603,33 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
           [same.tgzName]: artifact(same, same.tgzName),
           "SHA256SUMS.txt": artifact(same, "SHA256SUMS.txt"),
           "causoryn-sbom.cdx.json": artifact(same, "causoryn-sbom.cdx.json"),
+          [same.zipName]: artifact(same, same.zipName),
+          [ZCODE_MARKETPLACE_NAME]: artifact(same, ZCODE_MARKETPLACE_NAME),
         });
         expect(identical.status, identical.stderr).toBe(0);
         expect(uploads(identical.log)).toEqual([]);
         expect(identical.log.some((line) => line.startsWith("release create"))).toBe(false);
 
-        // Existing release missing two assets: only those are uploaded.
+        // Existing release missing four assets: only those are uploaded.
         const partial = fresh();
         const partialRun = runRelease(partial, { [partial.tgzName]: artifact(partial, partial.tgzName) });
         expect(partialRun.status, partialRun.stderr).toBe(0);
-        expect(uploads(partialRun.log)).toEqual(["SHA256SUMS.txt", "causoryn-sbom.cdx.json"]);
+        expect(uploads(partialRun.log)).toEqual([
+          "SHA256SUMS.txt",
+          "causoryn-sbom.cdx.json",
+          "causoryn-zcode-plugin-9.8.7.zip",
+          ZCODE_MARKETPLACE_NAME,
+        ]);
+
+        // Existing release with only the ZCode assets missing: only those two are uploaded.
+        const zcodeMissing = fresh();
+        const zcodeMissingRun = runRelease(zcodeMissing, {
+          [zcodeMissing.tgzName]: artifact(zcodeMissing, zcodeMissing.tgzName),
+          "SHA256SUMS.txt": artifact(zcodeMissing, "SHA256SUMS.txt"),
+          "causoryn-sbom.cdx.json": artifact(zcodeMissing, "causoryn-sbom.cdx.json"),
+        });
+        expect(zcodeMissingRun.status, zcodeMissingRun.stderr).toBe(0);
+        expect(uploads(zcodeMissingRun.log)).toEqual(["causoryn-zcode-plugin-9.8.7.zip", ZCODE_MARKETPLACE_NAME]);
 
         // Existing asset with a different digest: the run fails and nothing is uploaded or replaced.
         const differs = fresh();
@@ -1370,6 +1637,13 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
         expectRejected(differsRun, /already exists with a different SHA-256/);
         expect(uploads(differsRun.log)).toEqual([]);
         expect(readFileSync(path.join(differsRun.releaseDir, differs.tgzName), "utf8")).toBe("different tarball\n");
+        const marketplaceDiffers = fresh();
+        const marketplaceDiffersRun = runRelease(marketplaceDiffers, {
+          [marketplaceDiffers.tgzName]: artifact(marketplaceDiffers, marketplaceDiffers.tgzName),
+          [ZCODE_MARKETPLACE_NAME]: "{}\n",
+        });
+        expectRejected(marketplaceDiffersRun, /causoryn-zcode-marketplace\.json already exists with a different SHA-256/);
+        expect(readFileSync(path.join(marketplaceDiffersRun.releaseDir, ZCODE_MARKETPLACE_NAME), "utf8")).toBe("{}\n");
       } finally {
         for (const fx of fixtures) rmSync(fx.root, { recursive: true, force: true });
       }
@@ -1483,13 +1757,17 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
     }
   });
 
-  it("generate-sbom.mjs writes SHA256SUMS.txt as exactly two `<sha256>  <name>` lines (tarball, SBOM) — the format release.yml matches with grep -Fx", async () => {
+  it("generate-sbom.mjs writes SHA256SUMS.txt as exactly four `<sha256>  <name>` lines (tarball, SBOM, ZCode zip, ZCode marketplace) — the format release.yml compares byte for byte — and refuses a missing or mismatched ZCode asset", async () => {
     const mod = (await import(new URL("../scripts/generate-sbom.mjs", import.meta.url).href)) as {
       readonly generateReleaseArtifacts: (options: { readonly repoRoot?: string; readonly artifactsDir: string }) => {
         readonly tgzName: string;
         readonly tgzSha: string;
         readonly sbomName: string;
         readonly sbomSha: string;
+        readonly zipName: string;
+        readonly zipSha: string;
+        readonly marketplaceName: string;
+        readonly marketplaceSha: string;
       };
     };
     const fakeRoot = mkdtempSync(path.join(os.tmpdir(), "causoryn-sbom-sums-"));
@@ -1505,13 +1783,40 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
       mkdirSync(artifactsDir);
       writeFileSync(path.join(artifactsDir, "causoryn-1.2.3.tgz"), "tarball\n", "utf8");
 
+      // Without the ZCode assets (build-zcode-plugin.mjs runs first) nothing is written.
+      expect(() => mod.generateReleaseArtifacts({ repoRoot: fakeRoot, artifactsDir })).toThrow(
+        /causoryn-zcode-plugin-1\.2\.3\.zip/,
+      );
+      expect(readdirSync(artifactsDir)).toEqual(["causoryn-1.2.3.tgz"]);
+      writeFileSync(path.join(artifactsDir, "causoryn-zcode-plugin-1.2.3.zip"), "zip\n", "utf8");
+      expect(() => mod.generateReleaseArtifacts({ repoRoot: fakeRoot, artifactsDir })).toThrow(
+        /causoryn-zcode-marketplace\.json/,
+      );
+      expect(readdirSync(artifactsDir).sort()).toEqual(["causoryn-1.2.3.tgz", "causoryn-zcode-plugin-1.2.3.zip"]);
+      writeFileSync(path.join(artifactsDir, "causoryn-zcode-marketplace.json"), "{}\n", "utf8");
+      // A zip for another version, or a second zip, is refused.
+      writeFileSync(path.join(artifactsDir, "causoryn-zcode-plugin-1.2.2.zip"), "old\n", "utf8");
+      expect(() => mod.generateReleaseArtifacts({ repoRoot: fakeRoot, artifactsDir })).toThrow(/exactly one ZCode zip/);
+      rmSync(path.join(artifactsDir, "causoryn-zcode-plugin-1.2.2.zip"));
+
       const res = mod.generateReleaseArtifacts({ repoRoot: fakeRoot, artifactsDir });
       expect(res.tgzName).toBe("causoryn-1.2.3.tgz");
       expect(res.tgzSha).toBe(sha256Hex("tarball\n"));
       expect(res.sbomName).toBe("causoryn-sbom.cdx.json");
       expect(res.sbomSha).toBe(sha256Hex(readFileSync(path.join(artifactsDir, "causoryn-sbom.cdx.json"))));
+      expect(res.zipName).toBe("causoryn-zcode-plugin-1.2.3.zip");
+      expect(res.zipSha).toBe(sha256Hex("zip\n"));
+      expect(res.marketplaceName).toBe("causoryn-zcode-marketplace.json");
+      expect(res.marketplaceSha).toBe(sha256Hex("{}\n"));
       expect(readFileSync(path.join(artifactsDir, "SHA256SUMS.txt"), "utf8")).toBe(
-        `${res.tgzSha}  causoryn-1.2.3.tgz\n${res.sbomSha}  causoryn-sbom.cdx.json\n`,
+        `${res.tgzSha}  causoryn-1.2.3.tgz\n${res.sbomSha}  causoryn-sbom.cdx.json\n${res.zipSha}  causoryn-zcode-plugin-1.2.3.zip\n${res.marketplaceSha}  causoryn-zcode-marketplace.json\n`,
+      );
+
+      // A zip named for another version than the tarball is refused.
+      rmSync(path.join(artifactsDir, "causoryn-zcode-plugin-1.2.3.zip"));
+      writeFileSync(path.join(artifactsDir, "causoryn-zcode-plugin-1.2.4.zip"), "zip\n", "utf8");
+      expect(() => mod.generateReleaseArtifacts({ repoRoot: fakeRoot, artifactsDir })).toThrow(
+        /causoryn-zcode-plugin-1\.2\.3\.zip/,
       );
     } finally {
       rmSync(fakeRoot, { recursive: true, force: true });

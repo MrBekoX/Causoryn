@@ -1,0 +1,33 @@
+#!/bin/sh
+# Causoryn launcher for the repository-root Antigravity plugin
+# (mcp_config.json: "command": "scripts/causoryn-antigravity"). Antigravity
+# joins this relative command to the plugin root. Windows hosts run
+# causoryn-antigravity.cmd next to this file instead.
+#
+# It enters the plugin root (the parent of this file's directory) before
+# anything is looked up, so PATH is searched from there: an empty, "." or
+# other relative PATH entry can never select an npx or node from the analyzed
+# repository or from the directory Antigravity was started in. No external
+# command runs before the cd (${0%/*} instead of dirname, which is itself
+# found through PATH), and CDPATH is cleared so cd neither searches it nor
+# prints the directory.
+#
+# npm's prefix is the plugin's data directory, which Antigravity exports as
+# PLUGIN_DATA, so npm reads no .npmrc, node_modules or node_modules/.bin of a
+# project. A missing, empty, relative or network (//host) value is refused
+# with exit 2; the value is passed to npx as one argument, never parsed
+# again. The manifest arguments (the pinned package and the server's flags)
+# are constant and forwarded as they are. Nothing is written to stdout, which
+# carries the MCP protocol.
+refuse() {
+  printf '%s\n' "[causoryn-antigravity] refusing to start: PLUGIN_DATA must be an absolute local path; Antigravity sets it to the plugin's data directory" >&2
+  exit 2
+}
+unset CDPATH
+cd -- "${0%/*}/.." || exit 2
+case ${PLUGIN_DATA-} in
+  //*) refuse ;;
+  /*) ;;
+  *) refuse ;;
+esac
+exec npx -y --ignore-scripts --prefix "$PLUGIN_DATA" "$@"

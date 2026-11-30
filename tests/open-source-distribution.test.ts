@@ -1,6 +1,7 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,6 +14,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -22,6 +24,14 @@ import {
   SERVER_VERSION,
   TOOL_NAMES,
 } from "@causoryn/mcp-server";
+
+import {
+  codexServerEnv,
+  codexSpawnForm,
+  openStdioSession,
+  resolveCodexPluginCommand,
+  type CodexManifestEntry,
+} from "./helpers/codex-plugin-launch.js";
 
 /**
  * K-021 Açık Kaynak Çoklu-Host Dağıtım Sözleşme ve Uçtan Uca Paket Testi.
@@ -120,6 +130,32 @@ function readJsonObject(absPath: string): Record<string, unknown> {
 
 function sha256File(filePath: string): string {
   return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+/** Mode of every regular file in a `.tgz`, by entry name, read from its tar headers (ustar and pax `path`). */
+function tarEntryModes(tgzPath: string): Map<string, number> {
+  const tar = gunzipSync(readFileSync(tgzPath));
+  const modes = new Map<string, number>();
+  let offset = 0;
+  let paxPath: string | undefined;
+  while (offset + 512 <= tar.length) {
+    const header = tar.subarray(offset, offset + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const field = (start: number, length: number): string =>
+      header.subarray(start, start + length).toString("utf8").replace(/\0[\s\S]*$/, "");
+    const size = Number.parseInt(field(124, 12).trim() || "0", 8);
+    const type = field(156, 1);
+    const prefix = field(345, 155);
+    const name = paxPath ?? (prefix.length > 0 ? `${prefix}/${field(0, 100)}` : field(0, 100));
+    paxPath = undefined;
+    if (type === "x") {
+      paxPath = /\d+ path=([^\n]*)\n/.exec(tar.subarray(offset + 512, offset + 512 + size).toString("utf8"))?.[1];
+    } else if (type === "0" || type === "") {
+      modes.set(name, Number.parseInt(field(100, 8).trim() || "0", 8));
+    }
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  return modes;
 }
 
 function isCausorynPackageAlreadyStaged(): boolean {
@@ -606,18 +642,24 @@ describe("2. Repo-root & packages/causoryn 4-host manifests (0.3.2 parity + zero
     }
     expect(rootAgyPlugin["version"]).toBe(SERVER_VERSION);
 
-    // npx runs from the plugin root with npm's prefix pinned to the plugin's
-    // data directory, so the analyzed project's .npmrc, node_modules and
-    // node_modules/.bin never resolve the server (tests/host-manifest-launch-safety.test.ts).
+    // The root launcher (joined to the plugin root by Antigravity; never a
+    // PATH lookup from Antigravity's directory) enters the plugin root and
+    // runs npx with --ignore-scripts and npm's prefix pinned to PLUGIN_DATA,
+    // which it reads from the environment, so the analyzed project's .npmrc,
+    // node_modules and node_modules/.bin never resolve the server
+    // (tests/antigravity-root-launcher.test.ts,
+    // tests/host-manifest-launch-safety.test.ts). Only constant arguments.
     const rootAgyMcp = readJsonObject(path.join(REPO_ROOT, "mcp_config.json"));
     const agyServers = rootAgyMcp["mcpServers"] as Record<string, Record<string, unknown>>;
-    expect(agyServers["causoryn"]?.["command"]).toBe("npx");
+    expect(agyServers["causoryn"]?.["command"]).toBe("scripts/causoryn-antigravity");
     expect(agyServers["causoryn"]?.["cwd"]).toBe(ANTIGRAVITY_PLUGIN_ROOT_TOKEN);
+    expect(agyServers["causoryn"]?.["env"]).toBeUndefined();
+    for (const launcher of ["causoryn-antigravity", "causoryn-antigravity.cmd"]) {
+      const bytes = readFileSync(path.join(REPO_ROOT, "scripts", launcher));
+      expect(bytes.includes(0x0d), `scripts/${launcher} contains CR bytes`).toBe(false);
+      expect(bytes.toString("utf8")).toContain("--ignore-scripts --prefix");
+    }
     expect(agyServers["causoryn"]?.["args"]).toEqual([
-      "-y",
-      "--ignore-scripts",
-      "--prefix",
-      ANTIGRAVITY_PLUGIN_DATA_TOKEN,
       "causoryn@0.3.2",
       "mcp",
       "--allow-cwd",
@@ -699,6 +741,8 @@ describe("2. Repo-root & packages/causoryn 4-host manifests (0.3.2 parity + zero
       `${CLAUDE_PLUGIN_ROOT_TOKEN}/scripts/plugin-mcp-launcher.mjs`,
       "--expected-version",
       "0.3.2",
+      "--project-dir",
+      "${CLAUDE_PROJECT_DIR}",
       "--allow-cwd",
       "--auto-data-dir",
       "--client",
@@ -712,26 +756,28 @@ describe("2. Repo-root & packages/causoryn 4-host manifests (0.3.2 parity + zero
 
     const codexMcp = readJsonObject(path.join(PKG_DIR, ".codex-plugin", "mcp.json"));
     const codexServers = codexMcp["mcpServers"] as Record<string, Record<string, unknown>>;
-    // Codex expands no variables and sends no MCP roots, so the server runs in
-    // the session directory (no cwd) and an inline bootstrap reaches the
-    // installed launcher by an absolute CODEX_HOME path; no npx, no project
-    // npm context (tests/host-manifest-launch-safety.test.ts pins the bootstrap).
-    expect(codexServers["causoryn"]?.["command"]).toBe("node");
-    expect(codexServers["causoryn"]?.["cwd"]).toBeUndefined();
+    // Codex expands no variables and resolves a bare command through PATH from
+    // its own cwd, so the manifest runs the plugin-root launcher relative to
+    // the plugin root ("cwd": "."; Windows picks the sibling .cmd through
+    // PATHEXT). The server runs in the plugin root and takes the project from
+    // the tool-call sandbox state, not from its cwd; no npx, no project npm
+    // context (tests/host-manifest-launch-safety.test.ts pins the form).
+    expect(codexServers["causoryn"]?.["command"]).toBe("./scripts/causoryn-plugin");
+    expect(codexServers["causoryn"]?.["cwd"]).toBe(".");
+    for (const launcher of ["causoryn-plugin", "causoryn-plugin.cmd"]) {
+      expect(existsSync(path.join(PKG_DIR, "scripts", launcher)), `scripts/${launcher}`).toBe(true);
+    }
     expect(codexServers["causoryn"]?.["env_vars"]).toEqual(["CODEX_HOME"]);
-    // Keeps cmd.exe (inside a .cmd/.bat node shim) and libuv from searching the project.
+    // Keeps cmd.exe and libuv in the server from searching the current directory for a command.
     expect(codexServers["causoryn"]?.["env"]).toEqual({ NoDefaultCurrentDirectoryInExePath: "1" });
     expect(codexServers["causoryn"]?.["startup_timeout_sec"]).toBe(30);
-    const codexArgs = codexServers["causoryn"]?.["args"] as string[];
-    expect(codexArgs.slice(0, 2)).toEqual(["--input-type=module", "--eval"]);
-    expect(codexArgs.slice(3)).toEqual([
-      "--",
+    expect(codexServers["causoryn"]?.["args"]).toEqual([
       "--expected-version",
       "0.3.2",
-      "--allow-cwd",
       "--auto-data-dir",
       "--client",
       "codex",
+      "--bind-codex-sandbox-cwd",
     ]);
 
     const pkgAgyPlugin = readJsonObject(path.join(PKG_DIR, "plugin.json"));
@@ -743,11 +789,14 @@ describe("2. Repo-root & packages/causoryn 4-host manifests (0.3.2 parity + zero
 
     const pkgAgyMcp = readJsonObject(path.join(PKG_DIR, "mcp_config.json"));
     const pkgAgyServers = pkgAgyMcp["mcpServers"] as Record<string, Record<string, unknown>>;
-    expect(pkgAgyServers["causoryn"]?.["command"]).toBe("node");
+    // Antigravity joins a relative command to the plugin root (no PATH
+    // lookup; on Windows PATHEXT selects the sibling .cmd), and the launcher
+    // enters the plugin root before it looks node up. Only constant
+    // arguments: the .cmd launcher's %* is parsed by cmd.exe again.
+    expect(pkgAgyServers["causoryn"]?.["command"]).toBe("scripts/causoryn-plugin");
     expect(pkgAgyServers["causoryn"]?.["cwd"]).toBe(ANTIGRAVITY_PLUGIN_ROOT_TOKEN);
-    // Anchored at the plugin root, so the host's working directory never selects the launcher:
+    expect(pkgAgyServers["causoryn"]?.["env"]).toBeUndefined();
     expect(pkgAgyServers["causoryn"]?.["args"]).toEqual([
-      `${ANTIGRAVITY_PLUGIN_ROOT_TOKEN}/scripts/plugin-mcp-launcher.mjs`,
       "--expected-version",
       "0.3.2",
       "--allow-cwd",
@@ -925,6 +974,8 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
       expect(files).toContain("dist/typescript-lib/lib.es2022.full.d.ts");
       expect(files).toContain("scripts/lib/node-version-guard.mjs");
       expect(files).toContain("scripts/lib/asset-root.mjs");
+      expect(files).toContain("scripts/causoryn-plugin");
+      expect(files).toContain("scripts/causoryn-plugin.cmd");
       expect(files).toContain("native/python-worker/worker.py");
       expect(files).toContain("native/go-worker/cmd/worker/main.go");
       expect(files).toContain("native/rust-worker/Cargo.toml");
@@ -973,9 +1024,26 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
         "scripts/plugin-mcp-launcher.mjs",
         "scripts/lib/node-version-guard.mjs",
         "scripts/lib/asset-root.mjs",
+        "scripts/causoryn-plugin",
+        "scripts/causoryn-plugin.cmd",
       ]) {
         const scriptBytes = readFileSync(path.join(unpackedPkg, relScript));
         expect(scriptBytes.includes(0x0d), `${relScript} contains CR bytes in tarball`).toBe(false);
+      }
+
+      // The Codex plugin runs scripts/causoryn-plugin directly on POSIX, so its
+      // tar header must carry the exec bit. npm keeps the file's mode, which
+      // only a POSIX checkout has (git mode 100755); release packs on Linux.
+      const packedModes = tarEntryModes(
+        path.join(
+          sandbox,
+          "pack-out",
+          readdirSync(path.join(sandbox, "pack-out")).find((name) => name.endsWith(".tgz")) ?? "",
+        ),
+      );
+      expect(packedModes.has("package/scripts/causoryn-plugin")).toBe(true);
+      if (process.platform !== "win32") {
+        expect((packedModes.get("package/scripts/causoryn-plugin") ?? 0) & 0o111).toBe(0o111);
       }
 
       // Deterministic Release Roslyn DLL binary scan: zero local user paths or .pdb references
@@ -1212,6 +1280,108 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
             });
       expect(globalRun.status, globalRun.stderr).toBe(0);
       expect(globalRun.stdout).toContain(SERVER_VERSION);
+    },
+  );
+
+  /**
+   * The Codex plugin: the packed package installed in Codex's plugin cache
+   * layout under CODEX_HOME, its manifest command resolved and started the
+   * way Codex does it (cwd "." against the plugin root; on Windows the
+   * sibling `.cmd` through PATHEXT, run by cmd.exe), must serve the project
+   * Codex reports in each tool call's `codex/sandbox-state` metadata and
+   * index it (the first tool call starts indexing). The server's worker
+   * threads inherit node's options (an earlier `--input-type=module` form
+   * passed the handshake but the index never became ready), so this indexes
+   * for real.
+   *
+   * Depends on the server flag `--bind-codex-sandbox-cwd`; until the server
+   * implements it, the server refuses the unknown flag and this test fails.
+   */
+  it.runIf(bundlePresent)(
+    "Codex plugin: the packed manifest's plugin-root launcher serves and indexes the project from the tool-call sandbox state",
+    { timeout: 180_000 },
+    async () => {
+      const sandbox = createTempDir("tgz-codex-e2e");
+      const unpackedPkg = packAndUnpackCausorynTarball(sandbox);
+      const manifest = readJsonObject(path.join(unpackedPkg, ".codex-plugin", "mcp.json")) as {
+        mcpServers: Record<string, CodexManifestEntry>;
+      };
+      const entry = manifest.mcpServers["causoryn"];
+      if (entry === undefined) throw new Error("no causoryn server in the packed Codex manifest");
+      const version = entry.args[entry.args.indexOf("--expected-version") + 1] ?? "";
+      const codexHome = path.join(sandbox, "codex-home");
+      const installRoot = path.join(codexHome, "plugins", "cache", "causoryn", "causoryn", version);
+      mkdirSync(path.dirname(installRoot), { recursive: true });
+      cpSync(unpackedPkg, installRoot, { recursive: true });
+
+      const fakeHome = path.join(sandbox, "fake-home");
+      const project = path.join(sandbox, "project");
+      for (const dir of [fakeHome, path.join(project, "src")]) mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "codex-project", version: "1.0.0" }));
+      writeFileSync(path.join(project, "src", "codex-probe.ts"), "export function codexIndexProbe(): number {\n  return 1;\n}\n");
+      const codexProcess: NodeJS.ProcessEnv = {};
+      for (const [key, value] of Object.entries(process.env)) {
+        if (/^npm_/i.test(key) || /^NoDefaultCurrentDirectoryInExePath$/i.test(key) || key === "CLAUDE_CONFIG_DIR") continue;
+        if (/^(HOME|USERPROFILE|CODEX_HOME)$/i.test(key)) continue;
+        codexProcess[key] = value;
+      }
+      Object.assign(codexProcess, { HOME: fakeHome, USERPROFILE: fakeHome, CODEX_HOME: codexHome });
+      const env = codexServerEnv(codexProcess, entry);
+
+      const resolved = resolveCodexPluginCommand(installRoot, entry, env);
+      // PATHEXT spells extensions in upper case; Windows paths ignore case.
+      const launcherRel = path.relative(installRoot, resolved.file).split(path.sep).join("/");
+      expect(process.platform === "win32" ? launcherRel.toLowerCase() : launcherRel).toBe(
+        process.platform === "win32" ? "scripts/causoryn-plugin.cmd" : "scripts/causoryn-plugin",
+      );
+      const session = openStdioSession(codexSpawnForm(resolved.file, entry.args), resolved.cwd, env);
+      try {
+        const init = await session.request("initialize", {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "causoryn-codex-test", version: "0.1.0" },
+        });
+        const initResult = init.result as
+          | { serverInfo?: { name?: string }; capabilities?: { experimental?: Record<string, unknown> } }
+          | undefined;
+        expect(initResult?.serverInfo?.name, JSON.stringify(init)).toBe(SERVER_NAME);
+        expect(initResult?.capabilities?.experimental?.["codex/sandbox-state"], JSON.stringify(init)).toBeDefined();
+        session.notify("notifications/initialized");
+
+        const meta = { "codex/sandbox-state": { sandboxCwd: pathToFileURL(project).href } };
+        type FoundResult = {
+          structuredContent?: { status?: string; data?: { hits?: Array<{ qualifiedName?: string; relativePath?: string }> } };
+        };
+        let found: FoundResult | undefined;
+        const hasProbe = (result: FoundResult | undefined): boolean =>
+          result?.structuredContent?.status === "ok" &&
+          result.structuredContent.data?.hits?.some(
+            (hit) => hit.qualifiedName?.includes("codexIndexProbe") === true && hit.relativePath === "src/codex-probe.ts",
+          ) === true;
+        // The first tool call binds the project and starts indexing; retry
+        // (bounded) until the index answers.
+        const deadline = Date.now() + 150_000;
+        while (!hasProbe(found) && Date.now() < deadline) {
+          const response = await session.request(
+            "tools/call",
+            { name: "causoryn_find_symbols", arguments: { query: "codexIndexProbe" }, _meta: meta },
+            60_000,
+          );
+          found = response.result as FoundResult | undefined;
+          if (!hasProbe(found)) await new Promise((resolve) => setTimeout(resolve, 1_000));
+        }
+        expect(hasProbe(found), JSON.stringify(found)).toBe(true);
+        const status = await session.request("tools/call", { name: "causoryn_status", arguments: {}, _meta: meta });
+        const statusResult = status.result as
+          | { structuredContent?: { data?: { summary?: { snapshotState?: string } } } }
+          | undefined;
+        expect(statusResult?.structuredContent?.data?.summary?.snapshotState, JSON.stringify(status)).toBe("ready");
+        await session.close();
+      } finally {
+        session.kill();
+      }
+      // stdout carried only JSON-RPC frames.
+      for (const line of session.stdoutLines) expect(JSON.parse(line)).toHaveProperty("jsonrpc", "2.0");
     },
   );
 

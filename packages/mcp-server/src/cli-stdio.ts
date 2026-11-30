@@ -1,6 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { createCausorynContext, type CausorynContext } from "./context.js";
+import { logLine } from "./log-escape.js";
 import {
   attachMcpRootsWorkspaceBinder,
   buildWorkspaceAutoConfig,
@@ -13,6 +14,7 @@ import {
   type ParsedMcpCliArgs,
 } from "./runtime-cli.js";
 import { createCausorynMcpServer, type BeforeToolCallContext } from "./server.js";
+import { describeStartupError, refuseStartup } from "./startup-refusal.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
 /**
@@ -20,6 +22,11 @@ import { SERVER_NAME, SERVER_VERSION } from "./version.js";
  *
  * stdout discipline: this process writes ONLY MCP JSON-RPC frames to stdout;
  * all logs are written to stderr via `console.error`.
+ *
+ * A fatal startup error (CLI arguments, CAUSORYN_CONFIG, settings, workspace
+ * preparation) goes through `refuseStartup`: the stderr line as before, then
+ * JSON-RPC error -32000 answers until the host's `initialize` is answered, and
+ * exit code 2 (see startup-refusal.ts).
  */
 
 const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
@@ -42,10 +49,10 @@ async function main(): Promise<void> {
   try {
     cliArgs = parseMcpCliArgs(process.argv.slice(2));
   } catch (error) {
-    console.error(
+    return refuseStartup(
       `[causoryn] CLI argument error: ${error instanceof Error ? error.message : String(error)}`,
+      `CLI argument error: ${describeStartupError(error)}`,
     );
-    process.exit(2);
   }
 
   const rawConfig = process.env.CAUSORYN_CONFIG;
@@ -54,10 +61,11 @@ async function main(): Promise<void> {
     try {
       parsed = JSON.parse(rawConfig) as unknown;
     } catch (error) {
-      console.error(
+      // The parser's message quotes the value; only the stderr log carries it.
+      return refuseStartup(
         `[causoryn] CAUSORYN_CONFIG is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+        "CAUSORYN_CONFIG is not valid JSON",
       );
-      process.exit(2);
     }
   } else if (!cliArgs.hasCliActivation) {
     console.error(
@@ -70,10 +78,10 @@ async function main(): Promise<void> {
   try {
     settings = resolveMcpServerSettings(cliArgs, process.env, parsed);
   } catch (error) {
-    console.error(
+    return refuseStartup(
       `[causoryn] configuration error: ${error instanceof Error ? error.message : String(error)}`,
+      `configuration error: ${describeStartupError(error)}`,
     );
-    process.exit(2);
   }
   const { outputSchemaProfile, toolProfile, indexWaitTimeoutMs } = settings;
 
@@ -89,6 +97,11 @@ async function main(): Promise<void> {
     } else {
       const explicitRoots = cliArgs.roots.length > 0 || hasNonEmptyAllowRoots(parsed);
       if (explicitRoots) {
+        if (cliArgs.bindCodexSandboxCwd === true) {
+          console.error(
+            "[causoryn] --bind-codex-sandbox-cwd ignored: the workspace is authorized by --root / CAUSORYN_CONFIG.allowRoots",
+          );
+        }
         const config = buildWorkspaceAutoConfig({
           roots: cliArgs.roots,
           autoDataDir: cliArgs.autoDataDir,
@@ -104,11 +117,14 @@ async function main(): Promise<void> {
             ...(cliArgs.client === undefined ? {} : { hostLabel: cliArgs.client }),
           }),
         );
-      } else if (cliArgs.allowCwd) {
-        const cwdSafety = inspectProjectRootSafety(process.cwd(), {
-          ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
-        });
-        if (cwdSafety.safe) {
+      } else if (cliArgs.allowCwd || cliArgs.bindCodexSandboxCwd === true) {
+        // Without --allow-cwd the cwd is never inspected: only the Codex sandbox state may bind.
+        const cwdSafety = cliArgs.allowCwd
+          ? inspectProjectRootSafety(process.cwd(), {
+              ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
+            })
+          : undefined;
+        if (cwdSafety?.safe === true) {
           const config = buildWorkspaceAutoConfig({
             roots: [cwdSafety.canonicalRoot],
             autoDataDir: cliArgs.autoDataDir,
@@ -124,7 +140,7 @@ async function main(): Promise<void> {
             }),
           );
           activeContext.logger(
-            `[causoryn] authorized workspace via --allow-cwd: ${cwdSafety.canonicalRoot} (workspaceId=${activeContext.config.workspaceId})`,
+            logLine`[causoryn] authorized workspace via --allow-cwd: ${cwdSafety.canonicalRoot} (workspaceId=${activeContext.config.workspaceId})`,
           );
         } else {
           const fallbackConfig = buildWorkspaceAutoConfig({
@@ -150,10 +166,10 @@ async function main(): Promise<void> {
       }
     }
   } catch (error) {
-    console.error(
+    return refuseStartup(
       `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
+      `startup failed: ${describeStartupError(error)}`,
     );
-    process.exit(2);
   }
 
   const server = createCausorynMcpServer(activeContext, {
@@ -198,8 +214,11 @@ async function main(): Promise<void> {
       server,
       activeContext as ReturnType<typeof createDynamicCausorynContext>,
       {
-        allowCwd: true,
-        ...(activeContext.config.allowRoots.length === 0 ? { cwd: process.cwd() } : {}),
+        allowCwd: cliArgs.allowCwd,
+        ...(cliArgs.bindCodexSandboxCwd === true ? { bindCodexSandboxCwd: true } : {}),
+        ...(cliArgs.allowCwd && activeContext.config.allowRoots.length === 0
+          ? { cwd: process.cwd() }
+          : {}),
         autoDataDir: cliArgs.autoDataDir,
         ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
         ...(cliArgs.client !== undefined ? { client: cliArgs.client } : {}),
@@ -242,8 +261,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(
+  void refuseStartup(
     `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
+    `startup failed: ${describeStartupError(error)}`,
   );
-  process.exit(2);
 });

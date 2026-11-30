@@ -84,9 +84,9 @@ With no detected host and no `--client`/`--all`, `setup` writes nothing and exit
      ```
    - Or run `npx causoryn@latest setup --client claude-code --yes` (`~/.claude.json` + `~/.claude/skills/`).
 3. **Codex** (Codex CLI / Desktop):
-   - Run `npx causoryn@latest setup --client codex --yes` (recommended: it registers the absolute Node binary), or add the repository marketplace (`.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json`) via Codex plugin management; the plugin server loads the launcher from Codex's plugin cache under `CODEX_HOME` and binds the project Codex starts in. Setup writes the server entry (`$CODEX_HOME/config.toml` `[mcp_servers.causoryn]` with `startup_timeout_sec` of at least 30 — a higher value you set is kept — + `~/.agents/skills/`).
+   - Run `npx causoryn@latest setup --client codex --yes` (recommended: it registers the absolute Node binary), or add the repository marketplace (`.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json`) via Codex plugin management; the plugin server starts from a launcher in the installed plugin (never a bare `node` looked up from the project) and takes the project from Codex's tool-call sandbox state. Setup writes the server entry (`$CODEX_HOME/config.toml` `[mcp_servers.causoryn]` with `startup_timeout_sec` of at least 30 — a higher value you set is kept — + `~/.agents/skills/`).
 4. **ZCode (GLM)**:
-   - Open **Plugin Marketplace -> New / Discover**, add `https://github.com/MrBekoX/Causoryn` (uses root `marketplace.json` and `.zcode-plugin/plugin.json`), and install `causoryn`.
+   - ZCode does not install npm plugin sources, so do not add the GitHub repository as a ZCode marketplace. From the first release after 0.3.2, download `causoryn-zcode-marketplace.json` from the GitHub release (`https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json`) into an empty folder, add that file's local path in **Settings -> Plugin Management -> Discover -> +**, and install `causoryn` (ZCode downloads the release zip and checks its sha256 first).
    - Or run `npx causoryn@latest setup --client zcode --yes` (writes `~/.zcode/cli/config.json` `mcp.servers.causoryn` while preserving any existing `~/.agents/mcp.json` fallback servers, plus `~/.zcode/skills/`).
 
 ---

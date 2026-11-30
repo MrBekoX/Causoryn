@@ -15,11 +15,14 @@
  * 4. `package.json#mcpName === "io.github.mrbekox/causoryn"` and `package.json#bin.causoryn`
  *    is the launcher `scripts/causoryn.cmd` (F20).
  * 5. Published entry scripts (`scripts/causoryn.cmd`, `lib/windows-argv.mjs`, `causoryn.mjs`,
- *    `plugin-mcp-launcher.mjs`, `lib/node-version-guard.mjs`, `lib/asset-root.mjs`)
+ *    `plugin-mcp-launcher.mjs`, `lib/node-version-guard.mjs`, `lib/asset-root.mjs`, and the
+ *    plugin-root launchers `causoryn-plugin` / `causoryn-plugin.cmd`)
  *    exist and contain ZERO `\r` (0x0d) bytes (pure LF).
+ * 6. On POSIX, `scripts/causoryn-plugin` (run directly by a host) is executable (mode 0755),
+ *    so the packed tarball carries the exec bit.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -54,7 +57,15 @@ const PURE_LF_SCRIPTS = [
   path.join("scripts", "plugin-mcp-launcher.mjs"),
   path.join("scripts", "lib", "node-version-guard.mjs"),
   path.join("scripts", "lib", "asset-root.mjs"),
+  // The plugin-root launchers a host manifest runs (Codex): POSIX sh reads
+  // the extensionless one, where a CR would end up in the last argument; the
+  // .cmd one stays LF like every other shipped script (.gitattributes).
+  path.join("scripts", "causoryn-plugin"),
+  path.join("scripts", "causoryn-plugin.cmd"),
 ];
+
+/** Scripts a host runs directly on POSIX; they must keep the exec bit (mode 0755). */
+const POSIX_EXECUTABLE_SCRIPTS = [path.join("scripts", "causoryn-plugin")];
 
 const LEAKED_BINARY_PATTERNS = [
   { label: "Windows user path", pattern: /[A-Za-z]:\\Users\\/i },
@@ -240,6 +251,20 @@ export function verifyPackageReady(pkgDir = DEFAULT_PKG_DIR) {
       throw new Error(
         `[verify-package-ready] ${relScript} contains CRLF (\\r) line endings; pure LF is required for POSIX shebangs`,
       );
+    }
+  }
+
+  // 6) The sh plugin launcher is run directly (shebang), so npm must pack it
+  // with its exec bit, which it takes from the file mode. Windows has no file
+  // modes, so the check is meaningful (and runs) only on POSIX, where releases
+  // are packed.
+  if (process.platform !== "win32") {
+    for (const relScript of POSIX_EXECUTABLE_SCRIPTS) {
+      if ((statSync(path.join(resolvedPkgDir, relScript)).mode & 0o111) !== 0o111) {
+        throw new Error(
+          `[verify-package-ready] ${relScript} is not executable; git must store it with mode 100755 (git update-index --chmod=+x)`,
+        );
+      }
     }
   }
 

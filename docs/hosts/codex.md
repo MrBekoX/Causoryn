@@ -4,19 +4,20 @@
 
 > **Durum:** Causoryn 0.3.2'i yansıtır (11 araçlı varsayılan `core` araç profili; tüm host'lar için workspace başına tek, paylaşılan `graph.sqlite`). Bayrakların tam başvurusu için [CLI ve Konfigürasyon](../cli-and-configuration.md), araç kataloğu için [MCP Araç Sözleşmeleri](../tool-contracts.md) sayfasına bakın.
 
-> **Bu sayfa için denetlenen kaynaklar:** `packages/causoryn/src/{setup.ts,toml-patch.ts,doctor.ts,cli.ts}`, `packages/causoryn/.codex-plugin/{plugin.json,mcp.json}`, `.agents/plugins/marketplace.json`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`.
+> **Bu sayfa için denetlenen kaynaklar:** `packages/causoryn/src/{setup.ts,toml-patch.ts,doctor.ts,cli.ts}`, `packages/causoryn/.codex-plugin/{plugin.json,mcp.json}`, `packages/causoryn/scripts/{causoryn-plugin,causoryn-plugin.cmd,plugin-mcp-launcher.mjs}`, `.agents/plugins/marketplace.json`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`.
 
 Causoryn, kod zekâsı (code intelligence) için yerel ve deterministik bir MCP sunucusudur. Hiçbir LLM veya ağ API çağrısı yapmaz. Claude Code'un aksine `codex mcp add` komutunun **proje ya da local scope'u yoktur**: kayıtlar kullanıcı genelindeki `~/.codex/config.toml` (veya `$CODEX_HOME/config.toml`) dosyasına gider. Geçici smoke koşuları için `causoryn-smoke` gibi ayrı bir ad kullanın ve ardından `codex mcp remove` ile temizleyin.
 
 ## Doğrulama kaydı
 
-Canlı Codex CLI koşuları (hepsi **0.3.0 öncesi** derlemeler üzerinde; 0.3.0'a karşı canlı bir yeniden koşu henüz kayda geçmedi):
+Canlı Codex CLI koşuları (`2026-11-30` satırı 0.3.2'den sonraki sürümün yerel build'iyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
 
 | Tarih | Codex CLI | Ne çalıştırıldı | Sonuç |
 |---|---|---|---|
 | `2026-11-08` | `codex-cli 0.163.0` | `codex mcp --help`, `codex mcp add --help`, `codex mcp list --help`, `codex mcp remove --help`; `causoryn@0.1.0` üzerinde elle `stdout` kontrolü | Sözdizimi doğrulandı; `stdout` 2 satır saf JSON-RPC taşıdı (`initialize` ve o sürümün 29 araçlık kataloğuyla `tools/list`) |
 | `2026-11-10` | `codex-cli 0.163.0` | `codex mcp add causoryn-smoke` → `codex mcp list` (görünüyor) → `codex mcp remove` → `codex mcp list` (yok), monorepo bundle | Yaşam döngüsü doğrulandı; `config.toml` sonrasında yedekten geri yüklendi (bkz. bölüm 5.5'teki yeniden serileştirme notu) |
 | `2026-11-19` | `codex-cli 0.169.0` | `codex plugin marketplace add` (kök `.agents/plugins/marketplace.json`), `codex mcp add` / `codex mcp list`, paketli `causoryn setup` | Pazaryeri kabul edildi; kayıt listelendi |
+| `2026-11-30` | `codex-cli 0.172.0` | Sonraki sürümün yerel build'inden plugin, kullanıcının Codex profiline kuruldu (`codex plugin marketplace add` → `codex plugin add`), ardından örnek bir projede `codex exec` | Codex, plugin kökü başlatıcısı üzerinden `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı; proje araç çağrısının sandbox durumundan bağlandı ve cevap doğru dosyaları gösterdi. Eski bir Seçenek A `[mcp_servers.causoryn]` tablosu, kaldırılana kadar plugin sunucusunu gölgeledi (bölüm 7). Sonra plugin kaldırıldı |
 
 Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (izole geçici `$HOME`, TOML yaması), `tests/open-source-distribution.test.ts` (paketlenmiş `.tgz` handshake'i ve manifest paritesi) ve `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` boyutu).
 
@@ -25,7 +26,7 @@ Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn
 | Yol | Kimin için | Ne çalışır |
 |---|---|---|
 | **A. `npx causoryn@0.3.2 setup`** (önerilen) | Son kullanıcılar | Paketli giriş noktası `scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client codex`; mutlak Node binary'siyle `config.toml` içine kaydedilir |
-| **B. Codex plugin pazaryeri** | Plugin'leri tercih eden son kullanıcılar | `.codex-plugin/mcp.json` içinden `node --input-type=module --eval <bootstrap> -- --expected-version 0.3.2 --allow-cwd …`; bootstrap başlatıcıyı `CODEX_HOME` altındaki Codex plugin önbelleğinden yükler |
+| **B. Codex plugin pazaryeri** | Plugin'leri tercih eden son kullanıcılar | `.codex-plugin/mcp.json` içinden plugin kökü başlatıcısı `./scripts/causoryn-plugin` (Windows'ta `scripts/causoryn-plugin.cmd`), kurulu plugin içinde başlatılır; proje, Codex'in araç çağrısındaki sandbox durumundan gelir |
 | **C. Elle kayıt** (`codex mcp add` veya `config.toml`) | Kaynak checkout üzerinde çalışan katkıcılar | Monorepo bundle `packages/mcp-server/dist/mcp-server.mjs` (yalnızca `CAUSORYN_CONFIG` ile yapılandırılır) |
 
 ---
@@ -91,18 +92,15 @@ Kurulu paketin `.codex-plugin/plugin.json` dosyası skill'leri taşır (`"skills
 {
   "mcpServers": {
     "causoryn": {
-      "command": "node",
+      "command": "./scripts/causoryn-plugin",
+      "cwd": ".",
       "args": [
-        "--input-type=module",
-        "--eval",
-        "<bootstrap: see below>",
-        "--",
         "--expected-version",
         "0.3.2",
-        "--allow-cwd",
         "--auto-data-dir",
         "--client",
-        "codex"
+        "codex",
+        "--bind-codex-sandbox-cwd"
       ],
       "env": {
         "NoDefaultCurrentDirectoryInExePath": "1"
@@ -116,9 +114,21 @@ Kurulu paketin `.codex-plugin/plugin.json` dosyası skill'leri taşır (`"skills
 }
 ```
 
-Manifestte `cwd` yoktur; bu yüzden Codex sunucuyu oturum (proje) dizininde başlatır ve `--allow-cwd` olağan güvenlik denetiminden sonra projeyi bağlar. Codex süreci temizlenmiş bir ortamla başlatır; bu ortamda yalnızca kendi varsayılan değişkenleri, `CODEX_HOME` (`env_vars`) ve en son uygulanan manifest `env` haritası bulunur. Bu harita `NoDefaultCurrentDirectoryInExePath` değişkenini ayarlar; böylece `cmd.exe` (`PATH`, `node`'u adıyla başlatan bir `.cmd` / `.bat` shim'ine götürdüğünde) ve sunucunun alt süreçleri bir komutu geçerli dizinde aramaz. Çıplak `node`, Codex tarafından yalnızca `PATH` üzerinden çözülür (ayırıcı içermeyen bir komut adı için geçerli dizinde arama yapılmaz) ve Node, `--eval` için açık bayraklar olmadan `node.config.json`, `.env` veya `package.json` okumaz. Satır içi bootstrap (tam metni `.codex-plugin/mcp.json` içindedir) yalnızca `node:` yerleşik modüllerini import eder. Çalışan `node` binary'si workspace'in içindeyse; `node`'u sağlayan girdiden önceki bir `PATH` girdisi boşsa veya mutlak bir yerel yol değilse (Windows'ta `C:tools` gibi sürücüye göreli bir girdi ya da UNC veya aygıt yolu da); `--expected-version` eksik veya geçersizse; `CODEX_HOME` mutlak değilse; önbellek yolu bir link'ten geçiyorsa; o sürümde kurulu bir plugin yoksa ya da kurulum workspace'in içindeyse çıkış kodu `2` ve `stderr` üzerinde bir `[causoryn-codex] …` satırıyla durur. Aksi hâlde başlatıcıyı Codex'in plugin önbelleğindeki mutlak gerçek yoluyla yükler: `<CODEX_HOME veya ~/.codex>/plugins/cache/causoryn/causoryn/<version>/scripts/plugin-mcp-launcher.mjs` (`env_vars`, `CODEX_HOME`'u geçirir); başlatıcı ardından paket sürümünü yeniden denetler. Hiçbir npm süreci çalışmaz ve hiçbir proje dosyası yüklenmez.
+**Başlatıcı plugin kökündedir.** Codex plugin MCP yapılandırmasında değişken genişletmez ve `node` gibi çıplak bir komutu kendi çalışma dizininden `PATH` üzerinden çözer; bu yüzden boş veya göreli bir `PATH` girdisi, bir deponun (ya da Codex'in başlatıldığı dizinin) içerdiği bir `node`'u seçebilirdi. Bu manifest çıplak bir komut adı içermez. Codex `"cwd": "."` değerini kurulu plugin'e göre, ayırıcı içeren bir komutu da o `cwd`'ye göre çözer; `PATH`'e hiç bakmaz. macOS ve Linux'ta, paketin çalıştırılabilir bitiyle taşıdığı küçük bir `sh` betiği olan `scripts/causoryn-plugin` çalışır; Windows'ta `PATHEXT` yandaki `scripts/causoryn-plugin.cmd` dosyasını seçer ve Codex onu `cmd.exe /d /c` ile çalıştırır. Her iki başlatıcı da önce plugin köküne (kendi dizininin üst dizinine) geçer; böylece bir host başka bir çalışma dizini verse bile `node` plugin kökünden aranır: boş, `.` veya başka göreli bir `PATH` girdisi ve `cmd.exe`'nin geçerli dizin araması kurulu plugin'in içinde çözülür. Ardından manifest argümanlarını değiştirmeden `node scripts/plugin-mcp-launcher.mjs` çalıştırır ve `stdout`'a hiçbir şey yazmaz. `scripts/plugin-mcp-launcher.mjs` paket sürümünü (`--expected-version`) denetler ve sunucu bundle'ını yükler; hiçbir npm süreci çalışmaz ve hiçbir proje dosyası yüklenmez.
 
-**Artık risk:** bootstrap'in denetimleri, `PATH`'in seçtiği `node` içinde çalışır. Node'un dizininden önce gelen boş veya göreli bir `PATH` girdisi, `node` adlı bir çalıştırılabilir dosya içeren bir deponun onu sağlamasına izin verir; o binary Node yerine çalışır ve bootstrap hiç çalışmaz. Gerçek Node'un bulunduğu bir başlatmada bootstrap böyle bir `PATH`'i reddeder; böylece bir depo onu kullanmadan önce düzeltilir. Codex boş veya göreli bir girdiyi Windows'ta kendi çalışma dizinine, macOS ve Linux'ta ise sunucunun çalışma dizinine (projeye) göre çözer. Manifest bunu önleyemez: Codex plugin MCP yapılandırmasında değişken genişletmez ve platforma özgü bir komut alanı sunmaz; bu yüzden manifest mutlak bir Node binary'si belirtemez. Seçenek A mutlak Node binary'sini kaydettiği için bundan etkilenmez. Farklı bir pazaryeri adı, uzak bir yürütücü veya değişmiş bir Codex önbellek düzeni, bootstrap'in başka bir şey yüklemek yerine `2` ile durmasına yol açar.
+**Proje, araç çağrısındaki sandbox durumundan gelir.** Sunucu plugin kökünde `--allow-cwd` olmadan çalışır; bu yüzden çalışma dizini hiçbir zaman workspace olmaz. `--bind-codex-sandbox-cwd` ile `codex/sandbox-state` yeteneğini bildirir ve Codex oturumun sandbox çalışma dizinini her araç çağrısının `_meta` alanında gönderir (`"codex/sandbox-state": {"sandboxCwd": …}`). Sunucu bu dizini workspace olarak bağlar ve ilk araç çağrısı indekslemeyi başlatır.
+
+Codex süreci temizlenmiş bir ortamla başlatır; bu ortamda yalnızca kendi varsayılan değişkenleri, `CODEX_HOME` (`env_vars`) ve en son uygulanan manifest `env` haritası bulunur. Bu harita `NoDefaultCurrentDirectoryInExePath` değişkenini ayarlar; böylece `cmd.exe` ve sunucunun alt süreçleri bir komutu geçerli dizinde aramaz.
+
+**Artık risk:** bir depoyu gösteren mutlak bir `PATH` girdisi `node`'u yine oradan sağlar; bu, her program için olduğu gibi kullanıcının kendi `PATH` yapılandırmasıdır. `PATH` üzerinde `node` bulunmazsa başlatıcı sunucu başlamadan çıkar ve Codex yalnızca kapanan bir bağlantı gösterir; Seçenek A bunun yerine mutlak Node binary'sini kaydeder. Sürücüye göreli bir `PATH` girdisi (`C:bin`, `C:.`) o sürücünün geçerli dizinine göre çözülür: Codex ortamı temizler, bu yüzden Codex'in başlatıldığı kabuğun sürücü başına geçerli dizinleri (`=C:`) başlatıcıya ulaşmaz; 0.3.2'den sonraki ilk sürümden itibaren `.cmd` ayrıca `node`'u aramadan önce kökünde olmayan her sürücüyü köküne alır, böylece böyle bir girdi o sürücünün kök dizinine göre çözülür. Windows'ta `causoryn doctor --client codex` tam nitelikli olmayan her `PATH` girdisini (boş girdiler dahil) listeler.
+
+**Windows başlatıcısının reddettiği kurulum yolları.** Codex `scripts/causoryn-plugin.cmd` dosyasını `cmd.exe /e:ON /v:OFF /d /c ""<path>" <args>"` olarak çalıştırır; bu yüzden `cmd.exe` kurulum yolunu iki kez okur: bu komut satırında ve dosyanın içinde. Yoldaki boşluklar, `( ) & ^ ; , =` ve ASCII dışı harfler çalışır (`packages/causoryn/test/plugin-root-launcher.test.ts`). Üç durum güvenli biçimde başarısız olur: yoldan hiçbir şey çalışmaz, `stdout`'a hiçbir şey yazılmaz ve Codex yalnızca kapanan bir bağlantı gösterir.
+
+- Yol `%NAME%` içerir ve `NAME` tanımlı bir ortam değişkenidir: `cmd.exe` onu komut satırında genişletir, dosya bulunamaz (ölçüldü; tanımsız bir ad olduğu gibi kalır ve çalışır).
+- Yol, gecikmeli genişletme açıkken tanımlı bir `!NAME!` içerir: `cmd.exe` onu komut satırında genişletir, dosya bulunamaz (`/v:ON` ile ölçüldü; Codex `!` işaretini olduğu gibi bırakan `/v:OFF` geçirir, bu yüzden yalnızca dosyanın Antigravity'ninki gibi başka yollarla başlatılması etkilenir). 0.3.2'den sonraki ilk sürümden itibaren başlatıcı kendi yolunu okumadan önce gecikmeli genişletmeyi kapatır; böylece başka her `!` gecikmeli genişletme açıkken de çalışır (0.3.2'de plugin kökü bu durumda bulunamaz).
+- Plugin kökü bir UNC yoludur (`\\server\share\…`): `cmd.exe` UNC yolunu geçerli dizin olarak kabul etmez; başlatıcının plugin köküne geçişi başarısız olur ve `2` ile çıkar (`cmd.exe` davranışından çıkarılmıştır, ölçülmedi; test bir ağ bağlantısı açardı).
+
+Codex plugin'i `CODEX_HOME` altına (`plugins\cache\…`) kurar; bu yol bu biçimlerden birine sahipse `CODEX_HOME`'u bunları içermeyen yerel bir yola taşıyın ya da Seçenek A'yı kullanın.
 
 ## 3. Codex'te araç profilleri
 
@@ -155,7 +165,8 @@ CAUSORYN_TOOL_PROFILE = "full"
 - 0.3.0 öncesi sürümler host başına `graph-<client>.sqlite` dosyaları kullanıyordu. `graph.sqlite` henüz yoksa 0.3.0'ın ilk açılışı en yeni geçerli olanı bir kez ona kopyalar; eski dosyalar yerinde kalır ve `causoryn doctor` bunları listeler, böylece silebilirsiniz. `fp3` analizör parmak izi yine de 0.3.0'ın ilk açılışında bir kez yeniden indekslemeye yol açar.
 - Dizinler `0700` kipiyle oluşturulur ve her yetkili proje kökünün kesinlikle dışında bulunmalıdır. Analiz edilen kaynak ağacına hiçbir şey yazılmaz.
 - İndeksleme bir `worker_threads` worker'ında çalışır. Paketli giriş noktasıyla (Seçenek A ve B), ilk indeks yayımlanmadan önce yapılan bir araç çağrısı en fazla `CAUSORYN_INDEX_WAIT_MS` kadar bekler (varsayılan `15000`; `0` = bekleme) ve ardından `data.status: "indexing"`, `jobId`, `progress` ve `retryAfterMs` ile birlikte `status: "partial"` döndürür. `causoryn_status` hemen yanıt verir.
-- `--allow-cwd`, Codex'in sunucuyu başlattığı dizini bir güvenlik denetiminden sonra bağlar; bu denetim `$HOME`, dosya sistemi köklerini, sistem dizinlerini, `~/.codex`, plugin kurulum dizinlerini ve Causoryn veri dizinini reddeder. Başlangıç dizini reddedildiğinde sunucu MCP `roots/list` üzerinden güvenli bir kök gelmesini bekler; o zamana kadar workspace araçları `WORKSPACE_NOT_AUTHORIZED` döndürür. Codex'i projenin içinde başlatın ya da `args` dizisine `"--root", "/path/to/your-project"` ekleyin.
+- Seçenek A: `--allow-cwd`, Codex'in sunucuyu başlattığı dizini bir güvenlik denetiminden sonra bağlar; bu denetim `$HOME`, dosya sistemi köklerini, sistem dizinlerini, `~/.codex` ile özel bir `CODEX_HOME` dizinini, plugin kurulum dizinlerini ve Causoryn veri dizinini reddeder. Başlangıç dizini reddedildiğinde sunucu MCP `roots/list` üzerinden güvenli bir kök gelmesini bekler; o zamana kadar workspace araçları `WORKSPACE_NOT_AUTHORIZED` döndürür. Codex'i projenin içinde başlatın ya da `args` dizisine `"--root", "/path/to/your-project"` ekleyin.
+- Seçenek B: plugin sunucusu kurulu plugin içinde başlar ve projeyi her araç çağrısının `codex/sandbox-state` meta verisinden alır (bölüm 2); ilk araç çağrısı indekslemeyi başlatır.
 
 ---
 
@@ -251,7 +262,7 @@ sha256sum ~/.codex/config.toml   # sonrası; biçim kaydıysa yedeği geri yükl
 
 ## 6. `stdout` hijyeni
 
-Her Causoryn giriş noktası `stdout`'a **yalnızca MCP JSON-RPC 2.0 çerçeveleri** yazar; tüm tanılama çıktıları `[causoryn]` (veya `[causoryn-launcher]`) önekiyle `stderr`'e gider; böylece log satırları Codex'in JSON-RPC hattına asla karışmaz.
+Her Causoryn giriş noktası `stdout`'a **yalnızca MCP JSON-RPC 2.0 çerçeveleri** yazar; tüm tanılama çıktıları `[causoryn]` (veya `[causoryn-launcher]`) önekiyle `stderr`'e gider; böylece log satırları Codex'in JSON-RPC hattına asla karışmaz. Plugin kökü başlatıcıları hiçbir şey yazmaz. Plugin başlatıcısı başlamayı reddettiğinde (24'ten eski Node.js, sürüm uyuşmazlığı, eksik sunucu bundle'ı, reddedilen `CAUSORYN_ASSET_ROOT`, …) nedeni `stderr`'e yazar, Codex'in `initialize` isteği dahil ona kadar gelen her JSON-RPC isteğini `-32000` kodlu `Causoryn could not start: <reason>` JSON-RPC hatasıyla yanıtlar ve ardından `2` koduyla çıkar.
 
 ## 7. Sorun giderme
 
@@ -266,8 +277,10 @@ Her Causoryn giriş noktası `stdout`'a **yalnızca MCP JSON-RPC 2.0 çerçevele
 | Sunucu açılışta "Unsupported Node.js version" ile çıkıyor | Node.js < 24. Node.js 24+ kurun ve `setup`'ı yeniden çalıştırın. |
 | Ek `args` kayboldu | `setup`'ı yeniden çalıştırmak argüman listesini yeniden üretir ve yalnızca `--tool-profile` ile `--output-schema` argümanlarınızı (ayrıca `[mcp_servers.causoryn.env]` tablosunu ve tablonun diğer anahtarlarını) korur. Diğer argümanları yeniden uygulayın veya profil için `setup --tool-profile <list>` kullanın. |
 | Workspace araçları `WORKSPACE_NOT_AUTHORIZED` döndürüyor | Başlangıç dizini `--allow-cwd` tarafından reddedildi ve kullanılabilir bir kök bildirilmedi ya da çıplak bundle'da `allowRoots` yok. Bkz. bölüm 4 veya 5.1. |
-| Codex plugin sunucusu açılışta `[causoryn-codex] …` ile çıkıyor (çıkış `2`) | Mesaj nedeni belirtir. `PATH entry … is empty or not an absolute local path`: bu girdiyi `PATH`'ten çıkarın (boş bir girdi çoğunlukla `;;` veya sondaki bir ayırıcıdan gelir) ya da Node'un dizinini onun önüne taşıyın. `node runs from inside the workspace`: Codex'i depo dışına kurulmuş bir Node.js ile başlatın. Aksi hâlde bootstrap kurulu plugin'in yerini kanıtlayamadı: `CODEX_HOME` göreli, `<CODEX_HOME veya ~/.codex>/plugins/cache/causoryn/causoryn/` altında o sürümde bir Causoryn plugin'i yok, bu yolda bir link var ya da kurulum workspace'in içinde. Plugin'i yeniden kurun, `CODEX_HOME`'u düzeltin veya Seçenek A'yı (`npx causoryn@0.3.2 setup --client codex --yes`) kullanın. |
+| Codex `MCP client for causoryn failed to start: … -32000: Causoryn could not start: <reason>` gösteriyor | Plugin başlatıcısı başlamayı reddetti ve nedeni belirtir. `version mismatch`: kurulu paket manifestin sabitlediği sürüm değil; plugin'i yeniden kurun. `Unsupported Node.js version`: Node.js 24+ kurun. `MCP server bundle not found` veya `the MCP server bundle could not be loaded`: kurulum eksik; plugin'i yeniden kurun. `CAUSORYN_ASSET_ROOT rejected`: bu değişkeni kaldırın. Ya da Seçenek A'yı (`npx causoryn@0.3.2 setup --client codex --yes`) kullanın. |
+| Codex plugin sunucusu yalnızca `connection closed: initialize response` ile duruyor | Başlatıcı Node.js'i başlatamadı: `node`, `PATH` üzerinde yok (plugin başlatıcısı onu kurulu plugin'den arar). `PATH` üzerine Node.js 24+ kurun ya da mutlak Node binary'sini kaydeden Seçenek A'yı kullanın. |
 | Wiki veya history araçları `tools/list` içinde yok | Varsayılan `core` profili etkin. Bkz. bölüm 3. |
+| Plugin kurulu ama Codex hâlâ eski `causoryn` komutunu başlatıyor | Seçenek A'nın (`causoryn setup --client codex`) yazdığı `[mcp_servers.causoryn]` tablosu aynı sunucu adını taşır ve plugin sunucusunu gölgeler (Codex 0.172.0'da ölçüldü; `codex mcp list` yalnızca tabloyu gösterir). İkisinden birini tutun: plugin'i kullanmak için tabloyu kaldırın (ya da `npx causoryn@0.3.2 setup --client codex --uninstall --yes` çalıştırın). |
 
 ## İlgili sayfalar
 

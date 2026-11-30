@@ -1,10 +1,10 @@
-# Antigravity Host Entegrasyonu — `plugin.json` + `mcp_config.json` + `mcp.json`
+# Antigravity Host Entegrasyonu — `plugin.json` + `mcp_config.json`
 
 > **Dil / Language:** **Türkçe** | [English](../en/hosts/antigravity.md) · [Dokümantasyon Merkezi](../README.md) · [Uyumluluk Matrisi](../compatibility-matrix.md)
 
-> **Durum:** Causoryn 0.3.2'i yansıtır (11 araçlı varsayılan `core` araç profili; tüm hostlar için workspace başına tek ortak `graph.sqlite`). Antigravity `agy` CLI ayağı **`NOT RUN`** durumundadır (bkz. bölüm 3).
+> **Durum:** Causoryn 0.3.2'i yansıtır (11 araçlı varsayılan `core` araç profili; tüm hostlar için workspace başına tek ortak `graph.sqlite`). `agy` 1.5.16 ile `agy plugin validate --strict` koşuldu ve host'un sunucu başlatma davranışı bir taklit eklentiyle ölçüldü (2026-11-30, Windows); Causoryn'i başlatan canlı Antigravity oturumu **`NOT RUN`** (bkz. bölüm 3).
 
-> **Bu sayfa için kontrol edilen kaynaklar:** `packages/causoryn/src/{setup.ts,doctor.ts}`, kök `plugin.json` / `mcp_config.json` / `mcp.json` / `server.json`, `packages/causoryn/{plugin.json,mcp_config.json}`, `integrations/antigravity/causoryn/{plugin.json,mcp_config.json,mcp.json,README.md}`, `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`. Yükleyici davranışı, Antigravity'nin yerleşik eklenti dokümantasyonundan (`agy-customizations/docs/plugins.md`, `plugin/SKILL.md`) alınmıştır.
+> **Bu sayfa için kontrol edilen kaynaklar:** `packages/causoryn/src/{setup.ts,doctor.ts}`, kök `plugin.json` / `mcp_config.json` / `mcp.json` / `server.json`, `packages/causoryn/{plugin.json,mcp_config.json}`, `packages/causoryn/scripts/{causoryn-plugin,causoryn-plugin.cmd}`, `scripts/{causoryn-antigravity,causoryn-antigravity.cmd}`, `integrations/antigravity/causoryn/{plugin.json,mcp_config.json,README.md}`, `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts`, `tests/{host-manifest-launch-safety,antigravity-root-launcher}.test.ts`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`. Yükleyici davranışı, Antigravity'nin yerleşik eklenti dokümantasyonundan (`agy-customizations/docs/plugins.md`, `plugin/SKILL.md`) ve `agy` 1.5.16 üzerindeki ölçümlerden (bölüm 3) alınmıştır.
 
 Causoryn, kod istihbaratı için yerel ve deterministik bir MCP sunucusudur. Hiçbir LLM veya ağ API çağrısı yapmaz. Antigravity, kullanıcının seçtiği modeli kullanır; Causoryn hiçbir zaman model seçmez veya modeli geçersiz kılmaz.
 
@@ -61,42 +61,62 @@ npx causoryn@0.3.2 setup --client antigravity --uninstall --yes
 
 ## 2. Depo kökünden veya npm paket dizininden kurulum
 
-Son kullanıcılar Antigravity'nin eklenti yükleyicisini depo köküne (`https://github.com/MrBekoX/Causoryn`) veya kurulu bir `causoryn` npm paket dizinine de yönlendirebilir. Bu manifestler `tests/open-source-distribution.test.ts` ile doğrulanır; Antigravity içinde yüklenmeleri ise **çalıştırılmamıştır** (bölüm 3).
+Son kullanıcılar Antigravity'nin eklenti yükleyicisini depo köküne (`https://github.com/MrBekoX/Causoryn`) veya kurulu bir `causoryn` npm paket dizinine de yönlendirebilir. İki `mcp_config.json` de sunucuyu eklenti köküne göre adlandırılmış bir başlatıcıyla başlatır; biçimleri `tests/host-manifest-launch-safety.test.ts` ve `tests/open-source-distribution.test.ts` ile sabitlenir. Bu eklentilerin bir Antigravity oturumunda başlatılması henüz **çalıştırılmadı** (bölüm 3).
 
 | Konum | `plugin.json` | `mcp_config.json` sunucu başlatma |
 |---|---|---|
-| Depo kökü | `name`, `displayName`, `version` `0.3.2`, `description`, `author`, `homepage`, `repository`, `suggestedPrompts` | `cwd: ${PLUGIN_ROOT}` ile `npx -y --ignore-scripts --prefix ${PLUGIN_DATA} causoryn@0.3.2 mcp --allow-cwd --auto-data-dir --client antigravity` |
-| `packages/causoryn` (yayımlanan npm paketi) | Aynı alanlar | `cwd: ${PLUGIN_ROOT}` ile `node ${PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs --expected-version 0.3.2 --allow-cwd --auto-data-dir --client antigravity` |
+| Depo kökü | `name`, `displayName`, `version` `0.3.2`, `description`, `author`, `homepage`, `repository`, `suggestedPrompts` | `"command": "scripts/causoryn-antigravity"`, `"cwd": "${PLUGIN_ROOT}"`, sabit argümanlar `causoryn@0.3.2 mcp --allow-cwd --auto-data-dir --client antigravity`; başlatıcı `npx -y --ignore-scripts --prefix <PLUGIN_DATA> causoryn@0.3.2 mcp --allow-cwd --auto-data-dir --client antigravity` çalıştırır |
+| `packages/causoryn` (yayımlanan npm paketi) | Aynı alanlar | `"command": "scripts/causoryn-plugin"`, `"cwd": "${PLUGIN_ROOT}"`, sabit argümanlar `--expected-version 0.3.2 --allow-cwd --auto-data-dir --client antigravity`; başlatıcı `node scripts/plugin-mcp-launcher.mjs` çalıştırır |
 
-Paket dizini varyantı `plugin-mcp-launcher.mjs` kullanır: kurulu `package.json` dosyasının tam olarak `--expected-version` sürümündeki `causoryn` olduğunu (ve tanımlıysa `CAUSORYN_EXPECTED_VERSION` ile uyuştuğunu) denetler; herhangi bir uyuşmazlıkta `stderr` üzerine `[causoryn-launcher]` mesajı yazarak `2` ile çıkar; aksi halde iç içe bir `npx` süreci açmadan `dist/mcp-server.mjs` modülünü doğrudan import eder. Başlatıcı yolu `${PLUGIN_ROOT}` ile eklenti köküne bağlanır; Antigravity bu token'ı bir eklentinin `mcp_config.json` dosyasında eklenti dizinine genişletir (yerleşik `mcp-app-development` skill dokümanı). Çıplak göreli bir yol, `node` tarafından host'un sunucuyu başlattığı çalışma dizinine göre çözülürdü.
+**Neden başlatıcı (agy 1.5.16'da ölçüldü, bölüm 3):** Antigravity, ayırıcı içermeyen bir `command`'ı (`node`, `npx`) kendi süreç dizininden `PATH` üzerinden arar. O dizinde ya da göreli bir `PATH` girdisinin (`bin`, `.`) gösterdiği yerde bir `node.exe`/`node.cmd` bulunduğunda Go'nun `os/exec` araması reddedilir (`ErrDot`) ve sunucu hiç başlamaz: yerleştirilen dosya çalışmadı, ama bir depo eklentiyi kullanılamaz hâle getirebiliyordu. Ayırıcı içeren göreli bir `command` ise eklenti köküne eklenir ve her senaryoda gerçek `node` ile, eklenti kökünde başladı; Windows'ta uzantısız `bin/launch`, `PATHEXT` ile yanındaki `.cmd`'ye çözüldü. Antigravity `${PLUGIN_ROOT}`'u `command` içinde genişletmez (yalnızca `args`, `env` ve `cwd` içinde) ve sunucunun ortamına `PLUGIN_ROOT` ile `PLUGIN_DATA`'yı (ileri eğik çizgili, `C:/path/…`) koyar. Bu yüzden iki manifest de eklenti köküne göre bir başlatıcı adlandırır: Windows'ta `PATHEXT` yanındaki `.cmd`'yi seçer; Windows onu CreateProcess'e verilen her batch dosyası gibi `%SystemRoot%\system32\cmd.exe /c "<yol>" <argümanlar>` olarak başlatır (bu şekilde başlatılan bir `.cmd` tam olarak bu `%cmdcmdline%`'ı kaydetti): `/d` yoktur, bu yüzden kullanıcının `cmd.exe` AutoRun'u önce çalışır; `/v:OFF` yoktur, bu yüzden gecikmeli genişletme kayıt defterine uyar. POSIX'te `sh` betiği doğrudan çalışır (git modu `100755`; `agy plugin install`, WSL üzerinde agy 1.5.20 ile modu `755` olarak korudu).
 
-`npx` manifestleri `--ignore-scripts` geçirir: yayımlanan `causoryn` paketinin bağımlılığı ve kurulum betiği yoktur (SQLite native eklentisi `dist/` içinde önceden derlenmiş gelir), bu yüzden kurulum sırasında hiçbir şeyin çalışması gerekmez. Her Antigravity manifesti sunucuyu `cwd: ${PLUGIN_ROOT}` ile başlatır; `npx` manifestleri ayrıca npm prefix'ini eklentinin veri dizinine sabitler (`--prefix ${PLUGIN_DATA}`). Böylece analiz edilen projenin npm yapılandırması, `node_modules` ve `node_modules/.bin` dizini sunucunun çözümlenmesine katılmaz. `--allow-cwd` eklenti dizinini reddettiği için workspace MCP `roots/list` üzerinden bağlanır.
+- **`scripts/causoryn-plugin` (npm paketi):** Codex eklentisinin de kullandığı başlatıcıdır. `node`'u aramadan önce eklenti köküne geçer, böylece boş, `.` veya başka göreli bir `PATH` girdisi kurulu eklentinin içinde çözülür; ardından `scripts/plugin-mcp-launcher.mjs`'i başlatır. Bu başlatıcı kurulu `package.json` dosyasının tam olarak `--expected-version` sürümündeki `causoryn` olduğunu (ve tanımlıysa `CAUSORYN_EXPECTED_VERSION` ile uyuştuğunu) denetler ve iç içe bir `npx` süreci açmadan `dist/mcp-server.mjs` modülünü doğrudan import eder. `.cmd`, kendi yolunu okumadan önce gecikmeli genişletmeyi kapatır; böylece kayıt defteri gecikmeli genişletmeyi açtığında kurulum yolundaki bir `!` korunur (0.3.2'den sonraki ilk sürümden itibaren; 0.3.2 dosyası orada güvenli biçimde başarısız olur). `packages/causoryn/test/plugin-root-launcher.test.ts` onu CreateProcess'in yaptığı gibi, `/d` olmadan `cmd.exe /c "<yol>" <argümanlar>` ile, gecikmeli genişletme kapalı ve açık başlatır (yalnızca Codex bloğu Codex'in `/e:ON /v:OFF /d` biçimini korur).
+- **`scripts/causoryn-antigravity` (depo kökü):** önce eklenti köküne geçer, sonra `npx`'i arar. npm'in prefix'i Antigravity'nin dışa aktardığı `PLUGIN_DATA`'dır; böylece analiz edilen projenin `.npmrc` dosyası, `node_modules` ve `node_modules/.bin` dizini sunucunun çözümlenmesine katılmaz (`--ignore-scripts`: yayımlanan `causoryn` paketinin bağımlılığı ve kurulum betiği yoktur, SQLite native eklentisi `dist/` içinde önceden derlenmiş gelir). Başlatıcı kendi yardımcı değişkenlerini `npx` başlamadan önce kaldırır. `PLUGIN_DATA` tanımsız, boş, göreli veya bir ağ yolu (`//host`) ise başlatıcı `stderr`'e `[causoryn-antigravity] refusing to start: …` yazar ve `2` ile çıkar. Windows `.cmd`'si değeri gecikmeli genişletmeyle okur (değer satır ayrıştırıldıktan sonra yerleştirilir) ve sürücü harfi, `:` ve bir ayırıcıyla başlamayan (göreli, sürücüye göreli, köke göreli, UNC veya aygıt yolu) ya da çift tırnak, satır sonu (LF), satır başı (CR) veya sonda ters eğik çizgi içeren bir değeri reddeder; değer yalnızca tırnak içinde komut satırına konur, hiçbir zaman `%*` üzerinden geçmez. Bu denetimin iki kenar durumu: cmd.exe sürücü harfini büyük/küçük harf ayırt etmeden karşılaştırır, bu yüzden U+212A KELVIN SIGN'ı da harf olarak kabul eder; Node bunu eklenti kökü içinde göreli bir yol olarak okur (zararsız: prefix bu durumda eklentinin içindedir). Yaklaşık 8.000 veya daha fazla karakterlik bir değer cmd.exe'nin satır uzunluğunu aşar ve başlatıcı `npx`'ten önce durur (`The input line is too long.` ile çıkış `255` ya da çıkış `2` ile ret; ölçüldü: güvenli biçimde başarısız olur). `tests/antigravity-root-launcher.test.ts` iki başlatıcıyı gerçek ağ yerine mutlak bir `PATH` girdisindeki bir `npx` taklidiyle koşar: depoya ve `bin/` dizinine yerleştirilmiş `npx`/`node`, `.`, `bin` ve boş `PATH` girdileri, eklenti kökünden ve depodan başlatma, gecikmeli genişletme açık ve kapalı, özel karakterli ve düşmanca `PLUGIN_DATA` değerleri.
+- **Yalnızca sabit argümanlar:** Windows başlatıcıları `.cmd` dosyalarıdır ve `cmd.exe` `%*`'i yeniden ayrıştırır; bu yüzden hiçbir manifest bunlardan host'un yerleştirdiği bir değer (bir yol) geçirmez. Her iki başlatıcının baytları `tests/host-manifest-launch-safety.test.ts` içinde sha256 ile sabitlenir.
+- **Sürücüye göreli `PATH` girdileri:** `C:bin` veya `C:.` gibi bir girdi o sürücünün geçerli dizinine göre çözülür; Antigravity bunu başlatıldığı kabuktan devralır (gizli `=C:` değişkenleri), `cd /d` ise yalnızca eklenti kökünün sürücüsünde onu değiştirir. Bu yüzden iki `.cmd` başlatıcı da `node`/`npx`'i aramadan önce kökünde olmayan her sürücünün geçerli dizinini o sürücünün köküne alır (eklenti kökü ve depo farklı sürücülerdeyken ve devralınan `=C:` depoyu gösterirken test edildi). 0.3.2 başlatıcılarında bu yoktur: orada, kullanıcının `PATH`'i deponun sürücüsü için sürücüye göreli bir girdi taşıdığında ve Antigravity o sürücüdeki geçerli dizini depo olan bir kabuktan başlatıldığında, eklenti kökünden farklı bir sürücüdeki depo `node`/`npx` sağlayabiliyordu. Kalıntı: böyle bir girdi artık o sürücünün kök dizinine göre çözülür, bir depo bunu sağlayamaz; `causoryn doctor`, tam nitelikli olmayan her `PATH` girdisini (boş girdiler dahil) listeler.
+- **`cmd.exe /c` başlatmasının açık bıraktıkları (kalıntılar):** (a) cmd.exe başlatıcıdan önce kullanıcının Command Processor `AutoRun`'unu (`HKLM`/`HKCU\Software\Microsoft\Command Processor`) çalıştırır; `stdout`'a yazan bir AutoRun (örneğin `>nul` olmadan `chcp 65001`) ilk JSON-RPC satırından önce yazdırır ve Causoryn dahil bir `.cmd` dosyasından başlatılan her MCP sunucusunun protokolünü bozar. `causoryn doctor --client antigravity`, Windows'ta bir AutoRun tanımlıyken uyarır. (b) cmd.exe tırnaklı kurulum yolunu kendi `/c` satırında ayrıştırır: `&`, `^` veya tanımlı bir `%NAME%` ya da kayıt defterinde gecikmeli genişletme açıkken tanımlı bir `!NAME!` içeren kurulum yolu bulunamaz ve hiçbir şey başlamaz (güvenli biçimde başarısız; ölçüldü: boşluklar, `( )`, tanımsız bir `!x!` ve gecikmeli genişletme kapalıyken `!` normal başlar).
+- **Workspace:** sunucunun çalışma dizini eklenti köküdür; `--allow-cwd` onu eklenti kurulum dizini olarak reddeder ve workspace MCP `roots/list` üzerinden bağlanır. agy, kendi süreç dizini oturum dizininden farklıysa `[<agy süreç dizini>, <oturum dizini>]` gönderir; `--client antigravity` ile Causoryn yalnızca son kökü (oturum dizinini) dikkate alır ve bu kök güvensizse (örneğin `$HOME`) agy'nin kendi süreç dizinine düşmek yerine bağsız kalır; diğer tüm istemciler ilk güvenli kökü bağlar. Depo kökü eklentisi npm'den `causoryn@0.3.2` çalıştırır; onun sunucusu her istemci için ilk güvenli kökü bağlar, `CODEX_HOME` / `CLAUDE_CONFIG_DIR` altındaki eklenti dizinlerini reddetmez ve sunucu tarafı `-32000` retleri yoktur: bunlar 0.3.2'den sonraki ilk sürümden itibaren geçerlidir.
+- **Görünür başlangıç reddi:** `plugin-mcp-launcher.mjs` veya sunucu başlamayı reddederse (Node.js sürümü, sürüm sabiti, paket, sunucu bundle'ı, CLI argümanları, `CAUSORYN_CONFIG`), gerekçe `stderr`'e yazılır ve host'un `initialize` dahil her JSON-RPC isteği `-32000` `Causoryn could not start: <gerekçe>` hatasıyla yanıtlanır; böylece host yalnızca kapanan bir bağlantı yerine gerekçeyi alır (Antigravity'nin bunu nasıl gösterdiği ölçülmedi; sunucu tarafı retler 0.3.2'den sonraki ilk sürümden itibaren geçerlidir). `[causoryn-antigravity]` reddi (eksik veya geçersiz `PLUGIN_DATA`) yalnızca `stderr` satırı ve çıkış `2`'dir; o noktada henüz Node çalışmaz.
 
 İki kök manifest daha diğer MCP istemcilerine hizmet eder: `mcp.json` (`type: "stdio"`, `cwd: ${PLUGIN_ROOT}` ve `npx -y --ignore-scripts --prefix ${PLUGIN_DATA} causoryn@0.3.2 mcp --allow-cwd --auto-data-dir` içeren taşınabilir `mcpServers.causoryn`) ve `server.json` (MCP Registry girdisi `io.github.mrbekox/causoryn`, npm paketi `causoryn`, `stdio` taşıması, runtime argümanları `--ignore-scripts --prefix=~/`, paket argümanları `mcp --allow-cwd --auto-data-dir`, ortam değişkeni `NoDefaultCurrentDirectoryInExePath=1`). Registry biçiminde çalışma dizini veya eklenti kökü alanı yoktur; bu yüzden bir registry istemcisi `npx`'i proje dizininde çalıştırabilir. `--prefix=~/` (npm'in kendisi genişletir) npm'in ana dizini proje olarak kullanmasını sağlar; böylece projenin `.npmrc` dosyası ve commit edilmiş bir `node_modules/causoryn` artık npm'in neyi çalıştıracağına karar vermez; sunucu yine istemcinin çalışma dizininde başlar, bu yüzden `--allow-cwd` workspace'i bağlamaya devam eder. `NoDefaultCurrentDirectoryInExePath=1`, Windows'ta `cmd.exe`'nin `causoryn` veya `node` için proje dizininde aramasını engeller. npm `<cwd>/node_modules/.bin` dizinini hâlâ `PATH`'e koyar; bu yüzden paketin bin'i shebang'siz bir başlatıcıdır (`scripts/causoryn.cmd`, hem POSIX `sh` hem `cmd.exe` okur) ve CLI'yi `PATH`'te bulunan bir `node` yerine npm'in çalıştırdığı mutlak Node ile (`npm_node_execpath`) başlatır; Node'a hiçbir seçenek geçirmez (worker thread'ler seçenekleri devralır). Windows'ta argümanları `cmd.exe`'ye bir daha ayrıştırtmaz: onları ayrıştırmadan, UTF-8 olarak `%LOCALAPPDATA%\causoryn\argv` altındaki iki dosyaya yazar (oraya varsayılan olarak yalnızca kullanıcı, SYSTEM ve yöneticiler yazabilir; bu dosyalara yazabilen biri argümanları seçer) ve Node argümanları oradan alır; böylece CLI'ye eskisi gibi birebir ulaşırlar; yalnızca `FOR` değişkeni başvurusu (`%~`, `%#`, `%]`) içeren bir argüman reddedilir (çıkış `2`). Belgelenmiş artık sınırlar: POSIX'te registry girdisi kötü niyetli bir depoya karşı koruma sağlamaz, çünkü npm komutu o `PATH`'te bulunan çıplak bir `sh` ile başlatır ve deponun `node_modules/.bin/sh` dosyası önce çalışır; istemci `npx`'i kendisi çözer; PowerShell veya Git Bash'ten çalıştırılan global bir kurulum `cmd.exe /c` üzerinden geçer ve `cmd.exe` boşluk içermeyen bir argümandaki `&`, `|`, `<`, `>`, `^` ve `%AD%` üzerinde işlem yapar; kurulu bin'i kabuk olmadan başlatan bir istemci `Exec format error` alabilir (shebang yok; örneğin macOS'ta). `causoryn setup` mutlak Node ikilisini ve runtime yolunu kaydederek bunların hepsinden kaçınır.
 
 ---
 
-## 3. Doğrulama durumu — `NOT RUN` (`agy` CLI) ve doğrudan `stdio` doğrulaması
+## 3. Doğrulama durumu — `agy` 1.5.16 ölçümleri ve `NOT RUN` kalan adımlar
 
-**agy CLI bulunamadı — bu hostta kurulum/smoke koşulmadı.** Doğrulama hostunda CLI eklenti kurulumu ve smoke testleri `NOT RUN` durumundadır.
+**`agy` CLI doğrulama hostunda kurulu: `agy` 1.5.16 (Windows).** Başlatma ölçümleri oturum açmış bir hesapla, model çağrısı yapmadan, birkaç sunuculu bir taklit (stub) eklentiyle yapıldı; her sunucu hangi `node` ile, hangi dizinde ve hangi MCP kökleriyle başladığını kaydetti. Causoryn eklentisinin kendisi bir Antigravity oturumunda başlatılmadı.
 
-Makine kanıtı (`2026-11-08` / `2026-11-18`):
+| Ölçüm (agy 1.5.16, Windows) | Sonuç |
+|---|---|
+| Çıplak `"command": "node"` (`cwd` olsun olmasın); agy'nin süreç dizininde ya da göreli bir `PATH` girdisinin (`bin`, `.`) gösterdiği yerde `node.exe`/`node.cmd` var (6 senaryo) | Sunucu **hiç başlamadı** (Go `os/exec` `ErrDot`); yerleştirilen dosya çalışmadı |
+| Ayırıcılı göreli `command`: `bin/launch.cmd`, `bin\launch.cmd` ve uzantısız `bin/launch` | Eklenti köküne eklendi; 6 senaryonun hepsinde ve temiz koşularda gerçek `node` ile, `cwd` = eklenti kökü olarak başladı (uzantısız biçim `PATHEXT` ile `.cmd`'ye çözüldü) |
+| `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` | `args`, `env` ve `cwd` içinde genişletilir, `command` içinde genişletilmez; sunucunun ortamında `PLUGIN_ROOT` ve `PLUGIN_DATA` (ileri eğik çizgi, `C:/path/…`) |
+| Eklenti sunucularına gönderilen MCP kökleri | İki dizin farklıysa `[<agy süreç dizini>, <oturum dizini>]`, örneğin `["file:///…/hostcwd","file:///…/repo"]`; aynıysa tek kök |
+| Deponun kendi `.agents/mcp_config.json` ve `.agents/plugins/<x>` dosyaları | Başlatılmadı |
+| `agy plugin install <dizin>` (Linux, WSL, agy 1.5.20) | Mod `755` korundu (`444` → `644`); POSIX başlatıcısı çalıştırılabilir kalır |
 
-- **Antigravity IDE kurulu** (`%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe`, bir Electron masaüstü uygulaması), ancak kurulum dizininde `agy` binary'si yok (`agy*` eşleşmesi yok, `bin/` alt dizini yok).
-- `agy --version` → `bash: line 3: agy: command not found`
-- `command -v agy` → boş çıktı.
+`agy plugin validate --strict` (oturum açmadan; yalıtılmış `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` ve `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, böylece agy Windows Credential Manager'daki belirteci okumaz):
 
-Uygulanan kural: `agy` CLI yoksa CLI adımlarının çalıştırılmadığı açıkça raporlanır. (Projenin iç teknik şartnamesindeki raporlama kuralına atıfla: TŞ §22 kuralı uygulanır — §22 "agy CLI yoksa çalıştırılmadı diye açıkça raporla".)
+| Dizin | Sonuç |
+|---|---|
+| `packages/causoryn` (`build-package` sonrası sahnelenmiş paket) | `✔ Validation passed` — `skills 5 · agents 0 · rules 0 · hooks 0 · mcpServers 1 · sidecars 0` |
+| `integrations/antigravity/causoryn` (`mcp.json` kaldırıldıktan sonra) | `✔ Validation passed` — `skills 0 · agents 0 · rules 0 · hooks 0 · mcpServers 1 · sidecars 0` |
+| Depo kökü | Başarısız (çıkış `1`): `⚠ mcp.json: never loaded: mcp.json is read only for Agent Plugins plugins (plugin.json "$schema": …). Move the servers to mcp_config.json` → `Error: validation failed in strict mode: 1 warning`. Kök `mcp.json` diğer MCP istemcilerine hizmet ettiği için yerinde kalır; Antigravity sunucuyu `mcp_config.json`'dan başlatır |
+
+Üçünde de bilgi notu olarak `plugin.json: no logo` görülür (strict doğrulamayı düşürmez).
+
+Uygulanan kural: çalıştırılmayan adımlar açıkça raporlanır. (Projenin iç teknik şartnamesindeki raporlama kuralına atıfla: TŞ §22 kuralı uygulanır — §22 "agy CLI yoksa çalıştırılmadı diye açıkça raporla".)
 
 **Doğrulama sınırı:**
 
 1. **Doğrudan `stdio` protokol doğrulaması (otomatik, 0.3.0 kodu):** `npm run build:bundle --workspace packages/mcp-server`, `integrations/antigravity/causoryn/scripts/mcp-server.mjs` dosyasını (`index-worker.mjs` ve vendored `better-sqlite3` ile birlikte) sahneledikten sonra `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts`, eklenti dizininde `mcp_config.json` içindeki birebir `command`, `args` ve `env` ile gerçek bir alt süreç başlatır ve şunları denetler: `initialize` → `serverInfo.name` `causoryn` ve güncel `SERVER_VERSION`; `tools/list` → tam olarak 11 `core` aracı; `causoryn_status` → `data.authorized: false` ile `status: "ok"`; `causoryn_map_system` → `WORKSPACE_NOT_AUTHORIZED`; `stdout` üzerinde tam olarak dört JSON-RPC 2.0 satırı; `stderr` üzerinde hazır mesajı; çıkış kodu `0`. Bundle sahnelenmemişse test atlanır.
 2. **Paketlenmiş `setup` / `doctor` / `--uninstall`:** izole bir geçici `$HOME` içinde doğrulandı (`packages/causoryn/test/setup-and-doctor.test.ts`, `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`). Doğrulama hostunun gerçek `~/.gemini` profili değiştirilmedi.
-3. **`agy` CLI kurulum/smoke komutları ve IDE içinde eklenti yükleme (`NOT RUN`):** bölüm 6'daki `agy plugin validate --strict`, `agy plugin install` ve `agy plugin list` komutları doküman örnekleridir. Hiçbiri çalıştırılmadı; herhangi bir CLI veya IDE kurulumu iddia edilmez.
+3. **Manifest biçimleri ve başlatıcılar (otomatik):** `tests/host-manifest-launch-safety.test.ts` iki Antigravity manifestini sabit biçimlerine bağlar; uçtan uca testleri komutu Antigravity gibi çözer (eklenti köküne ekleme, `PATHEXT`), sahnelenmiş paketi başlatır ve `[agy başlangıç dizini, oturum dizini]` köklerinden oturum dizinini bağlar (depo kökü testi gerçek ağ yerine bir `npx` taklidi kullanır). `packages/causoryn/test/plugin-root-launcher.test.ts` ve `tests/antigravity-root-launcher.test.ts` başlatıcıları yerleştirilmiş `node`/`npx` matrisine karşı koşar.
+4. **Canlı Antigravity oturumu (`NOT RUN`):** Causoryn eklentisinin `agy plugin install` ile kurulması, `agy plugin list`, bir oturumda araç keşfi ve temsilî araç çağrıları oturum açmış bir kullanıcı hesabı gerektirir; çalıştırılmadı. macOS ölçülmedi.
 
 ## 4. Monorepo fikstürü için ön koşullar
 
-1. **`agy` CLI** — CLI tabanlı `validate` / `install` / `list` akışı için gerekir; doğrulama hostunda yoktur (`NOT RUN`). Yerleşik Antigravity eklenti yükleyicisi ise `plugin.json` + `mcp_config.json` dosyalarını doğrudan eklenti dizininden okur.
+1. **`agy` CLI** — `agy plugin validate --strict` oturum açmadan çalışır (bölüm 3); `install` / `list` ve canlı bir oturum, oturum açmış bir hesap gerektirir. Yerleşik Antigravity eklenti yükleyicisi `plugin.json` + `mcp_config.json` dosyalarını doğrudan eklenti dizininden okur.
 2. **Node.js ≥ 24** (kök `package.json` → `engines.node`).
 3. **Derlenmiş ve sahnelenmiş bundle:** `npm run build:bundle --workspace packages/mcp-server`. Script yalnızca `packages/mcp-server/package.json` içinde tanımlıdır; kökte `--workspace` olmadan koşulursa `Missing script` hatasıyla başarısız olur. Komut, `packages/mcp-server/dist/` altına `bundle-manifest.json` (36 SHA-256 girdisi), `mcp-server.mjs`, `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt` ve `node_modules/better-sqlite3/` (LICENSE, `package.json`, `lib/`, `prebuilds/`) yazar; ardından aynı dosyaları `integrations/antigravity/causoryn/scripts/` altına kopyalar (gitignored). Artefakt **tek başına bir dosya değildir**: `better-sqlite3`, `.node` binary'leri esbuild tarafından gömülemeyen native bir eklentidir; bu yüzden `mcp-server.mjs`, yanındaki `node_modules/better-sqlite3/` diziniyle birlikte taşınmalıdır.
 
@@ -105,18 +125,18 @@ Uygulanan kural: `agy` CLI yoksa CLI adımlarının çalıştırılmadığı aç
 | Bileşen | Durum |
 |---|---|
 | `plugin.json` | Mevcut (`$schema` çıkarıldı; yalnızca yerleşik yükleyicinin kabul ettiği anahtarlar) |
-| `mcp_config.json` | Mevcut (yerleşik yükleyicinin okuduğu birincil MCP tanımı; `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"`) |
-| `mcp.json` | Mevcut (taşınabilir manifest karşılığı; `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"`) |
-| `README.md` | Mevcut (kurulum, güvenlik modeli ve `NOT RUN` açıklaması) |
+| `mcp_config.json` | Mevcut (yerleşik yükleyicinin okuduğu tek MCP tanımı; `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"`) |
+| `mcp.json` | Yok: `agy plugin validate --strict`, Agent Plugins `$schema`'sı olmayan bir eklentideki `mcp.json` için `mcp.json: never loaded` uyarısı verir ve strict doğrulama başarısız olur |
+| `README.md` | Mevcut (kurulum, güvenlik modeli ve doğrulama durumu) |
 | `scripts/mcp-server.mjs` (+ `index-worker.mjs`, `node_modules/better-sqlite3/`, `bundle-manifest.json`) | `npm run build:bundle --workspace packages/mcp-server` ile deterministik olarak sahnelenir (gitignored) |
 | `skills/` | Fikstürün parçası değildir. Beş kanonik skill, depodaki `skills/` dizininde ve `packages/causoryn` paketinde yayımlanır. |
 | `agents/`, `rules/`, `hooks.json` | Dahil değil (isteğe bağlı, başlanmadı) |
 
-**Çift manifest ve yol çözümlemesi:**
+**Manifest ve yol çözümlemesi:**
 
 - Yerleşik Antigravity eklenti yükleyicisi (`agy-customizations/docs/plugins.md`, `plugin/SKILL.md:200-266`), eklenti kökündeki **`mcp_config.json`** dosyasını okur ve `${PLUGIN_ROOT}` token'ını eklenti dizinine genişletir (`mcp-app-development/SKILL.md`); bu yüzden giriş `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"` olur. Token'sız çıplak göreli bir yol (`scripts/mcp-server.mjs`), `node` tarafından host'un çalışma dizinine (analiz edilen bir depo olabilir) göre çözülürdü; fikstür testi bu biçimi reddeder.
-- Taşınabilir eklenti sözleşmesi, aynı `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"` ile **`mcp.json`** kullanır. Her iki manifest de üst dizine çıkmadan aynı sahnelenmiş giriş noktasını gösterir.
-- MCP sunucu adları Antigravity eklentileri arasında tek bir ad alanını paylaşır (`plugin/SKILL.md:304-306`); bu yüzden her iki manifest de genel bir ad yerine eklentiye özgü **`causoryn`** anahtarını kullanır.
+- MCP sunucu adları Antigravity eklentileri arasında tek bir ad alanını paylaşır (`plugin/SKILL.md:304-306`); bu yüzden manifest genel bir ad yerine eklentiye özgü **`causoryn`** anahtarını kullanır.
+- Bu geliştirme fikstürü sahnelenmiş bundle'ı çıplak `node` ile başlatır. agy'nin süreç dizininde ya da göreli bir `PATH` girdisinin gösterdiği yerde yerleştirilmiş bir `node` bulunursa Antigravity bu sunucuyu başlatmaz (bölüm 3; dosyayı çalıştırmaz). Yayımlanan eklentiler bu yüzden eklenti kökü başlatıcılarını kullanır (bölüm 2).
 
 ### `plugin.json` (fikstürün birebir içeriği)
 
@@ -163,51 +183,32 @@ Uygulanan kural: `agy` CLI yoksa CLI adımlarının çalıştırılmadığı aç
 }
 ```
 
-### `mcp.json` (taşınabilir karşılık)
-
-```json
-{
-  "mcpServers": {
-    "causoryn": {
-      "command": "node",
-      "args": [
-        "${PLUGIN_ROOT}/scripts/mcp-server.mjs"
-      ],
-      "cwd": "${PLUGIN_ROOT}",
-      "env": {
-        "CAUSORYN_CONFIG": "{\"allowRoots\":[]}"
-      }
-    }
-  }
-}
-```
-
 | Alan | Değer | Kural |
 |---|---|---|
 | `mcpServers.causoryn` | Sunucu anahtarı `causoryn` | Paylaşılan sunucu ad alanında çakışmaları önler |
 | `command` | `node` | Yerel `stdio` süreci; LLM veya harici API çağrısı yok |
-| `args[0]` | Hem `mcp_config.json` hem `mcp.json` içinde `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"` | Sahnelenmiş, derlenmiş esbuild çıktısı; ham `.ts` giriş noktaları, çıplak göreli veya mutlak yollar ve üst dizin kaçışları fikstür testi tarafından reddedilir |
-| `cwd` | Her iki manifestte `"${PLUGIN_ROOT}"` | Sunucu analiz edilen bir projede değil, eklenti dizininde başlar; fikstür testi proje dizini olan bir `cwd` değerini reddeder |
+| `args[0]` | `"${PLUGIN_ROOT}/scripts/mcp-server.mjs"` | Sahnelenmiş, derlenmiş esbuild çıktısı; ham `.ts` giriş noktaları, çıplak göreli veya mutlak yollar ve üst dizin kaçışları fikstür testi tarafından reddedilir |
+| `cwd` | `"${PLUGIN_ROOT}"` | Sunucu analiz edilen bir projede değil, eklenti dizininde başlar; fikstür testi proje dizini olan bir `cwd` değerini reddeder |
 | `env.CAUSORYN_CONFIG` | `{"allowRoots":[]}` | **Default deny**; `parseCausorynServerConfig` ile doğrulanır (katı nesne, mutlak `allowRoots`); bir kök yetkilendirilene kadar workspace araçları `WORKSPACE_NOT_AUTHORIZED` döner |
 
 ### Çıplak `stdio.ts` ve paketlenmiş `cli-stdio.ts`
 
-- **Çıplak monorepo giriş noktası (`packages/mcp-server/src/stdio.ts`, bu fikstürün kullandığı):** `process.argv` okumaz. Konfigürasyonu yalnızca `CAUSORYN_CONFIG` ve `CAUSORYN_TOOL_PROFILE` ortam değişkenlerinden gelir; fikstür manifestlerinin `--data-dir` geçirmemesinin nedeni budur, veri yolları `CAUSORYN_CONFIG` içinde beyan edilir. `storage.dataDbPath` olmadan graph bellekte tutulur.
+- **Çıplak monorepo giriş noktası (`packages/mcp-server/src/stdio.ts`, bu fikstürün kullandığı):** `process.argv` okumaz. Konfigürasyonu yalnızca `CAUSORYN_CONFIG` ve `CAUSORYN_TOOL_PROFILE` ortam değişkenlerinden gelir; fikstür manifestinin `--data-dir` geçirmemesinin nedeni budur, veri yolları `CAUSORYN_CONFIG` içinde beyan edilir. `storage.dataDbPath` olmadan graph bellekte tutulur.
 - **Paketlenmiş giriş noktası (`packages/causoryn/dist/mcp-server.mjs`, `packages/mcp-server/src/cli-stdio.ts` kaynağından derlenir):** `--allow-cwd`, `--root`, `--auto-data-dir`, `--data-dir`, `--client`, `--tool-profile` ve `--output-schema` bayraklarını, ayrıca dinamik MCP `roots/list` workspace bağlamasını destekler. `npx causoryn@0.3.2 setup --client antigravity --yes` bu giriş noktasını kaydeder.
 
 **Hostlar arası kural:** `mcp.json` dosyasını hostlar arasında asla birebir kopyalamayın. Claude Code ([claude-code.md](claude-code.md)), Codex ([codex.md](codex.md)) ve ZCode ([zcode.md](zcode.md)) her biri kendi konfigürasyon biçimini ve değişken token'larını kullanır.
 
-## 6. Kurulum adımları — doküman örneği, `NOT RUN`
+## 6. Kurulum adımları — `validate` koşuldu, kurulum ve oturum `NOT RUN`
 
 ```bash
 # 0) Bundle'ı derle ve fikstürün scripts/ dizinine sahnele (deterministik;
 #    kök package.json'da build:bundle script'i olmadığından --workspace zorunludur)
 npm run build:bundle --workspace packages/mcp-server
 
-# 1) Manifest doğrulama — agy CLI gerektirir; doğrulama hostunda NOT RUN
+# 1) Manifest doğrulama — agy 1.5.16 ile oturum açmadan koşuldu (bölüm 3): ✔ Validation passed
 agy plugin validate --strict ./integrations/antigravity/causoryn
 
-# 2) Kurulum — NOT RUN
+# 2) Kurulum — oturum açmış bir hesap gerektirir; NOT RUN
 agy plugin install ./integrations/antigravity/causoryn
 
 # 3) Listeleme — NOT RUN
@@ -217,7 +218,7 @@ agy plugin list
 #    11 core aracını doğruladı (packages/mcp-server/src/version.ts içindeki CORE_TOOL_NAMES).
 ```
 
-Bu komutlar doküman örneğidir, bu doküman hazırlanırken çalıştırılmış değildir. `agy` CLI kullanılabilir olduğunda 1–4. adımlar canlı olarak koşulacak ve sonuçları [Uyumluluk Matrisi](../compatibility-matrix.md)'ne işlenecektir.
+1. adım bölüm 3'teki çıktıyla koşuldu. 2–4. adımlar doküman örneğidir, bu doküman hazırlanırken çalıştırılmış değildir; oturum açmış bir hesapla canlı olarak koşulacak ve sonuçları [Uyumluluk Matrisi](../compatibility-matrix.md)'ne işlenecektir.
 
 **Temizlik protokolü:** canlı bir smoke koşusunda kullanıcının gerçek yapılandırmasına kalıcı değişiklik bırakılmaz: kurulum izole bir test kapsamında yapılır ve **smoke sonunda plugin kaldırılır**. `agy` için kesin kaldırma alt komutu henüz doğrulanmadı (`NOT RUN`); diğer hostlardaki karşılıkları `claude mcp remove` ve `codex mcp remove` komutlarıdır.
 
@@ -245,7 +246,7 @@ CAUSORYN_CONFIG='{"allowRoots":["/path/to/your-project"],"storage":{"dataDbPath"
 
 **Veri dizini.** `--auto-data-dir` ile paketlenmiş giriş noktası indeksi `<base>/workspaces/<slug>-<hash12>/graph.sqlite` altında tutar (export'lar `.../exports/` altında); taban dizin önceliği her host için `--data-dir` > `~/.causoryn` şeklindedir (`ZCODE_PLUGIN_DATA` yalnızca `~/.causoryn` kullanılamadığında yedek). Tüm hostlar workspace başına bu tek veritabanını paylaşır; `--client antigravity` yalnızca tanılama etiketidir (`build_leases.host_label`) ve `build_leases` tek yazıcı kilidi (lease), iki sürecin aynı anda snapshot yayımlamasını engeller. 0.3.0 öncesi sürümlerden kalan host başına `graph-<client>.sqlite` dosyaları eksik bir `graph.sqlite`'a bir kez kopyalanır (en yeni geçerli olan) ve yerinde bırakılır; `causoryn doctor` bunları listeler. Dizinler `0700` olarak oluşturulur ve yetkili tüm köklerin kesinlikle dışında olmalıdır.
 
-**İlk çalıştırma.** İndeksleme bir `worker_threads` worker'ında çalışır. Paketlenmiş giriş noktasında, ilk indeks yayımlanmadan önce yapılan bir araç çağrısı en fazla `CAUSORYN_INDEX_WAIT_MS` (varsayılan `15000`) kadar bekler, ardından `data.status: "indexing"` ve `retryAfterMs` ile `status: "partial"` döner. `--allow-cwd` güvensiz başlangıç dizinlerini (`$HOME`, dosya sistemi kökleri, sistem dizinleri, `~/.gemini`, eklenti kurulum dizinleri, veri dizini) reddeder ve ardından MCP `roots/list` ile bildirilen ilk güvenli köke bağlanır.
+**İlk çalıştırma.** İndeksleme bir `worker_threads` worker'ında çalışır. Paketlenmiş giriş noktasında, ilk indeks yayımlanmadan önce yapılan bir araç çağrısı en fazla `CAUSORYN_INDEX_WAIT_MS` (varsayılan `15000`) kadar bekler, ardından `data.status: "indexing"` ve `retryAfterMs` ile `status: "partial"` döner. `--allow-cwd` güvensiz başlangıç dizinlerini (`$HOME`, dosya sistemi kökleri, sistem dizinleri, `~/.gemini`, eklenti kurulum dizinleri, veri dizini) reddeder ve ardından MCP `roots/list` ile bildirilen bir workspace'e bağlanır: `--client antigravity` ile yalnızca Antigravity'nin listenin sonunda bildirdiği oturum dizini; bu dizin güvensizse sunucu bağsız kalır (0.3.2'den sonraki ilk sürümden itibaren). Diğer istemciler ilk güvenli kökü bağlar.
 
 ### Sorun giderme
 
@@ -258,27 +259,38 @@ CAUSORYN_CONFIG='{"allowRoots":["/path/to/your-project"],"storage":{"dataDbPath"
 | `setup`, `Refusing to use <dir>: it is writable by other users` veya `… it is owned by another user` ile duruyor | POSIX'te mevcut bir `~/.causoryn`, sahnelenen runtime'ı ve skill kurulum kaydını tuttuğu için size ait olmalı ve grup veya diğerleri tarafından yazılabilir olmamalıdır. `chmod go-w ~/.causoryn` çalıştırın ya da dizini silin veya kullanıcınıza verin, ardından setup'ı yeniden çalıştırın; hiçbir şey değiştirilmedi. |
 | `setup`, `<file> changed while setup was running, so it was left as it is` ile duruyor | Setup'ın değiştirmeyi veya kaldırmayı planladığı bir skill dosyası koşum sırasında değişti (örneğin onay istemi açıkken) ve olduğu gibi bırakıldı. Setup'ı yeniden çalıştırın. |
 | `[causoryn-launcher]` sürüm uyuşmazlığı (çıkış `2`) | Paket dizini `--expected-version` ile eşleşmiyor. Eşleşen paket sürümünü yeniden kurun. |
+| Host'un `initialize` isteği `-32000` `Causoryn could not start: <gerekçe>` ile yanıtlanıyor | Başlatıcı veya sunucu başlamayı reddetti (Node.js sürümü, sürüm sabiti, paket, bundle, CLI argümanları, `CAUSORYN_CONFIG`); gerekçe hangi denetimin reddettiğini söyler, ayrıntı `stderr`'dedir. |
+| `[causoryn-antigravity] refusing to start: PLUGIN_DATA …` (çıkış `2`) | Depo kökü başlatıcısı `PLUGIN_DATA`'yı eksik, göreli, ağ yolu ya da tırnaklanamaz buldu. Antigravity bu değişkeni ayarlar; başlatıcıyı elle çalıştırıyorsanız mutlak bir yerel dizin verin. |
+| Eklentinin sunucusu hiç başlamıyor (eski bir kurulum, `"command": "node"` veya `"npx"`) | Antigravity çıplak bir komutu kendi süreç dizininden arar ve orada ya da göreli bir `PATH` girdisinin gösterdiği yerde yerleştirilmiş bir `node`/`npx` bulunca reddeder. Eklentiyi bu sürümün manifestleriyle (eklenti kökü başlatıcısı) yeniden kurun. |
 | Workspace araçları `WORKSPACE_NOT_AUTHORIZED` döndürüyor | `--allow-cwd` başlangıç dizinini reddetti ve `roots/list` üzerinden güvenli bir kök gelmedi ya da fikstürde hâlâ `allowRoots: []` var. Proje klasörünü açın veya kökü beyan edin (bölüm 7). |
 | Wiki veya history araçları `tools/list` içinde yok | Varsayılan `core` profili. Yukarıdaki araç profili notlarına bakın. |
+| `agy -p` "a tool required the "mcp" permission that headless mode cannot prompt for, so it was auto-denied" ile biter | Başsız print modu bir MCP araç çağrısından önce soru soramaz. Plugin sunucusuna `settings.json` içindeki `permissions.allow` ile izin verin ya da yalnızca bir koşu için `--settings '{"permissions":{"allow":["mcp(causoryn_causoryn)"]}}'` kullanın (paketli plugin'in sunucusu `<plugin>_<sunucu>` biçiminde, yani `causoryn_causoryn` adını taşır). |
 
 ## 9. Uyumluluk satırı — Antigravity
 
 | Entegrasyon | Model kullanımı | MCP kurulumu | Uyumluluk testleri | Doğrulama hostundaki durum |
 |---|---|---|---|---|
-| Antigravity | Kullanıcının seçtiği Antigravity modeli (Causoryn hiçbir zaman model seçmez veya geçersiz kılmaz) | `npx causoryn@0.3.2 setup --client antigravity --yes` veya eklenti: `plugin.json` + `mcp_config.json` (yerleşik yükleyici) + `mcp.json` (taşınabilir) | Doğrudan `stdio` spawn (11 core aracı) ve izole `setup`/`doctor` doğrulandı; `agy validate` / `install` / `list` | **`NOT RUN` — `agy` CLI bulunamadı** (doğrudan `stdio` el sıkışması otomatik testlerde doğrulandı) |
+| Antigravity | Kullanıcının seçtiği Antigravity modeli (Causoryn hiçbir zaman model seçmez veya geçersiz kılmaz) | `npx causoryn@0.3.2 setup --client antigravity --yes` veya eklenti: `plugin.json` + `mcp_config.json` (yerleşik yükleyici; eklenti kökü başlatıcısı `scripts/causoryn-plugin` / `scripts/causoryn-antigravity`) | Doğrudan `stdio` spawn (11 core aracı), izole `setup`/`doctor`, başlatıcı matrisleri; `agy plugin validate --strict` (agy 1.5.16) koşuldu: paket ve fikstür geçti, depo kökü kök `mcp.json` yüzünden başarısız | **`NOT RUN` — canlı Antigravity oturumu** (host başlatma davranışı bir taklit eklentiyle ölçüldü) |
 
 Hostlar arası parite, MCP tool şeması ve sözleşme düzeyinde tanımlanır; host UI/permission özdeşliği iddia edilmez ve Causoryn bir host modelini araç çağırmaya zorlayamaz.
 
-## 10. Açık kalemler (`agy` CLI ayağı açık kalır ve Done olarak işaretlenmez)
+## 10. Açık kalemler (canlı Antigravity ayağı açık kalır ve Done olarak işaretlenmez)
 
-1. **`agy` CLI kullanılabilir olduğunda kontrol listesi (`NOT RUN`):** `agy plugin validate --strict`, `agy plugin install`, `agy plugin list`, Antigravity içinde canlı araç keşfi (varsayılan profille 11 core aracı beklenir), temsilî `causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` çağrıları ve sonunda kullanıcı config'ine dokunulmadan eklentinin kaldırılması.
-2. **İsteğe bağlı eklenti özelleştirmeleri:** `agents/`, `rules/`, `hooks.json` — başlanmadı.
+1. **Canlı Antigravity oturumu — paket dizini Windows'ta yapıldı (2026-11-30, agy 1.5.16, sonraki sürümün yerel build'i, kullanıcının hesabı):** paket dizininden `agy plugin install`, `causoryn_causoryn` sunucusu `scripts/causoryn-plugin` üzerinden başladı, örnek bir projede `agy -p` `causoryn_status`, `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı (tek koşuluk `--settings` izni) ve oturum kökü bağlandı; ardından `agy plugin uninstall`, kullanıcı yapılandırması hash ile değişmedi. Hâlâ `NOT RUN`: depo kökü plugin'inin canlı kurulumu, yerleştirilmiş `node`/`npx` senaryolarının Causoryn'in kendisiyle tekrarı (stub plugin ile ölçüldü) ve temsilî `causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` çağrıları.
+2. **macOS ölçülmedi:** Antigravity'nin macOS'taki komut çözümlemesi, kök sırası ve kurulumdaki mod koruması ölçülmedi (Windows: agy 1.5.16; Linux mod koruması: WSL üzerinde agy 1.5.20).
+3. **Depo kökünün strict doğrulaması:** kök `mcp.json` diğer MCP istemcileri için yerinde kalır; `agy plugin validate --strict` depo kökü için bu yüzden başarısız olur. Antigravity sunucuyu `mcp_config.json`'dan başlatır (agy'nin kendi uyarısı: `mcp.json` "never loaded").
+4. **Geliştirme fikstürü çıplak `node` kullanır** (bölüm 5): yerleştirilmiş bir `node` fikstürün başlamasını engelleyebilir, çalıştırılmaz.
+5. **Windows `cmd.exe /c` başlatması (bölüm 2):** `stdout`'a yazan bir `cmd.exe` AutoRun'u protokolü bozar (`causoryn doctor --client antigravity` uyarır) ve `&`, `^`, tanımlı bir `%NAME%` ya da gecikmeli genişletme açıkken tanımlı bir `!NAME!` içeren kurulum yolu güvenli biçimde başarısız olur.
+6. **`[causoryn-antigravity]` reddi JSON-RPC ile görünmez:** eksik veya geçersiz bir `PLUGIN_DATA` yalnızca `stderr` satırı ve çıkış `2` verir (`-32000` yanıtı yok, o noktada Node çalışmaz); Antigravity `PLUGIN_DATA`'yı her eklenti sunucusu için ayarlar (ölçüldü).
+7. **İsteğe bağlı eklenti özelleştirmeleri:** `agents/`, `rules/`, `hooks.json` — başlanmadı.
 
 ## İlgili dosyalar ve kılavuzlar
 
 - `integrations/antigravity/causoryn/plugin.json` — fikstür eklenti manifesti (yerleşik yükleyici için `$schema`'sız)
-- `integrations/antigravity/causoryn/mcp_config.json` — yerleşik yükleyici için birincil MCP config'i
-- `integrations/antigravity/causoryn/mcp.json` — taşınabilir MCP manifest karşılığı
+- `integrations/antigravity/causoryn/mcp_config.json` — yerleşik yükleyici için fikstürün tek MCP config'i
+- `mcp_config.json`, `scripts/causoryn-antigravity`, `scripts/causoryn-antigravity.cmd` — depo kökü Antigravity eklentisi ve başlatıcıları
+- `packages/causoryn/mcp_config.json`, `packages/causoryn/scripts/causoryn-plugin`, `packages/causoryn/scripts/causoryn-plugin.cmd` — npm paketi Antigravity eklentisi ve eklenti kökü başlatıcısı
+- `tests/host-manifest-launch-safety.test.ts`, `tests/antigravity-root-launcher.test.ts`, `packages/causoryn/test/plugin-root-launcher.test.ts` — başlatma biçimleri, başlatıcı baytları ve yerleştirilmiş `node`/`npx` matrisleri
 - `integrations/antigravity/causoryn/README.md` — kullanıcıya dönük kurulum ve güvenlik dokümantasyonu
 - `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts` — manifest şeması, sahnelenmiş `stdio` spawn, negatif ve dürüstlük testleri
 - `packages/mcp-server/scripts/build-bundle.mjs` — `dist/` derlemesi ve `integrations/antigravity/causoryn/scripts/` altına deterministik sahneleme

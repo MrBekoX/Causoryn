@@ -303,6 +303,35 @@ export interface DoctorLegacyIndexCheck {
   readonly detail: string;
 }
 
+/** A registry hive whose `Software\Microsoft\Command Processor` AutoRun cmd.exe runs (HKLM first, then HKCU). */
+export type CommandProcessorHive = "HKLM" | "HKCU";
+
+/** Reads the AutoRun value of a hive; null when it is not set or empty. Read-only. */
+export type CommandProcessorAutoRunReader = (hive: CommandProcessorHive) => string | null;
+
+/** A Command Processor AutoRun value that cmd.exe runs before every `cmd.exe /c` started without `/d`. */
+export interface DoctorAutoRunValue {
+  readonly hive: CommandProcessorHive;
+  readonly value: string;
+}
+
+/**
+ * Advisory Windows checks for the plugin-root `.cmd` launchers, which the
+ * Antigravity plugins (started as `cmd.exe /c`, so an AutoRun runs) and the
+ * Codex plugin (started as `cmd.exe /d /c`) use. `skipped` off Windows and
+ * when no selected host uses them. A `warn` does not change `overallStatus`
+ * or the exit code: the entry `causoryn setup` registers starts node
+ * directly, without a `.cmd` launcher.
+ */
+export interface DoctorWindowsLaunchCheck {
+  readonly status: "ok" | "warn" | "skipped";
+  /** AutoRun values that run before the Antigravity launchers (read only when Antigravity is selected). */
+  readonly autoRun: readonly DoctorAutoRunValue[];
+  /** PATH entries that are not fully qualified (empty, relative, root-relative or drive-relative), as written. */
+  readonly relativePathEntries: readonly string[];
+  readonly detail: string;
+}
+
 export interface DoctorReport {
   readonly healthy: boolean;
   readonly version: string;
@@ -311,6 +340,7 @@ export interface DoctorReport {
   readonly toolchains: Readonly<Record<SidecarToolchainId, DoctorToolchainStatus>>;
   readonly hosts: Readonly<Record<HostClientId, DoctorHostStatus>>;
   readonly legacyIndexFiles: DoctorLegacyIndexCheck;
+  readonly windowsLaunch: DoctorWindowsLaunchCheck;
 }
 
 export interface DoctorOptions {
@@ -322,6 +352,8 @@ export interface DoctorOptions {
   readonly platform?: NodeJS.Platform | undefined;
   readonly arch?: string | undefined;
   readonly probeToolchain?: ToolchainProbeFn | undefined;
+  /** Registry reader for the Command Processor AutoRun check (default: `reg.exe query`, Windows only). */
+  readonly readCommandProcessorAutoRun?: CommandProcessorAutoRunReader | undefined;
 }
 
 export interface CliIo {

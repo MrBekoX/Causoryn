@@ -913,13 +913,16 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     }
   });
 
-  it("docs/compatibility-matrix.md: Antigravity satırı $schema'sız plugin.json + mcp_config.json + mcp.json + README.md + sahnelenmiş scripts/mcp-server.mjs stdio el sıkışması gerçekliğiyle senkron; ilgili sayfalarda README.md kayıtlı", () => {
+  it("docs/compatibility-matrix.md: Antigravity satırı $schema'sız plugin.json + mcp_config.json + eklenti kökü başlatıcıları + README.md + sahnelenmiş scripts/mcp-server.mjs stdio el sıkışması ve agy 1.5.16 strict doğrulama gerçekliğiyle senkron; ilgili sayfalarda README.md kayıtlı", () => {
     const text = readDoc("compatibility");
     const row = matrixRowFor(text, "Antigravity");
     expect(row).toBeTruthy();
     expect(row).toContain("`plugin.json` (`$schema`'sız yerel yükleyici uyumlu)");
     expect(row).toContain("`mcp_config.json`");
-    expect(row).toContain("`mcp.json`");
+    // The fixture no longer ships mcp.json (agy strict validation: "never loaded"); the row names the measured validation.
+    expect(row).toContain("`agy plugin validate --strict`");
+    expect(row).toContain("`mcp.json: never loaded`");
+    expect(row).not.toContain("`agy --version` → command not found");
     expect(row).toContain("`README.md`");
     expect(row).toContain("sahnelenmiş `scripts/mcp-server.mjs`");
     expect(row).toContain(

@@ -82,9 +82,9 @@ npx causoryn@latest setup --client claude-code --uninstall --yes
   /plugin install causoryn@causoryn
   ```
 - **ZCode (GLM):**
-  Open **Settings -> Plugin Management / Marketplace -> Discover -> + (New)**, enter `https://github.com/MrBekoX/Causoryn` (reads root `marketplace.json` + `.zcode-plugin/plugin.json`), and install `causoryn`.
+  ZCode does not install npm plugin sources, so do not add this repository as a ZCode marketplace. From the first release after 0.3.2, download `causoryn-zcode-marketplace.json` from the release (`https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json`) into an empty folder, add that file's local path in **Settings -> Plugin Management -> Discover -> +**, and install `causoryn`: ZCode downloads the release zip and checks its sha256 before installing it. Or run `npx causoryn@latest setup --client zcode --yes`. See the [ZCode guide](docs/en/hosts/zcode.md).
 - **Codex:**
-  Run `npx causoryn@latest setup --client codex --yes` (recommended: it registers the absolute Node binary), or install the repository marketplace (`.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json`), whose server loads the launcher from Codex's plugin cache under `CODEX_HOME` and binds the project Codex starts in.
+  Run `npx causoryn@latest setup --client codex --yes` (recommended: it registers the absolute Node binary), or install the repository marketplace (`.agents/plugins/marketplace.json` + `.codex-plugin/plugin.json`), whose server starts from a launcher in the installed plugin (never a bare `node` looked up from the project) and takes the project from Codex's tool-call sandbox state.
 - **Antigravity:**
   Install from `https://github.com/MrBekoX/Causoryn` (`plugin.json` + `mcp_config.json`) or run `npx causoryn@latest setup --client antigravity --yes`.
 - **Standalone Skills (`skills.sh`):**

@@ -1,6 +1,6 @@
 # Causoryn for ZCode
 
-> **Monorepo development fixture:** this directory (`integrations/zcode/causoryn`) is a local development and test fixture of the Causoryn monorepo. End users install Causoryn with `npx causoryn@0.3.2 setup --client zcode --yes` or by adding the repository root marketplace (`https://github.com/MrBekoX/Causoryn`, root `marketplace.json`) in ZCode. See the [ZCode host guide](../../../docs/en/hosts/zcode.md).
+> **Monorepo development fixture:** this directory (`integrations/zcode/causoryn`) is a local development and test fixture of the Causoryn monorepo. End users install Causoryn with `npx causoryn@0.3.2 setup --client zcode --yes` or, from the first release after 0.3.2, with the release marketplace file `causoryn-zcode-marketplace.json` (downloaded into an empty folder and added by its local path; it installs the sha256-pinned release zip). The GitHub repository itself does not install in ZCode: its marketplace lists an npm source, which ZCode does not support. See the [ZCode host guide](../../../docs/en/hosts/zcode.md).
 
 **Causoryn** is a local, **LLM-free** code-analysis engine exposed to ZCode as a `stdio` MCP server. It builds a read-only graph of an authorized workspace (files, symbols, calls, routes, contracts, tests) in which every edge carries source evidence. The distribution package also ships the `architecture-blueprint` skill for preparing optional, caller-supplied `annotations`. With the same snapshot and export inputs, exported artifacts are reproducible; prose written by the host model can vary.
 

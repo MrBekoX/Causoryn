@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
+import { busyMarkerOf } from "./helpers/fake-sidecar.js";
+
 import {
   InventoryAnalysisWorkerError,
   runInventoryAnalysisInWorker,
@@ -89,6 +91,16 @@ function isRunning(pid: number): boolean {
 }
 
 /** Waits for a fake sidecar's pid file; the process is killed at cleanup whatever the test did. */
+/** Waits for the marker a busy worker writes right before it stops reading messages. */
+async function whenBusy(pidFile: string): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(existsSync(busyMarkerOf(pidFile)), `${busyMarkerOf(pidFile)} was not written`).toBe(true);
+    },
+    { timeout: 30_000, interval: 20 },
+  );
+}
+
 async function sidecarPid(file: string): Promise<number> {
   await vi.waitFor(
     () => {
@@ -158,6 +170,9 @@ describe("runInventoryAnalysisInWorker and the worker's sidecar processes", { ti
     const controller = new AbortController();
     const run = start("busy", dir, { signal: controller.signal });
     const pid = await sidecarPid(path.join(dir, "sidecar.pid"));
+    // Abort only once the worker spins: before that it could still read the
+    // cancel request and stop its sidecar itself (a slow host showed that race).
+    await whenBusy(path.join(dir, "sidecar.pid"));
 
     const reason = new Error("stub deadline");
     controller.abort(reason);

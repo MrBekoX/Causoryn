@@ -47,6 +47,7 @@ import {
   type ContextOverrides,
   type WaitForInitialIndexOptions,
 } from "./context.js";
+import { logLine } from "./log-escape.js";
 import type { PreflightManifestStore } from "./preflight-store.js";
 import type { BeforeToolCallContext, OutputSchemaProfile } from "./server.js";
 import { tryParseToolProfile } from "./tool-profile.js";
@@ -65,7 +66,8 @@ import { discoverWorkspaceIgnoreConfig } from "./workspace-ignore-discovery.js";
  *   `--data-dir`, Causoryn eklenti/bundle kurulum dizinleri, hassas kullanıcı
  *   dizinleri (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.claude`,
  *   `~/.codex`, `~/.zcode`, `~/.config`, `~/.docker`, `~/.azure`, `~/.gcloud`,
- *   `~/.npm`, `~/.cargo`, `~/Library`, `%APPDATA%`, `%LOCALAPPDATA%`) ve OS
+ *   `~/.npm`, `~/.cargo`, `~/Library`, `%APPDATA%`, `%LOCALAPPDATA%`,
+ *   `$CODEX_HOME`, `$CLAUDE_CONFIG_DIR`) ve OS
  *   sistem dizinleri ASLA proje kökü olarak yetkilendirilmez.
  * - Analiz edilen kaynak ağaca tek bayt bile yazılmaz; `--auto-data-dir`
  *   dizinleri oluşturulmadan ÖNCE yetkili köklerin dışında kaldığı doğrulanır.
@@ -87,10 +89,17 @@ export interface ParsedMcpCliArgs {
   readonly client?: string;
   readonly outputSchemaProfile?: OutputSchemaProfile;
   readonly toolProfile?: string;
+  /**
+   * `--bind-codex-sandbox-cwd`: declare `capabilities.experimental["codex/sandbox-state"]`
+   * and bind the session directory Codex sends in every tools/call `_meta`
+   * (present only when the flag is given).
+   */
+  readonly bindCodexSandboxCwd?: boolean;
 }
 
 const KNOWN_FLAGS = new Set([
   "--allow-cwd",
+  "--bind-codex-sandbox-cwd",
   "--root",
   "--auto-data-dir",
   "--data-dir",
@@ -145,6 +154,7 @@ export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
   }
 
   let allowCwd = false;
+  let bindCodexSandboxCwd = false;
   let autoDataDir = false;
   let dataDir: string | undefined;
   let client: string | undefined;
@@ -183,6 +193,13 @@ export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
           throw new McpCliUsageError("--allow-cwd does not take a value");
         }
         allowCwd = true;
+        break;
+      }
+      case "--bind-codex-sandbox-cwd": {
+        if (inlineValue !== undefined) {
+          throw new McpCliUsageError("--bind-codex-sandbox-cwd does not take a value");
+        }
+        bindCodexSandboxCwd = true;
         break;
       }
       case "--auto-data-dir": {
@@ -244,6 +261,7 @@ export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
     ...(client !== undefined ? { client } : {}),
     ...(outputSchemaProfile !== undefined ? { outputSchemaProfile } : {}),
     ...(toolProfile !== undefined ? { toolProfile } : {}),
+    ...(bindCodexSandboxCwd ? { bindCodexSandboxCwd } : {}),
   };
 }
 
@@ -784,6 +802,15 @@ const SENSITIVE_HOME_SUBDIRS = [
 /** Environment-named per-user application data directories (Windows profile layout). */
 const SENSITIVE_ENV_DIR_KEYS = ["APPDATA", "LOCALAPPDATA"] as const;
 
+/**
+ * Environment-named host configuration directories that may live anywhere, not
+ * only below the home directory: Codex's `CODEX_HOME` (credentials in
+ * `auth.json`; Codex passes it to the server through `env_vars`) and Claude
+ * Code's `CLAUDE_CONFIG_DIR`. Used only when the value is an absolute local
+ * path; a UNC or device value is ignored, never touched.
+ */
+const SENSITIVE_HOST_CONFIG_ENV_KEYS = ["CODEX_HOME", "CLAUDE_CONFIG_DIR"] as const;
+
 const POSIX_SYSTEM_DIRS = [
   "/etc",
   "/private/etc",
@@ -893,6 +920,18 @@ function deriveSensitiveUserDirs(homeDir: string, env: NodeJS.ProcessEnv): strin
   for (const key of SENSITIVE_ENV_DIR_KEYS) {
     const value = readEnvValue(env, key)?.trim();
     if (value !== undefined && value.length > 0 && path.isAbsolute(value)) {
+      rawDirs.push(value);
+    }
+  }
+  for (const key of SENSITIVE_HOST_CONFIG_ENV_KEYS) {
+    const value = readEnvValue(env, key)?.trim();
+    if (
+      value !== undefined &&
+      value.length > 0 &&
+      !value.includes("\0") &&
+      path.isAbsolute(value) &&
+      !isUncOrDevicePath(value)
+    ) {
       rawDirs.push(value);
     }
   }
@@ -1079,7 +1118,8 @@ export function inspectProjectRootSafety(
   }
 
   // 5) Sensitive credential/tool configuration directories (SENSITIVE_HOME_SUBDIRS,
-  //    %APPDATA%, %LOCALAPPDATA%), compared in lexical, realpath and native forms.
+  //    %APPDATA%, %LOCALAPPDATA%, $CODEX_HOME, $CLAUDE_CONFIG_DIR), compared in
+  //    lexical, realpath and native forms.
   if (isInsideSensitiveUserDir([lexicalCandidate, real, realNative], rawHome, env)) {
     return { safe: false, reason: "sensitive-directory" };
   }
@@ -1615,8 +1655,8 @@ function discoverIgnoreConfigReported(
       });
     log(
       discovery.limitReached === "negation-work"
-        ? `[causoryn] ignore discovery reached its negation-work budget in ${root}; later ignore entries were kept without the negation check, so files that a "!" rule re-includes may be ignored (the workspace has unusually large ignore files)`
-        : `[causoryn] ignore discovery stopped at its ${discovery.limitReached} budget in ${root}; the ignore patterns accepted before that point are used and later nested .gitignore files were not read, so files they ignore may be indexed (the workspace has unusually large ignore files or unusually wide directories)`,
+        ? logLine`[causoryn] ignore discovery reached its negation-work budget in ${root}; later ignore entries were kept without the negation check, so files that a "!" rule re-includes may be ignored (the workspace has unusually large ignore files)`
+        : logLine`[causoryn] ignore discovery stopped at its ${discovery.limitReached} budget in ${root}; the ignore patterns accepted before that point are used and later nested .gitignore files were not read, so files they ignore may be indexed (the workspace has unusually large ignore files or unusually wide directories)`,
     );
   }
   return discovery;
@@ -2125,6 +2165,12 @@ export function createDynamicCausorynContext(
 
 export interface AttachMcpRootsBinderOptions {
   readonly allowCwd?: boolean;
+  /**
+   * `--bind-codex-sandbox-cwd`: declares `capabilities.experimental["codex/sandbox-state"]`
+   * (attach before `server.connect`) and, while the workspace is unbound, binds
+   * the first safe `params._meta["codex/sandbox-state"].sandboxCwd` of a tools/call.
+   */
+  readonly bindCodexSandboxCwd?: boolean;
   readonly explicitRoots?: readonly string[];
   readonly cwd?: string;
   readonly autoDataDir?: boolean;
@@ -2168,13 +2214,42 @@ function fileUriToLocalPath(uri: string): string | null {
   }
 }
 
+const CODEX_SANDBOX_STATE_KEY = "codex/sandbox-state";
+/**
+ * Codex (0.172.0, codex-mcp connection_manager.rs) adds the same sandbox state
+ * object under both keys of every tools/call `_meta` once the server declares
+ * `capabilities.experimental["codex/sandbox-state"]`; the `-meta` copy is the fallback.
+ */
+const CODEX_SANDBOX_STATE_META_KEYS = [CODEX_SANDBOX_STATE_KEY, "codex/sandbox-state-meta"];
+
+/** `sandboxCwd` (a `file://` URI string) of the Codex sandbox state, or undefined. */
+function readCodexSandboxCwd(meta: Readonly<Record<string, unknown>> | undefined): string | undefined {
+  if (meta === undefined) return undefined;
+  for (const key of CODEX_SANDBOX_STATE_META_KEYS) {
+    const state = Object.hasOwn(meta, key) ? meta[key] : undefined;
+    if (isPlainObject(state) && typeof state["sandboxCwd"] === "string") {
+      return state["sandboxCwd"];
+    }
+  }
+  return undefined;
+}
+
 /**
  * `--allow-cwd` etkin ve açık `--root` / `CAUSORYN_CONFIG.allowRoots` verilmemişken:
  * - `cwd` güvenliyse anında bağlar,
  * - `cwd` reddedildiyse (`$HOME`, `/`, `PLUGIN_DIR` vb.) `allowRoots: []` ile
  *   güvenli başlar ve `oninitialized`, `notifications/roots/list_changed` ile
  *   `beforeToolCall` kancalarında single-flight `listRoots` üzerinden ilk güvenli
- *   `file://` köküne geçiş yapar.
+ *   `file://` köküne geçiş yapar (`--client antigravity` için yalnızca listenin
+ *   son köküne: Antigravity oturum dizinini listenin sonunda bildirir; bu kök
+ *   güvensizse bağsız kalır).
+ *
+ * `bindCodexSandboxCwd` (`--bind-codex-sandbox-cwd`, açık kök yokken; `allowCwd`
+ * olmadan da çalışır, o zaman cwd ve roots/list devre dışıdır): workspace hâlâ
+ * bağlı değilse her tools/call `_meta["codex/sandbox-state"].sandboxCwd` değerini
+ * aynı güvenlik filtresinden geçirip bağlar ve ilk indeksi arka planda başlatır.
+ * Bağlama yapışkandır (Codex gibi): farklı bir sandboxCwd ilk bağlamayı değiştirmez
+ * ve boş bir roots/list sandbox'tan bağlanan workspace'i geri almaz.
  */
 export function attachMcpRootsWorkspaceBinder(
   server: McpServer,
@@ -2185,13 +2260,21 @@ export function attachMcpRootsWorkspaceBinder(
   const hasExplicitRoots =
     (options.explicitRoots !== undefined && options.explicitRoots.length > 0) ||
     hasExplicitBaseAllowRoots(options.rawBaseConfig);
+  const rootsEnabled = allowCwd && !hasExplicitRoots;
+  const sandboxEnabled = options.bindCodexSandboxCwd === true && !hasExplicitRoots;
 
-  if (!allowCwd || hasExplicitRoots) {
+  if (!rootsEnabled && !sandboxEnabled) {
     return {
       beforeToolCall: async (): Promise<void> => {},
       syncFromClientRoots: async (): Promise<void> => {},
     };
   }
+
+  if (sandboxEnabled) {
+    // Codex adds the sandbox state to tools/call `_meta` only for servers that declare it.
+    server.server.registerCapabilities({ experimental: { [CODEX_SANDBOX_STATE_KEY]: {} } });
+  }
+  const clientTag = options.client !== undefined ? `, client=${options.client}` : "";
 
   const log =
     options.logger ??
@@ -2249,22 +2332,25 @@ export function attachMcpRootsWorkspaceBinder(
       : null;
   let initialSyncDone = currentBoundRoot !== null;
 
-  if (currentBoundRoot === null && options.cwd !== undefined) {
+  if (rootsEnabled && currentBoundRoot === null && options.cwd !== undefined) {
     const cwdCheck = inspectProjectRootSafety(options.cwd, safetyOptions);
     if (cwdCheck.safe) {
       rebindRoot(cwdCheck.canonicalRoot);
       currentBoundRoot = cwdCheck.canonicalRoot;
       initialSyncDone = true;
-      const clientTag = options.client !== undefined ? `, client=${options.client}` : "";
       log(
-        `[causoryn] bound safe workspace via --allow-cwd: ${cwdCheck.canonicalRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
+        logLine`[causoryn] bound safe workspace via --allow-cwd: ${cwdCheck.canonicalRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
       );
     } else {
       log(
-        `[causoryn] --allow-cwd rejected (${cwdCheck.reason}); starting with allowRoots: [] and waiting for MCP roots/list`,
+        logLine`[causoryn] --allow-cwd rejected (${cwdCheck.reason}); starting with allowRoots: [] and waiting for MCP roots/list${sandboxEnabled ? " or the Codex sandbox state" : ""}`,
       );
     }
   }
+  /** Root bound from the Codex sandbox state; an empty roots/list never reverts it. */
+  let sandboxBoundRoot: string | null = null;
+  /** The last `--client antigravity` session-directory refusal logged, so a repeated sync does not repeat it. */
+  let lastSessionRootRefusal: string | null = null;
 
   const listRootsTimeoutMs =
     options.listRootsTimeoutMs !== undefined &&
@@ -2296,33 +2382,61 @@ export function attachMcpRootsWorkspaceBinder(
       listedRoots = response.roots;
     } catch (error) {
       log(
-        `[causoryn] could not fetch MCP roots/list: ${error instanceof Error ? error.message : String(error)}`,
+        logLine`[causoryn] could not fetch MCP roots/list: ${error instanceof Error ? error.message : String(error)}`,
       );
       return true;
     }
 
+    // Antigravity lists its own process directory first and the session
+    // directory last when the two differ, e.g.
+    // ["file:///…/hostcwd", "file:///…/repo"], and a single root when they are
+    // the same (measured on agy 1.5.16, Windows). The session directory is the
+    // workspace, so `--client antigravity` considers only the last root: when
+    // it is unsafe (for example $HOME), the server stays unbound instead of
+    // falling back to agy's own process directory. Every other client binds
+    // the first safe root.
     let selectedRoot: string | null = null;
-    for (const entry of listedRoots) {
-      const localPath = fileUriToLocalPath(entry.uri);
-      if (localPath === null) continue;
-      const safety = inspectProjectRootSafety(localPath, safetyOptions);
-      if (!safety.safe) {
-        log(`[causoryn] skipped MCP root candidate (${safety.reason}): ${entry.uri}`);
-        continue;
+    if (options.client === "antigravity") {
+      const last = listedRoots[listedRoots.length - 1];
+      const localPath = last === undefined ? null : fileUriToLocalPath(last.uri);
+      let refusal: string | null = null;
+      if (last !== undefined && localPath === null) {
+        refusal = logLine`[causoryn] the last MCP root (the Antigravity session directory) is not a local file URI; staying unbound: ${last.uri}`;
+      } else if (last !== undefined && localPath !== null) {
+        const safety = inspectProjectRootSafety(localPath, safetyOptions);
+        if (safety.safe) {
+          selectedRoot = safety.canonicalRoot;
+        } else {
+          refusal = logLine`[causoryn] the last MCP root (the Antigravity session directory) is not a safe workspace (${safety.reason}); staying unbound: ${last.uri}`;
+        }
       }
-      selectedRoot = safety.canonicalRoot;
-      break;
+      // Each refused session directory is reported once, not on every roots/list sync.
+      if (refusal !== null && refusal !== lastSessionRootRefusal) log(refusal);
+      lastSessionRootRefusal = refusal;
+    } else {
+      for (const entry of listedRoots) {
+        const localPath = fileUriToLocalPath(entry.uri);
+        if (localPath === null) continue;
+        const safety = inspectProjectRootSafety(localPath, safetyOptions);
+        if (!safety.safe) {
+          log(logLine`[causoryn] skipped MCP root candidate (${safety.reason}): ${entry.uri}`);
+          continue;
+        }
+        selectedRoot = safety.canonicalRoot;
+        break;
+      }
     }
 
     if (selectedRoot === null) {
-      if (currentBoundRoot !== null) {
+      // Codex lists no roots at all: a workspace bound from its sandbox state stays bound.
+      if (currentBoundRoot !== null && currentBoundRoot !== sandboxBoundRoot) {
         try {
           rebindRoot(null);
           currentBoundRoot = null;
           log("[causoryn] MCP roots/list contains no safe root; reverted to allowRoots: []");
         } catch (error) {
           log(
-            `[causoryn] reverting to an empty binding failed: ${error instanceof Error ? error.message : String(error)}`,
+            logLine`[causoryn] reverting to an empty binding failed: ${error instanceof Error ? error.message : String(error)}`,
           );
         }
       }
@@ -2336,22 +2450,39 @@ export function attachMcpRootsWorkspaceBinder(
     try {
       await rebindRootAsync(selectedRoot);
       currentBoundRoot = selectedRoot;
-      const clientTag = options.client !== undefined ? `, client=${options.client}` : "";
+      sandboxBoundRoot = null;
       log(
-        `[causoryn] bound workspace via MCP roots/list: ${selectedRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
+        logLine`[causoryn] bound workspace via MCP roots/list: ${selectedRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
       );
     } catch (error) {
       log(
-        `[causoryn] could not bind the MCP roots/list workspace (${selectedRoot}): ${error instanceof Error ? error.message : String(error)}`,
+        logLine`[causoryn] could not bind the MCP roots/list workspace (${selectedRoot}): ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     return true;
+  };
+
+  /**
+   * One queue for every binding change. A roots/list sync and a Codex
+   * sandbox-state binding (both active only with --allow-cwd and
+   * --bind-codex-sandbox-cwd) never interleave, so the bound context,
+   * `currentBoundRoot` and `sandboxBoundRoot` always change together, and in
+   * the order the requests arrived.
+   */
+  let bindingQueue: Promise<void> = Promise.resolve();
+  const serializeBinding = (task: () => Promise<void>): Promise<void> => {
+    const next = bindingQueue.then(task);
+    bindingQueue = next.catch(() => undefined);
+    return next;
   };
 
   let inFlight: Promise<void> | null = null;
   let pendingResync = false;
 
   const syncFromClientRoots = (force = false): Promise<void> => {
+    if (!rootsEnabled) {
+      return Promise.resolve();
+    }
     if (!force && initialSyncDone && !pendingResync) {
       return inFlight ?? Promise.resolve();
     }
@@ -2361,7 +2492,7 @@ export function attachMcpRootsWorkspaceBinder(
     if (inFlight !== null) {
       return inFlight;
     }
-    inFlight = (async (): Promise<void> => {
+    inFlight = serializeBinding(async (): Promise<void> => {
       try {
         while (pendingResync || !initialSyncDone) {
           const wasForced = pendingResync;
@@ -2378,21 +2509,101 @@ export function attachMcpRootsWorkspaceBinder(
       } finally {
         inFlight = null;
       }
-    })();
+    });
     return inFlight;
   };
 
-  const previousOnInitialized = server.server.oninitialized;
-  server.server.oninitialized = (): void => {
-    previousOnInitialized?.();
-    if (!initialSyncDone) {
-      void syncFromClientRoots(false);
-    }
+  if (rootsEnabled) {
+    const previousOnInitialized = server.server.oninitialized;
+    server.server.oninitialized = (): void => {
+      previousOnInitialized?.();
+      if (!initialSyncDone) {
+        void syncFromClientRoots(false);
+      }
+    };
+
+    server.server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
+      await syncFromClientRoots(true);
+    });
+  }
+
+  /** Last sandboxCwd compared against an existing binding (each new value is reported once). */
+  let lastSandboxCwdSeen: string | undefined;
+  /** Dedupe key of the last "stays unbound" note, so a repeated refusal logs once. */
+  let lastSandboxNote: string | undefined;
+  const noteSandboxOnce = (key: string, message: string): void => {
+    if (lastSandboxNote === key) return;
+    lastSandboxNote = key;
+    log(message);
   };
 
-  server.server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
-    await syncFromClientRoots(true);
-  });
+  const applyCodexSandboxState = async (
+    meta: Readonly<Record<string, unknown>> | undefined,
+  ): Promise<void> => {
+    const sandboxCwd = readCodexSandboxCwd(meta);
+    if (currentBoundRoot !== null) {
+      // Sticky like Codex: the first binding stays; another directory is only reported.
+      if (sandboxCwd === undefined || sandboxCwd === lastSandboxCwdSeen) return;
+      lastSandboxCwdSeen = sandboxCwd;
+      const localPath = fileUriToLocalPath(sandboxCwd);
+      const safety =
+        localPath === null ? undefined : inspectProjectRootSafety(localPath, safetyOptions);
+      if (safety?.safe === true && isSameComparablePath(safety.canonicalRoot, currentBoundRoot)) {
+        return;
+      }
+      log(
+        logLine`[causoryn] Codex sandbox state names another directory (${JSON.stringify(sandboxCwd)}); keeping the bound workspace ${currentBoundRoot}`,
+      );
+      return;
+    }
+    if (sandboxCwd === undefined) {
+      noteSandboxOnce(
+        "missing",
+        "[causoryn] tools/call carries no Codex sandbox state (codex/sandbox-state.sandboxCwd); the workspace stays unbound",
+      );
+      return;
+    }
+    const localPath = fileUriToLocalPath(sandboxCwd);
+    if (localPath === null) {
+      noteSandboxOnce(
+        `uri:${sandboxCwd}`,
+        logLine`[causoryn] Codex sandbox state cwd is not a local file:// URI; the workspace stays unbound: ${JSON.stringify(sandboxCwd)}`,
+      );
+      return;
+    }
+    // The same project-root filter as --allow-cwd and roots/list (UNC/device paths are refused lexically).
+    const safety = inspectProjectRootSafety(localPath, safetyOptions);
+    if (!safety.safe) {
+      noteSandboxOnce(
+        `unsafe:${sandboxCwd}`,
+        logLine`[causoryn] Codex sandbox state cwd rejected (${safety.reason}); the workspace stays unbound: ${JSON.stringify(sandboxCwd)}`,
+      );
+      return;
+    }
+    try {
+      await rebindRootAsync(safety.canonicalRoot);
+    } catch (error) {
+      noteSandboxOnce(
+        `bind:${sandboxCwd}`,
+        logLine`[causoryn] could not bind the Codex sandbox workspace (${safety.canonicalRoot}): ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return;
+    }
+    currentBoundRoot = safety.canonicalRoot;
+    sandboxBoundRoot = safety.canonicalRoot;
+    lastSandboxCwdSeen = sandboxCwd;
+    log(
+      logLine`[causoryn] bound workspace via Codex sandbox state: ${safety.canonicalRoot} (workspaceId=${dynamicContext.config.workspaceId}${clientTag})`,
+    );
+    // Like the --allow-cwd startup path: the initial index runs in the background.
+    dynamicContext.startDeferredIndex?.();
+  };
+
+  // Serialized with the roots/list sync: concurrent first tools/calls bind
+  // once; later calls take the fast path.
+  const syncFromCodexSandboxState = (
+    meta: Readonly<Record<string, unknown>> | undefined,
+  ): Promise<void> => serializeBinding(() => applyCodexSandboxState(meta));
 
   const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
     "causoryn_status",
@@ -2407,6 +2618,9 @@ export function attachMcpRootsWorkspaceBinder(
       hookContext?: BeforeToolCallContext,
     ): Promise<void> => {
       await syncFromClientRoots(false);
+      if (sandboxEnabled) {
+        await syncFromCodexSandboxState(hookContext?.meta);
+      }
       if (toolName === "causoryn_status" || toolName === "causoryn_index_status") {
         dynamicContext.startDeferredIndex?.();
         return;

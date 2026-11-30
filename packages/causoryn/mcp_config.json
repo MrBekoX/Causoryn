@@ -1,9 +1,8 @@
 {
   "mcpServers": {
     "causoryn": {
-      "command": "node",
+      "command": "scripts/causoryn-plugin",
       "args": [
-        "${PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
         "--expected-version",
         "0.3.2",
         "--allow-cwd",

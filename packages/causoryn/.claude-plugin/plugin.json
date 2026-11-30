@@ -26,6 +26,8 @@
         "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
         "--expected-version",
         "0.3.2",
+        "--project-dir",
+        "${CLAUDE_PROJECT_DIR}",
         "--allow-cwd",
         "--auto-data-dir",
         "--client",

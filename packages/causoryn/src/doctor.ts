@@ -5,7 +5,9 @@ import path from "node:path";
 import { describeJsonSyntaxError } from "./diagnostics.js";
 import {
   collectUntrustedRoots,
+  readPathVariable,
   resolveExecutable,
+  resolveWindowsSystemExecutable,
   sanitizePathValue,
   trustedWorkingDirectory,
   withoutCwdExecutableSearch,
@@ -29,6 +31,9 @@ import {
   SIDECAR_TOOLCHAIN_IDS,
   pythonCommandCandidates,
   type CanonicalSkillName,
+  type CommandProcessorAutoRunReader,
+  type CommandProcessorHive,
+  type DoctorAutoRunValue,
   type DoctorHostStatus,
   type DoctorLegacyIndexCheck,
   type DoctorLegacyIndexFile,
@@ -37,6 +42,7 @@ import {
   type DoctorReport,
   type DoctorRuntimeCheck,
   type DoctorToolchainStatus,
+  type DoctorWindowsLaunchCheck,
   type HostClientId,
   type SidecarToolchainId,
   type ToolchainProbeFn,
@@ -958,6 +964,143 @@ export function inspectLegacyIndexFiles(scanDirs: readonly string[]): DoctorLega
   };
 }
 
+const COMMAND_PROCESSOR_KEY = "Software\\Microsoft\\Command Processor";
+const REG_QUERY_TIMEOUT_MS = 5_000;
+
+/**
+ * Reads the AutoRun value of `<hive>\Software\Microsoft\Command Processor`
+ * with `reg.exe query` (the absolute `%SystemRoot%\System32\reg.exe`, started
+ * from its own directory without a shell). Null when the value is not set or
+ * empty, when it cannot be read, and always off Windows. Read-only.
+ */
+export function readCommandProcessorAutoRun(
+  hive: CommandProcessorHive,
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (process.platform !== "win32") return null;
+  const regExe = resolveWindowsSystemExecutable("reg.exe", env);
+  let result: ReturnType<typeof spawnSync>;
+  try {
+    result = spawnSync(regExe, ["query", `${hive}\\${COMMAND_PROCESSOR_KEY}`, "/v", "AutoRun"], {
+      cwd: path.win32.dirname(regExe),
+      env: buildDoctorProbeEnv(env),
+      encoding: "utf8",
+      shell: false,
+      timeout: REG_QUERY_TIMEOUT_MS,
+      windowsHide: true,
+    });
+  } catch {
+    return null;
+  }
+  if (result.status !== 0 || typeof result.stdout !== "string") return null;
+  return parseRegQueryAutoRun(result.stdout);
+}
+
+/** The AutoRun value in `reg.exe query … /v AutoRun` output; null when it is absent or empty. */
+export function parseRegQueryAutoRun(output: string): string | null {
+  for (const line of output.split(/\r?\n/)) {
+    const match = /^\s+AutoRun\s+REG_(?:EXPAND_)?SZ\s?(.*)$/i.exec(line);
+    if (match !== null) {
+      const value = (match[1] ?? "").trim();
+      return value.length > 0 ? value : null;
+    }
+  }
+  return null;
+}
+
+/** A Windows PATH entry is fully qualified when it names a drive and its root (`C:\…`), a UNC or a device path. */
+function isFullyQualifiedWindowsPathEntry(entry: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(entry) || /^[\\/]{2}[^\\/]/.test(entry);
+}
+
+/**
+ * The entries of a Windows PATH value that are not fully qualified, as written
+ * (deduplicated, in order): empty entries, relative ones (`bin`, `.`),
+ * root-relative ones (`\tools`) and drive-relative ones (`C:bin`, `C:.`). A
+ * program that looks a command up through PATH resolves them against its
+ * current directory, a drive-relative one against that drive's current
+ * directory. Surrounding quotes are ignored, as cmd.exe ignores them.
+ */
+export function findNonFullyQualifiedPathEntries(pathValue: string): string[] {
+  if (pathValue.length === 0) return [];
+  const found: string[] = [];
+  for (const raw of pathValue.split(";")) {
+    let entry = raw.trim();
+    if (entry.length >= 2 && entry.startsWith('"') && entry.endsWith('"')) entry = entry.slice(1, -1);
+    if (!isFullyQualifiedWindowsPathEntry(entry) && !found.includes(raw)) found.push(raw);
+  }
+  return found;
+}
+
+/** Hosts whose plugins start the plugin-root `.cmd` launchers on Windows. */
+const CMD_LAUNCHER_CLIENTS: readonly HostClientId[] = ["antigravity", "codex"];
+
+/**
+ * Advisory Windows checks for the plugin-root `.cmd` launchers (see
+ * `DoctorWindowsLaunchCheck`): a Command Processor AutoRun, which runs before
+ * the Antigravity launchers (Antigravity starts them through CreateProcess,
+ * which Windows turns into `cmd.exe /c` without `/d`; Codex passes `/d`), and
+ * PATH entries that are not fully qualified. Read-only.
+ */
+function inspectWindowsLaunch(params: {
+  readonly platform: NodeJS.Platform;
+  readonly env: NodeJS.ProcessEnv;
+  readonly clients: readonly HostClientId[];
+  readonly readAutoRun: CommandProcessorAutoRunReader;
+}): DoctorWindowsLaunchCheck {
+  if (params.platform !== "win32") {
+    return {
+      status: "skipped",
+      autoRun: [],
+      relativePathEntries: [],
+      detail: "Not Windows: the plugin-root .cmd launchers are not used.",
+    };
+  }
+  if (!params.clients.some((client) => CMD_LAUNCHER_CLIENTS.includes(client))) {
+    return {
+      status: "skipped",
+      autoRun: [],
+      relativePathEntries: [],
+      detail: "Only the Antigravity and Codex plugins start the plugin-root .cmd launchers.",
+    };
+  }
+
+  const autoRun: DoctorAutoRunValue[] = [];
+  if (params.clients.includes("antigravity")) {
+    for (const hive of ["HKLM", "HKCU"] as const) {
+      const value = params.readAutoRun(hive);
+      if (value !== null && value.trim().length > 0) autoRun.push({ hive, value });
+    }
+  }
+  const relativePathEntries = findNonFullyQualifiedPathEntries(readPathVariable(params.env, "win32"));
+
+  const parts: string[] = [];
+  if (autoRun.length > 0) {
+    parts.push(
+      "cmd.exe runs the Command Processor AutoRun before every batch file Windows starts through CreateProcess, which is how Antigravity starts the plugin launchers (scripts/causoryn-plugin.cmd, scripts/causoryn-antigravity.cmd): anything it writes to stdout reaches Antigravity before the first JSON-RPC line and breaks the MCP connection (for example `chcp 65001` without `>nul`). Make it write nothing to stdout, or remove it. Codex starts the launchers with /d, which skips AutoRun.",
+    );
+  }
+  if (relativePathEntries.length > 0) {
+    parts.push(
+      "PATH holds entries that are not fully qualified (empty, relative, root-relative or drive-relative such as C:bin): a program that looks a command up through PATH resolves them against its current directory, a drive-relative one against the current directory of that drive, so the directory it was started in (for example an analyzed repository) can supply the command. The plugin launchers enter the plugin root and reset the other drives' current directories before they look node or npx up; replace these entries with absolute paths for everything else.",
+    );
+  }
+  if (parts.length === 0) {
+    return {
+      status: "ok",
+      autoRun,
+      relativePathEntries,
+      detail: params.clients.includes("antigravity")
+        ? "No Command Processor AutoRun is set and every PATH entry is fully qualified."
+        : "Every PATH entry is fully qualified.",
+    };
+  }
+  parts.push(
+    "This advisory check does not change the overall status: the entry `causoryn setup` registers starts node directly, without a .cmd launcher.",
+  );
+  return { status: "warn", autoRun, relativePathEntries, detail: parts.join(" ") };
+}
+
 export type DoctorOverallStatus = "HEALTHY" | "DEGRADED" | "NOT CONFIGURED" | "UNHEALTHY";
 
 export type DoctorReportWithStatus = DoctorReport & {
@@ -1062,6 +1205,13 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
   const legacyIndexFiles = inspectLegacyIndexFiles(
     resolveLegacyIndexScanDirs(homeDir, explicitHomeProvided, effectiveEnv),
   );
+  const windowsLaunch = inspectWindowsLaunch({
+    platform,
+    env: effectiveEnv,
+    clients: targetClients,
+    readAutoRun:
+      options.readCommandProcessorAutoRun ?? ((hive) => readCommandProcessorAutoRun(hive, effectiveEnv)),
+  });
 
   const baseReport: DoctorReport = {
     healthy: false,
@@ -1071,6 +1221,7 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     toolchains,
     hosts,
     legacyIndexFiles,
+    windowsLaunch,
   };
   const { overallStatus, configuredCount } = computeDoctorOverallStatus(baseReport, targetClients);
   const healthy = overallStatus === "HEALTHY";
@@ -1151,6 +1302,17 @@ export function formatDoctorReportText(
     );
     for (const sidecar of file.sidecars) {
       lines.push(`    sidecar: ${sidecar}`);
+    }
+  }
+  const windowsLaunch = report.windowsLaunch;
+  if (windowsLaunch.status !== "skipped") {
+    lines.push("");
+    lines.push(`[Windows Launch] ${windowsLaunch.status.toUpperCase()} — ${windowsLaunch.detail}`);
+    for (const value of windowsLaunch.autoRun) {
+      lines.push(`  - AutoRun (${value.hive}): ${JSON.stringify(value.value)}`);
+    }
+    for (const entry of windowsLaunch.relativePathEntries) {
+      lines.push(`  - PATH entry not fully qualified: ${JSON.stringify(entry)}`);
     }
   }
   return `${lines.join("\n")}\n`;
