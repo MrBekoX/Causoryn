@@ -77,6 +77,17 @@ const PARENT_ENV_VAR = "CAUSORYN_ACL_PARENT";
 /** Upper bound of one PowerShell run (startup is about 0.3-0.5 s). */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+/**
+ * Extra time per directory a run may narrow (Windows passes a new DACL on to
+ * every entry inside, which takes long in a large tree), and the bound of a
+ * run that narrows.
+ */
+const NARROW_TIMEOUT_PER_DIRECTORY_MS = 10_000;
+const MAX_NARROWING_TIMEOUT_MS = 60_000;
+
+/** Environment variable that carries the index files inside owned directories, as `[{ "i": file, "p": directory }]`. */
+const INSIDE_ENV_VAR = "CAUSORYN_ACL_INSIDE";
+
 /** Upper bound of the script's stdout. */
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
@@ -396,7 +407,10 @@ export interface WindowsAclTarget {
  *    full control (object and container inherit) to the current user, SYSTEM
  *    and Administrators by SID; it stops at the first failure;
  * 4. then narrows each listed directory that is not owner-only yet to that
- *    same DACL (refusing a reparse point unless its tag is a Cloud Files one,
+ *    same DACL, and an owner-only one again when an index file inside it
+ *    ($env:CAUSORYN_ACL_INSIDE) fails the owner-only rule only through
+ *    inherited entries (a narrowing stopped before Windows passed the new
+ *    DACL on to every entry) (refusing a reparse point unless its tag is a Cloud Files one,
  *    see CLOUD_FILES_TAG_MASK; the tag is read only then, by a small helper
  *    compiled with Add-Type); the owner and group are not written. It stops
  *    at the first failure;
@@ -437,7 +451,7 @@ export const WINDOWS_ACL_SCRIPT = [
   "    return @{ out = @{ e = 'error'; t = $x.GetType().FullName }; raw = $null }",
   "  }",
   "}",
-  "function Test-Rule($raw, [int64]$bits, [string[]]$allowed, [bool]$ownEntriesOnly) {",
+  "function Test-Rule($raw, [int64]$bits, [string[]]$allowed, [bool]$ownEntriesOnly, [bool]$skipInherited) {",
   "  if ($null -eq $raw.Owner -or $allowed -notcontains $raw.Owner.Value) { return $false }",
   "  if (($raw.ControlFlags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -eq 0 -or $null -eq $raw.DiscretionaryAcl) { return $false }",
   "  foreach ($ace in $raw.DiscretionaryAcl) {",
@@ -450,6 +464,8 @@ export const WINDOWS_ACL_SCRIPT = [
   "    if ($who -eq 'S-1-3-0' -and ([int]$ace.AceFlags -band [int][System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }",
   // The parent rule: an inherit-only entry never applies to the folder itself.
   "    if ($ownEntriesOnly -and ([int]$ace.AceFlags -band [int][System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }",
+  // Only to find an index file whose directory's narrowing did not reach it (its parent is owner-only already).
+  "    if ($skipInherited -and ([int]$ace.AceFlags -band [int][System.Security.AccessControl.AceFlags]::Inherited) -ne 0) { continue }",
   "    $mask = [int64]$ace.AccessMask",
   "    if ($mask -lt 0) { $mask += 4294967296 }",
   "    if (($mask -band $bits) -ne 0) { return $false }",
@@ -502,6 +518,8 @@ export const WINDOWS_ACL_SCRIPT = [
   "foreach ($item in (ConvertFrom-Json $env:CAUSORYN_ACL_PARENT)) { $parents.Add([int]$item) }",
   "$parentRoots = New-Object System.Collections.Generic.List[int]",
   "foreach ($item in (ConvertFrom-Json $env:CAUSORYN_ACL_PARENT_ROOT)) { $parentRoots.Add([int]$item) }",
+  "$inside = New-Object System.Collections.Generic.List[object]",
+  "foreach ($item in (ConvertFrom-Json $env:CAUSORYN_ACL_INSIDE)) { $inside.Add($item) }",
   "$entries = New-Object System.Collections.Generic.List[object]",
   "$results = New-Object System.Collections.Generic.List[object]",
   "$gate = $true",
@@ -509,9 +527,9 @@ export const WINDOWS_ACL_SCRIPT = [
   "  $entry = Read-Entry $paths[$i]",
   "  $entries.Add($entry)",
   "  $results.Add($entry.out)",
-  "  if ($parents.Contains($i)) { if ($null -eq $entry.raw -or -not (Test-Rule $entry.raw $parentBits $trustedParent $true)) { $gate = $false } }",
-  "  elseif ($parentRoots.Contains($i)) { if ($null -eq $entry.raw -or -not (Test-Rule $entry.raw $parentRootBits $trustedParent $true)) { $gate = $false } }",
-  "  elseif ($null -ne $entry.raw) { if (-not (Test-Rule $entry.raw $noWriteBits $trusted $false)) { $gate = $false } }",
+  "  if ($parents.Contains($i)) { if ($null -eq $entry.raw -or -not (Test-Rule $entry.raw $parentBits $trustedParent $true $false)) { $gate = $false } }",
+  "  elseif ($parentRoots.Contains($i)) { if ($null -eq $entry.raw -or -not (Test-Rule $entry.raw $parentRootBits $trustedParent $true $false)) { $gate = $false } }",
+  "  elseif ($null -ne $entry.raw) { if (-not (Test-Rule $entry.raw $noWriteBits $trusted $false $false)) { $gate = $false } }",
   "  elseif ($entry.out.e -ne 'missing') { $gate = $false }",
   "}",
   "$changed = $false",
@@ -534,7 +552,18 @@ export const WINDOWS_ACL_SCRIPT = [
   "if ($gate -and -not $stopped) {",
   "  foreach ($i in $narrow) {",
   "    $raw = $entries[$i].raw",
-  "    if ($null -eq $raw -or (Test-Rule $raw $ownerOnlyBits $trusted $false)) { continue }",
+  "    if ($null -eq $raw) { continue }",
+  "    if (Test-Rule $raw $ownerOnlyBits $trusted $false $false) {",
+  // Owner-only already: narrowed again only when an index file inside kept entries inherited from before
+  // (a narrowing stopped before Windows passed the new DACL on to every entry).
+  "      $stale = $false",
+  "      foreach ($pair in $inside) {",
+  "        if ([int]$pair.p -ne $i) { continue }",
+  "        $child = $entries[[int]$pair.i].raw",
+  "        if ($null -ne $child -and -not (Test-Rule $child $ownerOnlyBits $trusted $false $false) -and (Test-Rule $child $ownerOnlyBits $trusted $false $true)) { $stale = $true }",
+  "      }",
+  "      if (-not $stale) { continue }",
+  "    }",
   "    try {",
   "      $refusal = Set-OwnerOnly $paths[$i]",
   "      if ($null -ne $refusal) { $results[$i]['ne'] = $refusal; break }",
@@ -988,10 +1017,15 @@ function chunkPaths(paths: readonly string[]): string[][] | undefined {
   return chunks;
 }
 
-function describeRunFailure(result: WindowsAclRunResult, timeoutMs: number): string | undefined {
+function describeRunFailure(result: WindowsAclRunResult, timeoutMs: number, narrowing: boolean): string | undefined {
   if (result.error !== undefined) {
     const code = (result.error as NodeJS.ErrnoException).code;
-    if (code === "ETIMEDOUT") return `Windows PowerShell did not finish within ${String(timeoutMs / 1000)} s`;
+    if (code === "ETIMEDOUT") {
+      const stopped = `Windows PowerShell did not finish within ${String(timeoutMs / 1000)} s`;
+      return narrowing
+        ? `${stopped}, possibly while Windows passed the owner-only ACL of Causoryn's own directories on to every entry inside them; the next start finishes it (a directory whose index files kept the old entries is narrowed again)`
+        : stopped;
+    }
     if (code === "ENOBUFS") return "Windows PowerShell printed more output than expected";
     return `Windows PowerShell could not be started (${code ?? "unknown error"})`;
   }
@@ -1233,7 +1267,13 @@ export function inspectWindowsAcls(
     // The no-write check of every path must come before any narrowing, in one run.
     return { ok: false, failure: "too many paths to check and narrow in one Windows PowerShell run" };
   }
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // A run that may narrow gets more time per directory (bounded): see NARROW_TIMEOUT_PER_DIRECTORY_MS.
+  const narrowCount = apply ? normalized.filter((target) => target.narrow).length : 0;
+  const timeoutMs =
+    options.timeoutMs ??
+    (narrowCount === 0
+      ? DEFAULT_TIMEOUT_MS
+      : Math.min(DEFAULT_TIMEOUT_MS + NARROW_TIMEOUT_PER_DIRECTORY_MS * narrowCount, MAX_NARROWING_TIMEOUT_MS));
   const run = options.run ?? defaultRunner;
   const baseEnv = buildWindowsAclEnvironment(options.powershellPath, options.env ?? process.env);
   const read: Array<{ readonly principal: WindowsAclPrincipal; readonly entry: RawEntry }> = [];
@@ -1243,12 +1283,17 @@ export function inspectWindowsAcls(
     const createIndexes = new Set<number>();
     const parentIndexes: number[] = [];
     const parentRootIndexes: number[] = [];
-    chunk.forEach((_, index) => {
-      const target = normalized[offset + index];
-      if (target?.rule === "parent") (isVolumeRoot(target.path) ? parentRootIndexes : parentIndexes).push(index);
+    const inside: Array<{ readonly i: number; readonly p: number }> = [];
+    const chunkTargets = normalized.slice(offset, offset + chunk.length);
+    chunkTargets.forEach((target, index) => {
+      if (target.rule === "parent") (isVolumeRoot(target.path) ? parentRootIndexes : parentIndexes).push(index);
       if (!apply) return;
-      if (target?.narrow === true) narrowIndexes.add(index);
-      if (target?.create === true) createIndexes.add(index);
+      if (target.narrow) narrowIndexes.add(index);
+      if (target.create) createIndexes.add(index);
+      if (!target.narrow && target.rule === "owner-only") {
+        const directory = indexOfOwnedDirectory(chunkTargets, target.path);
+        if (directory !== undefined) inside.push({ i: index, p: directory });
+      }
     });
     const result = run(options.powershellPath, [...POWERSHELL_ARGS, WINDOWS_ACL_SCRIPT], {
       cwd: path.win32.dirname(options.powershellPath),
@@ -1259,19 +1304,22 @@ export function inspectWindowsAcls(
         [CREATE_ENV_VAR]: JSON.stringify([...createIndexes]),
         [PARENT_ENV_VAR]: JSON.stringify(parentIndexes),
         [PARENT_ROOT_ENV_VAR]: JSON.stringify(parentRootIndexes),
+        [INSIDE_ENV_VAR]: JSON.stringify(inside),
       },
       timeoutMs,
       maxOutputBytes: MAX_OUTPUT_BYTES,
     });
-    const failure = describeRunFailure(result, timeoutMs);
+    const failure = describeRunFailure(result, timeoutMs, narrowIndexes.size > 0);
     if (failure !== undefined) return { ok: false, failure };
     const parsed = parseScriptOutput(result.stdout, chunk.length, narrowIndexes, createIndexes);
     if (parsed === undefined) return { ok: false, failure: "Windows PowerShell printed an unexpected result" };
     for (const entry of parsed.entries) read.push({ principal: parsed.principal, entry });
     offset += chunk.length;
   }
-  // predict: the directories the server would narrow (their files' inherited entries would be replaced).
+  // predict: the directories the server would narrow (their files' inherited entries would be replaced),
+  // also an owner-only one again when an index file inside kept entries inherited from before.
   const toNarrow = new Set<string>();
+  const narrowAgain = new Set<number>();
   if (!apply) {
     normalized.forEach((target, index) => {
       const item = read[index];
@@ -1279,11 +1327,43 @@ export function inspectWindowsAcls(
         toNarrow.add(comparableWindowsPath(target.path));
       }
     });
+    normalized.forEach((target, index) => {
+      const item = read[index];
+      if (target.narrow || target.rule !== "owner-only" || item === undefined || !keptInheritedEntries(item.entry, item.principal)) return;
+      const directory = indexOfOwnedDirectory(normalized, target.path);
+      if (directory === undefined || toNarrow.has(comparableWindowsPath(normalized[directory]?.path ?? ""))) return;
+      const owner = read[directory];
+      if (owner === undefined || !("sddl" in owner.entry.before)) return;
+      if (!evaluateWindowsDataPathSddl(owner.entry.before.sddl, owner.principal, "owner-only").ok) return;
+      narrowAgain.add(directory);
+    });
+    for (const directory of narrowAgain) toNarrow.add(comparableWindowsPath(normalized[directory]?.path ?? ""));
   }
   const results = normalized.map((target, index): WindowsAclPathResult => {
     const item = read[index] as { readonly principal: WindowsAclPrincipal; readonly entry: RawEntry };
+    if (narrowAgain.has(index)) return { state: "needs-narrowing" };
     const parentNeedsNarrowing = toNarrow.has(comparableWindowsPath(path.win32.dirname(target.path)));
     return judge(target, item.entry, item.principal, !apply, parentNeedsNarrowing);
   });
   return { ok: true, results };
+}
+
+/** The index of the `narrow` target that is the directory `file` lies in, if any. */
+function indexOfOwnedDirectory(targets: readonly NormalizedTarget[], file: string): number | undefined {
+  const directory = comparableWindowsPath(path.win32.dirname(file));
+  const index = targets.findIndex((target) => target.narrow && comparableWindowsPath(target.path) === directory);
+  return index === -1 ? undefined : index;
+}
+
+/**
+ * Whether an owner-only file fails the owner-only rule only through entries
+ * it inherited: once its directory is owner-only, those entries are left over
+ * from before (a narrowing stopped before Windows passed the new DACL on).
+ */
+function keptInheritedEntries(entry: RawEntry, principal: WindowsAclPrincipal): boolean {
+  if (!("sddl" in entry.before)) return false;
+  return (
+    !evaluateWindowsDataPathSddl(entry.before.sddl, principal, "owner-only").ok &&
+    evaluateWindowsDataPathSddl(entry.before.sddl, principal, "owner-only", { ignoreInherited: true }).ok
+  );
 }

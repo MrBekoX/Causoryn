@@ -22,7 +22,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import * as cliCopy from "../packages/causoryn/src/windows-acl.js";
 import * as serverCopy from "../packages/mcp-server/src/windows-acl.js";
-import { isOwnerOnlyDirectoryDacl, readWindowsSddl } from "./helpers/windows-sddl.js";
+import { isOwnerOnlyDirectoryDacl, makeOwnerOnlyDirectory, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 const IS_WIN = process.platform === "win32";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -296,19 +296,21 @@ for (const [label, impl] of [
       const script = impl.WINDOWS_ACL_SCRIPT;
       expect(script).toContain("$env:CAUSORYN_ACL_CREATE");
       expect(script).toContain("$env:CAUSORYN_ACL_PARENT");
-      // No relaxation for created directories: they never exist without the owner-only DACL.
-      expect(script).not.toContain("skipInherited");
-      expect(script).not.toContain("AceFlags]::Inherited");
+      // No relaxation for created directories: they never exist without the owner-only DACL, and the gate
+      // never skips inherited entries. Only the search for an index file a narrowing did not reach does
+      // (to narrow its directory again, never to accept anything).
+      expect(script).toContain("Test-Rule $entry.raw $noWriteBits $trusted $false $false");
+      expect(script.match(/Test-Rule \S+ \S+ \S+ \S+ \$true\)/g)).toEqual(["Test-Rule $child $ownerOnlyBits $trusted $false $true)"]);
       const create = script.indexOf("[void][System.IO.Directory]::CreateDirectory($paths[$i], (New-OwnerOnlySecurity))");
       expect(create).toBeGreaterThan(script.indexOf("if ($gate) {"));
       expect(create).toBeLessThan(script.indexOf("Set-OwnerOnly $paths[$i]"));
       expect(script).toContain("SetAccessControl((New-OwnerOnlySecurity))");
       expect(script).toContain("SetAccessRuleProtection($true, $false)");
       // The folder a new base is created in: its own rule, TrustedInstaller trusted as its owner.
-      expect(script).toContain("Test-Rule $entry.raw $parentBits $trustedParent $true");
+      expect(script).toContain("Test-Rule $entry.raw $parentBits $trustedParent $true $false");
       expect(script).toContain(`$parentBits = [int64]${String((0x130d0040 | ~0xf31f01ff) >>> 0)}`);
       expect(script).toContain(`$parentRootBits = [int64]${String((0x130c0040 | ~0xf31f01ff) >>> 0)}`);
-      expect(script).toContain("Test-Rule $entry.raw $parentRootBits $trustedParent $true");
+      expect(script).toContain("Test-Rule $entry.raw $parentRootBits $trustedParent $true $false");
       expect(script).toContain("'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'");
       // Windows PowerShell 5.1 throws on -band with a byte enum such as AceFlags: always through [int].
       expect(script).not.toMatch(/\(\$ace\.AceFlags -band/);
@@ -631,6 +633,74 @@ for (const [label, impl] of [
       }
     });
 
+    describe("a narrowing that did not reach every entry inside (a run stopped by its timeout)", () => {
+      /** The workspace directory already owner-only, its graph.sqlite still with the entry inherited before. */
+      const staleRead = [
+        { s: SANDBOX_RX_DIR },
+        { s: NARROWED_DIR },
+        { s: NARROWED_DIR },
+        { s: SANDBOX_RX_FILE },
+        { e: "missing" },
+      ];
+
+      it("tells the script which index files lie in which owned directory, so that it narrows that directory again", () => {
+        const seen: NodeJS.ProcessEnv[] = [];
+        const inspection = impl.inspectWindowsAcls(targets, {
+          powershellPath,
+          narrowing: "apply",
+          run: runner(
+            output([
+              { s: SANDBOX_RX_DIR, r: SANDBOX_RX_DIR },
+              { s: NARROWED_DIR, r: NARROWED_DIR },
+              { s: NARROWED_DIR, n: 1, r: NARROWED_DIR },
+              { s: SANDBOX_RX_FILE, r: PRIVATE_FILE },
+              { e: "missing", re: "missing" },
+            ]),
+            seen,
+          ),
+        });
+        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_INSIDE"]))).toEqual([
+          { i: 3, p: 2 },
+          { i: 4, p: 2 },
+        ]);
+        expect(inspection).toEqual({
+          ok: true,
+          results: [{ state: "private" }, { state: "private" }, { state: "private", narrowed: true }, { state: "private" }, { state: "missing" }],
+        });
+      });
+
+      it("predicts that the server narrows that directory again, and judges the file without the stale entries", () => {
+        const inspection = impl.inspectWindowsAcls(targets, { powershellPath, run: runner(output(staleRead)) });
+        expect(inspection).toEqual({
+          ok: true,
+          results: [{ state: "private" }, { state: "private" }, { state: "needs-narrowing" }, { state: "private" }, { state: "missing" }],
+        });
+        // An entry set on the file itself is still refused.
+        const explicit = impl.inspectWindowsAcls(targets, {
+          powershellPath,
+          run: runner(output([...staleRead.slice(0, 3), { s: EXPLICIT_READ_FILE }, { e: "missing" }])),
+        });
+        expect(explicit.ok && explicit.results[3]).toMatchObject({ state: "refused" });
+      });
+
+      it("gives a run that narrows more time, bounded, and says what a timeout means", () => {
+        const timeouts: number[] = [];
+        const timedOut = Object.assign(new Error("spawnSync powershell.exe ETIMEDOUT"), { code: "ETIMEDOUT" });
+        const run = (_e: string, _a: readonly string[], runOptions: { readonly timeoutMs: number }) => {
+          timeouts.push(runOptions.timeoutMs);
+          return { status: null, stdout: "", error: timedOut };
+        };
+        const applied = impl.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply", run });
+        const predicted = impl.inspectWindowsAcls(targets, { powershellPath, run });
+        const many = Array.from({ length: 20 }, (_, i) => ({ path: `C:\\data\\d${String(i)}`, narrow: true }));
+        impl.inspectWindowsAcls(many, { powershellPath, narrowing: "apply", run });
+        expect(timeouts).toEqual([35_000, 15_000, 60_000]);
+        expect(applied.ok ? "" : applied.failure).toContain("did not finish within 35 s");
+        expect(applied.ok ? "" : applied.failure).toContain("the next start finishes it");
+        expect(predicted.ok ? "" : predicted.failure).not.toContain("the next start finishes it");
+      });
+    });
+
     it("refuses to narrow when the paths do not fit one PowerShell run", () => {
       const many = Array.from({ length: 300 }, (_, i) => `C:\\${"d".repeat(200)}\\${String(i)}`);
       const inspection = impl.inspectWindowsAcls([{ path: "C:\\data\\workspaces", narrow: true }, ...many], {
@@ -748,9 +818,11 @@ for (const [label, impl] of [
         CAUSORYN_ACL_CREATE: createJson,
         CAUSORYN_ACL_PARENT: parentJson,
         CAUSORYN_ACL_PARENT_ROOT: parentRootJson,
+        CAUSORYN_ACL_INSIDE: insideJson,
         ...rest
       } = env;
       expect(JSON.parse(String(parentRootJson))).toEqual([]);
+      expect(JSON.parse(String(insideJson))).toEqual([]);
       expect(JSON.parse(String(pathsJson))).toEqual(["\\\\?\\C:\\a"]);
       expect(JSON.parse(String(narrowJson))).toEqual([]);
       expect(JSON.parse(String(createJson))).toEqual([]);
@@ -1199,6 +1271,54 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       ok: true,
       results: [{ state: "private" }],
     });
+  });
+
+  it("narrows an owned directory again when a file inside kept an entry inherited from before (an interrupted narrowing)", () => {
+    const owned = path.join(base, "interrupted");
+    mkdirSync(owned);
+    makeOwnerOnlyDirectory(owned);
+    const graph = path.join(owned, "graph.sqlite");
+    writeFileSync(graph, "x");
+    // What a narrowing stopped half-way leaves: the file still carries the entry it inherited from the old DACL.
+    // SetFileSecurityW writes the descriptor as it is (no inheritance recomputed), unlike the .NET setters.
+    const user = readWindowsSddl(owned).user;
+    const writer = path.join(base, "write-stale-dacl.ps1");
+    writeFileSync(
+      writer,
+      [
+        "$ErrorActionPreference = 'Stop'",
+        "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class StaleDacl { [DllImport(\"advapi32.dll\", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SetFileSecurityW(string path, uint info, byte[] sd); }'",
+        "$sd = New-Object System.Security.AccessControl.RawSecurityDescriptor $env:CAUSORYN_TEST_SDDL",
+        "$bytes = New-Object byte[] $sd.BinaryLength",
+        "$sd.GetBinaryForm($bytes, 0)",
+        "if (-not [StaleDacl]::SetFileSecurityW($env:CAUSORYN_TEST_PATH, 4, $bytes)) { exit 3 }",
+      ].join("\r\n"),
+    );
+    const stale = spawnSync(powershellPath, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", writer], {
+      env: {
+        ...process.env,
+        CAUSORYN_TEST_PATH: graph,
+        CAUSORYN_TEST_SDDL: `D:AI(A;ID;0x1200a9;;;BU)(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;${user})`,
+      },
+      shell: false,
+      windowsHide: true,
+      encoding: "latin1",
+    });
+    expect(stale.status, stale.stderr).toBe(0);
+    expect(readWindowsSddl(graph).aces).toContain("A;ID;0x1200a9;;;BU");
+    const targets = [
+      { path: owned, narrow: true },
+      { path: graph, rule: "owner-only" as const },
+    ];
+    expect(cliCopy.inspectWindowsAcls(targets, { powershellPath })).toEqual({
+      ok: true,
+      results: [{ state: "needs-narrowing" }, { state: "private" }],
+    });
+    expect(serverCopy.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply" })).toEqual({
+      ok: true,
+      results: [{ state: "private", narrowed: true }, { state: "private" }],
+    });
+    expect(readWindowsSddl(graph).aces.some((ace) => ace.endsWith(";;;BU"))).toBe(false);
   });
 
   it("fails closed when PowerShell does not exist at the given path", () => {
