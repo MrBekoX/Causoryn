@@ -1147,6 +1147,8 @@ describe(
       path.join("scripts", "plugin-mcp-launcher.mjs"),
       path.join("scripts", "lib", "node-version-guard.mjs"),
       path.join("scripts", "lib", "asset-root.mjs"),
+      path.join("scripts", "causoryn-plugin"),
+      path.join("scripts", "causoryn-plugin.cmd"),
     ]) {
       const rawBytes = readFileSync(path.join(CAUSORYN_PKG_DIR, relScript));
       expect(rawBytes.includes(0x0d), `${relScript} contains CR (\\r) bytes`).toBe(false);
@@ -1548,6 +1550,9 @@ describe(
       );
       writeFileSync(path.join(pkgDir, "scripts", "causoryn.cmd"), ":; exit 0 #\n@exit /b 0\n", "utf8");
       writeFileSync(path.join(pkgDir, "scripts", "lib", "windows-argv.mjs"), '"use strict";\n', "utf8");
+      writeFileSync(path.join(pkgDir, "scripts", "causoryn-plugin"), "#!/bin/sh\nexit 0\n", "utf8");
+      chmodSync(path.join(pkgDir, "scripts", "causoryn-plugin"), 0o755);
+      writeFileSync(path.join(pkgDir, "scripts", "causoryn-plugin.cmd"), "@echo off\nexit /b 0\n", "utf8");
       return pkgDir;
     };
 
@@ -1609,6 +1614,28 @@ describe(
     writeFileSync(path.join(badLauncherCrlfDir, "scripts", "causoryn.cmd"), ":; exit 0 #\r\n@exit /b 0\r\n", "utf8");
     expect(() => verifyMod.verifyPackageReady(badLauncherCrlfDir)).toThrow(/causoryn\.cmd contains CRLF/);
 
+    // Negative 6d: CRLF in the plugin-root launcher, which POSIX sh runs (a CR
+    // would end up in its last argument)
+    const badPluginLauncherCrlfDir = buildReadyPkg("bad-plugin-launcher-crlf");
+    writeFileSync(
+      path.join(badPluginLauncherCrlfDir, "scripts", "causoryn-plugin"),
+      "#!/bin/sh\r\nexit 0\r\n",
+      "utf8",
+    );
+    expect(() => verifyMod.verifyPackageReady(badPluginLauncherCrlfDir)).toThrow(
+      /causoryn-plugin contains CRLF/,
+    );
+
+    // Negative 6e (POSIX only; Windows has no file modes): the plugin-root
+    // launcher lost its exec bit, so the packed tarball would not carry it.
+    if (process.platform !== "win32") {
+      const badPluginLauncherModeDir = buildReadyPkg("bad-plugin-launcher-mode");
+      chmodSync(path.join(badPluginLauncherModeDir, "scripts", "causoryn-plugin"), 0o644);
+      expect(() => verifyMod.verifyPackageReady(badPluginLauncherModeDir)).toThrow(
+        /causoryn-plugin is not executable/,
+      );
+    }
+
     // Negative 6c (F20): the npm bin is still the #!/usr/bin/env node script
     const badBinDir = buildReadyPkg("bad-bin");
     writeFileSync(
@@ -1622,6 +1649,8 @@ describe(
     for (const relMissing of [
       path.join("scripts", "causoryn.cmd"),
       path.join("scripts", "lib", "windows-argv.mjs"),
+      path.join("scripts", "causoryn-plugin"),
+      path.join("scripts", "causoryn-plugin.cmd"),
       "LICENSE",
       path.join("dist", "index.js"),
       path.join("dist", "mcp-server.mjs.LEGAL.txt"),

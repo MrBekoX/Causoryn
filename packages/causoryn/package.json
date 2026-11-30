@@ -53,6 +53,8 @@
     "scripts/causoryn.cmd",
     "scripts/causoryn.mjs",
     "scripts/plugin-mcp-launcher.mjs",
+    "scripts/causoryn-plugin",
+    "scripts/causoryn-plugin.cmd",
     "scripts/lib/**",
     "native/**",
     "skills/**",
