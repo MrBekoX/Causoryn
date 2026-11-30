@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 
 import { buildAllowlistedWorkerEnv, runLineJsonWorker } from "@causoryn/sidecar-ipc";
 
@@ -45,6 +45,25 @@ export function startSidecar(script: string, pidFile: string, ...extra: string[]
 export async function whenExists(file: string): Promise<void> {
   while (!existsSync(file)) {
     await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+/** Marker a "busy" worker writes right before it spins: from then on it reads no message. */
+export function busyMarkerOf(pidFile: string): string {
+  return `${pidFile}.busy`;
+}
+
+/**
+ * Marks the worker as busy, then spins without ever yielding, like a long
+ * synchronous analyzer phase. A test that aborts only after the marker exists
+ * knows the worker cannot read its cancel request (without the marker, a slow
+ * host could deliver the cancel while the worker still polls for the pid file,
+ * and the worker would stop its sidecar cooperatively).
+ */
+export function spinForever(pidFile: string): never {
+  writeFileSync(busyMarkerOf(pidFile), "busy");
+  for (;;) {
+    // never yields
   }
 }
 

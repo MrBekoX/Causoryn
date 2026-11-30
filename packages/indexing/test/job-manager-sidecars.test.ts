@@ -13,6 +13,8 @@ import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { IndexJobManager, IndexService } from "../src/index.js";
 import { runIndexWorkerTask } from "../src/index-worker-core.js";
 
+import { busyMarkerOf } from "./helpers/fake-sidecar.js";
+
 /**
  * Sidecar processes of an index job worker (security finding F33, CWE-404):
  * a full or incremental index job runs IndexService in a worker thread, and
@@ -80,6 +82,16 @@ function isRunning(pid: number): boolean {
 }
 
 /** Waits for a fake sidecar's pid file; the process is killed at cleanup whatever the test did. */
+/** Waits for the marker a busy worker writes right before it stops reading messages. */
+async function whenBusy(pidFile: string): Promise<void> {
+  await vi.waitFor(
+    () => {
+      expect(existsSync(busyMarkerOf(pidFile)), `${busyMarkerOf(pidFile)} was not written`).toBe(true);
+    },
+    { timeout: 30_000, interval: 20 },
+  );
+}
+
 async function sidecarPid(file: string): Promise<number> {
   await vi.waitFor(
     () => {
@@ -173,6 +185,9 @@ describe("IndexJobManager and the sidecar processes of its index job worker", { 
     const dir = makeTempDir("causoryn-job-sidecar-busy-");
     const job = startJob("busy", dir);
     const pid = await sidecarPid(path.join(dir, "sidecar.pid"));
+    // Abort only once the worker spins: before that it could still read the
+    // cancel request and stop its sidecar itself (a slow host showed that race).
+    await whenBusy(path.join(dir, "sidecar.pid"));
 
     const waiting = job.manager.waitForJob(job.jobId);
     job.manager.close();

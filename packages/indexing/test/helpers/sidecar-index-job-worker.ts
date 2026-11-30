@@ -6,7 +6,7 @@ import { runningSidecarProcessIds } from "@causoryn/sidecar-ipc";
 
 import type { IndexWorkerResultSummary, IndexWorkerTaskInput } from "../../src/index-worker-core.js";
 import { serveIndexJob, type IndexJobHooks } from "../../src/index-worker-serve.js";
-import { ANSWERING_SIDECAR, FAKE_SIDECAR, never, startSidecar, whenExists } from "./fake-sidecar.js";
+import { ANSWERING_SIDECAR, FAKE_SIDECAR, never, spinForever, startSidecar, whenExists } from "./fake-sidecar.js";
 
 /**
  * Index job worker entry for the job manager sidecar tests: the real job
@@ -64,9 +64,7 @@ async function run(payload: IndexWorkerTaskInput, hooks: IndexJobHooks): Promise
     case "busy":
       void startSidecar(FAKE_SIDECAR, pidFile);
       await whenExists(pidFile);
-      for (;;) {
-        // Spins without ever yielding, like a long synchronous analyzer phase.
-      }
+      spinForever(pidFile);
     case "crash":
       void startSidecar(FAKE_SIDECAR, pidFile);
       await whenExists(pidFile);
