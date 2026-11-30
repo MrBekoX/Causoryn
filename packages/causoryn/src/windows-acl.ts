@@ -616,8 +616,12 @@ function parseScriptOutput(
   const { v, user, userToken, results } = document as Record<string, unknown>;
   if (v !== 1 || typeof user !== "string" || !SID_PATTERN.test(user)) return undefined;
   if (typeof userToken !== "string" || !userToken.startsWith("O:")) return undefined;
+  // The SID itself, a machine-independent alias of it (SY, LS, NS for the service
+  // accounts) or a machine/domain-relative alias (LA for the built-in Administrator).
   const token = userToken.slice(2);
-  if (token !== user && !(/^[A-Z]{2}$/.test(token) && SDDL_DOMAIN_RELATIVE_ALIASES[token] !== undefined)) return undefined;
+  const resolvedToken = safeNormalize(token);
+  if (resolvedToken === undefined) return undefined;
+  if (resolvedToken !== user && SDDL_DOMAIN_RELATIVE_ALIASES[resolvedToken] === undefined) return undefined;
   if (!Array.isArray(results) || results.length !== expectedCount) return undefined;
   const entries: RawEntry[] = [];
   for (const item of results as unknown[]) {

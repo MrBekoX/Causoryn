@@ -4,7 +4,7 @@ import path from "node:path";
 import { resolveWindowsSystemExecutable } from "@causoryn/graph";
 
 import { CausorynConfigError } from "./config.js";
-import { inspectWindowsAcls, WINDOWS_POWERSHELL_RELATIVE_PATH } from "./windows-acl.js";
+import { inspectWindowsAcls, WINDOWS_POWERSHELL_RELATIVE_PATH, type WindowsAclInspection } from "./windows-acl.js";
 
 /**
  * F41 / F48 on Windows: the server's use of the ACL check in windows-acl.ts.
@@ -105,7 +105,11 @@ function isCovered(verified: VerifiedWindowsDataPaths, target: string, current: 
  */
 export function assertWindowsDataPathsPrivate(
   targets: readonly WindowsDataPathTarget[],
-  options: { readonly preverified?: VerifiedWindowsDataPaths | undefined } = {},
+  options: {
+    readonly preverified?: VerifiedWindowsDataPaths | undefined;
+    /** Reads and evaluates the ACLs (default: one Windows PowerShell run; injectable for tests). */
+    readonly inspect?: ((paths: readonly string[]) => WindowsAclInspection) | undefined;
+  } = {},
 ): VerifiedWindowsDataPaths {
   const unique = new Map<string, WindowsDataPathTarget>();
   for (const target of targets) {
@@ -128,10 +132,11 @@ export function assertWindowsDataPathsPrivate(
   }
 
   if (toInspect.length > 0) {
-    const inspection = inspectWindowsAcls(
-      toInspect.map((target) => target.path),
-      { powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH) },
-    );
+    const paths = toInspect.map((target) => target.path);
+    const inspection =
+      options.inspect !== undefined
+        ? options.inspect(paths)
+        : inspectWindowsAcls(paths, { powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH) });
     if (!inspection.ok) {
       throw new CausorynConfigError([
         `the Windows ACL of the data directory could not be checked (${inspection.failure}); refusing a data directory other local users might write (fail closed): ${toInspect[0]?.path ?? ""}`,
@@ -144,8 +149,12 @@ export function assertWindowsDataPathsPrivate(
         issues.push(
           `${target.subject} is not private on Windows: ${result.reason}; another local user could read or replace the index. Allow only your account, SYSTEM and Administrators to write it, or choose a data directory inside your user profile: ${target.path}`,
         );
-      } else if (result.state === "missing" && !target.optional) {
-        issues.push(`${target.subject} disappeared while its Windows ACL was checked: ${target.path}`);
+      } else if (result.state === "missing") {
+        // Only entries lstat found are read: Windows disagreeing about it (or the entry
+        // vanishing meanwhile) leaves it unevaluated, so it is refused.
+        issues.push(
+          `${target.subject} exists but its Windows ACL could not be read (reported missing; fail closed): ${target.path}`,
+        );
       }
     });
     if (issues.length > 0) throw new CausorynConfigError(issues);

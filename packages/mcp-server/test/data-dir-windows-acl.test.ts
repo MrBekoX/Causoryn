@@ -31,6 +31,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { buildWorkspaceAutoConfig, CausorynConfigError, createCausorynContext } from "../src/index.js";
+import { assertWindowsDataPathsPrivate } from "../src/windows-data-acl.js";
 
 const IS_WIN = process.platform === "win32";
 const ICACLS = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
@@ -192,6 +193,67 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
     } finally {
       process.env["SystemRoot"] = saved;
     }
+  });
+});
+
+describe("assertWindowsDataPathsPrivate result handling (every platform, injected ACL reader)", () => {
+  const setup = (): { dir: string; file: string } => {
+    const sandbox = makeSandbox();
+    const dir = path.join(sandbox.root, "checked");
+    mkdirSync(dir);
+    const file = path.join(dir, "graph.sqlite");
+    writeFileSync(file, "");
+    return { dir, file };
+  };
+  const targets = (dir: string, file: string) => [
+    { path: dir, subject: "the data directory", optional: false },
+    { path: file, subject: "the workspace database file", optional: true },
+  ];
+
+  it("accepts private paths and refuses a refused one with its reason and path", () => {
+    const { dir, file } = setup();
+    expect(() =>
+      assertWindowsDataPathsPrivate(targets(dir, file), {
+        inspect: (paths) => ({ ok: true, results: paths.map(() => ({ state: "private" as const })) }),
+      }),
+    ).not.toThrow();
+    const error = configError(() =>
+      assertWindowsDataPathsPrivate(targets(dir, file), {
+        inspect: (paths) => ({
+          ok: true,
+          results: paths.map((p) =>
+            p === file ? { state: "refused" as const, reason: "its DACL lets S-1-1-0 (Everyone) write" } : { state: "private" as const },
+          ),
+        }),
+      }),
+    );
+    expect(error.message).toContain("S-1-1-0 (Everyone)");
+    expect(error.message).toContain(file);
+  });
+
+  it("refuses an existing optional file that the ACL reader reports as missing (fail closed)", () => {
+    const { dir, file } = setup();
+    const error = configError(() =>
+      assertWindowsDataPathsPrivate(targets(dir, file), {
+        inspect: (paths) => ({
+          ok: true,
+          results: paths.map((p) => (p === file ? { state: "missing" as const } : { state: "private" as const })),
+        }),
+      }),
+    );
+    expect(error.message).toContain(file);
+    expect(error.message).toContain("fail closed");
+  });
+
+  it("fails closed when the ACL reader cannot run", () => {
+    const { dir, file } = setup();
+    const error = configError(() =>
+      assertWindowsDataPathsPrivate(targets(dir, file), {
+        inspect: () => ({ ok: false, failure: "Windows PowerShell could not be started (ENOENT)" }),
+      }),
+    );
+    expect(error.message).toContain("could not be checked");
+    expect(error.message).toContain("ENOENT");
   });
 });
 

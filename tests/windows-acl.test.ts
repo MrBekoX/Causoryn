@@ -301,6 +301,31 @@ for (const [label, impl] of [
       expect(inspection).toEqual({ ok: true, results: [{ state: "private" }] });
     });
 
+    it("accepts a service account that Windows writes as a machine-independent alias (SY, LS, NS)", () => {
+      for (const [sid, alias] of [
+        ["S-1-5-18", "SY"],
+        ["S-1-5-19", "LS"],
+        ["S-1-5-20", "NS"],
+      ] as const) {
+        const inspection = impl.inspectWindowsAcls(
+          ["C:\\a"],
+          options(
+            runnerReturning({
+              status: 0,
+              stdout: okOutput([{ s: `O:${alias}D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${alias})` }], sid, `O:${alias}`),
+            }),
+          ),
+        );
+        expect(inspection, alias).toEqual({ ok: true, results: [{ state: "private" }] });
+      }
+      // An alias that names another SID than the reported user is still refused.
+      const mismatch = impl.inspectWindowsAcls(
+        ["C:\\a"],
+        options(runnerReturning({ status: 0, stdout: okOutput([{ e: "missing" }], "S-1-5-18", "O:LS") })),
+      );
+      expect(mismatch.ok).toBe(false);
+    });
+
     it("fails closed when PowerShell cannot start, times out, exits non-zero or prints something unexpected", () => {
       const enoent = Object.assign(new Error("spawnSync powershell.exe ENOENT"), { code: "ENOENT" });
       const timeout = Object.assign(new Error("spawnSync powershell.exe ETIMEDOUT"), { code: "ETIMEDOUT" });
