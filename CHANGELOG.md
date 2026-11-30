@@ -25,6 +25,12 @@ Before `1.0.0`, a breaking change bumps the minor version.
 - Bundle fidelity decision for the bare monorepo bundle's default lib (`.d.ts`) files (`packages/causoryn` already ships `dist/typescript-lib/lib*.d.ts` and reaches `state: "ready"`; the bare `packages/mcp-server/dist/` bundle does not include them).
 - Rate-limit/concurrency resource budget enforcement across concurrent MCP requests (currently out of scope; only the history tools' fresh commit analyses have their own byte, time and concurrency limits, see Changed). Already closed: the dedicated secret-scan gate (`scripts/secret-scan.mjs` over 13 directory roots + 13 root files) and `npm audit` with **0 vulnerabilities**.
 
+## [0.4.0] - 2026-11-30
+
+### Release Decision
+
+**`0.4.0` is a Pre-1.0 release — explicitly NOT `1.0.0`.** The minor version is bumped because some setups that `0.3.2` accepted are now refused with a named reason (stricter repository acceptance, databases bound to their workspace root, the Windows Rust build cache and POSIX data directory checks, and the other items under "Behaviour you may notice after the scan follow-up" in Changed), and the plugin manifests of all four hosts now start the server from the plugin root. The MCP tool names and the envelope `schemaVersion` (`2.0`) are unchanged. Root `package.json`, every workspace package, `packages/causoryn/package.json`, `SERVER_VERSION`, `INDEXING_VERSION`, `server.json`, and the four host marketplace/plugin manifests are kept in sync at `0.4.0`. The open gates under `[Unreleased]` keep `1.0.0` closed.
+
 ### Added
 
 - **ZCode release marketplace:** ZCode (measured on 3.18.2) refuses npm plugin sources, so the repository marketplace never installed in ZCode. Each GitHub release now also carries `causoryn-zcode-plugin-<version>.zip` (exactly the npm tarball's files, built deterministically by `scripts/build-zcode-plugin.mjs`) and `causoryn-zcode-marketplace.json` (one `causoryn` plugin whose zip source is pinned by its release URL and SHA-256; ZCode checks the SHA-256 before extracting). ZCode treats `github.com/<owner>/<repo>/…` URLs as git repositories, so the manifest is downloaded into an empty folder and added by its local path; see the [ZCode guide](docs/en/hosts/zcode.md). `npx causoryn setup --client zcode --yes` is unchanged, and Claude Code keeps the npm source.

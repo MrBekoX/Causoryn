@@ -2,11 +2,11 @@
 
 > **Language:** [Türkçe](../security-pass.md) | **English** · [Documentation Hub](README.md)
 >
-> **Status:** reflects Causoryn 0.3.2 (pre-1.0). The packaged-bundle threat matrix below was last re-run on 2026-11-24 (see [Methodology](#packaged-bundle-test-methodology)).
+> **Status:** reflects Causoryn 0.4.0 (pre-1.0). The packaged-bundle threat matrix below was last re-run on 2026-11-24 (see [Methodology](#packaged-bundle-test-methodology)).
 >
 > **Threat model in one paragraph:** Causoryn analyzes repositories it does not trust. Source files, comments, configuration files, Git metadata, and toolchain configuration inside an analyzed workspace are treated as data, never as instructions or executable configuration. Causoryn makes no model or telemetry calls, writes nothing into the workspace, keeps its own database in a separate data directory, and returns results only over MCP `stdio`.
 
-**Bundle identity:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `a102c22ff8cd339f829757ced42bd96641bfe95b44f27ffeba785da165482c70`. `dist/bundle-manifest.json` records this digest together with `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt`, and the vendored native SQLite runtime (36 entries). The digest identifies one local build; the dated results below describe the test sessions listed in the matrix.
+**Bundle identity:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `45f9037912710cc26fa063a2691cd4cccc53f8bc3f6e578e3cb1fe08f8c372a4`. `dist/bundle-manifest.json` records this digest together with `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt`, and the vendored native SQLite runtime (36 entries). The digest identifies one local build; the dated results below describe the test sessions listed in the matrix.
 
 ## 1. Runtime Security Boundaries
 

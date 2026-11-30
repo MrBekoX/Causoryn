@@ -2,14 +2,14 @@
 
 > **Dil / Language:** **Türkçe** | [English](../en/hosts/zcode.md) · [Dokümantasyon Merkezi](../README.md) · [Uyumluluk Matrisi](../compatibility-matrix.md)
 
-> **Durum:** Causoryn 0.3.2'i yansıtır (11 araçlı varsayılan `core` araç profili; tüm hostlar için workspace başına tek ortak `graph.sqlite`). Etkileşimli ZCode masaüstü GUI kurulumu **`NOT RUN`** durumundadır (bkz. doğrulama bölümü).
+> **Durum:** Causoryn 0.4.0'ı yansıtır (11 araçlı varsayılan `core` araç profili; tüm hostlar için workspace başına tek ortak `graph.sqlite`). Etkileşimli ZCode masaüstü GUI kurulumu **`NOT RUN`** durumundadır (bkz. doğrulama bölümü).
 
 > **Bu sayfa için kontrol edilen kaynaklar:** `packages/causoryn/src/{setup.ts,doctor.ts,cli.ts,runtime-stage.ts}`, `scripts/build-zcode-plugin.mjs`, `.github/workflows/release.yml`, kök `marketplace.json`, `.claude-plugin/marketplace.json`, `packages/causoryn/.zcode-plugin/plugin.json`, `packages/causoryn/scripts/plugin-mcp-launcher.mjs`, `integrations/zcode/.claude-plugin/marketplace.json`, `integrations/zcode/causoryn/{.zcode-plugin/plugin.json,README.md}`, `packages/mcp-server/src/{runtime-cli.ts,cli-stdio.ts,stdio.ts}`.
 
 Causoryn, kod istihbaratı için yerel ve deterministik bir MCP sunucusudur. Hiçbir LLM veya ağ API çağrısı yapmaz. ZCode (GLM) üzerinde **iki kurulum yüzeyi** sunar:
 
-1. **CLI kurulumu (önerilen):** `npx causoryn@0.3.2 setup --client zcode --yes`, `~/.zcode/cli/config.json` (`mcp.servers.causoryn`) ve `~/.zcode/skills/` dosyalarını yapılandırır.
-2. **ZCode plugin pazaryeri:** release varlığı `causoryn-zcode-marketplace.json`; release zip'i `causoryn-zcode-plugin-<sürüm>.zip` dosyasını (npm paketinin dosyaları, SHA-256 ile sabitlenmiş) paketlenmiş `.zcode-plugin/plugin.json` ile kurar; sürüm, `plugin-mcp-launcher.mjs --expected-version` ile sabitlenir. Release varlıkları 0.3.2'den sonraki ilk sürümle başlar (bölüm 2). Depo pazaryeri ZCode'da **kurulmaz** (npm kaynağı listeler).
+1. **CLI kurulumu (önerilen):** `npx causoryn@0.4.0 setup --client zcode --yes`, `~/.zcode/cli/config.json` (`mcp.servers.causoryn`) ve `~/.zcode/skills/` dosyalarını yapılandırır.
+2. **ZCode plugin pazaryeri:** release varlığı `causoryn-zcode-marketplace.json`; release zip'i `causoryn-zcode-plugin-<sürüm>.zip` dosyasını (npm paketinin dosyaları, SHA-256 ile sabitlenmiş) paketlenmiş `.zcode-plugin/plugin.json` ile kurar; sürüm, `plugin-mcp-launcher.mjs --expected-version` ile sabitlenir. Release varlıkları 0.4.0 ile başlar (bölüm 2). Depo pazaryeri ZCode'da **kurulmaz** (npm kaynağı listeler).
 
 ## Doğrulama durumu — masaüstü GUI (`NOT RUN`) ve otomatik şema/CLI testleri
 
@@ -22,16 +22,16 @@ Causoryn, kod istihbaratı için yerel ve deterministik bir MCP sunucusudur. Hi�
 
 ```bash
 # Planlanan değişiklikleri hiçbir şey yazmadan önizle
-npx causoryn@0.3.2 setup --client zcode --dry-run
+npx causoryn@0.4.0 setup --client zcode --dry-run
 
 # ~/.zcode/cli/config.json (mcp.servers.causoryn) + ~/.zcode/skills/ yapılandır
-npx causoryn@0.3.2 setup --client zcode --yes
+npx causoryn@0.4.0 setup --client zcode --yes
 
 # Salt okunur sağlık ve hizalama kontrolü
-npx causoryn@0.3.2 doctor --client zcode
+npx causoryn@0.4.0 doctor --client zcode
 
 # Temiz kaldırma (mcp.servers.causoryn + 5 Causoryn skill'i)
-npx causoryn@0.3.2 setup --client zcode --uninstall --yes
+npx causoryn@0.4.0 setup --client zcode --uninstall --yes
 ```
 
 ### `setup --client zcode` ne yapar (`packages/causoryn/src/setup.ts`)
@@ -75,7 +75,7 @@ Ortak davranış: ZCode, `~/.zcode` veya `~/.zcode/cli/config.json` mevcutsa alg
 
 ## 2. ZCode plugin pazaryeri (release zip'i + `.zcode-plugin/plugin.json`)
 
-ZCode npm plugin kaynaklarını kurmaz. Deponun pazaryerleri (ZCode'un kök `marketplace.json` dosyasından önce okuduğu `.claude-plugin/marketplace.json` ve kök `marketplace.json`) Claude Code için `{ "source": "npm", "package": "causoryn", … }` listeler; ZCode bu girdiyi `Plugin source is recognized but not supported in this runtime: npm` ile reddeder. Bu nedenle 0.3.2'den sonraki ilk sürümden itibaren her GitHub release'i, release iş akışında aynı paketlenmiş npm tarball'undan üretilen (`scripts/build-zcode-plugin.mjs`) iki ZCode'a özel varlık taşır:
+ZCode npm plugin kaynaklarını kurmaz. Deponun pazaryerleri (ZCode'un kök `marketplace.json` dosyasından önce okuduğu `.claude-plugin/marketplace.json` ve kök `marketplace.json`) Claude Code için `{ "source": "npm", "package": "causoryn", … }` listeler; ZCode bu girdiyi `Plugin source is recognized but not supported in this runtime: npm` ile reddeder. Bu nedenle 0.4.0'dan itibaren her GitHub release'i, release iş akışında aynı paketlenmiş npm tarball'undan üretilen (`scripts/build-zcode-plugin.mjs`) iki ZCode'a özel varlık taşır:
 
 - `causoryn-zcode-plugin-<sürüm>.zip`: `causoryn-<sürüm>.tgz` dosyasının tam olarak aynı dosyaları; düz yapı (`.zcode-plugin/plugin.json` zip kökünde), sıralı girdiler, sabit zaman damgaları ve yalnızca normal dosyalar; iki kez üretmek aynı baytları verir;
 - `causoryn-zcode-marketplace.json`: `causoryn` adlı, tek plugin'i `causoryn` olan bir pazaryeri; kaynağı `{ "source": "url", "type": "zip", "url": "https://github.com/MrBekoX/Causoryn/releases/download/v<sürüm>/causoryn-zcode-plugin-<sürüm>.zip", "sha256": "<zip'in SHA-256 değeri>" }`.
@@ -100,7 +100,7 @@ ZCode npm plugin kaynaklarını kurmaz. Deponun pazaryerleri (ZCode'un kök `mar
 - `https://github.com/MrBekoX/Causoryn` (veya `MrBekoX/Causoryn`), tek girdisi npm kaynağı olan depo pazaryerini ekler; buradan `causoryn` kurulumu `Plugin source is recognized but not supported in this runtime: npm` ile başarısız olur.
 - ZCode, yukarıdaki release indirme URL'leri dahil her `https://github.com/<sahip>/<depo>/…` adresini bir git deposu sayar: `…/causoryn-zcode-marketplace.json.git` adresini klonlamaya çalışır (`PATH` üzerinde git yoksa `System Git is required for plugin source …` ile durur). Dosyanın önce indirilip yerel yoluyla eklenmesinin nedeni budur.
 
-Pazaryeri olmadan `npx causoryn@0.3.2 setup --client zcode --yes` (bölüm 1) ZCode'u doğrudan yapılandırır. GitHub release'inde ZCode varlıkları bulunmayan 0.3.2'nin kendisini kurmanın yolu da budur.
+Pazaryeri olmadan `npx causoryn@0.4.0 setup --client zcode --yes` (bölüm 1) ZCode'u doğrudan yapılandırır. GitHub release'inde ZCode varlıkları bulunmayan 0.3.2'nin kendisini kurmanın yolu da budur.
 
 **ZCode 3.18.2 üzerinde ölçüldü** (paketli ajan modülü, CLI `0.17.1`, izole geçici profilde `plugins marketplace add` / `plugins install`; oturum açma ve model çağrısı yok; yerelde paketlenmiş bir 0.3.2 paketi, ZCode'un düz HTTP'ye izin verdiği `127.0.0.1` üzerinden sunuldu; gerçek ZCode profili önce ve sonra bayt bayt aynıydı):
 
@@ -126,7 +126,7 @@ Paketlenmiş `packages/causoryn/.zcode-plugin/plugin.json`, skill'leri taşır (
       "args": [
         "${ZCODE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
         "--expected-version",
-        "0.3.2",
+        "0.4.0",
         "--project-dir",
         "${ZCODE_PROJECT_DIR}",
         "--allow-cwd",
@@ -222,7 +222,7 @@ Fikstür manifesti derlenmiş monorepo bundle'ını başlatır ve kullanıcı ko
 |---|---|
 | `~/.agents/mcp.json` içindeki sunucular ZCode'da kullanılamıyor | ZCode, `~/.agents/mcp.json` dosyasını yalnızca `mcp.servers` yokken okur. `setup` bu girdileri yalnızca `mcp.servers` nesnesini kendisi oluşturduğunda kopyalar; `mcp.servers` zaten varsa girdileri elle içine kopyalayın. |
 | `setup`, `cli/malformed-json` ile duruyor | `~/.zcode/cli/config.json` veya `~/.agents/mcp.json` geçerli JSON değil ya da `mcp` / `mcp.servers` bir nesne değil. Dosyayı düzeltin veya `.causoryn.backup` yedeğini geri yükleyin; hiçbir şey yazılmadı. |
-| `doctor`, giriş script'i için `ERROR` gösteriyor | `~/.causoryn/runtime` veya özgün kurulum silinmiş. `npx causoryn@0.3.2 setup --client zcode --yes` komutunu yeniden çalıştırın. |
+| `doctor`, giriş script'i için `ERROR` gösteriyor | `~/.causoryn/runtime` veya özgün kurulum silinmiş. `npx causoryn@0.4.0 setup --client zcode --yes` komutunu yeniden çalıştırın. |
 | `setup`, `skipped skill <name>: … was not created by Causoryn` (veya `… was changed after Causoryn installed it`) raporluyor | Causoryn skill adına sahip, setup'ın kendisinin kurduğunu kanıtlayamadığı bir `SKILL.md` var: kendi skill'iniz ya da düzenlediğiniz bir Causoryn skill'i. Dosya korundu. Olduğu gibi bırakın ya da başka yere taşıyıp Causoryn'in sürümünü kurmak için setup'ı yeniden çalıştırın. |
 | `setup`, `Refusing to use <dir>: it is writable by other users` veya `… it is owned by another user` ile duruyor | POSIX'te mevcut bir `~/.causoryn`, sahnelenen runtime'ı ve skill kurulum kaydını tuttuğu için size ait olmalı ve grup veya diğerleri tarafından yazılabilir olmamalıdır. `chmod go-w ~/.causoryn` çalıştırın ya da dizini silin veya kullanıcınıza verin, ardından setup'ı yeniden çalıştırın; hiçbir şey değiştirilmedi. |
 | `setup`, `<file> changed while setup was running, so it was left as it is` ile duruyor | Setup'ın değiştirmeyi veya kaldırmayı planladığı bir skill dosyası koşum sırasında değişti (örneğin onay istemi açıkken) ve olduğu gibi bırakıldı. Setup'ı yeniden çalıştırın. |
