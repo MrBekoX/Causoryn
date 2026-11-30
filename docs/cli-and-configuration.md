@@ -112,7 +112,7 @@ Denetlenen alt sistemler:
 
 **Bayrak sözdizimi:** `--flag value` ve `--flag=value` biçimlerinin ikisi de çalışır. Konumsal argümanlar, bilinmeyen bayraklar, boş değerler, kendisi bilinen bir bayrak olan değerler ve NUL baytı içeren her argüman reddedilir.
 
-**Başlangıç çıkış kodları:** CLI argüman hataları, geçersiz `CAUSORYN_TOOL_PROFILE` / `CAUSORYN_CONFIG.toolProfile` / `CAUSORYN_MCP_OUTPUT_SCHEMA_PROFILE` değerleri, geçerli JSON olmayan `CAUSORYN_CONFIG` veya doğrulamadan geçemeyen bir konfigürasyon (`CausorynConfigError`; örneğin çalışma alanı içindeki bir veri yolu) için `2`; stdio taşıması başlatılamazsa `1`. Tüm tanılar `stderr`'e gider.
+**Başlangıç çıkış kodları:** CLI argüman hataları, geçersiz `CAUSORYN_TOOL_PROFILE` / `CAUSORYN_CONFIG.toolProfile` / `CAUSORYN_MCP_OUTPUT_SCHEMA_PROFILE` değerleri, geçerli JSON olmayan `CAUSORYN_CONFIG` veya doğrulamadan geçemeyen bir konfigürasyon (`CausorynConfigError`; örneğin çalışma alanı içindeki bir veri yolu) için `2`; stdio taşıması başlatılamazsa `1`. Tüm tanılar `stderr`'e gider. `2` ile reddedilen bir `causoryn mcp` başlangıcı (plugin başlatıcısının yüklediği bundle da) `stderr` satırını yazar, ardından `initialize` dahil ona kadar gelen her JSON-RPC isteğini `-32000` kodlu `Causoryn could not start: <reason>` hatasıyla yanıtlar ve `2` ile çıkar (stdin kapanırsa veya 10 sn içinde `initialize` gelmezse de); böylece host nedeni gösterebilir. Neden, Causoryn'in kendi mesajından kurulan kısa tek bir satırdır; `CAUSORYN_CONFIG` değerini veya dosya içeriğini asla aktarmaz (beklenmeyen bir hata genel bir ifadeyle anılır, ayrıntısı `stderr`'de kalır).
 
 ### 1.4 `causoryn --version` ve `causoryn --help`
 

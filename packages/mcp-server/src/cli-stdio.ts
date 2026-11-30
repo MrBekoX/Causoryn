@@ -14,6 +14,7 @@ import {
   type ParsedMcpCliArgs,
 } from "./runtime-cli.js";
 import { createCausorynMcpServer, type BeforeToolCallContext } from "./server.js";
+import { describeStartupError, refuseStartup } from "./startup-refusal.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
 /**
@@ -21,6 +22,11 @@ import { SERVER_NAME, SERVER_VERSION } from "./version.js";
  *
  * stdout discipline: this process writes ONLY MCP JSON-RPC frames to stdout;
  * all logs are written to stderr via `console.error`.
+ *
+ * A fatal startup error (CLI arguments, CAUSORYN_CONFIG, settings, workspace
+ * preparation) goes through `refuseStartup`: the stderr line as before, then
+ * JSON-RPC error -32000 answers until the host's `initialize` is answered, and
+ * exit code 2 (see startup-refusal.ts).
  */
 
 const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
@@ -43,10 +49,10 @@ async function main(): Promise<void> {
   try {
     cliArgs = parseMcpCliArgs(process.argv.slice(2));
   } catch (error) {
-    console.error(
+    return refuseStartup(
       `[causoryn] CLI argument error: ${error instanceof Error ? error.message : String(error)}`,
+      `CLI argument error: ${describeStartupError(error)}`,
     );
-    process.exit(2);
   }
 
   const rawConfig = process.env.CAUSORYN_CONFIG;
@@ -55,10 +61,11 @@ async function main(): Promise<void> {
     try {
       parsed = JSON.parse(rawConfig) as unknown;
     } catch (error) {
-      console.error(
+      // The parser's message quotes the value; only the stderr log carries it.
+      return refuseStartup(
         `[causoryn] CAUSORYN_CONFIG is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+        "CAUSORYN_CONFIG is not valid JSON",
       );
-      process.exit(2);
     }
   } else if (!cliArgs.hasCliActivation) {
     console.error(
@@ -71,10 +78,10 @@ async function main(): Promise<void> {
   try {
     settings = resolveMcpServerSettings(cliArgs, process.env, parsed);
   } catch (error) {
-    console.error(
+    return refuseStartup(
       `[causoryn] configuration error: ${error instanceof Error ? error.message : String(error)}`,
+      `configuration error: ${describeStartupError(error)}`,
     );
-    process.exit(2);
   }
   const { outputSchemaProfile, toolProfile, indexWaitTimeoutMs } = settings;
 
@@ -159,10 +166,10 @@ async function main(): Promise<void> {
       }
     }
   } catch (error) {
-    console.error(
+    return refuseStartup(
       `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
+      `startup failed: ${describeStartupError(error)}`,
     );
-    process.exit(2);
   }
 
   const server = createCausorynMcpServer(activeContext, {
@@ -254,8 +261,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error(
+  void refuseStartup(
     `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
+    `startup failed: ${describeStartupError(error)}`,
   );
-  process.exit(2);
 });

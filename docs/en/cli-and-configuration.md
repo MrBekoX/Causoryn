@@ -112,7 +112,7 @@ Checked subsystems:
 
 **Flag syntax:** `--flag value` and `--flag=value` both work. Positional arguments, unknown flags, empty values, a value that is itself a known flag, and any argument containing a NUL byte are rejected.
 
-**Startup exit codes:** `2` for CLI argument errors, invalid `CAUSORYN_TOOL_PROFILE` / `CAUSORYN_CONFIG.toolProfile` / `CAUSORYN_MCP_OUTPUT_SCHEMA_PROFILE` values, `CAUSORYN_CONFIG` that is not valid JSON, or a configuration that fails validation (`CausorynConfigError`, for example a data path inside the workspace); `1` if the stdio transport cannot start. All diagnostics go to `stderr`.
+**Startup exit codes:** `2` for CLI argument errors, invalid `CAUSORYN_TOOL_PROFILE` / `CAUSORYN_CONFIG.toolProfile` / `CAUSORYN_MCP_OUTPUT_SCHEMA_PROFILE` values, `CAUSORYN_CONFIG` that is not valid JSON, or a configuration that fails validation (`CausorynConfigError`, for example a data path inside the workspace); `1` if the stdio transport cannot start. All diagnostics go to `stderr`. A `causoryn mcp` start refused with `2` (also the bundle the plugin launcher loads) writes its `stderr` line, then answers every JSON-RPC request up to and including `initialize` with error `-32000` `Causoryn could not start: <reason>` and exits `2` (also when stdin ends or no `initialize` arrives within 10 s), so the host can show the reason. The reason is one short line built from Causoryn's own message; it never quotes the `CAUSORYN_CONFIG` value or file contents (an unexpected error is named generically and its details stay in `stderr`).
 
 ### 1.4 `causoryn --version` & `causoryn --help`
 
