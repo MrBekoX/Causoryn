@@ -22,9 +22,10 @@
  * - `parent` (the existing directory a new data directory is created in):
  *   owned by the current user, SYSTEM, Administrators or TrustedInstaller,
  *   and no allow entry may give another SID a right that deletes or renames
- *   the entries inside it or re-permissions or takes over the directory
- *   (PARENT_REFUSED_RIGHTS); creating entries in it stays allowed (the root
- *   of a data drive lets Authenticated Users do that).
+ *   it (unless it is a volume root, which cannot be) or the entries inside
+ *   it, or re-permissions or takes over the directory
+ *   (PARENT_REFUSED_RIGHTS); creating entries in it stays allowed (a drive's
+ *   root lets Authenticated Users do that).
  * The directories Causoryn owns are narrowed like POSIX chmod 0700 when they
  * are not owner-only yet, in the same run and only after every path passed
  * its rule (no-write, or parent): a protected DACL (nothing inherited from
@@ -306,14 +307,22 @@ const OWNER_ONLY_REFUSED_BITS = (NO_WRITE_REFUSED_BITS | READ_CAPABLE_RIGHTS) >>
 /**
  * Rights refused for another SID by the `parent` rule (the existing directory
  * a new data directory is created in): FILE_DELETE_CHILD (0x40: delete or
- * rename any entry inside it, whatever that entry's own DACL), WRITE_DAC,
+ * rename any entry inside it, whatever that entry's own DACL), DELETE (rename
+ * the directory itself, and so put another tree at its path), WRITE_DAC,
  * WRITE_OWNER, ACCESS_SYSTEM_SECURITY, MAXIMUM_ALLOWED and GENERIC_ALL (they
- * re-permission it or take it over, and so lead to FILE_DELETE_CHILD).
- * Creating entries, writing its attributes or deleting the directory itself
- * stay allowed: the root of a data drive gives Authenticated Users Modify
- * (0x1301bf) on itself, which holds none of these.
+ * re-permission it or take it over, and so lead to the others). Creating
+ * entries in it or writing its attributes stay allowed (the root of the
+ * system drive lets Authenticated Users create folders).
  */
-const PARENT_REFUSED_RIGHTS = 0x130c0040;
+const PARENT_REFUSED_RIGHTS = 0x130d0040;
+
+/**
+ * The `parent` rule for the root directory of a volume (`D:\`), which cannot
+ * be deleted or renamed: DELETE on it is harmless, and the root of a data
+ * drive gives Authenticated Users Modify (0x1301bf, DELETE included) on
+ * itself.
+ */
+const PARENT_ROOT_REFUSED_RIGHTS = (PARENT_REFUSED_RIGHTS & ~0x10000) >>> 0;
 
 /**
  * The Cloud Files reparse tags, IO_REPARSE_TAG_CLOUD .. IO_REPARSE_TAG_CLOUD_F
@@ -329,6 +338,12 @@ const CLOUD_FILES_TAG_VALUE = 0x9000001a;
 
 /** Bits the PowerShell check refuses for another SID under the `parent` rule (the rights above or unknown ones). */
 const PARENT_REFUSED_BITS = (PARENT_REFUSED_RIGHTS | ~KNOWN_FILE_RIGHTS) >>> 0;
+
+/** The same for a volume root. */
+const PARENT_ROOT_REFUSED_BITS = (PARENT_ROOT_REFUSED_RIGHTS | ~KNOWN_FILE_RIGHTS) >>> 0;
+
+/** Environment variable that carries the JSON array of the indexes of the volume roots judged by the `parent` rule. */
+const PARENT_ROOT_ENV_VAR = "CAUSORYN_ACL_PARENT_ROOT";
 
 /**
  * `no-write`: trusted owner, no other SID may write (POSIX: owned by the uid,
@@ -366,7 +381,8 @@ export interface WindowsAclTarget {
  * they are: no trailing dot or space dropped, no MAX_PATH limit), the indexes
  * of the directories to narrow from $env:CAUSORYN_ACL_NARROW, of those to
  * create from $env:CAUSORYN_ACL_CREATE and of the paths judged by the
- * `parent` rule from $env:CAUSORYN_ACL_PARENT (all JSON), then, in this
+ * `parent` rule from $env:CAUSORYN_ACL_PARENT (volume roots, judged
+ * without DELETE: $env:CAUSORYN_ACL_PARENT_ROOT) (all JSON), then, in this
  * order:
  * 1. reads each security descriptor through .NET (owner, group and DACL; no
  *    module load, so it is faster than Get-Acl);
@@ -404,6 +420,7 @@ export const WINDOWS_ACL_SCRIPT = [
   `$noWriteBits = [int64]${String(NO_WRITE_REFUSED_BITS)}`,
   `$ownerOnlyBits = [int64]${String(OWNER_ONLY_REFUSED_BITS)}`,
   `$parentBits = [int64]${String(PARENT_REFUSED_BITS)}`,
+  `$parentRootBits = [int64]${String(PARENT_ROOT_REFUSED_BITS)}`,
   "function Get-Inner($x) {",
   "  while ($x -is [System.Management.Automation.MethodInvocationException] -and $null -ne $x.InnerException) { $x = $x.InnerException }",
   "  return $x",
@@ -420,7 +437,7 @@ export const WINDOWS_ACL_SCRIPT = [
   "    return @{ out = @{ e = 'error'; t = $x.GetType().FullName }; raw = $null }",
   "  }",
   "}",
-  "function Test-Rule($raw, [int64]$bits, [string[]]$allowed) {",
+  "function Test-Rule($raw, [int64]$bits, [string[]]$allowed, [bool]$ownEntriesOnly) {",
   "  if ($null -eq $raw.Owner -or $allowed -notcontains $raw.Owner.Value) { return $false }",
   "  if (($raw.ControlFlags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclPresent) -eq 0 -or $null -eq $raw.DiscretionaryAcl) { return $false }",
   "  foreach ($ace in $raw.DiscretionaryAcl) {",
@@ -431,6 +448,8 @@ export const WINDOWS_ACL_SCRIPT = [
   "    if ($allowed -contains $who -or $who -eq 'S-1-3-4') { continue }",
   // AceFlags is a byte enum: Windows PowerShell 5.1 throws InvalidCastException on -band with it, so both sides are cast to int.
   "    if ($who -eq 'S-1-3-0' -and ([int]$ace.AceFlags -band [int][System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }",
+  // The parent rule: an inherit-only entry never applies to the folder itself.
+  "    if ($ownEntriesOnly -and ([int]$ace.AceFlags -band [int][System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }",
   "    $mask = [int64]$ace.AccessMask",
   "    if ($mask -lt 0) { $mask += 4294967296 }",
   "    if (($mask -band $bits) -ne 0) { return $false }",
@@ -481,6 +500,8 @@ export const WINDOWS_ACL_SCRIPT = [
   "foreach ($item in (ConvertFrom-Json $env:CAUSORYN_ACL_CREATE)) { $create.Add([int]$item) }",
   "$parents = New-Object System.Collections.Generic.List[int]",
   "foreach ($item in (ConvertFrom-Json $env:CAUSORYN_ACL_PARENT)) { $parents.Add([int]$item) }",
+  "$parentRoots = New-Object System.Collections.Generic.List[int]",
+  "foreach ($item in (ConvertFrom-Json $env:CAUSORYN_ACL_PARENT_ROOT)) { $parentRoots.Add([int]$item) }",
   "$entries = New-Object System.Collections.Generic.List[object]",
   "$results = New-Object System.Collections.Generic.List[object]",
   "$gate = $true",
@@ -488,8 +509,9 @@ export const WINDOWS_ACL_SCRIPT = [
   "  $entry = Read-Entry $paths[$i]",
   "  $entries.Add($entry)",
   "  $results.Add($entry.out)",
-  "  if ($parents.Contains($i)) { if ($null -eq $entry.raw -or -not (Test-Rule $entry.raw $parentBits $trustedParent)) { $gate = $false } }",
-  "  elseif ($null -ne $entry.raw) { if (-not (Test-Rule $entry.raw $noWriteBits $trusted)) { $gate = $false } }",
+  "  if ($parents.Contains($i)) { if ($null -eq $entry.raw -or -not (Test-Rule $entry.raw $parentBits $trustedParent $true)) { $gate = $false } }",
+  "  elseif ($parentRoots.Contains($i)) { if ($null -eq $entry.raw -or -not (Test-Rule $entry.raw $parentRootBits $trustedParent $true)) { $gate = $false } }",
+  "  elseif ($null -ne $entry.raw) { if (-not (Test-Rule $entry.raw $noWriteBits $trusted $false)) { $gate = $false } }",
   "  elseif ($entry.out.e -ne 'missing') { $gate = $false }",
   "}",
   "$changed = $false",
@@ -512,7 +534,7 @@ export const WINDOWS_ACL_SCRIPT = [
   "if ($gate -and -not $stopped) {",
   "  foreach ($i in $narrow) {",
   "    $raw = $entries[$i].raw",
-  "    if ($null -eq $raw -or (Test-Rule $raw $ownerOnlyBits $trusted)) { continue }",
+  "    if ($null -eq $raw -or (Test-Rule $raw $ownerOnlyBits $trusted $false)) { continue }",
   "    try {",
   "      $refusal = Set-OwnerOnly $paths[$i]",
   "      if ($null -ne $refusal) { $results[$i]['ne'] = $refusal; break }",
@@ -711,6 +733,14 @@ export interface WindowsAclEvaluationOptions {
    * narrow).
    */
   readonly ignoreInherited?: boolean | undefined;
+  /** `parent` rule only: the path is the root directory of a volume, which cannot be deleted or renamed (DELETE allowed). */
+  readonly volumeRoot?: boolean | undefined;
+}
+
+/** Whether `target` is the root directory of a drive-letter volume (`D:\`). */
+function isVolumeRoot(target: string): boolean {
+  const resolved = path.win32.resolve(target);
+  return /^[A-Za-z]:\\$/.test(resolved);
 }
 
 /**
@@ -770,6 +800,9 @@ export function evaluateWindowsDataPathSddl(
     }
     if (ace.type === "D" || trusted(ace.sid) || ace.sid === OWNER_RIGHTS_SID) continue;
     if (ace.sid === CREATOR_OWNER_SID && ace.flags.has("IO")) continue;
+    // An inherit-only entry of the parent never applies to it, and the directories created in it get
+    // their own protected DACL: only what applies to the parent itself counts there.
+    if (rule === "parent" && ace.flags.has("IO")) continue;
     if (options.ignoreInherited === true && ace.flags.has("ID")) continue;
     const unknownBits = (ace.mask & ~KNOWN_FILE_RIGHTS) >>> 0;
     if (unknownBits !== 0) {
@@ -780,10 +813,11 @@ export function evaluateWindowsDataPathSddl(
     }
     const scope = ace.flags.has("IO") ? ", inherited by new entries created inside it" : "";
     if (rule === "parent") {
-      if ((ace.mask & PARENT_REFUSED_RIGHTS) !== 0) {
+      const refusedRights = options.volumeRoot === true ? PARENT_ROOT_REFUSED_RIGHTS : PARENT_REFUSED_RIGHTS;
+      if ((ace.mask & refusedRights) !== 0) {
         return {
           ok: false,
-          reason: `its DACL lets ${describeWindowsSid(ace.sid)} delete or rename the entries inside it, or re-permission or take over it (access mask ${hexMask(ace.mask)}${scope}), so it could replace a data directory created in it`,
+          reason: `its DACL lets ${describeWindowsSid(ace.sid)} delete or rename it or the entries inside it, or re-permission or take over it (access mask ${hexMask(ace.mask)}${scope}), so it could replace a data directory created in it`,
         };
       }
       continue;
@@ -1139,8 +1173,9 @@ function judge(
   if (target.create && "error" in before) return judgeCreated(target, entry, principal);
   // Every path must pass its gate rule (no-write, or parent) as it was before anything changed.
   const gateRule = target.rule === "parent" ? "parent" : "no-write";
+  const ruleOptions = { volumeRoot: target.rule === "parent" && isVolumeRoot(target.path) };
   if ("sddl" in before) {
-    const verdict = evaluateWindowsDataPathSddl(before.sddl, principal, gateRule);
+    const verdict = evaluateWindowsDataPathSddl(before.sddl, principal, gateRule, ruleOptions);
     if (!verdict.ok) return refused(verdict.reason);
   }
   if (entry.narrowError !== undefined) {
@@ -1156,11 +1191,12 @@ function judge(
   }
   if (!("sddl" in before)) {
     // Absent at the first read, there at the second: it must pass the gate rule as well.
-    const verdict = evaluateWindowsDataPathSddl(final.sddl, principal, gateRule);
+    const verdict = evaluateWindowsDataPathSddl(final.sddl, principal, gateRule, ruleOptions);
     if (!verdict.ok) return refused(verdict.reason);
   }
   if (predict && target.narrow && needsNarrowing(entry, principal)) return { state: "needs-narrowing" };
   const verdict = evaluateWindowsDataPathSddl(final.sddl, principal, target.rule, {
+    ...ruleOptions,
     ignoreInherited: predict && parentNeedsNarrowing,
   });
   if (!verdict.ok) {
@@ -1206,9 +1242,10 @@ export function inspectWindowsAcls(
     const narrowIndexes = new Set<number>();
     const createIndexes = new Set<number>();
     const parentIndexes: number[] = [];
+    const parentRootIndexes: number[] = [];
     chunk.forEach((_, index) => {
       const target = normalized[offset + index];
-      if (target?.rule === "parent") parentIndexes.push(index);
+      if (target?.rule === "parent") (isVolumeRoot(target.path) ? parentRootIndexes : parentIndexes).push(index);
       if (!apply) return;
       if (target?.narrow === true) narrowIndexes.add(index);
       if (target?.create === true) createIndexes.add(index);
@@ -1221,6 +1258,7 @@ export function inspectWindowsAcls(
         [NARROW_ENV_VAR]: JSON.stringify([...narrowIndexes]),
         [CREATE_ENV_VAR]: JSON.stringify([...createIndexes]),
         [PARENT_ENV_VAR]: JSON.stringify(parentIndexes),
+        [PARENT_ROOT_ENV_VAR]: JSON.stringify(parentRootIndexes),
       },
       timeoutMs,
       maxOutputBytes: MAX_OUTPUT_BYTES,

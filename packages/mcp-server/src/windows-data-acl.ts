@@ -277,6 +277,29 @@ export function assertWindowsDataPathsPrivate(
   return verified;
 }
 
+/**
+ * Re-checks, without reading any ACL, that each path still names what was
+ * verified: the same device and file id, or (absent then) still absent or
+ * created since inside a verified directory that kept its identity. Used
+ * right before the legacy migration reads the workspace directory and right
+ * after the databases are opened (Node cannot fstat the SQLite handle, so
+ * the paths are stat'ed after the open and compared with what was verified):
+ * another tree put at the path in between is refused.
+ */
+export function assertWindowsDataPathsUnchanged(
+  verified: VerifiedWindowsDataPaths,
+  paths: readonly string[],
+  subject: string,
+): void {
+  for (const target of paths) {
+    if (!isCovered(verified, target, identityOf(target, subject)) || !verified.has(comparable(target))) {
+      throw new CausorynConfigError([
+        `${subject} changed after its Windows ACL was checked (another entry, a link, or a path that was not checked); refusing it: ${target}`,
+      ]);
+    }
+  }
+}
+
 /** What to do about a refused path, by its rule. */
 const REFUSAL_ADVICE: Readonly<Record<WindowsAclRule, string>> = {
   "owner-only":

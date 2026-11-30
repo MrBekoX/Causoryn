@@ -38,6 +38,7 @@ import { ignoreDiscoveryWarningsOf } from "./ignore-discovery-notice.js";
 import { PreflightManifestStore } from "./preflight-store.js";
 import {
   assertWindowsDataPathsPrivate,
+  assertWindowsDataPathsUnchanged,
   verifiedWindowsDataPathsOf,
   type WindowsDataPathTarget,
 } from "./windows-data-acl.js";
@@ -246,7 +247,8 @@ export function createCausorynContext(
     ((message: string): void => {
       console.error(message);
     });
-  if (process.platform === "win32") assertWindowsDataFilesPrivate(rawConfig, config, overrides);
+  const assertOpenedUnchanged =
+    process.platform === "win32" ? assertWindowsDataFilesPrivate(rawConfig, config, overrides) : undefined;
   const storage = openStorageRepository(config, overrides, clock, logger);
   let wiki: ReturnType<typeof openWikiStores> | undefined;
   try {
@@ -279,6 +281,9 @@ export function createCausorynContext(
     // Sprint-4 W5: wiki veri kökü — explicit beyan (default: null = default
     // deny, TŞ §16A.8 yazma sınırı).
     wiki = openWikiStores(config, clock, logger);
+    // Windows: once both databases are open (before any index data is written), their paths
+    // must still name what was verified; a tree put there in between is refused (stat after open).
+    assertOpenedUnchanged?.();
 
     let initialBootJobId: string | undefined;
     let deferredBootRoot: string | undefined;
@@ -616,13 +621,13 @@ function assertWindowsDataFilesPrivate(
   rawConfig: unknown,
   config: CausorynServerConfig,
   overrides: ContextOverrides,
-): void {
+): (() => void) | undefined {
   const declared: Array<["storage.dataDbPath" | "wiki.dataDbPath", string]> = [];
   if (overrides.repository === undefined && config.storage.dataDbPath !== undefined) {
     declared.push(["storage.dataDbPath", config.storage.dataDbPath]);
   }
   if (config.wiki.dataDbPath !== undefined) declared.push(["wiki.dataDbPath", config.wiki.dataDbPath]);
-  if (declared.length === 0) return;
+  if (declared.length === 0) return undefined;
   const targets: WindowsDataPathTarget[] = [];
   for (const [fieldName, value] of declared) {
     const resolved = validateDataDbPath(fieldName, value, config.allowRoots);
@@ -636,7 +641,15 @@ function assertWindowsDataFilesPrivate(
       targets.push({ path: `${resolved}${suffix}`, subject: `${fieldName} target/side file`, optional: true, rule: "no-write" });
     }
   }
-  assertWindowsDataPathsPrivate(targets, { preverified: verifiedWindowsDataPathsOf(rawConfig) });
+  const verified = assertWindowsDataPathsPrivate(targets, { preverified: verifiedWindowsDataPathsOf(rawConfig) });
+  // After the databases are opened: the paths still name what was verified (stat after open).
+  return () => {
+    assertWindowsDataPathsUnchanged(
+      verified,
+      targets.map((target) => target.path),
+      "a database file or its directory",
+    );
+  };
 }
 
 /**

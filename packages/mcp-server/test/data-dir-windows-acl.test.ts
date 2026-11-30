@@ -32,7 +32,7 @@ import path from "node:path";
 
 import { isOwnerOnlyDirectoryDacl, readWindowsSddl } from "../../../tests/helpers/windows-sddl.js";
 import { buildWorkspaceAutoConfig, CausorynConfigError, createCausorynContext } from "../src/index.js";
-import { assertWindowsDataPathsPrivate, WindowsDataDirCreateError } from "../src/windows-data-acl.js";
+import { assertWindowsDataPathsPrivate, assertWindowsDataPathsUnchanged, WindowsDataDirCreateError } from "../src/windows-data-acl.js";
 
 const IS_WIN = process.platform === "win32";
 const ICACLS = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
@@ -165,11 +165,11 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
     });
 
     describe("in a folder shaped like the root of a data drive (Authenticated Users may modify it and what is created in it)", () => {
-      /** Like D:\: Modify for Authenticated Users on the folder itself (no Delete subfolders and files) and on what is created in it. */
+      /** Like C:\: Authenticated Users may create folders in it (no Delete) and modify what is created in it. */
       const driveRootLikeFolder = (sandbox: Sandbox): string => {
         const folder = path.join(sandbox.root, "drive-root-like");
         mkdirSync(folder);
-        icacls(folder, "/grant", "*S-1-5-11:M", "/grant", "*S-1-5-11:(OI)(CI)(IO)(GR,GW,GE,D)");
+        icacls(folder, "/grant", "*S-1-5-11:(AD)", "/grant", "*S-1-5-11:(OI)(CI)(IO)(GR,GW,GE,D)");
         return folder;
       };
 
@@ -198,7 +198,7 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
       });
 
       it("refuses to create a data directory in a folder that lets other accounts delete what is inside it, and creates nothing", () => {
-        for (const rights of ["*S-1-5-11:(OI)(CI)F", "*S-1-5-11:(DC)"]) {
+        for (const rights of ["*S-1-5-11:(OI)(CI)F", "*S-1-5-11:(DC)", "*S-1-5-11:(DE)", "*S-1-5-11:M"]) {
           const sandbox = makeSandbox();
           const folder = path.join(sandbox.root, "shared-parent");
           mkdirSync(folder);
@@ -538,6 +538,31 @@ describe("assertWindowsDataPathsPrivate result handling (every platform, injecte
       );
       expect(refusedParent).not.toBeInstanceOf(WindowsDataDirCreateError);
       expect(refusedParent.message).toContain("in a folder where other accounts cannot delete, rename or re-permission what you create");
+    });
+  });
+
+  describe("the identity re-check right before and after the databases are opened (no ACL read)", () => {
+    it("accepts unchanged paths and a database file created inside the verified directory, and refuses a directory replaced since", () => {
+      const { dir, file } = setup();
+      const wal = `${file}-wal`;
+      const verified = assertWindowsDataPathsPrivate(
+        [...targets(dir, file), { path: wal, subject: "the workspace database file", optional: true }],
+        { inspect: (paths) => ({ ok: true, results: paths.map(() => ({ state: "private" as const })) }) },
+      );
+      // SQLite creates its side file once the database is open: absent when verified, inside the verified directory.
+      writeFileSync(wal, "");
+      expect(() => assertWindowsDataPathsUnchanged(verified, [dir, file, wal], "the data directory")).not.toThrow();
+      // Another tree put in its place (the folder renamed away, a new one made at its path).
+      renameSync(dir, `${dir}-moved`);
+      mkdirSync(dir);
+      writeFileSync(file, "");
+      const error = configError(() => assertWindowsDataPathsUnchanged(verified, [dir, file], "the data directory"));
+      expect(error.message).toContain("changed after its Windows ACL was checked");
+      expect(error.message).toContain(dir);
+      // A path that was never verified is refused too.
+      expect(() => assertWindowsDataPathsUnchanged(verified, [path.join(dir, "other")], "the data directory")).toThrow(
+        CausorynConfigError,
+      );
     });
   });
 

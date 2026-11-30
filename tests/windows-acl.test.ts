@@ -305,8 +305,10 @@ for (const [label, impl] of [
       expect(script).toContain("SetAccessControl((New-OwnerOnlySecurity))");
       expect(script).toContain("SetAccessRuleProtection($true, $false)");
       // The folder a new base is created in: its own rule, TrustedInstaller trusted as its owner.
-      expect(script).toContain("Test-Rule $entry.raw $parentBits $trustedParent");
-      expect(script).toContain(`$parentBits = [int64]${String((0x130c0040 | ~0xf31f01ff) >>> 0)}`);
+      expect(script).toContain("Test-Rule $entry.raw $parentBits $trustedParent $true");
+      expect(script).toContain(`$parentBits = [int64]${String((0x130d0040 | ~0xf31f01ff) >>> 0)}`);
+      expect(script).toContain(`$parentRootBits = [int64]${String((0x130c0040 | ~0xf31f01ff) >>> 0)}`);
+      expect(script).toContain("Test-Rule $entry.raw $parentRootBits $trustedParent $true");
       expect(script).toContain("'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'");
       // Windows PowerShell 5.1 throws on -band with a byte enum such as AceFlags: always through [int].
       expect(script).not.toMatch(/\(\$ace\.AceFlags -band/);
@@ -467,7 +469,9 @@ for (const [label, impl] of [
             seen,
           ),
         });
-        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_PARENT"]))).toEqual([0]);
+        // D:\ is a volume root: judged without DELETE on itself (it cannot be renamed).
+        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_PARENT"]))).toEqual([]);
+        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_PARENT_ROOT"]))).toEqual([0]);
         expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_CREATE"]))).toEqual([1, 2]);
         expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_NARROW"]))).toEqual([1, 2]);
         expect(inspection).toEqual({
@@ -477,8 +481,17 @@ for (const [label, impl] of [
       });
 
       it("accepts the measured drive roots as the parent, and nothing that lets another account delete entries inside it or take it over", () => {
-        expect(parentRule(DATA_DRIVE_ROOT)).toEqual({ ok: true });
+        // The data drive's root gives Authenticated Users Modify on itself, DELETE included: harmless on a
+        // volume root, which cannot be deleted or renamed, and refused on any other folder (it could be renamed away).
+        expect(impl.evaluateWindowsDataPathSddl(DATA_DRIVE_ROOT, PRINCIPAL, "parent", { volumeRoot: true })).toEqual({ ok: true });
+        expect(impl.evaluateWindowsDataPathSddl(SYSTEM_DRIVE_ROOT, PRINCIPAL, "parent", { volumeRoot: true })).toEqual({ ok: true });
         expect(parentRule(SYSTEM_DRIVE_ROOT)).toEqual({ ok: true });
+        for (const rights of ["SD", "0x10000", "0x1301bf"]) {
+          const verdict = parentRule(`O:SYD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;${rights};;;AU)`);
+          expect(verdict.ok, rights).toBe(false);
+          expect(verdict.ok ? "" : verdict.reason, rights).toContain("delete or rename it");
+        }
+        expect(parentRule(DATA_DRIVE_ROOT).ok).toBe(false);
         expect(parentRule(`O:${ME}D:AI${PRIVATE_ACES}`)).toEqual({ ok: true });
         // The no-write rule (an existing data directory) still refuses the data drive's root.
         expect(impl.evaluateWindowsDataPathSddl(DATA_DRIVE_ROOT, PRINCIPAL, "no-write").ok).toBe(false);
@@ -495,6 +508,21 @@ for (const [label, impl] of [
         expect(impl.evaluateWindowsDataPathSddl(SYSTEM_DRIVE_ROOT, PRINCIPAL, "no-write").ok).toBe(false);
       });
 
+      it("judges a folder that is not a volume root with DELETE on itself refused, also when its ACL is shaped like a drive root", () => {
+        const seen: NodeJS.ProcessEnv[] = [];
+        const inspection = impl.inspectWindowsAcls(
+          [
+            { path: "D:\\shared", rule: "parent" },
+            { path: "D:\\shared\\data", create: true },
+          ],
+          { powershellPath, narrowing: "apply", run: runner(output([{ s: DATA_DRIVE_ROOT }, { e: "missing" }], 0), seen) },
+        );
+        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_PARENT"]))).toEqual([0]);
+        expect(JSON.parse(String(seen[0]?.["CAUSORYN_ACL_PARENT_ROOT"]))).toEqual([]);
+        expect(inspection.ok).toBe(true);
+        expect(JSON.stringify(inspection.ok ? inspection.results[0] : undefined)).toContain("delete or rename it");
+      });
+
       it("creates nothing and refuses the new directories when the parent (or any other path) fails its rule", () => {
         const inspection = impl.inspectWindowsAcls(chain, {
           powershellPath,
@@ -503,7 +531,7 @@ for (const [label, impl] of [
         });
         expect(inspection.ok).toBe(true);
         if (!inspection.ok) return;
-        expect(JSON.stringify(inspection.results[0])).toContain("delete or rename the entries inside it");
+        expect(JSON.stringify(inspection.results[0])).toContain("delete or rename it or the entries inside it");
         for (const result of inspection.results.slice(1)) {
           expect(result).toMatchObject({ state: "refused" });
           expect(JSON.stringify(result)).toContain("was not created");
@@ -719,8 +747,10 @@ for (const [label, impl] of [
         CAUSORYN_ACL_NARROW: narrowJson,
         CAUSORYN_ACL_CREATE: createJson,
         CAUSORYN_ACL_PARENT: parentJson,
+        CAUSORYN_ACL_PARENT_ROOT: parentRootJson,
         ...rest
       } = env;
+      expect(JSON.parse(String(parentRootJson))).toEqual([]);
       expect(JSON.parse(String(pathsJson))).toEqual(["\\\\?\\C:\\a"]);
       expect(JSON.parse(String(narrowJson))).toEqual([]);
       expect(JSON.parse(String(createJson))).toEqual([]);
@@ -1120,15 +1150,15 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     expect(again.ok && again.results.slice(0, 2)).toEqual([{ state: "private" }, { state: "private" }]);
   });
 
-  it("creates missing directories owner-only from the start in a folder shaped like a data drive's root, and none in a folder that lets others delete what is inside it", () => {
+  it("creates missing directories owner-only from the start in a folder shaped like a drive's root, and none in a folder that lets others delete it or what is inside it", () => {
     const grant = (target: string, ...args: string[]): void => {
       expect(spawnSync(icacls, [target, ...args], { shell: false, windowsHide: true }).status, args.join(" ")).toBe(0);
     };
-    // Like D:\: Authenticated Users may modify the folder itself (no Delete subfolders and files) and what is created in it.
+    // Like C:\: Authenticated Users may create folders in it and modify what is created in it.
     const driveRootLike = path.join(base, "drive-root-like");
     mkdirSync(driveRootLike);
-    grant(driveRootLike, "/grant", "*S-1-5-11:M", "/grant", "*S-1-5-11:(OI)(CI)(IO)(GR,GW,GE,D)");
-    expect(readWindowsSddl(driveRootLike).aces).toContain("A;;0x1301bf;;;AU");
+    grant(driveRootLike, "/grant", "*S-1-5-11:(AD)", "/grant", "*S-1-5-11:(OI)(CI)(IO)(GR,GW,GE,D)");
+    expect(readWindowsSddl(driveRootLike).aces.some((ace) => /^A;;0x4;;;AU$|^A;;LC;;;AU$/.test(ace))).toBe(true);
     const created = path.join(driveRootLike, "new");
     const inner = path.join(created, "data");
     const apply = { powershellPath, narrowing: "apply" as const };
@@ -1143,10 +1173,13 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       expect(isOwnerOnlyDirectoryDacl(sddl), sddl.sddl).toBe(true);
     }
 
-    // Full control, or only Delete subfolders and files, for Authenticated Users: refused, nothing is created.
+    // Full control, Delete subfolders and files, Delete (the folder itself) or Modify for Authenticated Users:
+    // refused, nothing is created (with DELETE the folder could be renamed away and replaced).
     for (const [name, rights] of [
       ["full", "*S-1-5-11:(OI)(CI)F"],
       ["delete-child", "*S-1-5-11:(DC)"],
+      ["delete", "*S-1-5-11:(DE)"],
+      ["modify", "*S-1-5-11:M"],
     ] as const) {
       const folder = path.join(base, `parent-${name}`);
       mkdirSync(folder);
@@ -1155,10 +1188,17 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       const refused = cliCopy.inspectWindowsAcls([{ path: folder, rule: "parent" }, { path: target, create: true }], apply);
       expect(refused.ok, name).toBe(true);
       if (!refused.ok) continue;
-      expect(JSON.stringify(refused.results[0]), name).toContain("delete or rename the entries inside it");
+      expect(JSON.stringify(refused.results[0]), name).toContain("delete or rename it");
       expect(refused.results[1], name).toMatchObject({ state: "refused" });
       expect(existsSync(target), name).toBe(false);
     }
+
+    // The root of the volume that holds the test directory passes the parent rule (DELETE on a root is harmless).
+    const volumeRoot = path.parse(base).root;
+    expect(serverCopy.inspectWindowsAcls([{ path: volumeRoot, rule: "parent" }], { powershellPath })).toEqual({
+      ok: true,
+      results: [{ state: "private" }],
+    });
   });
 
   it("fails closed when PowerShell does not exist at the given path", () => {

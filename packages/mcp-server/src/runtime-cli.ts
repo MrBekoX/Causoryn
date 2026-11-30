@@ -59,7 +59,9 @@ import type { ToolProfile } from "./version.js";
 import { recordIgnoreDiscoveryNoticeFile, rememberIgnoreDiscoveryOutcome } from "./ignore-discovery-notice.js";
 import {
   assertWindowsDataPathsPrivate,
+  assertWindowsDataPathsUnchanged,
   rememberVerifiedWindowsDataPaths,
+  verifiedWindowsDataPathsOf,
   WindowsDataDirCreateError,
   type VerifiedWindowsDataPaths,
   type WindowsDataPathTarget,
@@ -1820,6 +1822,10 @@ export async function prepareWorkspaceDatabase(
     return;
   }
   try {
+    // Windows: the workspace directory must still be the one whose ACL was checked
+    // (identity only; nothing else may write it) before the migration reads it.
+    const verified = verifiedWindowsDataPathsOf(config);
+    if (verified !== undefined) assertWindowsDataPathsUnchanged(verified, [path.dirname(dbPath)], "the workspace data directory");
     const result = await migrateLegacyWorkspaceDatabase(dbPath);
     if (result.migrated) {
       log(
