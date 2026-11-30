@@ -139,7 +139,9 @@ const HOST_WITHOUT_CWD_FIELD: Readonly<Record<string, string>> = {
  *   reaches it. That `env` sets NoDefaultCurrentDirectoryInExePath, so cmd.exe
  *   (when PATH yields a .cmd/.bat shim) and libuv in the server never search
  *   the cwd (learn.microsoft.com NeedCurrentDirectoryForExePathW);
- * - the eval'd bootstrap imports only `node:` builtins, refuses a node binary
+ * - node gets no option besides `--eval` (worker threads of the server inherit
+ *   node's options; `--input-type` made every `new Worker(file)` fail), and the
+ *   eval'd bootstrap loads only `node:` builtins, refuses a node binary
  *   inside the workspace and an empty or non-absolute PATH entry before the
  *   one that supplies node, and reaches the launcher by an absolute path under
  *   CODEX_HOME (or `<home>/.codex`) in Codex's fixed layout
@@ -150,7 +152,7 @@ const HOST_WITHOUT_CWD_FIELD: Readonly<Record<string, string>> = {
  */
 const CODEX_SESSION_DIR_BOOTSTRAP = {
   file: "packages/causoryn/.codex-plugin/mcp.json",
-  bootstrapSha256: "8c7231dce63fb8a1e1db64812caa8bda3b171b8674eed30248b3723ea0a9bc1c",
+  bootstrapSha256: "38d8bd353f878133e23f79bd633663534fea9a3c14c6083b888a269bf39b4b47",
   launcherArgs: ["--expected-version", "0.3.2", "--allow-cwd", "--auto-data-dir", "--client", "codex"],
   env: { NoDefaultCurrentDirectoryInExePath: "1" },
   envVars: ["CODEX_HOME"],
@@ -161,9 +163,8 @@ function codexBootstrapViolations(where: string, entry: Record<string, unknown>)
   const violations: string[] = [];
   const args = stringArgs(entry);
   const expectedArgs = [
-    "--input-type=module",
     "--eval",
-    args[2] ?? "",
+    args[1] ?? "",
     "--",
     ...CODEX_SESSION_DIR_BOOTSTRAP.launcherArgs,
   ];
@@ -172,7 +173,7 @@ function codexBootstrapViolations(where: string, entry: Record<string, unknown>)
   if (JSON.stringify(args) !== JSON.stringify(expectedArgs)) {
     violations.push(`${where}: args do not match the pinned bootstrap form`);
   }
-  if (createHash("sha256").update(args[2] ?? "", "utf8").digest("hex") !== CODEX_SESSION_DIR_BOOTSTRAP.bootstrapSha256) {
+  if (createHash("sha256").update(args[1] ?? "", "utf8").digest("hex") !== CODEX_SESSION_DIR_BOOTSTRAP.bootstrapSha256) {
     violations.push(`${where}: bootstrap text changed; re-review it and update the pinned hash`);
   }
   if (JSON.stringify(entry["env_vars"]) !== JSON.stringify(CODEX_SESSION_DIR_BOOTSTRAP.envVars)) {
@@ -194,11 +195,11 @@ function codexEntry(): Record<string, unknown> {
 }
 
 function codexBootstrap(): string {
-  return stringArgs(codexEntry())[2] ?? "";
+  return stringArgs(codexEntry())[1] ?? "";
 }
 
 function codexArgsWith(bootstrap: string): string[] {
-  return ["--input-type=module", "--eval", bootstrap, "--", ...CODEX_SESSION_DIR_BOOTSTRAP.launcherArgs];
+  return ["--eval", bootstrap, "--", ...CODEX_SESSION_DIR_BOOTSTRAP.launcherArgs];
 }
 
 /**

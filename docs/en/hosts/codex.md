@@ -25,7 +25,7 @@ Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-se
 | Path | Who it is for | What runs |
 |---|---|---|
 | **A. `npx causoryn@0.3.2 setup`** (recommended) | End users | Packaged entrypoint `scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client codex`, registered in `config.toml` with the absolute Node binary |
-| **B. Codex plugin marketplace** | End users who prefer plugins | `node --input-type=module --eval <bootstrap> -- --expected-version 0.3.2 --allow-cwd …` from `.codex-plugin/mcp.json`; the bootstrap loads the launcher from Codex's plugin cache under `CODEX_HOME` |
+| **B. Codex plugin marketplace** | End users who prefer plugins | `node --eval <bootstrap> -- --expected-version 0.3.2 --allow-cwd …` from `.codex-plugin/mcp.json`; the bootstrap loads the launcher from Codex's plugin cache under `CODEX_HOME` |
 | **C. Manual registration** (`codex mcp add` or `config.toml`) | Contributors working from a source checkout | Monorepo bundle `packages/mcp-server/dist/mcp-server.mjs` (configured only through `CAUSORYN_CONFIG`) |
 
 ---
@@ -93,7 +93,6 @@ The installed package's `.codex-plugin/plugin.json` ships the skills (`"skills":
     "causoryn": {
       "command": "node",
       "args": [
-        "--input-type=module",
         "--eval",
         "<bootstrap: see below>",
         "--",

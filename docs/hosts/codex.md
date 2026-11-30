@@ -25,7 +25,7 @@ Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn
 | Yol | Kimin için | Ne çalışır |
 |---|---|---|
 | **A. `npx causoryn@0.3.2 setup`** (önerilen) | Son kullanıcılar | Paketli giriş noktası `scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client codex`; mutlak Node binary'siyle `config.toml` içine kaydedilir |
-| **B. Codex plugin pazaryeri** | Plugin'leri tercih eden son kullanıcılar | `.codex-plugin/mcp.json` içinden `node --input-type=module --eval <bootstrap> -- --expected-version 0.3.2 --allow-cwd …`; bootstrap başlatıcıyı `CODEX_HOME` altındaki Codex plugin önbelleğinden yükler |
+| **B. Codex plugin pazaryeri** | Plugin'leri tercih eden son kullanıcılar | `.codex-plugin/mcp.json` içinden `node --eval <bootstrap> -- --expected-version 0.3.2 --allow-cwd …`; bootstrap başlatıcıyı `CODEX_HOME` altındaki Codex plugin önbelleğinden yükler |
 | **C. Elle kayıt** (`codex mcp add` veya `config.toml`) | Kaynak checkout üzerinde çalışan katkıcılar | Monorepo bundle `packages/mcp-server/dist/mcp-server.mjs` (yalnızca `CAUSORYN_CONFIG` ile yapılandırılır) |
 
 ---
@@ -93,7 +93,6 @@ Kurulu paketin `.codex-plugin/plugin.json` dosyası skill'leri taşır (`"skills
     "causoryn": {
       "command": "node",
       "args": [
-        "--input-type=module",
         "--eval",
         "<bootstrap: see below>",
         "--",

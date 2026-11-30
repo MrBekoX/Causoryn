@@ -21,8 +21,9 @@ import { afterEach, describe, expect, it } from "vitest";
  * Codex expands no variables in a plugin MCP config and starts the server in
  * the session directory when `cwd` is omitted (codex-rs rmcp-client
  * stdio_server_launcher.rs, core session/mcp.rs). The manifest therefore runs
- * `node --input-type=module --eval <bootstrap> -- <launcher args>` in the
- * project. The bootstrap uses only `node:` builtins and reaches the launcher by
+ * `node --eval <bootstrap> -- <launcher args>` in the project, with no other
+ * node option (the server's worker threads inherit them). The bootstrap loads
+ * only `node:` builtins and reaches the launcher by
  * an absolute path derived from trusted inputs: CODEX_HOME (forwarded through
  * `env_vars`) or `<home>/.codex`, then Codex's fixed install layout
  * `plugins/cache/<marketplace>/<plugin>/<version>` (core-plugins store.rs,
@@ -189,8 +190,9 @@ describe("Codex plugin manifest bootstrap", () => {
     // cmd.exe (inside any .cmd/.bat shim on the way to node) and libuv in the
     // server's process tree then never search the current directory.
     expect(entry.env).toEqual({ NoDefaultCurrentDirectoryInExePath: "1" });
-    expect(entry.args.slice(0, 2)).toEqual(["--input-type=module", "--eval"]);
-    expect(entry.args[3]).toBe("--");
+    // No node option besides --eval: worker threads inherit node's options.
+    expect(entry.args[0]).toBe("--eval");
+    expect(entry.args[2]).toBe("--");
     expect(launcherArgs(entry)).toEqual([
       "--expected-version",
       "0.3.2",
@@ -201,13 +203,17 @@ describe("Codex plugin manifest bootstrap", () => {
     ]);
   });
 
-  it("imports only node: builtins and no relative or bare module specifier", () => {
-    const bootstrap = codexEntry().args[2] ?? "";
-    const specifiers = [...bootstrap.matchAll(/\bfrom\s*["']([^"']+)["']/g)].map((m) => m[1]);
+  it("loads only node: builtins and imports nothing but the launcher's absolute file URL", () => {
+    const bootstrap = codexEntry().args[1] ?? "";
+    const specifiers = [...bootstrap.matchAll(/getBuiltinModule\(\s*["']([^"']+)["']\s*\)/g)].map((m) => m[1]);
     expect(specifiers.length).toBeGreaterThan(0);
     for (const specifier of specifiers) expect(specifier).toMatch(/^node:/);
+    // Valid as CommonJS and as ESM: no static import, no top-level await.
+    expect(bootstrap).not.toMatch(/\bimport\s*\{|\bfrom\s*["']/);
+    expect(bootstrap).not.toMatch(/\bawait\b/);
     expect(bootstrap).not.toMatch(/\brequire\s*\(/);
-    expect(bootstrap).not.toMatch(/import\s*\(\s*["'`]/);
+    const dynamicImports = [...bootstrap.matchAll(/\bimport\s*\(([^)]*\))/g)].map((m) => m[1]);
+    expect(dynamicImports).toEqual(["pathToFileURL(launcher)"]);
   });
 
   it("starts the installed launcher from CODEX_HOME and leaves the server in the project", () => {
@@ -223,6 +229,42 @@ describe("Codex plugin manifest bootstrap", () => {
     expect(run.stub?.argv).toEqual(["mcp", "--allow-cwd", "--auto-data-dir", "--client", "codex"]);
     expect(realpathSync(run.stub?.cwd ?? "")).toBe(realpathSync(project));
     expect(existsSync(marker), "project-planted code ran").toBe(false);
+  });
+
+  // The server runs in the bootstrap's process, and worker threads inherit its
+  // node options: an option such as --input-type makes every `new Worker(file)`
+  // fail (ERR_INPUT_TYPE_NOT_ALLOWED), so the index never became ready.
+  it("passes node no option other than --eval, so the server's worker threads start", () => {
+    const entry = codexEntry();
+    expect(entry.args.indexOf("--eval")).toBe(0);
+    expect(entry.args[2]).toBe("--");
+
+    const version = manifestVersion(entry);
+    const codexHome = tempDir("home");
+    const root = stageInstall(codexHome, version);
+    writeFileSync(
+      path.join(root, "dist", "worker-probe.mjs"),
+      'import { parentPort } from "node:worker_threads";\nparentPort.postMessage("worker-ok");\n',
+    );
+    writeFileSync(
+      path.join(root, "dist", "mcp-server.mjs"),
+      [
+        'import { Worker } from "node:worker_threads";',
+        "const report = (worker) => {",
+        "  process.stdout.write(JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), worker }));",
+        "  process.exit(0);",
+        "};",
+        'const w = new Worker(new URL("./worker-probe.mjs", import.meta.url));',
+        'w.once("message", (m) => report(m));',
+        'w.once("error", (e) => report("WORKER-ERROR " + (e.code ?? e.message)));',
+        "",
+      ].join("\n"),
+    );
+    const project = tempDir("project");
+
+    const run = runBootstrap(entry, project, codexLikeEnv({ CODEX_HOME: codexHome }));
+    expect(run.status, run.stderr).toBe(0);
+    expect((run.stub as { worker?: string } | undefined)?.worker).toBe("worker-ok");
   });
 
   it("falls back to <home>/.codex when CODEX_HOME is unset", () => {

@@ -1,6 +1,7 @@
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -723,8 +724,8 @@ describe("2. Repo-root & packages/causoryn 4-host manifests (0.3.2 parity + zero
     expect(codexServers["causoryn"]?.["env"]).toEqual({ NoDefaultCurrentDirectoryInExePath: "1" });
     expect(codexServers["causoryn"]?.["startup_timeout_sec"]).toBe(30);
     const codexArgs = codexServers["causoryn"]?.["args"] as string[];
-    expect(codexArgs.slice(0, 2)).toEqual(["--input-type=module", "--eval"]);
-    expect(codexArgs.slice(3)).toEqual([
+    expect(codexArgs[0]).toBe("--eval");
+    expect(codexArgs.slice(2)).toEqual([
       "--",
       "--expected-version",
       "0.3.2",
@@ -1212,6 +1213,74 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
             });
       expect(globalRun.status, globalRun.stderr).toBe(0);
       expect(globalRun.stdout).toContain(SERVER_VERSION);
+    },
+  );
+
+  /**
+   * The Codex plugin: the packed package installed in Codex's plugin cache
+   * layout under CODEX_HOME, started with the manifest's exact command in the
+   * project, must index it. The server runs in the bootstrap's process, whose
+   * node options its worker threads inherit (an earlier `--input-type=module`
+   * form passed the handshake but the index never became ready).
+   */
+  it.runIf(bundlePresent)(
+    "Codex plugin: the packed manifest's bootstrap serves and indexes the project",
+    { timeout: 180_000 },
+    async () => {
+      const sandbox = createTempDir("tgz-codex-e2e");
+      const unpackedPkg = packAndUnpackCausorynTarball(sandbox);
+      const manifest = readJsonObject(path.join(unpackedPkg, ".codex-plugin", "mcp.json")) as {
+        mcpServers: Record<string, { command: string; args: string[]; env?: Record<string, string> }>;
+      };
+      const entry = manifest.mcpServers["causoryn"];
+      expect(entry).toBeDefined();
+      const version = entry?.args[entry.args.indexOf("--expected-version") + 1] ?? "";
+      const codexHome = path.join(sandbox, "codex-home");
+      const installRoot = path.join(codexHome, "plugins", "cache", "causoryn", "causoryn", version);
+      mkdirSync(path.dirname(installRoot), { recursive: true });
+      cpSync(unpackedPkg, installRoot, { recursive: true });
+
+      const fakeHome = path.join(sandbox, "fake-home");
+      const project = path.join(sandbox, "project");
+      for (const dir of [fakeHome, path.join(project, "src")]) mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "codex-project", version: "1.0.0" }));
+      writeFileSync(path.join(project, "src", "codex-probe.ts"), "export function codexIndexProbe(): number {\n  return 1;\n}\n");
+      const env: NodeJS.ProcessEnv = {};
+      for (const [key, value] of Object.entries(process.env)) {
+        if (/^npm_/i.test(key) || /^NoDefaultCurrentDirectoryInExePath$/i.test(key) || key === "CLAUDE_CONFIG_DIR") continue;
+        env[key] = value;
+      }
+      Object.assign(env, { HOME: fakeHome, USERPROFILE: fakeHome, CODEX_HOME: codexHome }, entry?.env ?? {});
+
+      const session = await runStdioSequence(
+        process.execPath,
+        entry?.args ?? [],
+        project,
+        env,
+        [
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "initialize",
+            params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "causoryn-codex-test", version: "0.1.0" } },
+          },
+          { jsonrpc: "2.0", method: "notifications/initialized" },
+          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "causoryn_find_symbols", arguments: { query: "codexIndexProbe" } } },
+          { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "causoryn_status", arguments: {} } },
+        ],
+        120_000,
+      );
+      const init = session.responses.get(1)?.result as { serverInfo?: { name?: string } };
+      expect(init.serverInfo?.name).toBe(SERVER_NAME);
+      const found = session.responses.get(2)?.result as {
+        structuredContent?: { status?: string; data?: { hits?: Array<{ qualifiedName?: string }> } };
+      };
+      expect(found.structuredContent?.status, JSON.stringify(found)).toBe("ok");
+      expect(found.structuredContent?.data?.hits?.some((hit) => hit.qualifiedName?.includes("codexIndexProbe") === true)).toBe(true);
+      const status = session.responses.get(3)?.result as {
+        structuredContent?: { data?: { summary?: { snapshotState?: string } } };
+      };
+      expect(status.structuredContent?.data?.summary?.snapshotState).toBe("ready");
     },
   );
 
