@@ -315,6 +315,18 @@ const OWNER_ONLY_REFUSED_BITS = (NO_WRITE_REFUSED_BITS | READ_CAPABLE_RIGHTS) >>
  */
 const PARENT_REFUSED_RIGHTS = 0x130c0040;
 
+/**
+ * The Cloud Files reparse tags, IO_REPARSE_TAG_CLOUD .. IO_REPARSE_TAG_CLOUD_F
+ * (0x9000x01A; Microsoft Learn, [MS-FSCC] 2.1.2.1 "Reparse Tags"): OneDrive
+ * and other sync engines mark the directories they manage with one of them,
+ * while they stay real directories (Node's lstat reports a plain directory),
+ * so such a directory is narrowed like any other. Every other tag met while
+ * narrowing is refused: a symbolic link (0xA000000C), a mount point or
+ * junction (0xA0000003) and any tag not classified here.
+ */
+const CLOUD_FILES_TAG_MASK = 0xffff0fff;
+const CLOUD_FILES_TAG_VALUE = 0x9000001a;
+
 /** Bits the PowerShell check refuses for another SID under the `parent` rule (the rights above or unknown ones). */
 const PARENT_REFUSED_BITS = (PARENT_REFUSED_RIGHTS | ~KNOWN_FILE_RIGHTS) >>> 0;
 
@@ -367,9 +379,11 @@ export interface WindowsAclTarget {
  *    with Directory.CreateDirectory and a new DACL, protected, that gives
  *    full control (object and container inherit) to the current user, SYSTEM
  *    and Administrators by SID; it stops at the first failure;
- * 4. then narrows each listed directory that is not owner-only yet (refusing
- *    a reparse point) to that same DACL; the owner and group are not
- *    written. It stops at the first failure;
+ * 4. then narrows each listed directory that is not owner-only yet to that
+ *    same DACL (refusing a reparse point unless its tag is a Cloud Files one,
+ *    see CLOUD_FILES_TAG_MASK; the tag is read only then, by a small helper
+ *    compiled with Add-Type); the owner and group are not written. It stops
+ *    at the first failure;
  * 5. when it changed anything, reads every path again.
  * It writes one JSON document: the current user's SID, that SID's SDDL form
  * (an alias such as `LA` for the built-in Administrator account), `g` and,
@@ -433,9 +447,29 @@ export const WINDOWS_ACL_SCRIPT = [
   "  }",
   "  return $security",
   "}",
+  // Reparse tags: read only for a reparse point met while narrowing, with FindFirstFileW (dwReserved0),
+  // compiled on first use; C# string literals take their double quotes from [char]34 (none in this script).
+  `$cloudTagMask = [int64]${String(CLOUD_FILES_TAG_MASK)}`,
+  `$cloudTagValue = [int64]${String(CLOUD_FILES_TAG_VALUE)}`,
+  "$q = [string][char]34",
+  "$reparseSource = 'using System; using System.Runtime.InteropServices; namespace CausorynAcl { public static class ReparseTag { [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct FindData { public uint Attributes; public uint C1; public uint C2; public uint A1; public uint A2; public uint W1; public uint W2; public uint SizeHigh; public uint SizeLow; public uint Reserved0; public uint Reserved1; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string ShortName; } [DllImport(' + $q + 'kernel32.dll' + $q + ', CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr FindFirstFileW(string name, out FindData data); [DllImport(' + $q + 'kernel32.dll' + $q + ')] static extern bool FindClose(IntPtr handle); public static long Of(string path) { FindData data; IntPtr handle = FindFirstFileW(path, out data); if (handle == new IntPtr(-1)) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); } FindClose(handle); if ((data.Attributes & 0x400) == 0) { return -1; } return (long)data.Reserved0; } } }'",
+  "function Get-ReparseTag([string]$p) {",
+  "  if ($null -eq ('CausorynAcl.ReparseTag' -as [type])) { Add-Type -TypeDefinition $reparseSource }",
+  "  return [int64][CausorynAcl.ReparseTag]::Of($p)",
+  "}",
+  "function Get-ReparseRefusal([string]$p) {",
+  "  $tag = [int64](Get-ReparseTag $p)",
+  "  if ($tag -lt 0) { return 'not a reparse point any more' }",
+  "  if (($tag -band $cloudTagMask) -eq $cloudTagValue) { return $null }",
+  "  return ('a reparse point with tag 0x' + $tag.ToString('x8'))",
+  "}",
   "function Set-OwnerOnly([string]$p) {",
   "  $attributes = [System.IO.File]::GetAttributes($p)",
-  "  if (($attributes -band [System.IO.FileAttributes]::Directory) -eq 0 -or ($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) { return 'not a plain directory' }",
+  "  if (($attributes -band [System.IO.FileAttributes]::Directory) -eq 0) { return 'not a directory' }",
+  "  if (($attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {",
+  "    $refusal = Get-ReparseRefusal $p",
+  "    if ($null -ne $refusal) { return $refusal }",
+  "  }",
   "  (New-Object System.IO.DirectoryInfo $p).SetAccessControl((New-OwnerOnlySecurity))",
   "  return $null",
   "}",

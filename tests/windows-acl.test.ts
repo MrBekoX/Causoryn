@@ -14,7 +14,7 @@
  * entry, a new folder at a drive root).
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -276,6 +276,20 @@ for (const [label, impl] of [
       expect(narrowing).toBeGreaterThan(gate);
       expect(secondRead).toBeGreaterThan(narrowing);
       expect(script.indexOf("if ($gate) {")).toBeLessThan(narrowing);
+    });
+
+    it("narrows a cloud-files placeholder directory (OneDrive) but no other reparse point, reading the tag only for a reparse point", () => {
+      const script = impl.WINDOWS_ACL_SCRIPT;
+      // IO_REPARSE_TAG_CLOUD .. IO_REPARSE_TAG_CLOUD_F are 0x9000x01A (Microsoft Learn, MS-FSCC 2.1.2.1).
+      expect(script).toContain(`$cloudTagMask = [int64]${String(0xffff0fff)}`);
+      expect(script).toContain(`$cloudTagValue = [int64]${String(0x9000001a)}`);
+      const reparseBranch = script.indexOf("$refusal = Get-ReparseRefusal $p");
+      expect(reparseBranch).toBeGreaterThan(script.indexOf("[System.IO.FileAttributes]::ReparsePoint"));
+      expect(reparseBranch).toBeLessThan(script.indexOf("SetAccessControl((New-OwnerOnlySecurity))"));
+      // The tag is read with FindFirstFileW (dwReserved0); the helper is compiled only when a reparse point is met.
+      expect(script).toContain("FindFirstFileW");
+      expect(script.indexOf("Add-Type -TypeDefinition $reparseSource")).toBeGreaterThan(script.indexOf("function Get-ReparseTag"));
+      expect(script).not.toContain('"');
     });
 
     it("creates the missing directories with the owner-only DACL from the start, only after every existing path passed its rule", () => {
@@ -926,6 +940,97 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     expect(applied).toEqual({ ok: true, results: [{ state: "private", narrowed: true }] });
     expect(readWindowsSddl(sibling).sddl).toBe(siblingBefore);
     expect(isOwnerOnlyDirectoryDacl(readWindowsSddl(`\\\\?\\${dotted}`))).toBe(true);
+  });
+
+  describe("reparse points met while narrowing", () => {
+    /** The script's reparse-tag part: from the cloud-tag constants up to Set-OwnerOnly. */
+    const reparsePart = (): string => {
+      const script = serverCopy.WINDOWS_ACL_SCRIPT;
+      const start = script.indexOf("$cloudTagMask");
+      const end = script.indexOf("function Set-OwnerOnly");
+      expect(start).toBeGreaterThan(0);
+      expect(end).toBeGreaterThan(start);
+      return script.slice(start, end);
+    };
+    const runPart = (body: string, extraEnv: Record<string, string> = {}): string => {
+      const result = spawnSync(
+        powershellPath,
+        ["-NoProfile", "-NonInteractive", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", `$ErrorActionPreference = 'Stop'\n${reparsePart()}\n${body}`],
+        {
+          // The same minimal environment as the server's run (Add-Type needs TEMP only).
+          env: { ...serverCopy.buildWindowsAclEnvironment(powershellPath), ...extraEnv },
+          encoding: "latin1",
+          shell: false,
+          windowsHide: true,
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+
+    it("accepts every cloud-files tag (OneDrive placeholders) and refuses links, mount points and unclassified tags (injected tags)", () => {
+      const tags: Array<[number, boolean]> = [
+        [0x9000001a, true],
+        [0x9000101a, true],
+        [0x9000601a, true],
+        [0x9000701a, true],
+        [0x9000f01a, true],
+        [0xa000000c, false], // IO_REPARSE_TAG_SYMLINK
+        [0xa0000003, false], // IO_REPARSE_TAG_MOUNT_POINT (junction)
+        [0xa000001d, false], // IO_REPARSE_TAG_LX_SYMLINK
+        [0x8000001b, false], // IO_REPARSE_TAG_APPEXECLINK
+        [0x90000027, false], // IO_REPARSE_TAG_STORAGE_SYNC_FOLDER
+        [0x9000001c, false], // IO_REPARSE_TAG_PROJFS
+        [0x80000013, false], // IO_REPARSE_TAG_DEDUP
+        [0x9001001a, false], // a reserved bit set
+        [-1, false], // no longer a reparse point (it changed under the check)
+      ];
+      const out = runPart(
+        [
+          "$results = @()",
+          "foreach ($tag in (ConvertFrom-Json $env:CAUSORYN_TEST_TAGS)) {",
+          "  $script:fakeTag = [int64]$tag",
+          "  function Get-ReparseTag([string]$p) { return $script:fakeTag }",
+          "  $refusal = Get-ReparseRefusal 'unused'",
+          "  if ($null -eq $refusal) { $results += 'ok' } else { $results += [string]$refusal }",
+          "}",
+          "[Console]::Out.Write(($results -join '|'))",
+        ].join("\n"),
+        { CAUSORYN_TEST_TAGS: JSON.stringify(tags.map(([tag]) => tag)) },
+      );
+      const answers = out.split("|");
+      tags.forEach(([tag, accepted], index) => {
+        const answer = answers[index] ?? "";
+        if (accepted) expect(answer, tag.toString(16)).toBe("ok");
+        else expect(answer, tag.toString(16)).not.toBe("ok");
+      });
+      expect(answers[6]).toBe("a reparse point with tag 0xa0000003");
+    });
+
+    it("reads the real tag of a junction and of a plain directory with the compiled helper", () => {
+      const target = path.join(base, "reparse-target");
+      const junction = path.join(base, "reparse-junction");
+      mkdirSync(target);
+      symlinkSync(target, junction, "junction");
+      const out = runPart(
+        "[Console]::Out.Write([string](Get-ReparseTag $env:CAUSORYN_TEST_A) + '|' + [string](Get-ReparseTag $env:CAUSORYN_TEST_B) + '|' + [string](Get-ReparseRefusal $env:CAUSORYN_TEST_A))",
+        { CAUSORYN_TEST_A: path.toNamespacedPath(junction), CAUSORYN_TEST_B: path.toNamespacedPath(target) },
+      );
+      expect(out).toBe(`${String(0xa0000003)}|-1|a reparse point with tag 0xa0000003`);
+    });
+
+    it("refuses to narrow a junction and names its tag, leaving the directory it points to as it was", () => {
+      const target = path.join(base, "junction-target");
+      const junction = path.join(base, "junction-owned");
+      mkdirSync(target);
+      expect(spawnSync(icacls, [target, "/grant", "*S-1-5-32-545:(OI)(CI)RX"], { shell: false, windowsHide: true }).status).toBe(0);
+      symlinkSync(target, junction, "junction");
+      const before = readWindowsSddl(target).sddl;
+      const inspection = serverCopy.inspectWindowsAcls([{ path: junction, narrow: true }], { powershellPath, narrowing: "apply" });
+      expect(inspection.ok).toBe(true);
+      expect(JSON.stringify(inspection.ok ? inspection.results[0] : undefined)).toContain("a reparse point with tag 0xa0000003");
+      expect(readWindowsSddl(target).sddl).toBe(before);
+    });
   });
 
   it("reads a path longer than 260 characters", () => {
