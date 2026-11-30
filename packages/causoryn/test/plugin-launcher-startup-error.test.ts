@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -47,8 +48,13 @@ const INITIALIZE = {
 const DISCOVER = { jsonrpc: "2.0", id: 0, method: "server/discover", params: {} };
 
 const tempDirs: string[] = [];
+/**
+ * The launcher names its own paths from `import.meta.url`, which Node resolves
+ * with `fs.realpathSync` (macOS: /var -> /private/var; Windows 8.3 names stay
+ * as they are), so the expected paths are built from the same real path.
+ */
 function tempDir(prefix: string): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), `causoryn-startup-error-${prefix}-`));
+  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), `causoryn-startup-error-${prefix}-`)));
   tempDirs.push(dir);
   return dir;
 }
