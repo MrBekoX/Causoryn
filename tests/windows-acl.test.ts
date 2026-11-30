@@ -594,13 +594,31 @@ for (const [label, impl] of [
       for (const arg of call?.args ?? []) {
         for (const p of paths) expect(arg).not.toContain(p);
       }
-      expect(JSON.parse(String(call?.env["CAUSORYN_ACL_PATHS"]))).toEqual(paths);
+      // In their \\?\ form, so that .NET reads the very entry Node created (see the next test).
+      expect(JSON.parse(String(call?.env["CAUSORYN_ACL_PATHS"]))).toEqual(paths.map((p) => `\\\\?\\${p}`));
       // A differently cased copy of the variable is never passed along.
       expect(Object.keys(call?.env ?? {}).filter((k) => k.toUpperCase() === "CAUSORYN_ACL_PATHS")).toEqual([
         "CAUSORYN_ACL_PATHS",
       ]);
       expect(impl.WINDOWS_ACL_SCRIPT).not.toContain('"');
       expect(impl.WINDOWS_ACL_SCRIPT).toContain("$env:CAUSORYN_ACL_PATHS");
+    });
+
+    it("passes every path in its \\\\?\\ form, so .NET neither drops a trailing dot or space nor stops at 260 characters", () => {
+      calls.length = 0;
+      const long = `C:\\${Array.from({ length: 30 }, () => "x".repeat(10)).join("\\")}`;
+      const paths = ["C:\\data\\graph.", "C:\\data\\graph ", "C:\\data\\a\\..\\b", "C:/data/slashes", long];
+      impl.inspectWindowsAcls(
+        paths,
+        options(runnerReturning({ status: 0, stdout: okOutput(paths.map(() => ({ e: "missing" }))) })),
+      );
+      expect(JSON.parse(String(calls[0]?.env["CAUSORYN_ACL_PATHS"]))).toEqual([
+        "\\\\?\\C:\\data\\graph.",
+        "\\\\?\\C:\\data\\graph ",
+        "\\\\?\\C:\\data\\b",
+        "\\\\?\\C:\\data\\slashes",
+        `\\\\?\\${long}`,
+      ]);
     });
 
     it("starts PowerShell with a minimal environment: nothing of the caller's environment but SystemRoot, TEMP and TMP", () => {
@@ -627,7 +645,7 @@ for (const [label, impl] of [
       expect(calls).toHaveLength(1);
       const env = calls[0]?.env ?? {};
       const { CAUSORYN_ACL_PATHS: pathsJson, CAUSORYN_ACL_NARROW: narrowJson, CAUSORYN_ACL_CREATED: createdJson, ...rest } = env;
-      expect(JSON.parse(String(pathsJson))).toEqual(["C:\\a"]);
+      expect(JSON.parse(String(pathsJson))).toEqual(["\\\\?\\C:\\a"]);
       expect(JSON.parse(String(narrowJson))).toEqual([]);
       expect(JSON.parse(String(createdJson))).toEqual([]);
       expect(rest).toEqual({
@@ -827,6 +845,31 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       ok: true,
       results: [{ state: "private" }],
     });
+  });
+
+  it("reads and narrows the entry Node created even when its name ends with a dot, never the sibling .NET would normalize it to", () => {
+    const parent = path.join(base, "trailing-dot");
+    mkdirSync(parent);
+    const dotted = path.join(parent, "data.");
+    const sibling = path.join(parent, "data");
+    mkdirSync(dotted);
+    mkdirSync(sibling);
+    expect(spawnSync(icacls, [sibling, "/grant", "*S-1-5-32-545:(OI)(CI)RX"], { shell: false, windowsHide: true }).status).toBe(0);
+    expect(spawnSync(icacls, [`\\\\?\\${dotted}`, "/grant", "*S-1-1-0:(OI)(CI)RX"], { shell: false, windowsHide: true }).status).toBe(0);
+    const siblingBefore = readWindowsSddl(sibling).sddl;
+    const predicted = serverCopy.inspectWindowsAcls([{ path: dotted, narrow: true }], { powershellPath });
+    expect(predicted).toEqual({ ok: true, results: [{ state: "needs-narrowing" }] });
+    const applied = cliCopy.inspectWindowsAcls([{ path: dotted, narrow: true }], { powershellPath, narrowing: "apply" });
+    expect(applied).toEqual({ ok: true, results: [{ state: "private", narrowed: true }] });
+    expect(readWindowsSddl(sibling).sddl).toBe(siblingBefore);
+    expect(isOwnerOnlyDirectoryDacl(readWindowsSddl(`\\\\?\\${dotted}`))).toBe(true);
+  });
+
+  it("reads a path longer than 260 characters", () => {
+    let deep = path.join(base, "long");
+    while (deep.length <= 300) deep = path.join(deep, "x".repeat(16));
+    mkdirSync(deep, { recursive: true });
+    expect(serverCopy.inspectWindowsAcls([deep], { powershellPath })).toEqual({ ok: true, results: [{ state: "private" }] });
   });
 
   it("accepts an inherit-only CREATOR OWNER entry (as on folders at a drive root) instead of failing the run", () => {

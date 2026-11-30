@@ -321,7 +321,9 @@ export interface WindowsAclTarget {
 }
 
 /**
- * The fixed script. It reads the paths from $env:CAUSORYN_ACL_PATHS and the
+ * The fixed script. It reads the paths from $env:CAUSORYN_ACL_PATHS (in their
+ * `\\?\` form, which the .NET file APIs of Windows PowerShell 5.1 take as
+ * they are: no trailing dot or space dropped, no MAX_PATH limit) and the
  * indexes of the directories to narrow from $env:CAUSORYN_ACL_NARROW (both
  * JSON), then, in this order:
  * 1. reads each security descriptor through .NET (owner, group and DACL; no
@@ -1057,7 +1059,8 @@ function judge(
  * InspectWindowsAclsOptions.narrowing for the directories Causoryn owns. A
  * plain string is a `no-write` target. Links are not resolved or refused
  * here: callers refuse them with lstat first and re-check each path's
- * identity afterwards.
+ * identity afterwards. Each path reaches the script in its `\\?\` form, the
+ * form Node's own file calls use, so both name the same entry.
  */
 export function inspectWindowsAcls(
   targets: readonly (string | WindowsAclTarget)[],
@@ -1066,7 +1069,9 @@ export function inspectWindowsAcls(
   if (targets.length === 0) return { ok: true, results: [] };
   const apply = options.narrowing === "apply";
   const normalized = targets.map((target) => normalizeTarget(target, apply));
-  const chunks = chunkPaths(normalized.map((target) => target.path));
+  // The \\?\ form, as Node's own file calls use it: .NET then names the same entry (it would
+  // drop a trailing dot or space of a plain path, reaching a sibling) and is not held to MAX_PATH.
+  const chunks = chunkPaths(normalized.map((target) => path.win32.toNamespacedPath(target.path)));
   if (chunks === undefined) return { ok: false, failure: "a path is too long to pass to Windows PowerShell" };
   if (apply && chunks.length > 1 && normalized.some((target) => target.narrow)) {
     // The no-write check of every path must come before any narrowing, in one run.

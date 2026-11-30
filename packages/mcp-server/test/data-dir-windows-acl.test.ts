@@ -326,6 +326,17 @@ describe.runIf(IS_WIN)("Windows data directory ACL (F41 / F48)", () => {
     expect(spawned.powershell).toBe(1);
   });
 
+  it("refuses a data directory with a path component ending in a dot or a space before anything is created", () => {
+    const sandbox = makeSandbox();
+    for (const name of ["data.", "data "]) {
+      const base = path.join(sandbox.root, "parent", name, "inner");
+      const error = configError(() => buildConfig({ ...sandbox, base }));
+      expect(error.message).toContain("ends with a dot or a space");
+      expect(error.message).toContain(base);
+      expect(existsSync(path.join(sandbox.root, "parent"))).toBe(false);
+    }
+  });
+
   it("refuses a junction as the data directory", () => {
     const sandbox = makeSandbox();
     const target = path.join(sandbox.root, "real-data");

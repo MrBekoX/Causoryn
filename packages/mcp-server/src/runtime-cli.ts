@@ -27,6 +27,8 @@ import {
 } from "@causoryn/storage-sqlite";
 import type { WikiSearchStore } from "@causoryn/wiki";
 import {
+  describeWindowsPathSegmentIssue,
+  findWindowsUnsafePathSegment,
   inspectLinkTargets,
   isUncOrDevicePath,
   LINK_TARGET_INSPECTION_ENABLED,
@@ -1976,6 +1978,19 @@ function prepareWorkspaceDataDir(
   // Single shared workspace SQLite database across all MCP host clients;
   // the host client id is preserved strictly as a diagnostic/host label.
   const sharedDbPath = path.join(workspaceDataDir, SHARED_WORKSPACE_DB_FILE);
+
+  // Windows: a component that ends with a dot or a space (or names a device or
+  // a stream) is refused before anything is created: Node creates such a name
+  // as it is, while Win32 name normalization (and so any other tool) reaches
+  // another entry under it.
+  if (process.platform === "win32") {
+    const finding = findWindowsUnsafePathSegment(baseDataDir);
+    if (finding !== undefined) {
+      throw new CausorynConfigError([
+        `the data directory is not usable on Windows: ${describeWindowsPathSegmentIssue(finding)}: ${baseDataDir}`,
+      ]);
+    }
+  }
 
   // Yazmadan ÖNCE hem sözcüksel hem gerçek-ata yollarının workspace dışında
   // kaldığını ve hiçbir önek/ata dizinin sembolik/dangling bağ olmadığını
