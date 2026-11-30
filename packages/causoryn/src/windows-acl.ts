@@ -381,7 +381,8 @@ export const WINDOWS_ACL_SCRIPT = [
   "    if ($ace.AceQualifier -ne [System.Security.AccessControl.AceQualifier]::AccessAllowed) { return $false }",
   "    $who = $ace.SecurityIdentifier.Value",
   "    if ($trusted -contains $who -or $who -eq 'S-1-3-4') { continue }",
-  "    if ($who -eq 'S-1-3-0' -and ($ace.AceFlags -band [System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }",
+  // AceFlags is a byte enum: Windows PowerShell 5.1 throws InvalidCastException on -band with it, so both sides are cast to int.
+  "    if ($who -eq 'S-1-3-0' -and ([int]$ace.AceFlags -band [int][System.Security.AccessControl.AceFlags]::InheritOnly) -ne 0) { continue }",
   "    if ($skipInherited -and ([int]$ace.AceFlags -band [int][System.Security.AccessControl.AceFlags]::Inherited) -ne 0) { continue }",
   "    $mask = [int64]$ace.AccessMask",
   "    if ($mask -lt 0) { $mask += 4294967296 }",

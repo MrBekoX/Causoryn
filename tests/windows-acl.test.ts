@@ -287,6 +287,8 @@ for (const [label, impl] of [
       expect(script).toContain("Test-Rule $entry.raw $noWriteBits $true");
       // The emptiness check comes right before and right after the new DACL is written (case-sensitive names).
       expect(script).toContain("-cnotcontains");
+      // Windows PowerShell 5.1 throws on -band with a byte enum such as AceFlags: always through [int].
+      expect(script).not.toMatch(/\(\$ace\.AceFlags -band/);
       const narrowing = script.indexOf("Set-OwnerOnly $paths[$i]");
       const before = script.indexOf("Test-OnlyEntries $paths[$i] $created[$i]");
       const after = script.lastIndexOf("Test-OnlyEntries $paths[$i] $created[$i]");
@@ -825,6 +827,17 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       ok: true,
       results: [{ state: "private" }],
     });
+  });
+
+  it("accepts an inherit-only CREATOR OWNER entry (as on folders at a drive root) instead of failing the run", () => {
+    const creatorOwner = path.join(base, "creator-owner");
+    mkdirSync(creatorOwner);
+    expect(
+      spawnSync(icacls, [creatorOwner, "/grant", "*S-1-3-0:(OI)(CI)(IO)F"], { shell: false, windowsHide: true }).status,
+    ).toBe(0);
+    expect(readWindowsSddl(creatorOwner).aces).toContain("A;OICIIO;FA;;;CO");
+    expect(serverCopy.inspectWindowsAcls([creatorOwner], { powershellPath })).toEqual({ ok: true, results: [{ state: "private" }] });
+    expect(cliCopy.inspectWindowsAcls([creatorOwner], { powershellPath })).toEqual({ ok: true, results: [{ state: "private" }] });
   });
 
   it("handles a single path (the script's JSON keeps a one-element result array)", () => {
