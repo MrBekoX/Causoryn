@@ -1299,14 +1299,14 @@ const DATA_DIR_ACL_MAX_PATHS = 512;
 /**
  * Reads the Windows ACL of each path with Windows PowerShell
  * (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`, no shell,
- * the paths in an environment variable), as the MCP server does when it
+ * the paths in an environment variable, the same minimal environment as the
+ * MCP server: buildWindowsAclEnvironment), as the MCP server does when it
  * starts. Off Windows it reports that it cannot run. Read-only.
  */
 export function readWindowsDataPathAcls(paths: readonly string[]): WindowsAclInspection {
   if (process.platform !== "win32") return { ok: false, failure: "this process is not running on Windows" };
   return inspectWindowsAcls(paths, {
     powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH),
-    env: buildDoctorProbeEnv(process.env),
   });
 }
 

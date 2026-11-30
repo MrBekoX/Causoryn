@@ -6,7 +6,8 @@
  * `fs.stat` reports uid 0 and synthetic modes, and `chmod` changes nothing.
  * This module reads each path's security descriptor once per check with
  * Windows PowerShell (one process for every path; the paths travel as JSON in
- * an environment variable, never in the script or the command line) and
+ * an environment variable, never in the script or the command line; the
+ * process gets a minimal environment, see buildWindowsAclEnvironment) and
  * applies the same rule: the owner must be the current user, SYSTEM or
  * Administrators, and no allow entry may give any other SID a right that
  * writes, deletes, renames or re-permissions the entry. Read-only access by
@@ -546,7 +547,11 @@ export type WindowsAclRunner = (
 export interface InspectWindowsAclsOptions {
   /** Absolute path of powershell.exe (`%SystemRoot%\System32\` + WINDOWS_POWERSHELL_RELATIVE_PATH). */
   readonly powershellPath: string;
-  /** Environment of the PowerShell process (default process.env); the path list is added to a copy. */
+  /**
+   * The caller's environment (default process.env). Only TEMP and TMP (and
+   * SystemRoot when the PowerShell path does not name it) are taken from it:
+   * see buildWindowsAclEnvironment.
+   */
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly timeoutMs?: number | undefined;
   readonly run?: WindowsAclRunner | undefined;
@@ -565,6 +570,53 @@ const defaultRunner: WindowsAclRunner = (executable, args, options) => {
   });
   return { status: result.status, stdout: result.stdout ?? "", error: result.error, signal: result.signal };
 };
+
+/** A variable of `env` by its name in any letter case (Windows names are case-insensitive). */
+function envValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const upper = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === upper && typeof value === "string" && value.length > 0) return value;
+  }
+  return undefined;
+}
+
+/** A drive-absolute Windows directory without `..` or characters Windows refuses in a path. */
+function isPlainWindowsDirectory(value: string): boolean {
+  return /^[A-Za-z]:\\[^;"<>|?*\0]*$/.test(value) && !value.split(/[\\/]/).includes("..");
+}
+
+/**
+ * The environment of the PowerShell run, the same for the server and
+ * `causoryn doctor`: SystemRoot and windir (from the PowerShell path, which
+ * the caller built from SystemRoot, or else from the caller's environment),
+ * TEMP and TMP, and PSModulePath set to Windows PowerShell's own modules
+ * directory (`$PSHOME\Modules`). Nothing else of the caller's environment
+ * reaches the process: no CLR profiler (COR_ENABLE_PROFILING,
+ * COR_PROFILER_PATH), no module path that would load another module, no
+ * language-mode or Node variables. The path list is added by the caller.
+ */
+export function buildWindowsAclEnvironment(
+  powershellPath: string,
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  const suffix = `\\System32\\${WINDOWS_POWERSHELL_RELATIVE_PATH}`;
+  const fromPath = powershellPath.toLowerCase().endsWith(suffix.toLowerCase())
+    ? powershellPath.slice(0, -suffix.length)
+    : undefined;
+  const systemRoot = fromPath ?? envValue(sourceEnv, "SystemRoot") ?? envValue(sourceEnv, "windir");
+  if (systemRoot !== undefined && isPlainWindowsDirectory(systemRoot)) {
+    const root = systemRoot.replace(/[\\/]+$/, "");
+    env["SystemRoot"] = root;
+    env["windir"] = root;
+    env["PSModulePath"] = path.win32.join(root, "System32", path.win32.dirname(WINDOWS_POWERSHELL_RELATIVE_PATH), "Modules");
+  }
+  for (const name of ["TEMP", "TMP"]) {
+    const value = envValue(sourceEnv, name);
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
+}
 
 /** Splits the path list so each JSON chunk fits one environment variable. */
 function chunkPaths(paths: readonly string[]): string[][] | undefined {
@@ -649,10 +701,7 @@ export function inspectWindowsAcls(paths: readonly string[], options: InspectWin
   if (chunks === undefined) return { ok: false, failure: "a path is too long to pass to Windows PowerShell" };
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const run = options.run ?? defaultRunner;
-  const baseEnv: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(options.env ?? process.env)) {
-    if (key.toUpperCase() !== PATHS_ENV_VAR) baseEnv[key] = value;
-  }
+  const baseEnv = buildWindowsAclEnvironment(options.powershellPath, options.env ?? process.env);
   const results: WindowsAclPathResult[] = [];
   for (const chunk of chunks) {
     const result = run(options.powershellPath, [...POWERSHELL_ARGS, WINDOWS_ACL_SCRIPT], {

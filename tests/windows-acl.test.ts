@@ -257,6 +257,48 @@ for (const [label, impl] of [
       expect(impl.WINDOWS_ACL_SCRIPT).toContain("$env:CAUSORYN_ACL_PATHS");
     });
 
+    it("starts PowerShell with a minimal environment: nothing of the caller's environment but SystemRoot, TEMP and TMP", () => {
+      calls.length = 0;
+      const parent: NodeJS.ProcessEnv = {
+        SystemRoot: "C:\\Windows",
+        windir: "C:\\Windows",
+        Path: "C:\\tools;C:\\Windows\\System32",
+        TEMP: "C:\\Temp\\run",
+        tmp: "C:\\Temp\\run2",
+        PSModulePath: "C:\\tools\\Modules",
+        COR_ENABLE_PROFILING: "1",
+        COR_PROFILER: "{00000000-0000-0000-0000-000000000000}",
+        COR_PROFILER_PATH: "C:\\tools\\profiler.dll",
+        __PSLockDownPolicy: "4",
+        USERPROFILE: "D:\\profiles\\someone",
+        NODE_OPTIONS: "--require C:\\tools\\hook.js",
+      };
+      impl.inspectWindowsAcls(["C:\\a"], {
+        powershellPath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+        env: parent,
+        run: runnerReturning({ status: 0, stdout: okOutput([{ e: "missing" }]) }),
+      });
+      expect(calls).toHaveLength(1);
+      const env = calls[0]?.env ?? {};
+      const { CAUSORYN_ACL_PATHS: pathsJson, ...rest } = env;
+      expect(JSON.parse(String(pathsJson))).toEqual(["C:\\a"]);
+      expect(rest).toEqual({
+        SystemRoot: "C:\\Windows",
+        windir: "C:\\Windows",
+        TEMP: "C:\\Temp\\run",
+        TMP: "C:\\Temp\\run2",
+        PSModulePath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
+      });
+      // The same environment for any caller (the server and causoryn doctor share it).
+      expect(impl.buildWindowsAclEnvironment("D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", parent)).toEqual({
+        SystemRoot: "D:\\Win",
+        windir: "D:\\Win",
+        TEMP: "C:\\Temp\\run",
+        TMP: "C:\\Temp\\run2",
+        PSModulePath: "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\Modules",
+      });
+    });
+
     it("reports refused paths with their reason and unreadable ACLs as refused", () => {
       const inspection = impl.inspectWindowsAcls(
         ["C:\\a", "C:\\b"],
@@ -421,6 +463,22 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     expect(inspection.results[2]).toEqual({ state: "missing" });
     expect(inspection.results[3]).toMatchObject({ state: "refused" });
     expect(JSON.stringify(inspection.results[3])).toContain("S-1-5-11 (Authenticated Users)");
+  });
+
+  it("runs with the minimal environment while the caller's environment holds a CLR profiler and another module path", () => {
+    const single = path.join(base, "minimal-env");
+    mkdirSync(single);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      COR_ENABLE_PROFILING: "1",
+      COR_PROFILER: "{00000000-0000-0000-0000-000000000000}",
+      COR_PROFILER_PATH: path.join(base, "no-such-profiler.dll"),
+      PSModulePath: path.join(base, "no-such-modules"),
+    };
+    expect(serverCopy.inspectWindowsAcls([single], { powershellPath, env })).toEqual({
+      ok: true,
+      results: [{ state: "private" }],
+    });
   });
 
   it("handles a single path (the script's JSON keeps a one-element result array)", () => {
