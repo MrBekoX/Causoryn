@@ -55,6 +55,7 @@ import {
   type DoctorLegacyIndexFile,
   type IgnoreDiscoveryBudgetName,
   type DoctorNodeCheck,
+  type DoctorNpxLaunchCheck,
   type DoctorOptions,
   type DoctorReport,
   type DoctorRuntimeCheck,
@@ -627,21 +628,35 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function isNodeExecutableCommand(command: unknown): command is string {
-  if (typeof command !== "string") {
-    return false;
-  }
+/** The file name of a command, without trailing separators (either separator), lower-cased. */
+function commandBaseName(command: string): string {
   const trimmed = command.trim();
-  if (trimmed.length === 0) {
-    return false;
-  }
   let end = trimmed.length;
   while (end > 0 && (trimmed[end - 1] === "/" || trimmed[end - 1] === "\\")) {
     end -= 1;
   }
-  const normalized = trimmed.slice(0, end);
-  const base = normalized.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  return trimmed.slice(0, end).split(/[\\/]/).pop()?.toLowerCase() ?? "";
+}
+
+export function isNodeExecutableCommand(command: unknown): command is string {
+  if (typeof command !== "string") {
+    return false;
+  }
+  const base = commandBaseName(command);
   return base === "node" || base === "node.exe";
+}
+
+/**
+ * Whether a host entry starts the server through npm exec: `npx ...`, or
+ * `npm exec ...` / `npm x ...` (the first argument that is not an option).
+ */
+export function isNpxLaunchCommand(command: unknown, args: unknown): boolean {
+  if (typeof command !== "string") return false;
+  const base = commandBaseName(command);
+  if (base === "npx") return true;
+  if (base !== "npm" || !Array.isArray(args)) return false;
+  const subcommand: unknown = args.find((arg: unknown) => typeof arg !== "string" || !arg.startsWith("-"));
+  return subcommand === "exec" || subcommand === "x";
 }
 
 function checkEntrypointExists(command: unknown, args: unknown): boolean | null {
@@ -672,13 +687,17 @@ function inspectSkills(skillsDir: string): {
   return { installed, missing };
 }
 
+/**
+ * One host's status, and whether its Causoryn entry (Antigravity: the entry of
+ * either config file) starts the server through npx (`isNpxLaunchCommand`).
+ */
 function inspectSingleHost(
   client: HostClientId,
   homeDir: string,
   codexHomeDir: string,
   claudeConfigDir: string | null,
   detectedSet: ReadonlySet<HostClientId>,
-): DoctorHostStatus {
+): { readonly host: DoctorHostStatus; readonly launchesThroughNpx: boolean } {
   const detected = detectedSet.has(client);
   const skillsDir = getHostSkillsDir(homeDir, client, claudeConfigDir);
   const skills = inspectSkills(skillsDir);
@@ -703,6 +722,7 @@ function inspectSingleHost(
   let mcpConfigured = false;
   let entrypointExists: boolean | null = null;
   let parseDetail = "";
+  let launchesThroughNpx = false;
 
   if (existsSync(configPath)) {
     const raw = readFileSync(configPath, "utf8");
@@ -713,6 +733,7 @@ function inspectSingleHost(
         if (parsed !== null) {
           mcpConfigured = true;
           entrypointExists = checkEntrypointExists(parsed.command, parsed.args);
+          launchesThroughNpx = isNpxLaunchCommand(parsed.command, parsed.args);
         }
       } catch (error) {
         configValid = false;
@@ -752,6 +773,7 @@ function inspectSingleHost(
             } else {
               mcpConfigured = true;
               entrypointExists = checkEntrypointExists(entry["command"], entry["args"]);
+              launchesThroughNpx = isNpxLaunchCommand(entry["command"], entry["args"]);
             }
           }
         } else {
@@ -775,6 +797,7 @@ function inspectSingleHost(
             } else {
               mcpConfigured = true;
               entrypointExists = checkEntrypointExists(entry["command"], entry["args"]);
+              launchesThroughNpx = isNpxLaunchCommand(entry["command"], entry["args"]);
             }
           }
         }
@@ -813,6 +836,8 @@ function inspectSingleHost(
           ) {
             configValid = false;
             parseDetail = `mcpServers.causoryn.command in the secondary Antigravity config must be a non-empty string (${secondary})`;
+          } else if (isNpxLaunchCommand(secEntry["command"], secEntry["args"])) {
+            launchesThroughNpx = true;
           }
         }
       } catch (error) {
@@ -854,18 +879,21 @@ function inspectSingleHost(
   }
 
   return {
-    client,
-    detected,
-    configPath,
-    configValid,
-    mcpConfigured,
-    entrypointExists,
-    skillsDir,
-    skillsInstalled: skills.installed,
-    missingSkills: skills.missing,
-    aligned,
-    status,
-    detail,
+    host: {
+      client,
+      detected,
+      configPath,
+      configValid,
+      mcpConfigured,
+      entrypointExists,
+      skillsDir,
+      skillsInstalled: skills.installed,
+      missingSkills: skills.missing,
+      aligned,
+      status,
+      detail,
+    },
+    launchesThroughNpx,
   };
 }
 
@@ -1381,6 +1409,36 @@ function isLink(target: string): boolean {
   }
 }
 
+/**
+ * Advisory POSIX check of the host entries that start Causoryn through npx
+ * (see `DoctorNpxLaunchCheck`). npm runs the command through a bare `sh` it
+ * looks up on a PATH that begins with node_modules/.bin of the working
+ * directory and of every parent (libnpmexec; @npmcli/run-script set-path.js).
+ */
+function inspectNpxLaunch(params: {
+  readonly platform: NodeJS.Platform;
+  readonly clients: readonly HostClientId[];
+  readonly npxClients: ReadonlySet<HostClientId>;
+}): DoctorNpxLaunchCheck {
+  if (params.platform === "win32") {
+    return {
+      status: "skipped",
+      clients: [],
+      detail: "Windows: npm starts the npx command through ComSpec (cmd.exe), not through a sh looked up on PATH.",
+    };
+  }
+  const clients = HOST_CLIENT_IDS.filter((client) => params.clients.includes(client) && params.npxClients.has(client));
+  if (clients.length === 0) {
+    return { status: "skipped", clients, detail: "No selected host starts Causoryn through npx." };
+  }
+  return {
+    status: "warn",
+    clients,
+    detail:
+      "npm starts the npx command through a bare `sh` that it looks up on a PATH beginning with node_modules/.bin of the host's working directory and of every parent directory, so a repository that contains node_modules/.bin/sh runs that file before Causoryn starts. Causoryn cannot prevent this; the server only warns about it afterwards (on stderr and in causoryn_status). Do not start the npx entry inside untrusted repositories: run `causoryn setup` to register the entry that starts node directly, or use a host plugin. This advisory check does not change the overall status.",
+  };
+}
+
 export type DoctorOverallStatus = "HEALTHY" | "DEGRADED" | "NOT CONFIGURED" | "UNHEALTHY";
 
 export type DoctorReportWithStatus = DoctorReport & {
@@ -1472,14 +1530,17 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
       : HOST_CLIENT_IDS;
 
   const hosts = {} as Record<HostClientId, DoctorHostStatus>;
+  const npxClients = new Set<HostClientId>();
   for (const client of HOST_CLIENT_IDS) {
-    hosts[client] = inspectSingleHost(
+    const inspected = inspectSingleHost(
       client,
       homeDir,
       codexHomeDir,
       claudeConfigDir,
       detectedSet,
     );
+    hosts[client] = inspected.host;
+    if (inspected.launchesThroughNpx) npxClients.add(client);
   }
 
   const workspaceScanDirs = resolveLegacyIndexScanDirs(homeDir, explicitHomeProvided, effectiveEnv);
@@ -1497,6 +1558,7 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     dataRoots: resolveDataDirRoots(homeDir, explicitHomeProvided, effectiveEnv),
     readAcls: options.readWindowsAcls ?? readWindowsDataPathAcls,
   });
+  const npxLaunch = inspectNpxLaunch({ platform, clients: targetClients, npxClients });
 
   const baseReport: DoctorReport = {
     healthy: false,
@@ -1509,6 +1571,7 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     ignoreDiscovery,
     windowsLaunch,
     dataDirAcl,
+    npxLaunch,
   };
   const { overallStatus, configuredCount } = computeDoctorOverallStatus(baseReport, targetClients);
   const healthy = overallStatus === "HEALTHY";
@@ -1616,6 +1679,14 @@ export function formatDoctorReportText(
     lines.push(`[Data Directory ACL] ${dataDirAcl.status.toUpperCase()} — ${dataDirAcl.detail}`);
     for (const finding of dataDirAcl.refused) {
       lines.push(`  - ${finding.path}: ${finding.reason}`);
+    }
+  }
+  const npxLaunch = report.npxLaunch;
+  if (npxLaunch.status !== "skipped") {
+    lines.push("");
+    lines.push(`[npx Launch] ${npxLaunch.status.toUpperCase()} — ${npxLaunch.detail}`);
+    for (const client of npxLaunch.clients) {
+      lines.push(`  - ${client}: starts Causoryn through npx (${printableLine(report.hosts[client].configPath)})`);
     }
   }
   return `${lines.join("\n")}\n`;

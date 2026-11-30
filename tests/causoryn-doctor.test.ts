@@ -22,7 +22,13 @@ import {
   runSetup,
   type ToolchainProbeFn,
 } from "../packages/causoryn/src/index.js";
-import { defaultToolchainProbe, parseRegQueryAutoRun, readCommandProcessorAutoRun } from "../packages/causoryn/src/doctor.js";
+import {
+  computeDoctorOverallStatus,
+  defaultToolchainProbe,
+  isNpxLaunchCommand,
+  parseRegQueryAutoRun,
+  readCommandProcessorAutoRun,
+} from "../packages/causoryn/src/doctor.js";
 
 /**
  * Probe that answers like supported sidecar toolchains. Doctor checks the
@@ -755,5 +761,131 @@ describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, 
     expect(warn.dataDirAcl.status).toBe("warn");
     const refusedWorkspace = warn.dataDirAcl.refused.find((entry) => entry.path === dirs.workspace);
     expect(refusedWorkspace?.reason).toContain("S-1-5-11 (Authenticated Users)");
+  });
+});
+/**
+ * F20 residual: npm starts `npx`'s command through a bare `sh` looked up on a
+ * PATH that begins with node_modules/.bin of the working directory and of
+ * every parent, so on POSIX a repository that contains node_modules/.bin/sh
+ * runs it before Causoryn starts. Doctor reads the host entries it already
+ * inspects and adds an advisory note for each one that starts Causoryn through
+ * npx (or `npm exec`); like the Windows launch check it never changes the
+ * overall status or the exit code.
+ */
+describe("doctor: npx launch advisory (npm's sh lookup, POSIX)", { timeout: 30_000 }, () => {
+  const REGISTRY_ARGS = ["--ignore-scripts", "--prefix=~/", "causoryn@0.4.0", "mcp", "--allow-cwd", "--auto-data-dir"];
+
+  const sandboxFor = (name: string) => {
+    const sandbox = createTempDir(name);
+    const homeDir = path.join(sandbox, "home");
+    const codexHomeDir = path.join(homeDir, ".codex");
+    mkdirSync(codexHomeDir, { recursive: true });
+    const options = {
+      homeDir,
+      codexHomeDir,
+      packageRoot: createFakePkg(sandbox),
+      nodeVersion: "24.10.0",
+      probeToolchain: supportedToolchainProbe,
+      env: { PATH: "/usr/bin:/bin" },
+    };
+    const writeJson = (file: string, value: unknown): void => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+    };
+    const entry = (command: string, args: readonly string[]) => ({ command, args: [...args] });
+    return {
+      options,
+      claude: (command: string, args: readonly string[]) =>
+        writeJson(path.join(homeDir, ".claude.json"), { mcpServers: { causoryn: entry(command, args) } }),
+      antigravity: (command: string, args: readonly string[], secondary?: { command: string; args: readonly string[] }) => {
+        writeJson(path.join(homeDir, ".gemini", "config", "mcp_config.json"), { mcpServers: { causoryn: entry(command, args) } });
+        if (secondary !== undefined) {
+          writeJson(path.join(homeDir, ".gemini", "antigravity", "mcp_config.json"), {
+            mcpServers: { causoryn: entry(secondary.command, secondary.args) },
+          });
+        }
+      },
+      zcode: (command: string, args: readonly string[]) =>
+        writeJson(path.join(homeDir, ".zcode", "cli", "config.json"), { mcp: { servers: { causoryn: entry(command, args) } } }),
+      codex: (command: string, args: readonly string[]) =>
+        writeFileSync(
+          path.join(codexHomeDir, "config.toml"),
+          `[mcp_servers.causoryn]\ncommand = ${JSON.stringify(command)}\nargs = [${args.map((arg) => JSON.stringify(arg)).join(", ")}]\n`,
+          "utf8",
+        ),
+      script: path.join(sandbox, "pkg", "scripts", "causoryn.mjs"),
+    };
+  };
+
+  it("names each selected host whose entry starts Causoryn through npx or npm exec, without changing the overall status", () => {
+    const box = sandboxFor("npx-warn");
+    box.claude("npx", REGISTRY_ARGS);
+    box.codex("/usr/local/bin/npm", ["exec", "--yes", "causoryn@0.4.0", "--", "mcp"]);
+    box.antigravity("node", [box.script, "mcp"], { command: "npx", args: ["-y", "causoryn", "mcp"] });
+    box.zcode("node", [box.script, "mcp"]);
+    for (const platform of ["linux", "darwin"] as const) {
+      const report = runDoctor({ ...box.options, platform });
+      const check = report.npxLaunch;
+      expect(check.status, platform).toBe("warn");
+      expect(check.clients).toEqual(["antigravity", "claude-code", "codex"]);
+      expect(check.detail).toContain("node_modules/.bin/sh");
+      expect(check.detail).toContain("causoryn setup");
+      expect(check.detail).toContain("does not change the overall status");
+      // Advisory: the overall status (and the exit code) do not depend on it.
+      const without = { ...report, npxLaunch: { status: "skipped" as const, clients: [], detail: "" } };
+      expect(computeDoctorOverallStatus(without).overallStatus).toBe(report.overallStatus);
+
+      const text = formatDoctorReportText(report);
+      expect(text).toContain("[npx Launch] WARN");
+      for (const client of check.clients) expect(text).toContain(`  - ${client}: starts Causoryn through npx`);
+      expect(text).not.toContain("  - zcode: starts Causoryn through npx");
+      expect(text).not.toMatch(/[çğıöşüÇĞİÖŞÜ]/);
+      // Only the selected hosts count.
+      const zcodeOnly = runDoctor({ ...box.options, platform, clients: ["zcode"] });
+      expect(zcodeOnly.npxLaunch.status).toBe("skipped");
+      expect(runDoctor({ ...box.options, platform, clients: ["codex", "zcode"] }).npxLaunch.clients).toEqual(["codex"]);
+    }
+  });
+
+  it("is skipped on Windows and when no selected host starts Causoryn through npx", () => {
+    const box = sandboxFor("npx-skip");
+    box.claude("npx", REGISTRY_ARGS);
+    const windows = runDoctor({ ...box.options, platform: "win32", env: { PATH: "C:\Windows\System32" }, readCommandProcessorAutoRun: () => null });
+    expect(windows.npxLaunch.status).toBe("skipped");
+    expect(windows.npxLaunch.clients).toEqual([]);
+    expect(formatDoctorReportText(windows)).not.toContain("[npx Launch]");
+
+    box.claude("node", [box.script, "mcp"]);
+    const direct = runDoctor({ ...box.options, platform: "linux" });
+    expect(direct.npxLaunch.status).toBe("skipped");
+    expect(direct.npxLaunch.clients).toEqual([]);
+    expect(formatDoctorReportText(direct)).not.toContain("[npx Launch]");
+  });
+
+  it("recognizes npx by its file name and npm by its exec / x command", () => {
+    for (const [command, args] of [
+      ["npx", ["causoryn", "mcp"]],
+      ["/usr/local/bin/npx", []],
+      ["/opt/node/bin/npx/", ["-y", "causoryn"]],
+      [" npx ", ["causoryn"]],
+      ["npm", ["exec", "causoryn"]],
+      ["/usr/bin/npm", ["--yes", "x", "causoryn"]],
+      ["npm", ["--prefix=~/", "exec", "--", "causoryn"]],
+    ] as const) {
+      expect(isNpxLaunchCommand(command, args), `${command} ${args.join(" ")}`).toBe(true);
+    }
+    for (const [command, args] of [
+      ["node", ["/opt/causoryn/scripts/causoryn.mjs", "mcp"]],
+      ["/usr/bin/node", ["npx"]],
+      ["npm", ["run", "exec"]],
+      ["npm", []],
+      ["npm", "exec"],
+      ["npxx", []],
+      ["/opt/npx/node", []],
+      ["", []],
+      [42, []],
+    ] as const) {
+      expect(isNpxLaunchCommand(command, args), `${String(command)} ${JSON.stringify(args)}`).toBe(false);
+    }
   });
 });

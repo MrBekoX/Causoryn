@@ -384,6 +384,22 @@ export interface DoctorDataDirAclCheck {
 /** Reads and evaluates the Windows ACL of each path (one PowerShell run; injectable for tests). */
 export type WindowsAclReader = (paths: readonly string[]) => WindowsAclInspection;
 
+/**
+ * Advisory POSIX check of the host entries that start Causoryn through npx (or
+ * `npm exec`): npm starts the command through a bare `sh` looked up on a PATH
+ * that begins with `node_modules/.bin` of the host's working directory and of
+ * every parent, so a repository that contains `node_modules/.bin/sh` runs it
+ * before Causoryn starts. `skipped` on Windows (npm starts the command through
+ * ComSpec there) and when no selected host's entry uses npx. A `warn` does not
+ * change `overallStatus` or the exit code.
+ */
+export interface DoctorNpxLaunchCheck {
+  readonly status: "warn" | "skipped";
+  /** Selected hosts whose Causoryn entry (Antigravity: either config file) starts through npx. */
+  readonly clients: readonly HostClientId[];
+  readonly detail: string;
+}
+
 export interface DoctorReport {
   readonly healthy: boolean;
   readonly version: string;
@@ -395,6 +411,7 @@ export interface DoctorReport {
   readonly ignoreDiscovery: DoctorIgnoreDiscoveryCheck;
   readonly windowsLaunch: DoctorWindowsLaunchCheck;
   readonly dataDirAcl: DoctorDataDirAclCheck;
+  readonly npxLaunch: DoctorNpxLaunchCheck;
 }
 
 export interface DoctorOptions {

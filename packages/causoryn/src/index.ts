@@ -29,6 +29,7 @@ export {
   type DoctorLegacyIndexCheck,
   type DoctorLegacyIndexFile,
   type DoctorNodeCheck,
+  type DoctorNpxLaunchCheck,
   type DoctorOptions,
   type DoctorReport,
   type DoctorRuntimeCheck,
