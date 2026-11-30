@@ -121,6 +121,14 @@ Codex starts the process with a cleared environment that holds its default varia
 
 **Residual:** an absolute `PATH` entry that points into a repository still supplies `node` from there; that is the user's own `PATH` configuration, as for every program. If no `node` is found on `PATH`, the launcher exits before the server starts and Codex shows only a closed connection; Option A registers the absolute Node binary instead.
 
+**Install paths the Windows launcher refuses.** Codex runs `scripts/causoryn-plugin.cmd` as `cmd.exe /e:ON /v:OFF /d /c ""<path>" <args>"`, so `cmd.exe` reads the install path twice: on that command line and inside the file. Spaces, `( ) & ^ ; , =` and non-ASCII letters in the path work (`packages/causoryn/test/plugin-root-launcher.test.ts`). Three cases fail closed: nothing from the path runs, nothing is written to `stdout`, and Codex shows only a closed connection.
+
+- The path contains `%NAME%` and `NAME` is a defined environment variable: `cmd.exe` expands it on the command line, so the file is not found (measured; an undefined name stays as it is and works).
+- The path contains `!` while delayed expansion is on: `cmd.exe` removes or expands it, so the file or the plugin root is not found (measured with `/v:ON`; Codex passes `/v:OFF`, which leaves `!` as it is, so this affects only other ways of starting the file).
+- The plugin root is a UNC path (`\\server\share\…`): `cmd.exe` does not accept a UNC path as its current directory, so the launcher's change to the plugin root fails and it exits `2` (derived from `cmd.exe` behaviour, not measured, because a test would open a network connection).
+
+Codex installs the plugin below `CODEX_HOME` (`plugins\cache\…`); if that path has one of these forms, move `CODEX_HOME` to a local path without them, or use Option A.
+
 ## 3. Tool profiles in Codex
 
 The server starts with the `core` profile: 11 tools (`causoryn_status`, `causoryn_map_system`, `causoryn_find_symbols`, `causoryn_get_symbol_context`, `causoryn_trace`, `causoryn_get_agent_context`, `causoryn_preflight_change`, `causoryn_verify_change`, `causoryn_contracts`, `causoryn_get_evidence`, `causoryn_export_documentation`). The core `tools/list` response stays under 15,000 characters because `outputSchema` is omitted by default (`--output-schema full` adds it back; responses are validated against their schemas either way).

@@ -46,13 +46,24 @@ import {
  *   or `npx` with `--ignore-scripts` and `--prefix` pinned to a plugin-owned
  *   directory, so npm's project config and local tree are not the project's;
  * - a project-directory variable appears only as the value of the launcher's
- *   `--project-dir` flag (the launcher applies the `--allow-cwd` safety check
- *   to it after the host has started `node` in the plugin root).
+ *   `--project-dir` flag (the launcher enters it and `--allow-cwd` applies its
+ *   safety check to it; where the `cwd` is pinned, the host has started `node`
+ *   in the plugin root).
+ *
+ * How each host finds `node`:
+ * - ZCode and Antigravity: a plugin-root `cwd`, so the bare `node` is never
+ *   looked up in the analyzed project.
+ * - Claude Code: no `cwd` field, the server starts in the project (see
+ *   HOST_WITHOUT_CWD_FIELD). On Windows Claude Code's own check guards the
+ *   bare `node` (measured on 2.1.332); on POSIX an empty, `.` or other
+ *   relative PATH entry lets a `node` in the repository run, a documented
+ *   residual (derived from the PATH search rules, not measured on POSIX).
+ * - Codex: the plugin-root launcher `./scripts/causoryn-plugin`, which enters
+ *   the plugin root before `node` is looked up (CODEX_PLUGIN_ROOT_LAUNCHER).
  *
  * The exceptions below are pinned to their exact shape, so none can widen
  * silently. Claude Code and the registry entry are host limitations; the
- * Codex plugin-root launcher is a source-verified and measured form (see
- * CODEX_PLUGIN_ROOT_LAUNCHER).
+ * Codex plugin-root launcher is a source-verified and measured form.
  */
 
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -122,9 +133,15 @@ const KNOWN_MANIFESTS: readonly string[] = [
 /**
  * Claude Code's MCP server config has no `cwd` field (only `command`, `args`,
  * `env` are documented and substituted: code.claude.com/docs/en/plugins-reference,
- * "Where each variable resolves"), so the host picks the spawn directory. The
- * entry script is anchored at the plugin root; how the host resolves the bare
- * `node` is host-dependent and is reported as a residual.
+ * "Where each variable resolves"), so the host picks the spawn directory: the
+ * project. The entry script is anchored at the plugin root and the project is
+ * passed with `--project-dir` (Claude Code's project-directory variable). The
+ * bare `node` is resolved by the host: on Windows Claude Code rewrites a `node`
+ * that the start folder or a relative PATH entry would supply to the copy on
+ * an absolute PATH entry, or refuses to start (measured on 2.1.332,
+ * undocumented); on POSIX an empty, `.` or other relative PATH entry selects a
+ * `node` in the repository (residual, derived, not measured on POSIX;
+ * SECURITY.md, docs/hosts/claude-code.md).
  */
 const HOST_WITHOUT_CWD_FIELD: Readonly<Record<string, string>> = {
   "packages/causoryn/.claude-plugin/plugin.json": token("CLAUDE_PLUGIN_ROOT"),

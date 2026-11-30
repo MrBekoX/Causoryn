@@ -12,15 +12,31 @@
  * aynı doğrulanmış sürümdeki `causoryn` paketini (`native/` ile) gösteriyorsa
  * kabul edilir, aksi halde başlatıcı `2` ile fail-closed çıkar.
  *
- * `--project-dir <dir>`: hosts start this launcher with the plugin root as the
- * working directory, so the bare `node` command is never resolved against the
- * analyzed repository (Windows searches the cwd before PATH). The project
- * directory arrives as this argument instead. A usable value (fully qualified,
- * not UNC/device, an existing directory) becomes the server's working directory
- * just before the bundle loads, so `--allow-cwd` applies its usual project-root
- * safety check to it. Any other value is ignored with a stderr note; the server
- * then starts in the plugin root, which `--allow-cwd` refuses, and waits for MCP
- * `roots/list`. The flag is never forwarded to the server.
+ * Where `node` is looked up depends on the host (Windows searches the current
+ * directory before PATH; an empty, `.` or other relative PATH entry resolves
+ * against the current directory everywhere):
+ * - ZCode and Antigravity start this launcher with a plugin-root `cwd`, so the
+ *   bare `node` is never resolved against the analyzed repository.
+ * - Claude Code has no `cwd` field and starts the server in the project. On
+ *   Windows its own check rewrites a bare `node` that the start folder or a
+ *   relative PATH entry would supply to the copy on an absolute PATH entry, or
+ *   refuses to start (measured on Claude Code 2.1.332). On POSIX nothing does:
+ *   an empty, `.` or other relative PATH entry lets a `node` in the repository
+ *   run (documented residual, derived from the PATH search rules, not measured
+ *   on POSIX).
+ * - Codex runs the plugin-root launcher `scripts/causoryn-plugin` (the `.cmd`
+ *   sibling on Windows), which enters the plugin root before `node` is looked
+ *   up, and passes no `--project-dir`.
+ *
+ * `--project-dir <dir>` (ZCode, Claude Code): the project directory, passed
+ * explicitly instead of being left to the spawn directory. A usable value
+ * (fully qualified, not UNC/device, an existing directory) becomes the
+ * server's working directory just before the bundle loads, so `--allow-cwd`
+ * applies its usual project-root safety check to it. Any other value is
+ * ignored with a stderr note; the server then stays in the directory the host
+ * started it in (the plugin root for ZCode, which `--allow-cwd` refuses, so the
+ * server waits for MCP `roots/list`; the project for Claude Code). The flag is
+ * never forwarded to the server.
  *
  * Refusals are visible to the host: a host shows why an MCP server did not
  * start only when the server answers its `initialize` request with a JSON-RPC

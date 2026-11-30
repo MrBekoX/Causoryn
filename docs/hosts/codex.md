@@ -121,6 +121,14 @@ Codex süreci temizlenmiş bir ortamla başlatır; bu ortamda yalnızca kendi va
 
 **Artık risk:** bir depoyu gösteren mutlak bir `PATH` girdisi `node`'u yine oradan sağlar; bu, her program için olduğu gibi kullanıcının kendi `PATH` yapılandırmasıdır. `PATH` üzerinde `node` bulunmazsa başlatıcı sunucu başlamadan çıkar ve Codex yalnızca kapanan bir bağlantı gösterir; Seçenek A bunun yerine mutlak Node binary'sini kaydeder.
 
+**Windows başlatıcısının reddettiği kurulum yolları.** Codex `scripts/causoryn-plugin.cmd` dosyasını `cmd.exe /e:ON /v:OFF /d /c ""<path>" <args>"` olarak çalıştırır; bu yüzden `cmd.exe` kurulum yolunu iki kez okur: bu komut satırında ve dosyanın içinde. Yoldaki boşluklar, `( ) & ^ ; , =` ve ASCII dışı harfler çalışır (`packages/causoryn/test/plugin-root-launcher.test.ts`). Üç durum güvenli biçimde başarısız olur: yoldan hiçbir şey çalışmaz, `stdout`'a hiçbir şey yazılmaz ve Codex yalnızca kapanan bir bağlantı gösterir.
+
+- Yol `%NAME%` içerir ve `NAME` tanımlı bir ortam değişkenidir: `cmd.exe` onu komut satırında genişletir, dosya bulunamaz (ölçüldü; tanımsız bir ad olduğu gibi kalır ve çalışır).
+- Yol, gecikmeli genişletme açıkken `!` içerir: `cmd.exe` onu siler ya da genişletir, dosya veya plugin kökü bulunamaz (`/v:ON` ile ölçüldü; Codex `!` işaretini olduğu gibi bırakan `/v:OFF` geçirir, bu yüzden yalnızca dosyanın başka yollarla başlatılması etkilenir).
+- Plugin kökü bir UNC yoludur (`\\server\share\…`): `cmd.exe` UNC yolunu geçerli dizin olarak kabul etmez; başlatıcının plugin köküne geçişi başarısız olur ve `2` ile çıkar (`cmd.exe` davranışından çıkarılmıştır, ölçülmedi; test bir ağ bağlantısı açardı).
+
+Codex plugin'i `CODEX_HOME` altına (`plugins\cache\…`) kurar; bu yol bu biçimlerden birine sahipse `CODEX_HOME`'u bunları içermeyen yerel bir yola taşıyın ya da Seçenek A'yı kullanın.
+
 ## 3. Codex'te araç profilleri
 
 Sunucu `core` profiliyle başlar: 11 araç (`causoryn_status`, `causoryn_map_system`, `causoryn_find_symbols`, `causoryn_get_symbol_context`, `causoryn_trace`, `causoryn_get_agent_context`, `causoryn_preflight_change`, `causoryn_verify_change`, `causoryn_contracts`, `causoryn_get_evidence`, `causoryn_export_documentation`). `outputSchema` varsayılan olarak çıkarıldığı için core `tools/list` yanıtı 15.000 karakterin altında kalır (`--output-schema full` onu geri ekler; yanıtlar her iki durumda da kendi şemalarına göre doğrulanır).
