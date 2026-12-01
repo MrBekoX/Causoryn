@@ -2,7 +2,7 @@
 
 > **Dil / Language:** **Türkçe** | [English](../en/hosts/claude-code.md) · [Dokümantasyon Merkezi](../README.md) · [Uyumluluk Matrisi](../compatibility-matrix.md)
 
-> **Durum:** Causoryn 0.4.0'ı yansıtır (11 araçlı varsayılan `core` araç profili; tüm host'lar için workspace başına tek, paylaşılan `graph.sqlite`). Bayrakların tam başvurusu için [CLI ve Konfigürasyon](../cli-and-configuration.md), araç kataloğu için [MCP Araç Sözleşmeleri](../tool-contracts.md) sayfasına bakın.
+> **Durum:** Causoryn 0.5.0'ı yansıtır (11 araçlı varsayılan `core` araç profili; tüm host'lar için workspace başına tek, paylaşılan `graph.sqlite`). Bayrakların tam başvurusu için [CLI ve Konfigürasyon](../cli-and-configuration.md), araç kataloğu için [MCP Araç Sözleşmeleri](../tool-contracts.md) sayfasına bakın.
 
 > **Bu sayfa için denetlenen kaynaklar:** `packages/causoryn/src/{setup.ts,doctor.ts,cli.ts}`, `packages/causoryn/scripts/{causoryn.mjs,plugin-mcp-launcher.mjs}`, `packages/causoryn/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`.
 
@@ -18,7 +18,7 @@ Canlı Claude Code CLI koşuları (`2026-11-30` satırı yayımlanmadan önce 0.
 | `2026-11-10` | `2.1.322` | Yönlendirilmiş geçici bir `CLAUDE_CONFIG_DIR` içinde `claude mcp add` → `claude mcp list` → `claude mcp remove` (monorepo bundle) | `✔ Connected`; `sha256sum ~/.claude.json` öncesinde ve sonrasında birebir aynı; geçersiz yol denemesi `✘ Failed to connect — CONNECTION_CLOSED` raporladı |
 | `2026-11-19` | `2.1.328` | Kök `.claude-plugin/marketplace.json` üzerinde `claude plugin validate --strict`; paketli `causoryn setup`; `claude mcp list` | Doğrulama geçti; `√ Connected` |
 | `2026-11-30` | `2.1.332` | Sonraki sürümün yerel build'inden plugin kullanıcının profiline kuruldu (`claude plugin marketplace add` → `claude plugin install`), `claude mcp list`, ardından örnek bir projede yalnızca plugin araçlarına izinle `claude -p` | `--project-dir` örnek projeye genişledi ve sunucu bağlandı; Claude Code `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı ve doğru dosyalarla cevap verdi. Sonra plugin ve marketplace kaldırıldı; ayarlar hash ile değişmedi |
-| `2026-12-01` | `2.1.333` | 0.4.0 sonrası sürümün (Windows ACL denetimi ve yalnızca sahibine açık veri dizinleri, F44 harf kuralları, npx tripwire) yerel build'inden plugin, yerel bir marketplace'ten kullanıcının profiline kuruldu; `claude mcp list`, ardından örnek bir projede yalnızca plugin araçlarına izin verilip kullanıcının kendi `causoryn` sunucusunun araçları engellenerek `claude -p` | Plugin sunucusu Windows ACL denetiminden sonra bağlandı; Claude Code `causoryn_find_symbols`, `causoryn_get_symbol_context` ve `causoryn_map_system` çağırdı ve doğru dosyalarla cevap verdi. Sonra plugin ve marketplace kaldırıldı; ayarlar hash ile değişmedi |
+| `2026-12-01` | `2.1.333` | yayımlanmadan önce 0.5.0'ın (Windows ACL denetimi ve yalnızca sahibine açık veri dizinleri, F44 harf kuralları, npx tripwire) yerel build'inden plugin, yerel bir marketplace'ten kullanıcının profiline kuruldu; `claude mcp list`, ardından örnek bir projede yalnızca plugin araçlarına izin verilip kullanıcının kendi `causoryn` sunucusunun araçları engellenerek `claude -p` | Plugin sunucusu Windows ACL denetiminden sonra bağlandı; Claude Code `causoryn_find_symbols`, `causoryn_get_symbol_context` ve `causoryn_map_system` çağırdı ve doğru dosyalarla cevap verdi. Sonra plugin ve marketplace kaldırıldı; ayarlar hash ile değişmedi |
 
 Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (izole geçici `$HOME`), `tests/open-source-distribution.test.ts` (paketlenmiş `.tgz` handshake'i), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` boyutu) ve `tests/hosts-docs.test.ts` (monorepo bundle varlığı ve manifest hash'i).
 
@@ -26,7 +26,7 @@ Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn
 
 | Yol | Kimin için | Ne çalışır |
 |---|---|---|
-| **A. `npx causoryn@0.4.0 setup`** (önerilen) | Son kullanıcılar | Paketli giriş noktası `scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client claude-code`; mutlak Node binary'siyle `~/.claude.json` içine kaydedilir |
+| **A. `npx causoryn@0.5.0 setup`** (önerilen) | Son kullanıcılar | Paketli giriş noktası `scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client claude-code`; mutlak Node binary'siyle `~/.claude.json` içine kaydedilir |
 | **B. Claude Code plugin pazaryeri** | `/plugin` akışını tercih eden son kullanıcılar | Kurulu npm paketindeki paketli `plugin-mcp-launcher.mjs` |
 | **C. Elle kayıt** (`.mcp.json` veya `claude mcp add`) | Kaynak checkout üzerinde çalışan katkıcılar | Monorepo bundle `packages/mcp-server/dist/mcp-server.mjs` (yalnızca `CAUSORYN_CONFIG` ile yapılandırılır) |
 
@@ -36,16 +36,16 @@ Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn
 
 ```bash
 # Hiçbir şey yazmadan planlanan değişiklikleri önizleyin
-npx causoryn@0.4.0 setup --client claude-code --dry-run
+npx causoryn@0.5.0 setup --client claude-code --dry-run
 
 # MCP sunucusunu ~/.claude.json içine kaydedin ve 5 skill'i ~/.claude/skills/ altına kurun
-npx causoryn@0.4.0 setup --client claude-code --yes
+npx causoryn@0.5.0 setup --client claude-code --yes
 
 # Salt okunur sağlık ve hizalama kontrolü
-npx causoryn@0.4.0 doctor --client claude-code
+npx causoryn@0.5.0 doctor --client claude-code
 
 # Temiz kaldırma (mcpServers.causoryn + 5 Causoryn skill'i)
-npx causoryn@0.4.0 setup --client claude-code --uninstall --yes
+npx causoryn@0.5.0 setup --client claude-code --uninstall --yes
 ```
 
 ### `setup --client claude-code` neyi yazar
@@ -101,7 +101,7 @@ npx causoryn@0.4.0 setup --client claude-code --uninstall --yes
 /plugin install causoryn@causoryn
 ```
 
-Kök `.claude-plugin/marketplace.json` bir npm kaynağı beyan eder (`{ "source": "npm", "package": "causoryn", "version": "0.4.0" }`). Kurulu paketin `.claude-plugin/plugin.json` dosyası skill'leri taşır (`"skills": "./skills"`) ve sunucuyu şöyle kaydeder:
+Kök `.claude-plugin/marketplace.json` bir npm kaynağı beyan eder (`{ "source": "npm", "package": "causoryn", "version": "0.5.0" }`). Kurulu paketin `.claude-plugin/plugin.json` dosyası skill'leri taşır (`"skills": "./skills"`) ve sunucuyu şöyle kaydeder:
 
 ```json
 {
@@ -112,7 +112,7 @@ Kök `.claude-plugin/marketplace.json` bir npm kaynağı beyan eder (`{ "source"
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
         "--expected-version",
-        "0.4.0",
+        "0.5.0",
         "--project-dir",
         "${CLAUDE_PROJECT_DIR}",
         "--allow-cwd",
@@ -264,7 +264,7 @@ Her Causoryn giriş noktası (`causoryn.mjs mcp`, `plugin-mcp-launcher.mjs` ve �
 | `setup`, `cli/malformed-json` ile duruyor | `~/.claude.json` geçerli JSON değil ya da `mcpServers` bir nesne değil. Dosyayı düzeltin veya `~/.claude.json.causoryn.backup` yedeğini geri yükleyin; hiçbir şey yazılmadı. |
 | `setup` sembolik bir linke yazmayı reddediyor | Sembolik linkli config dosyaları bilinçli olarak reddedilir. `CLAUDE_CONFIG_DIR`'i gerçek dizine yönlendirin ya da linki normal bir dosyayla değiştirin. |
 | `setup` "confirmation required" bildiriyor | `--yes` verilmeden etkileşimsiz kabukta çalıştırıldı. Gözden geçirmek için `--dry-run` ile, ardından `--yes` ile yeniden çalıştırın. |
-| `doctor` giriş betiği için `ERROR` gösteriyor | `~/.causoryn/runtime` ya da orijinal kurulum kaldırılmış. `npx causoryn@0.4.0 setup --client claude-code --yes` komutunu yeniden çalıştırın. |
+| `doctor` giriş betiği için `ERROR` gösteriyor | `~/.causoryn/runtime` ya da orijinal kurulum kaldırılmış. `npx causoryn@0.5.0 setup --client claude-code --yes` komutunu yeniden çalıştırın. |
 | `setup`, `skipped skill <name>: … was not created by Causoryn` (veya `… was changed after Causoryn installed it`) raporluyor | Causoryn skill adına sahip, setup'ın kendisinin kurduğunu kanıtlayamadığı bir `SKILL.md` var: kendi skill'iniz ya da düzenlediğiniz bir Causoryn skill'i. Dosya korundu. Olduğu gibi bırakın ya da başka yere taşıyıp Causoryn'in sürümünü kurmak için setup'ı yeniden çalıştırın. |
 | `setup`, `Refusing to use <dir>: it is writable by other users` veya `… it is owned by another user` ile duruyor | POSIX'te mevcut bir `~/.causoryn`, sahnelenen runtime'ı ve skill kurulum kaydını tuttuğu için size ait olmalı ve grup veya diğerleri tarafından yazılabilir olmamalıdır. `chmod go-w ~/.causoryn` çalıştırın ya da dizini silin veya kullanıcınıza verin, ardından setup'ı yeniden çalıştırın; hiçbir şey değiştirilmedi. |
 | `setup`, `<file> changed while setup was running, so it was left as it is` ile duruyor | Setup'ın değiştirmeyi veya kaldırmayı planladığı bir skill dosyası koşum sırasında değişti (örneğin onay istemi açıkken) ve olduğu gibi bırakıldı. Setup'ı yeniden çalıştırın. |
