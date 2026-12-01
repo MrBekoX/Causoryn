@@ -47,79 +47,81 @@ Tüm analiz Causoryn içinde, yerelde ve hiçbir LLM, embedding veya model bağ�
 
 `packages/graph`, adaptif modül projeksiyonu, Tarjan SCC ve Sugiyama tarzı SVG yerleşimiyle çevrimdışı mimari artefaktları üretir. `view="architecture"` sıfır-JS `causoryn-architecture.html` (`default-src 'none'`) yazar; `view="interactive"`, gömülü betikten hesaplanan bir `script-src 'sha256-...'` CSP'siyle `causoryn-architecture-interactive.html` yazar (`'unsafe-inline'` betik izni yoktur). Host tarafından yazılan isteğe bağlı `annotations`; şemaya, boyut bütçelerine ve graph/projeksiyon ID'lerine (`moduleId`, `nodeId`, `evidenceId`, `keyFiles`) karşı doğrulanır ve çağrı başına en fazla 25 hata `INVALID_ARGUMENT` altında toplanır (`packages/graph/src/architecture-annotations.ts`). Bkz. [Prompt ve Mimari Portal Rehberi](prompting-and-architecture-portals.md).
 
-## Katmanlı bağımlılık ve dağıtım diyagramı
+## 4 Halkalı Onion Bağımlılık ve Dağıtım Diyagramı
 
 ```mermaid
 flowchart TD
-    subgraph L0["Katman 0 — Yaprak Domain ve Güvenlik Kapıları"]
-        DOM["packages/domain<br/>Zod şemaları, canonical JSON, streaming SHA-256 ID'ler"]
-        IPC["packages/sidecar-ipc<br/>NDJSON framing, shell:false, timeout'lar, allowlist env"]
-        WS["packages/workspace<br/>path-safety (UNC ön denetimi), WorkspaceAccessPolicy, OutputAccessPolicy"]
+    subgraph R0["Halka 0 — Saf Domain ve Port Sözleşmeleri (sıfır Node.js G/Ç)"]
+        DOM["packages/domain<br/>@causoryn/domain + @causoryn/domain/ports<br/>Zod şemaları, branded tipler, port arayüzleri, streaming SHA-256 ID'ler"]
     end
 
-    subgraph L1["Katman 1 — Dil Adapter'ları, Depolama ve Kontratlar"]
+    subgraph R1["Halka 1 — Saf Çekirdek: Sorgu, Doğrulama, Kontratlar, Wiki ve Orkestrasyon"]
+        CON["packages/contracts<br/>OpenAPI / AsyncAPI / SQL / JSON Schema / Protobuf keşif ve drift"]
+        GR["packages/graph<br/>Traversal, impact, guard, GitReader port timeline, agent context, portallar"]
+        PRE["packages/preflight<br/>candidateOnly manifest + derive_test_plan"]
+        VER["packages/verification<br/>verify_change çekirdeği (4 denetim, host_asserted testler)"]
+        WIK["packages/wiki<br/>Living Wiki projeksiyonu, 11 link türü, WikiArtifactWriter portu"]
+        IDX["packages/indexing<br/>IndexService (IndexingAdaptersPort), IndexJobManager (worker_threads), file_facts, fp3"]
+    end
+
+    subgraph R2["Halka 2 — İşletim Sistemi, IPC, Depolama ve Dil Adapter'ları"]
+        WS["packages/workspace<br/>path-safety, WorkspaceAccessPolicy, OutputAccessPolicy<br/>@causoryn/workspace/{exec,security,git,io} tek kaynak alt yolları"]
+        IPC["packages/sidecar-ipc<br/>NDJSON framing, executeSidecarAnalyze, shell:false, yalnız @causoryn/workspace/exec"]
+        SQL["packages/storage-sqlite<br/>SQLite WAL şema v6 (yalnız @causoryn/domain/ports; graph bağımlılığı yok)"]
         TSA["adapters/typescript<br/>Süreç içi TS/JS/CJS + workspace'ler + CHA INHERITS/IMPLEMENTS + Test"]
         CSA["adapters/csharp-roslyn<br/>↔ native/roslyn-worker (.NET 10 DLL, CHA, salt-okunur NuGet)"]
         PYA["adapters/python<br/>↔ native/python-worker (python -I -B -X utf8, stdlib ast)"]
         GOA["adapters/go<br/>↔ native/go-worker (GOTOOLCHAIN=local, dizin + go.mod anahtarlama)"]
         RSA["adapters/rust<br/>↔ native/rust-worker (syn 3, güvenilir Cargo cwd + SHA-256 pin)"]
-        SQL["packages/storage-sqlite<br/>SQLite WAL şema v6 (build_leases, file_facts, symbol_fts, wiki_*)"]
-        CON["packages/contracts<br/>OpenAPI / AsyncAPI / SQL / JSON Schema / Protobuf keşif ve drift"]
     end
 
-    subgraph L2["Katman 2 — Orkestrasyon, Sorgu, Doğrulama ve Projeksiyon"]
-        IDX["packages/indexing<br/>IndexService, IndexJobManager (worker_threads), file_facts, fp3 parmak izi"]
-        GR["packages/graph<br/>Traversal, impact, guard, salt-okunur git, agent context, portallar"]
-        PRE["packages/preflight<br/>candidateOnly manifest + derive_test_plan"]
-        VER["packages/verification<br/>verify_change çekirdeği (4 denetim, host_asserted testler)"]
-        WIK["packages/wiki<br/>Living Wiki projeksiyonu, 11 link türü, FTS5 arama"]
+    subgraph R3["Halka 3 — Composition Root, MCP Protokolü, CLI ve 4-Host Dağıtımı"]
+        MCP["packages/mcp-server<br/>src/composition/ + src/index-worker-entry.ts (tüm adapter + G/Ç bağlama)<br/>stdio transport, araç profilleri (11 core / 32 full), 10 alanlı envelope"]
+        CLI["packages/causoryn<br/>kendi kendine yeten bundle dist/index.js (dependencies: {})<br/>causoryn setup | doctor | mcp + plugin-mcp-launcher.mjs"]
         VIS["apps/visualizer<br/>Çevrimdışı HTML+SVG viewer üretici (katı CSP)"]
-    end
-
-    subgraph L3["Katman 3 — MCP Protokolü, CLI ve 4-Host Dağıtımı"]
-        MCP["packages/mcp-server<br/>stdio transport, araç profilleri (11 core / 32 full), 10 alanlı envelope"]
-        CLI["packages/causoryn<br/>causoryn setup | doctor | mcp + plugin-mcp-launcher.mjs"]
         HOSTS["4 Host Ortamı<br/>Antigravity · Claude Code · Codex · ZCode (GLM)"]
     end
 
-    DOM --> TSA & CSA & PYA & GOA & RSA & SQL & CON & GR & PRE & VER & WIK
+    DOM --> CON & GR & PRE & VER & WIK & IDX & WS & SQL & TSA & CSA & PYA & GOA & RSA & VIS
+    WS --> IPC
     IPC --> CSA & PYA & GOA & RSA & IDX
     WS --> IDX & MCP
-    TSA & CSA & PYA & GOA & RSA --> IDX
-    SQL --> MCP
     CON --> GR & PRE & VER & MCP
-    GR --> PRE & VER & WIK & MCP
-    IDX & PRE & VER & WIK --> MCP
-    DOM --> VIS
+    GR --> PRE & VER & WIK & IDX & MCP
+    SQL & TSA & CSA & PYA & GOA & RSA & IDX & PRE & VER & WIK --> MCP
     MCP --> CLI --> HOSTS
 ```
 
-## Bağımlılık kuralları (sabit sınırlar)
+## Bağımlılık kuralları (sabit Onion sınırları)
 
-1. `packages/domain` hiçbir MCP, dil adapter'ı veya host paketini import etmez; yalnızca kendi modüllerine ve `zod`'a bağımlıdır.
-2. Dil adapter'ları sabit girdi/çıktı snapshot sözleşmelerini uygular. Bir adapter veya sidecar çökerse, zaman aşımına uğrarsa ya da araç zinciri eksikse motor çalışmaya devam eder ve o dili L0/L1 dosya kökenine (provenance) düşürür (`partial` + açık `warnings` + `coverage.byLanguage`).
-3. `packages/mcp-server` yalnızca uygulama düzeyindeki servis arayüzlerini tüketir; derleyici/AST iç ayrıntıları hiçbir zaman MCP araç handler'larına sızmaz.
-4. Görselleştirme, yayımlanmış graph JSON'unu olduğu gibi render eder; asla edge veya evidence icat etmez.
-5. Plugin skill'leri (`skills/*/SKILL.md`) host tarafından seçilen modelin iş akışına yön verir; asla model seçmez, yönlendirmez veya çağırmaz.
-6. Workspace'ler salt okunurdur: Causoryn yalnızca kendi veri dizinine ve açıkça yetkilendirilmiş export dizinlerine yazar. Git erişimi salt okunurdur (`cat-file`, `ls-tree`, kısıtlı `rev-parse`); `checkout`, `reset` ve `clean` komutlarına erişilemez.
-7. `stdout` yalnızca MCP JSON-RPC çerçevelerini taşır; tüm loglar `stderr`'e gider.
+Aşağıdaki sınırlar `eslint.config.js` (`no-restricted-imports`, `max-lines`) ve `.causoryn/architecture.rules.yaml` (sıfır baseline baskılamasıyla `.causoryn/architecture.baseline.yaml`) tarafından mekanik olarak zorunlu kılınır:
+
+1. **Halka 0 (`packages/domain`)** hiçbir `@causoryn/*` paketini veya Node.js yerleşik modülünü (`node:*`) import etmez; yalnızca kendi modüllerine ve `zod`'a bağımlıdır ve `@causoryn/domain/ports` üzerinden port sözleşmelerini (`GraphRepository`, `GitReader`, `SourceRevisionReader`, `WikiArtifactWriter`, `ExecutableResolver`, `IndexingAdaptersPort`) yayınlar.
+2. **Halka 1 saf çekirdek paketleri (`graph`, `contracts`, `preflight`, `verification`, `wiki`)** doğrudan `node:fs`, `node:fs/promises`, `node:child_process`, depolama veya adapter import etmez; G/Ç işlemleri Halka 0 portları üzerinden enjekte edilir. `packages/indexing` hiçbir `@causoryn/adapter-*` paketini doğrudan import etmez (`IndexingAdaptersPort` kullanır).
+3. **Halka 2 depolama ve altyapı sınırları:** `packages/storage-sqlite` `@causoryn/graph`'ı import etmez (yalnızca `@causoryn/domain` ve `@causoryn/domain/ports`); `packages/sidecar-ipc` `@causoryn/*` içinde yalnızca `@causoryn/workspace/exec` alt yolunu import eder; işletim sistemi/çalıştırılabilir/Windows ACL/Git/G/Ç yardımcıları `@causoryn/workspace/{exec,security,git,io}` altında tek kaynaktır.
+4. **Dil adapter'ları** sabit girdi/çıktı snapshot sözleşmelerini uygular. Bir adapter veya sidecar çökerse, zaman aşımına uğrarsa ya da araç zinciri eksikse motor çalışmaya devam eder ve o dili L0/L1 dosya kökenine (provenance) düşürür (`partial` + açık `warnings` + `coverage.byLanguage`).
+5. **Halka 3 Composition Root (`packages/mcp-server`):** somut dil adapter'ları (`@causoryn/adapter-*`) yalnızca `packages/mcp-server/src/composition/**` ve `packages/mcp-server/src/index-worker-entry.ts` içinde bağlanır; `packages/mcp-server` iş kuralları ve MCP araç handler'ları yalnızca uygulama düzeyindeki servis arayüzlerini tüketir.
+6. Görselleştirme, yayımlanmış graph JSON'unu olduğu gibi render eder; asla edge veya evidence icat etmez.
+7. Plugin skill'leri (`skills/*/SKILL.md`) host tarafından seçilen modelin iş akışına yön verir; asla model seçmez, yönlendirmez veya çağırmaz.
+8. Workspace'ler salt okunurdur: Causoryn yalnızca kendi veri dizinine ve açıkça yetkilendirilmiş export dizinlerine yazar. Git erişimi salt okunurdur (`cat-file`, `ls-tree`, kısıtlı `rev-parse`); `checkout`, `reset` ve `clean` komutlarına erişilemez.
+9. `stdout` yalnızca MCP JSON-RPC çerçevelerini taşır; tüm loglar `stderr`'e gider.
 
 ## Paket ve dizin sorumluluk haritası
 
 | Paket / Dizin | Rol | Durum |
 |---|---|---|
-| `packages/domain` | Graph ve evidence sözleşmeleri, Zod şemaları, canonical JSON, deterministik SHA-256 ID'ler, streaming snapshot hash'i (`computeStreamingSnapshotId`), derinlemesine dondurulmuş (deep-frozen) snapshot'lar; 27 node türü ve 20 edge türü (`graph-kinds.ts`) | Done |
-| `packages/sidecar-ipc` | Paylaşılan sidecar IPC çekirdeği (sıfır dış npm bağımlılığı): satır ayrımlı NDJSON framing, istek başına timeout, `responseMaxChars`/`stderrMaxChars` bütçeleri (varsayılan olarak her biri 64 MiB), `stdin` EPIPE bastırma, her spawn'da `shell: false` + `windowsHide: true`, boş veya NUL içeren `cwd` reddi, `buildAllowlistedWorkerEnv`, `resolveCausorynAssetRoot` ve `packages/indexing`'in history analiz worker'ının ve indeks işi worker'larının sidecar'larını worker'la birlikte durdurmak için kullandığı, iş parçacığı başına çalışan sidecar süreçleri kaydı (`registerSidecarProcess`, `terminateSidecarProcesses`) | Done |
-| `packages/workspace` | Workspace Gateway: sözcüksel `assertNotUncOrDevicePath` (`path-safety.ts`), güvenilir `allowRoots`, dosya envanteri filtreleri, sıfır-RegExp polinom zamanlı `ignore-matcher.ts`, symlink kaçışı reddi, binary/boyut filtreleri (`DEFAULT_MAX_FILE_BYTES = 2_000_000`), `OutputAccessPolicy` | Done |
-| `packages/indexing` | 5 dilli pipeline orkestrasyonu (`INDEXED_ADAPTERS`, 5 kayıt), `collectInventoryAsync`, `worker_threads` yürütmeli ve süreç içi geri dönüşlü `IndexJobManager` (kapatılan, çöken veya işini bitiren bir worker'ın hâlâ bildirdiği sidecar süreçleri ana iş parçacığından öldürülür; `IndexJobManagerOptions.onWorkerReleased` iş parçacığı çıkışını ve öldürülen PID'leri raporlar; `close()` build lease'i bırakmadan önce işin paylaşılan iptal bayrağını, `IndexWorkerTaskInput.cancelFlag`, ayarlar ve `IndexService` (`isCancelled` seçeneği) bunu file facts ile yayımlamanın `BEGIN IMMEDIATE` yazma transaction'ları içinde denetler; böylece iptal edilen bir iş file facts yazmaz ve hiçbir şey yayımlamaz; böyle bir iş `files` tablosunu yalnızca yayımlama transaction'ı içinde eşitler, bu yüzden yayımlamayan bir iş onu değiştirmez), early cutoff'lu `file_facts` incremental planlayıcısı (`RESPONSE_TRUNCATED` gibi yolu olmayan bir worker tanılaması o adapter dilinin dosyalarını, bir dile atfedilemiyorsa koşunun tüm dosyalarını önbelleğin dışında tutar; yorum ayıklayan tokenizer her regex literal tarama durumunu en çok bir kez yürür, doğrusal zamanlıdır), build-lease edinme/heartbeat ve sahipsiz build kurtarma, `fp3` analizör parmak izi (`refpack=` yalnızca paket, sürüm ve hedef framework dizin adını kaydeder, mutlak yolu değil), `tsconfig`/`jsconfig`/`go.mod`/workspace `package.json` değişiklik tespiti, `symbol_fts` doldurma | Partial: süreç içi `WorkspaceWatcher` mevcuttur ancak bir MCP aracı olarak sunulmaz; yeniden indeksleme `causoryn_status` `action: "refresh"` ile tetiklenir |
-| `packages/graph` | Snapshot sorguları, sınırlı traversal ve cursor sayfalama, ters BFS impact (varsayılan olarak `CONTAINS` hariç, `INHERITS`/`IMPLEMENTS` dahil), architecture guard (`@causoryn/contracts` içindeki doğrusal yinelenen anahtar denetimli `parseYamlDocument` ile ayrıştırılan YAML policy DSL, Tarjan SCC), salt-okunur `git-read.ts` (compare/timeline, `HEAD~N`/`HEAD^`), FTS5 üzerinde identifier/yol tokenizasyonlu agent context, evidence zincirleri, çok formatlı export (`json`/`markdown`/`mermaid`/`html`/`snapshot`; `view: architecture\|interactive\|full`) | Done |
-| `packages/storage-sqlite` | SQLite WAL + FTS5 kalıcılığı: `SqliteGraphRepository` (şema `user_version = 6`; host/instance canlılıklı `build_leases`, `file_facts`, `bm25` ile sıralanan `symbol_fts`), `PRAGMA data_version` korumalı yayımlanmış-snapshot önbelleği (`MAX_PUBLISHED_CACHE_ENTRIES = 1`), `getLatestSnapshotMeta`, `pruneOldSnapshots`, toplu yazımlar için O(1) konum sayaçları ve `SqliteWikiStore` (`wiki_*` tabloları, `wiki_fts`, annotation CAS) | Done |
+| `packages/domain` | Halka 0 saf çekirdek (sıfır Node.js G/Ç): graph ve evidence sözleşmeleri, Zod şemaları, canonical JSON, deterministik SHA-256 ID'ler, streaming snapshot hash'i (`computeStreamingSnapshotId`), derinlemesine dondurulmuş (deep-frozen) snapshot'lar; 27 node türü ve 20 edge türü (`graph-kinds.ts`) ve `@causoryn/domain/ports` port/branded-type sözleşmeleri (`GraphRepository`, `SymbolSearchStore`, `GraphRepositoryError`, `GitReader`, `SourceRevisionReader`, `WikiArtifactWriter`, `ExecutableResolver`, `IndexingAdaptersPort`) | Done |
+| `packages/sidecar-ipc` | Halka 2 paylaşılan sidecar IPC çekirdeği (yalnızca `@causoryn/workspace/exec`'i kullanır, sıfır dış npm bağımlılığı): satır ayrımlı NDJSON framing, ortak `executeSidecarAnalyze` yaşam döngüsü yürütücüsü, istek başına timeout, `responseMaxChars`/`stderrMaxChars` bütçeleri (varsayılan olarak her biri 64 MiB), `stdin` EPIPE bastırma, her spawn'da `shell: false` + `windowsHide: true`, boş veya NUL içeren `cwd` reddi, `buildAllowlistedWorkerEnv`, `resolveCausorynAssetRoot` ve `packages/indexing`'in history analiz worker'ının ve indeks işi worker'larının sidecar'larını worker'la birlikte durdurmak için kullandığı, iş parçacığı başına çalışan sidecar süreçleri kaydı (`registerSidecarProcess`, `terminateSidecarProcesses`) | Done |
+| `packages/workspace` | Halka 2 Workspace Gateway ve tek-kaynak işletim sistemi G/Ç adaptörleri: sözcüksel `assertNotUncOrDevicePath` (`path-safety.ts`), güvenilir `allowRoots`, dosya envanteri filtreleri, sıfır-RegExp polinom zamanlı `ignore-matcher.ts`, symlink kaçışı reddi, binary/boyut filtreleri (`DEFAULT_MAX_FILE_BYTES = 2_000_000`), `OutputAccessPolicy`; ek olarak `@causoryn/workspace/exec` (mutlak çalıştırılabilir çözümleme), `@causoryn/workspace/security` (Windows DACL/SDDL denetimi), `@causoryn/workspace/git` (salt-okunur `git-read.ts` + `git-repository-layout.ts` + `createGitReader`) ve `@causoryn/workspace/io` (`source-revision.ts`, `wiki-artifact-writer.ts`, `safe-file-read.ts`) | Done |
+| `packages/indexing` | Halka 1 adapter-bağımsız 5 dilli pipeline orkestrasyonu (`IndexingAdaptersPort` + `buildIndexedAdapters`, doğrudan `@causoryn/adapter-*` import'u yok), `collectInventoryAsync`, `worker_threads` yürütmeli ve süreç içi geri dönüşlü `IndexJobManager` (kapatılan, çöken veya işini bitiren bir worker'ın hâlâ bildirdiği sidecar süreçleri ana iş parçacığından öldürülür; `IndexJobManagerOptions.onWorkerReleased` iş parçacığı çıkışını ve öldürülen PID'leri raporlar; `close()` build lease'i bırakmadan önce işin paylaşılan iptal bayrağını, `IndexWorkerTaskInput.cancelFlag`, ayarlar ve `IndexService` (`isCancelled` seçeneği) bunu file facts ile yayımlamanın `BEGIN IMMEDIATE` yazma transaction'ları içinde denetler; böylece iptal edilen bir iş file facts yazmaz ve hiçbir şey yayımlamaz; böyle bir iş `files` tablosunu yalnızca yayımlama transaction'ı içinde eşitler, bu yüzden yayımlamayan bir iş onu değiştirmez), early cutoff'lu `file_facts` incremental planlayıcısı (`RESPONSE_TRUNCATED` gibi yolu olmayan bir worker tanılaması o adapter dilinin dosyalarını, bir dile atfedilemiyorsa koşunun tüm dosyalarını önbelleğin dışında tutar; yorum ayıklayan tokenizer her regex literal tarama durumunu en çok bir kez yürür, doğrusal zamanlıdır), build-lease edinme/heartbeat ve sahipsiz build kurtarma, `fp3` analizör parmak izi (`refpack=` yalnızca paket, sürüm ve hedef framework dizin adını kaydeder, mutlak yolu değil), `tsconfig`/`jsconfig`/`go.mod`/workspace `package.json` değişiklik tespiti, `symbol_fts` doldurma | Partial: süreç içi `WorkspaceWatcher` mevcuttur ancak bir MCP aracı olarak sunulmaz; yeniden indeksleme `causoryn_status` `action: "refresh"` ile tetiklenir |
+| `packages/graph` | Halka 1 saf sorgu ve projeksiyon çekirdeği (sıfır `node:fs`/`node:child_process`): snapshot sorguları, sınırlı traversal ve cursor sayfalama, ters BFS impact (varsayılan olarak `CONTAINS` hariç, `INHERITS`/`IMPLEMENTS` dahil), architecture guard (`@causoryn/contracts` içindeki doğrusal yinelenen anahtar denetimli `parseYamlDocument` ile ayrıştırılan YAML policy DSL, Tarjan SCC), `GitReader` portu üzerinden compare/timeline (`HEAD~N`/`HEAD^`), FTS5 üzerinde identifier/yol tokenizasyonlu agent context, evidence zincirleri, çok formatlı export (`json`/`markdown`/`mermaid`/`html`/`snapshot`; `view: architecture\|interactive\|full`) | Done |
+| `packages/storage-sqlite` | Halka 2 SQLite WAL + FTS5 kalıcılığı (`@causoryn/graph` bağımlılığı yok; yalnızca `@causoryn/domain` ve `@causoryn/domain/ports` uygular): `SqliteGraphRepository` (şema `user_version = 6`; host/instance canlılıklı `build_leases`, `file_facts`, `bm25` ile sıralanan `symbol_fts`), `PRAGMA data_version` korumalı yayımlanmış-snapshot önbelleği (`MAX_PUBLISHED_CACHE_ENTRIES = 1`), `getLatestSnapshotMeta`, `pruneOldSnapshots`, toplu yazımlar için O(1) konum sayaçları ve `SqliteWikiStore` (`wiki_*` tabloları, `wiki_fts`, annotation CAS) | Done |
 | `packages/contracts` | Parser kotalarıyla (1 MiB, derinlik, YAML alias sınırı) ve spec belgesi başına bir projeksiyon iş bütçesiyle (`MAX_PROJECTION_WORK_UNITS`, doğrusal yinelenen anahtar YAML ayrıştırması) salt-okunur kontrat keşfi (OpenAPI, AsyncAPI, SQL DDL, JSON Schema, Protobuf) ve statik uyumluluk/drift sınıflandırması | Partial: OpenAPI yanıt şemaları keşfedilir ancak yanıt şeması drift'i sınıflandırılmaz; event-version kuralları açıktır |
 | `packages/preflight` | Yalnızca aday (candidate-only) Preflight Manifest (`candidateOnly: true`, kaynakları asla düzenlemez) + `derive_test_plan` (`direct` / `call-site` / `naming` sinyalleri; `preflightId` ile arama) | TS/JS `TESTS` kenarları için Done; sidecar `TESTS` kenarları henüz çıkarılmıyor |
 | `packages/verification` | Saf `verify_change` motoru: 4 denetim (`architecture`, `graph-diff`, `test-plan`, isteğe bağlı `contracts`), 8 kurallı deterministik verdict zinciri, güvenilir Git `baseRef`'inden okunan mimari kuralları (varsayılan `HEAD`; working-tree geri dönüşü `trustWarning` üretir), çağıranın sağladığı test sonuçlarının `engineVerified: false` ile `state: "host_asserted"` olarak kaydedilmesi | Done (`passed` test durumu, Causoryn'in testleri çalıştırmasına değil çağıranın beyanına dayanır) |
-| `packages/wiki` | Living Wiki projeksiyonu: 11 türlü tipli link çözümleme, FTS5 arama, incremental geçersizleştirme, CAS annotation katmanı, çevrimdışı Markdown + HTML export | Done; incremental yayım link/FTS indekslerini hâlâ tam graph'tan yeniden kurar |
-| `packages/mcp-server` | `stdio` transport, `.describe()` rehberliğiyle Zod girdi doğrulaması, workspace yetkilendirmesi, ertelenmiş bloklamayan başlangıç, `--allow-cwd` + MCP `roots/list` + `--auto-data-dir`, kalıcı `storage.dataDbPath` veya varsayılan `InMemoryGraphRepository`, araç profilleri, `outputSchema` profili, `notifications/progress`, 10 alanlı envelope + 15 hata kodu, bundle girişi (`src/stdio.ts`) ve worker girişi (`src/index-worker-entry.ts`) | Done (`@modelcontextprotocol/sdk` 1.32.2, v1.x hattı) |
-| `packages/causoryn` | Yayımlanabilir CLI ve plugin paketi (`causoryn`, `MIT`, `"dependencies": {}`): `causoryn mcp\|setup\|doctor`, `plugin-mcp-launcher.mjs`, sahnelenmiş `dist/mcp-server.mjs` + `dist/index-worker.mjs` + `mcp-server.mjs.LEGAL.txt` + vendored `better-sqlite3` + `dist/typescript-lib/lib*.d.ts` + 4 `native/` worker + 5 `skills/` (`architecture-blueprint`, `causoryn`, `map-system`, `preflight-change`, `verify-change`) + host manifestleri + `THIRD-PARTY-NOTICES.md` | Done |
+| `packages/wiki` | Halka 1 Living Wiki projeksiyonu (sıfır `node:fs`; `WikiArtifactWriter` portu üzerinden dışa aktarım): 11 türlü tipli link çözümleme, FTS5 arama, incremental geçersizleştirme, CAS annotation katmanı, çevrimdışı Markdown + HTML export | Done; incremental yayım link/FTS indekslerini hâlâ tam graph'tan yeniden kurar |
+| `packages/mcp-server` | Halka 3 dağıtım ve açık Composition Root (`src/composition/` + `src/index-worker-entry.ts`, 5 adapter + SQLite + workspace G/Ç portlarını bağlar): `stdio` transport, `.describe()` rehberliğiyle Zod girdi doğrulaması, workspace yetkilendirmesi, ertelenmiş bloklamayan başlangıç, `--allow-cwd` + MCP `roots/list` + `--auto-data-dir`, kalıcı `storage.dataDbPath` veya varsayılan `InMemoryGraphRepository`, araç profilleri, `outputSchema` profili, `notifications/progress`, 10 alanlı envelope + 15 hata kodu, bundle girişi (`src/stdio.ts`) ve worker girişi (`src/index-worker-entry.ts`) | Done (`@modelcontextprotocol/sdk` 1.32.2, v1.x hattı) |
+| `packages/causoryn` | Yayımlanabilir CLI ve plugin paketi (`causoryn`, `MIT`, `"dependencies": {}`): kendi kendine yeten bundle edilmiş CLI `dist/index.js` (sıfır `@causoryn/*` çalışma zamanı import'u), `causoryn mcp\|setup\|doctor`, `plugin-mcp-launcher.mjs`, sahnelenmiş `dist/mcp-server.mjs` + `dist/index-worker.mjs` + `mcp-server.mjs.LEGAL.txt` + vendored `better-sqlite3` + `dist/typescript-lib/lib*.d.ts` + 4 `native/` worker + 5 `skills/` (`architecture-blueprint`, `causoryn`, `map-system`, `preflight-change`, `verify-change`) + host manifestleri + `THIRD-PARTY-NOTICES.md` | Done |
 | `adapters/typescript` | Süreç içi TypeScript Compiler API + `TypeChecker`: TS ve JS/CJS (`require`/`exports`/`module.exports`), kök içi monorepo workspace paket çözümlemesi, köke hapsedilmiş `tsconfig.json`/`jsconfig.json` yükleyicisi, CHA `INHERITS`/`IMPLEMENTS`, `oldProgram` yeniden kullanımı, Express/Next.js L3 route'ları, BDD `Test`/`TESTS` | Done (dosyalar arası Express receiver'ları framework etiketi olmadan genel route üretir) |
 | `adapters/csharp-roslyn` + `native/roslyn-worker` | `dotnet exec` sidecar'ı (worker `cwd`, `DOTNET_STARTUP_HOOKS=""`): Roslyn `SemanticModel`, CHA `INHERITS`/`IMPLEMENTS`, `obj/project.assets.json` üzerinden sınırlı ve salt-okunur NuGet referans keşfi, ASP.NET Core controller ve Minimal API route'ları; `.pdb` veya `.resources.dll` dosyası içermeyen deterministik Release DLL | Done; .NET runtime eksikse L0/L1'e düşer |
 | `adapters/python` + `native/python-worker` | `python -I -B -X utf8 worker.py` sidecar'ı (saf stdlib `ast`, sıfır pip paketi), decorator L3 route'ları | Done; aynı modül çağrıları `verified`, import edilen semboller `heuristic` |
@@ -179,7 +181,7 @@ packages/mcp-server/dist/
 
 Aynı çıktılar atomik olarak `integrations/antigravity/causoryn/scripts/` altına sahnelenir.
 
-`packages/causoryn/scripts/build-package.mjs` npm paketini birleştirir. Önce `SERVER_VERSION` ile her manifest sürümünün uyuştuğunu denetler, çıplak bundle artefaktlarını (`index-worker.mjs`, `bundle-manifest.json`, vendored `better-sqlite3`) sahneler, ardından `dist/mcp-server.mjs` dosyasını sıfır-ayar CLI girişi `src/cli-stdio.ts`'ten yeniden bundle eder (çıplak bundle'ın `src/stdio.ts` girişi bunun yerine bir `CAUSORYN_CONFIG` JSON'u bekler). Ayrıca TypeScript varsayılan kütüphane bildirimlerini (`dist/typescript-lib/lib*.d.ts`), taşınabilir Release Roslyn runtime dosyalarını (`native/roslyn-worker/`), Python/Go/Rust sidecar kaynaklarını, 5 `skills/` dizinini, host plugin manifestlerini, `LICENSE`, `licenses/` ve üretilmiş bir `THIRD-PARTY-NOTICES.md` dosyasını sahneler. `verify-package-ready.mjs` (`npm pack` öncesinde çalışır) sahnelenmiş her manifest kaydının SHA-256 değeriyle eşleştiğini, lisans bildirimlerinin mevcut olduğunu, yayımlanan giriş betiklerinin yalnızca LF satır sonu içerdiğini ve Roslyn binary'lerinin temiz olduğunu (kullanıcı profili yolu, `.pdb` referansı veya `.resources.dll` dosyası yok) denetler. Rust worker yalnızca kaynak olarak dağıtılır ve ilk kullanımda yerelde derlenir.
+`packages/causoryn/scripts/build-package.mjs` npm paketini birleştirir. Önce `SERVER_VERSION` ile her manifest sürümünün uyuştuğunu denetler, `packages/causoryn/src/index.ts` girişini sıfır `@causoryn/*` çalışma zamanı import'u ile kendi kendine yeten `dist/index.js` olarak (`"dependencies": {}` korunarak) bundle eder, çıplak bundle artefaktlarını (`index-worker.mjs`, `bundle-manifest.json`, vendored `better-sqlite3`) sahneler, ardından `dist/mcp-server.mjs` dosyasını sıfır-ayar CLI girişi `src/cli-stdio.ts`'ten yeniden bundle eder (çıplak bundle'ın `src/stdio.ts` girişi bunun yerine bir `CAUSORYN_CONFIG` JSON'u bekler). Ayrıca TypeScript varsayılan kütüphane bildirimlerini (`dist/typescript-lib/lib*.d.ts`), taşınabilir Release Roslyn runtime dosyalarını (`native/roslyn-worker/`), Python/Go/Rust sidecar kaynaklarını, 5 `skills/` dizinini, host plugin manifestlerini, `LICENSE`, `licenses/` ve üretilmiş bir `THIRD-PARTY-NOTICES.md` dosyasını sahneler. `verify-package-ready.mjs` (`npm pack` öncesinde çalışır) sahnelenmiş her manifest kaydının SHA-256 değeriyle eşleştiğini, lisans bildirimlerinin mevcut olduğunu, yayımlanan giriş betiklerinin yalnızca LF satır sonu içerdiğini ve Roslyn binary'lerinin temiz olduğunu (kullanıcı profili yolu, `.pdb` referansı veya `.resources.dll` dosyası yok) denetler. Rust worker yalnızca kaynak olarak dağıtılır ve ilk kullanımda yerelde derlenir.
 
 ## CI/CD ve tedarik zinciri iş akışları
 
@@ -203,7 +205,7 @@ Her GitHub Action 40 karakterlik bir commit SHA'sına sabitlenir ve her Linux i�
 | TypeScript analizi | Süreç içi TypeScript Compiler API | `adapters/typescript` + paketli `dist/typescript-lib/lib*.d.ts` |
 | Sidecar'lar | C# Roslyn, Python `ast`, Go `go/parser`, Rust `syn` 3 | `native/{roslyn,python,go,rust}-worker` + `adapters/*` + `packages/sidecar-ipc`; `net10.0` üzerinde Roslyn `Microsoft.CodeAnalysis.CSharp` `5.12.0` |
 | Graph ve wiki deposu | SQLite + FTS5, WAL | `better-sqlite3` `^13.2.0` (SQLite 3.54.1) |
-| Git | Salt-okunur CLI | `packages/graph/src/git-read.ts` (`execFile`, `shell: false`, mutlak `git` yolu, allowlist `cat-file`/`ls-tree`/kısıtlı `rev-parse`; ayrıca dahili `--version` ve salt-okunur `config` yoklamaları) |
+| Git | Salt-okunur CLI | `packages/workspace/src/git/git-read.ts` (`execFile`, `shell: false`, mutlak `git` yolu, allowlist `cat-file`/`ls-tree`/kısıtlı `rev-parse`; ayrıca dahili `--version` ve salt-okunur `config` yoklamaları) |
 | Test | Vitest + golden fixture'lar + MCP stdio entegrasyonu | `vitest` `5.1.0` |
 | Lint | `typescript-eslint` recommended | `eslint` `^10.15.0` + `typescript-eslint` `^8.73.0` |
 

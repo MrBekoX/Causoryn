@@ -22,7 +22,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   defaultGitProcessRunner,
   setGitProcessRunnerForTesting,
-} from "../packages/graph/src/git-read.js";
+} from "@causoryn/workspace/git";
 import { InMemoryGraphRepository } from "../packages/graph/src/index.js";
 import {
   EnvelopeSchema,

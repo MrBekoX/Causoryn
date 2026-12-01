@@ -149,13 +149,45 @@ rules:
     severity: error
     description: "sidecar-ipc must not import storage-sqlite."
 
+  - id: sidecar-ipc-no-domain
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/domain/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import Ring 0 (domain)."
+
   - id: sidecar-ipc-no-workspace
     type: forbidden-dependency
     from: "packages/sidecar-ipc/src/**"
-    to: "packages/workspace/**"
+    to: "packages/workspace/src/*.ts"
     edgeKinds: [IMPORTS]
     severity: error
-    description: "sidecar-ipc must not import workspace."
+    description: "sidecar-ipc may only import packages/workspace/src/exec/** (not root workspace modules)."
+
+  - id: sidecar-ipc-no-workspace-security
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/workspace/src/security/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc may only import packages/workspace/src/exec/** (not security)."
+
+  - id: sidecar-ipc-no-workspace-git
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/workspace/src/git/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc may only import packages/workspace/src/exec/** (not git)."
+
+  - id: sidecar-ipc-no-workspace-io
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/workspace/src/io/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc may only import packages/workspace/src/exec/** (not io)."
 
   - id: sidecar-ipc-no-contracts
     type: forbidden-dependency
@@ -559,26 +591,123 @@ rules:
     description: "Language adapters must not import Ring 3 (causoryn)."
 
   # ---------------------------------------------------------------------------
-  # Ring 3 delivery: packages/mcp-server
+  # Ring 3 delivery: packages/mcp-server (only src/composition/** and
+  # src/index-worker-entry.ts may import adapters/** per ADR-014 Composition Root)
   # ---------------------------------------------------------------------------
   - id: mcp-server-no-adapters
     type: forbidden-dependency
-    from: "packages/mcp-server/src/**"
+    from: "packages/mcp-server/src/s*.ts"
     to: "adapters/**"
     edgeKinds: [IMPORTS]
     severity: error
-    description: "mcp-server must not import language adapters directly."
+    description: "mcp-server server/service/schema/stdio modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-config-context-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/c*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server cli/config/context/cursor modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-errors-envelope-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/e*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server envelope/errors modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-history-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/h*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server history analysis modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-ignore-notice-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/ignore-*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server ignore-discovery-notice module must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-barrel-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/index.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server public barrel must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-log-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/l*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server logging modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-npx-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/n*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server npx tripwire module must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-preflight-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/p*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server preflight-store module must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-runtime-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/r*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server runtime-cli module must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-tools-history-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/t*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server tool-profile and trusted-history modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-version-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/v*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server version module must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-windows-workspace-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/w*.ts"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server windows-data-acl and workspace-ignore-discovery modules must not import language adapters directly; wire via src/composition/**."
 
   # ---------------------------------------------------------------------------
-  # Target Wave-1 Onion rules (baselined in architecture.baseline.yaml for Wave 0)
+  # Wave-1 Onion rules (enforced with zero baseline suppressions)
   # ---------------------------------------------------------------------------
   - id: storage-sqlite-no-graph
     type: forbidden-dependency
     from: "packages/storage-sqlite/src/**"
-    to: "packages/graph/src/**"
+    to: "packages/graph/**"
     edgeKinds: [IMPORTS]
     severity: error
-    description: "Ring 2 (storage-sqlite) must not import Ring 1 (graph); decouple via @causoryn/domain/ports in ADR-014 Wave 1."
+    description: "Ring 2 (storage-sqlite) must not import Ring 1 (graph); decoupled via @causoryn/domain/ports in ADR-014 Wave 1."
 
   - id: indexing-no-adapters
     type: forbidden-dependency
@@ -586,4 +715,4 @@ rules:
     to: "adapters/**"
     edgeKinds: [IMPORTS]
     severity: error
-    description: "Ring 1 (indexing) must not import Ring 2 (adapters); decouple via @causoryn/domain/ports and composition root in ADR-014 Wave 1."
+    description: "Ring 1 (indexing) must not import Ring 2 (adapters); decoupled via @causoryn/domain/ports and composition root in ADR-014 Wave 1."

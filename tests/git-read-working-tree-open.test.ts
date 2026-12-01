@@ -30,8 +30,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-import { GraphRepositoryError } from "../packages/graph/src/errors.js";
-import { readGitBlob } from "../packages/graph/src/git-read.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
+import { readGitBlob } from "@causoryn/workspace/git";
 
 const execFile = promisify(execFileCallback);
 

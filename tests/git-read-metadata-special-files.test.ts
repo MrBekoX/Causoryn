@@ -36,13 +36,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-import { GraphRepositoryError } from "../packages/graph/src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
   resetGitRuntimeCachesForTesting,
   resolveGitCommitRef,
   setGitProcessRunnerForTesting,
-} from "../packages/graph/src/git-read.js";
-import { validateRepositoryLayout } from "../packages/graph/src/git-repository-layout.js";
+  validateRepositoryLayout,
+} from "@causoryn/workspace/git";
 
 const execFile = promisify(execFileCallback);
 

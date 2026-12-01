@@ -1,18 +1,23 @@
 /**
  * Absolute executable resolution (Windows cwd-first search hardening).
  *
- * The same suite runs against every copy of the resolver:
- * packages/sidecar-ipc/src/executable.ts,
- * packages/graph/src/executable-resolution.ts and
- * packages/causoryn/src/executable-resolution.ts.
+ * Tests the canonical single-source resolver exported by
+ * `@causoryn/workspace/exec` (and re-exported by `@causoryn/sidecar-ipc`) and
+ * asserts the removed legacy copies no longer exist on disk.
  */
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import * as cliCopy from "../packages/causoryn/src/executable-resolution.js";
-import * as graphCopy from "../packages/graph/src/executable-resolution.js";
-import * as sidecarCopy from "../packages/sidecar-ipc/src/executable.js";
+import * as workspaceExec from "@causoryn/workspace/exec";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const REMOVED_EXEC_DUPLICATES = [
+  "packages/sidecar-ipc/src/executable.ts",
+  "packages/graph/src/executable-resolution.ts",
+  "packages/causoryn/src/executable-resolution.ts",
+] as const;
 
 const IS_WIN = process.platform === "win32";
 
@@ -50,12 +55,13 @@ async function withEnvAndCwd<T>(
   }
 }
 
-for (const [label, impl] of [
-  ["sidecar-ipc", sidecarCopy],
-  ["graph copy", graphCopy],
-  ["cli copy", cliCopy],
-] as const) {
+for (const [label, impl] of [["@causoryn/workspace/exec", workspaceExec]] as const) {
   describe(`executable resolution (${label})`, () => {
+    it("confirms legacy duplicate executable-resolution files no longer exist on disk", () => {
+      for (const rel of REMOVED_EXEC_DUPLICATES) {
+        expect(existsSync(path.join(REPO_ROOT, rel)), `${rel} must be deleted`).toBe(false);
+      }
+    });
     let tmp: string;
     let workspace: string;
     let trustedBin: string;

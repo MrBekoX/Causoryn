@@ -888,7 +888,7 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
     const sqliteDir = path.join(mcpDistDir, "node_modules", "better-sqlite3");
     mkdirSync(path.join(sqliteDir, "lib"), { recursive: true });
     mkdirSync(pkgDistDir, { recursive: true });
-    writeFileSync(path.join(pkgDistDir, "index.js"), "// keep tsc output\n", "utf8");
+    writeFileSync(path.join(pkgDistDir, "index.js"), "// keep bundled CLI output\n", "utf8");
 
     const finalBundleBody = "// deterministic esbuild bundle\n";
     const sqlitePkgBody = JSON.stringify({ name: "better-sqlite3", version: "12.0.0" });
@@ -937,9 +937,9 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
     expect(verified.verifiedFileCount).toBe(3);
     expect(verified.bundleSha256).toBe(shaOf(finalBundleBody));
     expect(readFileSync(path.join(pkgDistDir, "mcp-server.mjs"), "utf8")).toBe(finalBundleBody);
-    expect(readFileSync(path.join(pkgDistDir, "index.js"), "utf8")).toBe("// keep tsc output\n");
+    expect(readFileSync(path.join(pkgDistDir, "index.js"), "utf8")).toBe("// keep bundled CLI output\n");
 
-    // Persistent SHA-256 mismatch fails closed after exhausting all 5 retries and preserves tsc output
+    // Persistent SHA-256 mismatch fails closed after exhausting all 5 retries and preserves bundled CLI output
     writeFileSync(bundleSrcPath, "// permanently corrupted\n", "utf8");
     expect(() =>
       stageVerified({
@@ -951,6 +951,34 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
     ).toThrow(/SHA-256/);
     expect(existsSync(path.join(pkgDistDir, "mcp-server.mjs"))).toBe(false);
     expect(existsSync(path.join(pkgDistDir, "index.js"))).toBe(true);
+  });
+
+  it("bundles packages/causoryn dist/index.js self-contained with zero @causoryn/* runtime specifiers and dependencies: {}", async () => {
+    const pkgManifest = readJsonObject(path.join(PKG_DIR, "package.json"));
+    expect(pkgManifest["dependencies"]).toEqual({});
+
+    const mod = (await import(
+      pathToFileURL(path.join(PKG_DIR, "scripts", "build-package.mjs")).href
+    )) as {
+      bundleCausorynCliEntry?: (
+        pkgDir?: string,
+        options?: { readonly outfile?: string },
+      ) => string;
+    };
+    expect(typeof mod.bundleCausorynCliEntry).toBe("function");
+
+    const sandbox = createTempDir("cli-bundle-self-contained");
+    const outFile = path.join(sandbox, "index.js");
+    const bundledPath = mod.bundleCausorynCliEntry!(PKG_DIR, { outfile: outFile });
+    expect(bundledPath).toBe(outFile);
+    expect(existsSync(outFile)).toBe(true);
+
+    const bundledSource = readFileSync(outFile, "utf8");
+    expect(bundledSource.length).toBeGreaterThan(1_000);
+    expect(bundledSource).not.toMatch(/\bfrom\s+["']@causoryn\//);
+    expect(bundledSource).not.toMatch(/\bimport\s+["']@causoryn\//);
+    expect(bundledSource).not.toMatch(/\bimport\s*\(\s*["']@causoryn\//);
+    expect(bundledSource).not.toMatch(/\brequire\s*\(\s*["']@causoryn\//);
   });
 
   it.runIf(bundlePresent)(
@@ -965,6 +993,13 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
 
       const unpackedPkg = packAndUnpackCausorynTarball(sandbox);
       const files = listAllFilesRelative(unpackedPkg);
+
+      const unpackedManifest = readJsonObject(path.join(unpackedPkg, "package.json"));
+      expect(unpackedManifest["dependencies"]).toEqual({});
+      expect(files).toContain("dist/index.js");
+      expect(files).toContain("dist/index.d.ts");
+      const unpackedCliJs = readFileSync(path.join(unpackedPkg, "dist", "index.js"), "utf8");
+      expect(unpackedCliJs).not.toMatch(/\b(?:from|import|require)\s*\(?\s*["']@causoryn\//);
 
       expect(files).toContain("dist/mcp-server.mjs");
       expect(files).toContain("dist/mcp-server.mjs.LEGAL.txt");

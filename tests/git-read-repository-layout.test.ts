@@ -17,7 +17,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { GraphRepositoryError } from "../packages/graph/src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
   defaultGitProcessRunner,
   readGitBlob,
@@ -25,7 +25,7 @@ import {
   resetGitRuntimeCachesForTesting,
   resolveGitCommitRef,
   setGitProcessRunnerForTesting,
-} from "../packages/graph/src/git-read.js";
+} from "@causoryn/workspace/git";
 
 const execFile = promisify(execFileCallback);
 

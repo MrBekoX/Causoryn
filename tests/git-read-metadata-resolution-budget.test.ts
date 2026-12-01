@@ -17,11 +17,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { GraphRepositoryError } from "../packages/graph/src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
   MAX_LAYOUT_FS_OPERATIONS,
   validateRepositoryLayout,
-} from "../packages/graph/src/git-repository-layout.js";
+} from "@causoryn/workspace/git";
 
 const execFile = promisify(execFileCallback);
 

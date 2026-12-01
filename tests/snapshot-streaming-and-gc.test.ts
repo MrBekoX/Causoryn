@@ -30,10 +30,13 @@ import {
   IndexStatusDataSchema,
   WorkspaceSummaryDataSchema,
   coverageOf,
+  createDefaultIndexingAdapters,
   indexStatus,
   parseCausorynServerConfig,
   workspaceSummary,
 } from "../packages/mcp-server/src/index.js";
+
+const DEFAULT_ADAPTERS = createDefaultIndexingAdapters();
 import type { ServiceDeps } from "../packages/mcp-server/src/services.js";
 
 const WS = "ws_stream_gc";
@@ -426,6 +429,7 @@ describe("Task 2.4b — Warm Boot Meta, Fast Hydration, Retention GC & LocAgent 
       };
       const policy = WorkspaceAccessPolicy.create({ allowRoots: [tempRoot] });
       new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: warmRepo,
@@ -489,6 +493,7 @@ describe("Task 2.4b — Warm Boot Meta, Fast Hydration, Retention GC & LocAgent 
     try {
       const policy = WorkspaceAccessPolicy.create({ allowRoots: [wsDir] });
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: "locagent",
         policy,
         repository: repo,
@@ -620,6 +625,7 @@ describe("Zero-hydration WorkspaceSummaryMeta — bit-for-bit parity & <20ms sta
     });
     const policy = WorkspaceAccessPolicy.create({ allowRoots: [rootDir] });
     const indexService = new IndexService({
+      adapters: DEFAULT_ADAPTERS,
       workspaceId: wsId,
       policy,
       repository: repo,

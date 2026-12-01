@@ -252,14 +252,28 @@ describe("eslint.config.js — 4-ring Onion boundaries, deep-import ban, and max
     expect(pkgMsgs.some((m) => m.ruleId === "no-restricted-imports")).toBe(true);
   });
 
-  it("rejects Ring 1 -> Ring 2/3, sidecar-ipc -> @causoryn/*, workspace -> Ring 1/3, adapters -> Ring 1/3, mcp-server -> adapters, and deep imports", async () => {
+  it("rejects Wave-1 tightened boundaries: storage-sqlite -> graph, indexing -> adapters, Ring 1 -> fs/child_process, sidecar-ipc -> non-exec @causoryn/*, non-composition mcp-server -> adapters, and deep imports", async () => {
     const cases: ReadonlyArray<readonly [string, string]> = [
-      ["packages/graph/src/__fake.ts", 'import { s } from "@causoryn/mcp-server";\nexport const x = s;\n'],
+      ["packages/storage-sqlite/src/__fake.ts", 'import { s } from "@causoryn/graph";\nexport const x = s;\n'],
+      ["packages/indexing/src/__fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
+      ["packages/graph/src/__fake.ts", 'import { readFileSync } from "node:fs";\nexport const x = readFileSync;\n'],
+      ["packages/graph/src/__fake.ts", 'import { readFile } from "node:fs/promises";\nexport const x = readFile;\n'],
+      ["packages/graph/src/__fake.ts", 'import { execFile } from "node:child_process";\nexport const x = execFile;\n'],
+      ["packages/preflight/src/__fake.ts", 'import fs from "fs";\nexport const x = fs;\n'],
+      ["packages/wiki/src/__fake.ts", 'import cp from "child_process";\nexport const x = cp;\n'],
       ["packages/contracts/src/__fake.ts", 'import { s } from "@causoryn/storage-sqlite";\nexport const x = s;\n'],
+      ["packages/verification/src/__fake.ts", 'import { readFileSync } from "node:fs";\nexport const x = readFileSync;\n'],
+      ["packages/graph/src/__fake.ts", 'import { s } from "@causoryn/mcp-server";\nexport const x = s;\n'],
       ["packages/sidecar-ipc/src/__fake.ts", 'import { s } from "@causoryn/domain";\nexport const x = s;\n'],
+      ["packages/sidecar-ipc/src/__fake.ts", 'import { s } from "@causoryn/workspace";\nexport const x = s;\n'],
+      ["packages/sidecar-ipc/src/__fake.ts", 'import { s } from "@causoryn/workspace/git";\nexport const x = s;\n'],
+      ["packages/sidecar-ipc/src/__fake.ts", 'import { s } from "@causoryn/workspace/security";\nexport const x = s;\n'],
+      ["packages/sidecar-ipc/src/__fake.ts", 'import { s } from "@causoryn/workspace/io";\nexport const x = s;\n'],
       ["packages/workspace/src/__fake.ts", 'import { s } from "@causoryn/graph";\nexport const x = s;\n'],
       ["adapters/typescript/src/__fake.ts", 'import { s } from "@causoryn/indexing";\nexport const x = s;\n'],
+      ["packages/mcp-server/src/services-fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
       ["packages/mcp-server/src/__fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
+      ["packages/mcp-server/src/composition/fake.ts", 'import { s } from "@causoryn/adapter-typescript/src/index.js";\nexport const x = s;\n'],
       ["packages/indexing/src/__fake.ts", 'import { s } from "@causoryn/domain/src/index.js";\nexport const x = s;\n'],
       ["packages/indexing/src/__fake.ts", 'import { s } from "@causoryn/domain/dist/index.js";\nexport const x = s;\n'],
     ];
@@ -270,6 +284,22 @@ describe("eslint.config.js — 4-ring Onion boundaries, deep-import ban, and max
         msgs.some((m) => m.ruleId === "no-restricted-imports"),
         `Expected no-restricted-imports violation for ${relPath}: ${code.trim()}`,
       ).toBe(true);
+    }
+  });
+
+  it("allows ADR-014 composition root adapter imports and sidecar-ipc -> @causoryn/workspace/exec", async () => {
+    const allowedCases: ReadonlyArray<readonly [string, string]> = [
+      ["packages/mcp-server/src/composition/fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
+      ["packages/mcp-server/src/index-worker-entry.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
+      ["packages/sidecar-ipc/src/__fake.ts", 'import { resolveExecutable } from "@causoryn/workspace/exec";\nexport const x = resolveExecutable;\n'],
+    ];
+
+    for (const [relPath, code] of allowedCases) {
+      const msgs = await lintVirtual(relPath, code);
+      expect(
+        msgs.filter((m) => m.ruleId === "no-restricted-imports"),
+        `Unexpected no-restricted-imports violation for ${relPath}: ${code.trim()}`,
+      ).toEqual([]);
     }
   });
 

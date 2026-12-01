@@ -7,8 +7,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { snapshotCanonicalJson } from "@causoryn/domain";
 import { IndexService } from "@causoryn/indexing";
+import { createDefaultIndexingAdapters } from "@causoryn/mcp-server";
 import { SCHEMA_VERSION, SqliteGraphRepository } from "@causoryn/storage-sqlite";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
+
+const DEFAULT_ADAPTERS = createDefaultIndexingAdapters();
 
 const WS = "ws_incremental_cutoff";
 const T0 = "2026-11-24T13:00:00.000Z";
@@ -155,6 +158,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
     try {
       let now = T0;
       const serviceInc = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsInc] }),
         repository: repoInc,
@@ -181,6 +185,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
 
       // Compare against a clean full index of the EXACT SAME workspace directory at the same sequence (2)
       const serviceFull = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsInc] }),
         repository: repoFull,
@@ -226,6 +231,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
     try {
       let now = T0;
       const serviceInc = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repoInc,
@@ -249,6 +255,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
 
       // Verify exact determinism against clean full index at sequence 2
       const serviceFull = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repoFull,
@@ -276,6 +283,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
     try {
       let now = T0;
       const serviceInc = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repoInc,
@@ -316,6 +324,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
 
       // Compare against clean full index at seq 2
       const serviceFull = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repoFull,
@@ -398,6 +407,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
     try {
       let now = T0;
       const serviceInc = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repoInc,
@@ -426,6 +436,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
       expect(incTpl.cachedFiles).toBe(1);
 
       const serviceFull = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repoFull,
@@ -512,6 +523,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
     try {
       let now = T0;
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repo,
@@ -569,6 +581,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
     try {
       let now = T0;
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repo,
@@ -627,6 +640,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
     try {
       let now = T0;
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repo,
@@ -752,6 +766,7 @@ describe("Task 2.6 — Schema v4 & True Per-File Incremental Indexing with Early
     try {
       let now = T0;
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [wsDir] }),
         repository: repo,

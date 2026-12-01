@@ -17,8 +17,15 @@ import {
   type IndexWorkerMessage,
   type IndexWorkerTaskInput,
 } from "@causoryn/indexing";
+import {
+  createDefaultIndexingAdapters,
+  resolveDefaultWorkerEntryPath,
+} from "@causoryn/mcp-server";
 import { SqliteGraphRepository } from "@causoryn/storage-sqlite";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
+
+const DEFAULT_ADAPTERS = createDefaultIndexingAdapters();
+const DEFAULT_WORKER_ENTRY = resolveDefaultWorkerEntryPath();
 
 const WS = "ws_non_blocking";
 const T0 = "2026-11-24T14:00:00.000Z";
@@ -93,6 +100,7 @@ describe("Task 2.5 — Non-Blocking worker_threads Indexing & Structured Progres
         workspaceId: WS,
         policy,
         repository: repo,
+        adapters: DEFAULT_ADAPTERS,
         clock: () => new Date().toISOString(),
         limits: { maxFiles: 500 },
         tolerateConcurrentPublishRace: true,
@@ -104,6 +112,7 @@ describe("Task 2.5 — Non-Blocking worker_threads Indexing & Structured Progres
         policy,
         clock: () => new Date().toISOString(),
         workerDbPath: dbFile,
+        ...(DEFAULT_WORKER_ENTRY !== undefined ? { workerEntryPath: DEFAULT_WORKER_ENTRY } : {}),
         onProgress: (_jobId, event) => {
           progressEvents.push(event);
         },
@@ -223,6 +232,7 @@ describe("Task 2.5 — Non-Blocking worker_threads Indexing & Structured Progres
       workspaceId: WS,
       policy,
       repository: repo,
+      adapters: DEFAULT_ADAPTERS,
       clock: () => T0,
       limits: { maxFiles: 100 },
     });
@@ -288,13 +298,19 @@ describe("Task 2.5 — Non-Blocking worker_threads Indexing & Structured Progres
         injectedCtorCalls += 1;
       }
     }
-    const directSummary = await runIndexWorkerTask(payload, undefined, TrackedSqliteRepo);
+    const directSummary = await runIndexWorkerTask(
+      payload,
+      undefined,
+      TrackedSqliteRepo,
+      DEFAULT_ADAPTERS,
+    );
     expect(injectedCtorCalls).toBe(1);
     expect(directSummary.published).toBe(true);
     expect(directSummary.state).toBe("ready");
 
     // Simulate packages/mcp-server/src/index-worker-entry.ts importing startIndexWorker
-    // and calling startIndexWorker(SqliteGraphRepository) inside a real Worker thread:
+    // and calling startIndexWorker(SqliteGraphRepository, createDefaultIndexingAdapters())
+    // inside a real Worker thread:
     // must post EXACTLY ONE "done" message (auto-start guard prevents duplicate execution).
     const wrapperDb = path.join(tempRoot, "f1-wrapper.sqlite");
     const wrapperEntryPath = path.join(tempRoot, "mock-index-worker-entry.ts");
@@ -302,13 +318,18 @@ describe("Task 2.5 — Non-Blocking worker_threads Indexing & Structured Progres
     const sqlitePkgFileUrl = pathToFileURL(
       path.resolve(process.cwd(), "packages", "storage-sqlite", "src", "index.ts"),
     ).href;
+    const compositionFileUrl = pathToFileURL(
+      path.resolve(process.cwd(), "packages", "mcp-server", "src", "composition", "index.ts"),
+    ).href;
     writeFileSync(
       wrapperEntryPath,
       [
         `import { startIndexWorker } from ${JSON.stringify(indexWorkerFileUrl)};`,
         `import { SqliteGraphRepository } from ${JSON.stringify(sqlitePkgFileUrl)};`,
-        `startIndexWorker(SqliteGraphRepository);`,
-        `startIndexWorker(SqliteGraphRepository);`,
+        `import { createDefaultIndexingAdapters } from ${JSON.stringify(compositionFileUrl)};`,
+        `const adapters = createDefaultIndexingAdapters();`,
+        `startIndexWorker(SqliteGraphRepository, adapters);`,
+        `startIndexWorker(SqliteGraphRepository, adapters);`,
         "",
       ].join("\n"),
       "utf8",
@@ -377,6 +398,7 @@ describe("Task 2.5 — Non-Blocking worker_threads Indexing & Structured Progres
       workspaceId: WS,
       policy,
       repository: repo,
+      adapters: DEFAULT_ADAPTERS,
       clock: () => new Date().toISOString(),
       limits: { maxFiles: 500 },
       tolerateConcurrentPublishRace: true,
@@ -398,6 +420,7 @@ describe("Task 2.5 — Non-Blocking worker_threads Indexing & Structured Progres
       policy,
       clock: () => new Date().toISOString(),
       workerDbPath: dbFile,
+      ...(DEFAULT_WORKER_ENTRY !== undefined ? { workerEntryPath: DEFAULT_WORKER_ENTRY } : {}),
       onProgress: (_jobId, event) => {
         if (isClosed) {
           progressAfterClose.push(event);
@@ -506,6 +529,7 @@ describe("Task 2.5 — Non-Blocking worker_threads Indexing & Structured Progres
         workspaceId: WS,
         policy,
         repository: repo,
+        adapters: DEFAULT_ADAPTERS,
         clock: () => T0,
         limits: { maxFiles: 100 },
       });

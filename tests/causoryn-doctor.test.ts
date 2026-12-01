@@ -29,7 +29,7 @@ import {
   parseRegQueryAutoRun,
   readCommandProcessorAutoRun,
 } from "../packages/causoryn/src/doctor.js";
-import { inspectWindowsAcls, inspectWindowsAclsTiered, windowsAclMethodNotice } from "../packages/causoryn/src/windows-acl.js";
+import { inspectWindowsAcls, inspectWindowsAclsTiered, windowsAclMethodNotice } from "@causoryn/workspace/security";
 import { makeOwnerOnlyDirectory, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 /**
