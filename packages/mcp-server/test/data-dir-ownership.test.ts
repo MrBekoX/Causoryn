@@ -26,6 +26,7 @@ const hooks = vi.hoisted(() => ({
   posix: false,
   owners: new Map<string, number>(),
   perms: new Map<string, number>(),
+  inos: new Map<string, bigint>(),
   chmodFails: new Set<string>(),
   chmodIgnored: new Set<string>(),
   chmodCalls: [] as Array<{ readonly path: string; readonly mode: number }>,
@@ -56,15 +57,25 @@ vi.mock("node:fs", async (importOriginal) => {
   const view = <T>(target: unknown, real: T): T => {
     if (!hooks.posix || real === undefined || real === null) return real;
     const stat = real as unknown as { mode: number | bigint; isDirectory(): boolean };
-    if (typeof stat.mode !== "number") return real;
+    if (typeof stat.mode !== "number" && typeof stat.mode !== "bigint") return real;
     const pathKey = ownerKey(target);
     const perm = hooks.perms.get(pathKey) ?? (stat.isDirectory() ? 0o700 : 0o600);
+    const owner = hooks.owners.get(pathKey) ?? SERVER_UID;
+    const ino = hooks.inos.get(pathKey);
     const copy = Object.assign(Object.create(Object.getPrototypeOf(real) as object) as object, real) as unknown as {
-      uid: number;
-      mode: number;
+      uid: number | bigint;
+      mode: number | bigint;
+      ino: number | bigint;
     };
-    copy.uid = hooks.owners.get(pathKey) ?? SERVER_UID;
-    copy.mode = (stat.mode & 0o170000) | perm;
+    if (typeof stat.mode === "bigint") {
+      copy.uid = BigInt(owner);
+      copy.mode = (stat.mode & 0o170000n) | BigInt(perm);
+      if (ino !== undefined) copy.ino = ino;
+    } else {
+      copy.uid = owner;
+      copy.mode = (stat.mode & 0o170000) | perm;
+      if (ino !== undefined) copy.ino = Number(ino);
+    }
     return copy as unknown as T;
   };
   const lstatSync = ((target: unknown, options?: unknown) => {
@@ -154,6 +165,7 @@ beforeEach(() => {
   hooks.posix = false;
   hooks.owners.clear();
   hooks.perms.clear();
+  hooks.inos.clear();
   hooks.chmodFails.clear();
   hooks.chmodIgnored.clear();
   hooks.chmodCalls.length = 0;
@@ -375,6 +387,34 @@ describe("prepareWorkspaceDataDir — ownership and permissions (F41, emulated P
       hooks.afterMkdir = undefined;
       renameSync(target, `${target}.moved`);
       mkdirSync(target);
+    };
+    const error = configError(() => buildConfig(sandbox));
+    expect(error.message).toMatch(/changed after it was created/);
+    expect(hooks.chmodCalls.filter((call) => call.path === key(workspaces))).toEqual([]);
+  });
+
+  it("refuses a replaced created directory even when distinct 64-bit inodes collide after Number truncation", () => {
+    emulatePosix();
+    const firstIno = 9007199254740992n; // 2^53 (> Number.MAX_SAFE_INTEGER)
+    const secondIno = 9007199254740993n; // 2^53 + 1; Number(firstIno) === Number(secondIno)
+    expect(firstIno).not.toBe(secondIno);
+    expect(Number(firstIno)).toBe(Number(secondIno));
+
+    const sandbox = makeSandbox();
+    const workspaces = path.join(sandbox.base, "workspaces");
+    hooks.inos.set(key(workspaces), firstIno);
+    let armed = false;
+    hooks.afterMkdir = (target) => {
+      if (key(target) === key(workspaces)) armed = true;
+    };
+    hooks.afterLstat = (target) => {
+      // After recordCreatedDirectory captures firstIno, replace the directory with secondIno.
+      if (!armed || key(target) !== key(workspaces)) return;
+      armed = false;
+      hooks.afterMkdir = undefined;
+      renameSync(target, `${target}.moved`);
+      mkdirSync(target);
+      hooks.inos.set(key(workspaces), secondIno);
     };
     const error = configError(() => buildConfig(sandbox));
     expect(error.message).toMatch(/changed after it was created/);
