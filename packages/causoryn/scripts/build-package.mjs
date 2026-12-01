@@ -681,6 +681,64 @@ export function stageVerifiedBundleArtifacts(options) {
   );
 }
 
+const FORBIDDEN_WORKSPACE_RUNTIME_IMPORT_PATTERNS = [
+  /\bfrom\s+["']@causoryn\//,
+  /\bimport\s+["']@causoryn\//,
+  /\bimport\s*\(\s*["']@causoryn\//,
+  /\brequire\s*\(\s*["']@causoryn\//,
+];
+
+export function bundleCausorynCliEntry(pkgDir = DEFAULT_PKG_DIR, options = {}) {
+  const resolvedPkgDir = path.resolve(pkgDir);
+  const cliSourceEntry = path.join(resolvedPkgDir, "src", "index.ts");
+  if (!existsSync(cliSourceEntry)) {
+    throw new Error(`[build:package] causoryn CLI entry point not found: ${cliSourceEntry}`);
+  }
+  const distDir = path.join(resolvedPkgDir, "dist");
+  const isDefaultOutfile = options.outfile === undefined;
+  const cliOutfile = isDefaultOutfile
+    ? path.join(distDir, "index.js")
+    : path.resolve(options.outfile);
+  if (isDefaultOutfile) {
+    const cliDtsPath = path.join(distDir, "index.d.ts");
+    if (!existsSync(cliDtsPath)) {
+      throw new Error(
+        `[build:package] missing prerequisite (compiled packages/causoryn type declarations; run npm run build first): ${cliDtsPath}`,
+      );
+    }
+  }
+  mkdirSync(path.dirname(cliOutfile), { recursive: true });
+  buildSync({
+    absWorkingDir: resolvedPkgDir,
+    entryPoints: ["src/index.ts"],
+    outfile: cliOutfile,
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    sourcemap: false,
+    minify: false,
+    legalComments: "none",
+    logLevel: "warning",
+  });
+  const rawCliBundle = readFileSync(cliOutfile, "utf8");
+  const sanitizedCliBundle = rawCliBundle.replace(
+    /(\/\/|\/\*)\s*eslint-(disable|enable)\b/g,
+    "$1 [bundled-lint-directive] $2",
+  );
+  if (sanitizedCliBundle !== rawCliBundle) {
+    writeFileSync(cliOutfile, sanitizedCliBundle, "utf8");
+  }
+  for (const pattern of FORBIDDEN_WORKSPACE_RUNTIME_IMPORT_PATTERNS) {
+    if (pattern.test(sanitizedCliBundle)) {
+      throw new Error(
+        "[build:package] bundled dist/index.js still contains a @causoryn/* runtime import specifier",
+      );
+    }
+  }
+  return cliOutfile;
+}
+
 export function stageCausorynPackage(options = {}) {
   const repoRoot = path.resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
   const pkgDir = path.resolve(options.pkgDir ?? DEFAULT_PKG_DIR);
@@ -693,6 +751,11 @@ export function stageCausorynPackage(options = {}) {
       `[build:package] missing prerequisite (compiled packages/causoryn CLI; run npm run build first): ${compiledCliEntry}`,
     );
   }
+
+  // 0) Bundle packages/causoryn/src/index.ts -> packages/causoryn/dist/index.js
+  //    with zero externals so published CLI has ZERO @causoryn/* runtime imports
+  //    (packages/causoryn keeps "dependencies": {}) while preserving dist/index.d.ts.
+  bundleCausorynCliEntry(pkgDir);
 
   const mcpDistDir = path.join(repoRoot, "packages", "mcp-server", "dist");
   const pkgDistDir = path.join(pkgDir, "dist");

@@ -151,6 +151,21 @@ export function verifyPackageReady(pkgDir = DEFAULT_PKG_DIR) {
     }
   }
 
+  // 2b) Published dist/index.js must be self-contained (zero @causoryn/* runtime imports)
+  const cliEntryText = readFileSync(path.join(distDir, "index.js"), "utf8");
+  for (const pattern of [
+    /\bfrom\s+["']@causoryn\//,
+    /\bimport\s+["']@causoryn\//,
+    /\bimport\s*\(\s*["']@causoryn\//,
+    /\brequire\s*\(\s*["']@causoryn\//,
+  ]) {
+    if (pattern.test(cliEntryText)) {
+      throw new Error(
+        "[verify-package-ready] dist/index.js contains a @causoryn/* runtime import specifier (run build:package to bundle CLI)",
+      );
+    }
+  }
+
   const manifestPath = path.join(distDir, "bundle-manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   const filesMap = manifest?.files;

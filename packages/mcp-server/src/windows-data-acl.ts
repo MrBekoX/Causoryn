@@ -1,9 +1,7 @@
 import { lstatSync } from "node:fs";
 import path from "node:path";
 
-import { resolveWindowsSystemExecutable } from "@causoryn/graph";
-
-import { CausorynConfigError } from "./config.js";
+import { resolveWindowsSystemExecutable } from "@causoryn/workspace/exec";
 import {
   inspectWindowsAclsTiered,
   windowsAclMethodNotice,
@@ -12,7 +10,9 @@ import {
   type WindowsAclMethod,
   type WindowsAclRule,
   type WindowsAclTarget,
-} from "./windows-acl.js";
+} from "@causoryn/workspace/security";
+
+import { CausorynConfigError } from "./config.js";
 
 /**
  * F41 / F48 on Windows: the server's use of the ACL check in windows-acl.ts.

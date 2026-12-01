@@ -3,19 +3,21 @@ import { constants as fsConstants } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
 
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
-  GraphRepositoryError,
-  readGitTree,
-  resolveGitCommitRef,
   serializeSnapshotContentSet,
   TIMELINE_SNAPSHOT_BLOB_PATH,
-  WORKING_TREE_REF,
   type CompareContentSet,
-  type GitTreeEntry,
   type TimelineReconstructFromGitTree,
   type TimelineSnapshotLookup,
 } from "@causoryn/graph";
 import type { PolicyDecision } from "@causoryn/workspace";
+import {
+  readGitTree,
+  resolveGitCommitRef,
+  WORKING_TREE_REF,
+  type GitTreeEntry,
+} from "@causoryn/workspace/git";
 
 import {
   acquireHistoryAnalysisSlot,

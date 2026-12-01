@@ -18,7 +18,7 @@ import {
   readOptionalBoundedTextFileSync,
   type BoundedTextReadOptions,
   type BoundedTextReadResult,
-} from "../src/safe-file-read.js";
+} from "@causoryn/workspace/io";
 
 /**
  * CAU-05: path verification runs top-down from the root, so a link below the

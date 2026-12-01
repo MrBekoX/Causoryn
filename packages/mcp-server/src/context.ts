@@ -2,8 +2,13 @@ import Database from "better-sqlite3";
 import { lstatSync, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
 import path from "node:path";
 
-import { GraphRepositoryError, InMemoryGraphRepository } from "@causoryn/graph";
-import type { GraphRepository, SymbolSearchStore, WorkspaceRecord } from "@causoryn/graph";
+import {
+  GraphRepositoryError,
+  type GraphRepository,
+  type SymbolSearchStore,
+  type WorkspaceRecord,
+} from "@causoryn/domain/ports";
+import { InMemoryGraphRepository } from "@causoryn/graph";
 import {
   IndexJobManager,
   IndexService,
@@ -29,6 +34,10 @@ import {
 } from "@causoryn/storage-sqlite";
 import { WikiSearchStore } from "@causoryn/wiki";
 
+import {
+  createDefaultIndexingAdapters,
+  resolveDefaultWorkerEntryPath,
+} from "./composition/index.js";
 import {
   CausorynConfigError,
   parseCausorynServerConfig,
@@ -264,6 +273,7 @@ export function createCausorynContext(
       workspaceId: config.workspaceId,
       policy,
       repository,
+      adapters: createDefaultIndexingAdapters(),
       clock,
       limits: { maxFiles: config.index.maxFiles },
       tolerateConcurrentPublishRace: config.storage.dataDbPath !== undefined,
@@ -271,10 +281,12 @@ export function createCausorynContext(
     });
     // Sprint-2 B6: refresh_index işleri için yönetici; jobId per-manager
     // monoton sayaçtır (işletim kaydı — snapshot determinizmine girmez).
+    const defaultWorkerEntryPath = resolveDefaultWorkerEntryPath();
     const jobManager = new IndexJobManager({
       indexService,
       policy,
       clock,
+      ...(defaultWorkerEntryPath === undefined ? {} : { workerEntryPath: defaultWorkerEntryPath }),
       ...(configWarnings.length === 0 ? {} : { configWarnings }),
     });
 

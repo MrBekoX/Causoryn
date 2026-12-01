@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { sha256Hex, utf8Encode } from "@causoryn/domain";
-import type { GraphRepository, SymbolSearchStore } from "@causoryn/graph";
+import type { GraphRepository, SymbolSearchStore } from "@causoryn/domain/ports";
 import type { IndexJobManager, IndexService } from "@causoryn/indexing";
 import {
   LEGACY_WORKSPACE_DB_PATTERN,

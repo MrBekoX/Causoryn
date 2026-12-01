@@ -1,11 +1,11 @@
 import path from "node:path";
 
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
   ArchitectureAnnotationsSchema,
   ArchitectureProjectionOptionsSchema,
   EXPORT_DOCUMENTATION_FORMATS,
   EXPORT_DOCUMENTATION_VIEWS,
-  GraphRepositoryError,
   GuardError,
   type ArchitectureTimeline,
   type ExportDocumentationView,
@@ -21,18 +21,19 @@ import {
   parseArchitecturePolicy,
   readTimelinePointFromGit,
   TIMELINE_SNAPSHOT_BLOB_PATH,
-  WORKING_TREE_REF,
   writeDocumentation,
   type TimelineTrustWarning,
 } from "@causoryn/graph";
-import { z } from "zod";
-
-import { CausorynToolError, type CausorynToolErrorCode } from "./errors.js";
-import { buildEnvelope, type Envelope } from "./envelope.js";
+import { WORKING_TREE_REF } from "@causoryn/workspace/git";
 import {
   readOptionalBoundedTextFile,
   type BoundedTextReadResult,
-} from "./safe-file-read.js";
+} from "@causoryn/workspace/io";
+import { z } from "zod";
+
+import { createGitReader } from "./composition/index.js";
+import { CausorynToolError, type CausorynToolErrorCode } from "./errors.js";
+import { buildEnvelope, type Envelope } from "./envelope.js";
 import {
   coverageOf,
   envelopeStatusOf,
@@ -739,6 +740,7 @@ export async function compareArchitecture(
     maxFreshAnalyses: resolveHistoryAnalysisBudget(deps, DEFAULT_COMPARE_FRESH_ANALYSES),
   });
   const pointOptions = {
+    gitReader: createGitReader(),
     snapshotLookup: trusted.snapshotLookup,
     reconstructFromGitTree: trusted.reconstructFromGitTree,
   };
@@ -1438,14 +1440,18 @@ export async function architectureTimeline(
     maxFreshAnalyses: resolveHistoryAnalysisBudget(deps, DEFAULT_TIMELINE_FRESH_ANALYSES),
   });
   const timeline: ArchitectureTimeline = await runGraphAsync(deps.logger, () =>
-    buildArchitectureTimelineFromGit(canonicalRoot, {
-      ...(input.refs === undefined ? {} : { refs: input.refs }),
-      ...(input.range === undefined ? {} : { range: input.range }),
-      ...(input.maxRevisions === undefined ? {} : { maxRevisions: input.maxRevisions }),
-      ...(input.maxRangeWalk === undefined ? {} : { maxRangeWalk: input.maxRangeWalk }),
-      snapshotLookup: trusted.snapshotLookup,
-      reconstructFromGitTree: trusted.reconstructFromGitTree,
-    }),
+    buildArchitectureTimelineFromGit(
+      canonicalRoot,
+      {
+        ...(input.refs === undefined ? {} : { refs: input.refs }),
+        ...(input.range === undefined ? {} : { range: input.range }),
+        ...(input.maxRevisions === undefined ? {} : { maxRevisions: input.maxRevisions }),
+        ...(input.maxRangeWalk === undefined ? {} : { maxRangeWalk: input.maxRangeWalk }),
+        snapshotLookup: trusted.snapshotLookup,
+        reconstructFromGitTree: trusted.reconstructFromGitTree,
+      },
+      { gitReader: createGitReader() },
+    ),
   );
 
   return buildEnvelope({

@@ -63,7 +63,7 @@ import {
   EnvelopeSchema,
   type CausorynContext,
 } from "../src/index.js";
-import { windowsAclMethodNotice } from "../src/windows-acl.js";
+import { windowsAclMethodNotice } from "@causoryn/workspace/security";
 
 const IS_WIN = process.platform === "win32";
 const ICACLS = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");

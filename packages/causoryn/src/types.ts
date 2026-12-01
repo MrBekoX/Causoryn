@@ -2,7 +2,11 @@ import { readFileSync, type Stats } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { WindowsAclInspection, WindowsAclMethod, WindowsAclTarget } from "./windows-acl.js";
+import type {
+  WindowsAclInspection,
+  WindowsAclMethod,
+  WindowsAclTarget,
+} from "@causoryn/workspace/security";
 
 /**
  * Ortak tipler, sabitler ve hata sınıfları (`packages/causoryn`, K-021).

@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   readOptionalBoundedTextFile,
   readOptionalBoundedTextFileSync,
-} from "../src/safe-file-read.js";
+} from "@causoryn/workspace/io";
 
 const tempDirs: string[] = [];
 
