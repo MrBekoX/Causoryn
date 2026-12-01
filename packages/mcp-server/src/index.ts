@@ -121,60 +121,57 @@ export type {
 } from "./runtime-cli.js";
 export {
   graphErrorToToolError,
+  GuardFindingSchema,
+} from "./tools/shared/graph-errors.js";
+export {
   analyzeImpactTool,
-  checkArchitecture,
-  compareArchitecture,
-  getAgentContext,
-  generateOnboardingTool,
-  exportDocumentationTool,
-  architectureTimeline,
   AnalyzeImpactInputSchema,
   AnalyzeImpactDataSchema,
-  CheckArchitectureInputSchema,
-  CheckArchitectureDataSchema,
-  GuardFindingSchema,
-  CompareArchitectureInputSchema,
-  CompareArchitectureDataSchema,
-  GetAgentContextInputSchema,
-  GetAgentContextDataSchema,
-  GenerateOnboardingInputSchema,
-  GenerateOnboardingDataSchema,
-  ExportDocumentationInputSchema,
-  ExportDocumentationDataSchema,
-  ArchitectureTimelineInputSchema,
-  ArchitectureTimelineDataSchema,
-} from "./services-architecture.js";
-export {
-  checkContracts,
-  detectContractDriftTool,
   deriveTestPlan,
   preflightChange,
-  traceBusinessFlow,
-  contractErrorToToolError,
   preflightErrorToToolError,
   testPlanIdOf,
   DIFFERENTIATION_TOOL_ERROR_CODES_USED,
-  DIFFERENTIATION_TOOL_MAX_ITEMS,
-  CheckContractsInputSchema,
-  CheckContractsDataSchema,
-  DetectContractDriftInputSchema,
-  DetectContractDriftDataSchema,
   PreflightChangeInputSchema,
   PreflightChangeDataSchema,
   DeriveTestPlanInputSchema,
   TestPlanDataSchema,
   DeriveTestPlanDataSchema,
-  TraceBusinessFlowInputSchema,
-  TraceBusinessFlowDataSchema,
-} from "./services-differentiation.js";
+} from "./tools/preflight/index.js";
 export {
+  checkArchitecture,
+  CheckArchitectureInputSchema,
+  CheckArchitectureDataSchema,
   verifyChangeTool,
   verificationErrorToToolError,
   VERIFICATION_TOOL_ERROR_CODES_USED,
   VerifyChangeInputSchema,
   VerifyChangeDataSchema,
   type VerificationServiceDeps,
-} from "./services-verification.js";
+} from "./tools/verify/index.js";
+export {
+  compareArchitecture,
+  architectureTimeline,
+  CompareArchitectureInputSchema,
+  CompareArchitectureDataSchema,
+  ArchitectureTimelineInputSchema,
+  ArchitectureTimelineDataSchema,
+} from "./tools/history/index.js";
+export {
+  exportDocumentationTool,
+  ExportDocumentationInputSchema,
+  ExportDocumentationDataSchema,
+} from "./tools/export/index.js";
+export {
+  checkContracts,
+  detectContractDriftTool,
+  contractErrorToToolError,
+  DIFFERENTIATION_TOOL_MAX_ITEMS,
+  CheckContractsInputSchema,
+  CheckContractsDataSchema,
+  DetectContractDriftInputSchema,
+  DetectContractDriftDataSchema,
+} from "./tools/contracts/index.js";
 export {
   wikiBuild,
   wikiGetTree,
@@ -203,7 +200,7 @@ export {
   WikiDiffInputSchema,
   WikiDiffDataSchema,
   WikiContractChangeSchema,
-} from "./services-wiki.js";
+} from "./tools/wiki/index.js";
 export {
   coverageOf,
   getCapabilities,
@@ -214,6 +211,9 @@ export {
   findSymbols,
   getSymbolContext,
   traceExecution,
+  traceBusinessFlow,
+  getAgentContext,
+  generateOnboardingTool,
   getEvidence,
   GetCapabilitiesInputSchema,
   WorkspaceSummaryInputSchema,
@@ -223,6 +223,9 @@ export {
   FindSymbolsInputSchema,
   GetSymbolContextInputSchema,
   TraceExecutionInputSchema,
+  TraceBusinessFlowInputSchema,
+  GetAgentContextInputSchema,
+  GenerateOnboardingInputSchema,
   GetEvidenceInputSchema,
   CapabilitiesDataSchema,
   WorkspaceSummaryDataSchema,
@@ -234,6 +237,9 @@ export {
   FindSymbolsDataSchema,
   GetSymbolContextDataSchema,
   TraceExecutionDataSchema,
+  TraceBusinessFlowDataSchema,
+  GetAgentContextDataSchema,
+  GenerateOnboardingDataSchema,
   TracePathSchema,
   TracePathEdgeSchema,
   SymbolContextNodeSchema,

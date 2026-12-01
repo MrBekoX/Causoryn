@@ -60,7 +60,7 @@ import {
 } from "../src/index.js";
 import type { CausorynContext } from "../src/index.js";
 import { decodeCursor, encodeCursor } from "../src/cursor.js";
-import { wikiErrorToToolError } from "../src/services-wiki.js";
+import { wikiErrorToToolError } from "../src/tools/wiki/index.js";
 import type { ServiceDeps } from "../src/services.js";
 
 const REPO_ROOT = path.resolve(

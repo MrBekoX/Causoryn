@@ -3,8 +3,8 @@ import { EXPORT_DOCUMENTATION_FORMATS, TIMELINE_MAX_REFS } from "@causoryn/graph
 import { WikiLinkKindSchema, WikiPageKindSchema } from "@causoryn/wiki";
 import { z } from "zod";
 
-import { DIFFERENTIATION_TOOL_MAX_ITEMS } from "./services-differentiation.js";
-import { WIKI_TOOL_MAX_LIMIT } from "./services-wiki.js";
+import { DIFFERENTIATION_TOOL_MAX_ITEMS } from "./tools/contracts/index.js";
+import { WIKI_TOOL_MAX_LIMIT } from "./tools/wiki/index.js";
 
 /**
  * English-first, concise MCP tool input schemas.

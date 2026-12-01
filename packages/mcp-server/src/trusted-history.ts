@@ -37,7 +37,7 @@ import {
   type HistoryLimitCode,
   type HistoryResourceLimits,
 } from "./history-commit-analysis.js";
-import type { ServiceDeps } from "./services.js";
+import type { ServiceDeps } from "./tools/shared/service-deps.js";
 
 /**
  * Trusted sources for the history tools (`causoryn_compare_architecture`,
