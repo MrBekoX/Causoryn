@@ -770,6 +770,29 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       expect(JSON.stringify(inspection.results[0])).toContain("S-1-3-4 (OWNER RIGHTS)");
     });
 
+    it("writes nothing for a caller that may not write (doctor): no scratch folder, the method and why it stopped", () => {
+      const anchor = path.join(base, "t3-read-only-profile");
+      mkdirSync(anchor);
+      const dir = path.join(anchor, "data");
+      mkdirSync(dir);
+      const outside = path.join(base, "t3-read-only-outside");
+      mkdirSync(outside);
+      const options = { powershellPath, run: blockedRun, profileDir: anchor, icaclsScratch: false };
+      const inspection = serverCopy.inspectWindowsAclsTiered([dir], options);
+      expect(inspection.ok).toBe(false);
+      if (!inspection.ok) {
+        expect(inspection.method).toBe("icacls");
+        expect(inspection.failure).toContain("temporary private folder");
+      }
+      expect(readdirSync(anchor)).toEqual(["data"]);
+      // A path outside the profile needs no read: its verdict is known without writing anything.
+      expect(cliCopy.inspectWindowsAclsTiered([outside], options)).toMatchObject({
+        ok: true,
+        method: "icacls",
+        results: [{ state: "refused", outsideProfile: true }],
+      });
+    });
+
     it("fails closed with an explicit reason when whoami.exe cannot run either", () => {
       const anchor = path.join(base, "t3-no-whoami");
       mkdirSync(anchor);

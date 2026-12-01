@@ -2,7 +2,7 @@ import { readFileSync, type Stats } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { WindowsAclInspection, WindowsAclTarget } from "./windows-acl.js";
+import type { WindowsAclInspection, WindowsAclMethod, WindowsAclTarget } from "./windows-acl.js";
 
 /**
  * Ortak tipler, sabitler ve hata sınıfları (`packages/causoryn`, K-021).
@@ -386,12 +386,22 @@ export interface DoctorDataDirAclCheck {
    * workspace directory and its `exports` when it starts in that workspace).
    */
   readonly wouldNarrow: readonly string[];
+  /**
+   * How the ACLs were read, when the reader says so: `powershell` (the full
+   * check), or on a locked-down machine `constrained-powershell` (Windows
+   * PowerShell in ConstrainedLanguage mode) or `icacls` (no PowerShell), the
+   * methods the MCP server falls back to; `detail` then names the method's
+   * limitation.
+   */
+  readonly method?: WindowsAclMethod | undefined;
   readonly detail: string;
 }
 
 /**
- * Reads and evaluates the Windows ACL of each path (one PowerShell run, read
- * only; injectable for tests). `targets` carries each path's rule.
+ * Reads and evaluates the Windows ACL of each path (read only; injectable
+ * for tests). `targets` carries each path's rule. The default reader is the
+ * server's tiered check in predict mode (windows-acl.ts,
+ * inspectWindowsAclsTiered), which reports its method.
  */
 export type WindowsAclReader = (paths: readonly string[], targets: readonly WindowsAclTarget[]) => WindowsAclInspection;
 

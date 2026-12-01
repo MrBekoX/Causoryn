@@ -68,7 +68,8 @@ import {
   type WindowsAclReader,
 } from "./types.js";
 import {
-  inspectWindowsAcls,
+  inspectWindowsAclsTiered,
+  windowsAclMethodNotice,
   WINDOWS_POWERSHELL_RELATIVE_PATH,
   type WindowsAclInspection,
   type WindowsAclTarget,
@@ -1308,11 +1309,18 @@ const WORKSPACE_INDEX_FILE_PATTERN =
 const DATA_DIR_ACL_MAX_PATHS = 512;
 
 /**
- * Reads the Windows ACL of each path with Windows PowerShell
+ * Reads the Windows ACL of each path the way the MCP server does when it
+ * starts: Windows PowerShell
  * (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`, no shell,
  * the paths in an environment variable, the same minimal environment as the
- * MCP server: buildWindowsAclEnvironment), as the MCP server does when it
- * starts. Off Windows it reports that it cannot run. Read-only.
+ * MCP server: buildWindowsAclEnvironment) and, on a locked-down machine, the
+ * same fallbacks (ConstrainedLanguage Get-Acl, or icacls.exe and whoami.exe
+ * without PowerShell; windows-acl.ts, inspectWindowsAclsTiered). The result
+ * names the method used. Off Windows it reports that it cannot run.
+ * Read-only: nothing is created or narrowed; without PowerShell icacls.exe
+ * could only save the ACLs into a temporary folder, which doctor does not
+ * make (`icaclsScratch: false`), so it reports that method and why it
+ * stopped.
  */
 export function readWindowsDataPathAcls(
   paths: readonly string[],
@@ -1320,9 +1328,12 @@ export function readWindowsDataPathAcls(
 ): WindowsAclInspection {
   if (process.platform !== "win32") return { ok: false, failure: "this process is not running on Windows" };
   // `narrowing` stays "predict": doctor never changes an ACL.
-  return inspectWindowsAcls(targets, {
+  return inspectWindowsAclsTiered(targets, {
     powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH),
+    icaclsPath: resolveWindowsSystemExecutable("icacls.exe"),
+    whoamiPath: resolveWindowsSystemExecutable("whoami.exe"),
     narrowing: "predict",
+    icaclsScratch: false,
   });
 }
 
@@ -1425,6 +1436,11 @@ function inspectDataDirAcl(params: {
           toRead.map((target) => target.path),
           toRead,
         );
+  // On a locked-down machine: the fallback method the server would use too, and its limitation.
+  const method = inspection.method;
+  const methodNotice = method === undefined ? undefined : windowsAclMethodNotice(method);
+  const methodText = methodNotice === undefined ? "" : ` ${methodNotice}.`;
+  const methodField = method === undefined ? {} : { method };
   if (!inspection.ok) {
     return {
       status: "warn",
@@ -1432,7 +1448,8 @@ function inspectDataDirAcl(params: {
       checkedPaths: 0,
       refused,
       wouldNarrow: [],
-      detail: `The Windows ACL check could not run (${inspection.failure}); the MCP server refuses to start when it cannot check the data directory.${advisory}`,
+      ...methodField,
+      detail: `The Windows ACL check could not run (${inspection.failure}); the MCP server refuses to start when it cannot check the data directory.${methodText}${advisory}`,
     };
   }
   const wouldNarrow: string[] = [];
@@ -1452,10 +1469,12 @@ function inspectDataDirAcl(params: {
       checkedPaths: toRead.length,
       refused,
       wouldNarrow,
+      ...methodField,
       detail:
         "The MCP server refuses to start with these data paths: another account owns them or may write them, or may read Causoryn's own index files, so another local user could read or replace the index. Allow only your account, SYSTEM and Administrators to write them (and, for the index files, to read them), or move the data directory inside your user profile." +
         narrowText +
         notCheckedText +
+        methodText +
         advisory,
     };
   }
@@ -1466,16 +1485,23 @@ function inspectDataDirAcl(params: {
       checkedPaths: toRead.length,
       refused,
       wouldNarrow,
-      detail: `${narrowText.trim()}${notCheckedText}${advisory}`,
+      ...methodField,
+      detail: `${narrowText.trim()}${notCheckedText}${methodText}${advisory}`,
     };
   }
+  // Without PowerShell the owner cannot be read: say what was checked instead.
+  const privateText =
+    method === "icacls"
+      ? "The data directory passes the check without PowerShell: it lies inside your user profile, only your account, SYSTEM and Administrators may write it or the folders above it, and only they may read Causoryn's own directories and index files"
+      : "The data directory is private: its owner is the current user, SYSTEM or Administrators, only they may write it, and only they may read Causoryn's own directories and index files";
   return {
     status: "ok",
     dataDirs,
     checkedPaths: toRead.length,
     refused,
     wouldNarrow,
-    detail: `The data directory is private: its owner is the current user, SYSTEM or Administrators, only they may write it, and only they may read Causoryn's own directories and index files (${String(toRead.length)} paths checked).${notCheckedText}`,
+    ...methodField,
+    detail: `${privateText} (${String(toRead.length)} paths checked).${notCheckedText}${methodText}`,
   };
 }
 

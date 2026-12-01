@@ -29,7 +29,7 @@ import {
   parseRegQueryAutoRun,
   readCommandProcessorAutoRun,
 } from "../packages/causoryn/src/doctor.js";
-import { inspectWindowsAcls } from "../packages/causoryn/src/windows-acl.js";
+import { inspectWindowsAcls, inspectWindowsAclsTiered, windowsAclMethodNotice } from "../packages/causoryn/src/windows-acl.js";
 import { makeOwnerOnlyDirectory, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 /**
@@ -789,6 +789,113 @@ describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, 
     expect(report.dataDirAcl.detail).toContain("could not run");
     expect(report.dataDirAcl.detail).toContain("ConstrainedLanguage mode (AppLocker or WDAC script enforcement)");
   });
+
+  it("reports the method a locked-down machine needed, its limitation and the same verdicts", () => {
+    const sandbox = createTempDir("acl-method");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const constrained = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths) => ({
+        ok: true,
+        method: "constrained-powershell",
+        results: paths.map((p) => (p === dirs.workspace ? { state: "needs-narrowing" as const } : { state: "private" as const })),
+      }),
+    });
+    expect(constrained.dataDirAcl.method).toBe("constrained-powershell");
+    expect(constrained.dataDirAcl.status).toBe("warn");
+    expect(constrained.dataDirAcl.wouldNarrow).toEqual([dirs.workspace]);
+    expect(constrained.dataDirAcl.detail).toContain(windowsAclMethodNotice("constrained-powershell"));
+    expect(formatDoctorReportText(constrained)).toContain("ConstrainedLanguage mode (AppLocker or WDAC script enforcement)");
+
+    const reason = "it does not resolve inside your user profile: without Windows PowerShell the owner of a path cannot be read";
+    const icacls = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths) => ({
+        ok: true,
+        method: "icacls",
+        results: paths.map(() => ({ state: "refused" as const, reason, outsideProfile: true as const })),
+      }),
+    });
+    expect(icacls.dataDirAcl.method).toBe("icacls");
+    expect(icacls.dataDirAcl.status).toBe("warn");
+    expect(icacls.dataDirAcl.refused[0]).toEqual({ path: dirs.base, reason });
+    expect(icacls.dataDirAcl.detail).toContain(windowsAclMethodNotice("icacls"));
+
+    // Without PowerShell doctor does not make the scratch folder icacls.exe needs: it says so and names the method.
+    const stopped = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: () => ({
+        ok: false,
+        method: "icacls",
+        failure: "Windows PowerShell could not be started (EACCES); the check without PowerShell needs a temporary private folder",
+      }),
+    });
+    expect(stopped.dataDirAcl.status).toBe("warn");
+    expect(stopped.dataDirAcl.method).toBe("icacls");
+    expect(stopped.dataDirAcl.detail).toContain("EACCES");
+    expect(stopped.dataDirAcl.detail).toContain(windowsAclMethodNotice("icacls"));
+
+    // An injected reader that names no method: nothing is claimed about how the ACLs were read.
+    const plain = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths) => ({ ok: true, results: paths.map(() => ({ state: "private" as const })) }),
+    });
+    expect(plain.dataDirAcl.method).toBeUndefined();
+    expect(plain.dataDirAcl.detail).not.toContain("ConstrainedLanguage");
+  });
+
+  it.runIf(process.platform === "win32")(
+    "uses the full check by default and the ConstrainedLanguage check in a constrained session, changing no ACL",
+    () => {
+      const sandbox = createTempDir("acl-real-tiers");
+      const options = baseOptions(sandbox);
+      makeOwnerOnlyDirectory(options.homeDir);
+      const icacls = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
+      const dirs = makeDataDir(options.homeDir);
+      expect(spawnSync(icacls, [dirs.workspaces, "/grant", "*S-1-5-32-545:(OI)(CI)RX"], { shell: false, windowsHide: true }).status).toBe(0);
+      const before = [dirs.base, dirs.workspaces, dirs.workspace].map((dir) => readWindowsSddl(dir).sddl);
+      const full = runDoctor({ ...options, env: {} });
+      expect(full.dataDirAcl.method).toBe("powershell");
+      const powershellPath = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      const constrained = runDoctor({
+        ...options,
+        env: {},
+        readWindowsAcls: (_paths, targets) =>
+          inspectWindowsAclsTiered(targets, {
+            powershellPath,
+            run: (executable, args, runOptions) => {
+              const final =
+                executable === powershellPath
+                  ? [...args.slice(0, -1), `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n${String(args.at(-1))}`]
+                  : [...args];
+              const result = spawnSync(executable, final, {
+                cwd: runOptions.cwd,
+                env: runOptions.env,
+                encoding: "latin1",
+                shell: false,
+                windowsHide: true,
+                timeout: runOptions.timeoutMs,
+              });
+              return { status: result.status, stdout: result.stdout ?? "", error: result.error, signal: result.signal };
+            },
+          }),
+      });
+      expect(constrained.dataDirAcl.method).toBe("constrained-powershell");
+      expect(constrained.dataDirAcl.refused).toEqual(full.dataDirAcl.refused);
+      expect(constrained.dataDirAcl.wouldNarrow).toEqual(full.dataDirAcl.wouldNarrow);
+      expect(constrained.dataDirAcl.wouldNarrow).toContain(dirs.workspaces);
+      expect([dirs.base, dirs.workspaces, dirs.workspace].map((dir) => readWindowsSddl(dir).sddl)).toEqual(before);
+    },
+  );
 
   it("also checks ZCODE_PLUGIN_DATA when it is set", () => {
     const sandbox = createTempDir("acl-zcode");

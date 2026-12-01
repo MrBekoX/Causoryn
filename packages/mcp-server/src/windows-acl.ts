@@ -966,7 +966,12 @@ export type WindowsAclMethod = "powershell" | "constrained-powershell" | "icacls
  */
 export type WindowsAclInspection =
   | { readonly ok: true; readonly results: readonly WindowsAclPathResult[]; readonly method?: WindowsAclMethod }
-  | { readonly ok: false; readonly failure: string };
+  | {
+      readonly ok: false;
+      readonly failure: string;
+      /** The fallback method a read-only caller stopped before (`icaclsScratch: false`). */
+      readonly method?: WindowsAclMethod;
+    };
 
 export interface WindowsAclRunOptions {
   readonly cwd: string;
@@ -1875,6 +1880,14 @@ export interface InspectWindowsAclsTieredOptions extends InspectWindowsAclsOptio
   readonly whoamiPath?: string | undefined;
   /** The profile directory the check without PowerShell anchors on (default: defaultWindowsProfileDir()). */
   readonly profileDir?: string | undefined;
+  /**
+   * Whether the check without PowerShell may make its temporary private
+   * folder for the output of icacls.exe (default true). A caller that writes
+   * nothing (causoryn doctor) passes false: that check then stops before
+   * reading any ACL, with the method and the reason, unless every path is
+   * refused by the profile rule, which needs no read.
+   */
+  readonly icaclsScratch?: boolean | undefined;
 }
 
 /** What the fallback checks start their tools with. */
@@ -2359,8 +2372,9 @@ function runFallbackCheck(
  * rules as tier 1 and, when narrowing is `apply`, create the missing
  * directories with Node and narrow with icacls.exe (SIDs only, no shell),
  * refusing to narrow a reparse point. In predict mode they change nothing
- * (tier 3 only writes its scratch folder). Anything else fails closed, with
- * the reasons of every tier tried.
+ * (tier 3 only writes its scratch folder, and not even that with
+ * `icaclsScratch: false`). Anything else fails closed, with the reasons of
+ * every tier tried.
  */
 export function inspectWindowsAclsTiered(
   targets: readonly (string | WindowsAclTarget)[],
@@ -2402,6 +2416,13 @@ export function inspectWindowsAclsTiered(
   });
   let scratch: string | undefined;
   if (refusedFirst.size < normalized.length && profileDir !== undefined) {
+    if (options.icaclsScratch === false) {
+      return {
+        ok: false,
+        method: "icacls",
+        failure: `${reasons}; the check without PowerShell saves each ACL with icacls.exe into a temporary private folder in your user profile, and this read-only check creates nothing, so it read no ACL (the MCP server runs that check when it starts)`,
+      };
+    }
     const opened = openIcaclsScratch(profileDir, context, ownerUnknown, narrow);
     if (!opened.ok) return { ok: false, failure: `${reasons}; ${opened.failure}` };
     scratch = opened.dir;
