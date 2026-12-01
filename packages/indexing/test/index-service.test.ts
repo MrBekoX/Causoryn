@@ -21,7 +21,7 @@ import { describe, expect, it } from "vitest";
  * oluşturulur ve her test sonunda silinir.
  */
 
-import { IndexService, IndexingError, INDEXED_ADAPTERS } from "../src/index.js";
+import { IndexService, IndexingError, buildIndexedAdapters } from "../src/index.js";
 import { TS_ADAPTER_FRAMEWORK_LINKERS } from "@causoryn/adapter-typescript";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { InMemoryGraphRepository } from "@causoryn/graph";
@@ -29,8 +29,9 @@ import type {
   SymbolIndexEntry,
   SymbolSearchHit,
   SymbolSearchStore,
-} from "@causoryn/graph";
+} from "@causoryn/domain/ports";
 import { sha256Hex, utf8Encode } from "@causoryn/domain";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -78,6 +79,7 @@ function makeService(
     workspaceId,
     policy,
     repository,
+    adapters: TEST_INDEXING_ADAPTERS,
     clock: () => FIXED_NOW,
     limits: { maxFiles: options.maxFiles ?? 50_000 },
   });
@@ -175,6 +177,7 @@ describe("IndexService — minimal pipeline (envanter → adapter → graph → 
       workspaceId: "default",
       policy,
       repository: new InMemoryGraphRepository(),
+      adapters: TEST_INDEXING_ADAPTERS,
       clock: () => FIXED_NOW,
       limits: { maxFiles: 50_000 },
     });
@@ -208,6 +211,7 @@ describe("IndexService — minimal pipeline (envanter → adapter → graph → 
         workspaceId: "empty",
         policy,
         repository: new InMemoryGraphRepository(),
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => FIXED_NOW,
         limits: { maxFiles: 50_000 },
       });
@@ -242,6 +246,7 @@ describe("IndexService — minimal pipeline (envanter → adapter → graph → 
         workspaceId: "broken",
         policy,
         repository: new InMemoryGraphRepository(),
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => FIXED_NOW,
         limits: { maxFiles: 50_000 },
       });
@@ -280,6 +285,7 @@ describe("IndexService.runIncrementalIndex — karma tabanlı incremental (sprin
       workspaceId: "default",
       policy,
       repository,
+      adapters: TEST_INDEXING_ADAPTERS,
       clock: () => FIXED_NOW,
       limits: { maxFiles: 50_000 },
     });
@@ -391,6 +397,7 @@ describe("IndexService.runIncrementalIndex — karma tabanlı incremental (sprin
         workspaceId: "default",
         policy,
         repository: new InMemoryGraphRepository(),
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => FIXED_NOW,
         limits: { maxFiles: 50_000 },
       });
@@ -451,19 +458,11 @@ describe("IndexService.runIncrementalIndex — karma tabanlı incremental (sprin
 /* Adapter metadata tutarlılığı (denetim bulgusu 1)                    */
 /* ------------------------------------------------------------------ */
 
-describe("INDEXED_ADAPTERS — adapter yetenek metadata'sı", () => {
+describe("buildIndexedAdapters — adapter yetenek metadata'sı", () => {
   it("frameworkLinkers metadata'sı adapter'ın aktif linker beyanıyla tutarlıdır", () => {
-    // B3 ile TS adapter framework linker'ları aktif oldu; metadata 'yok'
-    // kalmıştı ve get_capabilities üzerinden MCP yüzeyine bayat değer
-    // taşıyordu. Metadata artık adapter'ın TS_ADAPTER_FRAMEWORK_LINKERS
-    // beyanından türetilir (tek doğruluk kaynağı).
-    // B9 ile ikinci dil adapter'ı (csharp-roslyn) kaydedildi — kayıt
-    // sırası korunur: ilk giriş TS, ikinci C# (index-service-csharp.test.ts
-    // C# metadata sözleşmesini ayrıca doğrular).
-    // M2 ile python/go/rust sidecar kayıtları eklendi (toplam 5; ayrıntılı
-    // metadata sözleşmesi index-service-multilang.test.ts'te).
-    expect(INDEXED_ADAPTERS).toHaveLength(5);
-    const adapter = INDEXED_ADAPTERS[0] as (typeof INDEXED_ADAPTERS)[number];
+    const indexedAdapters = buildIndexedAdapters(TEST_INDEXING_ADAPTERS);
+    expect(indexedAdapters).toHaveLength(5);
+    const adapter = indexedAdapters[0] as (typeof indexedAdapters)[number];
     expect(adapter.language).toBe("typescript");
     expect(adapter.levels.frameworkLinkers).toBe("express+nextjs");
     expect(adapter.levels.frameworkLinkers).toBe(
@@ -501,6 +500,7 @@ describe("IndexService silme mutabakatı — güvenlik bulgusu 3", { timeout: 30
       workspaceId,
       policy,
       repository,
+      adapters: TEST_INDEXING_ADAPTERS,
       clock: () => FIXED_NOW,
       limits: { maxFiles: 50_000 },
     });
@@ -653,6 +653,7 @@ describe("IndexService — kalıcı depo yeniden başlatma, symbol_fts ve L0 yü
         workspaceId: "empty-fts",
         policy: emptyPolicy,
         repository: emptyRepo,
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => FIXED_NOW,
         limits: { maxFiles: 50_000 },
       });
@@ -683,6 +684,7 @@ describe("IndexService — kalıcı depo yeniden başlatma, symbol_fts ve L0 yü
         workspaceId: "upgrade-ws",
         policy,
         repository,
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => FIXED_NOW,
         limits: { maxFiles: 50_000 },
       });
@@ -723,6 +725,7 @@ describe("IndexService — kalıcı depo yeniden başlatma, symbol_fts ve L0 yü
         workspaceId: "polyglot-ws",
         policy,
         repository,
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => FIXED_NOW,
         limits: { maxFiles: 50_000 },
       });

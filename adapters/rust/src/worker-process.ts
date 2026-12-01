@@ -16,9 +16,9 @@
  */
 import { delimiter as pathDelimiter, dirname, join } from "node:path";
 import {
-  buildAllowlistedWorkerEnv,
+  executeSidecarAnalyze,
   isFullyQualifiedPath,
-  runLineJsonWorker,
+  workerUnavailable,
   type SidecarSpawnFunction,
   type WorkerRunOutcome,
 } from "@causoryn/sidecar-ipc";
@@ -32,23 +32,6 @@ export type { FileIdentity as WorkerBinaryIdentity } from "./file-integrity.js";
 /** Identity (device, inode, size, mtime) of a single-link worker binary, or null. */
 export function readWorkerBinaryIdentity(binaryPath: string): FileIdentity | null {
   return readFileIdentity(binaryPath);
-}
-
-function isSafeBinaryPath(value: string): boolean {
-  return isSafeCommandPath(value);
-}
-
-/**
- * Worker alt sürecine geçilecek minimum ortamı kurar: allowlist'teki
- * parent değişkenleri taşınır; PATH'in başına worker binary dizini
- * ÖNEKLENİR (literal binary adı bu dizinden çözümlensin diye).
- */
-function buildWorkerEnv(workerDir: string): Record<string, string> {
-  const baseEnv = buildAllowlistedWorkerEnv(WORKER_ENV_ALLOWLIST);
-  const currentPath = baseEnv["PATH"] ?? "";
-  return buildAllowlistedWorkerEnv(WORKER_ENV_ALLOWLIST, {
-    PATH: workerDir + pathDelimiter + currentPath,
-  });
 }
 
 export interface RunWorkerAnalyzeInput {
@@ -95,41 +78,44 @@ export function runWorkerAnalyze(
   // Savunma: binary adı (yalnızca dosya adı, yol ayırıcı/kaçış yok) ve
   // dizin güvenlik filtresinden geçmeli; aksi halde süreç hiç başlatılmaz.
   if (
-    !isSafeBinaryPath(input.workerBinaryName) ||
-    !isSafeBinaryPath(input.workerDir) ||
+    !isSafeCommandPath(input.workerBinaryName) ||
+    !isSafeCommandPath(input.workerDir) ||
     input.workerBinaryName.includes("/") ||
     input.workerBinaryName.includes("\\") ||
     input.workerBinaryName === ".." ||
     input.workerBinaryName === "." ||
     !isFullyQualifiedPath(input.workerDir)
   ) {
-    return Promise.resolve({
-      status: "unavailable",
-      response: null,
-      stderr: "",
-      detail: "invalid worker binary path (rejected by the safety filter; the worker directory must be absolute)",
-    });
+    return Promise.resolve(
+      workerUnavailable(
+        "invalid worker binary path (rejected by the safety filter; the worker directory must be absolute)",
+      ),
+    );
   }
 
   // Started by its absolute path: a bare binary name would be looked up in
   // the cwd first on Windows.
   const workerBinaryPath = join(input.workerDir, input.workerBinaryName);
   if (input.expectedBinaryIdentity !== undefined) {
-    // No await between this check and the spawn inside runLineJsonWorker.
+    // No await between this check and the spawn inside executeSidecarAnalyze.
     const current = readFileIdentity(workerBinaryPath);
     if (current === null || !sameFileIdentity(current, input.expectedBinaryIdentity)) {
-      return Promise.resolve({
-        status: "unavailable",
-        response: null,
-        stderr: "",
-        detail: `worker binary changed after its integrity check; it was not started: ${workerBinaryPath}`,
-      });
+      return Promise.resolve(
+        workerUnavailable(
+          `worker binary changed after its integrity check; it was not started: ${workerBinaryPath}`,
+        ),
+      );
     }
   }
-  return runLineJsonWorker({
-    command: workerBinaryPath,
+  return executeSidecarAnalyze({
+    envAllowlist: WORKER_ENV_ALLOWLIST,
+    sanitizePath: false,
+    transformEnv: (env) => ({
+      ...env,
+      PATH: input.workerDir + pathDelimiter + (env["PATH"] ?? ""),
+    }),
+    command: { kind: "absolute", path: workerBinaryPath },
     args: [],
-    env: buildWorkerEnv(input.workerDir),
     cwd: dirname(workerBinaryPath),
     requestPayload: input.requestPayload,
     requestTimeoutMs: input.requestTimeoutMs,

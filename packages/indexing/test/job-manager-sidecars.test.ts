@@ -14,6 +14,7 @@ import { IndexJobManager, IndexService } from "../src/index.js";
 import { runIndexWorkerTask } from "../src/index-worker-core.js";
 
 import { busyMarkerOf } from "./helpers/fake-sidecar.js";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 /**
  * Sidecar processes of an index job worker (security finding F33, CWE-404):
@@ -137,6 +138,7 @@ function startJob(mode: string, dir: string): Harness {
     workspaceId: "ws_sidecars",
     policy,
     repository: new InMemoryGraphRepository(),
+    adapters: TEST_INDEXING_ADAPTERS,
     clock: () => FIXED_NOW,
     limits: { maxFiles: 10 },
   });
@@ -263,6 +265,7 @@ describe("runIndexWorkerTask cancellation (the worker side of a cancelled index 
         if (event.phase === "analyzing") controller.abort();
       },
       SqliteGraphRepository,
+      TEST_INDEXING_ADAPTERS,
       undefined,
       controller.signal,
     );
@@ -275,7 +278,14 @@ describe("runIndexWorkerTask cancellation (the worker side of a cancelled index 
     const dir = makeTempDir("causoryn-job-uncancelled-");
     const dbPath = path.join(dir, "index.sqlite");
     const controller = new AbortController();
-    const summary = await runIndexWorkerTask(payload(dbPath), undefined, SqliteGraphRepository, undefined, controller.signal);
+    const summary = await runIndexWorkerTask(
+      payload(dbPath),
+      undefined,
+      SqliteGraphRepository,
+      TEST_INDEXING_ADAPTERS,
+      undefined,
+      controller.signal,
+    );
     expect(summary.published).toBe(true);
     expect(latestPublished(dbPath)).toBeDefined();
   });
@@ -286,7 +296,14 @@ describe("runIndexWorkerTask cancellation (the worker side of a cancelled index 
     const controller = new AbortController();
     controller.abort();
     await expect(
-      runIndexWorkerTask(payload(dbPath), undefined, SqliteGraphRepository, undefined, controller.signal),
+      runIndexWorkerTask(
+        payload(dbPath),
+        undefined,
+        SqliteGraphRepository,
+        TEST_INDEXING_ADAPTERS,
+        undefined,
+        controller.signal,
+      ),
     ).rejects.toThrow(/cancelled/);
     expect(latestPublished(dbPath)).toBeUndefined();
   });

@@ -20,11 +20,11 @@ import {
   type IndexWorkerServiceConfig,
 } from "./index-service.js";
 import type {
+  IndexWorkerCancelRequest,
   IndexWorkerMessage,
   IndexWorkerResultSummary,
   IndexWorkerTaskInput,
-} from "./index-worker.js";
-import type { IndexWorkerCancelRequest } from "./index-worker-core.js";
+} from "./index-worker-core.js";
 import { SIDECAR_CANCEL_GRACE_MS, trackSidecarWorker } from "./index-worker-sidecars.js";
 
 /**

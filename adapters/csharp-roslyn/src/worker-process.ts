@@ -14,14 +14,9 @@
  */
 import { dirname } from "node:path";
 import {
-  buildAllowlistedWorkerEnv,
+  executeSidecarAnalyze,
   isFullyQualifiedPath,
   isWithinUntrustedRoots,
-  collectUntrustedRoots,
-  resolveWorkerCommand,
-  runLineJsonWorker,
-  withSanitizedPath,
-  workerUnavailable,
   type WorkerRunOutcome,
 } from "@causoryn/sidecar-ipc";
 import {
@@ -94,30 +89,17 @@ export function withValidatedDotnetRoot(
 export function runWorkerAnalyze(
   input: RunWorkerAnalyzeInput,
 ): Promise<WorkerRunOutcome> {
-  if (!isFullyQualifiedPath(input.workerDllPath)) {
-    return Promise.resolve(
-      workerUnavailable(
-        `worker process was not started: the worker DLL path must be absolute (got: ${input.workerDllPath})`,
-      ),
-    );
-  }
-  const untrustedRoots = collectUntrustedRoots(input.untrustedRoots ?? []);
-  const env = withSanitizedPath(
-    withValidatedDotnetRoot(
-      buildAllowlistedWorkerEnv(WORKER_ENV_ALLOWLIST, DOTNET_ISOLATION_ENV_OVERRIDES),
-      input.untrustedRoots ?? [],
-    ),
-    untrustedRoots,
-  );
-  // Absolute executable: a bare name would be searched in the cwd first on Windows.
-  const resolved = resolveWorkerCommand(input.dotnetCommand, env, untrustedRoots);
-  if ("detail" in resolved) {
-    return Promise.resolve(workerUnavailable(resolved.detail));
-  }
-  return runLineJsonWorker({
-    command: resolved.command,
+  const workspaceRoots = input.untrustedRoots ?? [];
+  return executeSidecarAnalyze({
+    requiredAbsolutePaths: [
+      { value: input.workerDllPath, label: "worker DLL path" },
+    ],
+    envAllowlist: WORKER_ENV_ALLOWLIST,
+    envOverrides: DOTNET_ISOLATION_ENV_OVERRIDES,
+    untrustedRoots: workspaceRoots,
+    transformEnv: (env) => withValidatedDotnetRoot(env, workspaceRoots),
+    command: { kind: "resolve", command: input.dotnetCommand },
     args: ["exec", input.workerDllPath],
-    env,
     cwd: dirname(input.workerDllPath),
     requestPayload: input.requestPayload,
     requestTimeoutMs: input.requestTimeoutMs,

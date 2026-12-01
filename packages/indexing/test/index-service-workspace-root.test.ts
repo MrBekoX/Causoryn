@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+
+import { InMemoryGraphRepository } from "@causoryn/graph";
+import { WorkspaceAccessPolicy } from "@causoryn/workspace";
+
+import { IndexService } from "../src/index.js";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 /**
  * Hardening wiring: the Python, Go and Rust adapters exclude PATH entries that
@@ -13,48 +19,9 @@ import { describe, expect, it, vi } from "vitest";
  * full-pipeline adapter call receives the canonical workspace root.
  */
 
-const captured: Record<string, string | undefined> = {};
-
-vi.mock("@causoryn/adapter-python", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@causoryn/adapter-python")>();
-  return {
-    ...actual,
-    analyzePythonWorkspace: async (input: Parameters<typeof actual.analyzePythonWorkspace>[0]) => {
-      captured["python"] = input.workspaceRoot;
-      return actual.analyzePythonWorkspace({ ...input, options: { ...input.options, pythonCommand: "__missing_python__" } });
-    },
-  };
-});
-vi.mock("@causoryn/adapter-go", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@causoryn/adapter-go")>();
-  return {
-    ...actual,
-    analyzeGoWorkspace: async (input: Parameters<typeof actual.analyzeGoWorkspace>[0]) => {
-      captured["go"] = input.workspaceRoot;
-      return actual.analyzeGoWorkspace({ ...input, options: { ...input.options, goBinaryPath: "__missing_go__", goWorkerBinaryPath: "__missing_go_worker__" } });
-    },
-  };
-});
-vi.mock("@causoryn/adapter-rust", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@causoryn/adapter-rust")>();
-  return {
-    ...actual,
-    analyzeRustWorkspace: async (input: Parameters<typeof actual.analyzeRustWorkspace>[0]) => {
-      captured["rust"] = input.workspaceRoot;
-      return {
-        ...(await actual.analyzeRustWorkspace({ ...input, files: [] })),
-      };
-    },
-  };
-});
-
-import { InMemoryGraphRepository } from "@causoryn/graph";
-import { WorkspaceAccessPolicy } from "@causoryn/workspace";
-
-import { IndexService } from "../src/index.js";
-
 describe("IndexService passes the workspace root to sidecar adapters", () => {
   it("python, go and rust adapter calls receive the canonical workspace root", async () => {
+    const captured: Record<string, string | undefined> = {};
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), "causoryn-wsroot-")));
     try {
       writeFileSync(path.join(root, "app.py"), "def main():\n    return 1\n", "utf8");
@@ -65,6 +32,40 @@ describe("IndexService passes the workspace root to sidecar adapters", () => {
         workspaceId: "wsroot",
         policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
         repository: new InMemoryGraphRepository(),
+        adapters: {
+          ...TEST_INDEXING_ADAPTERS,
+          python: {
+            ...TEST_INDEXING_ADAPTERS.python,
+            analyzeWorkspace: async (input) => {
+              captured["python"] = input.workspaceRoot;
+              return TEST_INDEXING_ADAPTERS.python.analyzeWorkspace({
+                ...input,
+                options: { ...input.options, pythonCommand: "__missing_python__" },
+              });
+            },
+          },
+          go: {
+            ...TEST_INDEXING_ADAPTERS.go,
+            analyzeWorkspace: async (input) => {
+              captured["go"] = input.workspaceRoot;
+              return TEST_INDEXING_ADAPTERS.go.analyzeWorkspace({
+                ...input,
+                options: {
+                  ...input.options,
+                  goBinaryPath: "__missing_go__",
+                  goWorkerBinaryPath: "__missing_go_worker__",
+                },
+              });
+            },
+          },
+          rust: {
+            ...TEST_INDEXING_ADAPTERS.rust,
+            analyzeWorkspace: async (input) => {
+              captured["rust"] = input.workspaceRoot;
+              return TEST_INDEXING_ADAPTERS.rust.analyzeWorkspace({ ...input, files: [] });
+            },
+          },
+        },
         clock: () => "2026-11-24T00:00:00.000Z",
         limits: { maxFiles: 1_000 },
       });

@@ -10,6 +10,7 @@ import { SqliteGraphRepository } from "@causoryn/storage-sqlite";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
 import { IndexJobManager, IndexService } from "../src/index.js";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 /**
  * A cancelled index job never publishes (security finding F33, follow-up).
@@ -91,6 +92,7 @@ describe("a cancelled index job publishes nothing, even from its last synchronou
         workspaceId: WS,
         policy,
         repository,
+        adapters: TEST_INDEXING_ADAPTERS,
         clock,
         limits: { maxFiles: 1_000 },
       });
@@ -157,6 +159,7 @@ describe("IndexService isCancelled (the job side of the cancel flag)", { timeout
       workspaceId: WS,
       policy: WorkspaceAccessPolicy.create({ allowRoots: [TS_FIXTURE_ROOT] }),
       repository,
+      adapters: TEST_INDEXING_ADAPTERS,
       clock,
       limits: { maxFiles: 1_000 },
       isCancelled: () => cancelled,
@@ -190,6 +193,7 @@ describe("IndexService isCancelled (the job side of the cancel flag)", { timeout
       workspaceId: WS,
       policy: WorkspaceAccessPolicy.create({ allowRoots: [TS_FIXTURE_ROOT] }),
       repository,
+      adapters: TEST_INDEXING_ADAPTERS,
       clock,
       limits: { maxFiles: 1_000 },
       isCancelled: () => {
@@ -213,6 +217,7 @@ describe("IndexService isCancelled (the job side of the cancel flag)", { timeout
       workspaceId: WS,
       policy: WorkspaceAccessPolicy.create({ allowRoots: [TS_FIXTURE_ROOT] }),
       repository,
+      adapters: TEST_INDEXING_ADAPTERS,
       clock,
       limits: { maxFiles: 1_000 },
       isCancelled: () => false,
@@ -266,7 +271,7 @@ describe("a cancelled index job leaves the files table as it was", { timeout: 12
         repository.close();
       });
       const policy = WorkspaceAccessPolicy.create({ allowRoots: [root] });
-      const indexService = new IndexService({ workspaceId: WS, policy, repository, clock, limits: { maxFiles: 1_000 } });
+      const indexService = new IndexService({ workspaceId: WS, policy, repository, adapters: TEST_INDEXING_ADAPTERS, clock, limits: { maxFiles: 1_000 } });
       const first = await indexService.runIndexAsync(root);
       expect(first.published).toBe(true);
       const publishedHashes = fileHashes(repository);
@@ -318,7 +323,7 @@ describe("a cancelled index job leaves the files table as it was", { timeout: 12
       repository.close();
     });
     const policy = WorkspaceAccessPolicy.create({ allowRoots: [root] });
-    const first = await new IndexService({ workspaceId: WS, policy, repository, clock, limits: { maxFiles: 1_000 } }).runIndexAsync(
+    const first = await new IndexService({ workspaceId: WS, policy, repository, adapters: TEST_INDEXING_ADAPTERS, clock, limits: { maxFiles: 1_000 } }).runIndexAsync(
       root,
     );
     const publishedHashes = fileHashes(repository);
@@ -329,6 +334,7 @@ describe("a cancelled index job leaves the files table as it was", { timeout: 12
       workspaceId: WS,
       policy,
       repository,
+      adapters: TEST_INDEXING_ADAPTERS,
       clock,
       limits: { maxFiles: 1_000 },
       isCancelled: () => cancelled,
@@ -346,6 +352,7 @@ describe("a cancelled index job leaves the files table as it was", { timeout: 12
       workspaceId: WS,
       policy,
       repository,
+      adapters: TEST_INDEXING_ADAPTERS,
       clock,
       limits: { maxFiles: 1_000 },
     }).runIncrementalIndexAsync(root, ["src/app.ts"]);

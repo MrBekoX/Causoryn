@@ -8,6 +8,7 @@ import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { IndexService, type IndexServiceOptions } from "../src/index.js";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 /**
  * Two follow-ups to the truncated-response rule (a worker diagnostic that names
@@ -97,6 +98,7 @@ function makeService(root: string, repository: SqliteGraphRepository, analyzeCSh
     workspaceId: WS,
     policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
     repository,
+    adapters: TEST_INDEXING_ADAPTERS,
     clock: () => NOW,
     limits: { maxFiles: 1_000 },
     csharp: { analyzeCSharp },
@@ -165,6 +167,7 @@ describe("file-facts cache with the real Python worker", () => {
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
         repository,
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => NOW,
         limits: { maxFiles: 1_000 },
         // The response budget is reached only after a long analysis; slow CI

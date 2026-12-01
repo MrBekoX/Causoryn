@@ -48,8 +48,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   ANALYZER_FINGERPRINT_SCHEMA_VERSION,
   buildAnalyzerFingerprint,
+  buildIndexedAdapters,
   extractRoslynRefPackContext,
-  INDEXED_ADAPTERS,
   INDEXING_VERSION,
   IndexJobManager,
   IndexService,
@@ -59,6 +59,7 @@ import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { InMemoryGraphRepository } from "@causoryn/graph";
 import { snapshotCanonicalJson } from "@causoryn/domain";
 import { buildRoslynWorkerBinary } from "../../../tests/roslyn-worker-build.js";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -132,6 +133,7 @@ function makeService(
     workspaceId,
     policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
     repository,
+    adapters: TEST_INDEXING_ADAPTERS,
     clock: () => FIXED_NOW,
     limits: { maxFiles: 50_000 },
     ...(csharp === undefined ? {} : { csharp }),
@@ -578,6 +580,7 @@ describe("IndexService.runIndex — senkron koşum C# derin analiz yürütmez (B
         workspaceId: "b9-auth",
         policy: WorkspaceAccessPolicy.create({ allowRoots: [] }),
         repository: new InMemoryGraphRepository(),
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => FIXED_NOW,
         limits: { maxFiles: 50_000 },
       });
@@ -599,20 +602,18 @@ describe("IndexService.runIndex — senkron koşum C# derin analiz yürütmez (B
 /* get_capabilities yüzeyi: INDEXED_ADAPTERS metadata'sı                */
 /* ------------------------------------------------------------------ */
 
-describe("INDEXED_ADAPTERS — beş adapter kaydı (get_capabilities yüzeyi)", () => {
+describe("buildIndexedAdapters — beş adapter kaydı (get_capabilities yüzeyi)", () => {
   it("csharp-roslyn kaydı gerçek yeteneklerle + TS kaydı değişmedi", () => {
-    // M2 ile python/go/rust sidecar kayıtları eklendi (toplam 5; dil
-    // metadata sözleşmesi index-service-multilang.test.ts'te ayrıca
-    // doğrulanır). Kayıt sırası korunur: TS, C#, python, go, rust.
-    expect(INDEXED_ADAPTERS).toHaveLength(5);
-    const ts = INDEXED_ADAPTERS.find((a) => a.language === "typescript");
+    const indexedAdapters = buildIndexedAdapters(TEST_INDEXING_ADAPTERS);
+    expect(indexedAdapters).toHaveLength(5);
+    const ts = indexedAdapters.find((a) => a.language === "typescript");
     expect(ts).toBeDefined();
     expect(ts?.analyzerId).toBe("ts-adapter");
     expect(ts?.version).toBe("0.1.0");
     expect(ts?.source).toBe("adapters/typescript");
     expect(ts?.levels.frameworkLinkers).toBe("express+nextjs");
 
-    const cs = INDEXED_ADAPTERS.find((a) => a.language === "csharp");
+    const cs = indexedAdapters.find((a) => a.language === "csharp");
     expect(cs).toBeDefined();
     expect(cs?.analyzerId).toBe("roslyn-worker");
     expect(cs?.version).toBe("0.1.0");
@@ -891,6 +892,7 @@ describe("runIndexAsync — adapter sözleşme dışı hatasında files tablosu 
         workspaceId: "b9-seam",
         policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
         repository,
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => FIXED_NOW,
         limits: { maxFiles: 50_000 },
         csharp: {

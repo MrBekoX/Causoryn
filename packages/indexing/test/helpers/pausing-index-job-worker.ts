@@ -6,6 +6,7 @@ import { SqliteGraphRepository } from "@causoryn/storage-sqlite";
 
 import { runIndexWorkerTask, type IndexWorkerTaskInput } from "../../src/index-worker-core.js";
 import { serveIndexJob } from "../../src/index-worker-serve.js";
+import { createTestIndexingAdapters } from "./default-adapters.js";
 
 /**
  * Index job worker entry for the cancellation tests: the real job protocol
@@ -48,6 +49,7 @@ if (parentPort !== null) {
         }
       },
       SqliteGraphRepository,
+      createTestIndexingAdapters(),
       hooks.onLeaseEvent,
       hooks.signal,
     ),

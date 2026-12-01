@@ -2,45 +2,21 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
-
-/**
- * Denetim bulgusu (düşük, davranışsal): senkron runPipeline envanter
- * mutabakatını (files tablosu upsert) TS adapter koşumundan ÖNCE yapıyordu;
- * async yol aynı tehlikeyi bilinçli olarak tersine çevirmişti (adapter
- * hatasından SONRA mutabakat; aksi hâlde güncellenen files tablosu sonraki
- * incremental koşumu "değişiklik yok" no-op'una itip bayat graph'ı korur —
- * B10 denetim bulgusu testi). Bu dosya iki koşum yolunun aynı sıralama
- * sözleşmesinde olduğunu zorlar: adapter sözleşme dışı fırlattığında
- * senkron yolda da envanter DOKUNULMAMIŞ kalmalı.
- *
- * Test seam: analyzeTypeScriptProgram modül mock'u (B10'un csharp.analyzeCSharp
- * enjeksiyon precedansıyla aynı kural — prod varsayılan dokunulmaz).
- */
-
-const FIXED_NOW = "2026-11-05T00:00:00.000Z";
-
-vi.mock("@causoryn/adapter-typescript", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@causoryn/adapter-typescript")>();
-  return {
-    ...actual,
-    analyzeTypeScriptProgram: () => {
-      throw new Error("sync-order-boom");
-    },
-  };
-});
+import { describe, expect, it } from "vitest";
 
 import { InMemoryGraphRepository } from "@causoryn/graph";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
 import { IndexService } from "../src/index.js";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
+
+const FIXED_NOW = "2026-11-05T00:00:00.000Z";
 
 describe("runIndex senkron yol — envanter mutabakatı adapter koşumundan SONRA (sıralama sözleşmesi)", () => {
   it("adapter sözleşme dışı throw → hata rethrow; files tablosu upsert YAPILMAMIŞ kalır", () => {
     const root = mkdtempSync(path.join(tmpdir(), "causoryn-sync-order-"));
     try {
-      // Analiz edilebilir tek TS dosyası: adapter mock'u her koşumda throw eder.
+      // Analiz edilebilir tek TS dosyası: enjekte edilen adapter portu her koşumda throw eder.
       mkdirSync(path.join(root, "src"), { recursive: true });
       writeFileSync(path.join(root, "src", "app.ts"), "export const x = 1;\n", "utf8");
 
@@ -49,6 +25,15 @@ describe("runIndex senkron yol — envanter mutabakatı adapter koşumundan SONR
         workspaceId: "sync-order",
         policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
         repository,
+        adapters: {
+          ...TEST_INDEXING_ADAPTERS,
+          typescript: {
+            ...TEST_INDEXING_ADAPTERS.typescript,
+            analyzeProgram: () => {
+              throw new Error("sync-order-boom");
+            },
+          },
+        },
         clock: () => FIXED_NOW,
         limits: { maxFiles: 50_000 },
       });

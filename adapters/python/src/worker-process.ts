@@ -17,13 +17,8 @@
  */
 import { dirname } from "node:path";
 import {
-  buildAllowlistedWorkerEnv,
-  isFullyQualifiedPath,
-  collectUntrustedRoots,
+  executeSidecarAnalyze,
   resolveWorkerCommand,
-  runLineJsonWorker,
-  withSanitizedPath,
-  workerUnavailable,
   type WorkerRunOutcome,
 } from "@causoryn/sidecar-ipc";
 import {
@@ -90,35 +85,27 @@ export interface RunWorkerAnalyzeInput {
 export function runWorkerAnalyze(
   input: RunWorkerAnalyzeInput,
 ): Promise<WorkerRunOutcome> {
-  if (!isFullyQualifiedPath(input.workerScriptPath)) {
-    return Promise.resolve(
-      workerUnavailable(
-        `worker process was not started: the worker script path must be absolute (got: ${input.workerScriptPath})`,
-      ),
-    );
-  }
-  const untrustedRoots = collectUntrustedRoots(input.untrustedRoots ?? []);
-  const env = withSanitizedPath(
-    buildAllowlistedWorkerEnv(WORKER_ENV_ALLOWLIST, {
-      PYTHONIOENCODING: WORKER_IO_ENCODING,
-    }),
-    untrustedRoots,
-  );
-  // Absolute executable: a bare name would be searched in the cwd first on Windows.
-  const resolved = resolvePythonWorkerCommand(
-    input.pythonCommand ?? DEFAULT_PYTHON_COMMAND,
-    (command) => resolveWorkerCommand(command, env, untrustedRoots),
-  );
-  if ("detail" in resolved) {
-    return Promise.resolve(workerUnavailable(resolved.detail));
-  }
-  return runLineJsonWorker({
-    command: resolved.command,
+  return executeSidecarAnalyze({
+    requiredAbsolutePaths: [
+      { value: input.workerScriptPath, label: "worker script path" },
+    ],
+    envAllowlist: WORKER_ENV_ALLOWLIST,
+    envOverrides: { PYTHONIOENCODING: WORKER_IO_ENCODING },
+    ...(input.untrustedRoots !== undefined
+      ? { untrustedRoots: input.untrustedRoots }
+      : {}),
+    command: {
+      kind: "custom",
+      resolve: ({ env, untrustedRoots }) =>
+        resolvePythonWorkerCommand(
+          input.pythonCommand ?? DEFAULT_PYTHON_COMMAND,
+          (command) => resolveWorkerCommand(command, env, untrustedRoots),
+        ),
+    },
     // "-I": isolated mode (ignores PYTHONPATH/PYTHON* env vars and omits cwd & user-site from sys.path)
     // "-B": disable __pycache__ bytecode writes (read-only discipline)
     // "-X utf8": enforce UTF-8 stdio/stderr on Windows even under -I
     args: ["-I", "-B", "-X", "utf8", input.workerScriptPath],
-    env,
     cwd: dirname(input.workerScriptPath),
     requestPayload: input.requestPayload,
     requestTimeoutMs: input.requestTimeoutMs,

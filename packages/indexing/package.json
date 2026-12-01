@@ -9,14 +9,16 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@causoryn/adapter-csharp-roslyn": "0.5.0",
-    "@causoryn/adapter-go": "0.5.0",
-    "@causoryn/adapter-python": "0.5.0",
-    "@causoryn/adapter-rust": "0.5.0",
-    "@causoryn/adapter-typescript": "0.5.0",
     "@causoryn/domain": "0.5.0",
     "@causoryn/graph": "0.5.0",
     "@causoryn/sidecar-ipc": "0.5.0",
     "@causoryn/workspace": "0.5.0"
+  },
+  "devDependencies": {
+    "@causoryn/adapter-csharp-roslyn": "0.5.0",
+    "@causoryn/adapter-go": "0.5.0",
+    "@causoryn/adapter-python": "0.5.0",
+    "@causoryn/adapter-rust": "0.5.0",
+    "@causoryn/adapter-typescript": "0.5.0"
   }
 }

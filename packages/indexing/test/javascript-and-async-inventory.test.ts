@@ -15,6 +15,7 @@ import {
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { InMemoryGraphRepository } from "@causoryn/graph";
 import { snapshotCanonicalJson } from "@causoryn/domain";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 const FIXED_NOW = "2026-11-23T00:00:00.000Z";
 
@@ -42,6 +43,7 @@ function makeService(
     workspaceId,
     policy,
     repository,
+    adapters: TEST_INDEXING_ADAPTERS,
     clock: () => FIXED_NOW,
     limits: { maxFiles },
   });

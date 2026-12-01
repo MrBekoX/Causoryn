@@ -8,6 +8,7 @@ import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { IndexService } from "../src/index.js";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 /**
  * A worker that hits its response budget (Go/Python/Roslyn RESPONSE_TRUNCATED,
@@ -54,6 +55,7 @@ describe("IndexService — a truncated worker response is not cached per file", 
         workspaceId: WS,
         policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
         repository,
+        adapters: TEST_INDEXING_ADAPTERS,
         clock: () => "2026-11-26T00:00:00.000Z",
         limits: { maxFiles: 1_000 },
         // The response budget is reached only after a long analysis; slow CI

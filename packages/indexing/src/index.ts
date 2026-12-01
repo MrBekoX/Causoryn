@@ -1,48 +1,30 @@
 /**
  * @causoryn/indexing — IndexCoordinator (Faz A dilimi, sprint-1 görev 6;
- * sprint-2 B9 çoklu dil entegrasyonu).
+ * sprint-2 B9 çoklu dil entegrasyonu; Wave 1 ADR-014 Ring 1 port inversiyonu).
  *
- * Pipeline: dosya envanteri (WorkspaceAccessPolicy ile) → dil adapter'ları
- * (TypeScript senkron, C# Roslyn worker async) → graph inşası (domain
- * deterministik ID'leri) → atomik snapshot publish (TŞ v2.1 §9, §25/4-5).
+ * Pipeline: dosya envanteri (WorkspaceAccessPolicy ile) → enjekte edilen
+ * `IndexingAdaptersPort` dil adapter'ları (TypeScript senkron, C#/Python/Go/Rust
+ * sidecar worker'lar async) → graph inşası (domain deterministik ID'leri) →
+ * atomik snapshot publish (TŞ v2.1 §9, §25/4-5).
  *
- * Bağımlılık sınırları (wiki/architecture.md): bu paket workspace/domain/
- * graph/adapter-typescript/adapter-csharp-roslyn + M2 ile adapter-python/
- * adapter-go/adapter-rust'e bağlıdır; MCP paketini import ETMEZ. Adapter
- * metadata'sı (analyzerId/version/levels) uygulama düzeyi bilgi olarak
- * buradan yayımlanır — mcp-server parser paketini doğrudan import etmez;
- * get_capabilities bu metadata'yı INDEXED_ADAPTERS üzerinden okur.
- *
- * Invalidation (FS watcher, 300–1000 ms debounce): `WorkspaceWatcher`
- * (sprint-2 B7). Sprint-2 B6: `IndexJobManager`, refresh_index tool'u için
- * `runIndex` pipeline'ını in-process async iş olarak sarmalar (TŞ §10.2).
- * Sprint-2 B9: `runIndexAsync`/`runIncrementalIndexAsync` — .cs dosyaları
- * analyzeCSharpWorkspace'e yönlendirilir; TS + C# TEK snapshot'a katılır;
- * analyzerFingerprint fp2 şeması (bkz. ./fingerprint.js) ref-pack sürümleri
- * + discovery kaynağı + ayarlar hash'ini taşır (README "Açık borç"
- * kapanışı).
+ * Bağımlılık sınırları (ADR-014): bu paket yalnızca `@causoryn/domain`
+ * (`@causoryn/domain/ports`), `@causoryn/graph`, `@causoryn/workspace` ve
+ * `@causoryn/sidecar-ipc` paketlerine bağlıdır; somut dil adapter
+ * paketlerini veya `@causoryn/mcp-server` paketini import ETMEZ. Somut
+ * adapter'lar Ring 3 composition root (`packages/mcp-server/src/composition`)
+ * tarafından enjekte edilir; get_capabilities metadata'sı `buildIndexedAdapters`
+ * ile bu porttan türetilir.
  */
-import {
-  TS_ADAPTER_ANALYZER_ID,
-  TS_ADAPTER_FRAMEWORK_LINKERS,
-  TS_ADAPTER_VERSION,
-} from "@causoryn/adapter-typescript";
-import {
-  CSHARP_ROSLYN_ADAPTER_ID,
-  CSHARP_ROSLYN_ADAPTER_VERSION,
-} from "@causoryn/adapter-csharp-roslyn";
-import {
-  GO_ADAPTER_ID,
-  GO_ADAPTER_VERSION,
-} from "@causoryn/adapter-go";
-import {
-  PYTHON_WORKER_ADAPTER_ID,
-  PYTHON_WORKER_ADAPTER_VERSION,
-} from "@causoryn/adapter-python";
-import {
-  RUST_ADAPTER_ID,
-  RUST_ADAPTER_VERSION,
-} from "@causoryn/adapter-rust";
+import type {
+  IndexedAdapterInfo,
+  IndexingAdaptersPort,
+} from "@causoryn/domain/ports";
+
+export type {
+  IndexedAdapterInfo,
+  IndexedAdapterLevels,
+  IndexingAdaptersPort,
+} from "@causoryn/domain/ports";
 
 export { IndexingError } from "./errors.js";
 export type { IndexingErrorCode } from "./errors.js";
@@ -76,6 +58,7 @@ export {
   markBuildLeaseActiveLocally,
 } from "./index-service.js";
 export type {
+  AnalyzeCSharpFunction,
   BuildLeaseEvent,
   BuildLeaseHeartbeatConnection,
   BuildLeaseInfo,
@@ -101,7 +84,11 @@ export type {
   PythonIndexOptions,
   RustIndexOptions,
 } from "./index-service.js";
-export { runIndexWorkerTask, startIndexWorker } from "./index-worker-core.js";
+export {
+  runIndexWorkerTask,
+  runInventoryAnalysisTask,
+  startIndexWorker,
+} from "./index-worker-core.js";
 export type {
   CloseableGraphRepository,
   IndexWorkerMessage,
@@ -151,122 +138,77 @@ export type {
 } from "./watcher.js";
 
 /**
- * Adapter linker beyanından türetilen metadata etiketi (denetim bulgusu 1
- * düzeltmesi): hiçbiri yoksa "yok", varsa '+' ile birleşik linker
- * kimlikleri (ör. "express+nextjs"). Sabit kopya TUTULMAZ — adapter'ın
- * TS_ADAPTER_FRAMEWORK_LINKERS beyanıyla birlikte sürüklenir; aksi halde
- * get_capabilities bayat "yok" değerini MCP yüzeyine taşır.
+ * Derives the five registered language adapter descriptors (`get_capabilities`
+ * surface contract) from an injected `IndexingAdaptersPort` (or its five
+ * adapter ports during composition-root construction) without importing any
+ * concrete language adapter package inside `@causoryn/indexing`.
  */
-const FRAMEWORK_LINKERS_LABEL =
-  TS_ADAPTER_FRAMEWORK_LINKERS.length === 0
-    ? "none"
-    : TS_ADAPTER_FRAMEWORK_LINKERS.join("+");
+export function buildIndexedAdapters(
+  adapters: Pick<
+    IndexingAdaptersPort,
+    "typescript" | "csharp" | "python" | "go" | "rust"
+  >,
+): readonly IndexedAdapterInfo[] {
+  const frameworkLinkersLabel =
+    adapters.typescript.frameworkLinkers.length === 0
+      ? "none"
+      : adapters.typescript.frameworkLinkers.join("+");
 
-/**
- * Adapter yetenek beyanı (uygulama düzeyi metadata; TŞ §7). Bu üç alan
- * get_capabilities yüzey sözleşmesidir: mcp-server bunları birebir
- * sunar (services.ts adapters map) ve yüzeyin ötesine geçen hiçbir
- * tüketicisi yoktur. Yüzey sözleşmesinde olmayan yetenek alanları
- * (ör. roslyn worker'ın routeDetection beyanı) BURADA beyan edilmez —
- * alan mcp-server (bu dilimin kapsamı dışı) yüzeyine taşınmadığı sürece
- * ölü metadata üretmemek için bilgisi adapter README'sinde yaşar
- * (denetim bulgusu). Yüzeye ekleme, mcp-server sahibinin dilimidir.
- */
-export interface IndexedAdapterLevels {
-  readonly astParse: string;
-  readonly symbolResolution: string;
-  /** "yok" veya '+' ile birleşik aktif linker kimlikleri (ör. "express+nextjs"). */
-  readonly frameworkLinkers: string;
+  return [
+    {
+      language: "typescript",
+      analyzerId: adapters.typescript.analyzerId,
+      version: adapters.typescript.version,
+      levels: {
+        astParse: "L1",
+        symbolResolution: "L2",
+        frameworkLinkers: frameworkLinkersLabel,
+      },
+      source: "adapters/typescript",
+    },
+    {
+      language: "csharp",
+      analyzerId: adapters.csharp.analyzerId,
+      version: adapters.csharp.version,
+      levels: {
+        astParse: "L1",
+        symbolResolution: "L2",
+        frameworkLinkers: "aspnet-core-route-attributes (L3)",
+      },
+      source: "adapters/csharp-roslyn",
+    },
+    {
+      language: "python",
+      analyzerId: adapters.python.analyzerId,
+      version: adapters.python.version,
+      levels: {
+        astParse: "L1",
+        symbolResolution: "L2",
+        frameworkLinkers: "decorator-route-pattern (L3)",
+      },
+      source: "adapters/python",
+    },
+    {
+      language: "go",
+      analyzerId: adapters.go.analyzerId,
+      version: adapters.go.version,
+      levels: {
+        astParse: "L1",
+        symbolResolution: "heuristic-only (no semantic L2)",
+        frameworkLinkers: "http-router-registration (L3)",
+      },
+      source: "adapters/go",
+    },
+    {
+      language: "rust",
+      analyzerId: adapters.rust.analyzerId,
+      version: adapters.rust.version,
+      levels: {
+        astParse: "L1",
+        symbolResolution: "heuristic-heavy",
+        frameworkLinkers: "attribute-macro-route (L3)",
+      },
+      source: "adapters/rust",
+    },
+  ];
 }
-
-export interface IndexedAdapterInfo {
-  readonly language: "typescript" | "csharp" | "python" | "go" | "rust";
-  readonly analyzerId: string;
-  readonly version: string;
-  readonly levels: IndexedAdapterLevels;
-  readonly source: string;
-}
-
-/**
- * Kayıtlı dil adapter'ları (get_capabilities bu metadata'yı sunar).
- * B9 ile csharp-roslyn kaydı eklendi: TŞ §7 seviye tablosu uyarınca
- * C#/.NET → "Roslyn sidecar: L2 + controller/minimal API L3" — worker
- * astParse (L1) + symbolResolution (L2) + ASP.NET Core route katmanı (L3:
- * controller öznitelikleri + minimal API Endpoint/ROUTES_TO, K-019(1))
- * üretir; L3 route yeteneği Python/Go/Rust ile tutarlı biçimde
- * `frameworkLinkers` alanında ("aspnet-core-route-attributes (L3)") taşınır.
- * Ayrıntı adapters/csharp-roslyn/README.md'dedir.
- *
- * M2 ile python/go/rust sidecar adapter kayıtları eklendi (TŞ §7, §23
- * dil planı). Dürüstlük notları (worker CapabilitiesOut beyanlarıyla
- * birebir; PROTOCOL.md v1):
- * - python: symbolResolution L2 (isim bağlamı: aynı modül verified,
- *   import heuristic); L3 dekoratör route katmanı ("python-decorator-
- *   route-pattern", worker.py:1026) frameworkLinkers alanında taşınır.
- * - go: worker symbolResolution=false beyan eder (go/types semantik
- *   çözümleme yok; package adı + benzersiz metot adı kuralları
- *   heuristic — cmd/worker/main.go:80); "L2" UYDURULMAZ, dürüst etiket
- *   yazılır. L3 route katmanı ("go-http-handlefunc-and-gin-echo-chi-
- *   registration-pattern").
- * - rust: syn tabanlı çözümleme heuristic-ağırlıklıdır (trait dispatch
- *   çözülemez, modül önekleri doğrulanmaz — PROTOCOL.md resolution
- *   tablosu); dürüst "heuristic-heavy" etiketi. L3 attribute-macro route
- *   katmanı ("rust-attribute-macro-route-pattern", protocol.rs:23).
- */
-export const INDEXED_ADAPTERS: readonly IndexedAdapterInfo[] = [
-  {
-    language: "typescript",
-    analyzerId: TS_ADAPTER_ANALYZER_ID,
-    version: TS_ADAPTER_VERSION,
-    levels: {
-      astParse: "L1",
-      symbolResolution: "L2",
-      frameworkLinkers: FRAMEWORK_LINKERS_LABEL,
-    },
-    source: "adapters/typescript",
-  },
-  {
-    language: "csharp",
-    analyzerId: CSHARP_ROSLYN_ADAPTER_ID,
-    version: CSHARP_ROSLYN_ADAPTER_VERSION,
-    levels: {
-      astParse: "L1",
-      symbolResolution: "L2",
-      frameworkLinkers: "aspnet-core-route-attributes (L3)",
-    },
-    source: "adapters/csharp-roslyn",
-  },
-  {
-    language: "python",
-    analyzerId: PYTHON_WORKER_ADAPTER_ID,
-    version: PYTHON_WORKER_ADAPTER_VERSION,
-    levels: {
-      astParse: "L1",
-      symbolResolution: "L2",
-      frameworkLinkers: "decorator-route-pattern (L3)",
-    },
-    source: "adapters/python",
-  },
-  {
-    language: "go",
-    analyzerId: GO_ADAPTER_ID,
-    version: GO_ADAPTER_VERSION,
-    levels: {
-      astParse: "L1",
-      symbolResolution: "heuristic-only (no semantic L2)",
-      frameworkLinkers: "http-router-registration (L3)",
-    },
-    source: "adapters/go",
-  },
-  {
-    language: "rust",
-    analyzerId: RUST_ADAPTER_ID,
-    version: RUST_ADAPTER_VERSION,
-    levels: {
-      astParse: "L1",
-      symbolResolution: "heuristic-heavy",
-      frameworkLinkers: "attribute-macro-route (L3)",
-    },
-    source: "adapters/rust",
-  },
-];

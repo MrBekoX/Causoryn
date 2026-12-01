@@ -1,17 +1,25 @@
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { sha256Hex, utf8Encode } from "@causoryn/domain";
+import { SqliteGraphRepository } from "@causoryn/storage-sqlite";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
 import { IndexingError } from "../src/errors.js";
+import { IndexJobManager, IndexService } from "../src/index.js";
 import {
   InventoryAnalysisWorkerError,
   runInventoryAnalysisInWorker,
   type InventoryAnalysisWorkerInput,
 } from "../src/index-worker-analysis.js";
+import {
+  TEST_INDEXING_ADAPTERS,
+  TEST_WORKER_ENTRY_PATH,
+} from "./helpers/default-adapters.js";
 
 /**
  * runInventoryAnalysisInWorker (the index worker's inventory analysis mode,
@@ -157,4 +165,76 @@ describe("runInventoryAnalysisInWorker", () => {
       (error: unknown) => error instanceof InventoryAnalysisWorkerError && error.failure === "unavailable",
     );
   });
+
+  it("test-worker-entry executes startIndexWorker(SqliteGraphRepository, adapters) in both inventory-analysis and index-job modes", async () => {
+    const root = makeTempDir("causoryn-worker-entry-e2e-");
+    const source = "export function greet(name: string): string { return name; }\n";
+    writeFileSync(path.join(root, "app.ts"), source, "utf8");
+    const policy = WorkspaceAccessPolicy.create({ allowRoots: [root] });
+
+    const analysis = await runInventoryAnalysisInWorker(
+      {
+        workspaceId: "worker-entry-analysis",
+        rootPath: root,
+        policyConfig: policy.config,
+        limits: { maxFiles: 10 },
+        entries: [
+          {
+            relativePath: "app.ts",
+            sizeBytes: Buffer.byteLength(source, "utf8"),
+            contentHash: sha256Hex(utf8Encode(source)),
+            content: source,
+          },
+        ],
+        fixedClockIso: "2026-01-01T00:00:00.000Z",
+      },
+      { maxHeapMb: 256, workerEntryPath: TEST_WORKER_ENTRY_PATH },
+    );
+    expect(analysis.state).toBe("ready");
+    expect(analysis.fileCount).toBe(1);
+    expect(analysis.contentSetJson).toContain("greet");
+
+    const dataDir = makeTempDir("causoryn-worker-entry-db-");
+    const dbPath = path.join(dataDir, "index.sqlite");
+    const repository = new SqliteGraphRepository(dbPath);
+    cleanups.push(() => repository.close());
+    const indexService = new IndexService({
+      workspaceId: "worker-entry-job",
+      policy,
+      repository,
+      adapters: TEST_INDEXING_ADAPTERS,
+      clock: () => "2026-01-01T00:00:00.000Z",
+      limits: { maxFiles: 10 },
+    });
+    const manager = new IndexJobManager({
+      indexService,
+      policy,
+      clock: () => "2026-01-01T00:00:00.000Z",
+      workerDbPath: dbPath,
+      workerEntryPath: TEST_WORKER_ENTRY_PATH,
+    });
+    cleanups.push(() => manager.close());
+    const job = manager.refreshIndex(root, { mode: "full" });
+    const done = await manager.waitForJob(job.jobId);
+    expect(done.status).toBe("done");
+    expect(done.executionMode).toBe("worker");
+    expect(done.published).toBe(true);
+  }, 60_000);
+
+  it("direct auto-start of src/index-worker.ts without a composition wrapper fails clearly", async () => {
+    const directWorkerPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "src",
+      "index-worker.ts",
+    );
+    await expect(
+      runInventoryAnalysisInWorker(input("ok"), { maxHeapMb: 128, workerEntryPath: directWorkerPath }),
+    ).rejects.toSatisfy(
+      (error: unknown) =>
+        error instanceof IndexingError &&
+        error.code === "indexing/internal" &&
+        error.message.includes("workerEntryPath"),
+    );
+  }, 30_000);
 });
