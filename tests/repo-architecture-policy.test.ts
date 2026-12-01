@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import {
   parseArchitecturePolicy,
   type ArchitectureBaseline,
   type ArchitecturePolicy,
+  type ForbiddenDependencyRule,
   type GuardFinding,
 } from "@causoryn/graph";
 
@@ -150,6 +151,11 @@ describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml
         makeNode("f-mcp", "File", "packages/mcp-server/src/server.ts"),
         makeNode("f-mcp-svc", "File", "packages/mcp-server/src/services-fake.ts"),
         makeNode("f-mcp-ctx", "File", "packages/mcp-server/src/context.ts"),
+        makeNode("f-mcp-tools", "File", "packages/mcp-server/src/tools/discover/map-system.ts"),
+        makeNode("f-mcp-ctx-dir", "File", "packages/mcp-server/src/context/stores.ts"),
+        makeNode("f-mcp-rt-dir", "File", "packages/mcp-server/src/runtime/cli-args.ts"),
+        makeNode("f-mcp-hist-dir", "File", "packages/mcp-server/src/history/commit-runner.ts"),
+        makeNode("f-mcp-ign-dir", "File", "packages/mcp-server/src/ignore/walks.ts"),
         makeNode("f-ts", "File", "adapters/typescript/src/analyzer.ts"),
         makeNode("f-idx", "File", "packages/indexing/src/index-service.ts"),
         makeNode("f-sql", "File", "packages/storage-sqlite/src/sqlite-repository.ts"),
@@ -173,6 +179,11 @@ describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml
         makeEdge("e-mcp-ts", "f-mcp", "f-ts"),
         makeEdge("e-mcp-svc-ts", "f-mcp-svc", "f-ts"),
         makeEdge("e-mcp-ctx-ts", "f-mcp-ctx", "f-ts"),
+        makeEdge("e-mcp-tools-ts", "f-mcp-tools", "f-ts"),
+        makeEdge("e-mcp-ctx-dir-ts", "f-mcp-ctx-dir", "f-ts"),
+        makeEdge("e-mcp-rt-dir-ts", "f-mcp-rt-dir", "f-ts"),
+        makeEdge("e-mcp-hist-dir-ts", "f-mcp-hist-dir", "f-ts"),
+        makeEdge("e-mcp-ign-dir-ts", "f-mcp-ign-dir", "f-ts"),
         makeEdge("e-sql-gr", "f-sql", "f-graph"),
         makeEdge("e-idx-ts", "f-idx", "f-ts"),
         makeEdge("e-cyc-1", "m-a", "m-b"),
@@ -193,11 +204,61 @@ describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml
     expect(ruleIds.has("workspace-no-graph")).toBe(true);
     expect(ruleIds.has("mcp-server-no-adapters")).toBe(true);
     expect(ruleIds.has("mcp-server-config-context-no-adapters")).toBe(true);
+    expect(ruleIds.has("mcp-server-tools-no-adapters")).toBe(true);
+    expect(ruleIds.has("mcp-server-context-dir-no-adapters")).toBe(true);
+    expect(ruleIds.has("mcp-server-runtime-dir-no-adapters")).toBe(true);
+    expect(ruleIds.has("mcp-server-history-dir-no-adapters")).toBe(true);
+    expect(ruleIds.has("mcp-server-ignore-dir-no-adapters")).toBe(true);
     expect(ruleIds.has("storage-sqlite-no-graph")).toBe(true);
     expect(ruleIds.has("indexing-no-adapters")).toBe(true);
     expect(ruleIds.has("no-module-cycles")).toBe(true);
     expect(result.suppressedCount).toBe(0);
-    expect(result.unsuppressedCount).toBe(14);
+    expect(result.unsuppressedCount).toBe(19);
+  });
+
+  it("covers every non-composition packages/mcp-server/src/**/*.ts file with an adapters/** forbidden-dependency rule", () => {
+    const policy = parseArchitecturePolicy(readFileSync(RULES_PATH, "utf8"));
+    const adapterForbidRules = policy.rules.filter(
+      (rule): rule is ForbiddenDependencyRule =>
+        rule.type === "forbidden-dependency" &&
+        rule.to.source === "adapters/**" &&
+        rule.from.source.startsWith("packages/mcp-server/src/"),
+    );
+
+    const mcpSrcDir = path.join(REPO_ROOT, "packages", "mcp-server", "src");
+    const tsFiles: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+          tsFiles.push(path.relative(REPO_ROOT, full).replace(/\\/g, "/"));
+        }
+      }
+    };
+    walk(mcpSrcDir);
+    expect(tsFiles.length).toBeGreaterThan(20);
+
+    for (const relPath of tsFiles) {
+      const isCompositionRoot =
+        relPath.startsWith("packages/mcp-server/src/composition/") ||
+        relPath === "packages/mcp-server/src/index-worker-entry.ts";
+      const matchingRuleIds = adapterForbidRules
+        .filter((rule) => rule.from.matches(relPath))
+        .map((rule) => rule.id);
+      if (isCompositionRoot) {
+        expect(
+          matchingRuleIds,
+          `Composition root ${relPath} must remain allowed to import adapters/**`,
+        ).toEqual([]);
+      } else {
+        expect(
+          matchingRuleIds.length,
+          `Non-composition mcp-server module ${relPath} must be covered by an adapters/** forbidden-dependency rule`,
+        ).toBeGreaterThan(0);
+      }
+    }
   });
 
   it("allows valid inward edges, ADR-014 composition root adapter edges, and sidecar-ipc -> workspace/src/exec", () => {

@@ -1,0 +1,332 @@
+import type {
+  GraphNode,
+  SnapshotEdgeInput,
+  SnapshotNodeInput,
+} from "@causoryn/domain";
+import type {
+  CSharpAdapterPortResult,
+  GoAdapterPortResult,
+  PublishableState,
+  PythonAdapterPortResult,
+  RustAdapterPortResult,
+} from "@causoryn/domain/ports";
+
+import {
+  buildAsyncRunFingerprint,
+  buildFullRunFileFactMaps,
+  collectSidecarDiagnostics,
+  runCSharpAdapter,
+  runGoAdapter,
+  runPythonAdapter,
+  runRustAdapter,
+} from "./adapter-dispatch.js";
+import { countPathlessDiagnostic } from "./file-facts.js";
+import type { PipelineRuntime } from "./full-pipeline-sync.js";
+import { addAdapterGraph, appendAll } from "./graph-assembly.js";
+import {
+  isFileFactStore,
+  type ActiveBuildLeaseHandle,
+  type IndexDiagnostic,
+  type IndexRunOptions,
+  type IndexRunResult,
+  type PreparedRun,
+} from "./index-service-types.js";
+import { yieldToEventLoop } from "./inventory.js";
+import { countLanguageEntries } from "./inventory-planner.js";
+
+/**
+ * TAM pipeline (runIndexAsync/runIncrementalIndexAsync gövdesi; B9+M2).
+ * .cs dosyaları analyzeCSharpWorkspace'e; .py/.go/.rs dosyaları ilgili
+ * analyzeXWorkspace'e yönlendirilir; beş dilin çıktısı TEK build'e
+ * katılır (dangling yok — cross-boundary sözleşmesi). Bir worker
+ * kullanılamazsa ilgili adapter L0/L1'e düşer (motor çökmez; diğer
+ * dillerin analizi yaşar); partial + explicit warning ile yayımlanır.
+ */
+export async function runAsyncFullPipeline(
+  runtime: PipelineRuntime,
+  prepared: PreparedRun,
+  options: IndexRunOptions = {},
+  claimedLease?: ActiveBuildLeaseHandle | null,
+): Promise<IndexRunResult> {
+  const { dispatch, publisher } = runtime;
+  const {
+    canonicalRoot,
+    entries,
+    tsEntries,
+    tsConfigEntries,
+    csEntries,
+    pyEntries,
+    goEntries,
+    goModEntries,
+    rsEntries,
+  } = prepared;
+  const warnings: string[] = [];
+  const diagnostics: IndexDiagnostic[] = [];
+  /** Diagnostics without a file, per language of the adapter that reported them. */
+  const pathlessByLanguage = new Map<string, number>();
+  const contentHashByPath = new Map<string, string>(
+    entries.map((entry) => [entry.relativePath, entry.contentHash]),
+  );
+  const totalLangFiles = countLanguageEntries(prepared);
+  let completedLangFiles = 0;
+
+  if (totalLangFiles > 0) {
+    options.onProgress?.({
+      phase: "analyzing",
+      completed: 0,
+      total: totalLangFiles,
+      message: `Analyzing ${String(totalLangFiles)} source files`,
+    });
+  }
+
+  // Sıralama sözleşmesi (denetim bulgusu): adapter koşumları files
+  // upsert'lerinden ÖNCE yapılır.
+  let tsState: "ready" | "partial" = "ready";
+  let tsNodes: readonly SnapshotNodeInput[] = [];
+  let tsEdges: readonly SnapshotEdgeInput[] = [];
+  if (tsEntries.length > 0) {
+    await yieldToEventLoop();
+    const adapterResult = dispatch.adapters.typescript.analyzeProgram({
+      workspaceId: dispatch.workspaceId,
+      rootDir: canonicalRoot,
+      sources: tsEntries.map((entry) => ({
+        relativePath: entry.relativePath,
+        content: entry.content,
+      })),
+      configFiles: tsConfigEntries.map((entry) => ({
+        relativePath: entry.relativePath,
+        content: entry.content,
+      })),
+    });
+    tsState = adapterResult.state;
+    tsNodes = adapterResult.nodes;
+    tsEdges = adapterResult.edges;
+    for (const diagnostic of adapterResult.diagnostics) {
+      const converted: IndexDiagnostic = {
+        relativePath: diagnostic.relativePath,
+        code: diagnostic.code,
+        message: diagnostic.message,
+        line: diagnostic.line,
+      };
+      diagnostics.push(converted);
+      countPathlessDiagnostic(pathlessByLanguage, "typescript", converted);
+      warnings.push(
+        `diagnostic: ${converted.relativePath}:${String(converted.line)} ${converted.code} ${converted.message}`,
+      );
+    }
+    appendAll(warnings, adapterResult.warnings);
+    completedLangFiles += tsEntries.length;
+    options.onProgress?.({
+      phase: "analyzing",
+      completed: completedLangFiles,
+      total: totalLangFiles,
+      message: `Analyzed ${String(tsEntries.length)} TypeScript/JavaScript files`,
+    });
+    await yieldToEventLoop();
+  }
+
+  let csharpResult: CSharpAdapterPortResult | undefined;
+  if (csEntries.length > 0) {
+    csharpResult = await runCSharpAdapter(dispatch, canonicalRoot, csEntries);
+    collectSidecarDiagnostics("csharp", csharpResult, warnings, diagnostics, pathlessByLanguage);
+  }
+
+  // M2: python/go/rust adapter koşumları (sıra sabittir: python, go, rust).
+  let pythonResult: PythonAdapterPortResult | undefined;
+  if (pyEntries.length > 0) {
+    pythonResult = await runPythonAdapter(dispatch, canonicalRoot, pyEntries);
+    collectSidecarDiagnostics("python", pythonResult, warnings, diagnostics, pathlessByLanguage);
+  }
+  let goResult: GoAdapterPortResult | undefined;
+  if (goEntries.length > 0) {
+    goResult = await runGoAdapter(dispatch, canonicalRoot, goEntries, goModEntries);
+    collectSidecarDiagnostics("go", goResult, warnings, diagnostics, pathlessByLanguage);
+  }
+  let rustResult: RustAdapterPortResult | undefined;
+  if (rsEntries.length > 0) {
+    rustResult = await runRustAdapter(dispatch, canonicalRoot, rsEntries);
+    collectSidecarDiagnostics("rust", rustResult, warnings, diagnostics, pathlessByLanguage);
+  }
+
+  const createdAt = publisher.clock();
+  const fingerprint = buildAsyncRunFingerprint(dispatch, prepared, {
+    csharpResult,
+    pythonResult,
+    goResult,
+    rustResult,
+  });
+
+  await yieldToEventLoop();
+  const buildAttempt = publisher.openBuildOrRecover(
+    entries,
+    fingerprint,
+    createdAt,
+    entries.length,
+    tsEntries.length,
+    csEntries.length,
+    warnings,
+    diagnostics,
+    claimedLease,
+  );
+  if (buildAttempt.kind === "reused") {
+    return buildAttempt.result;
+  }
+  const { opened, activeLease } = buildAttempt;
+
+  options.onProgress?.({
+    phase: "building",
+    completed: totalLangFiles,
+    total: totalLangFiles,
+    message: "Building snapshot graph",
+  });
+
+  try {
+    let finalState: PublishableState = "ready";
+    let emptyLanguageRun = false;
+    try {
+      publisher.syncInventoryRecordsForBuild(opened.buildId, entries);
+
+      if (
+        tsEntries.length === 0 &&
+        csEntries.length === 0 &&
+        pyEntries.length === 0 &&
+        goEntries.length === 0 &&
+        rsEntries.length === 0
+      ) {
+        warnings.push(
+          "the workspace contains no analyzable TypeScript/TSX/C#/Python/Go/Rust sources; coverage is zero (published as partial)",
+        );
+        for (const entry of entries) {
+          warnings.push(`file is in the inventory but outside every language adapter: ${entry.relativePath}`);
+        }
+        emptyLanguageRun = true;
+      } else {
+        const nodeByKey = new Map<string, GraphNode>();
+        let state: PublishableState = "ready";
+
+        publisher.withTransaction(() => {
+          if (tsEntries.length > 0) {
+            addAdapterGraph(
+              publisher.repository,
+              publisher.workspaceId,
+              opened.buildId,
+              opened.workspaceNode,
+              {
+                analyzerId: dispatch.adapters.typescript.analyzerId,
+                analyzerVersion: dispatch.adapters.typescript.version,
+                state: tsState,
+                nodes: tsNodes,
+                edges: tsEdges,
+                evidence: [],
+              },
+              contentHashByPath,
+              nodeByKey,
+            );
+          }
+          for (const result of [csharpResult, pythonResult, goResult, rustResult]) {
+            if (result === undefined) continue;
+            addAdapterGraph(
+              publisher.repository,
+              publisher.workspaceId,
+              opened.buildId,
+              opened.workspaceNode,
+              {
+                analyzerId: result.analyzerId,
+                analyzerVersion: result.analyzerVersion,
+                state: result.state,
+                nodes: result.nodes,
+                edges: result.edges,
+                evidence: result.evidence,
+              },
+              contentHashByPath,
+              nodeByKey,
+            );
+            if (result.state !== "ready") state = "partial";
+          }
+        });
+        if (tsState !== "ready") state = "partial";
+        if (diagnostics.length > 0) state = "partial";
+        finalState = state;
+
+        if (isFileFactStore(publisher.repository)) {
+          const factMaps = buildFullRunFileFactMaps({
+            workspaceId: publisher.workspaceId,
+            fingerprint,
+            createdAt,
+            prepared,
+            tsNodes,
+            tsEdges,
+            csharpResult,
+            pythonResult,
+            goResult,
+            rustResult,
+          });
+          const currentLangPaths = new Set<string>([
+            ...tsEntries.map((e) => e.relativePath),
+            ...csEntries.map((e) => e.relativePath),
+            ...pyEntries.map((e) => e.relativePath),
+            ...goEntries.map((e) => e.relativePath),
+            ...rsEntries.map((e) => e.relativePath),
+          ]);
+          publisher.persistFileFactsForBuild(
+            currentLangPaths,
+            factMaps,
+            diagnostics,
+            pathlessByLanguage,
+          );
+        }
+      }
+    } catch (error) {
+      publisher.failBuild(opened.buildId, error);
+    }
+
+    options.onProgress?.({
+      phase: "publishing",
+      completed: totalLangFiles,
+      total: totalLangFiles,
+      message: "Publishing snapshot",
+    });
+    if (emptyLanguageRun) {
+      const emptyResult = publisher.finalizePublish(
+        opened.buildId,
+        "partial",
+        entries.length,
+        0,
+        0,
+        warnings,
+        [],
+        { reanalyzedFiles: 0, cachedFiles: 0, earlyCutoffApplied: false },
+      );
+      options.onProgress?.({
+        phase: "done",
+        completed: 0,
+        total: 0,
+        message: `Published partial snapshot ${emptyResult.snapshotId}`,
+      });
+      return emptyResult;
+    }
+    const result = publisher.finalizePublish(
+      opened.buildId,
+      finalState,
+      entries.length,
+      tsEntries.length,
+      csEntries.length,
+      warnings,
+      diagnostics,
+      {
+        reanalyzedFiles: totalLangFiles,
+        cachedFiles: 0,
+        earlyCutoffApplied: false,
+      },
+    );
+    options.onProgress?.({
+      phase: "done",
+      completed: totalLangFiles,
+      total: totalLangFiles,
+      message: `Published snapshot ${result.snapshotId}`,
+    });
+    return result;
+  } finally {
+    activeLease?.release();
+  }
+}

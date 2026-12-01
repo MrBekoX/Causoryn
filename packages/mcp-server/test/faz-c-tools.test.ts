@@ -38,7 +38,7 @@ import {
 } from "../src/index.js";
 import type { CausorynContext } from "../src/index.js";
 import { GraphRepositoryError } from "@causoryn/domain/ports";
-import { graphErrorToToolError } from "../src/services-architecture.js";
+import { graphErrorToToolError } from "../src/index.js";
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

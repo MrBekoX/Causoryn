@@ -8,7 +8,7 @@
  * - `eslint.config.js`: deep-import bans, 4-ring `no-restricted-imports`
  *   boundaries, and `max-lines` enforcement via ESLint's `lintText` API.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -273,6 +273,11 @@ describe("eslint.config.js — 4-ring Onion boundaries, deep-import ban, and max
       ["adapters/typescript/src/__fake.ts", 'import { s } from "@causoryn/indexing";\nexport const x = s;\n'],
       ["packages/mcp-server/src/services-fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
       ["packages/mcp-server/src/__fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
+      ["packages/mcp-server/src/tools/discover/__fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
+      ["packages/mcp-server/src/context/__fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
+      ["packages/mcp-server/src/runtime/__fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
+      ["packages/mcp-server/src/history/__fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
+      ["packages/mcp-server/src/ignore/__fake.ts", 'import { s } from "@causoryn/adapter-typescript";\nexport const x = s;\n'],
       ["packages/mcp-server/src/composition/fake.ts", 'import { s } from "@causoryn/adapter-typescript/src/index.js";\nexport const x = s;\n'],
       ["packages/indexing/src/__fake.ts", 'import { s } from "@causoryn/domain/src/index.js";\nexport const x = s;\n'],
       ["packages/indexing/src/__fake.ts", 'import { s } from "@causoryn/domain/dist/index.js";\nexport const x = s;\n'],
@@ -307,6 +312,36 @@ describe("eslint.config.js — 4-ring Onion boundaries, deep-import ban, and max
     const bigCode = repeatLine("export const c_{i} = {i};", 501) + "\n";
     const msgs = await lintVirtual("packages/domain/src/__big.ts", bigCode);
     expect(msgs.some((m) => m.ruleId === "max-lines")).toBe(true);
+  });
+
+  it("enforces zero TS max-lines allowlist entries across every package and adapter source file", async () => {
+    const configSource = readFileSync(path.join(REPO_ROOT, "eslint.config.js"), "utf8");
+    expect(configSource).not.toContain("WAVE_0_MAX_LINES_ALLOWLIST");
+
+    const loaded = (await import(
+      new URL("../eslint.config.js", import.meta.url).href
+    )) as { default: ReadonlyArray<{ readonly rules?: Readonly<Record<string, unknown>> }> };
+    const maxLinesOffEntries = loaded.default.filter((entry) => {
+      const rule = entry.rules?.["max-lines"];
+      if (rule === "off" || rule === 0) return true;
+      return Array.isArray(rule) && (rule[0] === "off" || rule[0] === 0);
+    });
+    expect(maxLinesOffEntries).toEqual([]);
+
+    const bigCode = repeatLine("export const c_{i} = {i};", 501) + "\n";
+    for (const relPath of [
+      "packages/mcp-server/src/services.ts",
+      "packages/mcp-server/src/tools/discover/__big.ts",
+      "packages/graph/src/memory-repository.ts",
+      "packages/storage-sqlite/src/sqlite-repository.ts",
+      "adapters/typescript/src/analyzer.ts",
+    ]) {
+      const msgs = await lintVirtual(relPath, bigCode);
+      expect(
+        msgs.some((m) => m.ruleId === "max-lines"),
+        `Expected max-lines violation with zero TS allowlist for ${relPath}`,
+      ).toBe(true);
+    }
   });
 
   it("exempts test files under src/ from max-lines", async () => {

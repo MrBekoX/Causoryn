@@ -1,0 +1,261 @@
+import ts from "typescript";
+
+import type { NodeKind } from "@causoryn/domain";
+
+import {
+  declarationSpan,
+  type AnalysisContext,
+  type NodeRecord,
+  type SourceEntry,
+} from "./analyzer-graph.js";
+import {
+  boundedDeclarationName,
+  boundNameOf,
+  canonicalPath,
+  extractDeclarationNameText,
+  inferCjsExportNodeKind,
+  unwrapParenthesizedExpression,
+} from "./analyzer-primitives.js";
+
+/** Bildirimi analiz seti içindeyse relativePath döner. */
+export function ownRelativePathOf(
+  context: AnalysisContext,
+  declaration: ts.Declaration,
+): string | undefined {
+  return context.entries.get(canonicalPath(declaration.getSourceFile().fileName))
+    ?.relativePath;
+}
+
+/** HIGH-2: Sembol veya bildirimi analiz setindeki dahili bir dosyaya aitse true döner (UnknownExternal sınıflandırmasını önler). */
+export function isInternalDeclarationOrSymbol(
+  context: AnalysisContext,
+  symbol: ts.Symbol,
+  declaration: ts.Declaration | undefined,
+): boolean {
+  if (declaration !== undefined && ownRelativePathOf(context, declaration) !== undefined) {
+    return true;
+  }
+  const decls = symbol.getDeclarations();
+  if (decls !== undefined) {
+    for (const decl of decls) {
+      if (ownRelativePathOf(context, decl) !== undefined) return true;
+    }
+  }
+  return false;
+}
+
+export function resolveClassExpressionOwnerName(
+  context: AnalysisContext,
+  owner: ts.Node,
+): string | undefined {
+  if (!ts.isClassExpression(owner)) return undefined;
+  return context.declarationNodes.get(owner)?.node.qualifiedName ?? boundedDeclarationName(owner);
+}
+
+function inferNodeKind(declaration: ts.Declaration): NodeKind | undefined {
+  if (ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration)) return "Class";
+  if (ts.isInterfaceDeclaration(declaration) || ts.isTypeAliasDeclaration(declaration)) return ts.isInterfaceDeclaration(declaration) ? "Interface" : "Type";
+  if (ts.isFunctionDeclaration(declaration)) return "Function";
+  if (ts.isFunctionExpression(declaration) || ts.isArrowFunction(declaration)) return inferCjsExportNodeKind(declaration);
+  if (
+    ts.isMethodDeclaration(declaration) ||
+    ts.isMethodSignature(declaration) ||
+    ts.isConstructorDeclaration(declaration)
+  ) {
+    return "Method";
+  }
+  return undefined;
+}
+
+/** Registry boşlukları için bildirimden node türetir (kurucu vb.). */
+function deriveNodeRecord(
+  context: AnalysisContext,
+  declaration: ts.Declaration,
+): NodeRecord | undefined {
+  const { assembler } = context;
+  let kind: NodeKind | undefined;
+  let qualifiedName: string | undefined;
+
+  if (ts.isConstructorDeclaration(declaration)) {
+    const owner = declaration.parent;
+    const ownerName = ts.isClassDeclaration(owner) ? boundedDeclarationName(owner) : undefined;
+    if (ownerName === undefined) return undefined;
+    kind = "Method";
+    qualifiedName = `${ownerName}.constructor`;
+  } else {
+    const ownName = extractDeclarationNameText(declaration);
+    if (ownName === undefined) return undefined;
+    const owner = declaration.parent;
+    const ownerName =
+      (ts.isClassDeclaration(owner) ||
+        ts.isInterfaceDeclaration(owner))
+        ? boundedDeclarationName(owner)
+        : undefined;
+    qualifiedName = ownerName === undefined ? ownName : `${ownerName}.${ownName}`;
+    kind = inferNodeKind(declaration);
+  }
+
+  // Denetim bulgusu düzeltmesi: türetilen node kimliği bildirimin KENDİ
+  // dosyasına aittir; çağıran dosyaya değil. Aksi halde aynı sembol için
+  // çağıran dosya başına çoğaltma node'ları doğar. Guard (resolveSymbolRecord
+  // içindeki ownRelativePathOf denetimi) set-dışı bildirimi buraya sokmaz.
+  const declarationEntry = context.entries.get(
+    canonicalPath(declaration.getSourceFile().fileName),
+  );
+  if (
+    kind === undefined ||
+    qualifiedName === undefined ||
+    declarationEntry === undefined
+  ) {
+    return undefined;
+  }
+  return assembler.ensureNode({
+    kind, qualifiedName,
+    relativePath: declarationEntry.relativePath,
+    language: declarationEntry.language,
+    location: declarationSpan(declarationEntry, declaration.getSourceFile(), declaration),
+  });
+}
+
+/**
+ * Sembolü node kaydına çözer: 0) import/namespace alias'ı hedef sembole
+ * çevrilir (çağrı yerindeki sembol import specifier sembolüdür; registry
+ * bildirim sembolüyle tuşlanır — alias çözümü olmadan analiz setindeki
+ * sınıf/fonksiyon hedefleri UnknownExternal'a düşer), 1) registry,
+ * 2) analiz seti içinde bildirim (registry boşluğu kapanır), 3) undefined
+ * (dış/bilinmeyen).
+ */
+export function resolveSymbolRecord(
+  context: AnalysisContext,
+  entry: SourceEntry,
+  symbol: ts.Symbol | undefined,
+  declaration: ts.Declaration | undefined,
+): NodeRecord | undefined {
+  const { registry, checker } = context;
+
+  if (
+    symbol !== undefined &&
+    (symbol.flags & ts.SymbolFlags.Alias) !== 0
+  ) {
+    const aliased = checker.getAliasedSymbol(symbol);
+    if (aliased !== undefined && aliased !== symbol) {
+      return resolveSymbolRecord(
+        context,
+        entry,
+        aliased,
+        aliased.getDeclarations()?.[0],
+      );
+    }
+  }
+
+  if (symbol !== undefined) {
+    const hit = registry.get(symbol);
+    if (hit !== undefined) return hit;
+  }
+
+  if (declaration !== undefined && ownRelativePathOf(context, declaration) !== undefined) {
+    const derived = deriveNodeRecord(context, declaration);
+    if (derived !== undefined) {
+      if (symbol !== undefined) registry.set(symbol, derived);
+      return derived;
+    }
+  }
+  return undefined;
+}
+
+export function resolveInternalCallableRecord(
+  context: AnalysisContext,
+  symbol: ts.Symbol | undefined,
+  caller: NodeRecord,
+): NodeRecord | undefined {
+  if (symbol === undefined || (symbol.flags & ts.SymbolFlags.Alias) !== 0) {
+    return undefined;
+  }
+  const decl = symbol.getDeclarations()?.[0];
+  if (decl === undefined) return undefined;
+  const declEntry = context.entries.get(
+    canonicalPath(decl.getSourceFile().fileName),
+  );
+  if (declEntry === undefined) return undefined;
+
+  if (
+    (ts.isPropertySignature(decl) || ts.isPropertyDeclaration(decl)) &&
+    ts.isIdentifier(decl.name)
+  ) {
+    const owner = decl.parent;
+    const ownerName =
+      ts.isClassDeclaration(owner) || ts.isInterfaceDeclaration(owner)
+        ? boundedDeclarationName(owner)
+        : resolveClassExpressionOwnerName(context, owner);
+    if (ownerName !== undefined) {
+      const record = context.assembler.ensureNode({
+        kind: "Method",
+        qualifiedName: `${ownerName}.${decl.name.text}`,
+        relativePath: declEntry.relativePath,
+        language: declEntry.language,
+        location: declarationSpan(declEntry, decl.getSourceFile(), decl),
+      });
+      context.registry.set(symbol, record);
+      return record;
+    }
+  }
+
+  if (
+    caller.node.kind !== "Test" &&
+    ts.isVariableDeclaration(decl) &&
+    ts.isIdentifier(decl.name)
+  ) {
+    const init = unwrapParenthesizedExpression(decl.initializer);
+    if (
+      init !== undefined &&
+      (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
+    ) {
+      const record = context.assembler.ensureNode({
+        kind: "Handler",
+        qualifiedName: decl.name.text,
+        relativePath: declEntry.relativePath,
+        language: declEntry.language,
+        location: declarationSpan(declEntry, decl.getSourceFile(), decl),
+      });
+      context.registry.set(symbol, record);
+      return record;
+    }
+  }
+
+  return undefined;
+}
+
+export function isResolvedInternalNonModeledCall(
+  context: AnalysisContext,
+  resolvedTargetSymbol: ts.Symbol | undefined,
+  declaration: ts.Declaration,
+): boolean {
+  if (
+    resolvedTargetSymbol !== undefined &&
+    (resolvedTargetSymbol.flags & ts.SymbolFlags.Alias) === 0 &&
+    isInternalDeclarationOrSymbol(context, resolvedTargetSymbol, declaration)
+  ) {
+    return true;
+  }
+  return (
+    (ts.isArrowFunction(declaration) || ts.isFunctionExpression(declaration)) &&
+    ownRelativePathOf(context, declaration) !== undefined
+  );
+}
+
+export function externalQualifiedName(
+  symbol: ts.Symbol,
+  declaration: ts.Declaration | undefined,
+): string {
+  const owner = declaration?.parent;
+  if (
+    owner !== undefined &&
+    (ts.isClassDeclaration(owner) ||
+      ts.isInterfaceDeclaration(owner) ||
+      ts.isClassExpression(owner)) &&
+    owner.name !== undefined
+  ) {
+    return `${boundNameOf(owner, owner.name.text)}.${boundNameOf(symbol, symbol.getName())}`;
+  }
+  return boundNameOf(symbol, symbol.getName());
+}

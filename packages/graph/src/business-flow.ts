@@ -1,399 +1,61 @@
 import type {
-  EdgeKind,
   GraphEdge,
   GraphNode,
-  NodeKind,
-  Resolution,
   SnapshotGraph,
 } from "@causoryn/domain";
 
 import { GraphRepositoryError } from "@causoryn/domain/ports";
+import {
+  BUSINESS_FLOW_EDGE_KINDS,
+  BUSINESS_FLOW_EDGE_KIND_SET,
+  cmpFlow as cmp,
+  CONTRACT_EDGE_KINDS,
+  CONTRACT_NODE_KINDS,
+  EMPTY_SEGMENT_COUNTS,
+  FLOW_LIMIT_CEILINGS,
+  flowSegmentCertainty as segmentCertainty,
+  makeFlowGapSegment as makeGapSegment,
+  requireFlowLimit as requireLimit,
+  TERMINAL_NODE_KINDS,
+  toFlowNodeRef as toNodeRef,
+  TRUNCATED_BY_ORDER,
+  weakestFlowCertainty,
+  weakestFlowResolution as weakestResolution,
+  type FlowAppliedLimits,
+  type FlowCertainty,
+  type FlowChainKind,
+  type FlowSeedRef,
+  type FlowSegment,
+  type FlowTrace,
+  type FlowTruncatedBy,
+  type FlowUnresolvedSeed,
+  type KeptFlow,
+  type PartialFlow,
+  type TraceBusinessFlowInput,
+  type TraceBusinessFlowResult,
+  type TraversalEntry,
+} from "./business-flow-types.js";
 
-/**
- * causoryn_trace_business_flow çekirdeği — TŞ v2.1 §14 (Sayfa 12) Business
- * Flow Intelligence sözleşmesi, §10.2 (Sayfa 10) araç girdisi (flowSeed,
- * boundaries?, maxHops), §20 (Sayfa 22) results resource budget, §22
- * "Flow trace: statik kanıt ve bilinmeyen edge'ler ayrı" test stratejisi.
- *
- * TŞ §14 bire bir: "Eşleştirilen sınırlar: UI route/component →
- * fetch/client method → OpenAPI/backend endpoint → handler → domain
- * service → repository/ORM → table; ayrıca producer event → broker/topic
- * → consumer. Her sınır geçişi kendi evidence'ına ve certainty işaretine
- * sahiptir. trace_business_flow bir açıklama hikâyesi değil, graf ve
- * FlowSegment[] döndürür." — Bu çekirdek açıklama hikâyesi ÜRETMEZ;
- * yalnızca yapısal FlowSegment[] döner.
- *
- * Sözcük (sprint-5 D5 görev tanımı): zincirler MEVCUT kenar türleri
- * üzerinde izlenir — ROUTES_TO, CALLS, PRODUCES_CONTRACT,
- * CONSUMES_CONTRACT, CONTAINS. Kontrat kenarları sprint-5 D1 adaylarının
- * kimlik sözleşmesini paylaşır: ContractCandidate.contractId domain
- * nodeId'sidir (packages/contracts/src/types.ts) ve EventContract
- * qualifiedName'i `${topic}#${direction}` (asyncapi-discovery.ts),
- * SchemaContract "table:<name>" (sql-discovery.ts), ApiContract
- * `operationId ?? "<METHOD> <route>"` (openapi-discovery.ts) kalıbındadır;
- * snapshot'a malzeme edildiğinde bu çekirdek onları doğrudan tüketir.
- *
- * Certainty sözleşmesi (TŞ §14 "her sınır geçişi kendi certainty
- * işaretine sahiptir" + TŞ §13 "certainty/resolution ayrıdır" ilkesi):
- * - Segment certainty YAPISALDIR ve akış-bağlamını taşır:
- *     verified  : kendi kenarı verified VE üstteki geçişlerin tümü verified
- *     heuristic : kendi kenarı heuristic (isim benzerliği vb.; TŞ §11:
- *                 isim benzerliği ASLA verified olamaz)
- *     possible  : kesin olmayan bağ: kendi kenarı verified/unresolved AMA
- *                 öncesinde heuristic bir geçiş var — olası köprünün
- *                 sonrası kesin iddia edilemez (TŞ §14: dynamic dispatch,
- *                 eksik kaynaklar altında kesin akış bilinmez)
- *     gap       : düğümler arasında kenar YOK — zincir dürüstçe kesilir;
- *                 uydurma köprü ÜRETİLMEZ (TŞ §8 invariant ii'nin sorgu
- *                 katmanındaki karşılığı)
- * - Segment resolution KENDİ kenarının çözümleme düzeyidir (TŞ §8
- *   verified|heuristic|unresolved); gap segmentinde null'dur. İki eksen
- *   asla birleştirilmez.
- * - Akış düzeyi certainty zincirin en zayıf segmentidir:
- *   gap < possible < heuristic < verified. Resolution en zayıf gerçek
- *   kenar resolution'ıdır (unresolved < heuristic < verified); akışta
- *   gerçek kenar yoksa null.
- *
- * Event zinciri yönü: PRODUCES_CONTRACT/CONSUMES_CONTRACT kenarları
- * "sembol → kontrat" yönünde yazılıdır (TŞ §8/D1). producer →
- * broker(topic) → consumer zinciri için kontrat node'una varınca bu
- * kenarlar TERS yönde izlenir (kontrat → consumer/producer); segment
- * kenarı ham yönüyle aynen taşır ve `direction: "reverse"` ile açıklar.
- * Ters izleme yalnızca kontrat node türlerinde (ApiContract/EventContract)
- * yapılır; SchemaContract (table) belgeli terminaldir.
- *
- * Dürüst kesim kuralları (uydurma köprü yasağı):
- * - Table/Database/SchemaContract node'ları belgeli terminaldir: zincir
- *   temiz kapanır.
- * - Kontrat geçişiyle varılan producer/consumer sembolü devam kenarı
- *   bulamazsa temiz kapanır (event zincirinin belgeli ucu).
- * - Diğer herhangi bir node'da iş akışı sözcüğünde devam kenarı yoksa
- *   `gap` segmenti eklenir: nedeni açık yazılır, `to`/`edge` null'dur.
- * - Döngü: basit yol koruması (yol içinde node tekrarı yok). Kenar VAR
- *   ama tamamı ziyaret edilmiş node'lara dönüyorsa zincir temiz kapanır.
- *   Rationale düğümün türüne göre gerçek durumu adlandırır: kontrat
- *   node'unda "başka producer/consumer kenarı bulunamadı" (devamsızlık),
- *   kontrat olmayan node'da "döngü koruması" (budak); kesintin gerekçesi
- *   eksik kanıt (gap) değildir.
- *
- * Sınırlar (TŞ §20 resource budget, s.22 config): maxHops (flow başına
- * segment sayısı, gap dahil) tavanı 8, maxFlows (tutulan akış sayısı)
- * tavanı 20, maxNodes (BFS'de kuyruğa alınabilecek AYRIK node bütçesi)
- * tavanı 250. maxNodes İKİ KATMANLI uygulanır: (1) AYRIK node kotası —
- * kuyruğa alınmamış yeni node kotası dolduğunda genişleme durur;
- * (2) türetilmiş kuyruğa-alma bütçesi (maxNodes × maxHops) — zaten
- * kuyruğa alınmış node'lara "serbest dönüşler", kapanışsız yoğun
- * çok-parent grafta kuyruğu bütçesiz katlanarak büyütemez (impact.ts
- * affectedSeen karşılığı + kapanış-emisyon farkının kapanışı). İlk
- * vuruşta keşif GENEL olarak durur: kota dolduysa hiçbir kısmi akış
- * artık yeni bilgi alamaz; vurulan kısmi akış truncated=true +
- * truncatedBy=["maxNodes"] ile kapatılır ve KALAN kuyruktaki kısmi
- * akışlar da truncated olarak drained edilir (kısmi bloklar sonucu
- * truncated:false bırakamaz — TŞ §20 truncated sözleşmesi). İstek
- * tavanı aşarsa tavana kırpılır ve rationale düşer; budama ile kopukluk
- * (gap) karışmaz. "%100 akış" benzeri mutlak iddia ÜRETİLMEZ.
- *
- * Saf fonksiyon (Sprint-3 deseni, impact.ts kardeşi): girdi yalnızca
- * SnapshotGraph + TraceBusinessFlowInput; saat okumaz, rastgelelik
- * kullanmaz, MCP/fs türlerini import etmez. Komşuluklar edge.id kanonik
- * düzeninde, emisyon BFS kapanış sırasıyla üretilir → aynı girdi iki
- * koşumda bit-bit aynı JSON'u üretir (TŞ §8 invariant vi sorgu karşılığı).
- */
-
-/** TŞ v2.1 §20 (Sayfa 22) resource budget tavanları (maxDepth/maxPaths/maxNodes). */
-export const FLOW_LIMIT_CEILINGS: FlowAppliedLimits = {
-  maxHops: 8,
-  maxFlows: 20,
-  maxNodes: 250,
-};
-
-/**
- * İş akışı sözcüğü — sprint-5 D5: zincirler yalnızca bu kenar türleri
- * üzerinde kurulur (ROUTES_TO, CALLS, PRODUCES_CONTRACT,
- * CONSUMES_CONTRACT, CONTAINS). `boundaries` bu kümenin boş olmayan alt
- * kümesidir.
- */
-export const BUSINESS_FLOW_EDGE_KINDS: readonly EdgeKind[] = [
-  "ROUTES_TO",
-  "CALLS",
-  "PRODUCES_CONTRACT",
-  "CONSUMES_CONTRACT",
-  "CONTAINS",
-];
-
-const BUSINESS_FLOW_EDGE_KIND_SET: ReadonlySet<string> = new Set(BUSINESS_FLOW_EDGE_KINDS);
-
-/** Kontrat node türleri: ters yönlü kontrat kenarı izlemesinin açıldığı türler. */
-const CONTRACT_NODE_KINDS: ReadonlySet<string> = new Set<NodeKind>([
-  "ApiContract",
-  "EventContract",
-  "SchemaContract",
-]);
-
-/** Belgeli zincir uçları: bu türlerde zincir temiz kapanır, gap üretilmez. */
-const TERMINAL_NODE_KINDS: ReadonlySet<string> = new Set<NodeKind>([
-  "Table",
-  "Database",
-  "SchemaContract",
-]);
-
-/** Kontrat kenarı türleri: ters yön izleme ve event zinciri sınıflaması. */
-const CONTRACT_EDGE_KINDS: ReadonlySet<string> = new Set<EdgeKind>([
-  "PRODUCES_CONTRACT",
-  "CONSUMES_CONTRACT",
-]);
-
-/** Segment/akış certainty sınıflaması (bkz. modül başlığı sözleşmesi). */
-export type FlowCertainty = "verified" | "heuristic" | "possible" | "gap";
-
-/** Akış zincir ailesi: request (UI→API→…→DB) ve event (producer→topic→consumer). */
-export type FlowChainKind = "request" | "event";
-
-/** Kenarın akış yönünde mi izlendiği. */
-export type FlowEdgeDirection = "forward" | "reverse";
-
-/** Kesme nedeni: hangi tavan vuruldu (TŞ §20 truncated karşılığı). */
-export type FlowTruncatedBy = "maxHops" | "maxFlows" | "maxNodes";
-
-/** Uygulanan sınırlar; istek tavanı aşarsa tavana kırpılır. */
-export interface FlowAppliedLimits {
-  readonly maxHops: number;
-  readonly maxFlows: number;
-  /** BFS'de kuyruğa alınabilecek AYRIK node bütçesi (TŞ §20 maxNodes). */
-  readonly maxNodes: number;
-}
-
-/** Segment uçlarındaki node referansı (uçlar snapshot yönünde aynen taşınır). */
-export interface FlowNodeRef {
-  readonly nodeId: string;
-  readonly kind: NodeKind;
-  readonly qualifiedName: string;
-}
-
-/** Segmentin taşıdığı kenar referansı: ham kenar aynen + izleme yönü. */
-export interface FlowEdgeRef {
-  readonly edgeId: string;
-  readonly kind: EdgeKind;
-  /** Kenarın HAM from ucu (ters izlemede akıştaki `to` uçtur). */
-  readonly from: string;
-  /** Kenarın HAM to ucu (ters izlemede akıştaki `from` uçtur). */
-  readonly to: string;
-  readonly direction: FlowEdgeDirection;
-  readonly evidenceIds: readonly string[];
-}
-
-/** Tek sınır geçişi (TŞ §14 FlowSegment): kenar + kendi certainty'i. */
-export interface FlowSegment {
-  readonly segmentId: string;
-  readonly certainty: FlowCertainty;
-  /** Kendi kenarının çözümleme düzeyi; gap segmentinde null. */
-  readonly resolution: Resolution | null;
-  /** Geçişte izlenen kenar; gap segmentinde null (uydurma kenar yok). */
-  readonly edge: FlowEdgeRef | null;
-  /** Geçişin akış yönündeki başlangıç node'u (gap'te kesimin yapıldığı node). */
-  readonly from: FlowNodeRef;
-  /** Geçişin akış yönündeki varış node'u; gap segmentinde null. */
-  readonly to: FlowNodeRef | null;
-  /** Yalnızca gap segmentlerinde: dürüst kesimin gerekçesi. */
-  readonly reason?: string;
-}
-
-/** Seed'den tek uçtan uca zincir: FlowSegment[] + ayrık sınıflamalar. */
-export interface FlowTrace {
-  readonly flowId: string;
-  readonly seedNodeId: string;
-  /** Akışın dokunduğu zincir aileleri; sabit kanonik sırada (event, request). */
-  readonly chainKinds: readonly FlowChainKind[];
-  /** Segment sayısı (gap dahil); bir sınır geçişi = 1 hop. */
-  readonly hopCount: number;
-  /** Zincirin en zayıf segment certainty'i. */
-  readonly certainty: FlowCertainty;
-  /** En zayıf gerçek kenar resolution'ı; gerçek kenar yoksa null. */
-  readonly resolution: Resolution | null;
-  readonly hasGap: boolean;
-  /** Hop bütçesiyle kırpılan akış mı (TŞ §20 truncated). */
-  readonly truncated: boolean;
-  readonly truncatedBy: readonly FlowTruncatedBy[];
-  /** Akış sırasındaki son gerçek node; gap'te kesimin yapıldığı node. */
-  readonly terminalNode: FlowNodeRef;
-  readonly segments: readonly FlowSegment[];
-  /** Akışın birleşik kanıt kimlikleri: tekrarsız, kanonik sırada. */
-  readonly evidenceIds: readonly string[];
-}
-
-/** Çözümlenmiş flowSeed (TŞ §10.3 identifiedTargets karşılığı). */
-export interface FlowSeedRef {
-  readonly nodeId: string;
-  readonly kind: NodeKind;
-  readonly qualifiedName: string;
-}
-
-/** Çözülemeyen seed + neden (otomatik kesinleştirme yapılmaz). */
-export interface FlowUnresolvedSeed {
-  readonly seed: string;
-  readonly reason: string;
-}
-
-/** Vurulan tavanların sabit kanonik sırası (TŞ §20 truncated raporu). */
-const TRUNCATED_BY_ORDER: readonly FlowTruncatedBy[] = ["maxFlows", "maxNodes", "maxHops"];
-
-/** Segment certainty sayımı (akış özet matrisi). */
-export type FlowSegmentCounts = Readonly<Record<FlowCertainty, number>>;
-
-/**
- * trace_business_flow girdisi (TŞ §10.2: flowSeed, boundaries?, maxHops).
- * `flowSeed` node kimliği veya TAM qualifiedName'dir; çekirdek otomatik
- * kesinleştirme yapmaz (belirsiz ad unresolvedSeed'e yazılır). `boundaries`
- * izlenecek kenar türleri (BUSINESS_FLOW_EDGE_KINDS alt kümesi); verilmezse
- * kümenin tamamı izlenir. `maxHops`/`maxFlows`/`maxNodes` tavanlı
- * sınırlardır (TŞ §20 resource budget).
- */
-export interface TraceBusinessFlowInput {
-  readonly flowSeed: string;
-  readonly boundaries?: readonly string[];
-  readonly maxHops?: number;
-  readonly maxFlows?: number;
-  readonly maxNodes?: number;
-}
-
-/** Certainty × gap sayımı + tavan raporuyla iş akışı sonucu (TŞ §20: sonuç
- * düzeyinde truncated sunar; mutlak akış iddiası taşımaz). */
-export interface TraceBusinessFlowResult {
-  readonly snapshotId: string;
-  readonly seed: FlowSeedRef | null;
-  readonly unresolvedSeed: FlowUnresolvedSeed | null;
-  readonly flows: readonly FlowTrace[];
-  readonly summary: {
-    readonly totalFlows: number;
-    readonly segmentCounts: FlowSegmentCounts;
-  };
-  /** Herhangi bir akış kırpıldı mı / maxFlows tavanı vuruldu mu. */
-  readonly truncated: boolean;
-  /** Vurulan tavanlar; sabit kanonik sırada (maxFlows, maxNodes, maxHops). */
-  readonly truncatedBy: readonly FlowTruncatedBy[];
-  readonly limits: FlowAppliedLimits;
-  readonly rationales: readonly string[];
-}
-
-function cmp(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** Güç sıralaması: verified en güçlü, gap en zayıf (akış-bağlamlı certainty). */
-const FLOW_CERTAINTY_STRENGTH: Readonly<Record<FlowCertainty, number>> = {
-  verified: 4,
-  heuristic: 3,
-  possible: 2,
-  gap: 1,
-};
-
-/** Resolution güç sıralaması: verified > heuristic > unresolved (TŞ §13). */
-const RESOLUTION_STRENGTH: Readonly<Record<Resolution, number>> = {
-  verified: 3,
-  heuristic: 2,
-  unresolved: 1,
-};
-
-function weakestFlowCertainty(a: FlowCertainty, b: FlowCertainty): FlowCertainty {
-  return FLOW_CERTAINTY_STRENGTH[a] <= FLOW_CERTAINTY_STRENGTH[b] ? a : b;
-}
-
-function weakestResolution(a: Resolution | null, b: Resolution | null): Resolution | null {
-  if (a === null) return b;
-  if (b === null) return a;
-  return RESOLUTION_STRENGTH[a] <= RESOLUTION_STRENGTH[b] ? a : b;
-}
-
-const EMPTY_SEGMENT_COUNTS: FlowSegmentCounts = {
-  verified: 0,
-  heuristic: 0,
-  possible: 0,
-  gap: 0,
-};
-
-function requireLimit(
-  name: string,
-  requested: number | undefined,
-  ceiling: number,
-  rationales: string[],
-): number {
-  if (requested === undefined) return ceiling;
-  if (typeof requested !== "number" || !Number.isInteger(requested) || requested < 1) {
-    throw new GraphRepositoryError(
-      "graph/business-flow-invalid-input",
-      `${name} must be a positive integer: ${String(requested)}`,
-    );
-  }
-  if (requested > ceiling) {
-    rationales.push(
-      `${name}=${String(requested)} exceeds the ceiling and was clamped to ${String(ceiling)} (resource budget)`,
-    );
-    return ceiling;
-  }
-  return requested;
-}
-
-/** BFS kuyruğundaki kısmi akış: seed'den bugüne kadarki segment zinciri. */
-interface PartialFlow {
-  /** [seed, ...varışlar]; basit yol: içinde node tekrarı yok. */
-  readonly nodes: readonly string[];
-  readonly segments: readonly FlowSegment[];
-  readonly weakestCertainty: FlowCertainty | null;
-  readonly weakestResolution: Resolution | null;
-  /** Şu ana kadar heuristic segment görüldü mü (downgrade taşıyıcısı). */
-  readonly sawHeuristic: boolean;
-  /** Son geçiş bir kontrat kenarıyla mi yapıldı (event zinciri ucu kuralı). */
-  readonly reachedByContractEdge: boolean;
-}
-
-interface KeptFlow {
-  readonly flowId: string;
-  readonly partial: PartialFlow;
-  readonly terminal: FlowNodeRef;
-  readonly truncated: boolean;
-  /** Bu akışı kırpın tavan(lar); kırpılmayan akışta boş (TŞ §20). */
-  readonly cutBy: readonly FlowTruncatedBy[];
-}
-
-/** Kenar genişletme adayı: akış yönünde sıradaki node. */
-interface TraversalEntry {
-  readonly edge: GraphEdge;
-  readonly nextNodeId: string;
-  readonly direction: FlowEdgeDirection;
-}
-
-function toNodeRef(node: GraphNode): FlowNodeRef {
-  return { nodeId: node.id, kind: node.kind, qualifiedName: node.qualifiedName };
-}
-
-function makeGapSegment(from: FlowNodeRef, allowedKinds: readonly string[]): FlowSegment {
-  return {
-    segmentId: "pending", // kapanışta flow kimliğiyle kanonik olarak yeniden yazılır
-    certainty: "gap",
-    resolution: null,
-    edge: null,
-    from,
-    to: null,
-    reason:
-      `broken chain: no business-flow edge continues from "${from.qualifiedName}" (${from.nodeId}) ` +
-      `(edge kinds searched: ${allowedKinds.join(", ")}); the chain stops here and no bridge was invented`,
-  };
-}
-
-/**
- * Segment certainty'i (modül başlığındaki sözleşme): kendi kenarının
- * resolution'u + üstteki heuristic geçiş bilgisi birleşiminden türetilir;
- * iki eksen (certainty/resolution) ayrı alanlarda taşınır.
- */
-function segmentCertainty(
-  resolution: Resolution,
-  sawHeuristicUpstream: boolean,
-): FlowCertainty {
-  if (sawHeuristicUpstream) return "possible";
-  if (resolution === "verified") return "verified";
-  if (resolution === "heuristic") return "heuristic";
-  return "possible"; // unresolved kenar: olası bağlantı, kesin değil
-}
+export {
+  BUSINESS_FLOW_EDGE_KINDS,
+  FLOW_LIMIT_CEILINGS,
+} from "./business-flow-types.js";
+export type {
+  FlowAppliedLimits,
+  FlowCertainty,
+  FlowChainKind,
+  FlowEdgeDirection,
+  FlowEdgeRef,
+  FlowNodeRef,
+  FlowSeedRef,
+  FlowSegment,
+  FlowSegmentCounts,
+  FlowTrace,
+  FlowTruncatedBy,
+  FlowUnresolvedSeed,
+  TraceBusinessFlowInput,
+  TraceBusinessFlowResult,
+} from "./business-flow-types.js";
 
 /**
  * İş akışı izlemeyi çalıştırır: flowSeed → ileri yön kenar BFS (bounded,

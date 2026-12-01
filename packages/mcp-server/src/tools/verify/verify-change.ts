@@ -1,0 +1,171 @@
+import type { PreflightManifest } from "@causoryn/preflight";
+import {
+  verifyChange,
+  type VerificationReport,
+  type VerifyRulesProvenance,
+} from "@causoryn/verification";
+import type { z } from "zod";
+
+import { buildEnvelope, type Envelope } from "../../envelope.js";
+import { CausorynToolError } from "../../errors.js";
+import { coverageOf, envelopeStatusOf, staleWarningOf } from "../shared/coverage.js";
+import {
+  requireAuthorizedWorkspace,
+  type VerificationServiceDeps,
+} from "../shared/service-deps.js";
+import {
+  loadGuardInputs,
+  projectWorkingTree,
+  resolveBaseSnapshot,
+  rethrowAsToolError,
+  runVerification,
+} from "./guard-inputs.js";
+import type { VerifyChangeInputSchema } from "./verify-schemas.js";
+
+const DEFAULT_VERIFY_CHECKS = ["architecture", "graph-diff", "test-plan"] as const;
+
+export async function verifyChangeTool(
+  deps: VerificationServiceDeps,
+  requestId: string,
+  input: z.infer<typeof VerifyChangeInputSchema>,
+): Promise<Envelope> {
+  const workspaceId = input.workspaceId ?? deps.config.workspaceId;
+  const canonicalRoot = requireAuthorizedWorkspace(deps, workspaceId);
+
+  if (input.preflightId === undefined && input.baseSnapshot === undefined) {
+    throw new CausorynToolError(
+      "INVALID_ARGUMENT",
+      "preflightId or baseSnapshot is required: provide at least one; to get a preflightId, call causoryn_preflight_change first",
+    );
+  }
+
+  let baseSnapshotId = input.baseSnapshot;
+  let manifest: PreflightManifest | undefined;
+  if (input.preflightId !== undefined) {
+    manifest = deps.preflightStore?.get(input.preflightId);
+    if (manifest === undefined) {
+      throw new CausorynToolError(
+        "INVALID_ARGUMENT",
+        `preflightId could not be resolved: unknown ID ${input.preflightId}; a manifest can only be resolved if causoryn_preflight_change created it in this server process (the store is in-memory); otherwise identify the change set with a baseSnapshot ID`,
+      );
+    }
+    if (baseSnapshotId === undefined) {
+      baseSnapshotId = manifest.baseSnapshotId;
+    } else if (baseSnapshotId !== manifest.baseSnapshotId) {
+      throw new CausorynToolError(
+        "INVALID_ARGUMENT",
+        `preflightId and baseSnapshot do not match: the manifest base is ${manifest.baseSnapshotId} but baseSnapshot is ${baseSnapshotId}; pass the same base snapshot ID or only one of them`,
+      );
+    }
+  }
+  if (baseSnapshotId === undefined) {
+    throw new CausorynToolError(
+      "INVALID_ARGUMENT",
+      "preflightId or baseSnapshot is required: provide at least one",
+    );
+  }
+  const baseRead = resolveBaseSnapshot(deps, workspaceId, baseSnapshotId);
+  const baseSnapshot = baseRead.snapshot;
+
+  const projection = await projectWorkingTree(deps, canonicalRoot).catch((error: unknown) =>
+    rethrowAsToolError(error, requestId),
+  );
+
+  const requestedChecks = input.checks ?? [...DEFAULT_VERIFY_CHECKS];
+  const architectureRequested = requestedChecks.includes("architecture");
+  const contractsRequested = requestedChecks.includes("contracts");
+  const manifestHead = manifest?.sourceRevision?.head;
+  const trustedBaseRef = input.baseRef ?? manifestHead ?? "HEAD";
+  const refOrigin: NonNullable<VerifyRulesProvenance["refOrigin"]> =
+    input.baseRef !== undefined
+      ? "explicit"
+      : manifestHead !== undefined
+        ? "preflight-manifest"
+        : "default-head";
+  const guard = await loadGuardInputs(
+    deps,
+    canonicalRoot,
+    architectureRequested,
+    trustedBaseRef,
+    refOrigin,
+    input.baseRef,
+  ).catch((error: unknown) => rethrowAsToolError(error, requestId));
+
+  const report: VerificationReport = runVerification(() =>
+    verifyChange({
+      baseSnapshot,
+      targetSnapshot: projection.snapshot,
+      checks: requestedChecks,
+      ...(input.preflightId === undefined ? {} : { preflightId: input.preflightId }),
+      resolvePreflight: (id: string) => deps.preflightStore?.get(id),
+      authorizeFile: (file: string) => {
+        const decision = deps.policy.checkFile(canonicalRoot, file);
+        return decision.allowed
+          ? {
+              allowed: true,
+              ...(decision.relativePath === undefined ? {} : { relativePath: decision.relativePath }),
+            }
+          : {
+              allowed: false,
+              ...(decision.code === undefined ? {} : { code: decision.code }),
+              ...(decision.reason === undefined ? {} : { reason: decision.reason }),
+            };
+      },
+      ...(guard.guardPolicy === undefined ? {} : { guardPolicy: guard.guardPolicy }),
+      ...(guard.guardBaseline === undefined ? {} : { guardBaseline: guard.guardBaseline }),
+      ...(guard.provenance === undefined ? {} : { rulesProvenance: guard.provenance }),
+      ...(input.observedTestRun === undefined
+        ? {}
+        : {
+            observedTestRun: {
+              state: input.observedTestRun.state,
+              evidenceRef: input.observedTestRun.evidenceRef,
+              ...(input.observedTestRun.evidenceSha256 === undefined
+                ? {}
+                : { evidenceSha256: input.observedTestRun.evidenceSha256 }),
+              ...(input.observedTestRun.evidenceIds === undefined
+                ? {}
+                : { evidenceIds: [...input.observedTestRun.evidenceIds] }),
+              observedCount: input.observedTestRun.observedCount,
+              ...(input.observedTestRun.passedCount === undefined
+                ? {}
+                : { passedCount: input.observedTestRun.passedCount }),
+              ...(input.observedTestRun.failedCount === undefined
+                ? {}
+                : { failedCount: input.observedTestRun.failedCount }),
+              ...(input.observedTestRun.testNames === undefined
+                ? {}
+                : { testNames: [...input.observedTestRun.testNames] }),
+            },
+          }),
+    }),
+  requestId);
+
+  const warnings = staleWarningOf(baseRead);
+  for (const warning of projection.warnings) warnings.push(warning);
+  if (guard.warning !== undefined) warnings.push(guard.warning);
+  if (report.trustWarning !== undefined) {
+    const reason =
+      guard.provenance?.fallbackReason === "rules-not-in-ref"
+        ? `not found in git ref ${trustedBaseRef}`
+        : `git ref ${trustedBaseRef} could not be read`;
+    warnings.push(
+      `${report.trustWarning}: .causoryn/architecture.rules.yaml was loaded from the untrusted working tree (${reason}); the verdict cannot be no_findings, verify rules were not weakened in this diff`,
+    );
+  }
+  if (contractsRequested && report.checks.contracts.status === "not_evaluated") {
+    warnings.push(
+      "contracts check could not be evaluated on this tool surface without explicit before/after contract spec pairs; run causoryn_check_contracts or causoryn_detect_contract_drift separately (verdict is inconclusive)",
+    );
+  }
+
+  return buildEnvelope({
+    requestId,
+    workspaceId,
+    snapshotId: baseSnapshot.meta.id,
+    status: envelopeStatusOf(baseRead),
+    coverage: coverageOf(baseSnapshot),
+    warnings,
+    data: report,
+  });
+}

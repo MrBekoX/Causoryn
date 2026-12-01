@@ -1,294 +1,64 @@
 import {
-  EDGE_KINDS,
   EDGE_KIND_SET,
-  type EdgeKind,
   type GraphEdge,
   type GraphNode,
-  type NodeKind,
-  type Resolution,
   type SnapshotGraph,
 } from "@causoryn/domain";
 
 import { GraphRepositoryError } from "@causoryn/domain/ports";
+import {
+  CERTAINTY_STRENGTH_MAP,
+  cmpImpact as cmp,
+  CONTAINER_NODE_KINDS,
+  DEFAULT_IMPACT_EDGE_KIND_SET,
+  FILE_FORWARD_SEED_MAX_DEPTH,
+  IMPACT_LIMIT_CEILINGS,
+  MAX_IMPACT_PATH_EVIDENCE_IDS,
+  requireImpactLimit as requireLimit,
+  RESOLUTION_STRENGTH,
+  toImpactEdgeRef as toEdgeRef,
+  weakestImpactResolution as weakestResolution,
+  type AnalyzeImpactInput,
+  type ImpactAffectedNode,
+  type ImpactAppliedLimits,
+  type ImpactCertainty,
+  type ImpactEdgeRef,
+  type ImpactPath,
+  type ImpactResult,
+  type ImpactTargetRef,
+  type ImpactTruncatedBy,
+  type ImpactUnresolvedTarget,
+  type KeptPath,
+  type PartialPath,
+} from "./impact-types.js";
+
+export {
+  DEFAULT_IMPACT_EDGE_KINDS,
+  IMPACT_LIMIT_CEILINGS,
+  MAX_IMPACT_EDGE_EVIDENCE_IDS,
+  MAX_IMPACT_PATH_EVIDENCE_IDS,
+} from "./impact-types.js";
+export type {
+  AnalyzeImpactInput,
+  ImpactAffectedNode,
+  ImpactAppliedLimits,
+  ImpactCertainty,
+  ImpactEdgeRef,
+  ImpactPath,
+  ImpactResult,
+  ImpactSummary,
+  ImpactSummaryCell,
+  ImpactTargetRef,
+  ImpactTruncatedBy,
+  ImpactUnresolvedTarget,
+} from "./impact-types.js";
 
 /**
  * causoryn_analyze_impact çekirdeği — TŞ v2.1 §13 (Sayfa 12) Impact
  * sözleşmesi, §10.2 (Sayfa 10) araç girdisi (targets/depth/edgeKinds),
  * §10.3 (Sayfa 11) certainty/pathEvidenceIds örneği, §20 (Sayfa 22)
  * results resource budget, §22 (Sayfa 22) "BFS impact" test stratejisi.
- *
- * Sözleşme (TŞ §13): "Değişen symbol/file/contract tespit edilir; reverse
- * edges üzerinde bounded BFS, endpoint/test/consumer yüzeylerine bağlanan
- * explainable impactPaths döner. direct | indirect | possible ve verified
- * | heuristic | unresolved ayrıdır; '%100 etkilenecek' ifadesi üretilmez."
- *
- * Tasarım kararları (TŞ metninin deterministik yorumu):
- * - Ters BFS: kenarlar `to → from` yönünde izlenir (bir node'u ÇAĞIRAN/
- *   İÇEREN/test EDEN üst bağımlılar bulunur). Kenar tür filtresi yoksa
- *   tüm EDGE_KINDS katılır; CONTAINS/IMPORTS/CALLS/TESTS ... yüzeyleri
- *   (endpoint/test/consumer) böylece doğal olarak çıkar.
- * - certainty (doğrudan/dolaylı/olası) YAPISAL bir sınıflamadır:
- *   yolda en az bir `unresolved` kenar varsa "possible"; aksi halde
- *   depth === 1 → "direct", depth ≥ 2 → "indirect". `heuristic` kenar
- *   certainty'i değiştirmez: güven düzeyi `resolution` alanında AYRI
- *   taşınır; iki eksen asla birleştirilmez (TŞ §13 "ayrıdır").
- * - Yol resolution'ı zincirin en zayıf halkasıdır:
- *   unresolved < heuristic < verified.
- * - Enumerasyon: hedef(ler)den BFS kuyruğu, kenar sırası edge.id kanonik
- *   düzeninde; basit yol (yol kendi içinde node tekrar etmez); hedef
- *   node'lar bilinçli olarak etki kümesine girmez ve yol üzerine
- *   yazılmaz. Sınırlar (TŞ §20 resource budget): maxDepth (yol uzunluğu),
- *   maxPaths (tutulacak yol sayısı), maxNodes (ayrık etki node sayısı).
- *   Bir yol sınırlar yüzünden devam edemeiyorsa `truncated=true` taşır;
- *   sonuç düzeyinde `truncatedBy` hangi tavanın vurulduğunu raporlar.
- * - Kırmızı çizgi: çıktıda mutlak etki iddiası ÜRETİLMEZ. Sonuç yalnızca
- *   yol başına certainty + resolution + truncated taşır; "%100 etkilenecek"
- *   benzeri hiçbir alan/metin yoktur (test impact.test.ts ile denetlenir).
- * - Saf fonksiyon: girdi yalnızca SnapshotGraph + AnalyzeImpactInput;
- *   saat okumaz, rastgelelik kullanmaz, MCP türlerini import etmez. Tüm
- *   çıktı dizileri kanonik sıralı → aynı girdi iki koşumda bit-bit aynı
- *   JSON üretir (TŞ §8 invariant vi'nin sorgu katmanındaki karşılığı).
  */
-
-/** TŞ v2.1 §20 (Sayfa 22) `results` resource budget tavanları. */
-export const IMPACT_LIMIT_CEILINGS: ImpactAppliedLimits = {
-  maxDepth: 8,
-  maxPaths: 20,
-  maxNodes: 250,
-};
-
-/**
- * Default reverse-impact traversal edge kinds (Ekstazi ISSTA 2015 + CHA ECOOP 1995):
- * - Excludes `CONTAINS` so upward containment (`Workspace --CONTAINS--> File`,
- *   `Package --CONTAINS--> File`, `File --CONTAINS--> Symbol`) never pollutes impact
- *   results with container roots or unrelated siblings.
- * - Includes `INHERITS` and `IMPLEMENTS` so interface / base-class changes propagate
- *   to subclasses, implementors, and their transitive callers.
- * Callers may still explicitly opt into `CONTAINS` via `input.edgeKinds`.
- */
-export const DEFAULT_IMPACT_EDGE_KINDS: readonly EdgeKind[] = EDGE_KINDS.filter(
-  (kind): kind is EdgeKind => kind !== "CONTAINS",
-);
-
-const DEFAULT_IMPACT_EDGE_KIND_SET: ReadonlySet<string> = new Set(
-  DEFAULT_IMPACT_EDGE_KINDS,
-);
-
-/** Deduplicated per-edge and per-path evidence ID payload caps. */
-export const MAX_IMPACT_EDGE_EVIDENCE_IDS = 8;
-export const MAX_IMPACT_PATH_EVIDENCE_IDS = 16;
-
-/** Structural container kinds excluded from downward File-target symbol seeding. */
-const CONTAINER_NODE_KINDS: ReadonlySet<string> = new Set([
-  "Workspace",
-  "Repository",
-  "Project",
-  "Module",
-  "Package",
-  "File",
-]);
-
-/** Max downward containment depth when seeding symbols declared inside a changed File. */
-const FILE_FORWARD_SEED_MAX_DEPTH = 2;
-
-/** Etki sınıflaması (TŞ §13): direct | indirect | possible. */
-export type ImpactCertainty = "direct" | "indirect" | "possible";
-
-/** Kesme nedeni: hangi resource budget tavanı vuruldu (TŞ §20). */
-export type ImpactTruncatedBy = "maxDepth" | "maxNodes" | "maxPaths";
-
-/** Uygulanan sınırlar; istek tavanı aşarsa tavana kırpılır. */
-export interface ImpactAppliedLimits {
-  readonly maxDepth: number;
-  readonly maxPaths: number;
-  readonly maxNodes: number;
-}
-
-/**
- * analyzeImpact girdisi (TŞ §10.2 `causoryn_analyze_impact`: targets,
- * depth, edgeKinds çekirdek karşılığı). Hedefler yayımlanmış node kimliği
- * (`node:...`) veya TAM qualifiedName'dir; çekirdek otomatik kesinleştirme
- * yapmaz (TŞ §10.3), belirsiz ad adaylarıyla `unresolvedTargets`'a yazılır.
- */
-export interface AnalyzeImpactInput {
-  readonly targets: readonly string[];
-  readonly maxDepth?: number;
-  readonly maxPaths?: number;
-  readonly maxNodes?: number;
-  /** Traversal'a girecek kenar türleri; EDGE_KINDS alt kümesi. */
-  readonly edgeKinds?: readonly string[];
-}
-
-/** Yoldaki tek kenar referansı: uçlar snapshot yönünde aynen taşınır. */
-export interface ImpactEdgeRef {
-  readonly edgeId: string;
-  readonly kind: EdgeKind;
-  readonly from: string;
-  readonly to: string;
-  readonly resolution: Resolution;
-  /** Kenarın kanıt kimlikleri (açıklanabilirlik; get_evidence ile çözülür). */
-  readonly evidenceIds: readonly string[];
-}
-
-/** Tek etkilenme yolu: hedeften dışa kenar zinciri + ayrı sınıflamalar. */
-export interface ImpactPath {
-  readonly pathId: string;
-  /** Yolun kõi hedef node kimliği. */
-  readonly targetNodeId: string;
-  readonly endpointNodeId: string;
-  readonly endpointQualifiedName: string;
-  readonly endpointKind: NodeKind;
-  /** Yoldaki kenar sayısı (hedef depth 0'dır; ilk bağımlı depth 1). */
-  readonly depth: number;
-  readonly certainty: ImpactCertainty;
-  /** Zincirin en zayıf halkası: unresolved < heuristic < verified. */
-  readonly resolution: Resolution;
-  /** Sınırlar yüzünden devamı kesilen yol mı (TŞ §20 truncated). */
-  readonly truncated: boolean;
-  /** Kenar referansları hedeften dışa doğru sıralı. */
-  readonly edges: readonly ImpactEdgeRef[];
-  /** Yolun birleşik kanıt kimlikleri: tekrarsız, id kanonik sırada. */
-  readonly evidenceIds: readonly string[];
-}
-
-/** Etkilenen node özeti: en güçlü temsilî yolun sınıflamasıyla. */
-export interface ImpactAffectedNode {
-  readonly nodeId: string;
-  readonly kind: NodeKind;
-  readonly qualifiedName: string;
-  /** Bu node'a ulaşan en kısa tutulan yolun derinliği. */
-  readonly minDepth: number;
-  /** Bu node'a ulaşan tutulan yol sayısı (alternatif zincirler). */
-  readonly pathCount: number;
-  readonly certainty: ImpactCertainty;
-  readonly resolution: Resolution;
-  /** Temsilî yol truncated ise true. */
-  readonly truncated: boolean;
-  /** Temsilî yolun kanıtları (TŞ §10.3 pathEvidenceIds karşılığı). */
-  readonly pathEvidenceIds: readonly string[];
-  /** Bu node'a ulaşan hedef kimlikleri: tekrarsız, kanonik sırada. */
-  readonly targetNodeIds: readonly string[];
-}
-
-/** certainty × resolution sayım hücresi (iki eksen ayrı tutulur). */
-export interface ImpactSummaryCell {
-  readonly verified: number;
-  readonly heuristic: number;
-  readonly unresolved: number;
-}
-
-/** Etki özeti: yol/node sayımları, certainty × resolution matrisiyle. */
-export interface ImpactSummary {
-  readonly paths: Readonly<Record<ImpactCertainty, number>>;
-  readonly affectedNodes: Readonly<Record<ImpactCertainty, ImpactSummaryCell>>;
-  readonly totalPaths: number;
-  readonly totalAffectedNodes: number;
-}
-
-/** Çözümlenmiş hedef (TŞ §10.3 identifiedTargets karşılığı). */
-export interface ImpactTargetRef {
-  readonly nodeId: string;
-  readonly kind: NodeKind;
-  readonly qualifiedName: string;
-}
-
-/** Çözülemeyen hedef + neden (otomatik kesinleştirme yapılmaz, TŞ §10.3). */
-export interface ImpactUnresolvedTarget {
-  readonly target: string;
-  readonly reason: string;
-}
-
-/**
- * Etki analizi sonucu. Sözleşme: mutlak etki iddiası YOKTUR; her yol
- * certainty + resolution + truncated taşır; `rationales` sınırlamaları
- * açıkça raporlar (TŞ §20 "Her analiz sonucu ... warnings, truncated
- * sunar" sorgu-katmanı karşılığı).
- */
-export interface ImpactResult {
-  readonly snapshotId: string;
-  readonly targets: readonly ImpactTargetRef[];
-  readonly unresolvedTargets: readonly ImpactUnresolvedTarget[];
-  readonly affectedNodes: readonly ImpactAffectedNode[];
-  readonly paths: readonly ImpactPath[];
-  readonly summary: ImpactSummary;
-  readonly truncated: boolean;
-  readonly truncatedBy: readonly ImpactTruncatedBy[];
-  readonly limits: ImpactAppliedLimits;
-  readonly rationales: readonly string[];
-}
-
-function cmp(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** Güç sıralaması: verified en güçlü, unresolved en zayıf (TŞ §13). */
-const RESOLUTION_STRENGTH: Readonly<Record<Resolution, number>> = {
-  verified: 3,
-  heuristic: 2,
-  unresolved: 1,
-};
-
-const CERTAINTY_STRENGTH_MAP: Readonly<Record<ImpactCertainty, number>> = {
-  direct: 3,
-  indirect: 2,
-  possible: 1,
-};
-
-function weakestResolution(a: Resolution, b: Resolution): Resolution {
-  return RESOLUTION_STRENGTH[a] <= RESOLUTION_STRENGTH[b] ? a : b;
-}
-
-function requireLimit(
-  name: string,
-  requested: number | undefined,
-  ceiling: number,
-  rationales: string[],
-): number {
-  if (requested === undefined) return ceiling;
-  if (typeof requested !== "number" || !Number.isInteger(requested) || requested < 1) {
-    throw new GraphRepositoryError(
-      "graph/impact-invalid-input",
-      `${name} must be a positive integer: ${String(requested)}`,
-    );
-  }
-  if (requested > ceiling) {
-    rationales.push(
-      `${name}=${String(requested)} exceeds the ceiling and was clamped to ${String(ceiling)} (resource budget)`,
-    );
-    return ceiling;
-  }
-  return requested;
-}
-
-/** BFS kuyruğundaki kısmi yol: hedeften bugüne kadarki kenar zinciri. */
-interface PartialPath {
-  readonly targetNodeId: string;
-  /** [hedef, ...etkilenen]; basit yol: içinde node tekrarı yok. */
-  readonly nodes: readonly string[];
-  readonly edgeRefs: readonly ImpactEdgeRef[];
-  readonly weakest: Resolution;
-  readonly hasUnresolved: boolean;
-}
-
-interface KeptPath {
-  readonly pathId: string;
-  readonly partial: PartialPath;
-  readonly certainty: ImpactCertainty;
-  readonly truncated: boolean;
-}
-
-function toEdgeRef(edge: GraphEdge): ImpactEdgeRef {
-  return {
-    edgeId: edge.id,
-    kind: edge.kind,
-    from: edge.from,
-    to: edge.to,
-    resolution: edge.resolution,
-    evidenceIds: [...new Set(edge.evidenceIds)]
-      .sort(cmp)
-      .slice(0, MAX_IMPACT_EDGE_EVIDENCE_IDS),
-  };
-}
 
 /**
  * Etki analizini çalıştırır: hedef(ler) → ters kenar BFS (bounded) →
