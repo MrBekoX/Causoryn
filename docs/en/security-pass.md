@@ -6,7 +6,7 @@
 >
 > **Threat model in one paragraph:** Causoryn analyzes repositories it does not trust. Source files, comments, configuration files, Git metadata, and toolchain configuration inside an analyzed workspace are treated as data, never as instructions or executable configuration. Causoryn makes no model or telemetry calls, writes nothing into the workspace, keeps its own database in a separate data directory, and returns results only over MCP `stdio`.
 
-**Bundle identity:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `1b76e0f9c9a81a272e6ff3167efca36787e7c6360c12296b3abe2cd6b6023f88`. `dist/bundle-manifest.json` records this digest together with `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt`, and the vendored native SQLite runtime (36 entries). The digest identifies one local build; the dated results below describe the test sessions listed in the matrix.
+**Bundle identity:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `da4abba7aeb5be12dd3e098279b26caf5969f5d25742f0dd367064476a942181`. `dist/bundle-manifest.json` records this digest together with `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt`, and the vendored native SQLite runtime (36 entries). The digest identifies one local build; the dated results below describe the test sessions listed in the matrix.
 
 ## 1. Runtime Security Boundaries
 
