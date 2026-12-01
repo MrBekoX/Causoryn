@@ -6,7 +6,8 @@
   "description": "Causoryn graph and evidence domain contracts: node, edge and evidence schemas, canonical JSON, deterministic IDs and snapshot construction.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./ports": "./src/ports/index.ts"
   },
   "dependencies": {
     "zod": "^4.6.7"

@@ -1,0 +1,108 @@
+export {
+  asCanonicalRootPath,
+  asRelativePath,
+  asSnapshotId,
+  asWorkspaceId,
+  isCanonicalRootPath,
+  isRelativePath,
+  isSnapshotId,
+  isWorkspaceId,
+} from "../branded.js";
+export type {
+  CanonicalRootPath,
+  RelativePath,
+  SnapshotId,
+  WorkspaceId,
+} from "../branded.js";
+
+export { deriveBuildId } from "../build-id.js";
+export type { BuildIdInput } from "../build-id.js";
+
+export {
+  nodeIdentityRelativePath,
+  requireNonEmptyField,
+  requireTimestamp,
+  validateEdgeIdentity,
+  validateEdgeShape,
+  validateEvidence,
+  validateNode,
+  validateSpan,
+} from "../validation.js";
+
+export { finalizeSnapshotGraph } from "../finalize.js";
+
+export {
+  buildSafeFts5OrQuery,
+  buildSymbolFtsDocument,
+  tokenizeSymbolText,
+} from "../symbol-tokens.js";
+
+export { GraphRepositoryError } from "./graph-repository.js";
+export type {
+  BuildContent,
+  FileRecord,
+  GraphRepository,
+  PruneSnapshotsResult,
+  PublishableState,
+  SnapshotBuildInfo,
+  SnapshotBuildInput,
+  SnapshotMetaInput,
+  SnapshotMetaSummary,
+  SnapshotRead,
+  SymbolIndexEntry,
+  SymbolSearchHit,
+  SymbolSearchStore,
+  WorkspaceLanguageCoverageMeta,
+  WorkspaceRecord,
+  WorkspaceSummaryMeta,
+} from "./graph-repository.js";
+
+export type {
+  ExecutableResolver,
+  ExecutableSearchEnv,
+  GitReader,
+  GitTreeEntry,
+  GitTreeEntryType,
+  ReadGitTreeOptions,
+  ResolveExecutableOptions,
+  RunGitOptions,
+  RuntimePlatform,
+  SourceRevision,
+  SourceRevisionReader,
+  SourceRevisionResolution,
+  WikiArtifactWriter,
+  WikiOutputAllow,
+  WikiOutputDecision,
+  WikiOutputDeny,
+} from "./io-ports.js";
+
+export type {
+  AdapterDiagnostic,
+  AdapterLanguage,
+  AdapterRelativeSourceFile,
+  AdapterSourceFile,
+  AnalyzeCSharpWorkspacePortInput,
+  AnalyzeGoWorkspacePortInput,
+  AnalyzePythonWorkspacePortInput,
+  AnalyzeRustWorkspacePortInput,
+  CSharpAdapterPort,
+  CSharpAdapterPortOptions,
+  CSharpAdapterPortResult,
+  GoAdapterPort,
+  GoAdapterPortOptions,
+  GoAdapterPortResult,
+  IndexedAdapterInfo,
+  IndexedAdapterLevels,
+  IndexingAdaptersPort,
+  PythonAdapterPort,
+  PythonAdapterPortOptions,
+  PythonAdapterPortResult,
+  RustAdapterPort,
+  RustAdapterPortOptions,
+  RustAdapterPortResult,
+  SidecarWorkerCapabilities,
+  TypeScriptAdapterPort,
+  TypeScriptAdapterPortCapabilities,
+  TypeScriptAdapterPortInput,
+  TypeScriptAdapterPortResult,
+} from "./indexing-adapters.js";
