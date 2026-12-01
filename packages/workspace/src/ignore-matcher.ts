@@ -155,8 +155,20 @@ interface CompiledPattern {
   readonly closureEnd: readonly number[];
 }
 
-function compilePattern(rawPattern: string, caseInsensitive: boolean): CompiledPattern {
-  let p = toPosix(rawPattern);
+/**
+ * How a pattern's letters are compared: as written, lower-cased (the platform
+ * rule on Windows), or folded by {@link lookAlikeFold} like the path segments
+ * of a look-alike pass.
+ */
+type PatternCaseMode = "exact" | "lower" | "fold";
+
+/** The platform's case rule for patterns and paths (Windows: case-insensitive). */
+const PLATFORM_CASE_MODE: PatternCaseMode = IS_WIN ? "lower" : "exact";
+
+function compilePattern(rawPattern: string, caseMode: PatternCaseMode): CompiledPattern {
+  // A folded pattern is folded before its structure is read, as the path
+  // segments of a look-alike pass are (a compatibility form may fold to `/`).
+  let p = caseMode === "fold" ? toPosix(lookAlikeFold(toPosix(rawPattern))) : toPosix(rawPattern);
   const dirOnly = p.endsWith("/");
   if (dirOnly) {
     p = p.slice(0, -1);
@@ -168,7 +180,7 @@ function compilePattern(rawPattern: string, caseInsensitive: boolean): CompiledP
   if (!anchored && p.includes("/")) {
     anchored = true;
   }
-  const normalized = caseInsensitive ? p.toLowerCase() : p;
+  const normalized = caseMode === "lower" ? p.toLowerCase() : p;
   const rawSegments = normalized.split("/");
   const segments: string[] = [];
   for (const seg of rawSegments) {
@@ -199,13 +211,13 @@ function compilePattern(rawPattern: string, caseInsensitive: boolean): CompiledP
 const PATTERN_CACHE_CAP = 4_096;
 const patternCache = new Map<string, CompiledPattern>();
 
-function compilePatternCached(rawPattern: string, caseInsensitive: boolean): CompiledPattern {
-  const key = (caseInsensitive ? "i\u0000" : "s\u0000") + rawPattern;
+function compilePatternCached(rawPattern: string, caseMode: PatternCaseMode): CompiledPattern {
+  const key = (caseMode === "lower" ? "i\u0000" : caseMode === "fold" ? "f\u0000" : "s\u0000") + rawPattern;
   const hit = patternCache.get(key);
   if (hit !== undefined) {
     return hit;
   }
-  const compiled = compilePattern(rawPattern, caseInsensitive);
+  const compiled = compilePattern(rawPattern, caseMode);
   if (patternCache.size >= PATTERN_CACHE_CAP) {
     const oldestKey = patternCache.keys().next().value;
     if (oldestKey !== undefined) {
@@ -227,10 +239,9 @@ export function matchesIgnorePattern(
   isDirectory: boolean,
   pattern: string,
 ): boolean {
-  const caseInsensitive = IS_WIN;
   const normalized = toPosix(candidatePosixPath);
-  const candidate = caseInsensitive ? normalized.toLowerCase() : normalized;
-  const compiled = compilePatternCached(pattern, caseInsensitive);
+  const candidate = IS_WIN ? normalized.toLowerCase() : normalized;
+  const compiled = compilePatternCached(pattern, PLATFORM_CASE_MODE);
   if (compiled.dirOnly && !isDirectory) {
     return false;
   }
@@ -282,10 +293,10 @@ export interface AncestorIgnoreMatchOptions {
   /** Folds letter case of patterns and path; defaults to the platform rule (Windows only). */
   readonly caseInsensitive?: boolean;
   /**
-   * Folds each path segment before matching, in place of plain lower-casing
-   * (implies case-insensitive pattern compilation). See {@link lookAlikeFold}.
+   * Folds each path segment and each pattern with {@link lookAlikeFold} before
+   * matching, in place of the case rule above.
    */
-  readonly foldSegment?: (segment: string) => string;
+  readonly lookAlikeFold?: boolean;
 }
 
 /**
@@ -319,8 +330,8 @@ export function lookAlikeFold(segment: string): string {
  * (Claude Security F44). On a case-insensitive volume (WSL drvfs, ext4/f2fs
  * casefold, NTFS) `.GIT/config` opens `.git/config`, and so does `.gıt/config`
  * on NTFS, which upper-cases U+0131 to "I"; neither `fs.realpathSync` nor
- * `realpathSync.native` reports the on-disk spelling on drvfs. Other patterns keep
- * the platform's case rule.
+ * `realpathSync.native` reports the on-disk spelling on drvfs. They are folded
+ * whatever {@link IgnoreRuleSetOptions.foldedPatterns} says.
  */
 export const LOOK_ALIKE_DENY_PATTERNS: ReadonlySet<string> = new Set(["**/.git/**", "**/.env*", "**/*.pem"]);
 
@@ -335,24 +346,56 @@ export interface IgnoreRuleSet {
   match(posixRelative: string, lastIsDirectory: boolean, budget: IgnoreMatchBudget): AncestorIgnoreMatch;
 }
 
+export interface IgnoreRuleSetOptions {
+  /**
+   * Patterns (entries of the pattern list) that are matched again with
+   * look-alike folding on every platform: a deny on either pass denies. The
+   * configured {@link LOOK_ALIKE_DENY_PATTERNS} are always among them.
+   */
+  readonly foldedPatterns?: readonly string[];
+}
+
+/** Whether folding changes `text` compared with the platform's own case rule. */
+function changesUnderFold(text: string): boolean {
+  return lookAlikeFold(text) !== (IS_WIN ? text.toLowerCase() : text);
+}
+
 /**
  * The ignore decision shared by WorkspaceAccessPolicy and every other path filter
- * that must agree with it (the history inventory): the patterns with the
- * platform's case rule, then the configured {@link LOOK_ALIKE_DENY_PATTERNS} again
- * with look-alike folding, both under the same budget.
+ * that must agree with it (the history inventory): every pattern with the
+ * platform's case rule, then the folded patterns (`options.foldedPatterns` and the
+ * configured {@link LOOK_ALIKE_DENY_PATTERNS}) again with look-alike folding, both
+ * under the same budget (Claude Security F44).
+ *
+ * The folded pass can only add a match where folding changes something: when no
+ * segment of the path changes under folding, it is run only for the patterns
+ * that do (a pattern unchanged by folding met the same path text in the first
+ * pass), which keeps ordinary lower-case paths at the cost of one pass.
  */
-export function compileIgnoreRuleSet(patterns: readonly string[]): IgnoreRuleSet {
+export function compileIgnoreRuleSet(
+  patterns: readonly string[],
+  options: IgnoreRuleSetOptions = {},
+): IgnoreRuleSet {
   const exactPatterns = [...patterns];
-  const foldedPatterns = exactPatterns.filter((pattern) => LOOK_ALIKE_DENY_PATTERNS.has(pattern));
+  const foldRequested = new Set(options.foldedPatterns ?? []);
+  const foldedPatterns = [
+    ...new Set(exactPatterns.filter((pattern) => foldRequested.has(pattern) || LOOK_ALIKE_DENY_PATTERNS.has(pattern))),
+  ];
+  const foldSensitivePatterns = foldedPatterns.filter(changesUnderFold);
   return {
     match(posixRelative, lastIsDirectory, budget) {
       const exact = findFirstAncestorIgnoreMatch(posixRelative, lastIsDirectory, exactPatterns, { budget });
       if (exact.kind !== "none" || foldedPatterns.length === 0) {
         return exact;
       }
-      return findFirstAncestorIgnoreMatch(posixRelative, lastIsDirectory, foldedPatterns, {
+      const pathChanges = posixRelative.split("/").some(changesUnderFold);
+      const candidates = pathChanges ? foldedPatterns : foldSensitivePatterns;
+      if (candidates.length === 0) {
+        return exact;
+      }
+      return findFirstAncestorIgnoreMatch(posixRelative, lastIsDirectory, candidates, {
         budget,
-        foldSegment: lookAlikeFold,
+        lookAlikeFold: true,
       });
     },
   };
@@ -377,8 +420,9 @@ export function findFirstAncestorIgnoreMatch(
   patterns: readonly string[],
   options: AncestorIgnoreMatchOptions,
 ): AncestorIgnoreMatch {
-  const foldSegment = options.foldSegment;
-  const caseInsensitive = foldSegment !== undefined || (options.caseInsensitive ?? IS_WIN);
+  const lookAlike = options.lookAlikeFold === true;
+  const caseInsensitive = options.caseInsensitive ?? IS_WIN;
+  const caseMode: PatternCaseMode = lookAlike ? "fold" : caseInsensitive ? "lower" : "exact";
   const budget = options.budget;
   // The policy splits on `/`; the single-pattern matcher also treats `\` as a
   // separator inside each prefix. Tokens follow the matcher, checkpoints (the
@@ -386,7 +430,7 @@ export function findFirstAncestorIgnoreMatch(
   const tokens: string[] = [];
   const checkpoints: number[] = [];
   for (const segment of posixRelative.split("/")) {
-    const folded = foldSegment !== undefined ? foldSegment(segment) : caseInsensitive ? segment.toLowerCase() : segment;
+    const folded = lookAlike ? lookAlikeFold(segment) : caseInsensitive ? segment.toLowerCase() : segment;
     for (const token of toPosix(folded).split("/")) {
       tokens.push(token);
     }
@@ -402,7 +446,7 @@ export function findFirstAncestorIgnoreMatch(
       break;
     }
     const depth = shallowestMatchingDepth(
-      compilePatternCached(pattern, caseInsensitive),
+      compilePatternCached(pattern, caseMode),
       tokens,
       checkpoints,
       maxDepth,
@@ -558,7 +602,7 @@ interface CompiledIgnorePatternImpl extends CompiledIgnorePattern {
  * pattern cache is not touched.
  */
 export function compileIgnorePattern(pattern: string): CompiledIgnorePattern {
-  const compiled: CompiledIgnorePatternImpl = { pattern, compiled: compilePattern(pattern, IS_WIN) };
+  const compiled: CompiledIgnorePatternImpl = { pattern, compiled: compilePattern(pattern, PLATFORM_CASE_MODE) };
   return compiled;
 }
 
@@ -629,7 +673,7 @@ function compiledForAttempt(
   // The cache key is built and hashed per attempt; a miss also compiles: both linear in the length.
   budget.remaining -= pattern.length;
   if (budget.remaining < 0) return undefined;
-  return compilePatternCached(pattern, IS_WIN);
+  return compilePatternCached(pattern, PLATFORM_CASE_MODE);
 }
 
 /** One budgeted attempt against a normalised candidate (the matchesIgnorePattern decision). */

@@ -13,6 +13,8 @@ const config = {
     include: ["tests/bench-release/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/dist/**"],
     environment: "node",
+    // Windows: a private TEMP root for the run (see the file's header).
+    globalSetup: ["tests/helpers/private-temp-root.ts"],
   },
 };
 

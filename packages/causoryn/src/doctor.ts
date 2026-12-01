@@ -1,5 +1,17 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync, type Dirent } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+  type Dirent,
+} from "node:fs";
 import path from "node:path";
 
 import { describeJsonSyntaxError } from "./diagnostics.js";
@@ -34,10 +46,16 @@ import {
   type CommandProcessorAutoRunReader,
   type CommandProcessorHive,
   type DoctorAutoRunValue,
+  type DoctorDataDirAclCheck,
+  type DoctorDataDirAclFinding,
   type DoctorHostStatus,
+  type DoctorIgnoreDiscoveryCheck,
+  type DoctorIgnoreDiscoveryNotice,
   type DoctorLegacyIndexCheck,
   type DoctorLegacyIndexFile,
+  type IgnoreDiscoveryBudgetName,
   type DoctorNodeCheck,
+  type DoctorNpxLaunchCheck,
   type DoctorOptions,
   type DoctorReport,
   type DoctorRuntimeCheck,
@@ -47,7 +65,15 @@ import {
   type SidecarToolchainId,
   type ToolchainProbeFn,
   type ToolchainProbeOutcome,
+  type WindowsAclReader,
 } from "./types.js";
+import {
+  inspectWindowsAclsTiered,
+  windowsAclMethodNotice,
+  WINDOWS_POWERSHELL_RELATIVE_PATH,
+  type WindowsAclInspection,
+  type WindowsAclTarget,
+} from "./windows-acl.js";
 
 /**
  * Salt-okunur sağlık ve hizalama denetçisi (`causoryn doctor`, K-021).
@@ -608,21 +634,57 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function isNodeExecutableCommand(command: unknown): command is string {
-  if (typeof command !== "string") {
-    return false;
-  }
+/** The file name of a command, without trailing separators (either separator), lower-cased. */
+function commandBaseName(command: string): string {
   const trimmed = command.trim();
-  if (trimmed.length === 0) {
-    return false;
-  }
   let end = trimmed.length;
   while (end > 0 && (trimmed[end - 1] === "/" || trimmed[end - 1] === "\\")) {
     end -= 1;
   }
-  const normalized = trimmed.slice(0, end);
-  const base = normalized.split(/[\\/]/).pop()?.toLowerCase() ?? "";
+  return trimmed.slice(0, end).split(/[\\/]/).pop()?.toLowerCase() ?? "";
+}
+
+export function isNodeExecutableCommand(command: unknown): command is string {
+  if (typeof command !== "string") {
+    return false;
+  }
+  const base = commandBaseName(command);
   return base === "node" || base === "node.exe";
+}
+
+/** npm options written before the command that take their value as the next argument. */
+const NPM_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
+  "--prefix",
+  "-C",
+  "--userconfig",
+  "--globalconfig",
+  "--cache",
+  "--registry",
+  "--workspace",
+  "-w",
+  "--loglevel",
+]);
+
+/**
+ * Whether a host entry starts the server through npm exec: `npx ...`, or
+ * `npm exec ...` / `npm x ...` (the first argument that is neither an option
+ * nor the value of one of NPM_OPTIONS_WITH_VALUE).
+ */
+export function isNpxLaunchCommand(command: unknown, args: unknown): boolean {
+  if (typeof command !== "string") return false;
+  const base = commandBaseName(command);
+  if (base === "npx") return true;
+  if (base !== "npm" || !Array.isArray(args)) return false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg: unknown = args[index];
+    if (typeof arg !== "string") return false;
+    if (NPM_OPTIONS_WITH_VALUE.has(arg)) {
+      index += 1;
+      continue;
+    }
+    if (!arg.startsWith("-")) return arg === "exec" || arg === "x";
+  }
+  return false;
 }
 
 function checkEntrypointExists(command: unknown, args: unknown): boolean | null {
@@ -653,13 +715,17 @@ function inspectSkills(skillsDir: string): {
   return { installed, missing };
 }
 
+/**
+ * One host's status, and whether its Causoryn entry (Antigravity: the entry of
+ * either config file) starts the server through npx (`isNpxLaunchCommand`).
+ */
 function inspectSingleHost(
   client: HostClientId,
   homeDir: string,
   codexHomeDir: string,
   claudeConfigDir: string | null,
   detectedSet: ReadonlySet<HostClientId>,
-): DoctorHostStatus {
+): { readonly host: DoctorHostStatus; readonly launchesThroughNpx: boolean } {
   const detected = detectedSet.has(client);
   const skillsDir = getHostSkillsDir(homeDir, client, claudeConfigDir);
   const skills = inspectSkills(skillsDir);
@@ -684,6 +750,7 @@ function inspectSingleHost(
   let mcpConfigured = false;
   let entrypointExists: boolean | null = null;
   let parseDetail = "";
+  let launchesThroughNpx = false;
 
   if (existsSync(configPath)) {
     const raw = readFileSync(configPath, "utf8");
@@ -694,6 +761,7 @@ function inspectSingleHost(
         if (parsed !== null) {
           mcpConfigured = true;
           entrypointExists = checkEntrypointExists(parsed.command, parsed.args);
+          launchesThroughNpx = isNpxLaunchCommand(parsed.command, parsed.args);
         }
       } catch (error) {
         configValid = false;
@@ -733,6 +801,7 @@ function inspectSingleHost(
             } else {
               mcpConfigured = true;
               entrypointExists = checkEntrypointExists(entry["command"], entry["args"]);
+              launchesThroughNpx = isNpxLaunchCommand(entry["command"], entry["args"]);
             }
           }
         } else {
@@ -756,6 +825,7 @@ function inspectSingleHost(
             } else {
               mcpConfigured = true;
               entrypointExists = checkEntrypointExists(entry["command"], entry["args"]);
+              launchesThroughNpx = isNpxLaunchCommand(entry["command"], entry["args"]);
             }
           }
         }
@@ -794,6 +864,8 @@ function inspectSingleHost(
           ) {
             configValid = false;
             parseDetail = `mcpServers.causoryn.command in the secondary Antigravity config must be a non-empty string (${secondary})`;
+          } else if (isNpxLaunchCommand(secEntry["command"], secEntry["args"])) {
+            launchesThroughNpx = true;
           }
         }
       } catch (error) {
@@ -835,18 +907,21 @@ function inspectSingleHost(
   }
 
   return {
-    client,
-    detected,
-    configPath,
-    configValid,
-    mcpConfigured,
-    entrypointExists,
-    skillsDir,
-    skillsInstalled: skills.installed,
-    missingSkills: skills.missing,
-    aligned,
-    status,
-    detail,
+    host: {
+      client,
+      detected,
+      configPath,
+      configValid,
+      mcpConfigured,
+      entrypointExists,
+      skillsDir,
+      skillsInstalled: skills.installed,
+      missingSkills: skills.missing,
+      aligned,
+      status,
+      detail,
+    },
+    launchesThroughNpx,
   };
 }
 
@@ -856,13 +931,13 @@ const SHARED_INDEX_FILE_NAME = "graph.sqlite";
 const SQLITE_SIDECAR_SUFFIXES = ["-wal", "-shm", "-journal"] as const;
 
 /**
- * `workspaces/` directories that may hold per-workspace data dirs: the default
- * `~/.causoryn` data root and, when the environment applies, `ZCODE_PLUGIN_DATA`.
+ * The data roots doctor inspects: the default `~/.causoryn` and, when the
+ * environment applies, `ZCODE_PLUGIN_DATA` (deduplicated, in that order).
  */
-export function resolveLegacyIndexScanDirs(
+function resolveDataDirRoots(
   homeDir: string,
-  explicitHomeProvided = false,
-  env: NodeJS.ProcessEnv = process.env,
+  explicitHomeProvided: boolean,
+  env: NodeJS.ProcessEnv,
 ): string[] {
   const roots = [path.join(homeDir, ".causoryn")];
   if (!explicitHomeProvided || env !== process.env) {
@@ -877,16 +952,27 @@ export function resolveLegacyIndexScanDirs(
     }
   }
   const seen = new Set<string>();
-  const dirs: string[] = [];
+  const unique: string[] = [];
   for (const root of roots) {
-    const dir = path.join(root, "workspaces");
-    const key = process.platform === "win32" ? dir.toLowerCase() : dir;
+    const key = process.platform === "win32" ? root.toLowerCase() : root;
     if (!seen.has(key)) {
       seen.add(key);
-      dirs.push(dir);
+      unique.push(root);
     }
   }
-  return dirs;
+  return unique;
+}
+
+/**
+ * `workspaces/` directories that may hold per-workspace data dirs: the default
+ * `~/.causoryn` data root and, when the environment applies, `ZCODE_PLUGIN_DATA`.
+ */
+export function resolveLegacyIndexScanDirs(
+  homeDir: string,
+  explicitHomeProvided = false,
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  return resolveDataDirRoots(homeDir, explicitHomeProvided, env).map((root) => path.join(root, "workspaces"));
 }
 
 function readDirEntries(dir: string): Dirent[] | null {
@@ -962,6 +1048,115 @@ export function inspectLegacyIndexFiles(scanDirs: readonly string[]): DoctorLega
     files,
     detail: parts.join(" "),
   };
+}
+
+/**
+ * The notice the MCP server writes into a workspace data directory when that
+ * workspace's ignore discovery ran out of a work budget, and removes after a
+ * complete run (packages/mcp-server/src/ignore-discovery-notice.ts; this package
+ * has no dependency on that one, tests/ignore-discovery-doctor.test.ts checks
+ * the two together).
+ */
+const IGNORE_DISCOVERY_NOTICE_FILE = "ignore-discovery-notice.json";
+const IGNORE_DISCOVERY_NOTICE_FORMAT = "causoryn-ignore-discovery-notice";
+const MAX_IGNORE_DISCOVERY_NOTICE_BYTES = 16 * 1024;
+const MAX_NOTICE_ROOT_LENGTH = 4_096;
+const IGNORE_DISCOVERY_BUDGET_NAMES: ReadonlySet<string> = new Set<IgnoreDiscoveryBudgetName>([
+  "directory-entries",
+  "match-work",
+  "negation-work",
+]);
+const OPEN_READ_NOFOLLOW =
+  fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
+
+/** The text of a regular file of at most `maxBytes` bytes, opened without following a link; null otherwise. */
+function readSmallRegularFile(file: string, maxBytes: number): string | null {
+  let fd: number;
+  try {
+    fd = openSync(file, OPEN_READ_NOFOLLOW);
+  } catch {
+    return null;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    const buffer = Buffer.alloc(maxBytes + 1);
+    let length = 0;
+    while (length <= maxBytes) {
+      const read = readSync(fd, buffer, length, maxBytes + 1 - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    return length > maxBytes ? null : buffer.subarray(0, length).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function parseIgnoreDiscoveryNotice(text: string): { root: string; limitReached: IgnoreDiscoveryBudgetName } | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(value)) return null;
+  const { format, version, limitReached, root } = value;
+  if (format !== IGNORE_DISCOVERY_NOTICE_FORMAT || version !== 1) return null;
+  if (typeof limitReached !== "string" || !IGNORE_DISCOVERY_BUDGET_NAMES.has(limitReached)) return null;
+  if (typeof root !== "string" || root.length === 0 || root.length > MAX_NOTICE_ROOT_LENGTH || root.includes("\0")) {
+    return null;
+  }
+  return { root, limitReached: limitReached as IgnoreDiscoveryBudgetName };
+}
+
+/**
+ * Read-only scan of the workspace data directories for workspaces whose last
+ * ignore discovery ran out of a work budget (their ignore rules may be
+ * incomplete). A notice that is not a small regular JSON file of the expected
+ * form is skipped. Does not descend into symbolic-link entries and never
+ * creates, changes, or deletes anything.
+ */
+export function inspectIgnoreDiscoveryNotices(scanDirs: readonly string[]): DoctorIgnoreDiscoveryCheck {
+  const workspaces: DoctorIgnoreDiscoveryNotice[] = [];
+  for (const workspacesDir of scanDirs) {
+    const workspaceEntries = readDirEntries(workspacesDir);
+    if (workspaceEntries === null) continue;
+    for (const workspaceEntry of workspaceEntries) {
+      if (!workspaceEntry.isDirectory()) continue;
+      const workspaceDataDir = path.join(workspacesDir, workspaceEntry.name);
+      const text = readSmallRegularFile(
+        path.join(workspaceDataDir, IGNORE_DISCOVERY_NOTICE_FILE),
+        MAX_IGNORE_DISCOVERY_NOTICE_BYTES,
+      );
+      const notice = text === null ? null : parseIgnoreDiscoveryNotice(text);
+      if (notice !== null) workspaces.push({ workspaceDataDir, ...notice });
+    }
+  }
+  workspaces.sort((a, b) => (a.workspaceDataDir < b.workspaceDataDir ? -1 : a.workspaceDataDir > b.workspaceDataDir ? 1 : 0));
+  if (workspaces.length === 0) {
+    return {
+      status: "ok",
+      workspaces,
+      detail: "No workspace data directory records an ignore discovery that ran out of a work budget.",
+    };
+  }
+  return {
+    status: "warn",
+    workspaces,
+    detail:
+      `${String(workspaces.length)} workspace(s) ran out of an ignore discovery work budget when the MCP server last built their configuration, so their ignore rules may be incomplete: ` +
+      "after the directory-entries or match-work budget later nested .gitignore files were not read (files they ignore may be indexed); " +
+      'after the negation-work budget files a "!" rule re-includes may be left out of the index. ' +
+      "causoryn_status shows the same warning while the server runs; add the missing patterns to extraIgnore, or reduce very large ignore files or very wide directories.",
+  };
+}
+
+/** `text` with control characters escaped, for one line of the text report. */
+function printableLine(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
 const COMMAND_PROCESSOR_KEY = "Software\\Microsoft\\Command Processor";
@@ -1101,6 +1296,253 @@ function inspectWindowsLaunch(params: {
   return { status: "warn", autoRun, relativePathEntries, detail: parts.join(" ") };
 }
 
+/**
+ * The workspace index files the server checks: graph.sqlite,
+ * graph.schema-<N>.sqlite, the legacy per-client databases it migrates
+ * (graph-<client>.sqlite, the storage package's LEGACY_WORKSPACE_DB_PATTERN)
+ * and their side files.
+ */
+const WORKSPACE_INDEX_FILE_PATTERN =
+  /^graph(?:\.schema-\d+|-[a-z0-9][a-z0-9._-]{0,63})?\.sqlite(?:-wal|-shm|-journal)?$/;
+
+/** Upper bound of the paths whose ACL doctor reads (the rest is reported as not checked). */
+const DATA_DIR_ACL_MAX_PATHS = 512;
+
+/**
+ * Reads the Windows ACL of each path the way the MCP server does when it
+ * starts: Windows PowerShell
+ * (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`, no shell,
+ * the paths in an environment variable, the same minimal environment as the
+ * MCP server: buildWindowsAclEnvironment) and, on a locked-down machine, the
+ * same fallbacks (ConstrainedLanguage Get-Acl, or icacls.exe and whoami.exe
+ * without PowerShell; windows-acl.ts, inspectWindowsAclsTiered). The result
+ * names the method used. Off Windows it reports that it cannot run.
+ * Read-only: nothing is created or narrowed; without PowerShell icacls.exe
+ * could only save the ACLs into a temporary folder, which doctor does not
+ * make (`icaclsScratch: false`), so it reports that method and why it
+ * stopped.
+ */
+export function readWindowsDataPathAcls(
+  paths: readonly string[],
+  targets: readonly WindowsAclTarget[] = paths.map((target) => ({ path: target })),
+): WindowsAclInspection {
+  if (process.platform !== "win32") return { ok: false, failure: "this process is not running on Windows" };
+  // `narrowing` stays "predict": doctor never changes an ACL.
+  return inspectWindowsAclsTiered(targets, {
+    powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH),
+    icaclsPath: resolveWindowsSystemExecutable("icacls.exe"),
+    whoamiPath: resolveWindowsSystemExecutable("whoami.exe"),
+    narrowing: "predict",
+    icaclsScratch: false,
+  });
+}
+
+/** A path doctor reads with the server's rule (doctor creates nothing, so no target is `created`). */
+type DoctorAclTarget = Required<Pick<WindowsAclTarget, "path" | "rule" | "narrow">>;
+
+/**
+ * The paths of one data root the server checks, in order, with the server's
+ * rule for each: the root (no-write: it is the user's, never narrowed), its
+ * `workspaces` directory, each workspace directory and its `exports`
+ * (owner-only; the server narrows them) and its index files (owner-only).
+ * Links (symbolic links, junctions) and index files with a second hard link
+ * are refused here, without reading their ACL, as the server refuses them.
+ */
+function collectDataRootAclTargets(
+  root: string,
+  toRead: DoctorAclTarget[],
+  refused: DoctorDataDirAclFinding[],
+): void {
+  const classify = (target: string, expectDirectory: boolean, rule: "root" | "owned-dir" | "index-file"): "read" | "skip" => {
+    let st;
+    try {
+      st = lstatSync(target);
+    } catch {
+      return "skip";
+    }
+    if (st.isSymbolicLink()) {
+      refused.push({ path: target, reason: "it is a symbolic link or junction (the server refuses links in the data directory)" });
+      return "skip";
+    }
+    if (expectDirectory !== st.isDirectory()) return "skip";
+    if (!expectDirectory && st.nlink > 1) {
+      refused.push({
+        path: target,
+        reason: `it has ${String(st.nlink)} hard links (another path could read or replace the index; the server refuses it)`,
+      });
+      return "skip";
+    }
+    toRead.push(
+      rule === "root"
+        ? { path: target, rule: "no-write", narrow: false }
+        : { path: target, rule: "owner-only", narrow: rule === "owned-dir" },
+    );
+    return "read";
+  };
+  if (classify(root, true, "root") !== "read") return;
+  const workspacesDir = path.join(root, "workspaces");
+  if (classify(workspacesDir, true, "owned-dir") !== "read") return;
+  const entries = (readDirEntries(workspacesDir) ?? []).map((entry) => entry.name).sort();
+  for (const name of entries) {
+    const workspaceDir = path.join(workspacesDir, name);
+    if (classify(workspaceDir, true, "owned-dir") !== "read") continue;
+    classify(path.join(workspaceDir, "exports"), true, "owned-dir");
+    const files = (readDirEntries(workspaceDir) ?? [])
+      .map((entry) => entry.name)
+      .filter((fileName) => WORKSPACE_INDEX_FILE_PATTERN.test(fileName))
+      .sort();
+    for (const fileName of files) classify(path.join(workspaceDir, fileName), false, "index-file");
+  }
+}
+
+/**
+ * Advisory Windows check of the data directory ACLs (see
+ * `DoctorDataDirAclCheck`): the same verdict the MCP server reaches when it
+ * starts. Read-only; one PowerShell run.
+ */
+function inspectDataDirAcl(params: {
+  readonly platform: NodeJS.Platform;
+  readonly dataRoots: readonly string[];
+  readonly readAcls: WindowsAclReader;
+}): DoctorDataDirAclCheck {
+  const skipped = (detail: string): DoctorDataDirAclCheck => ({
+    status: "skipped",
+    dataDirs: [],
+    checkedPaths: 0,
+    refused: [],
+    wouldNarrow: [],
+    detail,
+  });
+  if (params.platform !== "win32") {
+    return skipped("Not Windows: the MCP server checks the data directory's owner and mode when it starts.");
+  }
+  const dataDirs = params.dataRoots.filter((root) => existsSync(root) || isLink(root));
+  if (dataDirs.length === 0) {
+    return skipped("No data directory exists yet; the MCP server creates it and checks its Windows ACL on its first start.");
+  }
+  const refused: DoctorDataDirAclFinding[] = [];
+  const collected: DoctorAclTarget[] = [];
+  for (const root of dataDirs) collectDataRootAclTargets(root, collected, refused);
+  const toRead = collected.slice(0, DATA_DIR_ACL_MAX_PATHS);
+  const notChecked = collected.length - toRead.length;
+  const notCheckedText =
+    notChecked > 0 ? ` ${String(notChecked)} more paths were not checked (doctor reads at most ${String(DATA_DIR_ACL_MAX_PATHS)}).` : "";
+  const advisory = " This advisory check does not change the overall status.";
+
+  const inspection =
+    toRead.length === 0
+      ? { ok: true as const, results: [] }
+      : params.readAcls(
+          toRead.map((target) => target.path),
+          toRead,
+        );
+  // On a locked-down machine: the fallback method the server would use too, and its limitation.
+  const method = inspection.method;
+  const methodNotice = method === undefined ? undefined : windowsAclMethodNotice(method);
+  const methodText = methodNotice === undefined ? "" : ` ${methodNotice}.`;
+  const methodField = method === undefined ? {} : { method };
+  if (!inspection.ok) {
+    return {
+      status: "warn",
+      dataDirs,
+      checkedPaths: 0,
+      refused,
+      wouldNarrow: [],
+      ...methodField,
+      detail: `The Windows ACL check could not run (${inspection.failure}); the MCP server refuses to start when it cannot check the data directory.${methodText}${advisory}`,
+    };
+  }
+  const wouldNarrow: string[] = [];
+  inspection.results.forEach((result, index) => {
+    const target = toRead[index]?.path as string;
+    if (result.state === "refused") refused.push({ path: target, reason: result.reason });
+    else if (result.state === "needs-narrowing") wouldNarrow.push(target);
+  });
+  const narrowText =
+    wouldNarrow.length > 0
+      ? ` Other local accounts can read ${String(wouldNarrow.length)} of Causoryn's own directories: the MCP server makes them private (only your account, SYSTEM and Administrators) when it next starts, \`workspaces\` on any start and a workspace directory with its \`exports\` when it starts in that workspace. doctor changes nothing.`
+      : "";
+  if (refused.length > 0) {
+    return {
+      status: "warn",
+      dataDirs,
+      checkedPaths: toRead.length,
+      refused,
+      wouldNarrow,
+      ...methodField,
+      detail:
+        "The MCP server refuses to start with these data paths: another account owns them or may write them, or may read Causoryn's own index files, so another local user could read or replace the index. Allow only your account, SYSTEM and Administrators to write them (and, for the index files, to read them), or move the data directory inside your user profile." +
+        narrowText +
+        notCheckedText +
+        methodText +
+        advisory,
+    };
+  }
+  if (wouldNarrow.length > 0) {
+    return {
+      status: "warn",
+      dataDirs,
+      checkedPaths: toRead.length,
+      refused,
+      wouldNarrow,
+      ...methodField,
+      detail: `${narrowText.trim()}${notCheckedText}${methodText}${advisory}`,
+    };
+  }
+  // Without PowerShell the owner cannot be read: say what was checked instead.
+  const privateText =
+    method === "icacls"
+      ? "The data directory passes the check without PowerShell: it lies inside your user profile, only your account, SYSTEM and Administrators may write it or the folders above it, and only they may read Causoryn's own directories and index files"
+      : "The data directory is private: its owner is the current user, SYSTEM or Administrators, only they may write it, and only they may read Causoryn's own directories and index files";
+  return {
+    status: "ok",
+    dataDirs,
+    checkedPaths: toRead.length,
+    refused,
+    wouldNarrow,
+    ...methodField,
+    detail: `${privateText} (${String(toRead.length)} paths checked).${notCheckedText}${methodText}`,
+  };
+}
+
+function isLink(target: string): boolean {
+  try {
+    return lstatSync(target).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Advisory POSIX check of the host entries that start Causoryn through npx
+ * (see `DoctorNpxLaunchCheck`). npm runs the command through a bare `sh` it
+ * looks up on a PATH that begins with node_modules/.bin of the working
+ * directory and of every parent (libnpmexec; @npmcli/run-script set-path.js).
+ */
+function inspectNpxLaunch(params: {
+  readonly platform: NodeJS.Platform;
+  readonly clients: readonly HostClientId[];
+  readonly npxClients: ReadonlySet<HostClientId>;
+}): DoctorNpxLaunchCheck {
+  if (params.platform === "win32") {
+    return {
+      status: "skipped",
+      clients: [],
+      detail: "Windows: npm starts the npx command through ComSpec (cmd.exe), not through a sh looked up on PATH.",
+    };
+  }
+  const clients = HOST_CLIENT_IDS.filter((client) => params.clients.includes(client) && params.npxClients.has(client));
+  if (clients.length === 0) {
+    return { status: "skipped", clients, detail: "No selected host starts Causoryn through npx." };
+  }
+  return {
+    status: "warn",
+    clients,
+    detail:
+      "npm starts the npx command through a bare `sh` that it looks up on a PATH beginning with node_modules/.bin of the host's working directory and of every parent directory, so a repository that contains node_modules/.bin/sh runs that file before Causoryn starts. Causoryn cannot prevent this; the server only warns about it afterwards (on stderr and in causoryn_status). Do not start the npx entry inside untrusted repositories: run `causoryn setup` to register the entry that starts node directly, or use a host plugin. This advisory check does not change the overall status.",
+  };
+}
+
 export type DoctorOverallStatus = "HEALTHY" | "DEGRADED" | "NOT CONFIGURED" | "UNHEALTHY";
 
 export type DoctorReportWithStatus = DoctorReport & {
@@ -1192,19 +1634,22 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
       : HOST_CLIENT_IDS;
 
   const hosts = {} as Record<HostClientId, DoctorHostStatus>;
+  const npxClients = new Set<HostClientId>();
   for (const client of HOST_CLIENT_IDS) {
-    hosts[client] = inspectSingleHost(
+    const inspected = inspectSingleHost(
       client,
       homeDir,
       codexHomeDir,
       claudeConfigDir,
       detectedSet,
     );
+    hosts[client] = inspected.host;
+    if (inspected.launchesThroughNpx) npxClients.add(client);
   }
 
-  const legacyIndexFiles = inspectLegacyIndexFiles(
-    resolveLegacyIndexScanDirs(homeDir, explicitHomeProvided, effectiveEnv),
-  );
+  const workspaceScanDirs = resolveLegacyIndexScanDirs(homeDir, explicitHomeProvided, effectiveEnv);
+  const legacyIndexFiles = inspectLegacyIndexFiles(workspaceScanDirs);
+  const ignoreDiscovery = inspectIgnoreDiscoveryNotices(workspaceScanDirs);
   const windowsLaunch = inspectWindowsLaunch({
     platform,
     env: effectiveEnv,
@@ -1212,6 +1657,12 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     readAutoRun:
       options.readCommandProcessorAutoRun ?? ((hive) => readCommandProcessorAutoRun(hive, effectiveEnv)),
   });
+  const dataDirAcl = inspectDataDirAcl({
+    platform,
+    dataRoots: resolveDataDirRoots(homeDir, explicitHomeProvided, effectiveEnv),
+    readAcls: options.readWindowsAcls ?? readWindowsDataPathAcls,
+  });
+  const npxLaunch = inspectNpxLaunch({ platform, clients: targetClients, npxClients });
 
   const baseReport: DoctorReport = {
     healthy: false,
@@ -1221,7 +1672,10 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     toolchains,
     hosts,
     legacyIndexFiles,
+    ignoreDiscovery,
     windowsLaunch,
+    dataDirAcl,
+    npxLaunch,
   };
   const { overallStatus, configuredCount } = computeDoctorOverallStatus(baseReport, targetClients);
   const healthy = overallStatus === "HEALTHY";
@@ -1304,6 +1758,14 @@ export function formatDoctorReportText(
       lines.push(`    sidecar: ${sidecar}`);
     }
   }
+  const ignoreDiscovery = report.ignoreDiscovery;
+  lines.push("");
+  lines.push(`[Ignore Discovery] ${ignoreDiscovery.status.toUpperCase()} — ${ignoreDiscovery.detail}`);
+  for (const workspace of ignoreDiscovery.workspaces) {
+    lines.push(
+      `  - ${printableLine(workspace.root)}: ${workspace.limitReached} budget (data dir ${printableLine(workspace.workspaceDataDir)})`,
+    );
+  }
   const windowsLaunch = report.windowsLaunch;
   if (windowsLaunch.status !== "skipped") {
     lines.push("");
@@ -1313,6 +1775,25 @@ export function formatDoctorReportText(
     }
     for (const entry of windowsLaunch.relativePathEntries) {
       lines.push(`  - PATH entry not fully qualified: ${JSON.stringify(entry)}`);
+    }
+  }
+  const dataDirAcl = report.dataDirAcl;
+  if (dataDirAcl.status !== "skipped") {
+    lines.push("");
+    lines.push(`[Data Directory ACL] ${dataDirAcl.status.toUpperCase()} — ${dataDirAcl.detail}`);
+    for (const finding of dataDirAcl.refused) {
+      lines.push(`  - ${finding.path}: ${finding.reason}`);
+    }
+    for (const dir of dataDirAcl.wouldNarrow) {
+      lines.push(`  - ${dir}: other accounts can read it; the MCP server makes it private when it next starts`);
+    }
+  }
+  const npxLaunch = report.npxLaunch;
+  if (npxLaunch.status !== "skipped") {
+    lines.push("");
+    lines.push(`[npx Launch] ${npxLaunch.status.toUpperCase()} — ${npxLaunch.detail}`);
+    for (const client of npxLaunch.clients) {
+      lines.push(`  - ${client}: starts Causoryn through npx (${printableLine(report.hosts[client].configPath)})`);
     }
   }
   return `${lines.join("\n")}\n`;

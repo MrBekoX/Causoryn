@@ -5,6 +5,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   realpathSync,
   statSync,
   type Stats,
@@ -18,13 +19,18 @@ import { sha256Hex, utf8Encode } from "@causoryn/domain";
 import type { GraphRepository, SymbolSearchStore } from "@causoryn/graph";
 import type { IndexJobManager, IndexService } from "@causoryn/indexing";
 import {
+  LEGACY_WORKSPACE_DB_PATTERN,
   migrateLegacyWorkspaceDatabase,
   readSqliteUserVersion,
+  removeLeftoverMigrationTemps,
   SCHEMA_VERSION as STORAGE_SCHEMA_VERSION,
+  type LegacyMigrationOptions,
   type SqliteWikiStore,
 } from "@causoryn/storage-sqlite";
 import type { WikiSearchStore } from "@causoryn/wiki";
 import {
+  describeWindowsPathSegmentIssue,
+  findWindowsUnsafePathSegment,
   inspectLinkTargets,
   isUncOrDevicePath,
   LINK_TARGET_INSPECTION_ENABLED,
@@ -52,7 +58,17 @@ import type { PreflightManifestStore } from "./preflight-store.js";
 import type { BeforeToolCallContext, OutputSchemaProfile } from "./server.js";
 import { tryParseToolProfile } from "./tool-profile.js";
 import type { ToolProfile } from "./version.js";
-import { discoverWorkspaceIgnoreConfig } from "./workspace-ignore-discovery.js";
+import { recordIgnoreDiscoveryNoticeFile, rememberIgnoreDiscoveryOutcome } from "./ignore-discovery-notice.js";
+import {
+  assertWindowsDataPathsPrivate,
+  assertWindowsDataPathsUnchanged,
+  rememberVerifiedWindowsDataPaths,
+  verifiedWindowsDataPathsOf,
+  WindowsDataDirCreateError,
+  type VerifiedWindowsDataPaths,
+  type WindowsDataPathTarget,
+} from "./windows-data-acl.js";
+import { discoverWorkspaceIgnoreConfig, type IgnoreDiscoveryBudgets } from "./workspace-ignore-discovery.js";
 
 /**
  * K-021 — Sıfır-ayar MCP CLI bayrakları, güvenli `--allow-cwd` kök filtresi,
@@ -1374,9 +1390,11 @@ function permissionText(mode: number): string {
  * `workspaces`, workspace and `exports` directories are made owner-only
  * (0700). A chmod that fails, or a mode that is still too open afterwards (a
  * file system that ignores chmod), stops startup: another local user could
- * otherwise read or replace the index. Windows ACLs are not inspected here
- * (no uid there; the history cache trusts only a data root inside the user's
- * profile).
+ * otherwise read or replace the index. Windows has no uid: there the ACLs of
+ * the data directories are read once for all of them in
+ * prepareWorkspaceDataDir, whose run also creates the missing ones and
+ * narrows the same directories this function makes 0700
+ * (windows-data-acl.ts).
  */
 function assertPrivateDataDirectory(dir: string, access: "user-supplied" | "owner-only"): void {
   const inspect = (): Stats => {
@@ -1521,13 +1539,15 @@ function missingPathPrefixes(dir: string): string[] {
  * is reduced by the umask and shaped by a default ACL of the parent, and is
  * not relied on, so neither leaves a directory Causoryn made itself open or
  * makes such a startup fatal. A directory that cannot be created or written
- * is DataDirUnusableError (fallback allowed).
+ * is DataDirUnusableError (fallback allowed). Returns the directories this
+ * run created, shortest first (on Windows prepareWorkspaceDataDir's ACL run
+ * has created them owner-only before this is called, so it creates none).
  */
 function ensurePrivateDataDirectory(
   dir: string,
   access: "user-supplied" | "owner-only",
   options: { readonly recursive: boolean; readonly writable: boolean },
-): void {
+): readonly string[] {
   const unusable = (error: unknown): DataDirUnusableError => {
     const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
     return new DataDirUnusableError(
@@ -1548,12 +1568,13 @@ function ensurePrivateDataDirectory(
   }
   const createdNow = created.some((createdDir) => path.resolve(createdDir) === path.resolve(dir));
   assertPrivateDataDirectory(dir, createdNow ? "owner-only" : access);
-  if (!options.writable) return;
+  if (!options.writable) return created;
   try {
     accessSync(dir, fsConstants.W_OK);
   } catch (error) {
     throw unusable(error);
   }
+  return created;
 }
 
 function enumeratePathPrefixes(targetPath: string): string[] {
@@ -1639,14 +1660,20 @@ function assertDataDirAncestorsSafe(
 /**
  * Ignore discovery of `root`; a run that stopped at one of its total work
  * budgets (F46 / F49) is reported on stderr, and startup goes on with the
- * patterns accepted before that point.
+ * patterns accepted before that point. buildWorkspaceAutoConfig also records the
+ * outcome with the configuration (ignore-discovery-notice.ts), so causoryn_status
+ * and the index jobs report it too.
  */
 function discoverIgnoreConfigReported(
   root: string,
   hasExplicitIgnore: boolean,
   logger: ((message: string) => void) | undefined,
+  budgets: IgnoreDiscoveryBudgets | undefined,
 ): ReturnType<typeof discoverWorkspaceIgnoreConfig> {
-  const discovery = discoverWorkspaceIgnoreConfig(root, { hasExplicitIgnore });
+  const discovery = discoverWorkspaceIgnoreConfig(root, {
+    hasExplicitIgnore,
+    ...(budgets === undefined ? {} : { budgets }),
+  });
   if (discovery.limitReached !== undefined) {
     const log =
       logger ??
@@ -1681,6 +1708,33 @@ function mergeExtraIgnore(
   return merged;
 }
 
+/**
+ * The `.gitignore`-origin fields of the merged configuration (Claude Security
+ * F44): the discovered patterns that the caller's own `extraIgnore` does not
+ * already hold are marked as `gitignorePatterns` (a caller's entry stays a
+ * configuration pattern, folded on every platform), and `gitignoreIgnoreCase`
+ * is set when the repository's `core.ignorecase` is true.
+ */
+function gitignoreOriginFields(
+  rawBase: Record<string, unknown>,
+  baseExtraIgnore: unknown,
+  discovery: ReturnType<typeof discoverWorkspaceIgnoreConfig> | undefined,
+): Record<string, unknown> {
+  if (discovery === undefined) return {};
+  const callerEntries = new Set(
+    (Array.isArray(baseExtraIgnore) ? baseExtraIgnore : []).filter((x): x is string => typeof x === "string"),
+  );
+  const added = discovery.extraIgnore.filter((pattern) => !callerEntries.has(pattern));
+  const gitignorePatterns = mergeExtraIgnore(
+    Object.hasOwn(rawBase, "gitignorePatterns") ? rawBase["gitignorePatterns"] : undefined,
+    added,
+  );
+  return {
+    ...(gitignorePatterns !== undefined ? { gitignorePatterns } : {}),
+    ...(discovery.gitignoreIgnoreCase === true ? { gitignoreIgnoreCase: true } : {}),
+  };
+}
+
 export interface WorkspaceAutoConfigOptions {
   readonly roots: readonly string[];
   readonly autoDataDir: boolean;
@@ -1691,6 +1745,8 @@ export interface WorkspaceAutoConfigOptions {
   readonly env?: NodeJS.ProcessEnv;
   /** stderr logger for data-dir notices (default `console.error`). */
   readonly logger?: (message: string) => void;
+  /** Lower total budgets for ignore discovery than the defaults (tests). */
+  readonly ignoreDiscoveryBudgets?: IgnoreDiscoveryBudgets;
 }
 
 /** Shared per-workspace database file used by every MCP host client. */
@@ -1756,7 +1812,11 @@ export function selectWorkspaceDbPath(
  */
 export async function prepareWorkspaceDatabase(
   config: CausorynServerConfig,
-  options: { readonly logger?: (message: string) => void } = {},
+  options: {
+    readonly logger?: (message: string) => void;
+    /** Passed to the migration (its file remover and retry delay; injectable for tests). */
+    readonly migration?: LegacyMigrationOptions | undefined;
+  } = {},
 ): Promise<void> {
   const log =
     options.logger ??
@@ -1768,7 +1828,11 @@ export async function prepareWorkspaceDatabase(
     return;
   }
   try {
-    const result = await migrateLegacyWorkspaceDatabase(dbPath);
+    // Windows: the workspace directory must still be the one whose ACL was checked
+    // (identity only; nothing else may write it) before the migration reads it.
+    const verified = verifiedWindowsDataPathsOf(config);
+    if (verified !== undefined) assertWindowsDataPathsUnchanged(verified, [path.dirname(dbPath)], "the workspace data directory");
+    const result = await migrateLegacyWorkspaceDatabase(dbPath, options.migration);
     if (result.migrated) {
       log(
         `[causoryn] migrated legacy database ${path.basename(result.source)} (schema v${String(result.sourceSchemaVersion)}) into ${result.target}; legacy files were left in place`,
@@ -1783,14 +1847,140 @@ export async function prepareWorkspaceDatabase(
     }
   } catch (error) {
     log(
-      `[causoryn] legacy database migration failed: ${error instanceof Error ? error.message : String(error)}; starting with a fresh ${SHARED_WORKSPACE_DB_FILE}`,
+      `[causoryn] legacy database migration failed: ${error instanceof Error ? error.message : String(error)}; ${describeDatabaseAfterFailedMigration(dbPath)}`,
     );
   }
+}
+
+/** What a start finds after a failed legacy migration, for its log line. */
+function describeDatabaseAfterFailedMigration(dbPath: string): string {
+  let st: Stats;
+  try {
+    st = lstatSync(dbPath);
+  } catch {
+    return `starting with a fresh ${SHARED_WORKSPACE_DB_FILE}`;
+  }
+  if (st.isFile() && st.nlink > 1) {
+    return `${SHARED_WORKSPACE_DB_FILE} keeps a second hard link (that temp file), which the server refuses: this start stops, and the next start removes the temp file when ${SHARED_WORKSPACE_DB_FILE} is in Causoryn's own workspace directory and no other program holds it (otherwise delete it)`;
+  }
+  return `continuing with the existing ${SHARED_WORKSPACE_DB_FILE}`;
 }
 
 interface PreparedWorkspaceDataDir {
   readonly exportsDir: string;
   readonly dbPath: string;
+  /** Windows: the paths whose ACL was verified (createCausorynContext does not read them again). */
+  readonly verifiedWindowsPaths?: VerifiedWindowsDataPaths;
+}
+
+/**
+ * The legacy per-client database names (`graph-<client>.sqlite`) present in
+ * `workspaceDataDir`, also when only a side file of one is left, sorted.
+ */
+function legacyWorkspaceDatabaseNames(workspaceDataDir: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(workspaceDataDir);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
+    throw new CausorynConfigError([`the workspace data directory could not be listed: ${workspaceDataDir} (${code})`]);
+  }
+  const databases = new Set<string>();
+  for (const name of names) {
+    const database = name.replace(/-(?:wal|shm|journal)$/, "");
+    if (LEGACY_WORKSPACE_DB_PATTERN.test(database)) databases.add(database);
+  }
+  return [...databases].sort();
+}
+
+/**
+ * The Windows ACL check of an automatic data directory (F41 / F48): the base,
+ * `workspaces`, the workspace directory, `exports`, the existing database
+ * files of both database names and the legacy per-client databases
+ * (`graph-<client>.sqlite`, which the legacy migration opens and copies into
+ * `graph.sqlite`) with their side files, in one PowerShell run, before any
+ * database is read (the schema probe, the legacy migration) or opened.
+ *
+ * The directories that do not exist yet (`missing`, top down: missing
+ * parents of the base, the base, `workspaces`, the workspace directory,
+ * `exports`) are created by that run, owner-only from the start (tier 1;
+ * without PowerShell's full language, tiers 2 and 3 create them with
+ * mkdirSync and narrow them right after, and refuse a folder that would pass
+ * write access on to them), once every existing path passed its rule
+ * (POSIX creates them 0700 after it checked the base); in tier 1 Node
+ * creates none of them. When the base is among them, the
+ * existing folder it is created in must pass the `parent` rule.
+ *
+ * The directories POSIX makes 0700 are narrowed in that run when another
+ * account can still read them, and must then be owner-only: `workspaces`,
+ * the workspace directory and `exports` always, and the directories this
+ * start creates for the base (the base itself and missing parents). A base
+ * that already existed is the user's: it keeps the no-write rule, as POSIX
+ * keeps its mode. The index files inside the workspace directory must be
+ * owner-only (narrowing replaces their inherited entries, never their own).
+ *
+ * A directory the run could not create (no other path refused) throws
+ * DataDirUnusableError, like a failed mkdir (a fallback base may be used).
+ */
+function assertWindowsWorkspaceDataDirPrivate(
+  dirs: {
+    readonly base: string;
+    /** `workspaces`, the workspace directory and `exports`, top down. */
+    readonly owned: readonly string[];
+    /** The directories that do not exist yet (the base, missing parents of it and of `exports`), top down. */
+    readonly missing: readonly string[];
+  },
+  workspaceDataDir: string,
+): VerifiedWindowsDataPaths {
+  const same = (a: string, b: string): boolean => path.resolve(a) === path.resolve(b);
+  const toCreate = new Set(dirs.missing.map((dir) => path.resolve(dir)));
+  const ownedDir = (dir: string, subject: string): WindowsDataPathTarget => ({
+    path: dir,
+    subject,
+    optional: false,
+    rule: "owner-only",
+    narrow: true,
+    ...(toCreate.has(path.resolve(dir)) ? { create: true } : {}),
+  });
+  const ownedSet = new Set(dirs.owned.map((dir) => path.resolve(dir)));
+  const forBase = dirs.missing.filter((dir) => !ownedSet.has(path.resolve(dir)));
+  const baseMissing = toCreate.has(path.resolve(dirs.base));
+  const targets: WindowsDataPathTarget[] = [];
+  const top = dirs.missing[0];
+  if (baseMissing && top !== undefined) {
+    targets.push({
+      path: path.dirname(top),
+      subject: "the folder the data directory is created in",
+      optional: false,
+      rule: "parent",
+    });
+  }
+  for (const dir of forBase) {
+    targets.push(ownedDir(dir, same(dir, dirs.base) ? "the data directory" : "a directory created for the data directory"));
+  }
+  if (!baseMissing) targets.push({ path: dirs.base, subject: "the data directory", optional: false, rule: "no-write" });
+  for (const dir of dirs.owned) targets.push(ownedDir(dir, "the data directory"));
+  if (!toCreate.has(path.resolve(workspaceDataDir))) {
+    const databases: Array<[string, string]> = [
+      [path.join(workspaceDataDir, SHARED_WORKSPACE_DB_FILE), "the workspace database file"],
+      [path.join(workspaceDataDir, versionedWorkspaceDbFileName()), "the workspace database file"],
+      ...legacyWorkspaceDatabaseNames(workspaceDataDir).map((name): [string, string] => [
+        path.join(workspaceDataDir, name),
+        "the legacy per-client database file",
+      ]),
+    ];
+    for (const [database, subject] of databases) {
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        targets.push({ path: `${database}${suffix}`, subject, optional: true, rule: "owner-only" });
+      }
+    }
+  }
+  try {
+    return assertWindowsDataPathsPrivate(targets);
+  } catch (error) {
+    if (error instanceof WindowsDataDirCreateError) throw new DataDirUnusableError(error.reason, error.reason);
+    throw error;
+  }
 }
 
 /**
@@ -1815,6 +2005,19 @@ function prepareWorkspaceDataDir(
   // the host client id is preserved strictly as a diagnostic/host label.
   const sharedDbPath = path.join(workspaceDataDir, SHARED_WORKSPACE_DB_FILE);
 
+  // Windows: a component that ends with a dot or a space (or names a device or
+  // a stream) is refused before anything is created: Node creates such a name
+  // as it is, while Win32 name normalization (and so any other tool) reaches
+  // another entry under it.
+  if (process.platform === "win32") {
+    const finding = findWindowsUnsafePathSegment(baseDataDir);
+    if (finding !== undefined) {
+      throw new CausorynConfigError([
+        `the data directory is not usable on Windows: ${describeWindowsPathSegmentIssue(finding)}: ${baseDataDir}`,
+      ]);
+    }
+  }
+
   // Yazmadan ÖNCE hem sözcüksel hem gerçek-ata yollarının workspace dışında
   // kaldığını ve hiçbir önek/ata dizinin sembolik/dangling bağ olmadığını
   // doğrula (ADR-008 + CWE-59: kaynak ağaca tek klasör bile açılamaz).
@@ -1831,11 +2034,31 @@ function prepareWorkspaceDataDir(
 
   // F41: created (or reused) top down, each one verified before anything is
   // created inside it: not a link and, on POSIX, owned by the server's uid
-  // with no group/other write (the workspace directories owner-only).
+  // with no group/other write (the workspace directories owner-only). On
+  // Windows (no uid there) one PowerShell run first checks the ACLs of what
+  // exists (narrowing Causoryn's own directories) and then creates what is
+  // missing, owner-only from the start (tiers 2 and 3: created, then narrowed
+  // right after), before any database is read or
+  // opened; the calls below then find them and only verify them.
+  const owned = [workspacesDir, workspaceDataDir, exportsDir];
+  // Where the process has a uid (POSIX), Node creates and chmods them below. A
+  // Windows process has none: there the ACL run creates the missing ones.
+  const createInAclRun = process.platform === "win32" && serverUid() === undefined;
+  const checkedBeforeCreation = createInAclRun
+    ? assertWindowsWorkspaceDataDirPrivate(
+        { base: baseDataDir, owned, missing: missingPathPrefixes(exportsDir) },
+        workspaceDataDir,
+      )
+    : undefined;
   ensurePrivateDataDirectory(baseDataDir, "user-supplied", { recursive: true, writable: false });
   ensurePrivateDataDirectory(workspacesDir, "owner-only", { recursive: false, writable: false });
   ensurePrivateDataDirectory(workspaceDataDir, "owner-only", { recursive: false, writable: true });
   ensurePrivateDataDirectory(exportsDir, "owner-only", { recursive: false, writable: true });
+  const verifiedWindowsPaths =
+    checkedBeforeCreation ??
+    (process.platform === "win32"
+      ? assertWindowsWorkspaceDataDirPrivate({ base: baseDataDir, owned, missing: [] }, workspaceDataDir)
+      : undefined);
 
   // Oluşturma sonrası realpath doğrulaması (TOCTOU savunması).
   const realWorkspaceDataDir = stripWin32DevicePrefix(realpathSync(workspaceDataDir));
@@ -1846,10 +2069,34 @@ function prepareWorkspaceDataDir(
     canonicalRoots,
   );
 
+  // A legacy migration whose temp file could not be removed leaves graph.sqlite
+  // with that second hard link, which the server refuses on every start (on
+  // Windows a sharing lock holds every name of the file, so the migration
+  // usually could not withdraw graph.sqlite either). In this verified, private
+  // workspace directory such a temp file is Causoryn's own leftover: removed.
+  const log =
+    logger ??
+    ((message: string): void => {
+      console.error(message);
+    });
+  const cleanup = removeLeftoverMigrationTemps(sharedDbPath);
+  for (const removed of cleanup.removed) {
+    log(`[causoryn] removed the leftover legacy-migration temp file ${removed} (a second hard link of ${SHARED_WORKSPACE_DB_FILE})`);
+  }
+  for (const failed of cleanup.failed) {
+    log(
+      `[causoryn] the leftover legacy-migration temp file ${failed.path} could not be removed (${failed.code}); ${SHARED_WORKSPACE_DB_FILE} keeps a second hard link, which the server refuses: close the program that holds it, or delete the file`,
+    );
+  }
+
   // Schema forward guard (Task 1.7 criterion 4): never share a file with a
   // newer schema version; fall back to graph.schema-<N>.sqlite instead.
   const dbPath = selectWorkspaceDbPath(workspaceDataDir, logger);
-  return { exportsDir, dbPath };
+  return {
+    exportsDir,
+    dbPath,
+    ...(verifiedWindowsPaths === undefined ? {} : { verifiedWindowsPaths }),
+  };
 }
 
 /**
@@ -1908,17 +2155,20 @@ export function buildWorkspaceAutoConfig(
       path.isAbsolute(firstRoot) &&
       !firstRoot.includes("\0");
     const discovery = canDiscoverPrimary
-      ? discoverIgnoreConfigReported(firstRoot, hasExplicitIgnore, options.logger)
+      ? discoverIgnoreConfigReported(firstRoot, hasExplicitIgnore, options.logger, options.ignoreDiscoveryBudgets)
       : undefined;
     const extraIgnore = mergeExtraIgnore(baseExtraIgnore, discovery?.extraIgnore ?? []);
-    return parseCausorynServerConfig({
+    const config = parseCausorynServerConfig({
       ...rawBase,
       allowRoots: effectiveRoots,
       ...(!hasExplicitIgnore && discovery?.refinedDefaultIgnore !== undefined
         ? { ignore: [...discovery.refinedDefaultIgnore] }
         : {}),
       ...(extraIgnore !== undefined ? { extraIgnore } : {}),
+      ...gitignoreOriginFields(rawBase, baseExtraIgnore, discovery),
     });
+    rememberIgnoreDiscoveryOutcome(config, discovery?.limitReached);
+    return config;
   }
 
   if (options.client !== undefined && !SAFE_CLIENT_ID_PATTERN.test(options.client)) {
@@ -1986,12 +2236,25 @@ export function buildWorkspaceAutoConfig(
       options.logger,
     );
   }
-  const { exportsDir, dbPath } = prepared;
+  const { exportsDir, dbPath, verifiedWindowsPaths } = prepared;
 
   const baseStorage = isPlainObject(rawBase["storage"]) ? rawBase["storage"] : {};
   const baseWiki = isPlainObject(rawBase["wiki"]) ? rawBase["wiki"] : {};
   const baseOutput = isPlainObject(rawBase["output"]) ? rawBase["output"] : {};
-  const discovery = discoverIgnoreConfigReported(primaryRoot, hasExplicitIgnore, options.logger);
+  const discovery = discoverIgnoreConfigReported(
+    primaryRoot,
+    hasExplicitIgnore,
+    options.logger,
+    options.ignoreDiscoveryBudgets,
+  );
+  // For `causoryn doctor`, which lists the workspace data directories.
+  try {
+    recordIgnoreDiscoveryNoticeFile(path.dirname(dbPath), primaryRoot, discovery.limitReached);
+  } catch (error) {
+    (options.logger ?? ((message: string): void => console.error(message)))(
+      logLine`[causoryn] could not record the ignore discovery outcome for causoryn doctor in ${path.dirname(dbPath)}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
   const extraIgnore = mergeExtraIgnore(baseExtraIgnore, discovery.extraIgnore);
 
   const mergedConfig: Record<string, unknown> = {
@@ -2001,6 +2264,7 @@ export function buildWorkspaceAutoConfig(
       ? { ignore: [...discovery.refinedDefaultIgnore] }
       : {}),
     ...(extraIgnore !== undefined ? { extraIgnore } : {}),
+    ...gitignoreOriginFields(rawBase, baseExtraIgnore, discovery),
     workspaceId: Object.hasOwn(rawBase, "workspaceId") ? rawBase["workspaceId"] : slug,
     storage: {
       ...baseStorage,
@@ -2022,7 +2286,10 @@ export function buildWorkspaceAutoConfig(
     },
   };
 
-  return parseCausorynServerConfig(mergedConfig);
+  const config = parseCausorynServerConfig(mergedConfig);
+  rememberIgnoreDiscoveryOutcome(config, discovery.limitReached);
+  if (verifiedWindowsPaths !== undefined) rememberVerifiedWindowsDataPaths(config, verifiedWindowsPaths);
+  return config;
 }
 
 export interface DynamicCausorynContext extends CausorynContext {
@@ -2123,6 +2390,9 @@ export function createDynamicCausorynContext(
     },
     get logger(): (message: string) => void {
       return target().logger;
+    },
+    get startupWarnings(): readonly string[] {
+      return target().startupWarnings ?? [];
     },
     startDeferredIndex(): void {
       target().startDeferredIndex?.();

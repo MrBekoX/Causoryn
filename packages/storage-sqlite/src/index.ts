@@ -39,11 +39,15 @@ export type {
 } from "./build-lease.js";
 export {
   LEGACY_WORKSPACE_DB_PATTERN,
+  legacyMigrationTempPrefix,
   listLegacyWorkspaceDatabases,
   migrateLegacyWorkspaceDatabase,
+  removeLeftoverMigrationTemps,
 } from "./legacy-migration.js";
 export type {
+  LeftoverMigrationTempCleanup,
   LegacyDbCandidateReport,
+  LegacyMigrationOptions,
   LegacyMigrationResult,
 } from "./legacy-migration.js";
 export {

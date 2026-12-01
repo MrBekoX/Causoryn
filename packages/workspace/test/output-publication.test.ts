@@ -13,10 +13,14 @@
  * an open file), so they run on every platform.
  */
 import {
+  closeSync,
+  constants as fsConstants,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -108,6 +112,20 @@ function tempOpens(dir: string): Array<{ readonly file: string; readonly flags: 
   return fsHooks.opened.filter((entry) => path.relative(dir, path.dirname(entry.file)) === "");
 }
 
+/**
+ * Permission bits and text of `file`, both taken from one descriptor (no
+ * stat-then-read pair on the path). POSIX-only: O_NOFOLLOW is undefined on Windows.
+ */
+function readModeAndText(file: string): { readonly mode: number; readonly text: string } {
+  // Read-only open (no file is created); the mode argument only documents that.
+  const fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW, 0o600);
+  try {
+    return { mode: fstatSync(fd).mode & 0o777, text: readFileSync(fd, "utf8") };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Moves `dir` away and leaves a directory link to `outside` at its path. */
 function swapForLink(dir: string, outside: string): string {
   const moved = `${dir}-moved`;
@@ -171,12 +189,13 @@ describe("OutputAccessPolicy.publishFile (CAU-08)", () => {
       const target = path.join(dir, "out.json");
 
       policy.publishFile(allow(policy, dir, "out.json"), "FIRST");
-      expect(lstatSync(target).mode & 0o777).toBe(defaultMode);
+      expect(readModeAndText(target).mode).toBe(defaultMode);
 
       // Re-exporting over an existing export does not tighten it.
       policy.publishFile(allow(policy, dir, "out.json"), "SECOND");
-      expect(lstatSync(target).mode & 0o777).toBe(defaultMode);
-      expect(readFileSync(target, "utf8")).toBe("SECOND");
+      const republished = readModeAndText(target);
+      expect(republished.mode).toBe(defaultMode);
+      expect(republished.text).toBe("SECOND");
     },
   );
 

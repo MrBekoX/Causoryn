@@ -146,6 +146,8 @@ const NON_PATH_RULES: ReadonlySet<string> = new Set([
   "..",
   "sizeBytes",
   "maxFileBytes",
+  // Depends on the working tree's directory listings (F44), not on the path.
+  "on-disk-spelling",
 ]);
 
 function isPathRuleExclusion(decision: PolicyDecision): boolean {
@@ -305,7 +307,10 @@ export function createTrustedHistorySources(
       for (const file of inventory) {
         const absolute = path.resolve(canonicalRoot, file.relativePath);
         const relative = path.relative(canonicalRoot, absolute);
-        const decision = deps.policy.checkFile(canonicalRoot, absolute);
+        // Inventory paths came from the index walk's directory listings.
+        const decision = deps.policy.checkFile(canonicalRoot, absolute, undefined, {
+          namesFromDirectoryListing: true,
+        });
         const bytes =
           relative.length === 0 || relative.startsWith("..") || path.isAbsolute(relative) || !decision.allowed
             ? undefined
@@ -360,10 +365,13 @@ export function createTrustedHistorySources(
           if (proof.has(relativePath)) continue;
           // A tracked path the index did not analyze is acceptable only when the
           // workspace rules exclude it by path or extension (independent of content).
+          // A rule decision on the committed path (git object content, not the
+          // working tree's spelling).
           const decision = deps.policy.checkFile(
             canonicalRoot,
             path.resolve(canonicalRoot, relativePath),
             0,
+            { namesFromDirectoryListing: true },
           );
           if (entry.mode === SYMLINK_MODE && decision.allowed) return false;
           if (!isPathRuleExclusion(decision)) return false;

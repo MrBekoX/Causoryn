@@ -249,7 +249,11 @@ export function hashWorkspaceFile(
   }
   // TŞ §19 "file handle sonrası path tekrar kontrolü": okunan gerçek
   // boyutla politika kararı YENİDEN alınır; deny → workspace dışı içerik.
-  const postDecision = policy.checkFile(canonicalRoot, relativePosix, sizeBytes);
+  // Event names come from the OS (fs.watch), and the hash only decides whether
+  // a refresh runs (its inventory walks the listings): no spelling re-check.
+  const postDecision = policy.checkFile(canonicalRoot, relativePosix, sizeBytes, {
+    namesFromDirectoryListing: true,
+  });
   if (!postDecision.allowed) {
     return null;
   }
@@ -462,7 +466,9 @@ export class WorkspaceWatcher {
         return;
       }
       const relativePosix = toPosix(filename);
-      const decision = this.policy.checkPath(this.canonicalRoot as string, relativePosix);
+      const decision = this.policy.checkPath(this.canonicalRoot as string, relativePosix, {
+        namesFromDirectoryListing: true,
+      });
       if (!decision.allowed) {
         this.eventsFiltered += 1;
         return;

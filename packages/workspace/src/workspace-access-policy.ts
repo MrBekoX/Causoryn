@@ -8,6 +8,12 @@ import {
   type IgnoreRuleSet,
 } from "./ignore-matcher.js";
 import {
+  MAX_ON_DISK_SPELLING_STEPS,
+  NODE_ON_DISK_SPELLING_FS,
+  resolveOnDiskSpelling,
+  type OnDiskSpellingFs,
+} from "./on-disk-spelling.js";
+import {
   describeLinkInspectionFailure,
   describeWindowsPathSegmentIssue,
   findWindowsUnsafePathSegment,
@@ -20,7 +26,7 @@ import {
   type PolicyEnvironment,
 } from "./path-safety.js";
 import {
-  effectiveIgnorePatterns,
+  ignoreRuleSetInputOf,
   parseWorkspacePolicyConfig,
   type WorkspacePolicyConfig,
 } from "./policy-config.js";
@@ -39,6 +45,9 @@ import { WorkspacePolicyError, type PolicyErrorCode } from "./policy-error.js";
  *   5. realpath (symlink/junction) sarmalama kontrolü (CWE-59; TŞ §19)
  *   5b. kanonik gerçek yola ignore kurallarının YENİDEN uygulanması
  *       (kök-içi symlink'in secret-deny listini bypass etmesi engellenir)
+ *   5c. Windows/macOS: native long-name path'e ignore re-check
+ *   5d. elsewhere, for caller-supplied paths: ignore re-check on the on-disk
+ *       spelling from the directory listings (F44)
  *   6. uzantı filtresi + boyut limiti (yalnızca checkFile)
  *
  * TŞ §19 "file handle sonrası path tekrar kontrolü" SÖZLEŞMESİ: bu sınıfın
@@ -58,6 +67,16 @@ const IS_WIN = process.platform === "win32";
  * `fs.realpathSync.native` reports the name stored on disk.
  */
 const CHECK_NATIVE_NAME_ALIASES = IS_WIN || process.platform === "darwin";
+
+/**
+ * Where there is no native canonical name (Linux and the BSDs), a
+ * caller-supplied path is checked against the stored spelling in the directory
+ * listings instead (Claude Security F44, see on-disk-spelling.ts).
+ */
+const CHECK_ON_DISK_SPELLING_BY_DEFAULT = !CHECK_NATIVE_NAME_ALIASES;
+
+const ON_DISK_SPELLING_DENY_REASON =
+  "the on-disk spelling of the candidate could not be verified; the path is denied (fail closed)";
 
 /** Upper bound for the per-instance root caches (roots are few in practice). */
 const ROOT_CACHE_CAP = 256;
@@ -124,6 +143,13 @@ export interface IgnoreWorkMeter {
 export interface PolicyCheckOptions {
   /** Receives the ignore-matching work of this decision. */
   readonly ignoreWork?: IgnoreWorkMeter;
+  /**
+   * Every component of the candidate is a name a directory listing returned
+   * (the inventory walk), so it already is the stored spelling and the on-disk
+   * spelling re-check (F44) is skipped. Leave it unset for a path a caller or a
+   * tool argument supplied.
+   */
+  readonly namesFromDirectoryListing?: boolean;
 }
 
 function deny(code: PolicyErrorCode, reason: string, rule?: string): PolicyDeny {
@@ -192,8 +218,7 @@ function windowsSegmentDeny(code: PolicyErrorCode, rawPath: string, label: strin
 
 export class WorkspaceAccessPolicy {
   private readonly canonicalRoots: readonly string[];
-  private readonly ignorePatterns: readonly string[];
-  /** The ignore decision (exact rules, then look-alike folded secret / VCS rules). */
+  /** The ignore decision (every rule exactly, then the folded rules with look-alike folding). */
   private readonly ignoreRules: IgnoreRuleSet;
   /**
    * Lexical forms of the declared allowRoots. Their components were inspected for
@@ -211,6 +236,8 @@ export class WorkspaceAccessPolicy {
   private readonly areaRoots: readonly string[];
   /** canonicalRoot → native canonical (long-name, on-disk case) root. */
   private readonly nativeRoots = new Map<string, string>();
+  /** The on-disk spelling re-check of caller-supplied paths (F44), or undefined when off. */
+  private readonly onDiskSpelling: { readonly fs: OnDiskSpellingFs; readonly maxSteps: number } | undefined;
 
   private constructor(readonly config: WorkspacePolicyConfig, environment: PolicyEnvironment) {
     this.canonicalRoots = config.allowRoots.map((root) => {
@@ -246,8 +273,16 @@ export class WorkspaceAccessPolicy {
       ...this.canonicalRoots,
       ...[...this.declaredRoots, ...this.canonicalRoots].map((root) => normalizeRootLevelAlias(root, this.rootLinks)),
     ]);
-    this.ignorePatterns = effectiveIgnorePatterns(config);
-    this.ignoreRules = compileIgnoreRuleSet(this.ignorePatterns);
+    const ignoreInput = ignoreRuleSetInputOf(config);
+    this.ignoreRules = compileIgnoreRuleSet(ignoreInput.patterns, { foldedPatterns: ignoreInput.foldedPatterns });
+    const spelling = environment.onDiskSpelling;
+    this.onDiskSpelling =
+      (spelling?.enabled ?? CHECK_ON_DISK_SPELLING_BY_DEFAULT)
+        ? {
+            fs: spelling?.fs ?? NODE_ON_DISK_SPELLING_FS,
+            maxSteps: spelling?.maxSteps ?? MAX_ON_DISK_SPELLING_STEPS,
+          }
+        : undefined;
   }
 
   /**
@@ -488,6 +523,16 @@ export class WorkspaceAccessPolicy {
         return nativeDeny;
       }
     }
+    // 5d) On-disk spelling re-check (F44): where no native canonical name exists,
+    //     a caller-supplied path is matched again in the spelling the directory
+    //     listings store, so a case-insensitive directory cannot hide a denied
+    //     name behind another letter case. Names from a listing skip it.
+    if (this.onDiskSpelling !== undefined && options.namesFromDirectoryListing !== true && canonicalPosix !== ".") {
+      const spellingDeny = this.checkOnDiskSpelling(rootDecision.canonicalRoot, canonicalPosix, lexicalPosix, meter);
+      if (spellingDeny !== undefined) {
+        return spellingDeny;
+      }
+    }
     // Dönen relativePath canonical'dır: kök içine işaret eden symlink'in
     // gerçek hedefi raporlanır (inventory gerçek dosyayı okur).
     return {
@@ -566,8 +611,9 @@ export class WorkspaceAccessPolicy {
    * ancestor first, then pattern order); the last segment is treated as a directory
    * unless `absoluteForFileCheck` is a file. All ancestors are matched in one pass
    * under a budget of its own (F32), whose spending is added to `meter`. The
-   * configured secret / VCS deny rules are then matched again with look-alike
-   * folding (F44).
+   * folded rules (configuration deny patterns, the secret / VCS rules, and the
+   * `.gitignore` patterns of a repository with core.ignorecase) are then matched
+   * again with look-alike folding (F44, see ignoreRuleSetInputOf).
    */
   private matchIgnoreRules(
     posixRelative: string,
@@ -669,6 +715,41 @@ export class WorkspaceAccessPolicy {
     return deny(
       "workspace/path-denied",
       "the native canonical long-name path matches an ignore rule (a short-name or letter-case alias was blocked)",
+      outcome.pattern,
+    );
+  }
+
+  /**
+   * The ignore rules again on the spelling the directory listings store for the
+   * canonical path (F44, see on-disk-spelling.ts); a deny on either spelling
+   * denies, and a spelling that cannot be verified is denied (fail closed).
+   */
+  private checkOnDiskSpelling(
+    canonicalRoot: string,
+    canonicalPosix: string,
+    lexicalPosix: string,
+    meter: IgnoreWorkMeter | undefined,
+  ): PolicyDeny | undefined {
+    const spelling = this.onDiskSpelling;
+    if (spelling === undefined) return undefined;
+    const stored = resolveOnDiskSpelling(canonicalRoot, canonicalPosix, spelling.fs, spelling.maxSteps);
+    if (stored.kind === "unverified") {
+      return deny("workspace/path-denied", `${ON_DISK_SPELLING_DENY_REASON}: ${stored.reason}`, "on-disk-spelling");
+    }
+    if (stored.kind === "verbatim" || stored.posixRelative === lexicalPosix) {
+      return undefined;
+    }
+    const storedAbsolute = path.join(canonicalRoot, ...stored.posixRelative.split("/"));
+    const outcome = this.matchIgnoreRules(stored.posixRelative, storedAbsolute, meter);
+    if (outcome.kind === "budget-exhausted") {
+      return deny("workspace/path-denied", IGNORE_BUDGET_DENY_REASON, "ignore-match-budget");
+    }
+    if (outcome.kind === "none") {
+      return undefined;
+    }
+    return deny(
+      "workspace/path-denied",
+      "the on-disk spelling of the candidate matches an ignore rule (a letter-case or short-name alias was blocked)",
       outcome.pattern,
     );
   }

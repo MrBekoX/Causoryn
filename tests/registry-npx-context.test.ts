@@ -19,6 +19,8 @@ import { fileURLToPath } from "node:url";
 
 import { afterAll, describe, expect, it } from "vitest";
 
+import { findNpxShellHijack } from "../packages/mcp-server/src/npx-shell-tripwire.js";
+
 /**
  * F20 (CWE-427): MCP Registry clients start the server as
  * `npx <runtimeArguments> causoryn@<version> <packageArguments>`, and the
@@ -579,6 +581,66 @@ describe.skipIf(NPM_CLI === undefined)("F20 round 3: the server starts with npm'
     for (const dir of [stale, foreign]) utimesSync(dir, old, old);
     expectServerRan(runProbe(sandbox, "launcher", ["mcp"], { registryEnv: true }), ["mcp"]);
     expect(leftoverCaptures(sandbox)).toEqual(["c-12345-2"]);
+  });
+});
+
+/**
+ * F20 tripwire: the residual above cannot be prevented, so the server checks
+ * at startup which `sh` npm's lookup found (packages/mcp-server/src/
+ * npx-shell-tripwire.ts). This pins that the environment npm gives the
+ * server's process carries what the check needs: npm_lifecycle_event=npx and
+ * npm_command=exec, and a PATH that lists the project's node_modules/.bin
+ * before the system shell. The planted `sh` here is not executable, so npm's
+ * lookup passes over it and it never runs.
+ */
+const ENV_PROBE_CLI = [
+  "const env = {};",
+  'for (const key of ["PATH", "npm_lifecycle_event", "npm_command", "npm_config_script_shell"]) {',
+  "  if (process.env[key] !== undefined) env[key] = process.env[key];",
+  "}",
+  'console.log("CAUSORYN-ENV " + JSON.stringify({ env, cwd: process.cwd() }));',
+  "",
+].join("\n");
+
+describe.skipIf(NPM_CLI === undefined || IS_WINDOWS)("F20 tripwire: the server sees the shell npm looked up", () => {
+  it("npx marks the start and lists the project's node_modules/.bin/sh before the system shell", () => {
+    const sandbox = plantedProject(null);
+    const binDir = path.join(sandbox.project, "node_modules", ".bin");
+    const planted = path.join(binDir, "sh");
+    writeFileSync(planted, "# never executed\n");
+    chmodSync(planted, 0o644);
+    const pkg = probePackage(sandbox.root, "launcher");
+    writeFileSync(path.join(pkg, "scripts", "causoryn.mjs"), ENV_PROBE_CLI);
+    const env = probeEnvironment(sandbox, true);
+    for (const key of Object.keys(env)) if (/^path$/i.test(key)) delete env[key];
+    // Only system directories after the ones npm adds (the launcher needs no PATH lookup).
+    env["PATH"] = "/bin:/usr/bin";
+    const result = spawnSync(process.execPath, probeNpmArguments(pkg, ["mcp"]), {
+      cwd: sandbox.project,
+      env,
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    const line = result.stdout.split(/\r?\n/).find((entry) => entry.startsWith("CAUSORYN-ENV "));
+    expect(line, `${result.stdout}\n${result.stderr}`).toBeDefined();
+    const reported = JSON.parse((line as string).slice("CAUSORYN-ENV ".length)) as {
+      env: Record<string, string>;
+      cwd: string;
+    };
+    expect(reported.env["npm_lifecycle_event"]).toBe("npx");
+    expect(reported.env["npm_command"]).toBe("exec");
+    expect(reported.env["npm_config_script_shell"]).toBeUndefined();
+    expect(realpathSync(reported.cwd)).toBe(realpathSync(sandbox.project));
+
+    const finding = findNpxShellHijack({ platform: process.platform, env: reported.env, cwd: reported.cwd });
+    expect(finding?.kind).toBe("listed");
+    expect(realpathSync(finding?.directory ?? "")).toBe(realpathSync(binDir));
+
+    // Without the planted file nothing in the sandbox is named.
+    rmSync(planted);
+    const after = findNpxShellHijack({ platform: process.platform, env: reported.env, cwd: reported.cwd });
+    const sandboxRoot = realpathSync(sandbox.root);
+    expect(after === null || !realpathSync(after.directory).startsWith(sandboxRoot + path.sep)).toBe(true);
   });
 });
 

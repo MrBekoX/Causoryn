@@ -17,16 +17,20 @@ export type {
   PolicyDeny,
 } from "./workspace-access-policy.js";
 export { WorkspaceAccessPolicy } from "./workspace-access-policy.js";
+export { MAX_ON_DISK_SPELLING_STEPS } from "./on-disk-spelling.js";
+export type { OnDiskIdentity, OnDiskSpellingFs, OnDiskSpellingOptions } from "./on-disk-spelling.js";
 
 export {
   DEFAULT_BINARY_EXTENSIONS,
   DEFAULT_IGNORE_PATTERNS,
   DEFAULT_MAX_FILE_BYTES,
   effectiveIgnorePatterns,
+  ignoreRuleSetInputOf,
   parseWorkspacePolicyConfig,
+  SMART_BIN_IGNORE_PATTERNS,
   workspacePolicyConfigSchema,
 } from "./policy-config.js";
-export type { ParsedPolicyConfig, WorkspacePolicyConfig } from "./policy-config.js";
+export type { IgnoreRuleSetInput, ParsedPolicyConfig, WorkspacePolicyConfig } from "./policy-config.js";
 
 export { WorkspacePolicyError } from "./policy-error.js";
 export type { PolicyErrorCode } from "./policy-error.js";
@@ -49,7 +53,7 @@ export {
   LOOK_ALIKE_DENY_PATTERNS,
   matchesIgnorePattern,
 } from "./ignore-matcher.js";
-export type { AncestorIgnoreMatch, IgnoreMatchBudget, IgnoreRuleSet } from "./ignore-matcher.js";
+export type { AncestorIgnoreMatch, IgnoreMatchBudget, IgnoreRuleSet, IgnoreRuleSetOptions } from "./ignore-matcher.js";
 export { compileIgnorePattern, type CompiledIgnorePattern, findMatchingIgnorePatternWithBudget, IGNORE_PATTERN_ATTEMPT_STEPS, matchesIgnorePatternWithBudget } from "./ignore-matcher.js";
 
 // Descriptor-based bounded reader shared by inventory, contract discovery and

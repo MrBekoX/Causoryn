@@ -363,6 +363,8 @@ function runStatusTool(
       coverage: null,
       warnings: [
         "No workspace root is authorized yet; configure --root, --allow-cwd, MCP roots/list, or allowRoots in CAUSORYN_CONFIG.",
+        // Launch warnings (the shell npm ran for npx) do not wait for a binding.
+        ...(context.startupWarnings ?? []),
       ],
       data: {
         capabilities,
@@ -408,7 +410,9 @@ function runStatusTool(
     snapshotId: idxEnvelope.snapshotId,
     status,
     coverage: idxEnvelope.coverage,
-    warnings: idxEnvelope.warnings,
+    // Startup warnings (an ignore discovery that ran out of a budget, the shell
+    // npm ran for npx) ride in warnings only: the status data schema stays as it is.
+    warnings: [...idxEnvelope.warnings, ...(context.startupWarnings ?? [])],
     data: {
       capabilities,
       authorized: true,

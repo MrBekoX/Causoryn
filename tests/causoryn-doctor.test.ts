@@ -1,10 +1,13 @@
+import { spawnSync } from "node:child_process";
 import {
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -19,7 +22,15 @@ import {
   runSetup,
   type ToolchainProbeFn,
 } from "../packages/causoryn/src/index.js";
-import { defaultToolchainProbe, parseRegQueryAutoRun, readCommandProcessorAutoRun } from "../packages/causoryn/src/doctor.js";
+import {
+  computeDoctorOverallStatus,
+  defaultToolchainProbe,
+  isNpxLaunchCommand,
+  parseRegQueryAutoRun,
+  readCommandProcessorAutoRun,
+} from "../packages/causoryn/src/doctor.js";
+import { inspectWindowsAcls, inspectWindowsAclsTiered, windowsAclMethodNotice } from "../packages/causoryn/src/windows-acl.js";
+import { makeOwnerOnlyDirectory, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 /**
  * Probe that answers like supported sidecar toolchains. Doctor checks the
@@ -584,6 +595,504 @@ describe("doctor: Windows launch checks (Command Processor AutoRun, PATH entries
       });
       expect(report.windowsLaunch.status, platform).toBe("skipped");
       expect(formatDoctorReportText(report, [...clients])).not.toContain("[Windows Launch]");
+    }
+  });
+});
+
+describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, () => {
+  const baseOptions = (sandbox: string) => {
+    const fakeHome = path.join(sandbox, "home");
+    mkdirSync(fakeHome, { recursive: true });
+    return {
+      homeDir: fakeHome,
+      codexHomeDir: path.join(fakeHome, ".codex"),
+      packageRoot: createFakePkg(sandbox),
+      nodeVersion: "24.10.0",
+      probeToolchain: supportedToolchainProbe,
+    };
+  };
+
+  /** `~/.causoryn` with one workspace (exports, graph.sqlite + WAL) and an unrelated file. */
+  const makeDataDir = (home: string) => {
+    const base = path.join(home, ".causoryn");
+    const workspaces = path.join(base, "workspaces");
+    const workspace = path.join(workspaces, "app-aaaaaaaaaaaa");
+    mkdirSync(path.join(workspace, "exports"), { recursive: true });
+    writeFileSync(path.join(workspace, "graph.sqlite"), "db", "utf8");
+    writeFileSync(path.join(workspace, "graph.sqlite-wal"), "wal", "utf8");
+    writeFileSync(path.join(workspace, "notes.txt"), "x", "utf8");
+    return { base, workspaces, workspace };
+  };
+
+  const privateReader = (seen: string[][]) => (paths: readonly string[]) => {
+    seen.push([...paths]);
+    return { ok: true as const, results: paths.map(() => ({ state: "private" as const })) };
+  };
+
+  it("reports OK when every data path is private, reading all of them at once and changing nothing", () => {
+    const sandbox = createTempDir("acl-ok");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const seen: string[][] = [];
+    const before = snapshotTree(options.homeDir);
+    const report = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader(seen) });
+    expect(snapshotTree(options.homeDir)).toEqual(before);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toEqual([
+      dirs.base,
+      dirs.workspaces,
+      dirs.workspace,
+      path.join(dirs.workspace, "exports"),
+      path.join(dirs.workspace, "graph.sqlite"),
+      path.join(dirs.workspace, "graph.sqlite-wal"),
+    ]);
+    expect(report.dataDirAcl.status).toBe("ok");
+    expect(report.dataDirAcl.refused).toEqual([]);
+    expect(report.dataDirAcl.dataDirs).toEqual([dirs.base]);
+    expect(formatDoctorReportText(report)).toContain("[Data Directory ACL] OK");
+  });
+
+  it("also reads the legacy per-client databases (graph-<client>.sqlite) and their side files the server migrates", () => {
+    const sandbox = createTempDir("acl-legacy");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    writeFileSync(path.join(dirs.workspace, "graph-codex.sqlite"), "db", "utf8");
+    writeFileSync(path.join(dirs.workspace, "graph-codex.sqlite-wal"), "wal", "utf8");
+    writeFileSync(path.join(dirs.workspace, "graph-claude-code.sqlite-shm"), "shm", "utf8");
+    const seen: string[][] = [];
+    runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader(seen) });
+    expect(seen[0]).toContain(path.join(dirs.workspace, "graph-codex.sqlite"));
+    expect(seen[0]).toContain(path.join(dirs.workspace, "graph-codex.sqlite-wal"));
+    expect(seen[0]).toContain(path.join(dirs.workspace, "graph-claude-code.sqlite-shm"));
+    expect(seen[0]).not.toContain(path.join(dirs.workspace, "notes.txt"));
+  });
+
+  it("judges Causoryn's own directories and index files owner-only and reports the directories the server would narrow", () => {
+    const sandbox = createTempDir("acl-narrow");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const exportsDir = path.join(dirs.workspace, "exports");
+    const seen: unknown[] = [];
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths, targets) => {
+        seen.push(...targets);
+        return {
+          ok: true,
+          results: paths.map((p) =>
+            p === dirs.workspaces || p === dirs.workspace ? { state: "needs-narrowing" as const } : { state: "private" as const },
+          ),
+        };
+      },
+    });
+    const baseline = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader([]) });
+    expect(seen).toEqual([
+      { path: dirs.base, rule: "no-write", narrow: false },
+      { path: dirs.workspaces, rule: "owner-only", narrow: true },
+      { path: dirs.workspace, rule: "owner-only", narrow: true },
+      { path: exportsDir, rule: "owner-only", narrow: true },
+      { path: path.join(dirs.workspace, "graph.sqlite"), rule: "owner-only", narrow: false },
+      { path: path.join(dirs.workspace, "graph.sqlite-wal"), rule: "owner-only", narrow: false },
+    ]);
+    expect(report.dataDirAcl.status).toBe("warn");
+    expect(report.dataDirAcl.refused).toEqual([]);
+    expect(report.dataDirAcl.wouldNarrow).toEqual([dirs.workspaces, dirs.workspace]);
+    expect(report.dataDirAcl.detail).toContain("when it next starts");
+    expect(report.overallStatus).toBe(baseline.overallStatus);
+    expect(baseline.dataDirAcl.wouldNarrow).toEqual([]);
+    const text = formatDoctorReportText(report);
+    expect(text).toContain(`  - ${dirs.workspaces}: other accounts can read it; the MCP server makes it private when it next starts`);
+    expect(text).not.toMatch(/[çğıöşüÇĞİÖŞÜ]/);
+  });
+
+  it("warns about a path another account may write, without changing the overall status", () => {
+    const sandbox = createTempDir("acl-warn");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const reason = "its DACL lets S-1-5-11 (Authenticated Users) write, delete or re-permission it (access mask 0x1301bf)";
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths) => ({
+        ok: true,
+        results: paths.map((p) => (p === dirs.workspace ? { state: "refused" as const, reason } : { state: "private" as const })),
+      }),
+    });
+    const baseline = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader([]) });
+    expect(report.dataDirAcl.status).toBe("warn");
+    expect(report.dataDirAcl.refused).toEqual([{ path: dirs.workspace, reason }]);
+    expect(report.dataDirAcl.detail).toContain("refuses to start");
+    expect(report.overallStatus).toBe(baseline.overallStatus);
+    expect(report.healthy).toBe(baseline.healthy);
+    const text = formatDoctorReportText(report);
+    expect(text).toContain("[Data Directory ACL] WARN");
+    expect(text).toContain(`${dirs.workspace}: ${reason}`);
+    expect(text).not.toMatch(/[çğıöşüÇĞİÖŞÜ]/);
+  });
+
+  it("refuses links and database files with a second hard link without reading their ACL", () => {
+    const sandbox = createTempDir("acl-links");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const target = path.join(sandbox, "elsewhere");
+    mkdirSync(target, { recursive: true });
+    const linked = path.join(dirs.workspaces, "linked-bbbbbbbbbbbb");
+    symlinkSync(target, linked, "junction");
+    linkSync(path.join(dirs.workspace, "graph.sqlite"), path.join(target, "copy.sqlite"));
+    const seen: string[][] = [];
+    const report = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: privateReader(seen) });
+    expect(report.dataDirAcl.status).toBe("warn");
+    const refusedPaths = report.dataDirAcl.refused.map((entry) => entry.path);
+    expect(refusedPaths).toContain(linked);
+    expect(refusedPaths).toContain(path.join(dirs.workspace, "graph.sqlite"));
+    expect(report.dataDirAcl.refused.find((entry) => entry.path === linked)?.reason).toMatch(/symbolic link or junction/);
+    expect(
+      report.dataDirAcl.refused.find((entry) => entry.path === path.join(dirs.workspace, "graph.sqlite"))?.reason,
+    ).toMatch(/hard links/);
+    expect(seen.flat()).not.toContain(linked);
+    expect(seen.flat()).not.toContain(path.join(dirs.workspace, "graph.sqlite"));
+  });
+
+  it("warns when the check cannot run (the server would refuse to start)", () => {
+    const sandbox = createTempDir("acl-fail");
+    const options = baseOptions(sandbox);
+    makeDataDir(options.homeDir);
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: () => ({ ok: false, failure: "Windows PowerShell could not be started (ENOENT)" }),
+    });
+    expect(report.dataDirAcl.status).toBe("warn");
+    expect(report.dataDirAcl.detail).toContain("could not run");
+    expect(report.dataDirAcl.detail).toContain("ENOENT");
+  });
+
+  it("names ConstrainedLanguage mode (AppLocker/WDAC) as the reason the check cannot run (injected PowerShell output)", () => {
+    const sandbox = createTempDir("acl-clm");
+    const options = baseOptions(sandbox);
+    makeDataDir(options.homeDir);
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (_paths, targets) =>
+        inspectWindowsAcls(targets, {
+          powershellPath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+          run: () => ({ status: 0, stdout: JSON.stringify({ v: 1, lm: "ConstrainedLanguage" }) }),
+        }),
+    });
+    expect(report.dataDirAcl.status).toBe("warn");
+    expect(report.dataDirAcl.detail).toContain("could not run");
+    expect(report.dataDirAcl.detail).toContain("ConstrainedLanguage mode (AppLocker or WDAC script enforcement)");
+  });
+
+  it("reports the method a locked-down machine needed, its limitation and the same verdicts", () => {
+    const sandbox = createTempDir("acl-method");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const constrained = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths) => ({
+        ok: true,
+        method: "constrained-powershell",
+        results: paths.map((p) => (p === dirs.workspace ? { state: "needs-narrowing" as const } : { state: "private" as const })),
+      }),
+    });
+    expect(constrained.dataDirAcl.method).toBe("constrained-powershell");
+    expect(constrained.dataDirAcl.status).toBe("warn");
+    expect(constrained.dataDirAcl.wouldNarrow).toEqual([dirs.workspace]);
+    expect(constrained.dataDirAcl.detail).toContain(windowsAclMethodNotice("constrained-powershell"));
+    expect(formatDoctorReportText(constrained)).toContain("ConstrainedLanguage mode (AppLocker or WDAC script enforcement)");
+
+    const reason = "it does not resolve inside your user profile: without Windows PowerShell the owner of a path cannot be read";
+    const icacls = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths) => ({
+        ok: true,
+        method: "icacls",
+        results: paths.map(() => ({ state: "refused" as const, reason, outsideProfile: true as const })),
+      }),
+    });
+    expect(icacls.dataDirAcl.method).toBe("icacls");
+    expect(icacls.dataDirAcl.status).toBe("warn");
+    expect(icacls.dataDirAcl.refused[0]).toEqual({ path: dirs.base, reason });
+    expect(icacls.dataDirAcl.detail).toContain(windowsAclMethodNotice("icacls"));
+
+    // Without PowerShell doctor does not make the scratch folder icacls.exe needs: it says so and names the method.
+    const stopped = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: () => ({
+        ok: false,
+        method: "icacls",
+        failure: "Windows PowerShell could not be started (EACCES); the check without PowerShell needs a temporary private folder",
+      }),
+    });
+    expect(stopped.dataDirAcl.status).toBe("warn");
+    expect(stopped.dataDirAcl.method).toBe("icacls");
+    expect(stopped.dataDirAcl.detail).toContain("EACCES");
+    expect(stopped.dataDirAcl.detail).toContain(windowsAclMethodNotice("icacls"));
+
+    // An injected reader that names no method: nothing is claimed about how the ACLs were read.
+    const plain = runDoctor({
+      ...options,
+      platform: "win32",
+      env: {},
+      readWindowsAcls: (paths) => ({ ok: true, results: paths.map(() => ({ state: "private" as const })) }),
+    });
+    expect(plain.dataDirAcl.method).toBeUndefined();
+    expect(plain.dataDirAcl.detail).not.toContain("ConstrainedLanguage");
+  });
+
+  it.runIf(process.platform === "win32")(
+    "uses the full check by default and the ConstrainedLanguage check in a constrained session, changing no ACL",
+    () => {
+      const sandbox = createTempDir("acl-real-tiers");
+      const options = baseOptions(sandbox);
+      makeOwnerOnlyDirectory(options.homeDir);
+      const icacls = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
+      const dirs = makeDataDir(options.homeDir);
+      expect(spawnSync(icacls, [dirs.workspaces, "/grant", "*S-1-5-32-545:(OI)(CI)RX"], { shell: false, windowsHide: true }).status).toBe(0);
+      const before = [dirs.base, dirs.workspaces, dirs.workspace].map((dir) => readWindowsSddl(dir).sddl);
+      const full = runDoctor({ ...options, env: {} });
+      expect(full.dataDirAcl.method).toBe("powershell");
+      const powershellPath = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      const constrained = runDoctor({
+        ...options,
+        env: {},
+        readWindowsAcls: (_paths, targets) =>
+          inspectWindowsAclsTiered(targets, {
+            powershellPath,
+            run: (executable, args, runOptions) => {
+              const final =
+                executable === powershellPath
+                  ? [...args.slice(0, -1), `$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n${String(args.at(-1))}`]
+                  : [...args];
+              const result = spawnSync(executable, final, {
+                cwd: runOptions.cwd,
+                env: runOptions.env,
+                encoding: "latin1",
+                shell: false,
+                windowsHide: true,
+                timeout: runOptions.timeoutMs,
+              });
+              return { status: result.status, stdout: result.stdout ?? "", error: result.error, signal: result.signal };
+            },
+          }),
+      });
+      expect(constrained.dataDirAcl.method).toBe("constrained-powershell");
+      expect(constrained.dataDirAcl.refused).toEqual(full.dataDirAcl.refused);
+      expect(constrained.dataDirAcl.wouldNarrow).toEqual(full.dataDirAcl.wouldNarrow);
+      expect(constrained.dataDirAcl.wouldNarrow).toContain(dirs.workspaces);
+      expect([dirs.base, dirs.workspaces, dirs.workspace].map((dir) => readWindowsSddl(dir).sddl)).toEqual(before);
+    },
+  );
+
+  it("also checks ZCODE_PLUGIN_DATA when it is set", () => {
+    const sandbox = createTempDir("acl-zcode");
+    const options = baseOptions(sandbox);
+    const dirs = makeDataDir(options.homeDir);
+    const zcodeData = path.join(sandbox, "zcode-data");
+    mkdirSync(zcodeData, { recursive: true });
+    const seen: string[][] = [];
+    const report = runDoctor({
+      ...options,
+      platform: "win32",
+      env: { ZCODE_PLUGIN_DATA: zcodeData },
+      readWindowsAcls: privateReader(seen),
+    });
+    expect(report.dataDirAcl.dataDirs).toEqual([dirs.base, zcodeData]);
+    expect(seen[0]).toContain(zcodeData);
+  });
+
+  it("is skipped off Windows and when no data directory exists, without reading any ACL", () => {
+    const sandbox = createTempDir("acl-skip");
+    const options = baseOptions(sandbox);
+    const reader = (): never => {
+      throw new Error("no ACL may be read");
+    };
+    const empty = runDoctor({ ...options, platform: "win32", env: {}, readWindowsAcls: reader });
+    expect(empty.dataDirAcl.status).toBe("skipped");
+    expect(formatDoctorReportText(empty)).not.toContain("[Data Directory ACL]");
+    makeDataDir(options.homeDir);
+    for (const platform of ["linux", "darwin"] as const) {
+      const report = runDoctor({ ...options, platform, env: {}, readWindowsAcls: reader });
+      expect(report.dataDirAcl.status, platform).toBe("skipped");
+      expect(formatDoctorReportText(report)).not.toContain("[Data Directory ACL]");
+    }
+  });
+
+  it.runIf(process.platform === "win32")("reads the real ACLs on Windows: private is OK, an Authenticated Users entry warns", () => {
+    const sandbox = createTempDir("acl-real");
+    const options = baseOptions(sandbox);
+    // A private home (the test machine's temp tree may give other accounts read access).
+    makeOwnerOnlyDirectory(options.homeDir);
+    const dirs = makeDataDir(options.homeDir);
+    const ok = runDoctor({ ...options, env: {} });
+    expect(ok.dataDirAcl.status, ok.dataDirAcl.detail).toBe("ok");
+    const icacls = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
+    const grant = spawnSync(icacls, [dirs.workspace, "/grant", "*S-1-5-11:(OI)(CI)M"], { shell: false, windowsHide: true });
+    expect(grant.status).toBe(0);
+    const warn = runDoctor({ ...options, env: {} });
+    expect(warn.dataDirAcl.status).toBe("warn");
+    const refusedWorkspace = warn.dataDirAcl.refused.find((entry) => entry.path === dirs.workspace);
+    expect(refusedWorkspace?.reason).toContain("S-1-5-11 (Authenticated Users)");
+  });
+
+  it.runIf(process.platform === "win32")(
+    "predicts on Windows which directories the server would narrow (others may read them) and changes no ACL",
+    () => {
+      const sandbox = createTempDir("acl-real-narrow");
+      const options = baseOptions(sandbox);
+      const icacls = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
+      const grant = spawnSync(icacls, [options.homeDir, "/grant", "*S-1-5-32-545:(OI)(CI)RX"], { shell: false, windowsHide: true });
+      expect(grant.status).toBe(0);
+      const dirs = makeDataDir(options.homeDir);
+      const exportsDir = path.join(dirs.workspace, "exports");
+      const before = [dirs.base, dirs.workspaces, dirs.workspace, exportsDir].map((dir) => readWindowsSddl(dir).sddl);
+      const report = runDoctor({ ...options, env: {} });
+      expect(report.dataDirAcl.status, report.dataDirAcl.detail).toBe("warn");
+      expect(report.dataDirAcl.refused).toEqual([]);
+      expect(report.dataDirAcl.wouldNarrow).toEqual([dirs.workspaces, dirs.workspace, exportsDir]);
+      expect([dirs.base, dirs.workspaces, dirs.workspace, exportsDir].map((dir) => readWindowsSddl(dir).sddl)).toEqual(before);
+    },
+  );
+});
+/**
+ * F20 residual: npm starts `npx`'s command through a bare `sh` looked up on a
+ * PATH that begins with node_modules/.bin of the working directory and of
+ * every parent, so on POSIX a repository that contains node_modules/.bin/sh
+ * runs it before Causoryn starts. Doctor reads the host entries it already
+ * inspects and adds an advisory note for each one that starts Causoryn through
+ * npx (or `npm exec`); like the Windows launch check it never changes the
+ * overall status or the exit code.
+ */
+describe("doctor: npx launch advisory (npm's sh lookup, POSIX)", { timeout: 30_000 }, () => {
+  const REGISTRY_ARGS = ["--ignore-scripts", "--prefix=~/", "causoryn@0.4.0", "mcp", "--allow-cwd", "--auto-data-dir"];
+
+  const sandboxFor = (name: string) => {
+    const sandbox = createTempDir(name);
+    const homeDir = path.join(sandbox, "home");
+    const codexHomeDir = path.join(homeDir, ".codex");
+    mkdirSync(codexHomeDir, { recursive: true });
+    const options = {
+      homeDir,
+      codexHomeDir,
+      packageRoot: createFakePkg(sandbox),
+      nodeVersion: "24.10.0",
+      probeToolchain: supportedToolchainProbe,
+      env: { PATH: "/usr/bin:/bin" },
+    };
+    const writeJson = (file: string, value: unknown): void => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+    };
+    const entry = (command: string, args: readonly string[]) => ({ command, args: [...args] });
+    return {
+      options,
+      claude: (command: string, args: readonly string[]) =>
+        writeJson(path.join(homeDir, ".claude.json"), { mcpServers: { causoryn: entry(command, args) } }),
+      antigravity: (command: string, args: readonly string[], secondary?: { command: string; args: readonly string[] }) => {
+        writeJson(path.join(homeDir, ".gemini", "config", "mcp_config.json"), { mcpServers: { causoryn: entry(command, args) } });
+        if (secondary !== undefined) {
+          writeJson(path.join(homeDir, ".gemini", "antigravity", "mcp_config.json"), {
+            mcpServers: { causoryn: entry(secondary.command, secondary.args) },
+          });
+        }
+      },
+      zcode: (command: string, args: readonly string[]) =>
+        writeJson(path.join(homeDir, ".zcode", "cli", "config.json"), { mcp: { servers: { causoryn: entry(command, args) } } }),
+      codex: (command: string, args: readonly string[]) =>
+        writeFileSync(
+          path.join(codexHomeDir, "config.toml"),
+          `[mcp_servers.causoryn]\ncommand = ${JSON.stringify(command)}\nargs = [${args.map((arg) => JSON.stringify(arg)).join(", ")}]\n`,
+          "utf8",
+        ),
+      script: path.join(sandbox, "pkg", "scripts", "causoryn.mjs"),
+    };
+  };
+
+  it("names each selected host whose entry starts Causoryn through npx or npm exec, without changing the overall status", () => {
+    const box = sandboxFor("npx-warn");
+    box.claude("npx", REGISTRY_ARGS);
+    box.codex("/usr/local/bin/npm", ["exec", "--yes", "causoryn@0.4.0", "--", "mcp"]);
+    box.antigravity("node", [box.script, "mcp"], { command: "npx", args: ["-y", "causoryn", "mcp"] });
+    box.zcode("node", [box.script, "mcp"]);
+    for (const platform of ["linux", "darwin"] as const) {
+      const report = runDoctor({ ...box.options, platform });
+      const check = report.npxLaunch;
+      expect(check.status, platform).toBe("warn");
+      expect(check.clients).toEqual(["antigravity", "claude-code", "codex"]);
+      expect(check.detail).toContain("node_modules/.bin/sh");
+      expect(check.detail).toContain("causoryn setup");
+      expect(check.detail).toContain("does not change the overall status");
+      // Advisory: the overall status (and the exit code) do not depend on it.
+      const without = { ...report, npxLaunch: { status: "skipped" as const, clients: [], detail: "" } };
+      expect(computeDoctorOverallStatus(without).overallStatus).toBe(report.overallStatus);
+
+      const text = formatDoctorReportText(report);
+      expect(text).toContain("[npx Launch] WARN");
+      for (const client of check.clients) expect(text).toContain(`  - ${client}: starts Causoryn through npx`);
+      expect(text).not.toContain("  - zcode: starts Causoryn through npx");
+      expect(text).not.toMatch(/[çğıöşüÇĞİÖŞÜ]/);
+      // Only the selected hosts count.
+      const zcodeOnly = runDoctor({ ...box.options, platform, clients: ["zcode"] });
+      expect(zcodeOnly.npxLaunch.status).toBe("skipped");
+      expect(runDoctor({ ...box.options, platform, clients: ["codex", "zcode"] }).npxLaunch.clients).toEqual(["codex"]);
+    }
+  });
+
+  it("is skipped on Windows and when no selected host starts Causoryn through npx", () => {
+    const box = sandboxFor("npx-skip");
+    box.claude("npx", REGISTRY_ARGS);
+    const windows = runDoctor({ ...box.options, platform: "win32", env: { PATH: "C:\Windows\System32" }, readCommandProcessorAutoRun: () => null });
+    expect(windows.npxLaunch.status).toBe("skipped");
+    expect(windows.npxLaunch.clients).toEqual([]);
+    expect(formatDoctorReportText(windows)).not.toContain("[npx Launch]");
+
+    box.claude("node", [box.script, "mcp"]);
+    const direct = runDoctor({ ...box.options, platform: "linux" });
+    expect(direct.npxLaunch.status).toBe("skipped");
+    expect(direct.npxLaunch.clients).toEqual([]);
+    expect(formatDoctorReportText(direct)).not.toContain("[npx Launch]");
+  });
+
+  it("recognizes npx by its file name and npm by its exec / x command", () => {
+    for (const [command, args] of [
+      ["npx", ["causoryn", "mcp"]],
+      ["/usr/local/bin/npx", []],
+      ["/opt/node/bin/npx/", ["-y", "causoryn"]],
+      [" npx ", ["causoryn"]],
+      ["npm", ["exec", "causoryn"]],
+      ["/usr/bin/npm", ["--yes", "x", "causoryn"]],
+      ["npm", ["--prefix=~/", "exec", "--", "causoryn"]],
+      ["npm", ["--prefix", "/opt/tools", "exec", "causoryn"]],
+      ["npm", ["-C", "/opt/tools", "--loglevel", "silent", "x", "causoryn"]],
+    ] as const) {
+      expect(isNpxLaunchCommand(command, args), `${command} ${args.join(" ")}`).toBe(true);
+    }
+    for (const [command, args] of [
+      ["node", ["/opt/causoryn/scripts/causoryn.mjs", "mcp"]],
+      ["/usr/bin/node", ["npx"]],
+      ["npm", ["run", "exec"]],
+      ["npm", ["--prefix", "exec", "run", "x"]],
+      ["npm", []],
+      ["npm", "exec"],
+      ["npxx", []],
+      ["/opt/npx/node", []],
+      ["", []],
+      [42, []],
+    ] as const) {
+      expect(isNpxLaunchCommand(command, args), `${String(command)} ${JSON.stringify(args)}`).toBe(false);
     }
   });
 });

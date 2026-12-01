@@ -2,6 +2,8 @@ import { readFileSync, type Stats } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { WindowsAclInspection, WindowsAclMethod, WindowsAclTarget } from "./windows-acl.js";
+
 /**
  * Ortak tipler, sabitler ve hata sınıfları (`packages/causoryn`, K-021).
  */
@@ -303,6 +305,29 @@ export interface DoctorLegacyIndexCheck {
   readonly detail: string;
 }
 
+/** The ignore discovery work budgets of the MCP server (the one that ran out first). */
+export type IgnoreDiscoveryBudgetName = "directory-entries" | "match-work" | "negation-work";
+
+/** A workspace whose last ignore discovery ran out of a work budget, as its data directory records it. */
+export interface DoctorIgnoreDiscoveryNotice {
+  readonly workspaceDataDir: string;
+  /** The canonical workspace root the MCP server discovered. */
+  readonly root: string;
+  readonly limitReached: IgnoreDiscoveryBudgetName;
+}
+
+/**
+ * Advisory check of the workspace data directories for an ignore discovery
+ * that ran out of a work budget when the MCP server last built that
+ * workspace's configuration (its ignore rules may be incomplete). A `warn` does
+ * not change `overallStatus` or the exit code.
+ */
+export interface DoctorIgnoreDiscoveryCheck {
+  readonly status: "ok" | "warn";
+  readonly workspaces: readonly DoctorIgnoreDiscoveryNotice[];
+  readonly detail: string;
+}
+
 /** A registry hive whose `Software\Microsoft\Command Processor` AutoRun cmd.exe runs (HKLM first, then HKCU). */
 export type CommandProcessorHive = "HKLM" | "HKCU";
 
@@ -332,6 +357,70 @@ export interface DoctorWindowsLaunchCheck {
   readonly detail: string;
 }
 
+/** A data path the Windows ACL check refused, and why (the reason never names the current user). */
+export interface DoctorDataDirAclFinding {
+  readonly path: string;
+  readonly reason: string;
+}
+
+/**
+ * Advisory Windows check of the data directory (F41 / F48): the same verdict
+ * the MCP server reaches when it starts, for the default data directory
+ * (`~/.causoryn`) and `ZCODE_PLUGIN_DATA` (no other account may write them),
+ * their `workspaces` directories, each workspace directory, its `exports`
+ * and its index files (no other account may read or write them; the server
+ * narrows those directories when it starts, doctor only reports them).
+ * `skipped` off Windows and when no data directory exists yet. A `warn` does
+ * not change `overallStatus` or the exit code.
+ */
+export interface DoctorDataDirAclCheck {
+  readonly status: "ok" | "warn" | "skipped";
+  /** The data directories that exist and were checked. */
+  readonly dataDirs: readonly string[];
+  /** How many paths had their ACL read. */
+  readonly checkedPaths: number;
+  readonly refused: readonly DoctorDataDirAclFinding[];
+  /**
+   * Causoryn's own directories that other accounts can read and the MCP
+   * server makes owner-only when it next starts (`workspaces` on any start, a
+   * workspace directory and its `exports` when it starts in that workspace).
+   */
+  readonly wouldNarrow: readonly string[];
+  /**
+   * How the ACLs were read, when the reader says so: `powershell` (the full
+   * check), or on a locked-down machine `constrained-powershell` (Windows
+   * PowerShell in ConstrainedLanguage mode) or `icacls` (no PowerShell), the
+   * methods the MCP server falls back to; `detail` then names the method's
+   * limitation.
+   */
+  readonly method?: WindowsAclMethod | undefined;
+  readonly detail: string;
+}
+
+/**
+ * Reads and evaluates the Windows ACL of each path (read only; injectable
+ * for tests). `targets` carries each path's rule. The default reader is the
+ * server's tiered check in predict mode (windows-acl.ts,
+ * inspectWindowsAclsTiered), which reports its method.
+ */
+export type WindowsAclReader = (paths: readonly string[], targets: readonly WindowsAclTarget[]) => WindowsAclInspection;
+
+/**
+ * Advisory POSIX check of the host entries that start Causoryn through npx (or
+ * `npm exec`): npm starts the command through a bare `sh` looked up on a PATH
+ * that begins with `node_modules/.bin` of the host's working directory and of
+ * every parent, so a repository that contains `node_modules/.bin/sh` runs it
+ * before Causoryn starts. `skipped` on Windows (npm starts the command through
+ * ComSpec there) and when no selected host's entry uses npx. A `warn` does not
+ * change `overallStatus` or the exit code.
+ */
+export interface DoctorNpxLaunchCheck {
+  readonly status: "warn" | "skipped";
+  /** Selected hosts whose Causoryn entry (Antigravity: either config file) starts through npx. */
+  readonly clients: readonly HostClientId[];
+  readonly detail: string;
+}
+
 export interface DoctorReport {
   readonly healthy: boolean;
   readonly version: string;
@@ -340,7 +429,10 @@ export interface DoctorReport {
   readonly toolchains: Readonly<Record<SidecarToolchainId, DoctorToolchainStatus>>;
   readonly hosts: Readonly<Record<HostClientId, DoctorHostStatus>>;
   readonly legacyIndexFiles: DoctorLegacyIndexCheck;
+  readonly ignoreDiscovery: DoctorIgnoreDiscoveryCheck;
   readonly windowsLaunch: DoctorWindowsLaunchCheck;
+  readonly dataDirAcl: DoctorDataDirAclCheck;
+  readonly npxLaunch: DoctorNpxLaunchCheck;
 }
 
 export interface DoctorOptions {
@@ -354,6 +446,8 @@ export interface DoctorOptions {
   readonly probeToolchain?: ToolchainProbeFn | undefined;
   /** Registry reader for the Command Processor AutoRun check (default: `reg.exe query`, Windows only). */
   readonly readCommandProcessorAutoRun?: CommandProcessorAutoRunReader | undefined;
+  /** ACL reader for the data directory check (default: Windows PowerShell, Windows only). */
+  readonly readWindowsAcls?: WindowsAclReader | undefined;
 }
 
 export interface CliIo {

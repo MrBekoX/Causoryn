@@ -1,6 +1,8 @@
 import { lstatSync, readdirSync, readlinkSync } from "node:fs";
 import path from "node:path";
 
+import type { OnDiskSpellingOptions } from "./on-disk-spelling.js";
+
 /**
  * Lexical UNC and Win32 device path guard (ADR-008 + CWE-22 / SMB NTLM relay defense).
  *
@@ -370,6 +372,12 @@ export interface PolicyEnvironment {
    * another platform's layout.
    */
   readonly rootLinks?: ReadonlyMap<string, string>;
+  /**
+   * On-disk spelling re-check of caller-supplied paths (WorkspaceAccessPolicy
+   * only; Claude Security F44). On by default where the platform has no native
+   * canonical name; tests enable it on any platform and inject the listing.
+   */
+  readonly onDiskSpelling?: OnDiskSpellingOptions;
 }
 
 /** Minimal filesystem surface used by {@link readRootLevelLinks} (injectable for tests). */

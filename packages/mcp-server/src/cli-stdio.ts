@@ -2,6 +2,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 
 import { createCausorynContext, type CausorynContext } from "./context.js";
 import { logLine } from "./log-escape.js";
+import { reportNpxLaunchShell } from "./npx-shell-tripwire.js";
 import {
   attachMcpRootsWorkspaceBinder,
   buildWorkspaceAutoConfig,
@@ -27,6 +28,10 @@ import { SERVER_NAME, SERVER_VERSION } from "./version.js";
  * preparation) goes through `refuseStartup`: the stderr line as before, then
  * JSON-RPC error -32000 answers until the host's `initialize` is answered, and
  * exit code 2 (see startup-refusal.ts).
+ *
+ * Started through npx on POSIX, it first checks which `sh` npm ran before it
+ * (npx-shell-tripwire.ts): a shell other than the system one is reported on
+ * stderr and in causoryn_status `warnings`.
  */
 
 const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
@@ -45,6 +50,10 @@ function hasNonEmptyAllowRoots(value: unknown): boolean {
 }
 
 async function main(): Promise<void> {
+  // Before anything else: npm already ran its shell, this only reports it.
+  const launchWarnings = reportNpxLaunchShell();
+  const launchOverrides = launchWarnings.length === 0 ? {} : { launchWarnings };
+
   let cliArgs: ParsedMcpCliArgs;
   try {
     cliArgs = parseMcpCliArgs(process.argv.slice(2));
@@ -93,7 +102,7 @@ async function main(): Promise<void> {
 
   try {
     if (!cliArgs.hasCliActivation) {
-      activeContext = createCausorynContext(parsed);
+      activeContext = createCausorynContext(parsed, launchOverrides);
     } else {
       const explicitRoots = cliArgs.roots.length > 0 || hasNonEmptyAllowRoots(parsed);
       if (explicitRoots) {
@@ -115,6 +124,7 @@ async function main(): Promise<void> {
           createCausorynContext(config, {
             deferAutoIndex: true,
             ...(cliArgs.client === undefined ? {} : { hostLabel: cliArgs.client }),
+            ...launchOverrides,
           }),
         );
       } else if (cliArgs.allowCwd || cliArgs.bindCodexSandboxCwd === true) {
@@ -137,6 +147,7 @@ async function main(): Promise<void> {
             createCausorynContext(config, {
               deferAutoIndex: true,
               ...(cliArgs.client === undefined ? {} : { hostLabel: cliArgs.client }),
+              ...launchOverrides,
             }),
           );
           activeContext.logger(
@@ -149,7 +160,7 @@ async function main(): Promise<void> {
             rawBaseConfig: parsed,
           });
           activeContext = createDynamicCausorynContext(
-            createCausorynContext(fallbackConfig, { deferAutoIndex: true }),
+            createCausorynContext(fallbackConfig, { deferAutoIndex: true, ...launchOverrides }),
           );
         }
         needsDynamicBinder = true;
@@ -162,7 +173,7 @@ async function main(): Promise<void> {
           autoDataDir: false,
           rawBaseConfig: parsed,
         });
-        activeContext = createCausorynContext(config);
+        activeContext = createCausorynContext(config, launchOverrides);
       }
     }
   } catch (error) {
@@ -223,6 +234,8 @@ async function main(): Promise<void> {
         ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
         ...(cliArgs.client !== undefined ? { client: cliArgs.client } : {}),
         rawBaseConfig: parsed,
+        // Each roots/list or sandbox rebind builds a new context: it keeps the launch warnings.
+        contextOverrides: launchOverrides,
       },
     );
     beforeToolCallHook = binder.beforeToolCall;

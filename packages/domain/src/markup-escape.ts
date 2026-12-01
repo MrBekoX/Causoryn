@@ -182,10 +182,22 @@ export function markdownCodeSpan(value: string): string {
 }
 
 /**
+ * The first `end` UTF-16 code units of `text` (none for `end` <= 0), one fewer
+ * when the last of them is the high half of a surrogate pair.
+ */
+function sliceWithoutSplittingPair(text: string, end: number): string {
+  let cut = Math.max(0, end);
+  const last = text.charCodeAt(cut - 1);
+  if (last >= 0xd800 && last <= 0xdbff) cut -= 1;
+  return text.slice(0, cut);
+}
+
+/**
  * Text inside a double-quoted Mermaid label. Whitespace (including every line
  * ending) collapses to single spaces and the value is trimmed, then clipped
- * to `maxLength` characters (with `…`) BEFORE escaping, so an entity is never
- * cut in half. Escaping:
+ * to `maxLength` UTF-16 code units (with `…`) BEFORE escaping, so an entity
+ * is never cut in half; the cut moves back one unit rather than split a
+ * surrogate pair, so no lone surrogate is left. Escaping:
  * - `&`, `<`, `>`, `"` become HTML entities (`&amp;` first);
  * - `#` and the Mermaid-significant characters `` ` `` `|` `[` `]` `%` `{`
  *   `}` become Mermaid entity codes (`#35;`, `#96;`, ...), which Mermaid
@@ -195,7 +207,7 @@ export function markdownCodeSpan(value: string): string {
  */
 export function escapeMermaidLabel(value: string, maxLength = Number.POSITIVE_INFINITY): string {
   const flat = normalizeText(value, " ", " ", true).replace(/\s{2,}/g, " ").trim();
-  const clipped = flat.length > maxLength ? `${flat.slice(0, Math.max(0, maxLength - 1))}…` : flat;
+  const clipped = flat.length > maxLength ? `${sliceWithoutSplittingPair(flat, maxLength - 1)}…` : flat;
   return clipped
     .replace(/&/g, "&amp;")
     .replace(/#/g, "#35;")

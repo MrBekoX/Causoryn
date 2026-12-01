@@ -35,8 +35,8 @@ import {
 
 import {
   compileIgnoreRuleSet,
-  effectiveIgnorePatterns,
   IGNORE_MATCH_WORK_BUDGET,
+  ignoreRuleSetInputOf,
   isUncOrDevicePath,
   type WorkspacePolicyConfig,
 } from "@causoryn/workspace";
@@ -624,15 +624,16 @@ export type PathRuling = "included" | "excluded" | "undecided";
  * filter excludes it; "undecided" when the ignore decision runs out of its work
  * budget (the caller reports the path as not analyzed, never drops it silently);
  * "included" otherwise. The ignore decision is the policy's own
- * (compileIgnoreRuleSet: look-alike folded secret / VCS rules, a work budget per
- * decision). Matcher steps are added to `work.steps` when given. Exported for
- * tests.
+ * (compileIgnoreRuleSet over ignoreRuleSetInputOf: the folded configuration,
+ * secret / VCS and core.ignorecase rules, a work budget per decision). Matcher
+ * steps are added to `work.steps` when given. Exported for tests.
  */
 export function pathRuleFilter(
   config: WorkspacePolicyConfig,
   work?: { steps: number },
 ): (relativePath: string) => PathRuling {
-  const ignoreRules = compileIgnoreRuleSet(effectiveIgnorePatterns(config));
+  const ignoreInput = ignoreRuleSetInputOf(config);
+  const ignoreRules = compileIgnoreRuleSet(ignoreInput.patterns, { foldedPatterns: ignoreInput.foldedPatterns });
   return (relativePath) => {
     const budget = { remaining: IGNORE_MATCH_WORK_BUDGET };
     const outcome = ignoreRules.match(relativePath, false, budget);
@@ -713,8 +714,11 @@ async function collectCommitInventory(
     }
     // The full policy decision also depends on the working tree (a link on the
     // path, a Windows name alias): a file it refuses is reported as skipped.
+    // Content comes from git objects, so the working tree's on-disk spelling is
+    // not what is read (namesFromDirectoryListing skips that re-check).
     const decision = deps.policy.checkFile(canonicalRoot, path.resolve(canonicalRoot, entry.path), 0, {
       ignoreWork,
+      namesFromDirectoryListing: true,
     });
     if (!decision.allowed) {
       skippedFiles += 1;
@@ -1066,6 +1070,7 @@ function historyCacheKey(deps: ServiceDeps, workspaceId: string, sourceIdentity:
     maxFiles: deps.config.index.maxFiles,
     ignore: [...policy.ignore],
     extraIgnore: [...policy.extraIgnore],
+    ...(policy.gitignoreIgnoreCase ? { gitignoreIgnoreCase: true } : {}),
     binaryExtensions: [...policy.binaryExtensions],
     extensionFilterMode: policy.extensionFilterMode,
     allowedExtensions: [...policy.allowedExtensions],

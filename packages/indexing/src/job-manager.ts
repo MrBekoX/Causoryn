@@ -191,6 +191,13 @@ export interface IndexJobManagerOptions {
    */
   readonly maxPendingJobs?: number;
   /**
+   * Warnings about the configuration this manager indexes with (an ignore
+   * discovery that ran out of a work budget, so the ignore rules may be
+   * incomplete), put in front of every job's warnings so a job report never
+   * hides them.
+   */
+  readonly configWarnings?: readonly string[];
+  /**
    * Called once per index job worker thread, after the thread has exited and
    * the sidecar processes it still reported as running were killed from this
    * thread (`orphanedSidecarPids`; empty when the worker's sidecars had
@@ -475,6 +482,7 @@ export class IndexJobManager {
     | ((jobId: string, event: IndexProgressEvent) => void)
     | undefined;
   private readonly onWorkerReleased: IndexJobManagerOptions["onWorkerReleased"];
+  private readonly configWarnings: readonly string[];
   /** Sayaç tabanlı default jobId üretimi için monoton sayaç. */
   private counter = 0;
 
@@ -515,6 +523,7 @@ export class IndexJobManager {
       );
     }
     this.maxPendingJobs = maxPendingJobs;
+    this.configWarnings = Object.freeze([...(options.configWarnings ?? [])]);
     this.workerDbPath = options.workerDbPath;
     this.workerEntryPath = options.workerEntryPath;
     this.useWorkerThread = options.useWorkerThread ?? true;
@@ -612,7 +621,7 @@ export class IndexJobManager {
       tsFileCount: null,
       csFileCount: null,
       diagnostics: [],
-      warnings: [],
+      warnings: [...this.configWarnings],
       error: null,
     });
     this.records.set(jobId, record);
@@ -1312,7 +1321,7 @@ export class IndexJobManager {
       tsFileCount: result.tsFileCount,
       csFileCount: result.csFileCount,
       diagnostics: result.diagnostics,
-      warnings: result.warnings,
+      warnings: [...this.configWarnings, ...result.warnings],
       error: terminal.error,
       executionMode,
       ...(result.reanalyzedFiles === undefined

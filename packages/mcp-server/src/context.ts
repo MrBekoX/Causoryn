@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { lstatSync, realpathSync, statSync, type Stats } from "node:fs";
+import { lstatSync, readdirSync, realpathSync, statSync, type Stats } from "node:fs";
 import path from "node:path";
 
 import { GraphRepositoryError, InMemoryGraphRepository } from "@causoryn/graph";
@@ -22,6 +22,7 @@ import {
 } from "@causoryn/workspace";
 import {
   hardenSqliteConnection,
+  legacyMigrationTempPrefix,
   SqliteGraphRepository,
   SqliteWikiStore,
   WikiStoreError,
@@ -33,7 +34,16 @@ import {
   parseCausorynServerConfig,
   type CausorynServerConfig,
 } from "./config.js";
+import { ignoreDiscoveryWarningsOf } from "./ignore-discovery-notice.js";
 import { PreflightManifestStore } from "./preflight-store.js";
+import {
+  assertWindowsDataPathsPrivate,
+  assertWindowsDataPathsUnchanged,
+  verifiedWindowsDataPathsOf,
+  windowsAclMethodWarnings,
+  type VerifiedWindowsDataPaths,
+  type WindowsDataPathTarget,
+} from "./windows-data-acl.js";
 
 /**
  * Uygulama bağlamı: konfigürasyon → WorkspaceAccessPolicy → GraphRepository
@@ -160,6 +170,15 @@ export interface CausorynContext {
   readonly getActiveIndexJob?: () => ActiveIndexJobInfo | null;
   /** Per-call fresh commit analysis budget of the history tools (ContextOverrides). */
   readonly historyMaxFreshAnalyses?: number;
+  /**
+   * Warnings about how this context was configured (an ignore discovery that ran
+   * out of a work budget, see ignore-discovery-notice.ts), which causoryn_status
+   * and every index job report, followed by the Windows data directory check's
+   * fallback method on a locked-down machine (windows-data-acl.ts) and the
+   * launch warnings of ContextOverrides (causoryn_status only). Absent or empty
+   * when there is nothing to say.
+   */
+  readonly startupWarnings?: readonly string[];
 }
 
 export interface ContextOverrides {
@@ -182,6 +201,13 @@ export interface ContextOverrides {
    * precedence over `CAUSORYN_HISTORY_MAX_ANALYSES` and the tool defaults.
    */
   readonly historyMaxFreshAnalyses?: number;
+  /**
+   * Warnings about how this process was started (the shell npm ran for npx, see
+   * npx-shell-tripwire.ts), appended to the startup warnings that
+   * causoryn_status reports. They are not about the configuration, so index
+   * jobs do not repeat them.
+   */
+  readonly launchWarnings?: readonly string[];
 }
 
 /**
@@ -196,6 +222,8 @@ export function createCausorynContext(
   overrides: ContextOverrides = {},
 ): CausorynContext {
   const config = parseCausorynServerConfig(rawConfig);
+  // Recorded against the configuration object buildWorkspaceAutoConfig returned.
+  const configWarnings = ignoreDiscoveryWarningsOf(rawConfig);
   if (
     overrides.historyMaxFreshAnalyses !== undefined &&
     (!Number.isSafeInteger(overrides.historyMaxFreshAnalyses) || overrides.historyMaxFreshAnalyses < 0)
@@ -208,6 +236,8 @@ export function createCausorynContext(
     allowRoots: [...config.allowRoots],
     ignore: [...config.ignore],
     extraIgnore: [...config.extraIgnore],
+    gitignorePatterns: [...config.gitignorePatterns],
+    gitignoreIgnoreCase: config.gitignoreIgnoreCase,
     binaryExtensions: [...config.binaryExtensions],
     extensionFilterMode: config.extensionFilterMode,
     allowedExtensions: [...config.allowedExtensions],
@@ -219,6 +249,13 @@ export function createCausorynContext(
     ((message: string): void => {
       console.error(message);
     });
+  const windowsCheck = process.platform === "win32" ? assertWindowsDataFilesPrivate(rawConfig, config, overrides) : undefined;
+  const assertOpenedUnchanged = windowsCheck?.assertOpenedUnchanged;
+  // Windows: how the data paths' ACLs were read on a locked-down machine (ConstrainedLanguage, or no
+  // PowerShell) and what that method cannot do, for causoryn_status and stderr (windows-data-acl.ts).
+  const aclWarnings = windowsAclMethodWarnings(windowsCheck?.verified ?? verifiedWindowsDataPathsOf(rawConfig));
+  for (const warning of aclWarnings) logger(`[causoryn] ${warning}`);
+  const startupWarnings = Object.freeze([...configWarnings, ...aclWarnings, ...(overrides.launchWarnings ?? [])]);
   const storage = openStorageRepository(config, overrides, clock, logger);
   let wiki: ReturnType<typeof openWikiStores> | undefined;
   try {
@@ -238,6 +275,7 @@ export function createCausorynContext(
       indexService,
       policy,
       clock,
+      ...(configWarnings.length === 0 ? {} : { configWarnings }),
     });
 
     // Sprint-3 C6/C8: export çıktı yetkilendirmesi — explicit beyanlı liste
@@ -250,6 +288,9 @@ export function createCausorynContext(
     // Sprint-4 W5: wiki veri kökü — explicit beyan (default: null = default
     // deny, TŞ §16A.8 yazma sınırı).
     wiki = openWikiStores(config, clock, logger);
+    // Windows: once both databases are open (before any index data is written), their paths
+    // must still name what was verified; a tree put there in between is refused (stat after open).
+    assertOpenedUnchanged?.();
 
     let initialBootJobId: string | undefined;
     let deferredBootRoot: string | undefined;
@@ -545,6 +586,7 @@ export function createCausorynContext(
       startDeferredIndex,
       waitForInitialIndex,
       getActiveIndexJob,
+      startupWarnings,
       ...(overrides.historyMaxFreshAnalyses === undefined
         ? {}
         : { historyMaxFreshAnalyses: overrides.historyMaxFreshAnalyses }),
@@ -573,10 +615,82 @@ export function createCausorynContext(
 }
 
 /**
+ * F41 / F48 on Windows, before any database is opened: the declared
+ * storage.dataDbPath and wiki.dataDbPath (their parent directories and the
+ * database and side files that exist) are validated as everywhere (links,
+ * hard links, roots), then their Windows ACLs are read in one PowerShell run;
+ * what `buildWorkspaceAutoConfig` already verified for this configuration
+ * object is not read again (windows-data-acl.ts). A declared path is the
+ * user's, so it keeps the no-write rule, as validateDataDbPath applies on
+ * POSIX (owner and no group/other write; nothing is narrowed).
+ */
+function assertWindowsDataFilesPrivate(
+  rawConfig: unknown,
+  config: CausorynServerConfig,
+  overrides: ContextOverrides,
+): { readonly assertOpenedUnchanged: () => void; readonly verified: VerifiedWindowsDataPaths } | undefined {
+  const declared: Array<["storage.dataDbPath" | "wiki.dataDbPath", string]> = [];
+  if (overrides.repository === undefined && config.storage.dataDbPath !== undefined) {
+    declared.push(["storage.dataDbPath", config.storage.dataDbPath]);
+  }
+  if (config.wiki.dataDbPath !== undefined) declared.push(["wiki.dataDbPath", config.wiki.dataDbPath]);
+  if (declared.length === 0) return undefined;
+  const targets: WindowsDataPathTarget[] = [];
+  /** The directories and database files re-checked once the databases are open (not their side files). */
+  const bound: string[] = [];
+  for (const [fieldName, value] of declared) {
+    const resolved = validateDataDbPath(fieldName, value, config.allowRoots);
+    bound.push(path.dirname(resolved), resolved);
+    targets.push({
+      path: path.dirname(resolved),
+      subject: `${fieldName} parent directory`,
+      optional: false,
+      rule: "no-write",
+    });
+    for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+      targets.push({ path: `${resolved}${suffix}`, subject: `${fieldName} target/side file`, optional: true, rule: "no-write" });
+    }
+  }
+  const verified = assertWindowsDataPathsPrivate(targets, { preverified: verifiedWindowsDataPathsOf(rawConfig) });
+  // After the databases are opened: the directory and the database file still name what was
+  // verified (stat after open). The -wal / -shm / -journal side files are left out: SQLite of
+  // another host may delete and recreate them meanwhile, inside that same verified directory.
+  return {
+    assertOpenedUnchanged: () => {
+      assertWindowsDataPathsUnchanged(verified, bound, "a database file or its directory");
+    },
+    verified,
+  };
+}
+
+/**
+ * The legacy migration's temp file (`.<name>.migrating-…`, a sibling) that is
+ * the same file as `artifactPath`, if any: a migration whose temp file could
+ * not be removed leaves the database with that second hard link.
+ */
+function leftoverMigrationTempOf(artifactPath: string): string | undefined {
+  const dir = path.dirname(artifactPath);
+  const prefix = legacyMigrationTempPrefix(path.basename(artifactPath));
+  try {
+    const artifact = lstatSync(artifactPath, { bigint: true });
+    for (const name of readdirSync(dir).sort()) {
+      if (!name.startsWith(prefix)) continue;
+      const candidate = path.join(dir, name);
+      const st = lstatSync(candidate, { bigint: true });
+      if (st.isFile() && st.dev === artifact.dev && st.ino === artifact.ino) return candidate;
+    }
+  } catch {
+    // Only a hint for the refusal message.
+  }
+  return undefined;
+}
+
+/**
  * Why a data directory or database file is not trusted on POSIX (another
  * owner, or group/other write permission), or undefined. The same rule as the
  * history cache and the automatic data directory (F41 / F48); without a uid
- * (Windows) nothing is checked here.
+ * (Windows) nothing is checked here: the Windows ACLs are read by
+ * assertWindowsDataFilesPrivate.
  */
 function dataFileOwnershipProblem(stat: Stats): string | undefined {
   const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
@@ -599,8 +713,10 @@ function dataFileOwnershipProblem(stat: Stats): string | undefined {
  * - üst dizinin (ve dosya mevcutsa dosyanın kendisinin) realpath'i TÜM
  *   allowRoots realpath'lerinin kesinlikle dışında olmalı,
  * - the database and its -wal/-shm/-journal side files must not be symbolic
- *   links, and on POSIX they and the parent directory must be owned by the
- *   server's uid and not writable by group or others (F48).
+ *   links or have a second hard link, and on POSIX they and the parent
+ *   directory must be owned by the server's uid and not writable by group or
+ *   others (F48; on Windows their ACLs are checked by
+ *   assertWindowsDataFilesPrivate).
  */
 function validateDataDbPath(
   fieldName: "storage.dataDbPath" | "wiki.dataDbPath",
@@ -734,6 +850,17 @@ function validateDataDbPath(
       if (artifactLstat.isSymbolicLink()) {
         throw new CausorynConfigError([
           `${fieldName} target/side file must not be a symbolic link (CWE-59): ${artifactPath}`,
+        ]);
+      }
+      // F48: a second name (hard link) elsewhere would reach the same index.
+      if (artifactLstat.nlink > 1) {
+        const leftover = leftoverMigrationTempOf(artifactPath);
+        const hint =
+          leftover === undefined
+            ? ""
+            : `; the other name is the leftover legacy-migration temp file ${leftover}: delete it and start again`;
+        throw new CausorynConfigError([
+          `${fieldName} target/side file has ${String(artifactLstat.nlink)} hard links (another path could read or replace the database; CWE-62): ${artifactPath}${hint}`,
         ]);
       }
       const artifactProblem = dataFileOwnershipProblem(artifactLstat);

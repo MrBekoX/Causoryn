@@ -152,7 +152,7 @@ function readAllowedFileEntry(
 ): InventoryEntry | undefined {
   // 1) Açılıştan önce: checkFile kendi içinde checkPath (ignore + symlink) + uzantı + boyut uygular.
   const ignoreWork = tally.meter;
-  const preDecision = policy.checkFile(canonicalRoot, childPosix, undefined, { ignoreWork });
+  const preDecision = policy.checkFile(canonicalRoot, childPosix, undefined, { ignoreWork, namesFromDirectoryListing: true });
   tally.afterDecision(childPosix, deniedByIgnoreBudget(preDecision));
   if (!preDecision.allowed) {
     return undefined;
@@ -164,7 +164,10 @@ function readAllowedFileEntry(
   const read = readBoundedTextFileSync(path.join(canonicalRoot, childRelative), policy.config.maxFileBytes, {
     root: canonicalRoot,
     authorize: (opened) => {
-      const postDecision = policy.checkFile(canonicalRoot, childPosix, opened.bytes, { ignoreWork });
+      const postDecision = policy.checkFile(canonicalRoot, childPosix, opened.bytes, {
+        ignoreWork,
+        namesFromDirectoryListing: true,
+      });
       postDeniedByBudget = deniedByIgnoreBudget(postDecision);
       return postDecision.allowed && postDecision.relativePath === preDecision.relativePath;
     },
@@ -223,7 +226,10 @@ export function collectInventory(
         nativeRelative === "" ? dirent.name : `${nativeRelative}${path.sep}${dirent.name}`;
       const childPosix = toPosixRelative(childRelative);
       if (dirent.isDirectory()) {
-        const dirDecision = policy.checkPath(canonicalRoot, childPosix, { ignoreWork: tally.meter });
+        const dirDecision = policy.checkPath(canonicalRoot, childPosix, {
+          ignoreWork: tally.meter,
+          namesFromDirectoryListing: true,
+        });
         tally.afterDecision(childPosix, deniedByIgnoreBudget(dirDecision));
         if (!dirDecision.allowed) {
           continue;
@@ -297,7 +303,10 @@ export async function collectInventoryAsync(
         nativeRelative === "" ? dirent.name : `${nativeRelative}${path.sep}${dirent.name}`;
       const childPosix = toPosixRelative(childRelative);
       if (dirent.isDirectory()) {
-        const dirDecision = policy.checkPath(canonicalRoot, childPosix, { ignoreWork: tally.meter });
+        const dirDecision = policy.checkPath(canonicalRoot, childPosix, {
+          ignoreWork: tally.meter,
+          namesFromDirectoryListing: true,
+        });
         tally.afterDecision(childPosix, deniedByIgnoreBudget(dirDecision));
         if (!dirDecision.allowed) {
           continue;
