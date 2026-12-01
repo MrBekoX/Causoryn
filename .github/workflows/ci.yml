@@ -111,6 +111,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Check native file size limits
+        run: npm run check:file-size
+
       - name: Secret scan
         run: npm run secret-scan
 
