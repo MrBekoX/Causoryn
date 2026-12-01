@@ -2,13 +2,13 @@
 
 > **Language:** [Türkçe](../../hosts/zcode.md) | **English** · [Documentation Hub](../README.md) · [Compatibility Matrix](../compatibility-matrix.md)
 
-> **Status:** reflects Causoryn 0.4.0 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). Interactive ZCode desktop GUI installation is **`NOT RUN`** (see the verification section).
+> **Status:** reflects Causoryn 0.5.0 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). Interactive ZCode desktop GUI installation is **`NOT RUN`** (see the verification section).
 
 > **Sources checked for this page:** `packages/causoryn/src/{setup.ts,doctor.ts,cli.ts,runtime-stage.ts}`, `scripts/build-zcode-plugin.mjs`, `.github/workflows/release.yml`, root `marketplace.json`, `.claude-plugin/marketplace.json`, `packages/causoryn/.zcode-plugin/plugin.json`, `packages/causoryn/scripts/plugin-mcp-launcher.mjs`, `integrations/zcode/.claude-plugin/marketplace.json`, `integrations/zcode/causoryn/{.zcode-plugin/plugin.json,README.md}`, `packages/mcp-server/src/{runtime-cli.ts,cli-stdio.ts,stdio.ts}`.
 
 Causoryn is a local, deterministic MCP server for code intelligence. It makes no LLM or network API calls. On ZCode (GLM) it offers **two installation surfaces**:
 
-1. **CLI setup (recommended):** `npx causoryn@0.4.0 setup --client zcode --yes` configures `~/.zcode/cli/config.json` (`mcp.servers.causoryn`) and `~/.zcode/skills/`.
+1. **CLI setup (recommended):** `npx causoryn@0.5.0 setup --client zcode --yes` configures `~/.zcode/cli/config.json` (`mcp.servers.causoryn`) and `~/.zcode/skills/`.
 2. **ZCode plugin marketplace:** the release asset `causoryn-zcode-marketplace.json`, which installs the release zip `causoryn-zcode-plugin-<version>.zip` (the npm package's files, pinned by SHA-256) with its packaged `.zcode-plugin/plugin.json`, version-pinned through `plugin-mcp-launcher.mjs --expected-version`. Release assets start with 0.4.0 (section 2). The repository marketplace does **not** install in ZCode (it lists an npm source).
 
 ## Verification status — desktop GUI (`NOT RUN`) vs automated schema and CLI tests
@@ -22,16 +22,16 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ```bash
 # Preview the planned changes without writing anything
-npx causoryn@0.4.0 setup --client zcode --dry-run
+npx causoryn@0.5.0 setup --client zcode --dry-run
 
 # Configure ~/.zcode/cli/config.json (mcp.servers.causoryn) + ~/.zcode/skills/
-npx causoryn@0.4.0 setup --client zcode --yes
+npx causoryn@0.5.0 setup --client zcode --yes
 
 # Read-only health and alignment check
-npx causoryn@0.4.0 doctor --client zcode
+npx causoryn@0.5.0 doctor --client zcode
 
 # Clean removal (mcp.servers.causoryn + the 5 Causoryn skills)
-npx causoryn@0.4.0 setup --client zcode --uninstall --yes
+npx causoryn@0.5.0 setup --client zcode --uninstall --yes
 ```
 
 ### What `setup --client zcode` does (`packages/causoryn/src/setup.ts`)
@@ -100,7 +100,7 @@ ZCode does not install npm plugin sources. The repository's marketplaces (`.clau
 - `https://github.com/MrBekoX/Causoryn` (or `MrBekoX/Causoryn`) adds the repository marketplace, whose only entry is the npm source; installing `causoryn` from it fails with `Plugin source is recognized but not supported in this runtime: npm`.
 - ZCode treats every `https://github.com/<owner>/<repo>/…` address as a git repository, the release download URLs above included: it tries to clone `…/causoryn-zcode-marketplace.json.git` (without git on `PATH` it stops with `System Git is required for plugin source …`). That is why the file is downloaded first and added by its local path.
 
-Without a marketplace, `npx causoryn@0.4.0 setup --client zcode --yes` (section 1) configures ZCode directly. It is also the way to install 0.3.2 itself, whose GitHub release has no ZCode assets.
+Without a marketplace, `npx causoryn@0.5.0 setup --client zcode --yes` (section 1) configures ZCode directly. It is also the way to install 0.3.2 itself, whose GitHub release has no ZCode assets.
 
 **Measured on ZCode 3.18.2** (bundled agent module, CLI `0.17.1`, `plugins marketplace add` / `plugins install` in an isolated temporary profile, no sign-in, no model call; a 0.3.2 package packed locally and served from `127.0.0.1`, which ZCode allows over plain HTTP; the real ZCode profile was byte-identical before and after):
 
@@ -126,7 +126,7 @@ The packaged `packages/causoryn/.zcode-plugin/plugin.json` ships the skills (`"s
       "args": [
         "${ZCODE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs",
         "--expected-version",
-        "0.4.0",
+        "0.5.0",
         "--project-dir",
         "${ZCODE_PROJECT_DIR}",
         "--allow-cwd",
@@ -222,7 +222,7 @@ Across `causoryn.mjs mcp`, `plugin-mcp-launcher.mjs`, and the bare `mcp-server.m
 |---|---|
 | Servers from `~/.agents/mcp.json` are not available in ZCode | ZCode reads `~/.agents/mcp.json` only while `mcp.servers` is absent. `setup` copies those entries only when it creates `mcp.servers` itself; if `mcp.servers` already existed, copy the entries into it manually. |
 | `setup` stops with `cli/malformed-json` | `~/.zcode/cli/config.json` or `~/.agents/mcp.json` is not valid JSON, or `mcp` / `mcp.servers` is not an object. Fix it or restore the `.causoryn.backup`; nothing was written. |
-| `doctor` shows `ERROR` for the entry script | `~/.causoryn/runtime` or the original install was removed. Re-run `npx causoryn@0.4.0 setup --client zcode --yes`. |
+| `doctor` shows `ERROR` for the entry script | `~/.causoryn/runtime` or the original install was removed. Re-run `npx causoryn@0.5.0 setup --client zcode --yes`. |
 | `setup` reports `skipped skill <name>: … was not created by Causoryn` (or `… was changed after Causoryn installed it`) | A `SKILL.md` with a Causoryn skill name exists that setup cannot prove it installed: your own skill, or a Causoryn skill you edited. It was kept. Leave it, or move it away and re-run setup to install Causoryn's version. |
 | `setup` stops with `Refusing to use <dir>: it is writable by other users` or `… it is owned by another user` | On POSIX an existing `~/.causoryn` must belong to you and must not be writable by group or others, because it holds the staged runtime and the skill install record. Run `chmod go-w ~/.causoryn`, or remove the directory or give it to your user, then re-run setup; nothing was changed. |
 | `setup` stops with `<file> changed while setup was running, so it was left as it is` | A skill file that setup planned to replace or remove changed during the run (for example while the confirmation prompt was open), and it was left as it is. Run setup again. |

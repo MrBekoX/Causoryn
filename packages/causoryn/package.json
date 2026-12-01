@@ -1,7 +1,7 @@
 {
   "name": "causoryn",
   "mcpName": "io.github.mrbekox/causoryn",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": false,
   "publishConfig": {
     "access": "public"
