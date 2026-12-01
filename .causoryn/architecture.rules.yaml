@@ -1,0 +1,589 @@
+version: 1
+rules:
+  - id: no-module-cycles
+    type: no-cycles
+    scope: modules
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Forbid circular module import cycles across the repository."
+
+  # ---------------------------------------------------------------------------
+  # Ring 0 leaf: packages/domain (zero outward/sibling @causoryn dependencies)
+  # ---------------------------------------------------------------------------
+  - id: domain-no-graph
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/graph/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 1 (graph)."
+
+  - id: domain-no-workspace
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/workspace/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 2 (workspace)."
+
+  - id: domain-no-indexing
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/indexing/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 1 (indexing)."
+
+  - id: domain-no-storage-sqlite
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/storage-sqlite/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 2 (storage-sqlite)."
+
+  - id: domain-no-mcp-server
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/mcp-server/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 3 (mcp-server)."
+
+  - id: domain-no-contracts
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/contracts/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 1 (contracts)."
+
+  - id: domain-no-preflight
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/preflight/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 1 (preflight)."
+
+  - id: domain-no-verification
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/verification/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 1 (verification)."
+
+  - id: domain-no-wiki
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/wiki/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 1 (wiki)."
+
+  - id: domain-no-sidecar-ipc
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/sidecar-ipc/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 2 (sidecar-ipc)."
+
+  - id: domain-no-causoryn
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "packages/causoryn/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 3 (causoryn)."
+
+  - id: domain-no-adapters
+    type: forbidden-dependency
+    from: "packages/domain/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 0 (domain) must not import Ring 2 (adapters)."
+
+  # ---------------------------------------------------------------------------
+  # Ring 2 leaf: packages/sidecar-ipc
+  # ---------------------------------------------------------------------------
+  - id: sidecar-ipc-no-adapters
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import language adapters."
+
+  - id: sidecar-ipc-no-mcp-server
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/mcp-server/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import Ring 3 (mcp-server)."
+
+  - id: sidecar-ipc-no-graph
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/graph/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import Ring 1 (graph)."
+
+  - id: sidecar-ipc-no-indexing
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/indexing/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import Ring 1 (indexing)."
+
+  - id: sidecar-ipc-no-storage-sqlite
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/storage-sqlite/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import storage-sqlite."
+
+  - id: sidecar-ipc-no-workspace
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/workspace/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import workspace."
+
+  - id: sidecar-ipc-no-contracts
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/contracts/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import Ring 1 (contracts)."
+
+  - id: sidecar-ipc-no-preflight
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/preflight/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import Ring 1 (preflight)."
+
+  - id: sidecar-ipc-no-verification
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/verification/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import Ring 1 (verification)."
+
+  - id: sidecar-ipc-no-wiki
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/wiki/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import Ring 1 (wiki)."
+
+  - id: sidecar-ipc-no-causoryn
+    type: forbidden-dependency
+    from: "packages/sidecar-ipc/src/**"
+    to: "packages/causoryn/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "sidecar-ipc must not import Ring 3 (causoryn)."
+
+  # ---------------------------------------------------------------------------
+  # Ring 2 boundary: packages/workspace
+  # ---------------------------------------------------------------------------
+  - id: workspace-no-graph
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "packages/graph/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import Ring 1 (graph)."
+
+  - id: workspace-no-indexing
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "packages/indexing/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import Ring 1 (indexing)."
+
+  - id: workspace-no-mcp-server
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "packages/mcp-server/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import Ring 3 (mcp-server)."
+
+  - id: workspace-no-storage-sqlite
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "packages/storage-sqlite/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import storage-sqlite."
+
+  - id: workspace-no-contracts
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "packages/contracts/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import Ring 1 (contracts)."
+
+  - id: workspace-no-preflight
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "packages/preflight/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import Ring 1 (preflight)."
+
+  - id: workspace-no-verification
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "packages/verification/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import Ring 1 (verification)."
+
+  - id: workspace-no-wiki
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "packages/wiki/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import Ring 1 (wiki)."
+
+  - id: workspace-no-causoryn
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "packages/causoryn/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import Ring 3 (causoryn)."
+
+  - id: workspace-no-adapters
+    type: forbidden-dependency
+    from: "packages/workspace/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "workspace must not import language adapters."
+
+  # ---------------------------------------------------------------------------
+  # Ring 1 pure core: graph, contracts, preflight, verification, wiki
+  # ---------------------------------------------------------------------------
+  - id: graph-no-mcp-server
+    type: forbidden-dependency
+    from: "packages/graph/src/**"
+    to: "packages/mcp-server/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (graph) must not import Ring 3 (mcp-server)."
+
+  - id: graph-no-indexing
+    type: forbidden-dependency
+    from: "packages/graph/src/**"
+    to: "packages/indexing/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (graph) must not import indexing."
+
+  - id: graph-no-storage-sqlite
+    type: forbidden-dependency
+    from: "packages/graph/src/**"
+    to: "packages/storage-sqlite/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (graph) must not import Ring 2 (storage-sqlite)."
+
+  - id: graph-no-causoryn
+    type: forbidden-dependency
+    from: "packages/graph/src/**"
+    to: "packages/causoryn/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (graph) must not import Ring 3 (causoryn)."
+
+  - id: graph-no-adapters
+    type: forbidden-dependency
+    from: "packages/graph/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (graph) must not import Ring 2 (adapters)."
+
+  - id: contracts-no-mcp-server
+    type: forbidden-dependency
+    from: "packages/contracts/src/**"
+    to: "packages/mcp-server/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (contracts) must not import Ring 3 (mcp-server)."
+
+  - id: contracts-no-indexing
+    type: forbidden-dependency
+    from: "packages/contracts/src/**"
+    to: "packages/indexing/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (contracts) must not import indexing."
+
+  - id: contracts-no-storage-sqlite
+    type: forbidden-dependency
+    from: "packages/contracts/src/**"
+    to: "packages/storage-sqlite/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (contracts) must not import Ring 2 (storage-sqlite)."
+
+  - id: contracts-no-causoryn
+    type: forbidden-dependency
+    from: "packages/contracts/src/**"
+    to: "packages/causoryn/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (contracts) must not import Ring 3 (causoryn)."
+
+  - id: contracts-no-adapters
+    type: forbidden-dependency
+    from: "packages/contracts/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (contracts) must not import Ring 2 (adapters)."
+
+  - id: preflight-no-mcp-server
+    type: forbidden-dependency
+    from: "packages/preflight/src/**"
+    to: "packages/mcp-server/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (preflight) must not import Ring 3 (mcp-server)."
+
+  - id: preflight-no-indexing
+    type: forbidden-dependency
+    from: "packages/preflight/src/**"
+    to: "packages/indexing/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (preflight) must not import indexing."
+
+  - id: preflight-no-storage-sqlite
+    type: forbidden-dependency
+    from: "packages/preflight/src/**"
+    to: "packages/storage-sqlite/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (preflight) must not import Ring 2 (storage-sqlite)."
+
+  - id: preflight-no-causoryn
+    type: forbidden-dependency
+    from: "packages/preflight/src/**"
+    to: "packages/causoryn/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (preflight) must not import Ring 3 (causoryn)."
+
+  - id: preflight-no-adapters
+    type: forbidden-dependency
+    from: "packages/preflight/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (preflight) must not import Ring 2 (adapters)."
+
+  - id: verification-no-mcp-server
+    type: forbidden-dependency
+    from: "packages/verification/src/**"
+    to: "packages/mcp-server/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (verification) must not import Ring 3 (mcp-server)."
+
+  - id: verification-no-indexing
+    type: forbidden-dependency
+    from: "packages/verification/src/**"
+    to: "packages/indexing/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (verification) must not import indexing."
+
+  - id: verification-no-storage-sqlite
+    type: forbidden-dependency
+    from: "packages/verification/src/**"
+    to: "packages/storage-sqlite/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (verification) must not import Ring 2 (storage-sqlite)."
+
+  - id: verification-no-causoryn
+    type: forbidden-dependency
+    from: "packages/verification/src/**"
+    to: "packages/causoryn/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (verification) must not import Ring 3 (causoryn)."
+
+  - id: verification-no-adapters
+    type: forbidden-dependency
+    from: "packages/verification/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (verification) must not import Ring 2 (adapters)."
+
+  - id: wiki-no-mcp-server
+    type: forbidden-dependency
+    from: "packages/wiki/src/**"
+    to: "packages/mcp-server/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (wiki) must not import Ring 3 (mcp-server)."
+
+  - id: wiki-no-indexing
+    type: forbidden-dependency
+    from: "packages/wiki/src/**"
+    to: "packages/indexing/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (wiki) must not import indexing."
+
+  - id: wiki-no-storage-sqlite
+    type: forbidden-dependency
+    from: "packages/wiki/src/**"
+    to: "packages/storage-sqlite/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (wiki) must not import Ring 2 (storage-sqlite)."
+
+  - id: wiki-no-causoryn
+    type: forbidden-dependency
+    from: "packages/wiki/src/**"
+    to: "packages/causoryn/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (wiki) must not import Ring 3 (causoryn)."
+
+  - id: wiki-no-adapters
+    type: forbidden-dependency
+    from: "packages/wiki/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (wiki) must not import Ring 2 (adapters)."
+
+  # ---------------------------------------------------------------------------
+  # Ring 2 language adapters: adapters/**
+  # ---------------------------------------------------------------------------
+  - id: adapters-no-indexing
+    type: forbidden-dependency
+    from: "adapters/**"
+    to: "packages/indexing/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Language adapters must not import indexing."
+
+  - id: adapters-no-graph
+    type: forbidden-dependency
+    from: "adapters/**"
+    to: "packages/graph/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Language adapters must not import Ring 1 (graph)."
+
+  - id: adapters-no-mcp-server
+    type: forbidden-dependency
+    from: "adapters/**"
+    to: "packages/mcp-server/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Language adapters must not import Ring 3 (mcp-server)."
+
+  - id: adapters-no-storage-sqlite
+    type: forbidden-dependency
+    from: "adapters/**"
+    to: "packages/storage-sqlite/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Language adapters must not import storage-sqlite."
+
+  - id: adapters-no-contracts
+    type: forbidden-dependency
+    from: "adapters/**"
+    to: "packages/contracts/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Language adapters must not import Ring 1 (contracts)."
+
+  - id: adapters-no-preflight
+    type: forbidden-dependency
+    from: "adapters/**"
+    to: "packages/preflight/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Language adapters must not import Ring 1 (preflight)."
+
+  - id: adapters-no-verification
+    type: forbidden-dependency
+    from: "adapters/**"
+    to: "packages/verification/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Language adapters must not import Ring 1 (verification)."
+
+  - id: adapters-no-wiki
+    type: forbidden-dependency
+    from: "adapters/**"
+    to: "packages/wiki/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Language adapters must not import Ring 1 (wiki)."
+
+  - id: adapters-no-causoryn
+    type: forbidden-dependency
+    from: "adapters/**"
+    to: "packages/causoryn/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Language adapters must not import Ring 3 (causoryn)."
+
+  # ---------------------------------------------------------------------------
+  # Ring 3 delivery: packages/mcp-server
+  # ---------------------------------------------------------------------------
+  - id: mcp-server-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server must not import language adapters directly."
+
+  # ---------------------------------------------------------------------------
+  # Target Wave-1 Onion rules (baselined in architecture.baseline.yaml for Wave 0)
+  # ---------------------------------------------------------------------------
+  - id: storage-sqlite-no-graph
+    type: forbidden-dependency
+    from: "packages/storage-sqlite/src/**"
+    to: "packages/graph/src/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 2 (storage-sqlite) must not import Ring 1 (graph); decouple via @causoryn/domain/ports in ADR-014 Wave 1."
+
+  - id: indexing-no-adapters
+    type: forbidden-dependency
+    from: "packages/indexing/src/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (indexing) must not import Ring 2 (adapters); decouple via @causoryn/domain/ports and composition root in ADR-014 Wave 1."
