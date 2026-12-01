@@ -10,7 +10,7 @@ import {
   type Resolution,
 } from "@causoryn/domain";
 
-import { GraphRepositoryError } from "./errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 
 /**
  * causoryn_compare_architecture saf çekirdeği (sprint-3 C3, TŞ v2.1 §13).

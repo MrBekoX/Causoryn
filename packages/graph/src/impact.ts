@@ -9,7 +9,7 @@ import {
   type SnapshotGraph,
 } from "@causoryn/domain";
 
-import { GraphRepositoryError } from "./errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 
 /**
  * causoryn_analyze_impact çekirdeği — TŞ v2.1 §13 (Sayfa 12) Impact

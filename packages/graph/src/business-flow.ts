@@ -7,7 +7,7 @@ import type {
   SnapshotGraph,
 } from "@causoryn/domain";
 
-import { GraphRepositoryError } from "./errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 
 /**
  * causoryn_trace_business_flow çekirdeği — TŞ v2.1 §14 (Sayfa 12) Business

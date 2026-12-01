@@ -1,12 +1,10 @@
-import { mkdirSync } from "node:fs";
-import path from "node:path";
-
 import {
   escapeMarkdownBlock,
   escapeMarkdownInline,
   escapeMarkdownTableCell,
+  utf8Encode,
 } from "@causoryn/domain";
-import { OutputAccessPolicy, OutputPolicyError } from "@causoryn/workspace";
+import type { WikiArtifactWriter } from "@causoryn/domain/ports";
 
 import { WikiProjectionError } from "./errors.js";
 import { WikiProjectionSchema, type EvidenceRef, type WikiPage, type WikiPageSection, type WikiProjection } from "./schema.js";
@@ -666,16 +664,24 @@ function contractCodeFor(decisionCode: string): "wiki/output-not-authorized" | "
  * EXPORT_NOT_ALLOWED'e eşler (graph/export.ts:494–503 ile aynı takım kararı;
  * workspace karar kodu hata mesajında ayrıca taşınır).
  */
+function isOutputPolicyError(error: unknown): error is Error & { readonly code: string } {
+  return (
+    error instanceof Error &&
+    error.name === "OutputPolicyError" &&
+    typeof (error as { code?: unknown }).code === "string"
+  );
+}
+
 export function exportWikiOffline(
   input: WikiOfflineExportInput,
-  policy: OutputAccessPolicy,
+  writer: WikiArtifactWriter,
 ): WikiOfflineExportResult {
   const valid = validateProjection(input.projection);
   // Saf küme ÖNCE üretilir: içeriğe bağlı hatalar (dosya adı çakışması)
   // dosya sistemine dokunmadan fırlar.
   const fileSet = buildWikiExportFileSet(valid);
 
-  const dirDecision = policy.authorizeDirectory(input.outputDir);
+  const dirDecision = writer.authorizeDirectory(input.outputDir);
   if (!dirDecision.allowed) {
     throw new WikiProjectionError(
       contractCodeFor(dirDecision.code),
@@ -684,23 +690,19 @@ export function exportWikiOffline(
   }
   const canonicalDir = dirDecision.canonicalDir;
 
-  const markdownDir = path.join(canonicalDir, WIKI_EXPORT_MARKDOWN_DIR_NAME);
+  let markdownDir: string;
   try {
-    mkdirSync(markdownDir, { recursive: true });
+    markdownDir = writer.ensureSubdirectory(canonicalDir, WIKI_EXPORT_MARKDOWN_DIR_NAME);
   } catch (error) {
+    if (isOutputPolicyError(error)) {
+      throw new WikiProjectionError(
+        contractCodeFor(error.code),
+        `Markdown subdirectory authorization denied (${error.code}): ${error.message}`,
+      );
+    }
     throw new WikiProjectionError(
       "wiki/export-write-failed",
-      `Could not create the markdown subdirectory: ${markdownDir}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  // Alt dizin realpath'i beyanlı kök içinde kalmalı (önceden konmuş
-  // symlink/junction üzerinden kaçış reddi; CWE-59 — C6 dosya düzeyi
-  // savunmasının dizin düzeyi karşılığı).
-  const markdownDecision = policy.authorizeDirectory(markdownDir);
-  if (!markdownDecision.allowed) {
-    throw new WikiProjectionError(
-      contractCodeFor(markdownDecision.code),
-      `Markdown subdirectory authorization denied (${markdownDecision.code}): ${markdownDecision.reason}`,
+      `Could not create the markdown subdirectory: ${WIKI_EXPORT_MARKDOWN_DIR_NAME}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
 
@@ -709,10 +711,10 @@ export function exportWikiOffline(
     // Bileşenler by-construction ayraçsızdır; yine de savunma katmanı
     // biçimi politikaya kirletmeden önce doğrular (null byte / ayraç).
     const targetDir = file.relativePath.startsWith(`${WIKI_EXPORT_MARKDOWN_DIR_NAME}/`)
-      ? markdownDecision.canonicalDir
+      ? markdownDir
       : canonicalDir;
     const fileName = file.relativePath.slice(
-      targetDir === markdownDecision.canonicalDir ? WIKI_EXPORT_MARKDOWN_DIR_NAME.length + 1 : 0,
+      targetDir === markdownDir ? WIKI_EXPORT_MARKDOWN_DIR_NAME.length + 1 : 0,
     );
     if (
       fileName.length === 0 ||
@@ -727,7 +729,7 @@ export function exportWikiOffline(
         `Unsafe export file name (path separator/null byte/".."): ${file.relativePath}`,
       );
     }
-    const decision = policy.authorizeFile(targetDir, fileName);
+    const decision = writer.authorizeFile(targetDir, fileName);
     if (!decision.allowed) {
       throw new WikiProjectionError(
         contractCodeFor(decision.code),
@@ -739,9 +741,9 @@ export function exportWikiOffline(
     // (`wx` = O_CREAT|O_EXCL, mode 0o666 under the umask), the directory identity bound from
     // here to the rename; only that temp file is ever removed.
     try {
-      policy.publishFile(decision, file.content);
+      writer.publishFile(decision, file.content);
     } catch (error) {
-      if (error instanceof OutputPolicyError) {
+      if (isOutputPolicyError(error)) {
         throw new WikiProjectionError(
           contractCodeFor(error.code),
           `Output authorization denied (${error.code}): ${error.message}`,
@@ -755,7 +757,7 @@ export function exportWikiOffline(
     written.push({
       relativePath: file.relativePath,
       path: targetPath,
-      bytes: Buffer.byteLength(file.content, "utf8"),
+      bytes: utf8Encode(file.content).byteLength,
       atomic: true,
     });
   }

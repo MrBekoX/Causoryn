@@ -11,12 +11,4 @@
  * `agent-context/` ve `export/` (documentation export — bkz. export.ts
  * başlığı; MCP yüzeyinde EXPORT_NOT_ALLOWED) ön eklerini üretir.
  */
-export class GraphRepositoryError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "GraphRepositoryError";
-  }
-}
+export { GraphRepositoryError } from "@causoryn/domain/ports";

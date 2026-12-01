@@ -14,7 +14,7 @@ import {
   resetGitRuntimeCachesForTesting,
   runGit,
   setGitProcessRunnerForTesting,
-} from "../src/git-read.js";
+} from "@causoryn/workspace/git";
 import { findViolations } from "../src/guard.js";
 import { parseArchitectureBaseline, parseArchitecturePolicy } from "../src/guard-policy-schema.js";
 

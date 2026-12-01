@@ -16,18 +16,22 @@ import {
   type SourceSpan,
 } from "@causoryn/domain";
 
-import { InMemoryGraphRepository } from "@causoryn/graph";
+import {
+  finalizeSnapshotGraph,
+  type BuildContent,
+  type GraphRepository,
+} from "@causoryn/domain/ports";
 
 import { SqliteGraphRepository } from "../src/index.js";
 
 /**
- * Bellek ↔ SQLite round-trip eşitliği ve determinizm (TŞ v2.1 §8 invariant
+ * Domain ↔ SQLite round-trip eşitliği ve determinizm (TŞ v2.1 §8 invariant
  * vi: aynı girdi → aynı Graph JSON; sprint-1 görev 5).
  *
- * Aynı build girdileri hem InMemoryGraphRepository'ye hem
- * SqliteGraphRepository'ye akıtılır; yayımlanan snapshot'lar domain
- * `snapshotCanonicalJson` üzerinden karşılaştırılır. Ek olarak ikinci bir
- * SQLite dosyasına yeniden yayın: aynı ID + aynı JSON (determinizm).
+ * Aynı build girdileri hem Ring 0 `finalizeSnapshotGraph` + `createSnapshot`
+ * sözleşmesinden geçirilir hem SqliteGraphRepository'ye akıtılır; yayımlanan
+ * snapshot'lar domain `snapshotCanonicalJson` üzerinden karşılaştırılır. Ek
+ * olarak ikinci bir SQLite dosyasına yeniden yayın: aynı ID + aynı JSON.
  */
 
 const WS = "ws_roundtrip";
@@ -165,14 +169,8 @@ function fixtureEdges(
   ];
 }
 
-interface BuildContent {
-  readonly nodes: readonly GraphNode[];
-  readonly evidence: readonly Evidence[];
-  readonly edges: readonly GraphEdge[];
-}
-
 function feedBuild(
-  repo: InMemoryGraphRepository | SqliteGraphRepository,
+  repo: GraphRepository,
   content: BuildContent,
 ): string {
   const build = repo.beginBuild({
@@ -263,25 +261,24 @@ function goldenSnapshot(content: BuildContent) {
   });
 }
 
-describe("bellek ↔ SQLite round-trip eşitliği", () => {
-  it("aynı girdiler her iki depoda aynı snapshot ID + aynı Graph JSON üretir", () => {
+describe("domain ↔ SQLite round-trip eşitliği", () => {
+  it("aynı girdiler domain finalizeSnapshotGraph ve SQLite deposunda aynı snapshot ID + aynı Graph JSON üretir", () => {
     const content: BuildContent = {
       nodes: fixtureNodes(WS),
       evidence: fixtureEvidence(WS),
       edges: fixtureEdges(WS, fixtureNodes(WS), fixtureEvidence(WS)),
     };
 
-    const memoryRepo = new InMemoryGraphRepository();
-    memoryRepo.registerWorkspace({
-      id: WS,
-      rootPath: "D:/fixture/orders",
-      createdAt: CREATED_AT,
-    });
-    const memoryBuildId = feedBuild(memoryRepo, content);
-    const memoryGraph = memoryRepo.publish(
-      memoryBuildId,
-      "ready",
-      PUBLISHED_AT,
+    const finalizedGraph = finalizeSnapshotGraph(
+      {
+        workspaceId: WS,
+        revision: { id: "rev-1", sequence: 1 },
+        configHash: "cfg:rt",
+        analyzerFingerprint: "ts-adapter@0.1.0",
+        createdAt: CREATED_AT,
+        state: "ready",
+      },
+      content,
     );
 
     const sqliteRepo = new SqliteGraphRepository(
@@ -303,46 +300,35 @@ describe("bellek ↔ SQLite round-trip eşitliği", () => {
       const golden = goldenSnapshot(content);
 
       // 1) Deterministik snapshot ID üç üretimde de aynı.
-      expect(memoryGraph.meta.id).toBe(golden.meta.id);
+      expect(finalizedGraph.meta.id).toBe(golden.meta.id);
       expect(sqliteGraph.meta.id).toBe(golden.meta.id);
 
       // 2) Canonical JSON eşitliği (invariant vi) — depodan geri okuma dahil.
-      const memoryRead = memoryRepo.getSnapshot(memoryGraph.meta.id);
       const sqliteRead = sqliteRepo.getSnapshot(sqliteGraph.meta.id);
-      expect(memoryRead).toBeDefined();
       expect(sqliteRead).toBeDefined();
-      const memoryJson = snapshotCanonicalJson(memoryRead!.snapshot);
+      const finalizedJson = snapshotCanonicalJson(finalizedGraph);
       const sqliteJson = snapshotCanonicalJson(sqliteRead!.snapshot);
-      expect(memoryJson).toBe(snapshotCanonicalJson(golden));
-      expect(sqliteJson).toBe(memoryJson);
+      expect(finalizedJson).toBe(snapshotCanonicalJson(golden));
+      expect(sqliteJson).toBe(finalizedJson);
 
-      // 3) stale bayrağı iki depoda aynı.
-      expect(memoryRead?.stale).toBe(sqliteRead?.stale);
+      // 3) stale bayrağı yeni yayında false.
+      expect(sqliteRead?.stale).toBe(false);
 
       // 4) getLatestPublished alanları birebir.
-      const memoryLatest = memoryRepo.getLatestPublished(WS);
       const sqliteLatest = sqliteRepo.getLatestPublished(WS);
-      expect(snapshotCanonicalJson(memoryLatest!.snapshot)).toBe(sqliteJson);
-      expect(memoryLatest?.stale).toBe(sqliteLatest?.stale);
+      expect(snapshotCanonicalJson(sqliteLatest!.snapshot)).toBe(sqliteJson);
+      expect(sqliteLatest?.stale).toBe(false);
     } finally {
       sqliteRepo.close();
     }
   });
 
-  it("build sürerken stale bayrağı iki depoda da true olur", () => {
+  it("build sürerken stale bayrağı SQLite deposunda true olur", () => {
     const content: BuildContent = {
       nodes: fixtureNodes(WS),
       evidence: fixtureEvidence(WS),
       edges: [],
     };
-    const memoryRepo = new InMemoryGraphRepository();
-    memoryRepo.registerWorkspace({
-      id: WS,
-      rootPath: "D:/fixture/orders",
-      createdAt: CREATED_AT,
-    });
-    const first = feedBuild(memoryRepo, content);
-    memoryRepo.publish(first, "ready", PUBLISHED_AT);
 
     const sqliteRepo = new SqliteGraphRepository(
       path.join(tempRoot, "rt-stale.sqlite"),
@@ -354,15 +340,8 @@ describe("bellek ↔ SQLite round-trip eşitliği", () => {
         createdAt: CREATED_AT,
       });
       const firstSql = feedBuild(sqliteRepo, content);
-      sqliteRepo.publish(firstSql, "ready", PUBLISHED_AT);
+      const firstPublished = sqliteRepo.publish(firstSql, "ready", PUBLISHED_AT);
 
-      memoryRepo.beginBuild({
-        workspaceId: WS,
-        revision: { id: "rev-2", sequence: 2 },
-        configHash: "cfg:rt",
-        analyzerFingerprint: "ts-adapter@0.1.0",
-        createdAt: CREATED_AT,
-      });
       sqliteRepo.beginBuild({
         workspaceId: WS,
         revision: { id: "rev-2", sequence: 2 },
@@ -371,8 +350,8 @@ describe("bellek ↔ SQLite round-trip eşitliği", () => {
         createdAt: CREATED_AT,
       });
 
-      expect(memoryRepo.getLatestPublished(WS)?.stale).toBe(true);
       expect(sqliteRepo.getLatestPublished(WS)?.stale).toBe(true);
+      expect(sqliteRepo.getSnapshot(firstPublished.meta.id)?.stale).toBe(true);
     } finally {
       sqliteRepo.close();
     }

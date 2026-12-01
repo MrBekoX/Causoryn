@@ -58,5 +58,3 @@ export type {
   PreflightManifestInput,
   PreflightSourceRevision,
 } from "./manifest.js";
-export { resolveSourceRevision } from "./source-revision.js";
-export type { SourceRevisionResolution } from "./source-revision.js";

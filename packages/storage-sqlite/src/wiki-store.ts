@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 
 import { canonicalJson, type JsonValue } from "@causoryn/domain";
-import { requireNonEmptyField, requireTimestamp } from "@causoryn/graph";
+import { requireNonEmptyField, requireTimestamp } from "@causoryn/domain/ports";
 
 import {
   applySchema,

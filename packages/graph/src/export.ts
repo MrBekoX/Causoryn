@@ -9,7 +9,7 @@ import {
 } from "@causoryn/domain";
 import { OutputAccessPolicy, OutputPolicyError } from "@causoryn/workspace";
 
-import { GraphRepositoryError } from "./errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import { serializeSnapshotContentSet } from "./timeline.js";
 import type { ArchitectureAnnotations } from "./architecture-annotations.js";
 import {

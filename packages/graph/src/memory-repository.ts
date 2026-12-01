@@ -5,30 +5,29 @@ import type {
   SnapshotGraph,
 } from "@causoryn/domain";
 
-import { deriveBuildId } from "./build-id.js";
-import { GraphRepositoryError } from "./errors.js";
-import { finalizeSnapshotGraph, type SnapshotMetaInput } from "./finalize.js";
-import type {
-  FileRecord,
-  GraphRepository,
-  PruneSnapshotsResult,
-  PublishableState,
-  SnapshotBuildInfo,
-  SnapshotBuildInput,
-  SnapshotMetaSummary,
-  SnapshotRead,
-  WorkspaceLanguageCoverageMeta,
-  WorkspaceRecord,
-  WorkspaceSummaryMeta,
-} from "./repository.js";
 import {
+  deriveBuildId,
+  finalizeSnapshotGraph,
+  GraphRepositoryError,
   requireNonEmptyField,
   requireTimestamp,
   validateEdgeIdentity,
   validateEdgeShape,
   validateEvidence,
   validateNode,
-} from "./validation.js";
+  type FileRecord,
+  type GraphRepository,
+  type PruneSnapshotsResult,
+  type PublishableState,
+  type SnapshotBuildInfo,
+  type SnapshotBuildInput,
+  type SnapshotMetaInput,
+  type SnapshotMetaSummary,
+  type SnapshotRead,
+  type WorkspaceLanguageCoverageMeta,
+  type WorkspaceRecord,
+  type WorkspaceSummaryMeta,
+} from "@causoryn/domain/ports";
 
 /**
  * Bellek içi GraphRepository — GraphRepository sözleşmesinin referans

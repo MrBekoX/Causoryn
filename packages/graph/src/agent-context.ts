@@ -1,9 +1,12 @@
 import type { GraphNode, NodeKind, SnapshotGraph } from "@causoryn/domain";
 
-import { GraphRepositoryError } from "./errors.js";
-import type { SymbolSearchHit, SymbolSearchStore } from "./repository.js";
-import { tokenizeSymbolText } from "./symbol-tokens.js";
-import { nodeIdentityRelativePath } from "./validation.js";
+import {
+  GraphRepositoryError,
+  nodeIdentityRelativePath,
+  tokenizeSymbolText,
+  type SymbolSearchHit,
+  type SymbolSearchStore,
+} from "@causoryn/domain/ports";
 
 /**
  * causoryn_get_agent_context çekirdeği (Agent GPS) — TŞ v2.1 §15 (Sayfa 13);

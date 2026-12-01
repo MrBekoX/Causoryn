@@ -34,7 +34,7 @@ import {
   type WorkspaceLanguageCoverageMeta,
   type WorkspaceRecord,
   type WorkspaceSummaryMeta,
-} from "@causoryn/graph";
+} from "@causoryn/domain/ports";
 
 import {
   currentLeaseHostname,

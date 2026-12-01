@@ -23,6 +23,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OutputAccessPolicy } from "@causoryn/workspace";
+import { createWikiArtifactWriter } from "@causoryn/workspace/io";
 
 import { WikiProjectionError } from "../src/errors.js";
 import { WIKI_EXPORT_MARKDOWN_DIR_NAME, buildWikiExportFileSet, exportWikiOffline } from "../src/export.js";
@@ -98,10 +99,10 @@ function listTree(dir: string): string[] {
 describe("exportWikiOffline publication (CAU-08)", () => {
   it("creates every temp file exclusively, with the umask-narrowed default mode", () => {
     const outputDir = makeTempDir("temp-files");
-    const policy = OutputAccessPolicy.create([outputDir]);
+    const writer = createWikiArtifactWriter(OutputAccessPolicy.create([outputDir]));
     const input = projection("rev-temp");
 
-    const result = exportWikiOffline({ projection: input, outputDir }, policy);
+    const result = exportWikiOffline({ projection: input, outputDir }, writer);
 
     const temps = fsHooks.opened.filter((entry) => entry.file.endsWith(".tmp"));
     expect(temps).toHaveLength(result.files.length);
@@ -118,15 +119,15 @@ describe("exportWikiOffline publication (CAU-08)", () => {
 
   it("two exports into one directory interleaved at a rename both succeed", () => {
     const outputDir = makeTempDir("interleaved");
-    const policy = OutputAccessPolicy.create([outputDir]);
+    const writer = createWikiArtifactWriter(OutputAccessPolicy.create([outputDir]));
     const first = projection("rev-first");
     const second = projection("rev-second");
     let secondFiles = 0;
     fsHooks.beforeRename = () => {
-      secondFiles = exportWikiOffline({ projection: second, outputDir }, policy).files.length;
+      secondFiles = exportWikiOffline({ projection: second, outputDir }, writer).files.length;
     };
 
-    const result = exportWikiOffline({ projection: first, outputDir }, policy);
+    const result = exportWikiOffline({ projection: first, outputDir }, writer);
 
     expect(secondFiles).toBe(result.files.length);
     // The first export wrote every file after the second one finished.
@@ -139,7 +140,7 @@ describe("exportWikiOffline publication (CAU-08)", () => {
   it("refuses when the output directory is replaced by a link after authorization; nothing is written outside", () => {
     const outputDir = makeTempDir("swap");
     const outside = makeTempDir("swap-outside");
-    const policy = OutputAccessPolicy.create([outputDir]);
+    const writer = createWikiArtifactWriter(OutputAccessPolicy.create([outputDir]));
     fsHooks.afterClose = () => {
       const moved = `${outputDir}-moved`;
       renameSync(outputDir, moved);
@@ -149,7 +150,7 @@ describe("exportWikiOffline publication (CAU-08)", () => {
 
     let thrown: unknown;
     try {
-      exportWikiOffline({ projection: projection("rev-swap"), outputDir }, policy);
+      exportWikiOffline({ projection: projection("rev-swap"), outputDir }, writer);
     } catch (error) {
       thrown = error;
     }

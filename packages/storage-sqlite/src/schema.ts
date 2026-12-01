@@ -1,7 +1,7 @@
 import { closeSync, openSync } from "node:fs";
 
 import Database from "better-sqlite3";
-import { buildSymbolFtsDocument } from "@causoryn/graph";
+import { buildSymbolFtsDocument } from "@causoryn/domain/ports";
 
 import { applyWikiSchema } from "./wiki-schema.js";
 

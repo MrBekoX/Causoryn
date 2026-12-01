@@ -1,7 +1,9 @@
 import type { GraphNode, SnapshotGraph } from "@causoryn/domain";
 
-import { GraphRepositoryError } from "./errors.js";
-import { nodeIdentityRelativePath } from "./validation.js";
+import {
+  GraphRepositoryError,
+  nodeIdentityRelativePath,
+} from "@causoryn/domain/ports";
 
 /**
  * causoryn_generate_onboarding çekirdeği (TŞ v2.1 §16 Onboarding Mode; §8

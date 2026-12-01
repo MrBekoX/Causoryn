@@ -7,7 +7,8 @@ import {
   type SourceSpan,
 } from "@causoryn/domain";
 
-import { GraphRepositoryError, traceBusinessFlow as traceBusinessFlowFromIndex } from "../src/index.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
+import { traceBusinessFlow as traceBusinessFlowFromIndex } from "../src/index.js";
 import {
   BUSINESS_FLOW_EDGE_KINDS,
   FLOW_LIMIT_CEILINGS,

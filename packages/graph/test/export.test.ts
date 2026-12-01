@@ -22,7 +22,9 @@ import {
   type SnapshotGraph,
   type SnapshotNodeInput,
 } from "@causoryn/domain";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import { OutputAccessPolicy, OutputPolicyError } from "@causoryn/workspace";
+import { createGitReader } from "@causoryn/workspace/git";
 
 import {
   EXPORT_DEFAULT_FILE_NAMES,
@@ -38,7 +40,6 @@ import {
 import * as graphIndex from "../src/index.js";
 import {
   diffContentSets,
-  GraphRepositoryError,
   readTimelinePointFromGit,
   serializeSnapshotContentSet,
   TIMELINE_SNAPSHOT_BLOB_PATH,
@@ -524,7 +525,9 @@ describe("Snapshot serializer (CompareContentSet mimari blob'u)", () => {
     mkdirSync(causorynDir, { recursive: true });
     writeFileSync(path.join(causorynDir, "architecture-snapshot.json"), blobContent, "utf8");
 
-    const point = await readTimelinePointFromGit(repoRoot, "working-tree");
+    const point = await readTimelinePointFromGit(repoRoot, "working-tree", {
+      gitReader: createGitReader(),
+    });
     expect(point.status).toBe("analyzed");
     if (point.status !== "analyzed") {
       throw new Error(`analyzed beklenmişti: ${point.reason}`);
