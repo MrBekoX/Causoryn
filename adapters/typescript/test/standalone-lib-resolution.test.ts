@@ -228,10 +228,17 @@ describe("resolveTypeScriptLibDir birim davranışları", () => {
     }
   });
 
-  it("analyzer.ts içindeki sabitlenmiş satır numaralarını (classifyModuleSpecifier:1171, addRouteEdge:1625) kaydırmaz", () => {
-    const lines = readFileSync(ANALYZER_ENTRY, "utf8").split(/\r?\n/);
-    expect(lines[1170]).toBe("function classifyModuleSpecifier(");
-    expect(lines[1624]).toBe(
+  it("ayrıştırılmış adapter modüllerinde classifyModuleSpecifier ve addRouteEdge yardımcılarını korur", () => {
+    const importsSource = readFileSync(
+      path.join(ADAPTER_DIR, "src", "extract-imports.ts"),
+      "utf8",
+    );
+    const callsRoutesSource = readFileSync(
+      path.join(ADAPTER_DIR, "src", "extract-calls-routes.ts"),
+      "utf8",
+    );
+    expect(importsSource).toContain("export function classifyModuleSpecifier(");
+    expect(callsRoutesSource).toContain(
       "  const addRouteEdge = (to: NodeRecord, evidence: SnapshotEvidenceInput): void => {",
     );
   });
