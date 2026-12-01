@@ -218,20 +218,20 @@ for (const [label, impl] of [
         },
       };
     };
-    const profile = "C:\\Users\\me";
+    const profile = "C:\\Users\\user";
     const tree = ["C:\\Users", profile, `${profile}\\.causoryn`, `${profile}\\AppData`, "D:\\evil"];
 
     it("accepts a path inside the profile, existing or not, in any letter case", () => {
       const fs = fakeFs(tree);
       expect(impl.windowsProfileLocationProblem(`${profile}\\.causoryn`, profile, fs)).toBeUndefined();
       expect(impl.windowsProfileLocationProblem(`${profile}\\.causoryn\\workspaces\\app-1`, profile, fs)).toBeUndefined();
-      expect(impl.windowsProfileLocationProblem("c:\\USERS\\ME\\.causoryn", profile, fs)).toBeUndefined();
+      expect(impl.windowsProfileLocationProblem("c:\\USERS\\USER\\.causoryn", profile, fs)).toBeUndefined();
       expect(impl.windowsProfileLocationProblem(profile, profile, fs)).toBeUndefined();
     });
 
     it("refuses a path outside the profile, such as a data directory under a spoofed USERPROFILE", () => {
       const fs = fakeFs(tree);
-      for (const outside of ["D:\\evil\\.causoryn", "C:\\Users\\meX\\.causoryn", "C:\\Users", "C:\\data"]) {
+      for (const outside of ["D:\\evil\\.causoryn", "C:\\Users\\username\\.causoryn", "C:\\Users", "C:\\data"]) {
         const problem = impl.windowsProfileLocationProblem(outside, profile, fs);
         expect(problem, outside).toContain("does not resolve inside your user profile");
       }
@@ -244,11 +244,11 @@ for (const [label, impl] of [
     });
 
     it("accepts a relocated profile (a link at or above it) and judges the real path", () => {
-      const fs = fakeFs(["D:\\Profiles", "D:\\Profiles\\me", "D:\\Profiles\\me\\.causoryn", "D:\\evil"], {
+      const fs = fakeFs(["D:\\Profiles", "D:\\Profiles\\user", "D:\\Profiles\\user\\.causoryn", "D:\\evil"], {
         "C:\\Users": "D:\\Profiles",
       });
       expect(impl.windowsProfileLocationProblem(`${profile}\\.causoryn\\workspaces`, profile, fs)).toBeUndefined();
-      expect(impl.windowsProfileLocationProblem("D:\\Profiles\\me\\.causoryn", profile, fs)).toBeUndefined();
+      expect(impl.windowsProfileLocationProblem("D:\\Profiles\\user\\.causoryn", profile, fs)).toBeUndefined();
       expect(impl.windowsProfileLocationProblem("D:\\evil\\x", profile, fs)).toContain("does not resolve inside your user profile");
     });
 
@@ -263,17 +263,17 @@ for (const [label, impl] of [
       expect(impl.windowsProfileAncestors(`${profile}\\new\\deeper\\data`, profile, fs)).toEqual([profile]);
       expect(impl.windowsProfileAncestors(`${profile}\\.causoryn`, profile, fs)).toEqual([profile]);
       expect(impl.windowsProfileAncestors(profile, profile, fs)).toEqual([]);
-      const relocated = fakeFs(["D:\\Profiles", "D:\\Profiles\\me", "D:\\Profiles\\me\\.causoryn"], { "C:\\Users": "D:\\Profiles" });
+      const relocated = fakeFs(["D:\\Profiles", "D:\\Profiles\\user", "D:\\Profiles\\user\\.causoryn"], { "C:\\Users": "D:\\Profiles" });
       expect(impl.windowsProfileAncestors(`${profile}\\.causoryn\\workspaces`, profile, relocated)).toEqual([
-        "D:\\Profiles\\me",
-        "D:\\Profiles\\me\\.causoryn",
+        "D:\\Profiles\\user",
+        "D:\\Profiles\\user\\.causoryn",
       ]);
       expect(impl.windowsProfileAncestors("D:\\evil\\x", profile, fs)).toBeUndefined();
     });
 
     it("refuses everything when the profile directory is unknown, relative, on a network share or unresolvable", () => {
       const fs = fakeFs(tree);
-      for (const anchor of [undefined, "", "Users\\me", "\\\\server\\profiles\\me", "C:\\Users\\nobody"]) {
+      for (const anchor of [undefined, "", "Users\\user", "\\\\server\\profiles\\user", "C:\\Users\\demo"]) {
         const problem = impl.windowsProfileLocationProblem(`${profile}\\.causoryn`, anchor, fs);
         expect(problem, String(anchor)).toBeDefined();
       }
