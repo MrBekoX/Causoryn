@@ -147,7 +147,7 @@ describe("TypeScript çözüm sözleşmesi", () => {
     expect(field(options, "sourceMap")).toBe(true);
   });
 
-  it("kök tsconfig.json solution olarak 14 projeye referans verir", () => {
+  it("kök tsconfig.json solution olarak 17 projeye referans verir", () => {
     const solution = readJson("tsconfig.json");
     const references = field(solution, "references") as Array<
       Record<string, unknown>
@@ -159,12 +159,16 @@ describe("TypeScript çözüm sözleşmesi", () => {
     // M1-Go ile adapters/go (stdlib go/parser sidecar) çözüme eklendi.
     // K-020 ile packages/sidecar-ipc ortak sidecar IPC çekirdeği çözüme eklendi.
     // K-021 ile packages/causoryn açık kaynak CLI/dağıtım paketi çözüme eklendi.
+    // Wave 0 (ADR-014) ile packages/{contracts,preflight,verification} çözüme eklendi.
     expect(paths).toEqual([
       "packages/domain",
       "packages/sidecar-ipc",
       "packages/workspace",
-      "packages/indexing",
+      "packages/contracts",
       "packages/graph",
+      "packages/preflight",
+      "packages/verification",
+      "packages/indexing",
       "packages/storage-sqlite",
       "packages/mcp-server",
       "packages/causoryn",

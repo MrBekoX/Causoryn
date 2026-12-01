@@ -630,7 +630,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
-  it("docs/architecture.md: 5 dil adapter'ı, 4 native sidecar, 18 npm workspace paketi, 14 tsconfig referansı, sidecar-ipc, packages/causoryn ve secret-scan kapısıyla senkron; bayat ifadeler yok", () => {
+  it("docs/architecture.md: 5 dil adapter'ı, 4 native sidecar, 18 npm workspace paketi, 17 tsconfig referansı, sidecar-ipc, packages/causoryn ve secret-scan kapısıyla senkron; bayat ifadeler yok", () => {
     const text = readDoc("architecture");
     for (const adapter of [
       "`adapters/typescript`",
@@ -657,9 +657,9 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     const tsconfig = JSON.parse(readFileSync(TSCONFIG_PATH, "utf8")) as {
       references?: Array<{ path?: string }>;
     };
-    expect(tsconfig.references).toHaveLength(14);
+    expect(tsconfig.references).toHaveLength(17);
     expect(text).toMatch(/\b18\b[^\n]*workspace paket/i);
-    expect(text).toMatch(/tsconfig\.json[^\n]*\b14\b[^\n]*refer/i);
+    expect(text).toMatch(/tsconfig\.json[^\n]*\b17\b[^\n]*refer/i);
 
     const rootPkg = JSON.parse(readFileSync(DOC_PATHS.rootPkg, "utf8")) as {
       scripts?: Record<string, string>;
