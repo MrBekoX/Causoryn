@@ -31,6 +31,7 @@ const POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.e
 const WHOAMI = "C:\\Windows\\System32\\whoami.exe";
 const ICACLS = "C:\\Windows\\System32\\icacls.exe";
 const PRIVATE = `O:${ME}G:${ME}D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${ME})`;
+const PRINCIPAL_KNOWN = { userSid: ME, userToken: ME } as const;
 const AU_MODIFY = `O:${ME}D:AI(A;OICIID;0x1301bf;;;AU)(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;${ME})`;
 
 const utf16 = (text: string, bom = false): Buffer =>
@@ -151,6 +152,37 @@ for (const [label, impl] of [
     });
   });
 
+  describe(`DACL-only evaluation when the owner is unknown (check without PowerShell) (${label})`, () => {
+    const unknownOwner = { userSid: ME, userToken: ME, ownerUnknown: true } as const;
+    const ownerOnly = `D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${ME})`;
+
+    it("judges the DACL itself with the same rules, without needing an owner", () => {
+      expect(impl.evaluateWindowsDataPathSddl(ownerOnly, unknownOwner, "no-write")).toEqual({ ok: true });
+      expect(impl.evaluateWindowsDataPathSddl(ownerOnly, unknownOwner, "owner-only")).toEqual({ ok: true });
+      const open = impl.evaluateWindowsDataPathSddl(`${ownerOnly}(A;OICIID;0x1301bf;;;AU)`, unknownOwner, "no-write");
+      expect(open.ok).toBe(false);
+      expect(open.ok ? "" : open.reason).toContain("S-1-5-11 (Authenticated Users)");
+      // With a known owner the same DACL-only descriptor is refused (the owner must be read then).
+      expect(impl.evaluateWindowsDataPathSddl(ownerOnly, { userSid: ME, userToken: ME }).ok).toBe(false);
+    });
+
+    it("gives the unknown owner nothing: an OWNER RIGHTS entry counts as another SID's", () => {
+      const ownerRights = `${ownerOnly}(A;OICI;0x1301bf;;;OW)`;
+      // With the owner read as the current user, OWNER RIGHTS entries apply to a trusted account.
+      expect(impl.evaluateWindowsDataPathSddl(`O:${ME}${ownerRights}`, PRINCIPAL_KNOWN, "no-write")).toEqual({ ok: true });
+      const refused = impl.evaluateWindowsDataPathSddl(ownerRights, unknownOwner, "no-write");
+      expect(refused.ok).toBe(false);
+      expect(refused.ok ? "" : refused.reason).toContain("S-1-3-4 (OWNER RIGHTS)");
+      const readOnly = `${ownerOnly}(A;OICI;0x1200a9;;;OW)`;
+      expect(impl.evaluateWindowsDataPathSddl(readOnly, unknownOwner, "no-write")).toEqual({ ok: true });
+      expect(impl.evaluateWindowsDataPathSddl(readOnly, unknownOwner, "owner-only").ok).toBe(false);
+    });
+
+    it("refuses a descriptor that names an owner where none can be read (fail closed)", () => {
+      expect(impl.evaluateWindowsDataPathSddl(`O:${ME}${ownerOnly}`, unknownOwner, "no-write").ok).toBe(false);
+    });
+  });
+
   describe(`profile rule for the check without PowerShell (${label})`, () => {
     /**
      * An injected file system: `existing` lists real entries by their real path, `links` maps a link
@@ -218,6 +250,25 @@ for (const [label, impl] of [
       expect(impl.windowsProfileLocationProblem(`${profile}\\.causoryn\\workspaces`, profile, fs)).toBeUndefined();
       expect(impl.windowsProfileLocationProblem("D:\\Profiles\\me\\.causoryn", profile, fs)).toBeUndefined();
       expect(impl.windowsProfileLocationProblem("D:\\evil\\x", profile, fs)).toContain("does not resolve inside your user profile");
+    });
+
+    it("lists the existing folders from the profile down to a path's parent, by their real paths", () => {
+      const fs = fakeFs([...tree, `${profile}\\.causoryn\\workspaces`]);
+      expect(impl.windowsProfileAncestors(`${profile}\\.causoryn\\workspaces\\app-1`, profile, fs)).toEqual([
+        profile,
+        `${profile}\\.causoryn`,
+        `${profile}\\.causoryn\\workspaces`,
+      ]);
+      // Missing folders below are not listed (the check creates them); the profile itself has none above it.
+      expect(impl.windowsProfileAncestors(`${profile}\\new\\deeper\\data`, profile, fs)).toEqual([profile]);
+      expect(impl.windowsProfileAncestors(`${profile}\\.causoryn`, profile, fs)).toEqual([profile]);
+      expect(impl.windowsProfileAncestors(profile, profile, fs)).toEqual([]);
+      const relocated = fakeFs(["D:\\Profiles", "D:\\Profiles\\me", "D:\\Profiles\\me\\.causoryn"], { "C:\\Users": "D:\\Profiles" });
+      expect(impl.windowsProfileAncestors(`${profile}\\.causoryn\\workspaces`, profile, relocated)).toEqual([
+        "D:\\Profiles\\me",
+        "D:\\Profiles\\me\\.causoryn",
+      ]);
+      expect(impl.windowsProfileAncestors("D:\\evil\\x", profile, fs)).toBeUndefined();
     });
 
     it("refuses everything when the profile directory is unknown, relative, on a network share or unresolvable", () => {
@@ -651,6 +702,72 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
         results: [{ state: "private" }, { state: "private", created: true }, { state: "private", created: true }],
       });
       for (const dir of [created, workspaces]) expect(isOwnerOnlyDirectoryDacl(readWindowsSddl(dir)), dir).toBe(true);
+    });
+
+    it("refuses a path whose folder below the profile lets another account write or delete entries in it", () => {
+      const anchor = path.join(base, "t3-ancestor-profile");
+      mkdirSync(anchor);
+      // Delete subfolders and files, then Add subdirectory: set on the folder itself (not inherited by the data below it).
+      for (const [name, right] of [
+        ["delete-child", "(DC)"],
+        ["add-subdirectory", "(AD)"],
+      ] as const) {
+        const middle = path.join(anchor, name);
+        mkdirSync(middle);
+        grant(middle, "/grant", `*S-1-5-32-545:${right}`);
+        const data = path.join(middle, "data");
+        mkdirSync(data);
+        makeOwnerOnlyDirectory(data);
+        const owned = path.join(data, "owned");
+        mkdirSync(owned);
+        grant(owned, "/grant", "*S-1-5-32-545:(OI)(CI)RX");
+        const before = readWindowsSddl(owned).sddl;
+        // The full check reads the owner and accepts the data directory itself.
+        expect(serverCopy.inspectWindowsAclsTiered([data], { powershellPath })).toEqual({
+          ok: true,
+          method: "powershell",
+          results: [{ state: "private" }],
+        });
+        for (const narrowing of ["predict", "apply"] as const) {
+          const inspection = serverCopy.inspectWindowsAclsTiered([data, { path: owned, narrow: true }], {
+            powershellPath,
+            run: blockedRun,
+            profileDir: anchor,
+            narrowing,
+          });
+          expect(inspection.ok, name).toBe(true);
+          if (!inspection.ok) continue;
+          expect(inspection.method).toBe("icacls");
+          for (const result of inspection.results) {
+            expect(result, `${name} ${narrowing}`).toMatchObject({ state: "refused" });
+            expect(JSON.stringify(result)).toContain("S-1-5-32-545 (Users)");
+          }
+          expect(JSON.stringify(inspection.results[0])).toContain(middle.replace(/\\/g, "\\\\"));
+        }
+        // Nothing was narrowed.
+        expect(readWindowsSddl(owned).sddl, name).toBe(before);
+      }
+    });
+
+    it("gives the owner it cannot read nothing: an OWNER RIGHTS entry is judged as another account's", () => {
+      const anchor = path.join(base, "t3-owner-rights-profile");
+      mkdirSync(anchor);
+      const dir = path.join(anchor, "data");
+      mkdirSync(dir);
+      makeOwnerOnlyDirectory(dir);
+      grant(dir, "/grant", "*S-1-3-4:(OI)(CI)M");
+      // The full check reads the owner (the current user or Administrators), whom OWNER RIGHTS then names.
+      expect(serverCopy.inspectWindowsAclsTiered([dir], { powershellPath })).toEqual({
+        ok: true,
+        method: "powershell",
+        results: [{ state: "private" }],
+      });
+      const inspection = serverCopy.inspectWindowsAclsTiered([dir], { powershellPath, run: blockedRun, profileDir: anchor });
+      expect(inspection.ok).toBe(true);
+      if (!inspection.ok) return;
+      expect(inspection.method).toBe("icacls");
+      expect(inspection.results[0]).toMatchObject({ state: "refused" });
+      expect(JSON.stringify(inspection.results[0])).toContain("S-1-3-4 (OWNER RIGHTS)");
     });
 
     it("fails closed with an explicit reason when whoami.exe cannot run either", () => {

@@ -51,9 +51,11 @@
  * `-Command` in ConstrainedLanguage, which blocks the .NET calls), a second
  * fixed script reads each path with Get-Acl only (tier 2); when Windows
  * PowerShell cannot run at all (it cannot start, or exits non-zero with
- * nothing recognisable), icacls.exe reads the DACLs and every path must lie
- * inside the user's profile, because the owner cannot be read that way
- * (tier 3). Both take the current user from whoami.exe, judge with the same
+ * nothing recognisable), icacls.exe reads the DACLs (tier 3). icacls cannot
+ * read the owner, so tier 3 judges each DACL with the owner unknown (nothing
+ * is allowed because of it), and every path must lie inside the user's
+ * profile with every folder from the profile down to it keeping other
+ * accounts from writing it. Both take the current user from whoami.exe, judge with the same
  * parser and rules, create missing directories with Node and narrow with
  * icacls.exe (SIDs only), and refuse to narrow a reparse point (they cannot
  * read its tag). If they cannot run either, the check fails closed.
@@ -630,6 +632,13 @@ const ACE_FLAG_CODES: ReadonlySet<string> = new Set(["OI", "CI", "NP", "IO", "ID
 export interface WindowsAclPrincipal {
   readonly userSid: string;
   readonly userToken?: string | undefined;
+  /**
+   * The descriptors judged for this principal carry no owner (the check
+   * without PowerShell: icacls.exe saves the DACL only). The owner is then
+   * unknown, so nothing is allowed because of it: the descriptor must have no
+   * owner section, and an OWNER RIGHTS entry is judged like another SID's.
+   */
+  readonly ownerUnknown?: boolean | undefined;
 }
 
 export type WindowsAclVerdict = { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -822,6 +831,9 @@ function isVolumeRoot(target: string): boolean {
  * already checked. Deny entries never grant anything and are skipped.
  * The `parent` rule also trusts TrustedInstaller and refuses only the rights
  * in PARENT_REFUSED_RIGHTS (and unknown ones).
+ * When the owner cannot be read (`principal.ownerUnknown`), only the DACL is
+ * judged: there must be no owner section, and OWNER RIGHTS entries count as
+ * another SID's (the unknown owner may be another account).
  * Refusal reasons never name the current user.
  */
 export function evaluateWindowsDataPathSddl(
@@ -844,10 +856,14 @@ export function evaluateWindowsDataPathSddl(
     sid === SYSTEM_SID ||
     sid === ADMINISTRATORS_SID ||
     (rule === "parent" && sid === TRUSTED_INSTALLER_SID);
-  if (parsed.owner === undefined) {
+  const ownerUnknown = principal.ownerUnknown === true;
+  if (ownerUnknown) {
+    if (parsed.owner !== undefined) {
+      return { ok: false, reason: "its security descriptor names an owner where none could be read (fail closed)" };
+    }
+  } else if (parsed.owner === undefined) {
     return { ok: false, reason: "its owner could not be read (fail closed)" };
-  }
-  if (!trusted(parsed.owner)) {
+  } else if (!trusted(parsed.owner)) {
     return {
       ok: false,
       reason: `it is owned by ${describeWindowsSid(parsed.owner)}, not by the current user, SYSTEM or Administrators${rule === "parent" ? " (or TrustedInstaller)" : ""}`,
@@ -866,7 +882,8 @@ export function evaluateWindowsDataPathSddl(
         reason: `its DACL holds a ${ace.type} entry (a conditional, callback, object or other ACE type Causoryn does not evaluate; fail closed)`,
       };
     }
-    if (ace.type === "D" || trusted(ace.sid) || ace.sid === OWNER_RIGHTS_SID) continue;
+    // OWNER RIGHTS entries apply to the owner: trusted only when the owner was read and passed above.
+    if (ace.type === "D" || trusted(ace.sid) || (!ownerUnknown && ace.sid === OWNER_RIGHTS_SID)) continue;
     if (ace.sid === CREATOR_OWNER_SID && ace.flags.has("IO")) continue;
     // An inherit-only entry of the parent never applies to it, and the directories created in it get
     // their own protected DACL: only what applies to the parent itself counts there.
@@ -936,8 +953,9 @@ export type WindowsAclPathResult =
 /**
  * How the ACLs were read: `powershell` (the full .NET script), or, on a
  * locked-down machine, `constrained-powershell` (Get-Acl in
- * ConstrainedLanguage mode) or `icacls` (no PowerShell; the profile rule
- * stands in for the owner). See inspectWindowsAclsTiered.
+ * ConstrainedLanguage mode) or `icacls` (no PowerShell; the owner is
+ * unknown, DACLs only, and the profile and ancestor rules apply). See
+ * inspectWindowsAclsTiered.
  */
 export type WindowsAclMethod = "powershell" | "constrained-powershell" | "icacls";
 
@@ -1694,11 +1712,65 @@ export function windowsProfileLocationProblem(
   profileDir: string | undefined,
   fileSystem: WindowsProfileFileSystem = NODE_PROFILE_FILE_SYSTEM,
 ): string | undefined {
+  const located = locateInProfile(target, profileDir, fileSystem);
+  return "problem" in located ? located.problem : undefined;
+}
+
+/**
+ * The existing folders from the profile directory (included) down to the
+ * parent of `target` (included; `target` itself is not), by their real
+ * paths, top down; missing folders below the deepest existing one are left
+ * out (a check creates them). Undefined when `target` does not pass
+ * windowsProfileLocationProblem. The check without PowerShell cannot read
+ * their owners, so it requires each of them to keep other accounts from
+ * writing (no other account can then have created, renamed or replaced what
+ * lies below them).
+ */
+export function windowsProfileAncestors(
+  target: string,
+  profileDir: string | undefined,
+  fileSystem: WindowsProfileFileSystem = NODE_PROFILE_FILE_SYSTEM,
+): readonly string[] | undefined {
+  const located = locateInProfile(target, profileDir, fileSystem);
+  if ("problem" in located) return undefined;
+  const { real, realProfile } = located;
+  const top = path.win32.resolve(realProfile);
+  const below = path.win32.resolve(real).slice(top.length).split("\\").filter((part) => part.length > 0);
+  if (below.length === 0) return [];
+  const ancestors = [top];
+  let current = top;
+  try {
+    for (const segment of below.slice(0, -1)) {
+      current = path.win32.join(current, segment);
+      if (fileSystem.lstat(current) === undefined) break;
+      ancestors.push(current);
+    }
+  } catch {
+    return undefined;
+  }
+  return ancestors;
+}
+
+/**
+ * Where `target` lies against the profile: its real path (the real path of
+ * its nearest existing ancestor with the missing rest appended) and the
+ * profile's, or why it is not trusted (see windowsProfileLocationProblem).
+ */
+function locateInProfile(
+  target: string,
+  profileDir: string | undefined,
+  fileSystem: WindowsProfileFileSystem,
+): { readonly real: string; readonly realProfile: string } | { readonly problem: string } {
   if (profileDir === undefined || !DRIVE_ABSOLUTE_PATTERN.test(profileDir)) {
-    return "your user profile directory is unknown or not on a local drive, so without Windows PowerShell no data path can be shown to be private";
+    return {
+      problem:
+        "your user profile directory is unknown or not on a local drive, so without Windows PowerShell no data path can be shown to be private",
+    };
   }
   const plainTarget = target.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "");
-  if (!DRIVE_ABSOLUTE_PATTERN.test(plainTarget)) return "it is not on a local drive, so without Windows PowerShell it cannot be shown to be private";
+  if (!DRIVE_ABSOLUTE_PATTERN.test(plainTarget)) {
+    return { problem: "it is not on a local drive, so without Windows PowerShell it cannot be shown to be private" };
+  }
   const anchor = path.win32.resolve(profileDir);
   const resolved = path.win32.resolve(plainTarget);
   try {
@@ -1718,21 +1790,26 @@ export function windowsProfileLocationProblem(
         continue;
       }
       if (entry.isSymbolicLink() && !isSameOrInsideDrivePath(anchor, current)) {
-        return `it is reached through a link or junction (${current}); without Windows PowerShell only a path of real directories inside your user profile is trusted`;
+        return {
+          problem: `it is reached through a link or junction (${current}); without Windows PowerShell only a path of real directories inside your user profile is trusted`,
+        };
       }
       nearest = current;
     }
     let realProfile: string;
     try {
-      realProfile = fileSystem.realpath(anchor);
+      realProfile = fileSystem.realpath(anchor).replace(/^\\\\\?\\(?=[A-Za-z]:)/, "");
     } catch {
-      return "your user profile directory could not be resolved, so without Windows PowerShell no data path can be shown to be private";
+      return {
+        problem:
+          "your user profile directory could not be resolved, so without Windows PowerShell no data path can be shown to be private",
+      };
     }
-    const real = path.win32.join(fileSystem.realpath(nearest), ...rest);
-    return isSameOrInsideDrivePath(real, realProfile) ? undefined : OUTSIDE_PROFILE_REASON;
+    const real = path.win32.join(fileSystem.realpath(nearest).replace(/^\\\\\?\\(?=[A-Za-z]:)/, ""), ...rest);
+    return isSameOrInsideDrivePath(real, realProfile) ? { real, realProfile } : { problem: OUTSIDE_PROFILE_REASON };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
-    return `it could not be checked against your user profile (${code})`;
+    return { problem: `it could not be checked against your user profile (${code})` };
   }
 }
 
@@ -1786,7 +1863,7 @@ export function windowsAclMethodNotice(method: WindowsAclMethod): string | undef
     return "Windows PowerShell runs in ConstrainedLanguage mode (AppLocker or WDAC script enforcement), so the data directory ACL was checked with Get-Acl, whoami.exe and icacls.exe instead of the full check; that check cannot read a reparse point's tag, so it does not make a reparse point among Causoryn's own directories (such as a OneDrive folder) private and refuses it";
   }
   if (method === "icacls") {
-    return "Windows PowerShell could not run, so the data directory ACL was checked with whoami.exe and icacls.exe; they cannot read a path's owner, so only data paths inside your user profile are accepted (its default ACL keeps other accounts out), and a reparse point among Causoryn's own directories (such as a OneDrive folder) is not made private and is refused";
+    return "Windows PowerShell could not run, so the data directory ACL was checked with whoami.exe and icacls.exe; they cannot read a path's owner, so only data paths inside your user profile are accepted, each with every folder above it inside the profile keeping other accounts from writing, an entry for the owner (OWNER RIGHTS) counts as another account's, and a reparse point among Causoryn's own directories (such as a OneDrive folder) is not made private and is refused";
   }
   return undefined;
 }
@@ -1899,7 +1976,9 @@ function foreignExplicitSids(sddl: string, principal: WindowsAclPrincipal): stri
   for (const ace of parsed.dacl.aces) {
     if (!ace.supported || ace.type !== "A" || ace.flags.has("ID")) continue;
     const sid = ace.sid;
-    if (sid === principal.userSid || sid === userToken || sid === SYSTEM_SID || sid === ADMINISTRATORS_SID || sid === OWNER_RIGHTS_SID) continue;
+    if (sid === principal.userSid || sid === userToken || sid === SYSTEM_SID || sid === ADMINISTRATORS_SID) continue;
+    // With the owner unknown, an OWNER RIGHTS entry is another SID's (see evaluateWindowsDataPathSddl).
+    if (sid === OWNER_RIGHTS_SID && principal.ownerUnknown !== true) continue;
     if (sid === CREATOR_OWNER_SID && ace.flags.has("IO")) continue;
     if (SID_PATTERN.test(sid)) sids.add(sid);
   }
@@ -2068,7 +2147,7 @@ function openIcaclsScratch(
   if (names.length > 0) return fail("held entries before it was made private");
   const after = directoryIdentity(dir);
   if (after === undefined || after.dev !== identity.dev || after.ino !== identity.ino) return fail("was replaced while it was made private");
-  const own = readOneWithIcacls(dir, context, principal, path.win32.join(dir, "self.acl"));
+  const own = readOneWithIcacls(dir, context, path.win32.join(dir, "self.acl"));
   if ("failure" in own) return fail(`could not be checked (${own.failure})`);
   if (!("sddl" in own) || !evaluateWindowsDataPathSddl(own.sddl, principal, "owner-only").ok) return fail("is not private after narrowing");
   return { ok: true, dir };
@@ -2112,16 +2191,11 @@ function entryPresence(target: string): "missing" | "present" | { readonly code:
 
 /**
  * One read without PowerShell: `icacls <path> /save <file> /q`, then the
- * saved DACL. The owner cannot be read this way; the profile rule (applied to
- * every path first) stands in for it, so the SDDL is judged as owned by the
- * current user. A failure to start icacls.exe stops the check.
+ * saved DACL. The owner cannot be read this way (icacls saves the DACL only):
+ * the SDDL has no owner section and is judged with `ownerUnknown` (no owner
+ * is invented). A failure to start icacls.exe stops the check.
  */
-function readOneWithIcacls(
-  target: string,
-  context: FallbackContext,
-  principal: WindowsAclPrincipal,
-  file: string,
-): WindowsAclRead | { readonly failure: string } {
+function readOneWithIcacls(target: string, context: FallbackContext, file: string): WindowsAclRead | { readonly failure: string } {
   if (context.icaclsPath === undefined) return { failure: "icacls.exe was not found next to Windows PowerShell" };
   const presence = entryPresence(target);
   if (presence === "missing") return { error: "missing" };
@@ -2138,26 +2212,25 @@ function readOneWithIcacls(
   if (content === undefined) return { error: "error", type: "the output of icacls.exe could not be read" };
   const dacl = parseIcaclsSavedDacl(content);
   if (dacl === undefined) return { error: "error", type: "icacls.exe saved an unexpected result" };
-  return { sddl: `O:${principal.userSid}${dacl}` };
+  return { sddl: dacl };
 }
 
-/** The reads without PowerShell (tier 3); the paths outside the profile are not read. */
+/** The reads without PowerShell (tier 3); the paths refused before reading (outside the profile, below an open folder) are not read. */
 function readWithIcacls(
   context: FallbackContext,
-  principal: WindowsAclPrincipal,
   scratch: string | undefined,
-  outsideProfile: ReadonlyMap<number, string>,
+  refusedFirst: ReadonlyMap<number, unknown>,
 ): ReadAll {
   let counter = 0;
   return (paths) => {
     const reads: WindowsAclRead[] = [];
     for (const [index, target] of paths.entries()) {
-      if (outsideProfile.has(index) || scratch === undefined) {
-        reads.push({ error: "error", type: "outside the user profile" });
+      if (refusedFirst.has(index) || scratch === undefined) {
+        reads.push({ error: "error", type: "refused before its ACL was read" });
         continue;
       }
       counter += 1;
-      const read = readOneWithIcacls(target, context, principal, path.win32.join(scratch, `${String(counter)}.acl`));
+      const read = readOneWithIcacls(target, context, path.win32.join(scratch, `${String(counter)}.acl`));
       if ("failure" in read) return { ok: false, failure: read.failure };
       reads.push(read);
     }
@@ -2275,8 +2348,13 @@ function runFallbackCheck(
  * `constrained-powershell`: Get-Acl per path); when Windows PowerShell cannot
  * run at all (selectWindowsAclFallback), or the ConstrainedLanguage script
  * cannot either, the check without PowerShell (tier 3, `icacls`: icacls.exe
- * reads each DACL into a private scratch folder; every path must pass
- * windowsProfileLocationProblem, since the owner cannot be read). Tiers 2 and
+ * reads each DACL into a private scratch folder. It cannot read the owner,
+ * so it invents none: each DACL is judged with the owner unknown (no owner
+ * allowance; OWNER RIGHTS entries count as another SID's), every path must
+ * pass windowsProfileLocationProblem, and every folder from the profile down
+ * to it must pass the no-write rule (refuseOpenAncestors). Residual: an
+ * entry inside the profile that another account owns but cannot write is
+ * not detected). Tiers 2 and
  * 3 take the current user from whoami.exe, judge with the same parser and
  * rules as tier 1 and, when narrowing is `apply`, create the missing
  * directories with Node and narrow with icacls.exe (SIDs only, no shell),
@@ -2314,27 +2392,89 @@ export function inspectWindowsAclsTiered(
     reasons = `${reasons}; ${constrained.failure}`;
     if (constrained.fallback !== "icacls") return { ok: false, failure: reasons };
   }
+  // Without PowerShell the owner cannot be read: every descriptor is judged by its DACL alone.
+  const ownerUnknown: WindowsAclPrincipal = { ...principal, ownerUnknown: true };
   const profileDir = options.profileDir ?? defaultWindowsProfileDir();
-  const outsideProfile = new Map<number, string>();
+  const refusedFirst = new Map<number, { readonly reason: string; readonly outsideProfile: boolean }>();
   normalized.forEach((target, index) => {
     const problem = windowsProfileLocationProblem(target.path, profileDir);
-    if (problem !== undefined) outsideProfile.set(index, problem);
+    if (problem !== undefined) refusedFirst.set(index, { reason: problem, outsideProfile: true });
   });
   let scratch: string | undefined;
-  if (outsideProfile.size < normalized.length && profileDir !== undefined) {
-    const opened = openIcaclsScratch(profileDir, context, principal, narrow);
+  if (refusedFirst.size < normalized.length && profileDir !== undefined) {
+    const opened = openIcaclsScratch(profileDir, context, ownerUnknown, narrow);
     if (!opened.ok) return { ok: false, failure: `${reasons}; ${opened.failure}` };
     scratch = opened.dir;
   }
   try {
-    const outcome = runFallbackCheck(normalized, apply, principal, readWithIcacls(context, principal, scratch, outsideProfile), narrow);
+    if (scratch !== undefined) {
+      const ancestors = refuseOpenAncestors(normalized, profileDir, context, ownerUnknown, scratch, refusedFirst);
+      if (ancestors !== undefined) return { ok: false, failure: `${reasons}; ${ancestors}` };
+    }
+    const outcome = runFallbackCheck(normalized, apply, ownerUnknown, readWithIcacls(context, scratch, refusedFirst), narrow);
     if (!outcome.ok) return { ok: false, failure: `${reasons}; ${outcome.failure}` };
     const results = judgeReads(normalized, outcome.read, apply).map((result, index): WindowsAclPathResult => {
-      const problem = outsideProfile.get(index);
-      return problem === undefined ? result : { state: "refused", reason: problem, outsideProfile: true };
+      const refused = refusedFirst.get(index);
+      if (refused === undefined) return result;
+      return refused.outsideProfile ? { state: "refused", reason: refused.reason, outsideProfile: true } : { state: "refused", reason: refused.reason };
     });
     return { ok: true, method: "icacls", results };
   } finally {
     if (scratch !== undefined) removeScratch(scratch);
   }
+}
+
+/**
+ * The ancestor rule of the check without PowerShell: it cannot read owners,
+ * and an owner can always re-permission what it owns, so every existing
+ * folder from the profile directory down to each data path
+ * (windowsProfileAncestors) must pass the no-write rule on its DACL (read
+ * with icacls.exe in the same check, owner unknown): then no other account
+ * can have created, renamed or replaced anything below it. A path below a
+ * folder that fails it is refused (added to `refusedFirst`, so the run's gate
+ * fails and nothing is created or narrowed). Returns why the check itself
+ * must stop (icacls.exe could not start), if it must.
+ */
+function refuseOpenAncestors(
+  normalized: readonly NormalizedTarget[],
+  profileDir: string | undefined,
+  context: FallbackContext,
+  ownerUnknown: WindowsAclPrincipal,
+  scratch: string,
+  refusedFirst: Map<number, { readonly reason: string; readonly outsideProfile: boolean }>,
+): string | undefined {
+  const verdicts = new Map<string, string | null>();
+  let counter = 0;
+  for (const [index, target] of normalized.entries()) {
+    if (refusedFirst.has(index)) continue;
+    const ancestors = windowsProfileAncestors(target.path, profileDir);
+    if (ancestors === undefined) {
+      refusedFirst.set(index, { reason: "the folders above it inside your user profile could not be listed (fail closed)", outsideProfile: false });
+      continue;
+    }
+    for (const ancestor of ancestors) {
+      const key = comparableDrivePath(ancestor);
+      let verdict = verdicts.get(key);
+      if (verdict === undefined) {
+        counter += 1;
+        const read = readOneWithIcacls(ancestor, context, path.win32.join(scratch, `ancestor-${String(counter)}.acl`));
+        if ("failure" in read) return read.failure;
+        if ("sddl" in read) {
+          const judged = evaluateWindowsDataPathSddl(read.sddl, ownerUnknown, "no-write");
+          verdict = judged.ok ? null : judged.reason;
+        } else {
+          verdict = read.error === "missing" ? "it disappeared during the check" : `its ACL could not be read (${read.type})`;
+        }
+        verdicts.set(key, verdict);
+      }
+      if (verdict !== null) {
+        refusedFirst.set(index, {
+          reason: `the folder ${ancestor} above it is not protected: ${verdict}; without Windows PowerShell the owner of a path cannot be read, so every folder from your user profile down to a data path must keep other accounts from writing it (fail closed)`,
+          outsideProfile: false,
+        });
+        break;
+      }
+    }
+  }
+  return undefined;
 }
