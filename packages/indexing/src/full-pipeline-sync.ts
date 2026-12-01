@@ -1,0 +1,296 @@
+import type {
+  GraphNode,
+  SnapshotEdgeInput,
+  SnapshotNodeInput,
+} from "@causoryn/domain";
+import type { PublishableState } from "@causoryn/domain/ports";
+
+import {
+  buildSyncRunFingerprint,
+  l0LanguageAnalyzerId,
+  l0LanguageAnalyzerVersion,
+  type AdapterDispatchContext,
+} from "./adapter-dispatch.js";
+import type { BuildPublisher } from "./build-publisher.js";
+import { partitionAdapterOutputByFile } from "./file-facts.js";
+import { addAdapterGraph, appendAll } from "./graph-assembly.js";
+import {
+  isFileFactStore,
+  type IndexDiagnostic,
+  type IndexRunResult,
+  type PreparedRun,
+} from "./index-service-types.js";
+import type { InventoryEntry } from "./inventory.js";
+import { countLanguageEntries } from "./inventory-planner.js";
+
+export interface PipelineRuntime {
+  readonly dispatch: AdapterDispatchContext;
+  readonly publisher: BuildPublisher;
+}
+
+/**
+ * SENKRON pipeline (runIndex/runIncrementalIndex gövdesi). C# derin
+ * analizi YOKTUR: worker async koşar, senkron imza onu bekleyemez ve bu
+ * yol worker'ı hiç başlatmaz — C# L0 File node'ları envanterden türetilir
+ * (adapter L0/L1 fallback node şemasıyla birebir: kind File, language
+ * csharp, attributes.sourceHash) ve durum partial'a zorlanır.
+ *
+ * M2: python/go/rust dosyaları için aynı köprü sözleşmesi geçerlidir —
+ * sidecar worker'lar async koşar; senkron yol onları SPAWN ETMEZ, L0
+ * envanter düzeyinde temsil eder ve bunu explicit warning + partial
+ * fingerprint etiketiyle (pystate/gostate/ruststate=sync-run-degraded)
+ * raporlar.
+ *
+ * Girdi aynıysa çıktı graph JSON'ı birebir aynıdır (TŞ §8 invariant vi);
+ * mod bilgisi graph meta'sına girmez.
+ */
+export function runSyncFullPipeline(
+  runtime: PipelineRuntime,
+  prepared: PreparedRun,
+): IndexRunResult {
+  const { dispatch, publisher } = runtime;
+  const {
+    canonicalRoot,
+    entries,
+    tsEntries,
+    tsConfigEntries,
+    csEntries,
+    pyEntries,
+    goEntries,
+    rsEntries,
+  } = prepared;
+  const warnings: string[] = [];
+  const diagnostics: IndexDiagnostic[] = [];
+  const contentHashByPath = new Map<string, string>(
+    entries.map((entry) => [entry.relativePath, entry.contentHash]),
+  );
+
+  const createdAt = publisher.clock();
+  const fingerprint = buildSyncRunFingerprint(dispatch, prepared);
+  const buildAttempt = publisher.openBuildOrRecover(
+    entries,
+    fingerprint,
+    createdAt,
+    entries.length,
+    tsEntries.length,
+    csEntries.length,
+    warnings,
+    diagnostics,
+  );
+  if (buildAttempt.kind === "reused") {
+    return buildAttempt.result;
+  }
+  const { opened, activeLease } = buildAttempt;
+
+  try {
+    let finalState: PublishableState = "partial";
+    let emptyLanguageRun = false;
+    try {
+      // Erken çıkış: analiz edilebilir dil kaynağı yok (orijinal davranış,
+      // genelleştirilmiş uyarı; tek Workspace node'uyla partial publish).
+      if (
+        tsEntries.length === 0 &&
+        csEntries.length === 0 &&
+        pyEntries.length === 0 &&
+        goEntries.length === 0 &&
+        rsEntries.length === 0
+      ) {
+        publisher.syncInventoryRecordsForBuild(opened.buildId, entries);
+        warnings.push(
+          "the workspace contains no analyzable TypeScript/TSX/C#/Python/Go/Rust sources; coverage is zero (published as partial)",
+        );
+        for (const entry of entries) {
+          warnings.push(`file is in the inventory but outside every language adapter: ${entry.relativePath}`);
+        }
+        emptyLanguageRun = true;
+      } else {
+        const nodeByKey = new Map<string, GraphNode>();
+        let tsState: "ready" | "partial" = "ready";
+        let syncTsNodes: readonly SnapshotNodeInput[] = [];
+        let syncTsEdges: readonly SnapshotEdgeInput[] = [];
+        if (tsEntries.length > 0) {
+          const adapterResult = dispatch.adapters.typescript.analyzeProgram({
+            workspaceId: dispatch.workspaceId,
+            rootDir: canonicalRoot,
+            sources: tsEntries.map((entry) => ({
+              relativePath: entry.relativePath,
+              content: entry.content,
+            })),
+            configFiles: tsConfigEntries.map((entry) => ({
+              relativePath: entry.relativePath,
+              content: entry.content,
+            })),
+          });
+          tsState = adapterResult.state;
+          syncTsNodes = adapterResult.nodes;
+          syncTsEdges = adapterResult.edges;
+          for (const diagnostic of adapterResult.diagnostics) {
+            const converted: IndexDiagnostic = {
+              relativePath: diagnostic.relativePath,
+              code: diagnostic.code,
+              message: diagnostic.message,
+              line: diagnostic.line,
+            };
+            diagnostics.push(converted);
+            warnings.push(
+              `diagnostic: ${converted.relativePath}:${String(converted.line)} ${converted.code} ${converted.message}`,
+            );
+          }
+          appendAll(warnings, adapterResult.warnings);
+          publisher.withTransaction(() => {
+            addAdapterGraph(
+              publisher.repository,
+              publisher.workspaceId,
+              opened.buildId,
+              opened.workspaceNode,
+              {
+                analyzerId: dispatch.adapters.typescript.analyzerId,
+                analyzerVersion: dispatch.adapters.typescript.version,
+                state: tsState,
+                nodes: adapterResult.nodes,
+                edges: adapterResult.edges,
+                evidence: [],
+              },
+              contentHashByPath,
+              nodeByKey,
+            );
+          });
+        }
+
+        let csState: "ready" | "partial" = "ready";
+        if (csEntries.length > 0) {
+          warnings.push(
+            `synchronous run cannot perform deep C# symbol analysis (the Roslyn worker runs asynchronously): ${String(csEntries.length)} files listed at L0 inventory level; use runIndexAsync or a refresh job for full analysis`,
+          );
+          const l0Nodes: SnapshotNodeInput[] = csEntries.map((entry) => ({
+            kind: "File",
+            qualifiedName: entry.relativePath,
+            language: "csharp",
+            relativePath: entry.relativePath,
+            attributes: { sourceHash: entry.contentHash },
+          }));
+          csState = "partial";
+          addAdapterGraph(
+            publisher.repository,
+            publisher.workspaceId,
+            opened.buildId,
+            opened.workspaceNode,
+            {
+              analyzerId: dispatch.adapters.csharp.analyzerId,
+              analyzerVersion: dispatch.adapters.csharp.version,
+              state: csState,
+              nodes: l0Nodes,
+              edges: [],
+              evidence: [],
+            },
+            contentHashByPath,
+            nodeByKey,
+          );
+        }
+
+        const syncL0Languages: ReadonlyArray<{
+          readonly label: string;
+          readonly language: string;
+          readonly workerName: string;
+          readonly entries: InventoryEntry[];
+        }> = [
+          { label: "Python", language: "python", workerName: "python worker", entries: pyEntries },
+          { label: "Go", language: "go", workerName: "go worker", entries: goEntries },
+          { label: "Rust", language: "rust", workerName: "Rust worker", entries: rsEntries },
+        ];
+        let syncHasL0Language = csEntries.length > 0;
+        for (const l0 of syncL0Languages) {
+          if (l0.entries.length === 0) continue;
+          warnings.push(
+            `synchronous run cannot perform deep ${l0.label} symbol analysis (the ${l0.workerName} runs asynchronously): ${String(l0.entries.length)} files listed at L0 inventory level; use runIndexAsync or a refresh job for full analysis`,
+          );
+          const l0Nodes: SnapshotNodeInput[] = l0.entries.map((entry) => ({
+            kind: "File",
+            qualifiedName: entry.relativePath,
+            language: l0.language,
+            relativePath: entry.relativePath,
+            attributes: { sourceHash: entry.contentHash },
+          }));
+          syncHasL0Language = true;
+          addAdapterGraph(
+            publisher.repository,
+            publisher.workspaceId,
+            opened.buildId,
+            opened.workspaceNode,
+            {
+              analyzerId: l0LanguageAnalyzerId(l0.language, dispatch.adapters),
+              analyzerVersion: l0LanguageAnalyzerVersion(l0.language, dispatch.adapters),
+              state: "partial",
+              nodes: l0Nodes,
+              edges: [],
+              evidence: [],
+            },
+            contentHashByPath,
+            nodeByKey,
+          );
+        }
+
+        // Envanter mutabakatı ADAPTER KOŞUMLARINDAN SONRA (async yolun B10 sözleşmesiyle aynı sıralama).
+        publisher.syncInventoryRecordsForBuild(opened.buildId, entries);
+
+        if (!syncHasL0Language && tsEntries.length > 0 && isFileFactStore(publisher.repository)) {
+          const tsFacts = partitionAdapterOutputByFile({
+            workspaceId: publisher.workspaceId,
+            analyzerFingerprint: fingerprint,
+            language: "typescript",
+            updatedAt: createdAt,
+            targetEntries: tsEntries,
+            nodes: syncTsNodes,
+            edges: syncTsEdges,
+            evidence: [],
+          });
+          publisher.persistFileFactsForBuild(
+            new Set(tsEntries.map((e) => e.relativePath)),
+            [tsFacts],
+            diagnostics,
+          );
+        }
+
+        finalState =
+          tsState === "ready" &&
+          csState === "ready" &&
+          !syncHasL0Language &&
+          diagnostics.length === 0
+            ? "ready"
+            : "partial";
+      }
+    } catch (error) {
+      publisher.failBuild(opened.buildId, error);
+    }
+
+    const totalLangFiles = countLanguageEntries(prepared);
+    if (emptyLanguageRun) {
+      return publisher.finalizePublish(
+        opened.buildId,
+        "partial",
+        entries.length,
+        0,
+        0,
+        warnings,
+        [],
+        { reanalyzedFiles: 0, cachedFiles: 0, earlyCutoffApplied: false },
+      );
+    }
+    return publisher.finalizePublish(
+      opened.buildId,
+      finalState,
+      entries.length,
+      tsEntries.length,
+      csEntries.length,
+      warnings,
+      diagnostics,
+      {
+        reanalyzedFiles: totalLangFiles,
+        cachedFiles: 0,
+        earlyCutoffApplied: false,
+      },
+    );
+  } finally {
+    activeLease?.release();
+  }
+}
