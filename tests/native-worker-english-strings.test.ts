@@ -341,13 +341,15 @@ describe("native worker runtime strings are English", () => {
 
   it("covers every native worker", () => {
     expect(files).toContain("native/roslyn-worker/WorkerAnalyzer.cs");
+    expect(files).toContain("native/roslyn-worker/WorkerAnalyzer.Routes.cs");
     expect(files).toContain("native/roslyn-worker/ReferenceResolver.cs");
     expect(files).toContain("native/roslyn-worker/Program.cs");
     expect(files).toContain("native/go-worker/cmd/worker/main.go");
     expect(files).toContain("native/go-worker/internal/analyze/analyze.go");
-    expect(files).toContain("native/rust-worker/src/analyzer.rs");
+    expect(files).toContain("native/rust-worker/src/analyzer/mod.rs");
     expect(files).toContain("native/rust-worker/src/protocol.rs");
     expect(files).toContain("native/python-worker/worker.py");
+    expect(files).toContain("native/python-worker/causoryn_pyworker/__init__.py");
     for (const file of files) {
       const lang = langOf(file) as Lang;
       const literals = lexStringLiterals(readFileSync(join(REPO_ROOT, file), "utf8"), lang);

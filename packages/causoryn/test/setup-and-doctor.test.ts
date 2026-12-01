@@ -1423,6 +1423,7 @@ describe(
       mkdirSync(path.join(pkgDir, "dist", "typescript-lib"), { recursive: true });
       mkdirSync(path.join(pkgDir, "licenses"), { recursive: true });
       mkdirSync(path.join(pkgDir, "native", "roslyn-worker"), { recursive: true });
+      mkdirSync(path.join(pkgDir, "native", "python-worker", "causoryn_pyworker"), { recursive: true });
       mkdirSync(path.join(pkgDir, "scripts", "lib"), { recursive: true });
 
       const bundleContent = "// bundle\n";
@@ -1530,6 +1531,21 @@ describe(
       writeFileSync(
         path.join(pkgDir, "native", "roslyn-worker", "Microsoft.CodeAnalysis.CSharp.dll"),
         "roslyn-csharp-dll",
+        "utf8",
+      );
+      writeFileSync(
+        path.join(pkgDir, "native", "python-worker", "worker.py"),
+        "from causoryn_pyworker import analyze_request\n",
+        "utf8",
+      );
+      writeFileSync(
+        path.join(pkgDir, "native", "python-worker", "causoryn_pyworker", "__init__.py"),
+        "from .analyzer import analyze_request\n",
+        "utf8",
+      );
+      writeFileSync(
+        path.join(pkgDir, "native", "python-worker", "causoryn_pyworker", "analyzer.py"),
+        "def analyze_request(req): return req\n",
         "utf8",
       );
       writeFileSync(path.join(pkgDir, "scripts", "causoryn.mjs"), "#!/usr/bin/env node\n", "utf8");
@@ -1657,6 +1673,8 @@ describe(
       path.join("native", "roslyn-worker", "Causoryn.RoslynWorker.deps.json"),
       path.join("native", "roslyn-worker", "Causoryn.RoslynWorker.runtimeconfig.json"),
       path.join("native", "roslyn-worker", "Microsoft.CodeAnalysis.dll"),
+      path.join("native", "python-worker", "worker.py"),
+      path.join("native", "python-worker", "causoryn_pyworker", "__init__.py"),
     ]) {
       const badMissingDir = buildReadyPkg(`missing-${relMissing.replace(/[^a-z0-9]/gi, "-")}`);
       rmSync(path.join(badMissingDir, relMissing));
@@ -1664,6 +1682,38 @@ describe(
         /missing/i,
       );
     }
+
+    // Negative 8: empty or incomplete Python worker staging or stray .pyc bytecode
+    const emptyPyInitDir = buildReadyPkg("empty-py-init");
+    writeFileSync(
+      path.join(emptyPyInitDir, "native", "python-worker", "causoryn_pyworker", "__init__.py"),
+      "",
+      "utf8",
+    );
+    expect(() => verifyMod.verifyPackageReady(emptyPyInitDir)).toThrow(/empty Python worker package marker/i);
+
+    const emptyPyModDir = buildReadyPkg("empty-py-mod");
+    writeFileSync(
+      path.join(emptyPyModDir, "native", "python-worker", "causoryn_pyworker", "analyzer.py"),
+      "",
+      "utf8",
+    );
+    expect(() => verifyMod.verifyPackageReady(emptyPyModDir)).toThrow(/empty Python worker package file/i);
+
+    const incompletePyPkgDir = buildReadyPkg("incomplete-py-pkg");
+    rmSync(path.join(incompletePyPkgDir, "native", "python-worker", "causoryn_pyworker", "analyzer.py"));
+    expect(() => verifyMod.verifyPackageReady(incompletePyPkgDir)).toThrow(/incomplete Python worker package staging/i);
+
+    const pyBytecodeDir = buildReadyPkg("py-bytecode");
+    mkdirSync(path.join(pyBytecodeDir, "native", "python-worker", "causoryn_pyworker", "__pycache__"), {
+      recursive: true,
+    });
+    writeFileSync(
+      path.join(pyBytecodeDir, "native", "python-worker", "causoryn_pyworker", "__pycache__", "analyzer.pyc"),
+      "pyc",
+      "utf8",
+    );
+    expect(() => verifyMod.verifyPackageReady(pyBytecodeDir)).toThrow(/Python bytecode/i);
   });
 
   it("güvenlik (#25): kaynak SKILL.md eksik veya dizin olduğunda fd tabanlı okuma aynı cli/io-error hatasını fırlatır", async () => {

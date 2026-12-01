@@ -26,14 +26,9 @@ export const NATIVE_WORKER_DIRS = [
   "native/go-worker",
 ];
 
-// Wave 3 ratchet: native worker files exceeding 500 code lines at Wave 0.
-// Wave 3 will split these files and delete this allowlist.
-export const WAVE_3_ALLOWLIST = [
-  "native/go-worker/internal/analyze/analyze.go",
-  "native/python-worker/worker.py",
-  "native/roslyn-worker/WorkerAnalyzer.cs",
-  "native/rust-worker/src/analyzer.rs",
-];
+// Wave 3 completed: every native worker production file is <= 500 code lines.
+// Zero exemptions remain.
+export const WAVE_3_ALLOWLIST = [];
 
 const IGNORED_DIRS = new Set([
   "bin",

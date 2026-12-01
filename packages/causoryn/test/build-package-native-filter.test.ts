@@ -88,4 +88,42 @@ describe("build-package.mjs native worker staging", () => {
       "internal/analyze/analyze.go",
     ]);
   });
+
+  it("stages python-worker entrypoint and causoryn_pyworker/*.py package files while excluding __pycache__, bytecode, and hidden entries", async () => {
+    const mod = (await import(pathToFileURL(BUILD_PACKAGE_PATH).href)) as BuildPackageModule;
+    const root = mkdtempSync(path.join(os.tmpdir(), "causoryn-native-py-filter-"));
+    tempDirs.push(root);
+    const src = path.join(root, "src", "python-worker");
+    const dest = path.join(root, "dest", "python-worker");
+    writeTree(src, [
+      "PROTOCOL.md",
+      "worker.py",
+      "causoryn_pyworker/__init__.py",
+      "causoryn_pyworker/analyzer.py",
+      "causoryn_pyworker/calls.py",
+      "causoryn_pyworker/collector.py",
+      "causoryn_pyworker/protocol.py",
+      "causoryn_pyworker/routes.py",
+      "causoryn_pyworker/validation.py",
+      "causoryn_pyworker/__pycache__/analyzer.cpython-312.pyc",
+      "causoryn_pyworker/.mypy_cache/state.json",
+      "__pycache__/worker.cpython-312.pyc",
+      ".pytest_cache/README.md",
+      "stray.pyo",
+    ]);
+
+    mod.copyNativeFiltered(src, dest, "python-worker");
+
+    expect(listFiles(dest)).toEqual([
+      "PROTOCOL.md",
+      "causoryn_pyworker/__init__.py",
+      "causoryn_pyworker/analyzer.py",
+      "causoryn_pyworker/calls.py",
+      "causoryn_pyworker/collector.py",
+      "causoryn_pyworker/protocol.py",
+      "causoryn_pyworker/routes.py",
+      "causoryn_pyworker/validation.py",
+      "worker.py",
+    ]);
+  });
 });

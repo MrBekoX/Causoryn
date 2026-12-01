@@ -86,7 +86,7 @@ describe("scripts/check-file-size.mjs — native 500-line guardrail", () => {
     temps.cleanup();
   });
 
-  it("passes on the real repository with exact Wave-3 allowlist and zero violations", async () => {
+  it("passes on the real repository with empty Wave-3 allowlist (zero exemptions) and zero violations", async () => {
     const mod = await loadCheckFileSize();
     const result = mod.checkNativeFileSizes({ rootDir: REPO_ROOT });
     expect(result.violations).toEqual([]);
@@ -94,12 +94,8 @@ describe("scripts/check-file-size.mjs — native 500-line guardrail", () => {
     expect(result.missingAllowlist).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.scannedFiles.length).toBeGreaterThanOrEqual(4);
-    expect(mod.WAVE_3_ALLOWLIST).toEqual([
-      "native/go-worker/internal/analyze/analyze.go",
-      "native/python-worker/worker.py",
-      "native/roslyn-worker/WorkerAnalyzer.cs",
-      "native/rust-worker/src/analyzer.rs",
-    ]);
+    expect(mod.WAVE_3_ALLOWLIST).toEqual([]);
+    expect(result.scannedFiles.filter((f) => f.allowlisted)).toEqual([]);
   });
 
   it("fails on a synthetic temp dir when any .py, .rs, .cs, or .go file exceeds 500 code lines", async () => {

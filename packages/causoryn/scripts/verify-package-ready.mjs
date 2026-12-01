@@ -12,6 +12,8 @@
  *    ZERO localized `*.resources.dll` files exist under `native/roslyn-worker`, and binary scan
  *    of `Causoryn.RoslynWorker.dll` finds ZERO leaked user paths (`Users\`, `/Users/`, `/home/`)
  *    or `.pdb` references.
+ * 3b. `native/python-worker/worker.py`, `native/python-worker/causoryn_pyworker/__init__.py`, and
+ *    non-empty staged `causoryn_pyworker/*.py` package modules exist with ZERO `.pyc`/`.pyo` files.
  * 4. `package.json#mcpName === "io.github.mrbekox/causoryn"` and `package.json#bin.causoryn`
  *    is the launcher `scripts/causoryn.cmd` (F20).
  * 5. Published entry scripts (`scripts/causoryn.cmd`, `lib/windows-argv.mjs`, `causoryn.mjs`,
@@ -254,6 +256,53 @@ export function verifyPackageReady(pkgDir = DEFAULT_PKG_DIR) {
     }
   }
   scanRoslynBinaryClean(roslynWorkerDll);
+
+  // 4b) Python worker entrypoint + causoryn_pyworker package staging (non-empty .py files, zero bytecode)
+  const pythonWorkerDir = path.join(resolvedPkgDir, "native", "python-worker");
+  const pythonEntryPath = path.join(pythonWorkerDir, "worker.py");
+  if (!existsSync(pythonEntryPath) || !statSync(pythonEntryPath).isFile()) {
+    throw new Error(`[verify-package-ready] missing Python worker entrypoint: ${pythonEntryPath}`);
+  }
+  if (statSync(pythonEntryPath).size === 0) {
+    throw new Error(`[verify-package-ready] empty Python worker entrypoint: ${pythonEntryPath}`);
+  }
+  const pyPkgDir = path.join(pythonWorkerDir, "causoryn_pyworker");
+  if (!existsSync(pyPkgDir) || !statSync(pyPkgDir).isDirectory()) {
+    throw new Error(`[verify-package-ready] missing Python worker package directory: ${pyPkgDir}`);
+  }
+  const pyPkgInitPath = path.join(pyPkgDir, "__init__.py");
+  if (!existsSync(pyPkgInitPath) || !statSync(pyPkgInitPath).isFile()) {
+    throw new Error(
+      `[verify-package-ready] missing Python worker package marker: ${pyPkgInitPath}`,
+    );
+  }
+  if (statSync(pyPkgInitPath).size === 0) {
+    throw new Error(
+      `[verify-package-ready] empty Python worker package marker: ${pyPkgInitPath}`,
+    );
+  }
+  const pythonWorkerFiles = collectFilesRecursive(pythonWorkerDir);
+  for (const pf of pythonWorkerFiles) {
+    const lower = pf.toLowerCase();
+    if (lower.endsWith(".pyc") || lower.endsWith(".pyo")) {
+      throw new Error(
+        `[verify-package-ready] Python bytecode (*.pyc/*.pyo) must not be packaged: ${pf}`,
+      );
+    }
+  }
+  const pyPkgPyFiles = collectFilesRecursive(pyPkgDir).filter((filePath) =>
+    filePath.toLowerCase().endsWith(".py"),
+  );
+  if (pyPkgPyFiles.length < 2) {
+    throw new Error(
+      `[verify-package-ready] incomplete Python worker package staging under ${pyPkgDir} (expected __init__.py plus staged submodule .py files, found ${String(pyPkgPyFiles.length)})`,
+    );
+  }
+  for (const pyFile of pyPkgPyFiles) {
+    if (statSync(pyFile).size === 0) {
+      throw new Error(`[verify-package-ready] empty Python worker package file: ${pyFile}`);
+    }
+  }
 
   // 5) Pure LF (zero 0x0d CR bytes) on executable CLI & launcher scripts
   for (const relScript of PURE_LF_SCRIPTS) {

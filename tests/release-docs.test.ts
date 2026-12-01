@@ -732,6 +732,8 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     expect(text).not.toMatch(/ROUTES_TO\s+\*\*?her dilde daima verified/i);
     expect(text).not.toContain("ROUTES_TO edges are always verified + evidenced in all five languages");
     expect(text).toContain("WorkerAnalyzer.cs:1475-1508");
+    expect(text).toContain("WorkerAnalyzer.Routes.cs:59-68");
+    expect(text).toContain("WorkerAnalyzer.Routes.cs:275-310");
     expect(text).toContain("routes.go:120-170");
 
     // 4) secret-scan mevcut
@@ -810,6 +812,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
       expect(half).toContain("output-policy.ts:11-48");
       expect(half).toContain("services.ts:698-716");
       expect(half).toContain("aspnet-core-route-attributes (L3)");
+      expect(half).toContain("WorkerAnalyzer.Routes.cs:275-310");
       expect(half).toContain("0.2.4");
       expect(half).toContain("K-022");
     }
