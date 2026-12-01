@@ -213,7 +213,7 @@ TypeScript `5.9.3` is pinned because `typescript-eslint` requires `typescript >=
 
 - `npm run test` -> Vitest across `packages/*/test`, `adapters/*/test`, `integrations/**`, and `tests/**`, **excluding `tests/bench-release/**`** (wall-clock latency measurements, not a correctness gate).
 - `npm run bench` -> runs `tests/bench-release/` only (`vitest.bench.config.ts`); `CAUSORYN_BENCH_WRITE_DOCS=1 npm run bench` refreshes the benchmark docs.
-- `npm run build` -> `tsc -b` over the root `tsconfig.json`, which has **14** direct project references: 9 packages (`domain`, `sidecar-ipc`, `workspace`, `indexing`, `graph`, `storage-sqlite`, `mcp-server`, `causoryn`, `wiki`) and 5 adapters (`typescript`, `csharp-roslyn`, `rust`, `python`, `go`); `contracts`, `preflight`, and `verification` compile transitively.
+- `npm run build` -> `tsc -b` over the root `tsconfig.json`, which has **17** direct project references: 12 packages (`domain`, `sidecar-ipc`, `workspace`, `contracts`, `graph`, `preflight`, `verification`, `indexing`, `storage-sqlite`, `mcp-server`, `causoryn`, `wiki`) and 5 adapters (`typescript`, `csharp-roslyn`, `rust`, `python`, `go`).
 - `npm run build:bundle --workspace packages/mcp-server` -> `dist/mcp-server.mjs`, `dist/index-worker.mjs`, `dist/mcp-server.mjs.LEGAL.txt`, vendored `better-sqlite3`, `dist/bundle-manifest.json`, and the staged Antigravity `scripts/` copy.
 - `npm run build:package` (`--workspace packages/causoryn`) + `node packages/causoryn/scripts/verify-package-ready.mjs` -> stage and verify the publishable package.
 - `npm run typecheck` -> `tsc -p tsconfig.typecheck.json` (`noEmit` over `packages/*` and `adapters/*` sources and tests, `tests/**`, `integrations/*/causoryn/test`, `apps/*/src`, and the Vitest configs).

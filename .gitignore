@@ -24,7 +24,9 @@ __pycache__/
 *.pyc
 
 # Causoryn çalışma zamanı (izinli data-root örnekleri)
-.causoryn/
+.causoryn/*
+!.causoryn/architecture.rules.yaml
+!.causoryn/architecture.baseline.yaml
 .causoryn-runtime/
 *.sqlite
 *.sqlite-wal

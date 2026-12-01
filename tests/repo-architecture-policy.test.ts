@@ -1,0 +1,315 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+import type {
+  EdgeKind,
+  GraphEdge,
+  GraphNode,
+  NodeKind,
+  SnapshotGraph,
+} from "@causoryn/domain";
+import {
+  findOrphanSuppressions,
+  findViolations,
+  parseArchitectureBaseline,
+  parseArchitecturePolicy,
+  type ArchitectureBaseline,
+  type ArchitecturePolicy,
+  type GuardFinding,
+} from "@causoryn/graph";
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
+
+const RULES_PATH = path.join(REPO_ROOT, ".causoryn", "architecture.rules.yaml");
+const BASELINE_PATH = path.join(REPO_ROOT, ".causoryn", "architecture.baseline.yaml");
+const ADR_014_PATH = path.join(
+  REPO_ROOT,
+  "docs",
+  "adr",
+  "ADR-014-ts-native-onion-architecture.md",
+);
+const GITIGNORE_PATH = path.join(REPO_ROOT, ".gitignore");
+
+function evaluateArchitectureGuard(
+  snapshot: SnapshotGraph,
+  policy: ArchitecturePolicy,
+  baseline: ArchitectureBaseline,
+): {
+  readonly findings: readonly GuardFinding[];
+  readonly suppressedCount: number;
+  readonly unsuppressedCount: number;
+} {
+  const findings = findViolations(snapshot, policy, baseline);
+  const suppressedCount = findings.filter((finding) => finding.suppressed).length;
+  return {
+    findings,
+    suppressedCount,
+    unsuppressedCount: findings.length - suppressedCount,
+  };
+}
+
+function makeNode(
+  id: string,
+  kind: NodeKind,
+  relativePath: string,
+  qualifiedName = relativePath,
+): GraphNode {
+  return {
+    id,
+    kind,
+    qualifiedName,
+    location: {
+      relativePath,
+      startLine: 1,
+      endLine: 1,
+      sourceHash: `sha256:${id}`,
+    },
+    attributes: {},
+  };
+}
+
+function makeEdge(
+  id: string,
+  from: string,
+  to: string,
+  kind: EdgeKind = "IMPORTS",
+): GraphEdge {
+  return {
+    id,
+    from,
+    to,
+    kind,
+    resolution: "verified",
+    evidenceIds: [`ev-${id}`],
+  };
+}
+
+function makeSnapshot(
+  nodes: readonly GraphNode[],
+  edges: readonly GraphEdge[],
+): SnapshotGraph {
+  return {
+    meta: {
+      id: "snapshot:repo-architecture-policy-test",
+      workspaceId: "ws-policy-test",
+      revision: { id: "rev-1", sequence: 1 },
+      configHash: "cfg-policy-test",
+      analyzerFingerprint: "fp-policy-test",
+      state: "ready",
+      createdAt: "2026-12-01T00:00:00.000Z",
+    },
+    nodes: [...nodes],
+    edges: [...edges],
+    evidence: [],
+  };
+}
+
+const EMPTY_BASELINE = parseArchitectureBaseline("version: 1\nsuppressions: []\n");
+
+describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml)", () => {
+  it("parses .causoryn/architecture.rules.yaml and .causoryn/architecture.baseline.yaml with zero orphan suppressions", () => {
+    expect(existsSync(RULES_PATH), ".causoryn/architecture.rules.yaml must exist").toBe(true);
+    expect(existsSync(BASELINE_PATH), ".causoryn/architecture.baseline.yaml must exist").toBe(true);
+
+    const policy = parseArchitecturePolicy(readFileSync(RULES_PATH, "utf8"));
+    const baseline = parseArchitectureBaseline(readFileSync(BASELINE_PATH, "utf8"));
+
+    expect(policy.version).toBe(1);
+    expect(baseline.version).toBe(1);
+
+    const noCycles = policy.rules.find((rule) => rule.id === "no-module-cycles");
+    expect(noCycles).toBeDefined();
+    expect(noCycles?.type).toBe("no-cycles");
+    if (noCycles?.type === "no-cycles") {
+      expect(noCycles.scope).toBe("modules");
+      expect(noCycles.edgeKinds).toEqual(["IMPORTS"]);
+    }
+
+    for (const rule of policy.rules) {
+      expect(rule.severity).toBe("error");
+      expect(rule.description?.trim().length).toBeGreaterThan(0);
+      if (rule.type === "forbidden-dependency") {
+        expect(rule.to.source, `${rule.id} must not use broad packages/** trap`).not.toBe("packages/**");
+      }
+    }
+
+    expect(findOrphanSuppressions(policy, baseline)).toEqual([]);
+
+    const suppressedRuleIds = baseline.suppressions.map((entry) => entry.ruleId);
+    expect(new Set(suppressedRuleIds)).toEqual(
+      new Set(["storage-sqlite-no-graph", "indexing-no-adapters"]),
+    );
+    for (const entry of baseline.suppressions) {
+      expect(entry.owner).toBe("causoryn-architecture");
+      expect(entry.date).toBe("2026-12-01");
+      expect(entry.reason).toMatch(/ADR-014/);
+      expect(entry.reason).toMatch(/Wave 1/);
+      expect(entry.from).toBeDefined();
+      expect(entry.to).toBeDefined();
+    }
+  });
+
+  it("catches forbidden outward/cross-ring edges and module cycles on synthetic graphs", () => {
+    const policy = parseArchitecturePolicy(readFileSync(RULES_PATH, "utf8"));
+    const snap = makeSnapshot(
+      [
+        makeNode("f-domain", "File", "packages/domain/src/ids.ts"),
+        makeNode("f-graph", "File", "packages/graph/src/guard.ts"),
+        makeNode("f-mcp", "File", "packages/mcp-server/src/server.ts"),
+        makeNode("f-ts", "File", "adapters/typescript/src/analyzer.ts"),
+        makeNode("f-idx", "File", "packages/indexing/src/index-service.ts"),
+        makeNode("f-ipc", "File", "packages/sidecar-ipc/src/index.ts"),
+        makeNode("f-ws", "File", "packages/workspace/src/index.ts"),
+        makeNode("m-a", "Module", "packages/graph/modA", "modA"),
+        makeNode("m-b", "Module", "packages/graph/modB", "modB"),
+      ],
+      [
+        makeEdge("e-dom-gr", "f-domain", "f-graph"),
+        makeEdge("e-gr-mcp", "f-graph", "f-mcp"),
+        makeEdge("e-ts-idx", "f-ts", "f-idx"),
+        makeEdge("e-ipc-ws", "f-ipc", "f-ws"),
+        makeEdge("e-ws-gr", "f-ws", "f-graph"),
+        makeEdge("e-mcp-ts", "f-mcp", "f-ts"),
+        makeEdge("e-cyc-1", "m-a", "m-b"),
+        makeEdge("e-cyc-2", "m-b", "m-a"),
+      ],
+    );
+
+    const result = evaluateArchitectureGuard(snap, policy, EMPTY_BASELINE);
+    const ruleIds = new Set(result.findings.map((finding) => finding.ruleId));
+
+    expect(ruleIds.has("domain-no-graph")).toBe(true);
+    expect(ruleIds.has("graph-no-mcp-server")).toBe(true);
+    expect(ruleIds.has("adapters-no-indexing")).toBe(true);
+    expect(ruleIds.has("sidecar-ipc-no-workspace")).toBe(true);
+    expect(ruleIds.has("workspace-no-graph")).toBe(true);
+    expect(ruleIds.has("mcp-server-no-adapters")).toBe(true);
+    expect(ruleIds.has("no-module-cycles")).toBe(true);
+    expect(result.suppressedCount).toBe(0);
+    expect(result.unsuppressedCount).toBe(7);
+  });
+
+  it("allows valid inward and intra-package edges", () => {
+    const policy = parseArchitecturePolicy(readFileSync(RULES_PATH, "utf8"));
+    const baseline = parseArchitectureBaseline(readFileSync(BASELINE_PATH, "utf8"));
+
+    const snap = makeSnapshot(
+      [
+        makeNode("f-dom-a", "File", "packages/domain/src/a.ts"),
+        makeNode("f-dom-b", "File", "packages/domain/src/b.ts"),
+        makeNode("f-graph", "File", "packages/graph/src/guard.ts"),
+        makeNode("f-contracts", "File", "packages/contracts/src/yaml-document.ts"),
+        makeNode("f-ws", "File", "packages/workspace/src/index.ts"),
+        makeNode("f-mcp", "File", "packages/mcp-server/src/context.ts"),
+        makeNode("f-py", "File", "adapters/python/src/analyzer.ts"),
+        makeNode("f-ipc", "File", "packages/sidecar-ipc/src/index.ts"),
+        makeNode("f-idx-a", "File", "packages/indexing/src/a.ts"),
+        makeNode("f-idx-b", "File", "packages/indexing/src/b.ts"),
+      ],
+      [
+        makeEdge("e-dom-intra", "f-dom-a", "f-dom-b"),
+        makeEdge("e-gr-dom", "f-graph", "f-dom-a"),
+        makeEdge("e-gr-con", "f-graph", "f-contracts"),
+        makeEdge("e-gr-ws", "f-graph", "f-ws"),
+        makeEdge("e-mcp-gr", "f-mcp", "f-graph"),
+        makeEdge("e-mcp-ws", "f-mcp", "f-ws"),
+        makeEdge("e-py-dom", "f-py", "f-dom-a"),
+        makeEdge("e-py-ipc", "f-py", "f-ipc"),
+        makeEdge("e-idx-intra", "f-idx-a", "f-idx-b"),
+        makeEdge("e-idx-dom", "f-idx-a", "f-dom-a"),
+      ],
+    );
+
+    const result = evaluateArchitectureGuard(snap, policy, baseline);
+    expect(result.findings).toEqual([]);
+    expect(result.suppressedCount).toBe(0);
+    expect(result.unsuppressedCount).toBe(0);
+  });
+
+  it("suppresses ONLY the baselined Wave-1 edges and reports exact suppressedCount", () => {
+    const policy = parseArchitecturePolicy(readFileSync(RULES_PATH, "utf8"));
+    const baseline = parseArchitectureBaseline(readFileSync(BASELINE_PATH, "utf8"));
+
+    const snap = makeSnapshot(
+      [
+        makeNode("f-sql-repo", "File", "packages/storage-sqlite/src/sqlite-repository.ts"),
+        makeNode("f-graph-repo", "File", "packages/graph/src/repository.ts"),
+        makeNode("f-idx-svc", "File", "packages/indexing/src/index-service.ts"),
+        makeNode("f-idx-root", "File", "packages/indexing/src/index.ts"),
+        makeNode("f-ts", "File", "adapters/typescript/src/index.ts"),
+        makeNode("f-py", "File", "adapters/python/src/index.ts"),
+        makeNode("f-dom", "File", "packages/domain/src/ids.ts"),
+      ],
+      [
+        // Baselined Wave-1 edges
+        makeEdge("e-sql-gr", "f-sql-repo", "f-graph-repo"),
+        makeEdge("e-idx-ts", "f-idx-svc", "f-ts"),
+        makeEdge("e-idx-py", "f-idx-root", "f-py"),
+        // Non-baselined violation must remain unsuppressed
+        makeEdge("e-dom-gr", "f-dom", "f-graph-repo"),
+      ],
+    );
+
+    const result = evaluateArchitectureGuard(snap, policy, baseline);
+    expect(result.findings).toHaveLength(4);
+    expect(result.suppressedCount).toBe(3);
+    expect(result.unsuppressedCount).toBe(1);
+
+    const unsuppressed = result.findings.filter((finding) => !finding.suppressed);
+    expect(unsuppressed.map((finding) => finding.ruleId)).toEqual(["domain-no-graph"]);
+
+    const suppressed = result.findings.filter((finding) => finding.suppressed);
+    expect(suppressed.map((finding) => finding.ruleId).sort()).toEqual([
+      "indexing-no-adapters",
+      "indexing-no-adapters",
+      "storage-sqlite-no-graph",
+    ]);
+  });
+
+  it("tracks .causoryn/architecture.{rules,baseline}.yaml in .gitignore while keeping runtime artifacts ignored", () => {
+    const gitignore = readFileSync(GITIGNORE_PATH, "utf8");
+    const lines = gitignore.split(/\r?\n/).map((line) => line.trim());
+    expect(lines).not.toContain(".causoryn/");
+    expect(lines).toContain(".causoryn/*");
+    expect(lines).toContain("!.causoryn/architecture.rules.yaml");
+    expect(lines).toContain("!.causoryn/architecture.baseline.yaml");
+  });
+
+  it("documents ADR-014 with required sections and public-safe hygiene", () => {
+    expect(existsSync(ADR_014_PATH), "ADR-014 must exist").toBe(true);
+    const adr = readFileSync(ADR_014_PATH, "utf8");
+
+    for (const requiredToken of [
+      "Ring 0",
+      "Ring 1",
+      "Ring 2",
+      "Ring 3",
+      "@causoryn/domain/ports",
+      "CanonicalRootPath",
+      "RelativePath",
+      "SnapshotId",
+      "WorkspaceId",
+      "packages/mcp-server/src/composition/",
+      "src/index-worker-entry.ts",
+      "@causoryn/workspace",
+      "packages/causoryn",
+      '"dependencies": {}',
+      "500",
+      "Wave 0",
+      "Wave 1",
+      "Wave 2",
+      "Wave 3",
+      "Wave 4",
+    ]) {
+      expect(adr, `ADR-014 missing: ${requiredToken}`).toContain(requiredToken);
+    }
+
+    expect(adr).not.toMatch(/\bwiki\//);
+    expect(adr).not.toMatch(/\braw\//);
+  });
+});
