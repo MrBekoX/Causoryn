@@ -15,8 +15,6 @@ import {
 } from "./on-disk-spelling.js";
 import {
   describeLinkInspectionFailure,
-  describeWindowsPathSegmentIssue,
-  findWindowsUnsafePathSegment,
   inspectLinkTargets,
   isUncOrDevicePath,
   LINK_TARGET_INSPECTION_ENABLED,
@@ -30,7 +28,42 @@ import {
   parseWorkspacePolicyConfig,
   type WorkspacePolicyConfig,
 } from "./policy-config.js";
-import { WorkspacePolicyError, type PolicyErrorCode } from "./policy-error.js";
+import { WorkspacePolicyError } from "./policy-error.js";
+import {
+  CHECK_NATIVE_NAME_ALIASES,
+  CHECK_ON_DISK_SPELLING_BY_DEFAULT,
+  checkFileExtensionAndSize,
+  comparablePath,
+  deny,
+  existsAsFile,
+  IGNORE_BUDGET_DENY_REASON,
+  IS_WIN,
+  isInside,
+  isLexicalEscape,
+  nativeRealpath,
+  ON_DISK_SPELLING_DENY_REASON,
+  rememberBounded,
+  resolvePartialRealpath,
+  ROOT_NOT_DECLARED_REASON,
+  stripWin32DevicePrefix,
+  toPosixRelative,
+  uniquePaths,
+  windowsSegmentDeny,
+  type IgnoreRuleOutcome,
+  type IgnoreWorkMeter,
+  type PolicyAllow,
+  type PolicyCheckOptions,
+  type PolicyDecision,
+  type PolicyDeny,
+} from "./workspace-access-policy-helpers.js";
+
+export type {
+  IgnoreWorkMeter,
+  PolicyAllow,
+  PolicyCheckOptions,
+  PolicyDecision,
+  PolicyDeny,
+};
 
 /**
  * WorkspaceAccessPolicy — Workspace Gateway'in erişim karar mercii
@@ -49,173 +82,7 @@ import { WorkspacePolicyError, type PolicyErrorCode } from "./policy-error.js";
  *   5d. elsewhere, for caller-supplied paths: ignore re-check on the on-disk
  *       spelling from the directory listings (F44)
  *   6. uzantı filtresi + boyut limiti (yalnızca checkFile)
- *
- * TŞ §19 "file handle sonrası path tekrar kontrolü" SÖZLEŞMESİ: bu sınıfın
- * kararları dosya açılışından ÖNCE üretilir; realpath ile check arasındaki
- * TOCTOU penceresi bu modülde kapatılamaz. Dosyayı açan katman (file
- * inventory / indexing) açma sonrası dosyanın gerçek yolunu bu politika
- * üzerinden YENİDEN denetlemek ZORUNDADIR — bu gereklilik downstream kabul
- * ölçütüdür ve backlog'a işlenmelidir (bkz. sprint görevleri).
  */
-
-const IS_WIN = process.platform === "win32";
-
-/**
- * Volumes that alias names (Windows 8.3 short names and letter case, macOS letter
- * case) need ignore rules re-applied to the native canonical long-name path:
- * `fs.realpathSync` keeps the spelling it was given (`GIT~1`, `.GIT`), while
- * `fs.realpathSync.native` reports the name stored on disk.
- */
-const CHECK_NATIVE_NAME_ALIASES = IS_WIN || process.platform === "darwin";
-
-/**
- * Where there is no native canonical name (Linux and the BSDs), a
- * caller-supplied path is checked against the stored spelling in the directory
- * listings instead (Claude Security F44, see on-disk-spelling.ts).
- */
-const CHECK_ON_DISK_SPELLING_BY_DEFAULT = !CHECK_NATIVE_NAME_ALIASES;
-
-const ON_DISK_SPELLING_DENY_REASON =
-  "the on-disk spelling of the candidate could not be verified; the path is denied (fail closed)";
-
-/** Upper bound for the per-instance root caches (roots are few in practice). */
-const ROOT_CACHE_CAP = 256;
-
-/**
- * The one reason given for every root outside the declared allowRoots, whatever the
- * filesystem holds at that path (Claude Security F21: no existence/file-type oracle).
- */
-const ROOT_NOT_DECLARED_REASON =
-  "root is not inside a user-declared allowRoot (explicit authorization required)";
-
-type IgnoreRuleOutcome =
-  | { readonly kind: "matched"; readonly pattern: string }
-  | { readonly kind: "none" }
-  | { readonly kind: "budget-exhausted" };
-
-const IGNORE_BUDGET_DENY_REASON =
-  "ignore rule matching for this path exceeded its work budget; the path is denied (fail closed)";
-
-function nativeRealpath(target: string): string {
-  // Mocked `node:fs` modules may not carry `.native`; fall back to the JS realpath.
-  const native = (realpathSync as { native?: (p: string) => string }).native;
-  return typeof native === "function" ? native(target) : realpathSync(target);
-}
-
-function rememberBounded<V>(cache: Map<string, V>, key: string, value: V): void {
-  if (cache.size >= ROOT_CACHE_CAP) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
-  }
-  cache.set(key, value);
-}
-
-export type PolicyAllow = {
-  readonly allowed: true;
-  /** realpath ile çözümlenmiş, doğrulanmış kök. */
-  readonly canonicalRoot: string;
-  /** POSIX ayraçlı kök-göreceli yol; kök kendisi için ".". */
-  readonly relativePath: string;
-};
-
-export type PolicyDeny = {
-  readonly allowed: false;
-  readonly code: PolicyErrorCode;
-  readonly reason: string;
-  /** Kararı üreten kural (ignore deseni, uzantı, "maxFileBytes"). */
-  readonly rule?: string;
-};
-
-export type PolicyDecision = PolicyAllow | PolicyDeny;
-
-/**
- * Accumulates the ignore-matching work of the decisions it is handed to, so a
- * caller that runs many decisions (the inventory) can bound their total
- * (Claude Security F32). The policy only adds to it.
- */
-export interface IgnoreWorkMeter {
-  /** Matcher steps spent, summed over every ignore pass of every decision. */
-  steps: number;
-  /** Decisions denied because one of their ignore passes ran out of its budget. */
-  budgetDenials: number;
-}
-
-export interface PolicyCheckOptions {
-  /** Receives the ignore-matching work of this decision. */
-  readonly ignoreWork?: IgnoreWorkMeter;
-  /**
-   * Every component of the candidate is a name a directory listing returned
-   * (the inventory walk), so it already is the stored spelling and the on-disk
-   * spelling re-check (F44) is skipped. Leave it unset for a path a caller or a
-   * tool argument supplied.
-   */
-  readonly namesFromDirectoryListing?: boolean;
-}
-
-function deny(code: PolicyErrorCode, reason: string, rule?: string): PolicyDeny {
-  return rule === undefined ? { allowed: false, code, reason } : { allowed: false, code, reason, rule };
-}
-
-/** `\\?\C:\...` ve `\\?\UNC\srv\share` öneklerini karşılaştırılabilir forma indirger. */
-function stripWin32DevicePrefix(p: string): string {
-  if (!IS_WIN) return p;
-  if (p.startsWith("\\\\?\\UNC\\")) return `\\\\${p.slice(8)}`;
-  if (p.startsWith("\\\\?\\")) return p.slice(4);
-  return p;
-}
-
-/** Sarmalama karşılaştırmaları için platform-normalize anahtar üretir. */
-function comparablePath(p: string): string {
-  const stripped = stripWin32DevicePrefix(p);
-  return IS_WIN ? stripped.toLowerCase() : stripped;
-}
-
-/** `target`ın `root` altında (veya root ile aynı) olduğunu belirler. */
-function isInside(root: string, target: string): boolean {
-  const r = comparablePath(root);
-  const t = comparablePath(target);
-  if (t === r) return true;
-  const boundary = r.endsWith(path.sep) ? r : r + path.sep;
-  return t.startsWith(boundary);
-}
-
-/** `paths` without repeats (compared like containment: case-folded on Windows), first spelling kept. */
-function uniquePaths(paths: readonly string[]): string[] {
-  const seen = new Set<string>();
-  return paths.filter((candidate) => {
-    const key = comparablePath(candidate);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
-function toPosixRelative(nativeRelative: string): string {
-  const posix = nativeRelative.split(path.sep).join("/");
-  return posix.length === 0 ? "." : posix;
-}
-
-/**
- * Boundary-duyarlı traversal kararı: `path.relative` çıktısında yalnızca
- * tam ".." segmenti veya "../" öneki kök dışına çıkıştır; "..foo" yasal bir
- * dosya/dizin adıdır ve reddedilmez (over-deny düzeltmesi, bypass değil).
- */
-function isLexicalEscape(nativeRelative: string): boolean {
-  return (
-    nativeRelative === ".." ||
-    nativeRelative.startsWith(".." + path.sep) ||
-    path.isAbsolute(nativeRelative)
-  );
-}
-
-/** Windows-only lexical check shared by root and candidate paths. */
-function windowsSegmentDeny(code: PolicyErrorCode, rawPath: string, label: string): PolicyDeny | undefined {
-  if (!IS_WIN) return undefined;
-  const finding = findWindowsUnsafePathSegment(rawPath);
-  if (finding === undefined) return undefined;
-  return deny(code, `${label}: ${describeWindowsPathSegmentIssue(finding)}`, `windows-${finding.issue}`);
-}
-
 export class WorkspaceAccessPolicy {
   private readonly canonicalRoots: readonly string[];
   /** The ignore decision (every rule exactly, then the folded rules with look-alike folding). */
@@ -259,8 +126,7 @@ export class WorkspaceAccessPolicy {
       try {
         return realpathSync(root);
       } catch {
-        // Beyan edilmiş ama diskte olmayan kök: leksik normalize formla tutulur;
-        // authorizeRoot realpath doğrulaması gerektirdiği için yine reddeder.
+        // Declared root missing on disk: keep lexical normalized form; authorizeRoot still denies.
         return path.resolve(root);
       }
     });
@@ -286,9 +152,8 @@ export class WorkspaceAccessPolicy {
   }
 
   /**
-   * Şemayı doğrulayıp politikayı kurar; geçersiz config → POLICY_INVALID hatası.
-   * `environment.rootLinks` replaces the filesystem root's links read at creation
-   * (tests simulate another platform's layout with it).
+   * Validates the schema and builds the policy; invalid config throws POLICY_INVALID.
+   * `environment.rootLinks` replaces the filesystem root's links read at creation.
    */
   static create(input: unknown, environment: PolicyEnvironment = {}): WorkspaceAccessPolicy {
     const parsed = parseWorkspacePolicyConfig(input);
@@ -302,16 +167,8 @@ export class WorkspaceAccessPolicy {
   }
 
   /**
-   * Kök yetkilendirmesi: yalnızca kullanıcının config'te beyan ettiği
-   * allowRoot'lar (veya bunların alt dizinleri) kabul edilir; kök gerçek
-   * yola (realpath) çözümlenemiyorsa ve bir dizin değilse reddedilir
-   * (TŞ §20: MCP isteği tek başına kök ekleyemez).
-   *
-   * The decision is lexical first (Claude Security F21): a root that is not spelled
-   * inside a declared allowRoot (its declared or its canonical form) is denied with
-   * one fixed reason before any lstat/readlink/realpath/stat, so the caller learns
-   * nothing about what exists outside the authorized area. Inside it, the real path
-   * must stay inside an allowRoot before its type is reported.
+   * Authorizes a root path against user-declared allowRoots (lexical gate first
+   * per F21, then link target inspection, realpath containment, and directory check).
    */
   authorizeRoot(rootPath: string): PolicyDecision {
     if (rootPath.length === 0) {
@@ -375,17 +232,6 @@ export class WorkspaceAccessPolicy {
     return { allowed: true, canonicalRoot: canonical, relativePath: "." };
   }
 
-  /**
-   * The allowRoot form (declared spelling first, then canonical, then both with a
-   * root-level link alias normalized) that lexically contains `resolvedRoot`, tried
-   * as spelled and then with its own leading root-level alias normalized (macOS
-   * `/tmp/proj` against a declared `/private/tmp/proj`); undefined when none does.
-   * Purely lexical: the root-link map was read at creation. `lexical` is the
-   * spelling that matched, used for the filesystem steps that follow (it names the
-   * same object, through the system's own root link). Every form is a trusted start
-   * point for link inspection: the declared form was inspected in the constructor,
-   * and the others are its resolved real-path forms.
-   */
   private lexicalAreaOf(resolvedRoot: string): { readonly lexical: string; readonly area: string } | undefined {
     const normalized = normalizeRootLevelAlias(resolvedRoot, this.rootLinks);
     for (const lexical of normalized === resolvedRoot ? [resolvedRoot] : [resolvedRoot, normalized]) {
@@ -397,7 +243,7 @@ export class WorkspaceAccessPolicy {
     return undefined;
   }
 
-  /** Yol erişim kararı: yetki → null byte → traversal → ignore → symlink escape. */
+  /** Path access decision: root auth -> null byte -> traversal -> ignore -> symlink escape. */
   checkPath(rootPath: string, candidatePath: string, options: PolicyCheckOptions = {}): PolicyDecision {
     const meter = options.ignoreWork;
     const rootDecision = this.authorizeRoot(rootPath);
@@ -414,20 +260,13 @@ export class WorkspaceAccessPolicy {
         "unc-or-device-path",
       );
     }
-    // 2b) Windows name aliases: `a.pem::$DATA`, `a.pem.`, `a.pem ` and device names
-    //     (NUL, CON, ...) would name a different object than the deny rules see.
+    // 2b) Windows name aliases: `a.pem::$DATA`, `a.pem.`, `a.pem ` and device names.
     const aliasDeny = windowsSegmentDeny("workspace/path-denied", candidatePath, "candidate path is not usable");
     if (aliasDeny !== undefined) {
       return aliasDeny;
     }
 
-    // 3) Leksik çözümleme: `..` ve mutlak yollar normalize edilir (OWASP: normalize before IO).
-    //    `\\?\` aygıt önekleri path işlemlerinden ÖNCE sıyırılır (win32 path.resolve
-    //    önekli yolu kökten farklı bir kimlik olarak görür).
-    //    Üst dizini OS symlink'i olan yetkili köklerde (örn. macOS `/var` → `/private/var`),
-    //    çağıranın verdiği `rootPath` altındaki mutlak aday yol önce `canonicalRoot`,
-    //    gerekirse yetkili `lexicalRoot` üzerinden göreli çözülüp `canonicalRoot`'a
-    //    bağlanır; ardından ignore + CWE-59 realpath containment aynı sıkılıkla koşar.
+    // 3) Lexical resolution: normalize `..` and absolute paths before IO.
     const candidateNormalized = stripWin32DevicePrefix(candidatePath);
     let absolute = path.isAbsolute(candidateNormalized)
       ? path.resolve(candidateNormalized)
@@ -451,8 +290,7 @@ export class WorkspaceAccessPolicy {
       );
     }
 
-    // 3b) Links below the (already canonical) root whose target is a UNC/device path
-    //     are rejected from lstat/readlink alone, before any stat/realpath follows them.
+    // 3b) Reject UNC/device link targets below the canonical root via lstat/readlink.
     if (LINK_TARGET_INSPECTION_ENABLED) {
       const inspection = inspectLinkTargets(absolute, { startDir: rootDecision.canonicalRoot });
       if (!inspection.ok) {
@@ -464,8 +302,7 @@ export class WorkspaceAccessPolicy {
       }
     }
 
-    // 4) Ignore kuralları: dosyanın kendisi VE ata dizinleri değerlendirilir.
-    //    Each ignore pass has its own work budget (F32).
+    // 4) Ignore rules (candidate and ancestors under per-pass work budget F32).
     const lexicalPosix = toPosixRelative(relative);
     if (lexicalPosix !== ".") {
       const outcome = this.matchIgnoreRules(lexicalPosix, absolute, meter);
@@ -477,8 +314,8 @@ export class WorkspaceAccessPolicy {
       }
     }
 
-    // 5) Symlink/junction escape: gerçek yol kök sarmalanmış mı? (CWE-59, TŞ §19)
-    const resolved = this.resolveRealpath(absolute);
+    // 5) Symlink/junction escape containment (CWE-59).
+    const resolved = resolvePartialRealpath(absolute);
     if (resolved === undefined) {
       return deny("workspace/path-denied", "the real path of the candidate could not be resolved");
     }
@@ -489,10 +326,7 @@ export class WorkspaceAccessPolicy {
         "realpath-containment",
       );
     }
-    // 5b) Kanonik gerçek yola ignore re-check (TŞ §19 secret exclusion):
-    // kök içine işaret eden bir junction/symlink, leksik adıyla ignore
-    // deny-list'ini BYPASS edemez — gerçek hedef yolu (ve atalarını) aynı
-    // kurallara tabidir (örn. link → .git, '.git/HEAD' gibi reddedilir).
+    // 5b) Re-check ignore rules on canonical real path (prevents in-root symlink bypass).
     const canonicalRelative = path.relative(rootDecision.canonicalRoot, resolved);
     const canonicalPosix = toPosixRelative(canonicalRelative);
     if (canonicalPosix !== "." && canonicalPosix !== lexicalPosix) {
@@ -508,10 +342,7 @@ export class WorkspaceAccessPolicy {
         );
       }
     }
-    // 5c) Native long-name re-check: an 8.3 short name (`GIT~1`) or a letter-case
-    //     alias survives `realpathSync` unchanged; the native real path expands it
-    //     to the stored name, so ignore rules see `.git` and containment is
-    //     verified on the same canonical form.
+    // 5c) Native long-name re-check (Windows 8.3 short names & Windows/macOS letter case).
     if (CHECK_NATIVE_NAME_ALIASES) {
       const nativeDeny = this.checkNativeNameAliases(
         rootDecision.canonicalRoot,
@@ -523,18 +354,13 @@ export class WorkspaceAccessPolicy {
         return nativeDeny;
       }
     }
-    // 5d) On-disk spelling re-check (F44): where no native canonical name exists,
-    //     a caller-supplied path is matched again in the spelling the directory
-    //     listings store, so a case-insensitive directory cannot hide a denied
-    //     name behind another letter case. Names from a listing skip it.
+    // 5d) On-disk spelling re-check (F44) for caller-supplied paths where no native realpath exists.
     if (this.onDiskSpelling !== undefined && options.namesFromDirectoryListing !== true && canonicalPosix !== ".") {
       const spellingDeny = this.checkOnDiskSpelling(rootDecision.canonicalRoot, canonicalPosix, lexicalPosix, meter);
       if (spellingDeny !== undefined) {
         return spellingDeny;
       }
     }
-    // Dönen relativePath canonical'dır: kök içine işaret eden symlink'in
-    // gerçek hedefi raporlanır (inventory gerçek dosyayı okur).
     return {
       allowed: true,
       canonicalRoot: rootDecision.canonicalRoot,
@@ -543,9 +369,8 @@ export class WorkspaceAccessPolicy {
   }
 
   /**
-   * Dosya erişim kararı: checkPath + uzantı filtresi + boyut limiti.
-   * `sizeBytes` verilmezse mevcut dosyanın gerçek boyutu okunur; dosya yoksa
-   * boyut adımı atlanır (planlanan dosya yalnızca yol kurallarına tabidir).
+   * File access decision: checkPath + extension filter + size limit.
+   * When `sizeBytes` is omitted, reads the file's actual size if it exists.
    */
   checkFile(
     rootPath: string,
@@ -553,9 +378,6 @@ export class WorkspaceAccessPolicy {
     sizeBytes?: number,
     options: PolicyCheckOptions = {},
   ): PolicyDecision {
-    // Girdi doğrulaması (config'in aksine bu bir runtime argümanıdır):
-    // NaN/Infinity, `NaN > maxFileBytes === false` olduğundan boyut limitini
-    // SESSİZCE geçebilirdi — deterministik red zorunludur.
     if (sizeBytes !== undefined && (!Number.isFinite(sizeBytes) || sizeBytes < 0)) {
       return deny(
         "workspace/path-denied",
@@ -567,60 +389,15 @@ export class WorkspaceAccessPolicy {
     if (!decision.allowed) {
       return decision;
     }
-
-    // 6a) Uzantı filtresi (binary kara liste / beyaz liste).
-    const extension = path.extname(decision.relativePath).toLowerCase();
-    if (this.config.extensionFilterMode === "blacklist") {
-      if (extension !== "" && this.config.binaryExtensions.includes(extension)) {
-        return deny(
-          "workspace/path-denied",
-          `extension is on the binary blacklist: ${extension}`,
-          extension,
-        );
-      }
-    } else {
-      const allowed = this.config.allowedExtensions.includes(extension);
-      if (!allowed) {
-        return deny(
-          "workspace/path-denied",
-          extension === "" ? "files without an extension are not allowed in whitelist mode" : `extension is not in the whitelist: ${extension}`,
-          extension === "" ? "(no extension)" : extension,
-        );
-      }
-    }
-
-    // 6b) Boyut limiti (TŞ §19 kaynak tüketimi; §20 index.maxFileBytes).
-    let effectiveSize = sizeBytes;
-    if (effectiveSize === undefined) {
-      const statTarget =
-        decision.relativePath === "." ? decision.canonicalRoot : path.resolve(decision.canonicalRoot, decision.relativePath);
-      effectiveSize = this.readFileBytesIfFile(statTarget);
-    }
-    if (effectiveSize !== undefined && effectiveSize > this.config.maxFileBytes) {
-      return deny(
-        "workspace/limit-exceeded",
-        `file size (${String(effectiveSize)} bytes) exceeds the maxFileBytes limit (${String(this.config.maxFileBytes)})`,
-        "maxFileBytes",
-      );
-    }
-    return decision;
+    return checkFileExtensionAndSize(this.config, decision, sizeBytes);
   }
 
-  /**
-   * First ignore rule matching `posixRelative` or any of its ancestors (shallowest
-   * ancestor first, then pattern order); the last segment is treated as a directory
-   * unless `absoluteForFileCheck` is a file. All ancestors are matched in one pass
-   * under a budget of its own (F32), whose spending is added to `meter`. The
-   * folded rules (configuration deny patterns, the secret / VCS rules, and the
-   * `.gitignore` patterns of a repository with core.ignorecase) are then matched
-   * again with look-alike folding (F44, see ignoreRuleSetInputOf).
-   */
   private matchIgnoreRules(
     posixRelative: string,
     absoluteForFileCheck: string,
     meter: IgnoreWorkMeter | undefined,
   ): IgnoreRuleOutcome {
-    const lastIsDirectory = !this.existsAsFile(absoluteForFileCheck);
+    const lastIsDirectory = !existsAsFile(absoluteForFileCheck);
     const budget: IgnoreMatchBudget = { remaining: IGNORE_MATCH_WORK_BUDGET };
     const outcome = this.ignoreRules.match(posixRelative, lastIsDirectory, budget);
     if (meter !== undefined) {
@@ -632,16 +409,6 @@ export class WorkspaceAccessPolicy {
     return outcome;
   }
 
-  /**
-   * Inspects the components of a root path for UNC/device link targets before the
-   * first realpath/stat. Nothing is cached: a component below a declared allowRoot
-   * may change between calls, so it is inspected on every call. The walk starts at
-   * `trustedStart`, the allowRoot form that lexically contains the root (roots
-   * spelled outside every allowRoot never get here), and never follows a link out
-   * of the allowRoots: such a root gets the same answer as any root outside them,
-   * whatever the chain leads to (F21). The denial names a link path only inside
-   * `trustedStart`, never a link target (F42).
-   */
   private inspectRootLinks(lexicalRoot: string, trustedStart: string): PolicyDeny | undefined {
     if (!LINK_TARGET_INSPECTION_ENABLED) {
       return undefined;
@@ -686,7 +453,7 @@ export class WorkspaceAccessPolicy {
     meter: IgnoreWorkMeter | undefined,
   ): PolicyDeny | undefined {
     const nativeRoot = this.nativeRootOf(canonicalRoot);
-    const nativeResolved = this.resolveRealpath(absolute, nativeRealpath);
+    const nativeResolved = resolvePartialRealpath(absolute, nativeRealpath);
     if (nativeRoot === undefined || nativeResolved === undefined) {
       return deny(
         "workspace/path-denied",
@@ -719,11 +486,6 @@ export class WorkspaceAccessPolicy {
     );
   }
 
-  /**
-   * The ignore rules again on the spelling the directory listings store for the
-   * canonical path (F44, see on-disk-spelling.ts); a deny on either spelling
-   * denies, and a spelling that cannot be verified is denied (fail closed).
-   */
   private checkOnDiskSpelling(
     canonicalRoot: string,
     canonicalPosix: string,
@@ -752,54 +514,5 @@ export class WorkspaceAccessPolicy {
       "the on-disk spelling of the candidate matches an ignore rule (a letter-case or short-name alias was blocked)",
       outcome.pattern,
     );
-  }
-
-  private existsAsFile(absolutePath: string): boolean {
-    try {
-      return statSync(absolutePath).isFile();
-    } catch {
-      return false;
-    }
-  }
-
-  private readFileBytesIfFile(absolutePath: string): number | undefined {
-    try {
-      const st = statSync(absolutePath);
-      return st.isFile() ? st.size : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /**
-   * realpath çözümlemesi: aday varsa kendisi; yoksa en derin mevcut atanın
-   * gerçek yolu + kalan segmentler (henüz var olmayan planlanan dosya,
-   * symlink'li ata üzerinden kaçışa yine kapatıktır — CWE-59).
-   */
-  private resolveRealpath(
-    absolutePath: string,
-    realpath: (target: string) => string = realpathSync,
-  ): string | undefined {
-    try {
-      return realpath(absolutePath);
-    } catch {
-      // yok: ata zincirinde ilerle
-    }
-    let prefix = absolutePath;
-    const missing: string[] = [];
-    for (;;) {
-      const parent = path.dirname(prefix);
-      const base = path.basename(prefix);
-      if (parent === prefix) {
-        return undefined; // dosya sistemi köküne ulaşıldı, hiçbir ata çözümlenemedi
-      }
-      missing.unshift(base);
-      prefix = parent;
-      try {
-        return path.join(realpath(prefix), ...missing);
-      } catch {
-        // ata da yok: zincire devam
-      }
-    }
   }
 }
