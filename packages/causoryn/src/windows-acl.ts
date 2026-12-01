@@ -70,7 +70,18 @@
  * both and checks that their code below this header is identical.
  */
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -1707,7 +1718,14 @@ const DRIVE_ABSOLUTE_PATTERN = /^[A-Za-z]:[\\/]/;
 /** A drive-absolute path, resolved, without a `\\?\` prefix or a trailing separator (except a root's), lower case. */
 function comparableDrivePath(target: string): string {
   const resolved = path.win32.resolve(target.replace(/^\\\\\?\\(?=[A-Za-z]:)/, ""));
-  return (/^[A-Za-z]:\\$/.test(resolved) ? resolved : resolved.replace(/\\+$/, "")).toLowerCase();
+  return (/^[A-Za-z]:\\$/.test(resolved) ? resolved : trimTrailingBackslashes(resolved)).toLowerCase();
+}
+
+/** `value` without its trailing backslashes, in linear time (a /\\+$/ replace is quadratic on many backslashes). */
+function trimTrailingBackslashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 0x5c) end -= 1;
+  return value.slice(0, end);
 }
 
 function isSameOrInsideDrivePath(child: string, parent: string): boolean {
@@ -2218,15 +2236,30 @@ function removeScratch(dir: string): void {
   }
 }
 
-/** A file icacls.exe saved into the scratch folder: a plain file with one name, read once and removed. */
+/**
+ * A file icacls.exe saved into the scratch folder: a plain file with one name, read once and removed.
+ * It is opened once and judged and read through that descriptor; the entry at the path afterwards
+ * must be that same file and not a link (the path is never read again).
+ */
 function takeSavedFile(file: string): Buffer | undefined {
+  let fd: number | undefined;
   try {
+    fd = openSync(file, "r", 0o600);
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.nlink !== 1n || opened.size > BigInt(MAX_SAVED_DACL_BYTES)) return undefined;
     const entry = lstatSync(file, { bigint: true });
-    if (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1n || entry.size > BigInt(MAX_SAVED_DACL_BYTES)) return undefined;
-    return readFileSync(file);
+    if (entry.isSymbolicLink() || entry.dev !== opened.dev || entry.ino !== opened.ino) return undefined;
+    return readFileSync(fd);
   } catch {
     return undefined;
   } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Already closed.
+      }
+    }
     try {
       rmSync(file, { force: true });
     } catch {
