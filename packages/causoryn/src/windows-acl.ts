@@ -44,8 +44,19 @@
  * descriptor it cannot parse, an ACE type it does not fully parse
  * (conditional, callback, object, resource attribute ...), an access mask
  * with unknown bits, a directory it could not narrow, and a PowerShell that
- * is missing, blocked, times out, exits non-zero or prints something
- * unexpected.
+ * times out or prints something unexpected.
+ *
+ * Locked-down machines (inspectWindowsAclsTiered): when the script reports
+ * a restricted language mode (AppLocker / WDAC script enforcement runs
+ * `-Command` in ConstrainedLanguage, which blocks the .NET calls), a second
+ * fixed script reads each path with Get-Acl only (tier 2); when Windows
+ * PowerShell cannot run at all (it cannot start, or exits non-zero with
+ * nothing recognisable), icacls.exe reads the DACLs and every path must lie
+ * inside the user's profile, because the owner cannot be read that way
+ * (tier 3). Both take the current user from whoami.exe, judge with the same
+ * parser and rules, create missing directories with Node and narrow with
+ * icacls.exe (SIDs only), and refuse to narrow a reparse point (they cannot
+ * read its tag). If they cannot run either, the check fails closed.
  *
  * The SDDL parser and the policy are pure (tested on every platform).
  *
@@ -57,6 +68,8 @@
  * both and checks that their code below this header is identical.
  */
 import { spawnSync } from "node:child_process";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 /** `%SystemRoot%\System32\` + this = Windows PowerShell 5.1 (present on every supported Windows). */
@@ -911,12 +924,30 @@ function safeNormalize(token: string): string | undefined {
 export type WindowsAclPathResult =
   | { readonly state: "private"; readonly narrowed?: true; readonly created?: true }
   | { readonly state: "missing" }
-  | { readonly state: "refused"; readonly reason: string; readonly createFailed?: true }
+  | {
+      readonly state: "refused";
+      readonly reason: string;
+      readonly createFailed?: true;
+      /** The check without PowerShell refused it because it does not lie inside the user's profile. */
+      readonly outsideProfile?: true;
+    }
   | { readonly state: "needs-narrowing" };
 
-/** Per-path results in input order, or why the check itself could not run (always fail closed). */
+/**
+ * How the ACLs were read: `powershell` (the full .NET script), or, on a
+ * locked-down machine, `constrained-powershell` (Get-Acl in
+ * ConstrainedLanguage mode) or `icacls` (no PowerShell; the profile rule
+ * stands in for the owner). See inspectWindowsAclsTiered.
+ */
+export type WindowsAclMethod = "powershell" | "constrained-powershell" | "icacls";
+
+/**
+ * Per-path results in input order (with the method when the caller used
+ * inspectWindowsAclsTiered), or why the check itself could not run (always
+ * fail closed).
+ */
 export type WindowsAclInspection =
-  | { readonly ok: true; readonly results: readonly WindowsAclPathResult[] }
+  | { readonly ok: true; readonly results: readonly WindowsAclPathResult[]; readonly method?: WindowsAclMethod }
   | { readonly ok: false; readonly failure: string };
 
 export interface WindowsAclRunOptions {
@@ -1301,13 +1332,50 @@ export function inspectWindowsAcls(
   if (targets.length === 0) return { ok: true, results: [] };
   const apply = options.narrowing === "apply";
   const normalized = targets.map((target) => normalizeTarget(target, apply));
+  const outcome = runFullLanguageCheck(normalized, options, apply);
+  if (!outcome.ok) return { ok: false, failure: outcome.failure };
+  return { ok: true, results: judgeReads(normalized, outcome.read, apply) };
+}
+
+/** What one check read for a path, with the principal it was judged for. */
+interface ReadItem {
+  readonly principal: WindowsAclPrincipal;
+  readonly entry: RawEntry;
+}
+
+/** The fallback a failed full-language run leads to (see selectWindowsAclFallback). */
+type WindowsAclFallback = "constrained-powershell" | "icacls";
+
+type FullLanguageOutcome =
+  | { readonly ok: true; readonly read: readonly ReadItem[] }
+  | {
+      readonly ok: false;
+      /** The refusal text of inspectWindowsAcls. */
+      readonly failure: string;
+      /** The same reason without the conclusion, for the tiered check's messages. */
+      readonly reason: string;
+      readonly fallback?: WindowsAclFallback | undefined;
+    };
+
+/** The full-language .NET script (tier 1): one run for any realistic list. */
+function runFullLanguageCheck(
+  normalized: readonly NormalizedTarget[],
+  options: InspectWindowsAclsOptions,
+  apply: boolean,
+): FullLanguageOutcome {
+  const stop = (failure: string, fallback?: WindowsAclFallback, reason: string = failure): FullLanguageOutcome => ({
+    ok: false,
+    failure,
+    reason,
+    ...(fallback === undefined ? {} : { fallback }),
+  });
   // The \\?\ form, as Node's own file calls use it: .NET then names the same entry (it would
   // drop a trailing dot or space of a plain path, reaching a sibling) and is not held to MAX_PATH.
   const chunks = chunkPaths(normalized.map((target) => path.win32.toNamespacedPath(target.path)));
-  if (chunks === undefined) return { ok: false, failure: "a path is too long to pass to Windows PowerShell" };
+  if (chunks === undefined) return stop("a path is too long to pass to Windows PowerShell");
   if (apply && chunks.length > 1 && normalized.some((target) => target.narrow)) {
     // The no-write check of every path must come before any narrowing, in one run.
-    return { ok: false, failure: "too many paths to check and narrow in one Windows PowerShell run" };
+    return stop("too many paths to check and narrow in one Windows PowerShell run");
   }
   // A run that may narrow gets more time per directory (bounded): see NARROW_TIMEOUT_PER_DIRECTORY_MS.
   const narrowCount = apply ? normalized.filter((target) => target.narrow).length : 0;
@@ -1318,7 +1386,7 @@ export function inspectWindowsAcls(
       : Math.min(DEFAULT_TIMEOUT_MS + NARROW_TIMEOUT_PER_DIRECTORY_MS * narrowCount, MAX_NARROWING_TIMEOUT_MS));
   const run = options.run ?? defaultRunner;
   const baseEnv = buildWindowsAclEnvironment(options.powershellPath, options.env ?? process.env);
-  const read: Array<{ readonly principal: WindowsAclPrincipal; readonly entry: RawEntry }> = [];
+  const read: ReadItem[] = [];
   let offset = 0;
   for (const chunk of chunks) {
     const narrowIndexes = new Set<number>();
@@ -1352,19 +1420,30 @@ export function inspectWindowsAcls(
       maxOutputBytes: MAX_OUTPUT_BYTES,
     });
     const failure = describeRunFailure(result, timeoutMs, narrowIndexes.size > 0);
-    if (failure !== undefined) return { ok: false, failure };
+    if (failure !== undefined) return stop(failure, selectWindowsAclFallback(result));
     const languageMode = restrictedLanguageModeOf(result.stdout);
     if (languageMode !== undefined) {
-      return {
-        ok: false,
-        failure: `Windows PowerShell runs in ${languageMode} mode (AppLocker or WDAC script enforcement), so Causoryn cannot check the data directory ACL on this machine`,
-      };
+      const reason = `Windows PowerShell runs in ${languageMode} mode (AppLocker or WDAC script enforcement)`;
+      return stop(`${reason}, so Causoryn cannot check the data directory ACL on this machine`, "constrained-powershell", reason);
     }
     const parsed = parseScriptOutput(result.stdout, chunk.length, narrowIndexes, createIndexes);
-    if (parsed === undefined) return { ok: false, failure: "Windows PowerShell printed an unexpected result" };
+    if (parsed === undefined) return stop("Windows PowerShell printed an unexpected result");
     for (const entry of parsed.entries) read.push({ principal: parsed.principal, entry });
     offset += chunk.length;
   }
+  return { ok: true, read };
+}
+
+/**
+ * Judges what a check read (any tier): every path by its rule as tier 1
+ * does; in predict mode the directories the server would narrow are
+ * reported, and the files inside them judged without inherited entries.
+ */
+function judgeReads(
+  normalized: readonly NormalizedTarget[],
+  read: readonly ReadItem[],
+  apply: boolean,
+): WindowsAclPathResult[] {
   // predict: the directories the server would narrow (their files' inherited entries would be replaced),
   // also an owner-only one again when an index file inside kept entries inherited from before.
   const toNarrow = new Set<string>();
@@ -1388,13 +1467,12 @@ export function inspectWindowsAcls(
     });
     for (const directory of narrowAgain) toNarrow.add(comparableWindowsPath(normalized[directory]?.path ?? ""));
   }
-  const results = normalized.map((target, index): WindowsAclPathResult => {
-    const item = read[index] as { readonly principal: WindowsAclPrincipal; readonly entry: RawEntry };
+  return normalized.map((target, index): WindowsAclPathResult => {
+    const item = read[index] as ReadItem;
     if (narrowAgain.has(index)) return { state: "needs-narrowing" };
     const parentNeedsNarrowing = toNarrow.has(comparableWindowsPath(path.win32.dirname(target.path)));
     return judge(target, item.entry, item.principal, !apply, parentNeedsNarrowing);
   });
-  return { ok: true, results };
 }
 
 /** The index of the `narrow` target that is the directory `file` lies in, if any. */
@@ -1415,4 +1493,848 @@ function keptInheritedEntries(entry: RawEntry, principal: WindowsAclPrincipal): 
     !evaluateWindowsDataPathSddl(entry.before.sddl, principal, "owner-only").ok &&
     evaluateWindowsDataPathSddl(entry.before.sddl, principal, "owner-only", { ignoreInherited: true }).ok
   );
+}
+
+/*
+ * Locked-down machines: the ConstrainedLanguage check (tier 2) and the check
+ * without PowerShell (tier 3). See inspectWindowsAclsTiered.
+ */
+
+/** One read of a path by a check: its SDDL, missing, or why it could not be read. */
+export type WindowsAclRead = RawRead;
+
+/**
+ * The fixed script of the ConstrainedLanguage check (tier 2). AppLocker or
+ * WDAC script enforcement runs `-Command` in ConstrainedLanguage mode, which
+ * blocks method calls on all but a few core types, so this script uses only
+ * cmdlets, property reads, string concatenation and the `-split` operator:
+ * it imports the Security module by its manifest under $PSHOME (no module
+ * search; auto-loading stays off, because with the minimal environment
+ * Windows PowerShell rebuilds its module analysis cache on every run) and,
+ * for each path of $env:CAUSORYN_ACL_PATHS (newline-separated, in their
+ * `\\?\` form), writes one line: `<index>|ok|<SDDL of Get-Acl>`,
+ * `<index>|missing` or `<index>|error|<the error's .NET reason>`. No double
+ * quote (the script travels on the command line); no path is printed back.
+ */
+export const WINDOWS_ACL_CONSTRAINED_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "$PSModuleAutoLoadingPreference = 'None'",
+  "Import-Module -Name ($PSHOME + '\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1')",
+  "$i = 0",
+  "foreach ($p in ($env:CAUSORYN_ACL_PATHS -split [string][char]10)) {",
+  "  try { $line = [string]$i + '|ok|' + [string](Get-Acl -LiteralPath $p).Sddl }",
+  "  catch {",
+  "    $reason = [string]$_.CategoryInfo.Reason",
+  "    if ($reason -eq 'ItemNotFoundException') { $line = [string]$i + '|missing' } else { $line = [string]$i + '|error|' + $reason }",
+  "  }",
+  "  $line",
+  "  $i++",
+  "}",
+].join("\n");
+
+/** One output line of the ConstrainedLanguage script. */
+const CONSTRAINED_LINE_PATTERN = /^(\d{1,9})\|(?:(ok)\|(.*)|(missing)|error\|([A-Za-z0-9_.]{0,200}))$/;
+
+/** Strips the byte order mark a console set to UTF-8 may put first (decoded as latin1 or UTF-8). */
+function withoutByteOrderMark(text: string): string {
+  return text.replace(/^(?:﻿|ï»¿)/, "");
+}
+
+/**
+ * Parses the ConstrainedLanguage script's output: exactly one line per path,
+ * in order. Undefined for anything else (fail closed).
+ */
+export function parseConstrainedAclOutput(stdout: string, expectedCount: number): readonly WindowsAclRead[] | undefined {
+  const lines = withoutByteOrderMark(stdout).split(/\r?\n/);
+  while (lines.length > 0 && lines.at(-1) === "") lines.pop();
+  if (lines.length !== expectedCount) return undefined;
+  const reads: WindowsAclRead[] = [];
+  for (const [index, line] of lines.entries()) {
+    const match = CONSTRAINED_LINE_PATTERN.exec(line);
+    if (match === null || Number(match[1]) !== index) return undefined;
+    if (match[2] === "ok") reads.push({ sddl: match[3] ?? "" });
+    else if (match[4] === "missing") reads.push({ error: "missing" });
+    else reads.push({ error: "error", type: match[5] === undefined || match[5] === "" ? "unknown error" : match[5] });
+  }
+  return reads;
+}
+
+/** Whether a failed run of the ConstrainedLanguage script printed nothing of its own. */
+function constrainedRunPrintedNothing(stdout: string): boolean {
+  return !withoutByteOrderMark(stdout)
+    .split(/\r?\n/)
+    .some((line) => CONSTRAINED_LINE_PATTERN.test(line));
+}
+
+/** The fields of one CSV line whose fields are all quoted (as whoami /fo csv writes them); undefined otherwise. */
+function parseQuotedCsvLine(line: string): string[] | undefined {
+  const fields: string[] = [];
+  let index = 0;
+  for (;;) {
+    if (line.charAt(index) !== '"') return undefined;
+    index += 1;
+    let value = "";
+    for (;;) {
+      if (index >= line.length) return undefined;
+      const ch = line.charAt(index);
+      if (ch === '"') {
+        if (line.charAt(index + 1) === '"') {
+          value += '"';
+          index += 2;
+          continue;
+        }
+        index += 1;
+        break;
+      }
+      value += ch;
+      index += 1;
+    }
+    fields.push(value);
+    if (index === line.length) return fields;
+    if (line.charAt(index) !== ",") return undefined;
+    index += 1;
+  }
+}
+
+/**
+ * The current user's SID from `whoami.exe /user /fo csv /nh`: one line of two
+ * quoted fields, the (localized, possibly non-ASCII) account name and the
+ * SID. Only the SID column is used. Undefined for anything else.
+ */
+export function parseWhoamiUserSid(stdout: string): string | undefined {
+  const lines = withoutByteOrderMark(stdout)
+    .split(/\r?\n/)
+    .filter((line) => line.length > 0);
+  if (lines.length !== 1) return undefined;
+  const fields = parseQuotedCsvLine(lines[0] as string);
+  if (fields === undefined || fields.length !== 2) return undefined;
+  const sid = fields[1] as string;
+  return SID_PATTERN.test(sid) ? sid : undefined;
+}
+
+/**
+ * The DACL that `icacls <path> /save <file>` wrote for its one entry: the
+ * file is UTF-16LE (measured without a byte order mark; one is accepted),
+ * the entry's name on one line and its DACL in SDDL (no owner) on the next.
+ * Undefined for any other shape.
+ */
+export function parseIcaclsSavedDacl(content: Uint8Array): string | undefined {
+  let bytes = Buffer.from(content.buffer, content.byteOffset, content.byteLength);
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) bytes = bytes.subarray(2);
+  if (bytes.length === 0 || bytes.length % 2 !== 0) return undefined;
+  const lines = bytes.toString("utf16le").split(/\r?\n/);
+  if (lines.at(-1) === "") lines.pop();
+  if (lines.length !== 2) return undefined;
+  const [name, dacl] = lines as [string, string];
+  if (name.length === 0 || !dacl.startsWith("D:")) return undefined;
+  return dacl;
+}
+
+/**
+ * How Windows writes the current user in SDDL: `LA` for the built-in
+ * Administrator account (RID 500; a GitHub runner), otherwise the SID. LA is
+ * always a member of Administrators, which every rule trusts anyway.
+ */
+function sddlTokenOfUser(sid: string): string {
+  return /^S-1-5-21-\d{1,10}-\d{1,10}-\d{1,10}-500$/.test(sid) ? "LA" : sid;
+}
+
+/** File-system reads of the profile rule (injectable for tests). */
+export interface WindowsProfileFileSystem {
+  /** The entry itself (links not followed); undefined when it does not exist. */
+  readonly lstat: (target: string) => { readonly isSymbolicLink: () => boolean } | undefined;
+  /** The real path (links resolved); throws when it does not exist. */
+  readonly realpath: (target: string) => string;
+}
+
+const NODE_PROFILE_FILE_SYSTEM: WindowsProfileFileSystem = {
+  lstat: (target) => {
+    try {
+      return lstatSync(target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+      throw error;
+    }
+  },
+  realpath: (target) => realpathSync.native(target),
+};
+
+const DRIVE_ABSOLUTE_PATTERN = /^[A-Za-z]:[\\/]/;
+
+/** A drive-absolute path, resolved, without a `\\?\` prefix or a trailing separator (except a root's), lower case. */
+function comparableDrivePath(target: string): string {
+  const resolved = path.win32.resolve(target.replace(/^\\\\\?\\(?=[A-Za-z]:)/, ""));
+  return (/^[A-Za-z]:\\$/.test(resolved) ? resolved : resolved.replace(/\\+$/, "")).toLowerCase();
+}
+
+function isSameOrInsideDrivePath(child: string, parent: string): boolean {
+  const c = comparableDrivePath(child);
+  const p = comparableDrivePath(parent);
+  return c === p || c.startsWith(p.endsWith("\\") ? p : `${p}\\`);
+}
+
+/** The refusal of a path outside the profile (the caller adds the path and the advice). */
+const OUTSIDE_PROFILE_REASON =
+  "it does not resolve inside your user profile: without Windows PowerShell the owner of a path cannot be read, so only paths inside the profile (whose default ACL keeps other accounts out) are trusted";
+
+/**
+ * The profile rule of the check without PowerShell (tier 3), which cannot
+ * read a path's owner: why `target` is not trusted, or undefined. The
+ * profile directory is the anchor (default: defaultWindowsProfileDir, the
+ * account's profile, not the spoofable USERPROFILE). The real path of the
+ * nearest existing ancestor of `target`, with the missing rest appended,
+ * must lie inside the profile's real path, and no existing component of
+ * `target` may be a link or junction unless it is the profile directory or a
+ * folder above it (a relocated profile). Paths are compared as Windows does
+ * (letter case ignored).
+ */
+export function windowsProfileLocationProblem(
+  target: string,
+  profileDir: string | undefined,
+  fileSystem: WindowsProfileFileSystem = NODE_PROFILE_FILE_SYSTEM,
+): string | undefined {
+  if (profileDir === undefined || !DRIVE_ABSOLUTE_PATTERN.test(profileDir)) {
+    return "your user profile directory is unknown or not on a local drive, so without Windows PowerShell no data path can be shown to be private";
+  }
+  const plainTarget = target.replace(/^\\\\\?\\(?=[A-Za-z]:)/, "");
+  if (!DRIVE_ABSOLUTE_PATTERN.test(plainTarget)) return "it is not on a local drive, so without Windows PowerShell it cannot be shown to be private";
+  const anchor = path.win32.resolve(profileDir);
+  const resolved = path.win32.resolve(plainTarget);
+  try {
+    const root = path.win32.parse(resolved).root;
+    let current = root;
+    let nearest = root;
+    const rest: string[] = [];
+    for (const segment of resolved.slice(root.length).split("\\").filter((part) => part.length > 0)) {
+      current = path.win32.join(current, segment);
+      if (rest.length > 0) {
+        rest.push(segment);
+        continue;
+      }
+      const entry = fileSystem.lstat(current);
+      if (entry === undefined) {
+        rest.push(segment);
+        continue;
+      }
+      if (entry.isSymbolicLink() && !isSameOrInsideDrivePath(anchor, current)) {
+        return `it is reached through a link or junction (${current}); without Windows PowerShell only a path of real directories inside your user profile is trusted`;
+      }
+      nearest = current;
+    }
+    let realProfile: string;
+    try {
+      realProfile = fileSystem.realpath(anchor);
+    } catch {
+      return "your user profile directory could not be resolved, so without Windows PowerShell no data path can be shown to be private";
+    }
+    const real = path.win32.join(fileSystem.realpath(nearest), ...rest);
+    return isSameOrInsideDrivePath(real, realProfile) ? undefined : OUTSIDE_PROFILE_REASON;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
+    return `it could not be checked against your user profile (${code})`;
+  }
+}
+
+/**
+ * The account's profile directory (Node's os.userInfo(): the profile Windows
+ * records for the process token, not the USERPROFILE variable, which the
+ * process environment can set to anything), or undefined.
+ */
+export function defaultWindowsProfileDir(): string | undefined {
+  try {
+    const dir = os.userInfo().homedir;
+    return typeof dir === "string" && dir.length > 0 ? dir : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Which fallback a failed full-language run leads to: `constrained-powershell`
+ * when the script reported a restricted language mode, `icacls` when Windows
+ * PowerShell could not start (any spawn error but a timeout or too much
+ * output: ENOENT, EACCES, a policy block ...) or exited non-zero without a
+ * JSON document of its own. Undefined after a success and in every case that
+ * stays fail closed (a timeout, too much output, a signal, unexpected output).
+ */
+export function selectWindowsAclFallback(result: WindowsAclRunResult): WindowsAclFallback | undefined {
+  if (result.error !== undefined) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    return code === "ETIMEDOUT" || code === "ENOBUFS" ? undefined : "icacls";
+  }
+  if (result.signal !== undefined && result.signal !== null) return undefined;
+  if (result.status === 0) return restrictedLanguageModeOf(result.stdout) === undefined ? undefined : "constrained-powershell";
+  return printedJsonDocument(result.stdout) ? undefined : "icacls";
+}
+
+function printedJsonDocument(stdout: string): boolean {
+  try {
+    const document: unknown = JSON.parse(withoutByteOrderMark(stdout).trim());
+    return typeof document === "object" && document !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The startup notice for a fallback method (it names the method and its
+ * limitation), or undefined for the full check.
+ */
+export function windowsAclMethodNotice(method: WindowsAclMethod): string | undefined {
+  if (method === "constrained-powershell") {
+    return "Windows PowerShell runs in ConstrainedLanguage mode (AppLocker or WDAC script enforcement), so the data directory ACL was checked with Get-Acl, whoami.exe and icacls.exe instead of the full check; that check cannot read a reparse point's tag, so it does not make a reparse point among Causoryn's own directories (such as a OneDrive folder) private and refuses it";
+  }
+  if (method === "icacls") {
+    return "Windows PowerShell could not run, so the data directory ACL was checked with whoami.exe and icacls.exe; they cannot read a path's owner, so only data paths inside your user profile are accepted (its default ACL keeps other accounts out), and a reparse point among Causoryn's own directories (such as a OneDrive folder) is not made private and is refused";
+  }
+  return undefined;
+}
+
+export interface InspectWindowsAclsTieredOptions extends InspectWindowsAclsOptions {
+  /** Absolute path of icacls.exe (default: System32 of `powershellPath`). */
+  readonly icaclsPath?: string | undefined;
+  /** Absolute path of whoami.exe (default: System32 of `powershellPath`). */
+  readonly whoamiPath?: string | undefined;
+  /** The profile directory the check without PowerShell anchors on (default: defaultWindowsProfileDir()). */
+  readonly profileDir?: string | undefined;
+}
+
+/** What the fallback checks start their tools with. */
+interface FallbackContext {
+  readonly run: WindowsAclRunner;
+  readonly env: Record<string, string>;
+  readonly icaclsPath: string | undefined;
+  readonly whoamiPath: string | undefined;
+}
+
+/** `%SystemRoot%\System32` when `powershellPath` is Windows PowerShell's place in it. */
+function system32Of(powershellPath: string): string | undefined {
+  const suffix = `\\${WINDOWS_POWERSHELL_RELATIVE_PATH}`;
+  return powershellPath.toLowerCase().endsWith(suffix.toLowerCase()) ? powershellPath.slice(0, -suffix.length) : undefined;
+}
+
+/** Upper bound of the output of whoami.exe and icacls.exe (stdout is not used past the status). */
+const MAX_TOOL_OUTPUT_BYTES = 1024 * 1024;
+
+/** Upper bound of a file icacls.exe saved for one entry. */
+const MAX_SAVED_DACL_BYTES = 1024 * 1024;
+
+function runTool(context: FallbackContext, executable: string, args: readonly string[], timeoutMs: number): WindowsAclRunResult {
+  return context.run(executable, args, {
+    cwd: path.win32.dirname(executable),
+    env: context.env,
+    timeoutMs,
+    maxOutputBytes: MAX_TOOL_OUTPUT_BYTES,
+  });
+}
+
+function describeToolFailure(name: string, result: WindowsAclRunResult, timeoutMs: number): string | undefined {
+  if (result.error !== undefined) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    if (code === "ETIMEDOUT") return `${name} did not finish within ${String(timeoutMs / 1000)} s`;
+    return `${name} could not be started (${code ?? "unknown error"})`;
+  }
+  if (result.signal !== undefined && result.signal !== null) return `${name} was stopped (${result.signal})`;
+  if (result.status !== 0) return `${name} exited with code ${String(result.status)}`;
+  return undefined;
+}
+
+/** The current user from whoami.exe (no shell, absolute path). */
+function readCurrentUser(
+  context: FallbackContext,
+): { readonly ok: true; readonly principal: WindowsAclPrincipal } | { readonly ok: false; readonly failure: string } {
+  if (context.whoamiPath === undefined) return { ok: false, failure: "whoami.exe was not found next to Windows PowerShell" };
+  const result = runTool(context, context.whoamiPath, ["/user", "/fo", "csv", "/nh"], DEFAULT_TIMEOUT_MS);
+  const failure = describeToolFailure("whoami.exe", result, DEFAULT_TIMEOUT_MS);
+  if (failure !== undefined) return { ok: false, failure };
+  const sid = parseWhoamiUserSid(result.stdout);
+  if (sid === undefined) return { ok: false, failure: "whoami.exe printed an unexpected result" };
+  return { ok: true, principal: { userSid: sid, userToken: sddlTokenOfUser(sid) } };
+}
+
+type NarrowDirectory = (target: string, foreignSids: readonly string[]) => string | undefined;
+
+/**
+ * Narrows a directory with icacls.exe, by SID only (no account name, so the
+ * system language does not matter): `/inheritance:r` drops what it inherits,
+ * `/grant:r` gives full control, inherited by everything inside, to the
+ * current user, SYSTEM and Administrators; a second call removes the allow
+ * entries set on the directory itself for other SIDs (`foreignSids`), as the
+ * full check replaces the whole DACL. Returns why it failed, if it did.
+ */
+function narrowWithIcacls(context: FallbackContext, principal: WindowsAclPrincipal): NarrowDirectory {
+  return (target, foreignSids) => {
+    if (context.icaclsPath === undefined) return "icacls.exe was not found next to Windows PowerShell";
+    const namespaced = path.win32.toNamespacedPath(target);
+    const grants = [principal.userSid, SYSTEM_SID, ADMINISTRATORS_SID].map((sid) => `*${sid}:(OI)(CI)F`);
+    const narrowed = runTool(context, context.icaclsPath, [namespaced, "/inheritance:r", "/grant:r", ...grants, "/q"], MAX_NARROWING_TIMEOUT_MS);
+    const failure = describeToolFailure("icacls.exe", narrowed, MAX_NARROWING_TIMEOUT_MS);
+    if (failure !== undefined || foreignSids.length === 0) return failure;
+    const removed = runTool(
+      context,
+      context.icaclsPath,
+      [namespaced, "/remove:g", ...foreignSids.map((sid) => `*${sid}`), "/q"],
+      MAX_NARROWING_TIMEOUT_MS,
+    );
+    return describeToolFailure("icacls.exe", removed, MAX_NARROWING_TIMEOUT_MS);
+  };
+}
+
+/**
+ * The other SIDs that an allow entry set on the entry itself (not inherited)
+ * gives access to; only full SIDs (icacls.exe takes no machine- or
+ * domain-relative alias: such an entry stays, and the second read refuses it).
+ */
+function foreignExplicitSids(sddl: string, principal: WindowsAclPrincipal): string[] {
+  let parsed: ParsedSecurityDescriptor;
+  try {
+    parsed = parseSecurityDescriptor(sddl);
+  } catch {
+    return [];
+  }
+  if (parsed.dacl.kind !== "present") return [];
+  const userToken = principal.userToken === undefined ? undefined : safeNormalize(principal.userToken);
+  const sids = new Set<string>();
+  for (const ace of parsed.dacl.aces) {
+    if (!ace.supported || ace.type !== "A" || ace.flags.has("ID")) continue;
+    const sid = ace.sid;
+    if (sid === principal.userSid || sid === userToken || sid === SYSTEM_SID || sid === ADMINISTRATORS_SID || sid === OWNER_RIGHTS_SID) continue;
+    if (sid === CREATOR_OWNER_SID && ace.flags.has("IO")) continue;
+    if (SID_PATTERN.test(sid)) sids.add(sid);
+  }
+  return [...sids];
+}
+
+const REPARSE_POINT_REFUSAL =
+  "it is a reparse point (such as a OneDrive folder), whose reparse tag cannot be read without full Windows PowerShell";
+
+/**
+ * Why a directory is not narrowed by a fallback check, or undefined: it must
+ * be a directory, not a link, and not a reparse point of any kind (the tag,
+ * which tells a cloud-files placeholder from a mount point, cannot be read
+ * without a compiled helper). Node's lstat reports only links; a listing of
+ * the parent reports every reparse point as a link (libuv reads the entry's
+ * attributes; measured with a junction and a OneDrive folder). `strict`
+ * (narrowing): any doubt refuses; otherwise (a prediction) only what is
+ * positively a link or reparse point.
+ */
+function reparsePointRefusal(target: string, strict: boolean): string | undefined {
+  const doubt = (reason: string): string | undefined => (strict ? reason : undefined);
+  let entry;
+  try {
+    entry = lstatSync(target);
+  } catch (error) {
+    return doubt(`it could not be examined (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
+  }
+  if (entry.isSymbolicLink()) return "it is a link or junction";
+  if (!entry.isDirectory()) return doubt("not a directory");
+  const parent = path.win32.dirname(target);
+  const name = path.win32.basename(target);
+  if (parent === target || name.length === 0) return doubt("it is the root of a volume");
+  let listing;
+  try {
+    listing = readdirSync(parent, { withFileTypes: true });
+  } catch (error) {
+    return doubt(`its folder could not be listed to rule out a reparse point (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`);
+  }
+  const exact = listing.filter((candidate) => candidate.name === name);
+  const matches = exact.length > 0 ? exact : listing.filter((candidate) => candidate.name.toLowerCase() === name.toLowerCase());
+  if (matches.length !== 1) return doubt("it could not be found in its folder's listing to rule out a reparse point");
+  return matches[0]?.isSymbolicLink() === true ? REPARSE_POINT_REFUSAL : undefined;
+}
+
+/** Device and file id of a directory that is not a link, or undefined. */
+function directoryIdentity(target: string): { readonly dev: bigint; readonly ino: bigint } | undefined {
+  try {
+    const entry = lstatSync(target, { bigint: true });
+    return entry.isDirectory() && !entry.isSymbolicLink() ? { dev: entry.dev, ino: entry.ino } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Creates one directory with Node (its parent exists: targets come top down)
+ * and narrows it at once; it must still be empty and the same directory
+ * afterwards (what another account could do through the entries the new
+ * directory inherited before it was narrowed). Returns why it failed.
+ */
+function createNarrowedDirectory(target: string, narrow: NarrowDirectory): string | undefined {
+  try {
+    mkdirSync(target);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code ?? "unknown error";
+  }
+  const identity = directoryIdentity(target);
+  if (identity === undefined) return "it was replaced right after it was created";
+  const narrowFailure = narrow(target, []);
+  if (narrowFailure !== undefined) return narrowFailure;
+  let names: string[];
+  try {
+    names = readdirSync(target);
+  } catch (error) {
+    return `it could not be listed after it was made private (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`;
+  }
+  if (names.length > 0) return "entries appeared inside it before it was made private";
+  const after = directoryIdentity(target);
+  if (after === undefined || after.dev !== identity.dev || after.ino !== identity.ino) return "it was replaced while it was made private";
+  return undefined;
+}
+
+/** Reads every path once; a failure stops the check (`fallback`: the check without PowerShell may still run). */
+type ReadAll = (
+  paths: readonly string[],
+) =>
+  | { readonly ok: true; readonly reads: readonly WindowsAclRead[] }
+  | { readonly ok: false; readonly failure: string; readonly fallback?: "icacls" | undefined };
+
+/** The ConstrainedLanguage reads (tier 2): one run of the fixed script per chunk of paths. */
+function readWithConstrainedPowerShell(options: InspectWindowsAclsOptions, context: FallbackContext): ReadAll {
+  return (paths) => {
+    // The script splits its list on line feeds; Windows refuses control characters in names anyway.
+    if (paths.some((target) => /[\r\n\0]/.test(target))) {
+      return { ok: false, failure: "a path holds a line break, which the ConstrainedLanguage check cannot pass on" };
+    }
+    const chunks = chunkPaths(paths.map((target) => path.win32.toNamespacedPath(target)));
+    if (chunks === undefined) return { ok: false, failure: "a path is too long to pass to Windows PowerShell" };
+    const reads: WindowsAclRead[] = [];
+    for (const chunk of chunks) {
+      const result = context.run(options.powershellPath, [...POWERSHELL_ARGS, WINDOWS_ACL_CONSTRAINED_SCRIPT], {
+        cwd: path.win32.dirname(options.powershellPath),
+        env: { ...context.env, [PATHS_ENV_VAR]: chunk.join("\n") },
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        maxOutputBytes: MAX_OUTPUT_BYTES,
+      });
+      const failure = describeRunFailure(result, DEFAULT_TIMEOUT_MS, false);
+      const parsed = failure === undefined ? parseConstrainedAclOutput(result.stdout, chunk.length) : undefined;
+      if (parsed === undefined) {
+        // PowerShell did not run the script at all (it could not start, or stopped before its first line).
+        const code = (result.error as NodeJS.ErrnoException | undefined)?.code;
+        const fallback =
+          failure !== undefined &&
+          code !== "ETIMEDOUT" &&
+          code !== "ENOBUFS" &&
+          (result.signal === undefined || result.signal === null) &&
+          constrainedRunPrintedNothing(result.stdout);
+        return {
+          ok: false,
+          failure: `the ConstrainedLanguage check failed: ${failure ?? "Windows PowerShell printed an unexpected result"}`,
+          ...(fallback ? { fallback: "icacls" as const } : {}),
+        };
+      }
+      reads.push(...parsed);
+    }
+    return { ok: true, reads };
+  };
+}
+
+/**
+ * The private scratch folder of the check without PowerShell: icacls.exe
+ * can only save a DACL to a file, so each one is saved into a fresh folder
+ * created in the profile (the location the check trusts anyway) and narrowed
+ * first, so no other account can put another file in its place; it must be
+ * empty, the same folder and owner-only afterwards. Removed after the check.
+ */
+function openIcaclsScratch(
+  profileDir: string,
+  context: FallbackContext,
+  principal: WindowsAclPrincipal,
+  narrow: NarrowDirectory,
+): { readonly ok: true; readonly dir: string } | { readonly ok: false; readonly failure: string } {
+  let dir: string;
+  try {
+    dir = mkdtempSync(path.win32.join(profileDir, ".causoryn-acl-"));
+  } catch (error) {
+    return {
+      ok: false,
+      failure: `a private folder for the output of icacls.exe could not be created in your user profile (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`,
+    };
+  }
+  const fail = (reason: string): { readonly ok: false; readonly failure: string } => {
+    removeScratch(dir);
+    return { ok: false, failure: `the private folder for the output of icacls.exe ${reason}` };
+  };
+  const identity = directoryIdentity(dir);
+  if (identity === undefined) return fail("was replaced right after it was created");
+  const narrowFailure = narrow(dir, []);
+  if (narrowFailure !== undefined) return fail(`could not be made private (${narrowFailure})`);
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    names = ["?"];
+  }
+  if (names.length > 0) return fail("held entries before it was made private");
+  const after = directoryIdentity(dir);
+  if (after === undefined || after.dev !== identity.dev || after.ino !== identity.ino) return fail("was replaced while it was made private");
+  const own = readOneWithIcacls(dir, context, principal, path.win32.join(dir, "self.acl"));
+  if ("failure" in own) return fail(`could not be checked (${own.failure})`);
+  if (!("sddl" in own) || !evaluateWindowsDataPathSddl(own.sddl, principal, "owner-only").ok) return fail("is not private after narrowing");
+  return { ok: true, dir };
+}
+
+function removeScratch(dir: string): void {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  } catch {
+    // A leftover empty-or-not scratch folder is private to the user; nothing more to do.
+  }
+}
+
+/** A file icacls.exe saved into the scratch folder: a plain file with one name, read once and removed. */
+function takeSavedFile(file: string): Buffer | undefined {
+  try {
+    const entry = lstatSync(file, { bigint: true });
+    if (!entry.isFile() || entry.isSymbolicLink() || entry.nlink !== 1n || entry.size > BigInt(MAX_SAVED_DACL_BYTES)) return undefined;
+    return readFileSync(file);
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      rmSync(file, { force: true });
+    } catch {
+      // Removed with the scratch folder.
+    }
+  }
+}
+
+/** Whether a path exists (links not followed): `missing`, `present`, or the error code. */
+function entryPresence(target: string): "missing" | "present" | { readonly code: string } {
+  try {
+    lstatSync(target);
+    return "present";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "missing" : { code: code ?? "unknown error" };
+  }
+}
+
+/**
+ * One read without PowerShell: `icacls <path> /save <file> /q`, then the
+ * saved DACL. The owner cannot be read this way; the profile rule (applied to
+ * every path first) stands in for it, so the SDDL is judged as owned by the
+ * current user. A failure to start icacls.exe stops the check.
+ */
+function readOneWithIcacls(
+  target: string,
+  context: FallbackContext,
+  principal: WindowsAclPrincipal,
+  file: string,
+): WindowsAclRead | { readonly failure: string } {
+  if (context.icaclsPath === undefined) return { failure: "icacls.exe was not found next to Windows PowerShell" };
+  const presence = entryPresence(target);
+  if (presence === "missing") return { error: "missing" };
+  if (presence !== "present") return { error: "error", type: presence.code };
+  const result = runTool(context, context.icaclsPath, [path.win32.toNamespacedPath(target), "/save", file, "/q"], DEFAULT_TIMEOUT_MS);
+  if (result.error !== undefined || (result.signal !== undefined && result.signal !== null)) {
+    return { failure: describeToolFailure("icacls.exe", result, DEFAULT_TIMEOUT_MS) ?? "icacls.exe failed" };
+  }
+  if (result.status !== 0) {
+    takeSavedFile(file);
+    return entryPresence(target) === "missing" ? { error: "missing" } : { error: "error", type: `icacls.exe exit code ${String(result.status)}` };
+  }
+  const content = takeSavedFile(file);
+  if (content === undefined) return { error: "error", type: "the output of icacls.exe could not be read" };
+  const dacl = parseIcaclsSavedDacl(content);
+  if (dacl === undefined) return { error: "error", type: "icacls.exe saved an unexpected result" };
+  return { sddl: `O:${principal.userSid}${dacl}` };
+}
+
+/** The reads without PowerShell (tier 3); the paths outside the profile are not read. */
+function readWithIcacls(
+  context: FallbackContext,
+  principal: WindowsAclPrincipal,
+  scratch: string | undefined,
+  outsideProfile: ReadonlyMap<number, string>,
+): ReadAll {
+  let counter = 0;
+  return (paths) => {
+    const reads: WindowsAclRead[] = [];
+    for (const [index, target] of paths.entries()) {
+      if (outsideProfile.has(index) || scratch === undefined) {
+        reads.push({ error: "error", type: "outside the user profile" });
+        continue;
+      }
+      counter += 1;
+      const read = readOneWithIcacls(target, context, principal, path.win32.join(scratch, `${String(counter)}.acl`));
+      if ("failure" in read) return { ok: false, failure: read.failure };
+      reads.push(read);
+    }
+    return { ok: true, reads };
+  };
+}
+
+/** Whether a read passes the rule every path must pass before anything is created or narrowed (as tier 1's gate). */
+function passesGate(target: NormalizedTarget, read: WindowsAclRead, principal: WindowsAclPrincipal): boolean {
+  if ("error" in read) return read.error === "missing" && target.rule !== "parent";
+  const rule = target.rule === "parent" ? "parent" : "no-write";
+  return evaluateWindowsDataPathSddl(read.sddl, principal, rule, {
+    volumeRoot: target.rule === "parent" && isVolumeRoot(target.path),
+  }).ok;
+}
+
+interface MutableEntry {
+  before: RawRead;
+  narrowed: boolean;
+  narrowError?: string | undefined;
+  created: boolean;
+  createError?: string | undefined;
+  after?: RawRead | undefined;
+}
+
+type FallbackOutcome =
+  | { readonly ok: true; readonly read: readonly ReadItem[] }
+  | { readonly ok: false; readonly failure: string; readonly fallback?: "icacls" | undefined };
+
+/**
+ * The fallback checks' run, in tier 1's order: read every path; only when
+ * every path passed its gate rule (no-write, or parent), create the missing
+ * directories top down (each narrowed at once) and narrow the owned
+ * directories that are not owner-only yet (or whose index files kept entries
+ * inherited from before), stopping at the first failure; after any change,
+ * read every path again. Narrowing refuses reparse points.
+ */
+function runFallbackCheck(
+  normalized: readonly NormalizedTarget[],
+  apply: boolean,
+  principal: WindowsAclPrincipal,
+  readAll: ReadAll,
+  narrow: NarrowDirectory,
+): FallbackOutcome {
+  const paths = normalized.map((target) => target.path);
+  const first = readAll(paths);
+  if (!first.ok) return first;
+  const reads = first.reads;
+  const gate = normalized.every((target, index) => passesGate(target, reads[index] as WindowsAclRead, principal));
+  const entries: MutableEntry[] = reads.map((before) => ({ before, narrowed: false, created: false }));
+  /** Whether an owned directory holds an index file that fails owner-only only through inherited entries. */
+  const holdsStaleFile = (directory: number): boolean =>
+    normalized.some((target, index) => {
+      if (target.narrow || target.rule !== "owner-only" || indexOfOwnedDirectory(normalized, target.path) !== directory) return false;
+      return keptInheritedEntries({ before: reads[index] as RawRead, narrowed: false, created: false }, principal);
+    });
+  let changed = false;
+  let stopped = false;
+  if (gate && apply) {
+    for (const [index, target] of normalized.entries()) {
+      const before = reads[index] as RawRead;
+      if (!target.create || !("error" in before) || before.error !== "missing") continue;
+      const failure = createNarrowedDirectory(target.path, narrow);
+      changed = true;
+      const entry = entries[index] as MutableEntry;
+      if (failure !== undefined) {
+        entry.createError = failure;
+        stopped = true;
+        break;
+      }
+      entry.created = true;
+    }
+  }
+  if (gate && !stopped) {
+    for (const [index, target] of normalized.entries()) {
+      const before = reads[index] as RawRead;
+      if (!target.narrow || !("sddl" in before)) continue;
+      const ownerOnly = evaluateWindowsDataPathSddl(before.sddl, principal, "owner-only").ok;
+      if (ownerOnly && !holdsStaleFile(index)) continue;
+      const entry = entries[index] as MutableEntry;
+      if (!apply) {
+        // A prediction: say now that a reparse point would not be narrowed.
+        if (!ownerOnly) entry.narrowError = reparsePointRefusal(target.path, false);
+        continue;
+      }
+      const refusal = reparsePointRefusal(target.path, true);
+      if (refusal !== undefined) {
+        entry.narrowError = refusal;
+        break;
+      }
+      const failure = narrow(target.path, foreignExplicitSids(before.sddl, principal));
+      changed = true;
+      if (failure !== undefined) {
+        entry.narrowError = failure;
+        break;
+      }
+      entry.narrowed = true;
+    }
+  }
+  if (changed) {
+    const second = readAll(paths);
+    // No fallback once something changed: the check stops (fail closed).
+    if (!second.ok) return { ok: false, failure: second.failure };
+    second.reads.forEach((read, index) => {
+      (entries[index] as MutableEntry).after = read;
+    });
+  }
+  return { ok: true, read: entries.map((entry) => ({ principal, entry })) };
+}
+
+/**
+ * inspectWindowsAcls for every machine, including locked-down ones: the full
+ * .NET script first (tier 1, method `powershell`); when it reports a
+ * restricted language mode, the ConstrainedLanguage check (tier 2,
+ * `constrained-powershell`: Get-Acl per path); when Windows PowerShell cannot
+ * run at all (selectWindowsAclFallback), or the ConstrainedLanguage script
+ * cannot either, the check without PowerShell (tier 3, `icacls`: icacls.exe
+ * reads each DACL into a private scratch folder; every path must pass
+ * windowsProfileLocationProblem, since the owner cannot be read). Tiers 2 and
+ * 3 take the current user from whoami.exe, judge with the same parser and
+ * rules as tier 1 and, when narrowing is `apply`, create the missing
+ * directories with Node and narrow with icacls.exe (SIDs only, no shell),
+ * refusing to narrow a reparse point. In predict mode they change nothing
+ * (tier 3 only writes its scratch folder). Anything else fails closed, with
+ * the reasons of every tier tried.
+ */
+export function inspectWindowsAclsTiered(
+  targets: readonly (string | WindowsAclTarget)[],
+  options: InspectWindowsAclsTieredOptions,
+): WindowsAclInspection {
+  if (targets.length === 0) return { ok: true, method: "powershell", results: [] };
+  const apply = options.narrowing === "apply";
+  const normalized = targets.map((target) => normalizeTarget(target, apply));
+  const full = runFullLanguageCheck(normalized, options, apply);
+  if (full.ok) return { ok: true, method: "powershell", results: judgeReads(normalized, full.read, apply) };
+  if (full.fallback === undefined) return { ok: false, failure: full.failure };
+  const system32 = system32Of(options.powershellPath);
+  const context: FallbackContext = {
+    run: options.run ?? defaultRunner,
+    env: buildWindowsAclEnvironment(options.powershellPath, options.env ?? process.env),
+    icaclsPath: options.icaclsPath ?? (system32 === undefined ? undefined : path.win32.join(system32, "icacls.exe")),
+    whoamiPath: options.whoamiPath ?? (system32 === undefined ? undefined : path.win32.join(system32, "whoami.exe")),
+  };
+  const user = readCurrentUser(context);
+  if (!user.ok) return { ok: false, failure: `${full.reason}; ${user.failure}` };
+  const { principal } = user;
+  const narrow = narrowWithIcacls(context, principal);
+  let reasons = full.reason;
+  if (full.fallback === "constrained-powershell") {
+    const constrained = runFallbackCheck(normalized, apply, principal, readWithConstrainedPowerShell(options, context), narrow);
+    if (constrained.ok) {
+      return { ok: true, method: "constrained-powershell", results: judgeReads(normalized, constrained.read, apply) };
+    }
+    reasons = `${reasons}; ${constrained.failure}`;
+    if (constrained.fallback !== "icacls") return { ok: false, failure: reasons };
+  }
+  const profileDir = options.profileDir ?? defaultWindowsProfileDir();
+  const outsideProfile = new Map<number, string>();
+  normalized.forEach((target, index) => {
+    const problem = windowsProfileLocationProblem(target.path, profileDir);
+    if (problem !== undefined) outsideProfile.set(index, problem);
+  });
+  let scratch: string | undefined;
+  if (outsideProfile.size < normalized.length && profileDir !== undefined) {
+    const opened = openIcaclsScratch(profileDir, context, principal, narrow);
+    if (!opened.ok) return { ok: false, failure: `${reasons}; ${opened.failure}` };
+    scratch = opened.dir;
+  }
+  try {
+    const outcome = runFallbackCheck(normalized, apply, principal, readWithIcacls(context, principal, scratch, outsideProfile), narrow);
+    if (!outcome.ok) return { ok: false, failure: `${reasons}; ${outcome.failure}` };
+    const results = judgeReads(normalized, outcome.read, apply).map((result, index): WindowsAclPathResult => {
+      const problem = outsideProfile.get(index);
+      return problem === undefined ? result : { state: "refused", reason: problem, outsideProfile: true };
+    });
+    return { ok: true, method: "icacls", results };
+  } finally {
+    if (scratch !== undefined) removeScratch(scratch);
+  }
 }
