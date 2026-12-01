@@ -3,7 +3,17 @@ import { constants as fsConstants, type Stats } from "node:fs";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
-import type { PreflightSourceRevision } from "./manifest.js";
+import type {
+  SourceRevision,
+  SourceRevisionReader,
+  SourceRevisionResolution,
+} from "@causoryn/domain/ports";
+
+export type {
+  SourceRevision,
+  SourceRevisionReader,
+  SourceRevisionResolution,
+};
 
 /**
  * sourceRevision çözümleyici — sprint-5 D4 (TŞ v2.1 §10.3
@@ -121,14 +131,6 @@ async function checkComponentsBelowRoot(realRoot: string, target: string): Promi
  * örüntüsüyle aynı ilke). Eşleşmeyen her ad reddedilir.
  */
 const SAFE_REF_NAME_PATTERN = /^refs\/[A-Za-z0-9._/-]{1,240}$/;
-
-/** resolveSourceRevision sonucu: revizyon + dürüst sınırlama notları. */
-export interface SourceRevisionResolution {
-  /** Git deposu çözülebildiyse kayıt; aksi halde undefined. */
-  readonly sourceRevision: PreflightSourceRevision | undefined;
-  /** Neden revizyon/dirty eksikse onu söyleyen notlar (deterministik sırada). */
-  readonly limitations: readonly string[];
-}
 
 /** Kod noktası sıralaması (localeCompare ASLA yok — TŞ §8 invariant vi). */
 function cmpTr(a: string, b: string): number {
@@ -415,5 +417,15 @@ export async function resolveSourceRevision(
   return {
     sourceRevision: { kind: "working-tree", head },
     limitations: [DIRTY_NOT_DETERMINED_NOTE],
+  };
+}
+
+/**
+ * Creates a read-only {@link SourceRevisionReader} port adapter backed by
+ * bounded direct `.git` metadata file reads (zero subprocesses).
+ */
+export function createSourceRevisionReader(): SourceRevisionReader {
+  return {
+    resolveSourceRevision,
   };
 }

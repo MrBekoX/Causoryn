@@ -11,8 +11,9 @@ import {
   type DiscoveryOutput,
   type ServiceAnchor,
 } from "@causoryn/contracts";
+import { canonicalJson, sha256Hex, utf8Encode, type JsonValue } from "@causoryn/domain";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
-  GraphRepositoryError,
   traceBusinessFlow as traceBusinessFlowCore,
   type FlowTrace,
 } from "@causoryn/graph";
@@ -20,12 +21,12 @@ import {
   PreflightError,
   buildPreflightManifest,
   deriveTestPlan as deriveTestPlanCore,
-  resolveSourceRevision,
   type PreflightManifest,
   type TestPlanResult,
 } from "@causoryn/preflight";
-import { canonicalJson, sha256Hex, utf8Encode, type JsonValue } from "@causoryn/domain";
 import { z } from "zod";
+
+import { createSourceRevisionReader } from "./composition/index.js";
 
 import { CausorynToolError, type CausorynToolErrorCode } from "./errors.js";
 import { buildEnvelope, type Envelope } from "./envelope.js";
@@ -1051,7 +1052,7 @@ export async function preflightChange(
   // sourceRevision: SALT-OKUNUR dosya okumasıyla HEAD çözümü (komut
   // çalıştırma YOK — kırmızı çizgi 3'ün en katı yorumu). Git'siz workspace
   // hata DEĞİLDİR: limitation ile manifest üretilir.
-  const revision = await resolveSourceRevision(root);
+  const revision = await createSourceRevisionReader().resolveSourceRevision(root);
 
   const hostLimitations: string[] = [...revision.limitations];
   let plan: TestPlanResult | undefined;

@@ -7,7 +7,7 @@ import type {
   SnapshotGraph,
 } from "@causoryn/domain";
 
-import { GraphRepositoryError } from "./errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 
 function normalizePosixPath(value: string): string {
   const normalized = value.replace(/\\/g, "/");

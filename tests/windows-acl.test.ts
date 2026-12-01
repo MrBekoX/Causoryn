@@ -2,11 +2,10 @@
  * Windows data-path ACL policy (F41 / F48 on Windows).
  *
  * The SDDL parser, the write-access policy and the PowerShell output handling
- * are pure, so this suite runs on every platform, against both copies of the
- * module (packages/mcp-server/src/windows-acl.ts for the server and
- * packages/causoryn/src/windows-acl.ts for `causoryn doctor`), which must stay
- * identical below their header comment. The real-PowerShell cases run on
- * Windows only.
+ * are pure, so this suite runs on every platform against the single-source
+ * `@causoryn/workspace/security` implementation (asserting the removed legacy
+ * copies in `packages/mcp-server` and `packages/causoryn` no longer exist on
+ * disk). The real-PowerShell cases run on Windows only.
  *
  * The SIDs below are synthetic (S-1-5-21-111-222-333-<rid>); the descriptors
  * are shaped like the ones measured with Get-Acl / GetAccessControl on
@@ -14,19 +13,22 @@
  * entry, a new folder at a drive root).
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import * as cliCopy from "../packages/causoryn/src/windows-acl.js";
-import * as serverCopy from "../packages/mcp-server/src/windows-acl.js";
+import * as windowsAcl from "@causoryn/workspace/security";
 import { isOwnerOnlyDirectoryDacl, makeOwnerOnlyDirectory, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 const IS_WIN = process.platform === "win32";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const COPIES = ["packages/mcp-server/src/windows-acl.ts", "packages/causoryn/src/windows-acl.ts"] as const;
+const CANONICAL_SOURCE = "packages/workspace/src/security/windows-acl.ts";
+const REMOVED_DUPLICATES = [
+  "packages/mcp-server/src/windows-acl.ts",
+  "packages/causoryn/src/windows-acl.ts",
+] as const;
 
 const ME = "S-1-5-21-111-222-333-1001";
 const OTHER_USER = "S-1-5-21-111-222-333-1002";
@@ -35,26 +37,16 @@ const PRINCIPAL = { userSid: ME, userToken: ME } as const;
 
 const PRIVATE_ACES = `(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;${ME})`;
 
-/** Source text after the leading header comment, with normalized line endings. */
-function codeBelowHeader(relativePath: string): string {
-  const text = readFileSync(path.join(REPO_ROOT, relativePath), "utf8").replace(/\r\n/g, "\n");
-  const headerEnd = text.indexOf("*/\n");
-  expect(text.startsWith("/**")).toBe(true);
-  expect(headerEnd).toBeGreaterThan(0);
-  return text.slice(headerEnd + 3);
-}
-
-describe("windows-acl copies", () => {
-  it("are identical below their header comment", () => {
-    const [reference, other] = COPIES.map((copy) => codeBelowHeader(copy));
-    expect(other, `${COPIES[1]} differs from ${COPIES[0]}`).toBe(reference);
+describe("windows-acl single source (@causoryn/workspace/security)", () => {
+  it("keeps the canonical module in @causoryn/workspace/security and removes legacy duplicate files", () => {
+    expect(existsSync(path.join(REPO_ROOT, CANONICAL_SOURCE))).toBe(true);
+    for (const removed of REMOVED_DUPLICATES) {
+      expect(existsSync(path.join(REPO_ROOT, removed)), `${removed} must be deleted`).toBe(false);
+    }
   });
 });
 
-for (const [label, impl] of [
-  ["server copy", serverCopy],
-  ["cli copy", cliCopy],
-] as const) {
+for (const [label, impl] of [["@causoryn/workspace/security", windowsAcl]] as const) {
   const evaluate = (sddl: string, principal: { userSid: string; userToken?: string } = PRINCIPAL) =>
     impl.evaluateWindowsDataPathSddl(sddl, principal);
   const expectRefused = (sddl: string, ...fragments: string[]): string => {
@@ -1042,7 +1034,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     const grant = spawnSync(icacls, [openDir, "/grant", "*S-1-5-11:(OI)(CI)M"], { shell: false, windowsHide: true });
     expect(grant.status).toBe(0);
 
-    const inspection = serverCopy.inspectWindowsAcls(
+    const inspection = windowsAcl.inspectWindowsAcls(
       [privateDir, file, path.join(base, "missing"), openDir],
       { powershellPath },
     );
@@ -1065,7 +1057,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       COR_PROFILER_PATH: path.join(base, "no-such-profiler.dll"),
       PSModulePath: path.join(base, "no-such-modules"),
     };
-    expect(serverCopy.inspectWindowsAcls([single], { powershellPath, env })).toEqual({
+    expect(windowsAcl.inspectWindowsAcls([single], { powershellPath, env })).toEqual({
       ok: true,
       results: [{ state: "private" }],
     });
@@ -1081,9 +1073,9 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     expect(spawnSync(icacls, [sibling, "/grant", "*S-1-5-32-545:(OI)(CI)RX"], { shell: false, windowsHide: true }).status).toBe(0);
     expect(spawnSync(icacls, [`\\\\?\\${dotted}`, "/grant", "*S-1-1-0:(OI)(CI)RX"], { shell: false, windowsHide: true }).status).toBe(0);
     const siblingBefore = readWindowsSddl(sibling).sddl;
-    const predicted = serverCopy.inspectWindowsAcls([{ path: dotted, narrow: true }], { powershellPath });
+    const predicted = windowsAcl.inspectWindowsAcls([{ path: dotted, narrow: true }], { powershellPath });
     expect(predicted).toEqual({ ok: true, results: [{ state: "needs-narrowing" }] });
-    const applied = cliCopy.inspectWindowsAcls([{ path: dotted, narrow: true }], { powershellPath, narrowing: "apply" });
+    const applied = windowsAcl.inspectWindowsAcls([{ path: dotted, narrow: true }], { powershellPath, narrowing: "apply" });
     expect(applied).toEqual({ ok: true, results: [{ state: "private", narrowed: true }] });
     expect(readWindowsSddl(sibling).sddl).toBe(siblingBefore);
     expect(isOwnerOnlyDirectoryDacl(readWindowsSddl(`\\\\?\\${dotted}`))).toBe(true);
@@ -1092,7 +1084,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
   describe("reparse points met while narrowing", () => {
     /** The script's reparse-tag part: from the cloud-tag constants up to Set-OwnerOnly. */
     const reparsePart = (): string => {
-      const script = serverCopy.WINDOWS_ACL_SCRIPT;
+      const script = windowsAcl.WINDOWS_ACL_SCRIPT;
       const start = script.indexOf("$cloudTagMask");
       const end = script.indexOf("function Set-OwnerOnly");
       expect(start).toBeGreaterThan(0);
@@ -1105,7 +1097,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
         ["-NoProfile", "-NonInteractive", "-NoLogo", "-ExecutionPolicy", "Bypass", "-Command", `$ErrorActionPreference = 'Stop'\n$PSModuleAutoLoadingPreference = 'None'\n$reparseType = $null\n${reparsePart()}\n${body}`],
         {
           // The same minimal environment as the server's run (the CodeDom compiler needs TEMP only).
-          env: { ...serverCopy.buildWindowsAclEnvironment(powershellPath), ...extraEnv },
+          env: { ...windowsAcl.buildWindowsAclEnvironment(powershellPath), ...extraEnv },
           encoding: "latin1",
           shell: false,
           windowsHide: true,
@@ -1177,7 +1169,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       // GitHub runner it is already owner-only); /L applies the grant to the link itself.
       expect(spawnSync(icacls, [junction, "/grant", "*S-1-5-32-545:(RX)", "/L"], { shell: false, windowsHide: true }).status).toBe(0);
       const before = readWindowsSddl(target).sddl;
-      const inspection = serverCopy.inspectWindowsAcls([{ path: junction, narrow: true }], { powershellPath, narrowing: "apply" });
+      const inspection = windowsAcl.inspectWindowsAcls([{ path: junction, narrow: true }], { powershellPath, narrowing: "apply" });
       expect(inspection.ok).toBe(true);
       expect(JSON.stringify(inspection.ok ? inspection.results[0] : undefined)).toContain("a reparse point with tag 0xa0000003");
       expect(readWindowsSddl(target).sddl).toBe(before);
@@ -1188,7 +1180,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     let deep = path.join(base, "long");
     while (deep.length <= 300) deep = path.join(deep, "x".repeat(16));
     mkdirSync(deep, { recursive: true });
-    expect(serverCopy.inspectWindowsAcls([deep], { powershellPath })).toEqual({ ok: true, results: [{ state: "private" }] });
+    expect(windowsAcl.inspectWindowsAcls([deep], { powershellPath })).toEqual({ ok: true, results: [{ state: "private" }] });
   });
 
   it("accepts an inherit-only CREATOR OWNER entry (as on folders at a drive root) instead of failing the run", () => {
@@ -1198,18 +1190,18 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       spawnSync(icacls, [creatorOwner, "/grant", "*S-1-3-0:(OI)(CI)(IO)F"], { shell: false, windowsHide: true }).status,
     ).toBe(0);
     expect(readWindowsSddl(creatorOwner).aces).toContain("A;OICIIO;FA;;;CO");
-    expect(serverCopy.inspectWindowsAcls([creatorOwner], { powershellPath })).toEqual({ ok: true, results: [{ state: "private" }] });
-    expect(cliCopy.inspectWindowsAcls([creatorOwner], { powershellPath })).toEqual({ ok: true, results: [{ state: "private" }] });
+    expect(windowsAcl.inspectWindowsAcls([creatorOwner], { powershellPath })).toEqual({ ok: true, results: [{ state: "private" }] });
+    expect(windowsAcl.inspectWindowsAcls([creatorOwner], { powershellPath })).toEqual({ ok: true, results: [{ state: "private" }] });
   });
 
   it("handles a single path (the script's JSON keeps a one-element result array)", () => {
     const single = path.join(base, "single");
     mkdirSync(single);
-    expect(serverCopy.inspectWindowsAcls([single], { powershellPath })).toEqual({
+    expect(windowsAcl.inspectWindowsAcls([single], { powershellPath })).toEqual({
       ok: true,
       results: [{ state: "private" }],
     });
-    expect(cliCopy.inspectWindowsAcls([path.join(base, "absent")], { powershellPath })).toEqual({
+    expect(windowsAcl.inspectWindowsAcls([path.join(base, "absent")], { powershellPath })).toEqual({
       ok: true,
       results: [{ state: "missing" }],
     });
@@ -1238,7 +1230,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     expect(initial.aces.some((ace) => ace.endsWith(";;;BU"))).toBe(true);
 
     // predict (the default, doctor): nothing changes.
-    const predicted = serverCopy.inspectWindowsAcls(targets, { powershellPath });
+    const predicted = windowsAcl.inspectWindowsAcls(targets, { powershellPath });
     expect(predicted.ok, predicted.ok ? "" : predicted.failure).toBe(true);
     if (!predicted.ok) return;
     expect(predicted.results.slice(0, 2)).toEqual([{ state: "needs-narrowing" }, { state: "private" }]);
@@ -1246,7 +1238,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     expect(readWindowsSddl(owned).sddl).toBe(initial.sddl);
 
     // Another path fails the no-write rule: nothing is narrowed.
-    const gated = cliCopy.inspectWindowsAcls([...targets, open], { powershellPath, narrowing: "apply" });
+    const gated = windowsAcl.inspectWindowsAcls([...targets, open], { powershellPath, narrowing: "apply" });
     expect(gated.ok).toBe(true);
     if (!gated.ok) return;
     expect(gated.results[0]).toMatchObject({ state: "refused" });
@@ -1254,7 +1246,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     expect(readWindowsSddl(owned).sddl).toBe(initial.sddl);
 
     // apply (the server): narrowed in the same run, the file's inherited entries follow, its own entry stays.
-    const applied = serverCopy.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply" });
+    const applied = windowsAcl.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply" });
     expect(applied.ok, applied.ok ? "" : applied.failure).toBe(true);
     if (!applied.ok) return;
     expect(applied.results.slice(0, 2)).toEqual([{ state: "private", narrowed: true }, { state: "private" }]);
@@ -1267,7 +1259,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     expect(readWindowsSddl(extra).aces).toContain("A;;FR;;;WD");
 
     // Already owner-only: nothing more to do.
-    const again = serverCopy.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply" });
+    const again = windowsAcl.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply" });
     expect(again.ok && again.results.slice(0, 2)).toEqual([{ state: "private" }, { state: "private" }]);
   });
 
@@ -1284,7 +1276,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
     const inner = path.join(created, "data");
     const apply = { powershellPath, narrowing: "apply" as const };
     const chain = [{ path: driveRootLike, rule: "parent" as const }, { path: created, create: true }, { path: inner, create: true }];
-    const result = serverCopy.inspectWindowsAcls(chain, apply);
+    const result = windowsAcl.inspectWindowsAcls(chain, apply);
     expect(result).toEqual({
       ok: true,
       results: [{ state: "private" }, { state: "private", created: true }, { state: "private", created: true }],
@@ -1306,7 +1298,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       mkdirSync(folder);
       grant(folder, "/grant", rights);
       const target = path.join(folder, "new");
-      const refused = cliCopy.inspectWindowsAcls([{ path: folder, rule: "parent" }, { path: target, create: true }], apply);
+      const refused = windowsAcl.inspectWindowsAcls([{ path: folder, rule: "parent" }, { path: target, create: true }], apply);
       expect(refused.ok, name).toBe(true);
       if (!refused.ok) continue;
       expect(JSON.stringify(refused.results[0]), name).toContain("delete or rename it");
@@ -1316,7 +1308,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
 
     // The root of the volume that holds the test directory passes the parent rule (DELETE on a root is harmless).
     const volumeRoot = path.parse(base).root;
-    expect(serverCopy.inspectWindowsAcls([{ path: volumeRoot, rule: "parent" }], { powershellPath })).toEqual({
+    expect(windowsAcl.inspectWindowsAcls([{ path: volumeRoot, rule: "parent" }], { powershellPath })).toEqual({
       ok: true,
       results: [{ state: "private" }],
     });
@@ -1359,11 +1351,11 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       { path: owned, narrow: true },
       { path: graph, rule: "owner-only" as const },
     ];
-    expect(cliCopy.inspectWindowsAcls(targets, { powershellPath })).toEqual({
+    expect(windowsAcl.inspectWindowsAcls(targets, { powershellPath })).toEqual({
       ok: true,
       results: [{ state: "needs-narrowing" }, { state: "private" }],
     });
-    expect(serverCopy.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply" })).toEqual({
+    expect(windowsAcl.inspectWindowsAcls(targets, { powershellPath, narrowing: "apply" })).toEqual({
       ok: true,
       results: [{ state: "private", narrowed: true }, { state: "private" }],
     });
@@ -1388,7 +1380,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
       });
       return { status: result.status, stdout: result.stdout ?? "", error: result.error, signal: result.signal };
     };
-    expect(serverCopy.inspectWindowsAcls([base], { powershellPath, run })).toEqual({
+    expect(windowsAcl.inspectWindowsAcls([base], { powershellPath, run })).toEqual({
       ok: false,
       failure:
         "Windows PowerShell runs in ConstrainedLanguage mode (AppLocker or WDAC script enforcement), so Causoryn cannot check the data directory ACL on this machine",
@@ -1396,7 +1388,7 @@ describe.runIf(IS_WIN)("inspectWindowsAcls against the real PowerShell (Windows)
   });
 
   it("fails closed when PowerShell does not exist at the given path", () => {
-    const inspection = serverCopy.inspectWindowsAcls([base], {
+    const inspection = windowsAcl.inspectWindowsAcls([base], {
       powershellPath: path.join(base, "no-such-powershell.exe"),
     });
     expect(inspection.ok).toBe(false);

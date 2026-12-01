@@ -37,7 +37,7 @@ import {
   createCausorynMcpServer,
 } from "../src/index.js";
 import type { CausorynContext } from "../src/index.js";
-import { GraphRepositoryError } from "@causoryn/graph";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import { graphErrorToToolError } from "../src/services-architecture.js";
 
 const REPO_ROOT = path.resolve(

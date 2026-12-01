@@ -17,13 +17,18 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import * as cliCopy from "../packages/causoryn/src/windows-acl.js";
-import * as serverCopy from "../packages/mcp-server/src/windows-acl.js";
+import * as windowsAcl from "@causoryn/workspace/security";
 import { isOwnerOnlyDirectoryDacl, makeOwnerOnlyDirectory, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 const IS_WIN = process.platform === "win32";
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const REMOVED_ACL_DUPLICATES = [
+  "packages/mcp-server/src/windows-acl.ts",
+  "packages/causoryn/src/windows-acl.ts",
+] as const;
 
 const ME = "S-1-5-21-111-222-333-1001";
 const BUILTIN_ADMIN = "S-1-5-21-111-222-333-500";
@@ -37,10 +42,15 @@ const AU_MODIFY = `O:${ME}D:AI(A;OICIID;0x1301bf;;;AU)(A;OICIID;FA;;;SY)(A;OICII
 const utf16 = (text: string, bom = false): Buffer =>
   Buffer.concat([bom ? Buffer.from([0xff, 0xfe]) : Buffer.alloc(0), Buffer.from(text, "utf16le")]);
 
-for (const [label, impl] of [
-  ["server copy", serverCopy],
-  ["cli copy", cliCopy],
-] as const) {
+describe("windows-acl fallback single source (@causoryn/workspace/security)", () => {
+  it("confirms legacy duplicate windows-acl files no longer exist on disk", () => {
+    for (const rel of REMOVED_ACL_DUPLICATES) {
+      expect(existsSync(path.join(REPO_ROOT, rel)), `${rel} must be deleted`).toBe(false);
+    }
+  });
+});
+
+for (const [label, impl] of [["@causoryn/workspace/security", windowsAcl]] as const) {
   describe(`whoami /user /fo csv /nh parsing (${label})`, () => {
     it("takes the SID column only, whatever the (localized) name in the first column", () => {
       expect(impl.parseWhoamiUserSid(`"desktop-abc\\user","${ME}"\r\n`)).toBe(ME);
@@ -473,7 +483,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
   const grant = (target: string, ...args: string[]): void => {
     expect(spawnSync(icaclsPath, [target, ...args], { shell: false, windowsHide: true }).status, args.join(" ")).toBe(0);
   };
-  type Runner = NonNullable<Parameters<typeof serverCopy.inspectWindowsAclsTiered>[1]["run"]>;
+  type Runner = NonNullable<Parameters<typeof windowsAcl.inspectWindowsAclsTiered>[1]["run"]>;
   const realRun: Runner = (executable, args, runOptions) => {
     const result = spawnSync(executable, [...args], {
       cwd: runOptions.cwd,
@@ -516,7 +526,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       makeOwnerOnlyDirectory(privateDir);
       mkdirSync(openDir);
       grant(openDir, "/grant", "*S-1-5-11:(OI)(CI)M");
-      const inspection = serverCopy.inspectWindowsAclsTiered(
+      const inspection = windowsAcl.inspectWindowsAclsTiered(
         [{ path: privateDir, narrow: true }, openDir, path.join(base, "t2-absent")],
         options(),
       );
@@ -547,7 +557,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
         { path: graph, rule: "owner-only" as const },
       ];
       const before = readWindowsSddl(owned).sddl;
-      expect(cliCopy.inspectWindowsAclsTiered(targets, options())).toEqual({
+      expect(windowsAcl.inspectWindowsAclsTiered(targets, options())).toEqual({
         ok: true,
         method: "constrained-powershell",
         results: [{ state: "needs-narrowing" }, { state: "needs-narrowing" }, { state: "private" }],
@@ -558,11 +568,11 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       const open = path.join(base, "t2-open-gate");
       mkdirSync(open);
       grant(open, "/grant", "*S-1-5-11:(OI)(CI)M");
-      const gated = serverCopy.inspectWindowsAclsTiered([...targets, open], options("apply"));
+      const gated = windowsAcl.inspectWindowsAclsTiered([...targets, open], options("apply"));
       expect(gated.ok && gated.results[0]).toMatchObject({ state: "refused" });
       expect(readWindowsSddl(owned).sddl).toBe(before);
 
-      const applied = serverCopy.inspectWindowsAclsTiered(targets, options("apply"));
+      const applied = windowsAcl.inspectWindowsAclsTiered(targets, options("apply"));
       expect(applied).toEqual({
         ok: true,
         method: "constrained-powershell",
@@ -581,7 +591,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       makeOwnerOnlyDirectory(parent);
       const created = path.join(parent, "new");
       const inner = path.join(created, "inner");
-      const result = serverCopy.inspectWindowsAclsTiered(
+      const result = windowsAcl.inspectWindowsAclsTiered(
         [{ path: parent, rule: "parent" }, { path: created, create: true }, { path: inner, create: true }],
         options("apply"),
       );
@@ -602,7 +612,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       // The junction's own descriptor must need narrowing too (/L applies the grant to the link itself).
       grant(junction, "/grant", "*S-1-5-32-545:(RX)", "/L");
       const before = readWindowsSddl(target).sddl;
-      const result = serverCopy.inspectWindowsAclsTiered([{ path: junction, narrow: true }], options("apply"));
+      const result = windowsAcl.inspectWindowsAclsTiered([{ path: junction, narrow: true }], options("apply"));
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.results[0]).toMatchObject({ state: "refused" });
@@ -618,10 +628,10 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       makeOwnerOnlyDirectory(dir);
       // The first run reports ConstrainedLanguage; the second one (the Get-Acl script) exits 1 with no output.
       const run: Runner = (executable, args, runOptions) =>
-        executable === powershellPath && args.at(-1) === serverCopy.WINDOWS_ACL_CONSTRAINED_SCRIPT
+        executable === powershellPath && args.at(-1) === windowsAcl.WINDOWS_ACL_CONSTRAINED_SCRIPT
           ? { status: 1, stdout: "" }
           : constrainedRun(executable, args, runOptions);
-      const inspection = serverCopy.inspectWindowsAclsTiered([dir], { powershellPath, run, profileDir: anchor });
+      const inspection = windowsAcl.inspectWindowsAclsTiered([dir], { powershellPath, run, profileDir: anchor });
       expect(inspection).toEqual({ ok: true, method: "icacls", results: [{ state: "private" }] });
     });
 
@@ -629,7 +639,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       const paths = Array.from({ length: 6 }, (_, i) => path.join(base, `t2-time-${String(i)}`));
       for (const dir of paths) mkdirSync(dir);
       const started = process.hrtime.bigint();
-      const inspection = serverCopy.inspectWindowsAclsTiered(paths, options());
+      const inspection = windowsAcl.inspectWindowsAclsTiered(paths, options());
       const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
       expect(inspection.ok).toBe(true);
       // Two PowerShell runs (the full-language one stops at its first line) and whoami; generous bound for CI.
@@ -655,13 +665,13 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
         { path: graph, rule: "owner-only" as const },
       ];
       const before = readWindowsSddl(owned).sddl;
-      expect(serverCopy.inspectWindowsAclsTiered(targets, options("predict"))).toEqual({
+      expect(windowsAcl.inspectWindowsAclsTiered(targets, options("predict"))).toEqual({
         ok: true,
         method: "icacls",
         results: [{ state: "private" }, { state: "needs-narrowing" }, { state: "private" }],
       });
       expect(readWindowsSddl(owned).sddl).toBe(before);
-      expect(cliCopy.inspectWindowsAclsTiered(targets, options("apply"))).toEqual({
+      expect(windowsAcl.inspectWindowsAclsTiered(targets, options("apply"))).toEqual({
         ok: true,
         method: "icacls",
         results: [{ state: "private" }, { state: "private", narrowed: true }, { state: "private" }],
@@ -675,7 +685,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       mkdirSync(inside);
       grant(inside, "/grant", "*S-1-5-32-545:(OI)(CI)RX");
       const insideBefore = readWindowsSddl(inside).sddl;
-      const refused = serverCopy.inspectWindowsAclsTiered([outside, { path: inside, narrow: true }], options("apply"));
+      const refused = windowsAcl.inspectWindowsAclsTiered([outside, { path: inside, narrow: true }], options("apply"));
       expect(refused.ok).toBe(true);
       if (!refused.ok) return;
       expect(refused.results[0]).toMatchObject({ state: "refused", outsideProfile: true });
@@ -692,7 +702,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       makeOwnerOnlyDirectory(anchor);
       const created = path.join(anchor, ".causoryn");
       const workspaces = path.join(created, "workspaces");
-      const result = serverCopy.inspectWindowsAclsTiered(
+      const result = windowsAcl.inspectWindowsAclsTiered(
         [{ path: anchor, rule: "parent" }, { path: created, create: true }, { path: workspaces, create: true }],
         { powershellPath, run: blockedRun, profileDir: anchor, narrowing: "apply" },
       );
@@ -723,13 +733,13 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
         grant(owned, "/grant", "*S-1-5-32-545:(OI)(CI)RX");
         const before = readWindowsSddl(owned).sddl;
         // The full check reads the owner and accepts the data directory itself.
-        expect(serverCopy.inspectWindowsAclsTiered([data], { powershellPath })).toEqual({
+        expect(windowsAcl.inspectWindowsAclsTiered([data], { powershellPath })).toEqual({
           ok: true,
           method: "powershell",
           results: [{ state: "private" }],
         });
         for (const narrowing of ["predict", "apply"] as const) {
-          const inspection = serverCopy.inspectWindowsAclsTiered([data, { path: owned, narrow: true }], {
+          const inspection = windowsAcl.inspectWindowsAclsTiered([data, { path: owned, narrow: true }], {
             powershellPath,
             run: blockedRun,
             profileDir: anchor,
@@ -759,12 +769,12 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       makeOwnerOnlyDirectory(dir);
       grant(dir, "/grant", "*S-1-3-4:(OI)(CI)M");
       // The full check reads the owner (the current user or Administrators), whom OWNER RIGHTS then names.
-      expect(serverCopy.inspectWindowsAclsTiered([dir], { powershellPath })).toEqual({
+      expect(windowsAcl.inspectWindowsAclsTiered([dir], { powershellPath })).toEqual({
         ok: true,
         method: "powershell",
         results: [{ state: "private" }],
       });
-      const inspection = serverCopy.inspectWindowsAclsTiered([dir], { powershellPath, run: blockedRun, profileDir: anchor });
+      const inspection = windowsAcl.inspectWindowsAclsTiered([dir], { powershellPath, run: blockedRun, profileDir: anchor });
       expect(inspection.ok).toBe(true);
       if (!inspection.ok) return;
       expect(inspection.method).toBe("icacls");
@@ -780,7 +790,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       const outside = path.join(base, "t3-read-only-outside");
       mkdirSync(outside);
       const options = { powershellPath, run: blockedRun, profileDir: anchor, icaclsScratch: false };
-      const inspection = serverCopy.inspectWindowsAclsTiered([dir], options);
+      const inspection = windowsAcl.inspectWindowsAclsTiered([dir], options);
       expect(inspection.ok).toBe(false);
       if (!inspection.ok) {
         expect(inspection.method).toBe("icacls");
@@ -788,7 +798,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       }
       expect(readdirSync(anchor)).toEqual(["data"]);
       // A path outside the profile needs no read: its verdict is known without writing anything.
-      expect(cliCopy.inspectWindowsAclsTiered([outside], options)).toMatchObject({
+      expect(windowsAcl.inspectWindowsAclsTiered([outside], options)).toMatchObject({
         ok: true,
         method: "icacls",
         results: [{ state: "refused", outsideProfile: true }],
@@ -799,7 +809,7 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       const anchor = path.join(base, "t3-no-whoami");
       mkdirSync(anchor);
       const whoamiPath = path.join(base, "no-such-whoami.exe");
-      const inspection = serverCopy.inspectWindowsAclsTiered([anchor], {
+      const inspection = windowsAcl.inspectWindowsAclsTiered([anchor], {
         powershellPath,
         run: blockedRun,
         profileDir: anchor,
@@ -818,8 +828,8 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
       try {
         process.env["USERPROFILE"] = path.join(base, "spoofed-profile");
         expect(os.homedir()).toBe(path.join(base, "spoofed-profile"));
-        expect(serverCopy.defaultWindowsProfileDir()).toBe(os.userInfo().homedir);
-        expect(serverCopy.defaultWindowsProfileDir()).not.toBe(path.join(base, "spoofed-profile"));
+        expect(windowsAcl.defaultWindowsProfileDir()).toBe(os.userInfo().homedir);
+        expect(windowsAcl.defaultWindowsProfileDir()).not.toBe(path.join(base, "spoofed-profile"));
       } finally {
         if (saved === undefined) delete process.env["USERPROFILE"];
         else process.env["USERPROFILE"] = saved;
@@ -842,7 +852,7 @@ describe("fallback gate: what the parent passes on to a directory created in it"
   // A user profile: only the user, SYSTEM and Administrators; another group may read.
   const profile = `O:${me}G:${me}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${me})(A;OICI;0x1200a9;;;S-1-5-32-545)`;
 
-  for (const [label, impl] of [["server copy", serverCopy], ["cli copy", cliCopy]] as const) {
+  for (const [label, impl] of [["@causoryn/workspace/security", windowsAcl]] as const) {
     it(`${label}: tier 1 accepts a drive root as the parent; the fallback gate refuses it`, () => {
       expect(impl.evaluateWindowsDataPathSddl(driveRoot, principal, "parent", { volumeRoot: true }).ok).toBe(true);
       const fallback = impl.evaluateWindowsDataPathSddl(driveRoot, principal, "parent", { volumeRoot: true, inheritedByNewEntries: true });

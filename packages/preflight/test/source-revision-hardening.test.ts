@@ -36,7 +36,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return { ...wrapped, default: wrapped };
 });
 
-const { resolveSourceRevision } = await import("../src/source-revision.js");
+const { resolveSourceRevision } = await import("@causoryn/workspace/io");
 
 const execFile = promisify(execFileCallback);
 

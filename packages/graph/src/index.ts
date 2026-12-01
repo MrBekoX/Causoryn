@@ -7,20 +7,23 @@
  * gerçekleme `packages/storage-sqlite` altındadır. Snapshot okuma
  * sorguları/traversal bu paketin sonraki dilimlerinde gelir.
  */
-export { GraphRepositoryError } from "./errors.js";
-export { deriveBuildId } from "./build-id.js";
-export type { BuildIdInput } from "./build-id.js";
-export { finalizeSnapshotGraph } from "./finalize.js";
-export type { BuildContent, SnapshotMetaInput } from "./finalize.js";
-export {
-  nodeIdentityRelativePath,
-  requireNonEmptyField,
-  requireTimestamp,
-  validateEdgeIdentity,
-  validateEdgeShape,
-  validateEvidence,
-  validateNode,
-} from "./validation.js";
+export { GraphRepositoryError } from "@causoryn/domain/ports";
+export type {
+  FileRecord,
+  GraphRepository,
+  PruneSnapshotsResult,
+  PublishableState,
+  SnapshotBuildInfo,
+  SnapshotBuildInput,
+  SnapshotMetaSummary,
+  SnapshotRead,
+  SymbolIndexEntry,
+  SymbolSearchHit,
+  SymbolSearchStore,
+  WorkspaceLanguageCoverageMeta,
+  WorkspaceRecord,
+  WorkspaceSummaryMeta,
+} from "@causoryn/domain/ports";
 export { InMemoryGraphRepository } from "./memory-repository.js";
 export { generateOnboarding, ONBOARDING_LIMIT_CEILINGS } from "./onboarding.js";
 export type {
@@ -104,44 +107,6 @@ export type {
   RenameMatch,
   UncertainMatch,
 } from "./compare.js";
-export {
-  assertValidBlobPath,
-  assertValidGitRef,
-  GIT_DEV_NULL,
-  readGitBlob,
-  readGitTree,
-  resolveGitCommitRef,
-  runGit,
-  WORKING_TREE_REF,
-} from "./git-read.js";
-export type {
-  GitTreeEntry,
-  GitTreeEntryType,
-  ReadGitTreeOptions,
-  RunGitOptions,
-} from "./git-read.js";
-// git's own config syntax (config.c subset, fail closed), shared with the
-// workspace ignore discovery that reads core.ignorecase (Claude Security F44).
-export { parseGitConfig } from "./git-repository-layout.js";
-export type { GitConfigEntry } from "./git-repository-layout.js";
-// Absolute `%SystemRoot%\System32\<tool>` path (the server's Windows ACL check starts PowerShell with it).
-export { resolveWindowsSystemExecutable } from "./executable-resolution.js";
-export type {
-  FileRecord,
-  GraphRepository,
-  PruneSnapshotsResult,
-  PublishableState,
-  SnapshotBuildInfo,
-  SnapshotBuildInput,
-  SnapshotMetaSummary,
-  SnapshotRead,
-  SymbolIndexEntry,
-  SymbolSearchHit,
-  SymbolSearchStore,
-  WorkspaceLanguageCoverageMeta,
-  WorkspaceRecord,
-  WorkspaceSummaryMeta,
-} from "./repository.js";
 // Architecture Guard çekirdeği — sprint-3 C2 (TŞ §12). findViolations saf
 // motordur; MCP zarfı mcp-server katmanındadır.
 export {
@@ -190,11 +155,6 @@ export {
   AGENT_CONTEXT_LIMIT_CEILINGS,
   generateAgentContext,
 } from "./agent-context.js";
-export {
-  buildSafeFts5OrQuery,
-  buildSymbolFtsDocument,
-  tokenizeSymbolText,
-} from "./symbol-tokens.js";
 export type {
   AgentContextAppliedLimits,
   AgentContextInput,
@@ -336,9 +296,11 @@ export type {
   BuildArchitectureTimelineInput,
   BuildTimelineViolationTrendInput,
   ReadTimelinePointOptions,
+  ReconstructFileContentSetOptions,
   TimelineChangeSummary,
   TimelineDiffInterval,
   TimelineGitInput,
+  TimelineGitOptions,
   TimelineInterval,
   TimelineLimits,
   TimelinePointContent,

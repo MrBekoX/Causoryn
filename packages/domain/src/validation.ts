@@ -1,20 +1,9 @@
-import {
-  DomainError,
-  EDGE_KIND_SET,
-  NODE_KIND_SET,
-  RESOLUTION_SET,
-  canonicalJson,
-  edgeId,
-  evidenceId,
-  nodeId,
-  type Evidence,
-  type GraphEdge,
-  type GraphNode,
-  type JsonValue,
-  type SourceSpan,
-} from "@causoryn/domain";
-
-import { GraphRepositoryError } from "./errors.js";
+import { canonicalJson, type JsonValue } from "./canonical-json.js";
+import { DomainError } from "./errors.js";
+import { EDGE_KIND_SET, NODE_KIND_SET, RESOLUTION_SET } from "./graph-kinds.js";
+import type { Evidence, GraphEdge, GraphNode, SourceSpan } from "./graph-types.js";
+import { edgeId, evidenceId, nodeId } from "./ids.js";
+import { GraphRepositoryError } from "./ports/graph-repository.js";
 
 /**
  * GraphRepository girdi doğrulaması — bellek içi ve SQLite gerçeklemenin

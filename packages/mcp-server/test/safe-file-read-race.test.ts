@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   readOptionalBoundedTextFile,
   readOptionalBoundedTextFileSync,
-} from "../src/safe-file-read.js";
+} from "@causoryn/workspace/io";
 
 /**
  * Check-then-open races for safe-file-read: the filesystem is changed in the

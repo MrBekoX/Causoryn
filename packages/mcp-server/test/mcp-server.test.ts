@@ -37,8 +37,8 @@ import {
   type SnapshotGraph,
   type SnapshotInput,
 } from "@causoryn/domain";
+import type { GraphRepository } from "@causoryn/domain/ports";
 import { InMemoryGraphRepository } from "@causoryn/graph";
-import type { GraphRepository } from "@causoryn/graph";
 import { describe, expect, it } from "vitest";
 
 import {

@@ -6,22 +6,21 @@ import { promisify } from "node:util";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
-  GraphRepositoryError,
   TIMELINE_SNAPSHOT_BLOB_PATH,
+  TIMELINE_TRUST_WARNING_COMMITTED_GIT_BLOB,
   buildArchitectureTimeline,
   buildArchitectureTimelineFromGit,
-  readGitBlob,
-  readGitTree,
   readTimelinePointFromGit,
+  reconstructFileContentSetFromGitTree,
   type CompareContentSet,
   type CompareEdge,
   type CompareNode,
 } from "@causoryn/graph";
-import {
-  TIMELINE_TRUST_WARNING_COMMITTED_GIT_BLOB,
-  reconstructFileContentSetFromGitTree,
-} from "../packages/graph/src/timeline.js";
+import { createGitReader, readGitBlob, readGitTree } from "@causoryn/workspace/git";
+
+const gitReader = createGitReader();
 
 const execFile = promisify(execFileCallback);
 
@@ -174,13 +173,17 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
       ]);
       const lookupCalls: Array<{ commitSha: string; ref: string }> = [];
 
-      const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
-        refs: ["v1", "v2"],
-        snapshotLookup: async (commitSha, ref) => {
-          lookupCalls.push({ commitSha, ref });
-          return localStore.get(commitSha);
+      const timeline = await buildArchitectureTimelineFromGit(
+        repoRoot,
+        {
+          refs: ["v1", "v2"],
+          snapshotLookup: async (commitSha, ref) => {
+            lookupCalls.push({ commitSha, ref });
+            return localStore.get(commitSha);
+          },
         },
-      });
+        { gitReader },
+      );
 
       expect(lookupCalls).toEqual([
         { commitSha: shaV1, ref: "v1" },
@@ -205,16 +208,20 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
     });
 
     it("falling back to committed .causoryn/architecture-snapshot.json emits explicit trustWarning on point and timeline warnings", async () => {
-      const directPoint = await readTimelinePointFromGit(repoRoot, "v1");
+      const directPoint = await readTimelinePointFromGit(repoRoot, "v1", { gitReader });
       expect(directPoint.status).toBe("analyzed");
       if (directPoint.status === "analyzed") {
         expect(directPoint.trustWarning).toBe("snapshot-loaded-from-committed-git-blob");
         expect(directPoint.trustWarning).toBe(TIMELINE_TRUST_WARNING_COMMITTED_GIT_BLOB);
       }
 
-      const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
-        refs: ["v1", "v2"],
-      });
+      const timeline = await buildArchitectureTimelineFromGit(
+        repoRoot,
+        {
+          refs: ["v1", "v2"],
+        },
+        { gitReader },
+      );
 
       expect(timeline.analyzedPoints).toBe(2);
       expect(timeline.points[0]?.trustWarning).toBe("snapshot-loaded-from-committed-git-blob");
@@ -230,10 +237,14 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
     });
 
     it("partial snapshotLookup hit emits trustWarning ONLY for points that fell back to committed git blob", async () => {
-      const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
-        refs: ["v1", "v2"],
-        snapshotLookup: (commitSha) => (commitSha === shaV1 ? trustedV1() : undefined),
-      });
+      const timeline = await buildArchitectureTimelineFromGit(
+        repoRoot,
+        {
+          refs: ["v1", "v2"],
+          snapshotLookup: (commitSha) => (commitSha === shaV1 ? trustedV1() : undefined),
+        },
+        { gitReader },
+      );
 
       expect(timeline.points[0]?.trustWarning).toBeUndefined();
       expect(timeline.points[1]?.trustWarning).toBe("snapshot-loaded-from-committed-git-blob");
@@ -243,12 +254,16 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
     });
 
     it("reconstructFromGitTree takes precedence over committed blob when snapshotLookup is omitted or misses, with ZERO trustWarning", async () => {
-      const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
-        refs: ["v1", "v2"],
-        snapshotLookup: () => undefined,
-        reconstructFromGitTree: async (root, ref) =>
-          reconstructFileContentSetFromGitTree(root, ref),
-      });
+      const timeline = await buildArchitectureTimelineFromGit(
+        repoRoot,
+        {
+          refs: ["v1", "v2"],
+          snapshotLookup: () => undefined,
+          reconstructFromGitTree: async (root, ref) =>
+            reconstructFileContentSetFromGitTree(root, ref, { gitReader }),
+        },
+        { gitReader },
+      );
 
       expect(timeline.analyzedPoints).toBe(2);
       expect(timeline.points[0]?.trustWarning).toBeUndefined();
@@ -274,11 +289,15 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
       });
 
       // maxRevisions=2 selects endpoints [v1, v3] and skips middle commit shaV2
-      const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
-        range: { from: "v1", to: "v3" },
-        maxRevisions: 2,
-        snapshotLookup: lookup,
-      });
+      const timeline = await buildArchitectureTimelineFromGit(
+        repoRoot,
+        {
+          range: { from: "v1", to: "v3" },
+          maxRevisions: 2,
+          snapshotLookup: lookup,
+        },
+        { gitReader },
+      );
 
       expect(timeline.sampling.applied).toBe(true);
       expect(timeline.sampling.skipped).toEqual([{ sourceIndex: 1, ref: shaV2 }]);
@@ -295,14 +314,19 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
         commitSha?: string,
       ): Promise<CompareContentSet> => {
         seen.push({ ref, commitSha });
-        return reconstructFileContentSetFromGitTree(root, ref);
+        return reconstructFileContentSetFromGitTree(root, ref, { gitReader });
       };
-      await buildArchitectureTimelineFromGit(repoRoot, {
-        refs: ["v1", "v2"],
-        snapshotLookup: () => undefined,
-        reconstructFromGitTree: reconstruct,
-      });
+      await buildArchitectureTimelineFromGit(
+        repoRoot,
+        {
+          refs: ["v1", "v2"],
+          snapshotLookup: () => undefined,
+          reconstructFromGitTree: reconstruct,
+        },
+        { gitReader },
+      );
       await readTimelinePointFromGit(repoRoot, "working-tree", {
+        gitReader,
         snapshotLookup: () => undefined,
         reconstructFromGitTree: reconstruct,
       });
@@ -315,6 +339,7 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
 
     it("an unanalyzed reconstructFromGitTree outcome still falls back to the committed snapshot with its trust warning", async () => {
       const point = await readTimelinePointFromGit(repoRoot, "v2", {
+        gitReader,
         snapshotLookup: () => undefined,
         reconstructFromGitTree: async () => ({
           status: "unanalyzed",
@@ -330,6 +355,7 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
 
     it("malformed content returned by snapshotLookup or reconstructFromGitTree degrades cleanly to unanalyzed", async () => {
       const badLookup = await readTimelinePointFromGit(repoRoot, "v1", {
+        gitReader,
         snapshotLookup: () =>
           ({
             nodes: [{ kind: "File", qualifiedName: "src/x.ts", relativePath: 42 }],
@@ -342,6 +368,7 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
       }
 
       const badReconstruct = await readTimelinePointFromGit(repoRoot, "v1", {
+        gitReader,
         reconstructFromGitTree: async () =>
           ({
             nodes: "not-an-array",
@@ -420,10 +447,14 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
         return { nodes, edges };
       };
 
-      const timeline = await buildArchitectureTimelineFromGit(bareRepoRoot, {
-        refs: ["r1", "r2"],
-        reconstructFromGitTree: reconstructTsExports,
-      });
+      const timeline = await buildArchitectureTimelineFromGit(
+        bareRepoRoot,
+        {
+          refs: ["r1", "r2"],
+          reconstructFromGitTree: reconstructTsExports,
+        },
+        { gitReader },
+      );
 
       expect(timeline.analyzedPoints).toBe(2);
       expect(timeline.unanalyzedPoints).toBe(0);
@@ -442,11 +473,15 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
     });
 
     it("built-in reconstructFileContentSetFromGitTree reconstructs File nodes without .causoryn/architecture-snapshot.json and ZERO trustWarning", async () => {
-      const timeline = await buildArchitectureTimelineFromGit(bareRepoRoot, {
-        refs: ["r1", "r2"],
-        reconstructFromGitTree: (root, ref) =>
-          reconstructFileContentSetFromGitTree(root, ref),
-      });
+      const timeline = await buildArchitectureTimelineFromGit(
+        bareRepoRoot,
+        {
+          refs: ["r1", "r2"],
+          reconstructFromGitTree: (root, ref) =>
+            reconstructFileContentSetFromGitTree(root, ref, { gitReader }),
+        },
+        { gitReader },
+      );
 
       expect(timeline.analyzedPoints).toBe(2);
       expect(timeline.points[0]?.nodeCount).toBe(1);
@@ -457,9 +492,13 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
     });
 
     it("without seams on a repo lacking .causoryn/architecture-snapshot.json, points stay unanalyzed with ZERO trustWarning", async () => {
-      const timeline = await buildArchitectureTimelineFromGit(bareRepoRoot, {
-        refs: ["r1", "r2"],
-      });
+      const timeline = await buildArchitectureTimelineFromGit(
+        bareRepoRoot,
+        {
+          refs: ["r1", "r2"],
+        },
+        { gitReader },
+      );
 
       expect(timeline.analyzedPoints).toBe(0);
       expect(timeline.unanalyzedPoints).toBe(2);
@@ -470,13 +509,17 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
     });
 
     it("an unanalyzed reconstructFromGitTree outcome is the point's reason when no committed snapshot exists", async () => {
-      const timeline = await buildArchitectureTimelineFromGit(bareRepoRoot, {
-        refs: ["r1", "r2"],
-        reconstructFromGitTree: async (root, ref) =>
-          ref === "r1"
-            ? reconstructFileContentSetFromGitTree(root, ref)
-            : { status: "unanalyzed", reason: "analysis-budget-exceeded: test budget" },
-      });
+      const timeline = await buildArchitectureTimelineFromGit(
+        bareRepoRoot,
+        {
+          refs: ["r1", "r2"],
+          reconstructFromGitTree: async (root, ref) =>
+            ref === "r1"
+              ? reconstructFileContentSetFromGitTree(root, ref, { gitReader })
+              : { status: "unanalyzed", reason: "analysis-budget-exceeded: test budget" },
+        },
+        { gitReader },
+      );
       expect(timeline.analyzedPoints).toBe(1);
       expect(timeline.points[1]?.status).toBe("unanalyzed");
       expect(timeline.points[1]?.unanalyzedReason).toBe("analysis-budget-exceeded: test budget");
@@ -488,10 +531,14 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
     it("rejects non-function snapshotLookup / reconstructFromGitTree with timeline/invalid-input", async () => {
       let err1: unknown;
       try {
-        await buildArchitectureTimelineFromGit(bareRepoRoot, {
-          refs: ["r1", "r2"],
-          snapshotLookup: "not-a-fn" as unknown as () => undefined,
-        });
+        await buildArchitectureTimelineFromGit(
+          bareRepoRoot,
+          {
+            refs: ["r1", "r2"],
+            snapshotLookup: "not-a-fn" as unknown as () => undefined,
+          },
+          { gitReader },
+        );
       } catch (error) {
         err1 = error;
       }
@@ -500,10 +547,14 @@ describe("Task 3.2 — timeline.ts SQLite snapshotLookup, Git-Tree reconstructio
 
       let err2: unknown;
       try {
-        await buildArchitectureTimelineFromGit(bareRepoRoot, {
-          refs: ["r1", "r2"],
-          reconstructFromGitTree: 123 as unknown as () => Promise<undefined>,
-        });
+        await buildArchitectureTimelineFromGit(
+          bareRepoRoot,
+          {
+            refs: ["r1", "r2"],
+            reconstructFromGitTree: 123 as unknown as () => Promise<undefined>,
+          },
+          { gitReader },
+        );
       } catch (error) {
         err2 = error;
       }

@@ -5,22 +5,12 @@
  * Ortak IPC çekirdeği (@causoryn/sidecar-ipc) üzerinden yürütülür:
  * - goWorkerBinaryPath VERİLMİŞSE: [binaryPath, []] — önceden derlenmiş binary.
  * - DEĞİLSE: [goBinaryPath, ["run", "./cmd/worker"]] + cwd=workerDir ve
- *   win32'de onKillChild ile ağaç-kill (torun worker temizliği).
+ *   win32'de ağaç-kill (torun worker temizliği).
  * Komut her iki modda config sabitidir; kullanıcı girdisi asla komut satırına
  * interpole edilmez (kırmızı çizgi 6).
  */
-import { spawn as defaultSpawn, type ChildProcess } from "node:child_process";
-import { dirname } from "node:path";
 import {
-  buildAllowlistedWorkerEnv,
-  isFullyQualifiedPath,
-  collectUntrustedRoots,
-  resolveWindowsSystemExecutable,
-  resolveWorkerCommand,
-  runLineJsonWorker,
-  withoutCwdExecutableSearch,
-  withSanitizedPath,
-  workerUnavailable,
+  executeSidecarAnalyze,
   type WorkerRunOutcome,
 } from "@causoryn/sidecar-ipc";
 import {
@@ -49,54 +39,6 @@ const GO_ISOLATION_ENV_OVERRIDES = {
   GOFLAGS: "-mod=readonly",
   CGO_ENABLED: "0",
 } as const;
-
-/**
- * go run modunda (goWorkerBinaryPath boşken) worker, go tool'unun TORUN
- * sürecidir: doğrudan kill yalnızca `go` sürecini öldürür; derlenen analiz
- * worker'ı arka planda kalmasın diye win32'de %SystemRoot%\System32\taskkill.exe
- * (absolute path, its own directory as cwd) + kendi çocuğumuzun sayısal
- * pid'i (/T ağaç, /F zorla) uygulanır (kırmızı çizgi 6). The returned promise
- * settles when taskkill has finished; the shared IPC core applies the direct
- * kill only after that, while `go` is still alive to anchor the tree.
- */
-function killProcessTree(
-  spawnProcess: SpawnFunction,
-  closing: ChildProcess,
-  env: Readonly<Record<string, string>>,
-): Promise<void> | undefined {
-  if (process.platform !== "win32") return undefined;
-  const pid = closing.pid;
-  if (pid === undefined) return undefined;
-  const taskkill = resolveWindowsSystemExecutable("taskkill.exe");
-  return new Promise<void>((resolveKill) => {
-    let killer: ChildProcess;
-    try {
-      killer = spawnProcess(
-        taskkill,
-        ["/pid", String(pid), "/T", "/F"],
-        {
-          stdio: ["pipe", "pipe", "pipe"],
-          env: withoutCwdExecutableSearch(env),
-          cwd: dirname(taskkill),
-          shell: false,
-          windowsHide: true,
-        },
-      );
-    } catch {
-      // spawnProcess enjeksiyonları senkron patlayabilir; the direct kill follows.
-      resolveKill();
-      return;
-    }
-    killer.on("error", () => {
-      resolveKill();
-    });
-    killer.once("exit", () => {
-      killer.removeAllListeners();
-      killer.on("error", () => {});
-      resolveKill();
-    });
-  });
-}
 
 export interface RunGoWorkerAnalyzeInput {
   readonly goBinaryPath: string;
@@ -127,57 +69,32 @@ export interface RunGoWorkerAnalyzeInput {
 export function runGoWorkerAnalyze(
   input: RunGoWorkerAnalyzeInput,
 ): Promise<WorkerRunOutcome> {
-  const spawnProcess: SpawnFunction = input.spawnProcess ?? defaultSpawn;
   const isBinaryMode = input.goWorkerBinaryPath.length > 0;
-  const args = isBinaryMode
-    ? ([] as string[])
-    : (["run", "./cmd/worker"] as string[]);
-  if (!isFullyQualifiedPath(input.workerDir)) {
-    return Promise.resolve(
-      workerUnavailable(
-        `worker process was not started: the Go worker directory must be absolute (got: ${input.workerDir})`,
-      ),
-    );
-  }
-  const untrustedRoots = collectUntrustedRoots(input.untrustedRoots ?? []);
-  const env = withSanitizedPath(
-    buildAllowlistedWorkerEnv(WORKER_ENV_ALLOWLIST, GO_ISOLATION_ENV_OVERRIDES),
-    untrustedRoots,
-  );
-  let command: string;
-  if (isBinaryMode) {
-    if (!isFullyQualifiedPath(input.goWorkerBinaryPath)) {
-      return Promise.resolve(
-        workerUnavailable(
-          `worker process was not started: the prebuilt Go worker binary path must be absolute (got: ${input.goWorkerBinaryPath})`,
-        ),
-      );
-    }
-    command = input.goWorkerBinaryPath;
-  } else {
-    // Absolute executable: a bare name would be searched in the cwd first on Windows.
-    const resolved = resolveWorkerCommand(input.goBinaryPath, env, untrustedRoots);
-    if ("detail" in resolved) {
-      return Promise.resolve(workerUnavailable(resolved.detail));
-    }
-    command = resolved.command;
-  }
-
-  return runLineJsonWorker({
-    command,
-    args,
-    env,
+  return executeSidecarAnalyze({
+    requiredAbsolutePaths: [
+      { value: input.workerDir, label: "Go worker directory" },
+    ],
+    envAllowlist: WORKER_ENV_ALLOWLIST,
+    envOverrides: GO_ISOLATION_ENV_OVERRIDES,
+    ...(input.untrustedRoots !== undefined
+      ? { untrustedRoots: input.untrustedRoots }
+      : {}),
+    command: isBinaryMode
+      ? {
+          kind: "absolute",
+          path: input.goWorkerBinaryPath,
+          label: "prebuilt Go worker binary path",
+        }
+      : { kind: "resolve", command: input.goBinaryPath },
+    args: isBinaryMode ? [] : ["run", "./cmd/worker"],
     cwd: input.workerDir,
     requestPayload: input.requestPayload,
     requestTimeoutMs: input.requestTimeoutMs,
     responseMaxChars: input.responseMaxChars ?? DEFAULT_RESPONSE_MAX_CHARS,
     stderrMaxChars: input.stderrMaxChars ?? DEFAULT_RESPONSE_MAX_CHARS,
-    spawnProcess,
-    ...(!isBinaryMode
-      ? {
-          onKillChild: (closing: ChildProcess) =>
-            killProcessTree(spawnProcess, closing, env),
-        }
+    ...(input.spawnProcess !== undefined
+      ? { spawnProcess: input.spawnProcess }
       : {}),
+    killProcessTreeOnWin32: !isBinaryMode,
   });
 }

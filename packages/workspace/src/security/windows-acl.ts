@@ -62,12 +62,8 @@
  *
  * The SDDL parser and the policy are pure (tested on every platform).
  *
- * NOTE: this file is a self-contained copy shared by
- * `packages/mcp-server/src/windows-acl.ts` (the server's startup check) and
- * `packages/causoryn/src/windows-acl.ts` (`causoryn doctor`; the published
- * CLI package has no runtime dependencies, so it cannot import the server).
- * Keep the copies in sync; `tests/windows-acl.test.ts` runs one suite against
- * both and checks that their code below this header is identical.
+ * NOTE: `@causoryn/workspace/security` is the single-source Windows ACL module
+ * shared by the MCP server startup check and the bundled CLI (`causoryn doctor`).
  */
 import { spawnSync } from "node:child_process";
 import {

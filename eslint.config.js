@@ -34,7 +34,6 @@ const WAVE_0_MAX_LINES_ALLOWLIST = [
   "packages/causoryn/src/doctor.ts",
   "packages/causoryn/src/setup.ts",
   "packages/causoryn/src/toml-patch.ts",
-  "packages/causoryn/src/windows-acl.ts",
   "packages/contracts/src/compatibility.ts",
   "packages/contracts/src/parse-safety.ts",
   "packages/domain/src/snapshot.ts",
@@ -45,8 +44,6 @@ const WAVE_0_MAX_LINES_ALLOWLIST = [
   "packages/graph/src/architecture-projection.ts",
   "packages/graph/src/business-flow.ts",
   "packages/graph/src/compare.ts",
-  "packages/graph/src/git-read.ts",
-  "packages/graph/src/git-repository-layout.ts",
   "packages/graph/src/impact.ts",
   "packages/graph/src/memory-repository.ts",
   "packages/graph/src/onboarding.ts",
@@ -62,7 +59,6 @@ const WAVE_0_MAX_LINES_ALLOWLIST = [
   "packages/mcp-server/src/services-verification.ts",
   "packages/mcp-server/src/services-wiki.ts",
   "packages/mcp-server/src/services.ts",
-  "packages/mcp-server/src/windows-acl.ts",
   "packages/mcp-server/src/workspace-ignore-discovery.ts",
   "packages/preflight/src/manifest.ts",
   "packages/preflight/src/test-plan.ts",
@@ -71,6 +67,9 @@ const WAVE_0_MAX_LINES_ALLOWLIST = [
   "packages/verification/src/verify-change.ts",
   "packages/wiki/src/incremental.ts",
   "packages/wiki/src/projection.ts",
+  "packages/workspace/src/git/git-read.ts",
+  "packages/workspace/src/git/git-repository-layout.ts",
+  "packages/workspace/src/security/windows-acl.ts",
   "packages/workspace/src/workspace-access-policy.ts",
 ];
 
@@ -122,8 +121,8 @@ export default tseslint.config(
       ],
     },
   },
-  // Wave 1 ratchet: `storage-sqlite -> graph` and `indexing -> adapters/*` are
-  // intentionally deferred to Wave 1 while ports and composition root land.
+  // Wave 1 TS-Native Onion Architecture guardrails (ADR-014):
+  // All Ring 0/1/2/3 boundaries are hard errors (zero Wave-1 ratchets).
   {
     files: ["packages/domain/src/**/*.ts"],
     rules: {
@@ -172,9 +171,9 @@ export default tseslint.config(
           patterns: [
             ...DEEP_IMPORT_PATTERNS,
             {
-              group: ["@causoryn/*"],
+              regex: "^@causoryn/(?!workspace/exec$).+",
               message:
-                "sidecar-ipc is a standalone Ring 2 transport leaf and may not import @causoryn/*.",
+                "sidecar-ipc is a Ring 2 transport leaf and may only import @causoryn/workspace/exec among @causoryn/* packages.",
             },
           ],
         },
@@ -211,6 +210,61 @@ export default tseslint.config(
     },
   },
   {
+    files: ["packages/storage-sqlite/src/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "@causoryn/graph",
+              message:
+                "Ring 2 (storage-sqlite) must not import Ring 1 (graph); import contracts and pure helpers from @causoryn/domain or @causoryn/domain/ports.",
+            },
+            "@causoryn/indexing",
+            "@causoryn/mcp-server",
+            "@causoryn/contracts",
+            "@causoryn/preflight",
+            "@causoryn/verification",
+            "@causoryn/wiki",
+            "causoryn",
+          ],
+          patterns: [
+            ...DEEP_IMPORT_PATTERNS,
+            {
+              group: ["@causoryn/adapter-*"],
+              message:
+                "Ring 2 (storage-sqlite) may not import language adapters or Ring 1/3 packages.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["packages/indexing/src/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            "@causoryn/mcp-server",
+            "@causoryn/storage-sqlite",
+            "causoryn",
+          ],
+          patterns: [
+            ...DEEP_IMPORT_PATTERNS,
+            {
+              group: ["@causoryn/adapter-*"],
+              message:
+                "Ring 1 (indexing) must not import concrete language adapters; inject via IndexingAdaptersPort from @causoryn/domain/ports.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: [
       "packages/contracts/src/**/*.ts",
       "packages/preflight/src/**/*.ts",
@@ -227,6 +281,36 @@ export default tseslint.config(
             "@causoryn/indexing",
             "@causoryn/storage-sqlite",
             "causoryn",
+            {
+              name: "node:fs",
+              message:
+                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
+            },
+            {
+              name: "node:fs/promises",
+              message:
+                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
+            },
+            {
+              name: "node:child_process",
+              message:
+                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
+            },
+            {
+              name: "fs",
+              message:
+                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
+            },
+            {
+              name: "fs/promises",
+              message:
+                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
+            },
+            {
+              name: "child_process",
+              message:
+                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
+            },
           ],
           patterns: [
             ...DEEP_IMPORT_PATTERNS,
@@ -234,6 +318,11 @@ export default tseslint.config(
               group: ["@causoryn/adapter-*"],
               message:
                 "Ring 1 pure core packages may not import adapters, storage-sqlite, indexing, or delivery packages.",
+            },
+            {
+              group: ["fs/*", "child_process/*"],
+              message:
+                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
             },
           ],
         },
@@ -264,6 +353,10 @@ export default tseslint.config(
   },
   {
     files: ["packages/mcp-server/src/**/*.ts"],
+    ignores: [
+      "packages/mcp-server/src/composition/**",
+      "packages/mcp-server/src/index-worker-entry.ts",
+    ],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -273,7 +366,7 @@ export default tseslint.config(
             {
               group: ["@causoryn/adapter-*"],
               message:
-                "Ring 3 (mcp-server) may not directly import language adapters.",
+                "Ring 3 (mcp-server) may only import language adapters inside src/composition/** or src/index-worker-entry.ts (ADR-014 Composition Root).",
             },
           ],
         },

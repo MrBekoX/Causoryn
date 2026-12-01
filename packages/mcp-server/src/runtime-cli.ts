@@ -8,6 +8,7 @@ import {
   readdirSync,
   realpathSync,
   statSync,
+  type BigIntStats,
   type Stats,
 } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -16,7 +17,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { sha256Hex, utf8Encode } from "@causoryn/domain";
-import type { GraphRepository, SymbolSearchStore } from "@causoryn/graph";
+import type { GraphRepository, SymbolSearchStore } from "@causoryn/domain/ports";
 import type { IndexJobManager, IndexService } from "@causoryn/indexing";
 import {
   LEGACY_WORKSPACE_DB_PATTERN,
@@ -1452,7 +1453,7 @@ function assertPrivateDataDirectory(dir: string, access: "user-supplied" | "owne
  * Sets a directory this run just created to 0700 (POSIX) and verifies it the
  * same way as the data directories; a chmod failure stops startup.
  */
-function makeCreatedDirectoryPrivate(dir: string, created: Stats): void {
+function makeCreatedDirectoryPrivate(dir: string, created: BigIntStats): void {
   const uid = serverUid();
   if (uid === undefined) return;
   // chmod follows links: the entry is lstat'd first and must still be the
@@ -1476,10 +1477,10 @@ function makeCreatedDirectoryPrivate(dir: string, created: Stats): void {
  * directory, not a link, owned by the server's uid (POSIX). Its device and
  * inode then bind every later chmod to it.
  */
-function recordCreatedDirectory(dir: string): Stats {
-  let st: Stats;
+function recordCreatedDirectory(dir: string): BigIntStats {
+  let st: BigIntStats;
   try {
-    st = lstatSync(dir);
+    st = lstatSync(dir, { bigint: true });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
     throw new CausorynConfigError([`the data directory status could not be verified: ${dir} (${code})`]);
@@ -1488,7 +1489,7 @@ function recordCreatedDirectory(dir: string): Stats {
   if (st.isSymbolicLink()) {
     throw new CausorynConfigError([`the data directory must not be a symbolic link (CWE-59): ${dir}`]);
   }
-  if (!st.isDirectory() || (uid !== undefined && st.uid !== uid)) {
+  if (!st.isDirectory() || (uid !== undefined && st.uid !== BigInt(uid))) {
     throw new CausorynConfigError([
       `the data directory changed after it was created (not a directory of the server's user); refusing it: ${dir}`,
     ]);
@@ -1497,10 +1498,10 @@ function recordCreatedDirectory(dir: string): Stats {
 }
 
 /** The path still names the directory recorded after mkdir (lstat: not a link, same owner, device and inode). */
-function assertSameCreatedDirectory(dir: string, created: Stats, uid: number): void {
-  let st: Stats;
+function assertSameCreatedDirectory(dir: string, created: BigIntStats, uid: number): void {
+  let st: BigIntStats;
   try {
-    st = lstatSync(dir);
+    st = lstatSync(dir, { bigint: true });
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | undefined)?.code ?? "unknown error";
     throw new CausorynConfigError([`the data directory status could not be verified: ${dir} (${code})`]);
@@ -1508,7 +1509,7 @@ function assertSameCreatedDirectory(dir: string, created: Stats, uid: number): v
   if (st.isSymbolicLink()) {
     throw new CausorynConfigError([`the data directory must not be a symbolic link (CWE-59): ${dir}`]);
   }
-  if (!st.isDirectory() || st.uid !== uid || st.dev !== created.dev || st.ino !== created.ino) {
+  if (!st.isDirectory() || st.uid !== BigInt(uid) || st.dev !== created.dev || st.ino !== created.ino) {
     throw new CausorynConfigError([
       `the data directory changed after it was created (another directory or owner); refusing it: ${dir}`,
     ]);

@@ -1,9 +1,7 @@
-import {
-  canonicalJson,
-  sha256Hex,
-  utf8Encode,
-  type RevisionRef,
-} from "@causoryn/domain";
+import { canonicalJson } from "./canonical-json.js";
+import type { RevisionRef } from "./graph-types.js";
+import { sha256Hex } from "./sha256.js";
+import { utf8Encode } from "./utf8.js";
 
 /**
  * Build kimliği — building aşamasındaki indeksleme kaydının iç kimliği.

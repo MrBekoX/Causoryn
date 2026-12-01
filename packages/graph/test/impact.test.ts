@@ -8,7 +8,7 @@ import {
   type SourceSpan,
 } from "@causoryn/domain";
 
-import { GraphRepositoryError } from "../src/index.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
   analyzeImpact,
   IMPACT_LIMIT_CEILINGS,

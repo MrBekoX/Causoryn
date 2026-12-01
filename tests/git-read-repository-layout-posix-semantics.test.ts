@@ -16,7 +16,7 @@
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { GraphRepositoryError } from "../packages/graph/src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 
 vi.mock("node:path", async () => {
   const actual = await vi.importActual<typeof import("node:path")>("node:path");
@@ -199,14 +199,14 @@ const memfs = vi.hoisted(() => {
 
 vi.mock("node:fs/promises", () => ({ ...memfs.fs, default: memfs.fs }));
 
-type LayoutModule = typeof import("../packages/graph/src/git-repository-layout.js");
+type LayoutModule = typeof import("@causoryn/workspace/git");
 
 const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
 let layoutModule: LayoutModule;
 
 beforeAll(async () => {
   Object.defineProperty(process, "platform", { ...realPlatform, value: "linux" });
-  layoutModule = await import("../packages/graph/src/git-repository-layout.js");
+  layoutModule = await import("@causoryn/workspace/git");
 });
 afterAll(() => {
   Object.defineProperty(process, "platform", realPlatform);

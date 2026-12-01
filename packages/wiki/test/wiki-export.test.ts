@@ -16,6 +16,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { OutputAccessPolicy } from "@causoryn/workspace";
+import { createWikiArtifactWriter } from "@causoryn/workspace/io";
 
 import { WikiProjectionError } from "../src/errors.js";
 import {
@@ -219,7 +220,7 @@ describe("exportWikiOffline (pozitif)", () => {
     const outputDir = makeTempDir("positive");
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    const result = exportWikiOffline({ projection, outputDir }, policy);
+    const result = exportWikiOffline({ projection, outputDir }, createWikiArtifactWriter(policy));
 
     expect(result.atomic).toBe(true);
     expect(result.outputDir).toBe(realpathSync(outputDir));
@@ -248,7 +249,7 @@ describe("exportWikiOffline (pozitif)", () => {
     const outputDir = makeTempDir("index-md");
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    exportWikiOffline({ projection, outputDir }, policy);
+    exportWikiOffline({ projection, outputDir }, createWikiArtifactWriter(policy));
 
     const indexMd = readFileSync(
       path.join(outputDir, WIKI_EXPORT_MARKDOWN_DIR_NAME, "index.md"),
@@ -332,7 +333,7 @@ describe("exportWikiOffline (negatif)", () => {
     const other = makeTempDir("undeclared");
     const policy = OutputAccessPolicy.create([declared]);
 
-    expect(() => exportWikiOffline({ projection, outputDir: other }, policy)).toThrowError(
+    expect(() => exportWikiOffline({ projection, outputDir: other }, createWikiArtifactWriter(policy))).toThrowError(
       expect.objectContaining({ code: "wiki/output-not-authorized" }),
     );
     // Redde kadar tek dosya bile hedefe sızmadı (fail-closed yetkilendirme).
@@ -344,7 +345,7 @@ describe("exportWikiOffline (negatif)", () => {
     const outputDir = makeTempDir("xss");
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    exportWikiOffline({ projection, outputDir }, policy);
+    exportWikiOffline({ projection, outputDir }, createWikiArtifactWriter(policy));
 
     const pageMd = readFileSync(
       path.join(outputDir, WIKI_EXPORT_MARKDOWN_DIR_NAME, "evil-script-page.md"),
@@ -371,7 +372,7 @@ describe("exportWikiOffline (negatif)", () => {
     const parent = path.dirname(outputDir);
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    const result = exportWikiOffline({ projection, outputDir }, policy);
+    const result = exportWikiOffline({ projection, outputDir }, createWikiArtifactWriter(policy));
 
     for (const file of result.files) {
       expect(file.relativePath.includes("/") && file.relativePath.includes("..")).toBe(false);
@@ -396,7 +397,7 @@ describe("exportWikiOffline (negatif)", () => {
     const outputDir = makeTempDir("invalid");
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    expect(() => exportWikiOffline({ projection: dangling, outputDir }, policy)).toThrowError(
+    expect(() => exportWikiOffline({ projection: dangling, outputDir }, createWikiArtifactWriter(policy))).toThrowError(
       expect.objectContaining({ code: "wiki/export-invalid-projection" }),
     );
     expect(() => serializeWikiHtml(dangling)).toThrowError(
@@ -421,7 +422,7 @@ describe("exportWikiOffline (partial)", () => {
     const outputDir = makeTempDir("empty");
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    const result = exportWikiOffline({ projection, outputDir }, policy);
+    const result = exportWikiOffline({ projection, outputDir }, createWikiArtifactWriter(policy));
 
     const writtenRelative = result.files.map((file) => file.relativePath);
     expect(writtenRelative).toEqual(["index.html", `${WIKI_EXPORT_MARKDOWN_DIR_NAME}/index.md`]);
@@ -490,7 +491,7 @@ describe("exportWikiOffline (denetim bulguları)", () => {
     );
     const outputDir = makeTempDir("collision");
     const policy = OutputAccessPolicy.create([outputDir]);
-    expect(() => exportWikiOffline({ projection: collision, outputDir }, policy)).toThrowError(
+    expect(() => exportWikiOffline({ projection: collision, outputDir }, createWikiArtifactWriter(policy))).toThrowError(
       expect.objectContaining({ code: "wiki/export-filename-collision" }),
     );
     // Çakışma dosya kümesi üretiminde fırladığından output'a dokunulmadı.
@@ -534,7 +535,7 @@ describe("exportWikiOffline (denetim bulguları)", () => {
     const outputDir = makeTempDir("reserved");
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    const result = exportWikiOffline({ projection: reserved, outputDir }, policy);
+    const result = exportWikiOffline({ projection: reserved, outputDir }, createWikiArtifactWriter(policy));
 
     const names = result.files.map((file) => file.relativePath);
     expect(names).toContain(`${WIKI_EXPORT_MARKDOWN_DIR_NAME}/con-11111111.md`);
@@ -571,7 +572,7 @@ describe("exportWikiOffline (denetim bulguları)", () => {
     expect(html).not.toContain('href="file:');
     const outputDir = makeTempDir("fileref");
     const policy = OutputAccessPolicy.create([outputDir]);
-    exportWikiOffline({ projection: withFileRef, outputDir }, policy);
+    exportWikiOffline({ projection: withFileRef, outputDir }, createWikiArtifactWriter(policy));
     const pageMd = readFileSync(
       path.join(outputDir, WIKI_EXPORT_MARKDOWN_DIR_NAME, "evil-script-page.md"),
       "utf8",
@@ -593,7 +594,7 @@ describe("exportWikiOffline (denetim bulguları)", () => {
     mkdirSync(path.join(outputDir, WIKI_EXPORT_MARKDOWN_DIR_NAME, "overview.md"));
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    expect(() => exportWikiOffline({ projection, outputDir }, policy)).toThrowError(
+    expect(() => exportWikiOffline({ projection, outputDir }, createWikiArtifactWriter(policy))).toThrowError(
       expect.objectContaining({ code: "wiki/export-write-failed" }),
     );
     // Kümede önce yazılan index.html kaldı (kısmi çıktı — belgeli davranış).
@@ -623,8 +624,8 @@ describe("exportWikiOffline (determinizm)", () => {
     const dirB = makeTempDir("det-b");
     const policy = OutputAccessPolicy.create([dirA, dirB]);
 
-    const runA = exportWikiOffline({ projection, outputDir: dirA }, policy);
-    const runB = exportWikiOffline({ projection: reversed, outputDir: dirB }, policy);
+    const runA = exportWikiOffline({ projection, outputDir: dirA }, createWikiArtifactWriter(policy));
+    const runB = exportWikiOffline({ projection: reversed, outputDir: dirB }, createWikiArtifactWriter(policy));
 
     expect(runB.files.map((file) => file.relativePath)).toEqual(
       runA.files.map((file) => file.relativePath),
@@ -636,7 +637,7 @@ describe("exportWikiOffline (determinizm)", () => {
       expect(bytesA.equals(bytesB)).toBe(true);
     }
     // Aynı dizine ikinci yazım da bit-bit aynı sonucu verir (idempotent).
-    const runA2 = exportWikiOffline({ projection, outputDir: dirA }, policy);
+    const runA2 = exportWikiOffline({ projection, outputDir: dirA }, createWikiArtifactWriter(policy));
     for (let index = 0; index < runA.files.length; index += 1) {
       const relative = runA.files[index]!.relativePath;
       expect(
@@ -782,7 +783,7 @@ describe("exportWikiOffline (atomic write temp files)", () => {
     writeFileSync(sentinel, "SENTINEL", "utf8");
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    const result = exportWikiOffline({ projection, outputDir }, policy);
+    const result = exportWikiOffline({ projection, outputDir }, createWikiArtifactWriter(policy));
 
     expect(readFileSync(sentinel, "utf8")).toBe("SENTINEL");
     expect(readFileSync(path.join(outputDir, "index.html"), "utf8")).toBe(serializeWikiHtml(projection));
@@ -799,7 +800,7 @@ describe("exportWikiOffline (atomic write temp files)", () => {
     mkdirSync(path.join(outputDir, WIKI_EXPORT_MARKDOWN_DIR_NAME, "overview.md.tmp"), { recursive: true });
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    exportWikiOffline({ projection, outputDir }, policy);
+    exportWikiOffline({ projection, outputDir }, createWikiArtifactWriter(policy));
 
     const overview = path.join(outputDir, WIKI_EXPORT_MARKDOWN_DIR_NAME, "overview.md");
     expect(lstatSync(overview).isFile()).toBe(true);
@@ -825,7 +826,7 @@ describe("exportWikiOffline (atomic write temp files)", () => {
     }
     const policy = OutputAccessPolicy.create([outputDir]);
 
-    exportWikiOffline({ projection, outputDir }, policy);
+    exportWikiOffline({ projection, outputDir }, createWikiArtifactWriter(policy));
 
     expect(readFileSync(victim, "utf8")).toBe("VICTIM");
     expect(lstatSync(planted).isSymbolicLink()).toBe(true);
@@ -871,5 +872,64 @@ describe("serializeWikiPageMarkdown — email autolinks, @-mentions and characte
     expect(md).toContain("- Contact: mailto:sec&#8203;@&#8203;evil.test, ping &#8203;@&#8203;github");
     expect(md).toContain("- Package: node_modules/&#8203;@&#8203;scope/pkg R\\&D ops\\&commat;evil.test");
     expect(md.split("&#8203;@&#8203;").join("")).not.toContain("@");
+  });
+});
+
+describe("exportWikiOffline WikiArtifactWriter port injection (Ring 1 purity)", () => {
+  it("exports completely through an in-memory WikiArtifactWriter without touching the filesystem", () => {
+    const published = new Map<string, string>();
+    const subdirs: string[] = [];
+    const writer = {
+      authorizeDirectory(dirPath: string) {
+        return { allowed: true as const, canonicalDir: dirPath, canonicalPath: dirPath };
+      },
+      authorizeFile(dirPath: string, fileName: string) {
+        const canonicalPath = `${dirPath}/${fileName}`;
+        return { allowed: true as const, canonicalDir: dirPath, canonicalPath };
+      },
+      publishFile(decision: { readonly canonicalPath: string }, content: string) {
+        published.set(decision.canonicalPath, content);
+      },
+      ensureSubdirectory(parentDir: string, subDirName: string) {
+        const subDir = `${parentDir}/${subDirName}`;
+        subdirs.push(subDir);
+        return subDir;
+      },
+    };
+
+    const projection = buildEmptyProjection();
+    const result = exportWikiOffline({ projection, outputDir: "/virtual/wiki-out" }, writer);
+
+    expect(result.outputDir).toBe("/virtual/wiki-out");
+    expect(subdirs).toEqual([`/virtual/wiki-out/${WIKI_EXPORT_MARKDOWN_DIR_NAME}`]);
+    expect([...published.keys()].sort()).toEqual([
+      "/virtual/wiki-out/index.html",
+      `/virtual/wiki-out/${WIKI_EXPORT_MARKDOWN_DIR_NAME}/index.md`,
+    ]);
+  });
+
+  it("maps OutputPolicyError from ensureSubdirectory to wiki/output-path-denied", () => {
+    const writer = {
+      authorizeDirectory(dirPath: string) {
+        return { allowed: true as const, canonicalDir: dirPath, canonicalPath: dirPath };
+      },
+      authorizeFile(dirPath: string, fileName: string) {
+        return { allowed: true as const, canonicalDir: dirPath, canonicalPath: `${dirPath}/${fileName}` };
+      },
+      publishFile() {
+        throw new Error("should not be reached");
+      },
+      ensureSubdirectory() {
+        const error = Object.assign(new Error("symlink refused"), {
+          name: "OutputPolicyError",
+          code: "workspace/output-path-denied",
+        });
+        throw error;
+      },
+    };
+
+    expect(() =>
+      exportWikiOffline({ projection: buildEmptyProjection(), outputDir: "/virtual/wiki-out" }, writer),
+    ).toThrowError(expect.objectContaining({ code: "wiki/output-path-denied" }));
   });
 });

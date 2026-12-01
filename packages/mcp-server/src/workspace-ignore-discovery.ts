@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { parseGitConfig, type GitConfigEntry } from "@causoryn/graph";
+import { parseGitConfig, type GitConfigEntry } from "@causoryn/workspace/git";
 import {
   compileIgnorePattern,
   DEFAULT_IGNORE_PATTERNS,

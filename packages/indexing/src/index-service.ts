@@ -4,52 +4,6 @@ import path, { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  TS_ADAPTER_ANALYZER_ID,
-  TS_ADAPTER_VERSION,
-  analyzeTypeScriptProgram,
-} from "@causoryn/adapter-typescript";
-import {
-  CSHARP_ROSLYN_ADAPTER_ID,
-  CSHARP_ROSLYN_ADAPTER_VERSION,
-  DEFAULT_DOTNET_COMMAND,
-  DEFAULT_REQUEST_TIMEOUT_MS,
-  WORKER_DLL_RELATIVE_PATH,
-  analyzeCSharpWorkspace,
-  type AnalyzeCSharpWorkspaceInput,
-  type RoslynAdapterDiagnostic,
-  type RoslynAdapterResult,
-} from "@causoryn/adapter-csharp-roslyn";
-import {
-  DEFAULT_GO_BINARY_PATH,
-  DEFAULT_REQUEST_TIMEOUT_MS as DEFAULT_GO_REQUEST_TIMEOUT_MS,
-  GO_ADAPTER_ID,
-  GO_ADAPTER_VERSION,
-  WORKER_DIR_RELATIVE_PATH as GO_WORKER_DIR_RELATIVE_PATH,
-  analyzeGoWorkspace,
-  type GoAdapterResult,
-} from "@causoryn/adapter-go";
-import {
-  DEFAULT_PYTHON_COMMAND,
-  DEFAULT_REQUEST_TIMEOUT_MS as DEFAULT_PY_REQUEST_TIMEOUT_MS,
-  DEFAULT_RESPONSE_MAX_CHARS as DEFAULT_PY_RESPONSE_MAX_CHARS,
-  PYTHON_WORKER_ADAPTER_ID,
-  PYTHON_WORKER_ADAPTER_VERSION,
-  WORKER_SCRIPT_RELATIVE_PATH,
-  analyzePythonWorkspace,
-  type PythonAdapterResult,
-} from "@causoryn/adapter-python";
-import {
-  DEFAULT_CARGO_BUILD_TIMEOUT_MS,
-  DEFAULT_REQUEST_TIMEOUT_MS as DEFAULT_RS_REQUEST_TIMEOUT_MS,
-  DEFAULT_RESPONSE_MAX_CHARS as DEFAULT_RS_RESPONSE_MAX_CHARS,
-  RUST_ADAPTER_ID,
-  RUST_ADAPTER_VERSION,
-  WORKER_BINARY_NAME,
-  defaultWorkerDir,
-  analyzeRustWorkspace,
-  type RustAdapterResult,
-} from "@causoryn/adapter-rust";
-import {
   canonicalJson,
   createEdge,
   evidenceId,
@@ -68,13 +22,20 @@ import {
   type SnapshotNodeInput,
   type SourceSpan,
 } from "@causoryn/domain";
-import {
-  GraphRepositoryError,
-  type GraphRepository,
-  type PublishableState,
-  type SymbolIndexEntry,
-  type SymbolSearchStore,
-} from "@causoryn/graph";
+import type {
+  AdapterDiagnostic,
+  AnalyzeCSharpWorkspacePortInput,
+  CSharpAdapterPortResult,
+  GoAdapterPortResult,
+  GraphRepository,
+  IndexingAdaptersPort,
+  PublishableState,
+  PythonAdapterPortResult,
+  RustAdapterPortResult,
+  SymbolIndexEntry,
+  SymbolSearchStore,
+} from "@causoryn/domain/ports";
+import { GraphRepositoryError } from "@causoryn/graph";
 import type { WorkspaceAccessPolicy, WorkspacePolicyConfig } from "@causoryn/workspace";
 
 import { IndexingError } from "./errors.js";
@@ -171,8 +132,8 @@ export interface CsharpIndexOptions {
 
 /** analyzeCSharpWorkspace ile aynı imza (seam tipi). */
 export type AnalyzeCSharpFunction = (
-  input: AnalyzeCSharpWorkspaceInput,
-) => Promise<RoslynAdapterResult>;
+  input: AnalyzeCSharpWorkspacePortInput,
+) => Promise<CSharpAdapterPortResult>;
 
 /**
  * Python adapter ayarları (IndexService düzeyi yapılandırma; MCP araç
@@ -211,6 +172,8 @@ export interface IndexServiceOptions {
   readonly workspaceId: string;
   readonly policy: WorkspaceAccessPolicy;
   readonly repository: GraphRepository;
+  /** Injected language adapter ports (ADR-014 Ring 0 `IndexingAdaptersPort`). */
+  readonly adapters: IndexingAdaptersPort;
   /** ISO-8601 üretir; domain saat okumaz. */
   readonly clock: () => string;
   readonly limits: IndexLimits;
@@ -1717,8 +1680,8 @@ function toEvidence(workspaceId: string, input: {
   };
 }
 
-/** Roslyn tanısını uygulama düzeyi kayda çevirir (alanlar birebir). */
-function toDiagnostic(diagnostic: RoslynAdapterDiagnostic): IndexDiagnostic {
+/** Adapter tanısını uygulama düzeyi kayda çevirir (alanlar birebir). */
+function toDiagnostic(diagnostic: AdapterDiagnostic): IndexDiagnostic {
   return {
     relativePath: diagnostic.relativePath,
     code: diagnostic.code,
@@ -1792,30 +1755,36 @@ function factCacheExclusionsOf(
 
 /**
  * M2: senkron köprü L0 File node'larının analyzer provenance'ı — dilin
- * kayıtlı sidecar adapter kimliği (INDEXED_ADAPTERS ile aynı sabitler).
+ * kayıtlı sidecar adapter kimliği (enjekte edilen port sabitleri).
  */
-function l0LanguageAnalyzerId(language: string): string {
+function l0LanguageAnalyzerId(
+  language: string,
+  adapters: IndexingAdaptersPort,
+): string {
   switch (language) {
     case "python":
-      return PYTHON_WORKER_ADAPTER_ID;
+      return adapters.python.analyzerId;
     case "go":
-      return GO_ADAPTER_ID;
+      return adapters.go.analyzerId;
     case "rust":
-      return RUST_ADAPTER_ID;
+      return adapters.rust.analyzerId;
     default:
       return "causoryn-indexing";
   }
 }
 
 /** M2: L0 provenance sürümü — dil adapter sürüm sabiti. */
-function l0LanguageAnalyzerVersion(language: string): string {
+function l0LanguageAnalyzerVersion(
+  language: string,
+  adapters: IndexingAdaptersPort,
+): string {
   switch (language) {
     case "python":
-      return PYTHON_WORKER_ADAPTER_VERSION;
+      return adapters.python.version;
     case "go":
-      return GO_ADAPTER_VERSION;
+      return adapters.go.version;
     case "rust":
-      return RUST_ADAPTER_VERSION;
+      return adapters.rust.version;
     default:
       return INDEXING_VERSION;
   }
@@ -1898,6 +1867,7 @@ export class IndexService {
   private readonly workspaceId: string;
   private readonly policy: WorkspaceAccessPolicy;
   private readonly repository: GraphRepository;
+  private readonly adapters: IndexingAdaptersPort;
   private readonly clock: () => string;
   private readonly limits: IndexLimits;
   private readonly configHash: string;
@@ -1955,6 +1925,7 @@ export class IndexService {
     this.workspaceId = options.workspaceId;
     this.policy = options.policy;
     this.repository = options.repository;
+    this.adapters = options.adapters;
     this.clock = options.clock;
     this.limits = options.limits;
     this.tolerateConcurrentPublishRace = options.tolerateConcurrentPublishRace ?? false;
@@ -2032,7 +2003,7 @@ export class IndexService {
       );
       defaultWorkerDll = existsSync(flatWorkerDll)
         ? flatWorkerDll
-        : join(assetRoot, WORKER_DLL_RELATIVE_PATH);
+        : join(assetRoot, this.adapters.csharp.workerDllRelativePath);
     }
     const csharpOptions = options.csharp ?? {};
     this.rawCsharpOptions = options.csharp;
@@ -2041,12 +2012,14 @@ export class IndexService {
     this.rawRustOptions = options.rust;
     this.hasCustomCsharpStub = csharpOptions.analyzeCSharp !== undefined;
     this.csharpSettings = {
-      dotnetCommand: csharpOptions.dotnetCommand ?? DEFAULT_DOTNET_COMMAND,
-      requestTimeoutMs: csharpOptions.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+      dotnetCommand: csharpOptions.dotnetCommand ?? this.adapters.csharp.defaultDotnetCommand,
+      requestTimeoutMs: csharpOptions.requestTimeoutMs ?? this.adapters.csharp.defaultRequestTimeoutMs,
       workerDllPath: csharpOptions.workerDllPath ?? defaultWorkerDll,
     };
     // Yalnızca test enjeksiyonu; opts fingerprint hash'ine girmez.
-    this.analyzeCSharpFn = csharpOptions.analyzeCSharp ?? analyzeCSharpWorkspace;
+    this.analyzeCSharpFn =
+      csharpOptions.analyzeCSharp ??
+      ((input) => this.adapters.csharp.analyzeWorkspace(input));
     // M2: Python/Go/Rust etkin ayarları — açık option > ortam değişkeni
     // (adapter override kuralıyla aynı) > adapter varsayılanı. Ortam
     // değişkeni adları adapter'ların default çözümlemesiyle birebir:
@@ -2057,22 +2030,23 @@ export class IndexService {
     const pythonOptions = options.python ?? {};
     const envPythonScript = process.env["CAUSORYN_PYTHON_WORKER_SCRIPT"];
     this.pythonSettings = {
-      // DEFAULT_PYTHON_COMMAND selects the adapter's default resolution (python3, then
+      // defaultPythonCommand selects the adapter's default resolution (python3, then
       // python on POSIX; python on win32); an explicit pythonCommand is used as-is.
-      pythonCommand: pythonOptions.pythonCommand ?? DEFAULT_PYTHON_COMMAND,
-      requestTimeoutMs: pythonOptions.requestTimeoutMs ?? DEFAULT_PY_REQUEST_TIMEOUT_MS,
+      pythonCommand: pythonOptions.pythonCommand ?? this.adapters.python.defaultPythonCommand,
+      requestTimeoutMs:
+        pythonOptions.requestTimeoutMs ?? this.adapters.python.defaultRequestTimeoutMs,
       workerScriptPath:
         pythonOptions.workerScriptPath ??
         (envPythonScript !== undefined && envPythonScript.trim().length > 0
           ? envPythonScript
-          : join(assetRoot, WORKER_SCRIPT_RELATIVE_PATH)),
-      responseMaxChars: DEFAULT_PY_RESPONSE_MAX_CHARS,
+          : join(assetRoot, this.adapters.python.workerScriptRelativePath)),
+      responseMaxChars: this.adapters.python.defaultResponseMaxChars,
     };
     const goOptions = options.go ?? {};
     const envGoWorkerBin = process.env["CAUSORYN_GO_WORKER_BIN"];
     const envGoWorkerDir = process.env["CAUSORYN_GO_WORKER_DIR"];
     this.goSettings = {
-      goBinaryPath: goOptions.goBinaryPath ?? DEFAULT_GO_BINARY_PATH,
+      goBinaryPath: goOptions.goBinaryPath ?? this.adapters.go.defaultGoBinaryPath,
       goWorkerBinaryPath:
         goOptions.goWorkerBinaryPath ??
         (envGoWorkerBin !== undefined && envGoWorkerBin.trim().length > 0 ? envGoWorkerBin : ""),
@@ -2080,20 +2054,21 @@ export class IndexService {
         goOptions.workerDir ??
         (envGoWorkerDir !== undefined && envGoWorkerDir.trim().length > 0
           ? envGoWorkerDir
-          : join(assetRoot, GO_WORKER_DIR_RELATIVE_PATH)),
-      requestTimeoutMs: goOptions.requestTimeoutMs ?? DEFAULT_GO_REQUEST_TIMEOUT_MS,
+          : join(assetRoot, this.adapters.go.workerDirRelativePath)),
+      requestTimeoutMs: goOptions.requestTimeoutMs ?? this.adapters.go.defaultRequestTimeoutMs,
     };
     const rustOptions = options.rust ?? {};
     this.hasExplicitRustWorkerDir =
       rustOptions.workerDir !== undefined ||
       Boolean(process.env["CAUSORYN_RUST_WORKER_DIR"]?.trim());
     this.rustSettings = {
-      workerDir: rustOptions.workerDir ?? defaultWorkerDir(),
-      workerBinaryName: WORKER_BINARY_NAME,
+      workerDir: rustOptions.workerDir ?? this.adapters.rust.defaultWorkerDir(),
+      workerBinaryName: this.adapters.rust.workerBinaryName,
       cargoHomeDir: rustOptions.cargoHomeDir ?? "",
-      requestTimeoutMs: rustOptions.requestTimeoutMs ?? DEFAULT_RS_REQUEST_TIMEOUT_MS,
-      responseMaxChars: DEFAULT_RS_RESPONSE_MAX_CHARS,
-      cargoBuildTimeoutMs: rustOptions.cargoBuildTimeoutMs ?? DEFAULT_CARGO_BUILD_TIMEOUT_MS,
+      requestTimeoutMs: rustOptions.requestTimeoutMs ?? this.adapters.rust.defaultRequestTimeoutMs,
+      responseMaxChars: this.adapters.rust.defaultResponseMaxChars,
+      cargoBuildTimeoutMs:
+        rustOptions.cargoBuildTimeoutMs ?? this.adapters.rust.defaultCargoBuildTimeoutMs,
     };
     this.recoverOrphanBuildsIfSupported(this.clock());
     this.runCount = this.readInitialRunCount();
@@ -3077,7 +3052,7 @@ export class IndexService {
         hasWorkspacePackageJson,
       );
 
-      const adapterResult = analyzeTypeScriptProgram({
+      const adapterResult = this.adapters.typescript.analyzeProgram({
         workspaceId: this.workspaceId,
         rootDir: canonicalRoot,
         sources: contextEntries.map((entry) => ({
@@ -3155,8 +3130,8 @@ export class IndexService {
     }
 
     const mergedOutput = mergeFileFactOutputs([...mergedFacts.values()], {
-      analyzerId: TS_ADAPTER_ANALYZER_ID,
-      analyzerVersion: TS_ADAPTER_VERSION,
+      analyzerId: this.adapters.typescript.analyzerId,
+      analyzerVersion: this.adapters.typescript.version,
       state,
     });
     if (mergedOutput === undefined) return undefined;
@@ -3295,15 +3270,15 @@ export class IndexService {
         readonly nodes: readonly SnapshotNodeInput[];
         readonly edges: readonly SnapshotEdgeInput[];
         readonly evidence: readonly SnapshotEvidenceInput[];
-        readonly diagnostics: readonly RoslynAdapterDiagnostic[];
+        readonly diagnostics: readonly AdapterDiagnostic[];
         readonly warnings: readonly string[];
       }>;
     }> = [
       {
         lang: "csharp",
         entries: prepared.csEntries,
-        analyzerId: CSHARP_ROSLYN_ADAPTER_ID,
-        analyzerVersion: CSHARP_ROSLYN_ADAPTER_VERSION,
+        analyzerId: this.adapters.csharp.analyzerId,
+        analyzerVersion: this.adapters.csharp.version,
         runAdapter: (subset) =>
           this.analyzeCSharpFn({
             workspaceId: this.workspaceId,
@@ -3322,10 +3297,10 @@ export class IndexService {
       {
         lang: "python",
         entries: prepared.pyEntries,
-        analyzerId: PYTHON_WORKER_ADAPTER_ID,
-        analyzerVersion: PYTHON_WORKER_ADAPTER_VERSION,
+        analyzerId: this.adapters.python.analyzerId,
+        analyzerVersion: this.adapters.python.version,
         runAdapter: (subset) =>
-          analyzePythonWorkspace({
+          this.adapters.python.analyzeWorkspace({
             workspaceId: this.workspaceId,
             workspaceRoot: prepared.canonicalRoot,
             files: subset.map((entry) => ({
@@ -3343,10 +3318,10 @@ export class IndexService {
       {
         lang: "go",
         entries: prepared.goEntries,
-        analyzerId: GO_ADAPTER_ID,
-        analyzerVersion: GO_ADAPTER_VERSION,
+        analyzerId: this.adapters.go.analyzerId,
+        analyzerVersion: this.adapters.go.version,
         runAdapter: (subset) =>
-          analyzeGoWorkspace({
+          this.adapters.go.analyzeWorkspace({
             workspaceId: this.workspaceId,
             workspaceRoot: prepared.canonicalRoot,
             files: subset.map((entry) => ({
@@ -3374,10 +3349,10 @@ export class IndexService {
       {
         lang: "rust",
         entries: prepared.rsEntries,
-        analyzerId: RUST_ADAPTER_ID,
-        analyzerVersion: RUST_ADAPTER_VERSION,
+        analyzerId: this.adapters.rust.analyzerId,
+        analyzerVersion: this.adapters.rust.version,
         runAdapter: (subset) =>
-          analyzeRustWorkspace({
+          this.adapters.rust.analyzeWorkspace({
             workspaceId: this.workspaceId,
             workspaceRoot: prepared.canonicalRoot,
             files: subset.map((entry) => ({
@@ -4278,13 +4253,16 @@ export class IndexService {
     const fingerprint = buildAnalyzerFingerprint({
       typescript:
         tsEntries.length > 0
-          ? { analyzerId: TS_ADAPTER_ANALYZER_ID, version: TS_ADAPTER_VERSION }
+          ? {
+              analyzerId: this.adapters.typescript.analyzerId,
+              version: this.adapters.typescript.version,
+            }
           : null,
       csharp:
         csEntries.length > 0
           ? {
-              analyzerId: CSHARP_ROSLYN_ADAPTER_ID,
-              version: CSHARP_ROSLYN_ADAPTER_VERSION,
+              analyzerId: this.adapters.csharp.analyzerId,
+              version: this.adapters.csharp.version,
               discovery: "sync-run-degraded",
               refPacks: null,
               settings: this.csharpSettings,
@@ -4293,8 +4271,8 @@ export class IndexService {
       python:
         pyEntries.length > 0
           ? {
-              analyzerId: PYTHON_WORKER_ADAPTER_ID,
-              version: PYTHON_WORKER_ADAPTER_VERSION,
+              analyzerId: this.adapters.python.analyzerId,
+              version: this.adapters.python.version,
               status: "sync-run-degraded",
               settings: this.pythonSettings,
             }
@@ -4302,8 +4280,8 @@ export class IndexService {
       go:
         goEntries.length > 0
           ? {
-              analyzerId: GO_ADAPTER_ID,
-              version: GO_ADAPTER_VERSION,
+              analyzerId: this.adapters.go.analyzerId,
+              version: this.adapters.go.version,
               status: "sync-run-degraded",
               settings: this.goSettings,
             }
@@ -4311,8 +4289,8 @@ export class IndexService {
       rust:
         rsEntries.length > 0
           ? {
-              analyzerId: RUST_ADAPTER_ID,
-              version: RUST_ADAPTER_VERSION,
+              analyzerId: this.adapters.rust.analyzerId,
+              version: this.adapters.rust.version,
               status: "sync-run-degraded",
               settings: this.rustSettings,
             }
@@ -4369,7 +4347,7 @@ export class IndexService {
         if (tsEntries.length > 0) {
           // TS adapter (salt-okunur kaynak çantası; rootDir çözümleme
           // çapasıdır, adapter diske YAZMAZ — ADR-008).
-          const adapterResult = analyzeTypeScriptProgram({
+          const adapterResult = this.adapters.typescript.analyzeProgram({
             workspaceId: this.workspaceId,
             rootDir: canonicalRoot,
             sources: tsEntries.map((entry) => ({
@@ -4402,8 +4380,8 @@ export class IndexService {
               opened.buildId,
               opened.workspaceNode,
               {
-                analyzerId: TS_ADAPTER_ANALYZER_ID,
-                analyzerVersion: TS_ADAPTER_VERSION,
+                analyzerId: this.adapters.typescript.analyzerId,
+                analyzerVersion: this.adapters.typescript.version,
                 state: tsState,
                 nodes: adapterResult.nodes,
                 edges: adapterResult.edges,
@@ -4434,8 +4412,8 @@ export class IndexService {
             opened.buildId,
             opened.workspaceNode,
             {
-              analyzerId: CSHARP_ROSLYN_ADAPTER_ID,
-              analyzerVersion: CSHARP_ROSLYN_ADAPTER_VERSION,
+              analyzerId: this.adapters.csharp.analyzerId,
+              analyzerVersion: this.adapters.csharp.version,
               state: csState,
               nodes: l0Nodes,
               edges: [],
@@ -4477,8 +4455,8 @@ export class IndexService {
             opened.buildId,
             opened.workspaceNode,
             {
-              analyzerId: l0LanguageAnalyzerId(l0.language),
-              analyzerVersion: l0LanguageAnalyzerVersion(l0.language),
+              analyzerId: l0LanguageAnalyzerId(l0.language, this.adapters),
+              analyzerVersion: l0LanguageAnalyzerVersion(l0.language, this.adapters),
               state: "partial",
               nodes: l0Nodes,
               edges: [],
@@ -4618,7 +4596,7 @@ export class IndexService {
     let tsEdges: readonly SnapshotEdgeInput[] = [];
     if (tsEntries.length > 0) {
       await yieldToEventLoop();
-      const adapterResult = analyzeTypeScriptProgram({
+      const adapterResult = this.adapters.typescript.analyzeProgram({
         workspaceId: this.workspaceId,
         rootDir: canonicalRoot,
         sources: tsEntries.map((entry) => ({
@@ -4657,7 +4635,7 @@ export class IndexService {
       await yieldToEventLoop();
     }
 
-    let csharpResult: RoslynAdapterResult | undefined;
+    let csharpResult: CSharpAdapterPortResult | undefined;
     if (csEntries.length > 0) {
       // C# adapter (async worker; graceful fallback adapter içindedir).
       csharpResult = await this.analyzeCSharpFn({
@@ -4684,12 +4662,12 @@ export class IndexService {
     }
 
     // M2: python/go/rust adapter koşumları (sıra sabittir: python, go,
-    // rust — INDEXED_ADAPTERS kayıt sırası). Graceful fallback ADAPTER
+    // rust — buildIndexedAdapters kayıt sırası). Graceful fallback ADAPTER
     // İÇİNDEDİR: worker yoksa sonuç workerAvailable=false + L0/L1 File
     // node'ları ile döner; motor çökmez, diğer dillerin analizi yaşar.
-    let pythonResult: PythonAdapterResult | undefined;
+    let pythonResult: PythonAdapterPortResult | undefined;
     if (pyEntries.length > 0) {
-      pythonResult = await analyzePythonWorkspace({
+      pythonResult = await this.adapters.python.analyzeWorkspace({
         workspaceId: this.workspaceId,
         workspaceRoot: canonicalRoot,
         files: pyEntries.map((entry) => ({
@@ -4712,9 +4690,9 @@ export class IndexService {
       }
       appendAll(warnings, pythonResult.warnings);
     }
-    let goResult: GoAdapterResult | undefined;
+    let goResult: GoAdapterPortResult | undefined;
     if (goEntries.length > 0) {
-      goResult = await analyzeGoWorkspace({
+      goResult = await this.adapters.go.analyzeWorkspace({
         workspaceId: this.workspaceId,
         workspaceRoot: canonicalRoot,
         files: goEntries.map((entry) => ({
@@ -4747,9 +4725,9 @@ export class IndexService {
       }
       appendAll(warnings, goResult.warnings);
     }
-    let rustResult: RustAdapterResult | undefined;
+    let rustResult: RustAdapterPortResult | undefined;
     if (rsEntries.length > 0) {
-      rustResult = await analyzeRustWorkspace({
+      rustResult = await this.adapters.rust.analyzeWorkspace({
         workspaceId: this.workspaceId,
         workspaceRoot: canonicalRoot,
         files: rsEntries.map((entry) => ({
@@ -4807,13 +4785,16 @@ export class IndexService {
     const fingerprint = buildAnalyzerFingerprint({
       typescript:
         tsEntries.length > 0
-          ? { analyzerId: TS_ADAPTER_ANALYZER_ID, version: TS_ADAPTER_VERSION }
+          ? {
+              analyzerId: this.adapters.typescript.analyzerId,
+              version: this.adapters.typescript.version,
+            }
           : null,
       csharp:
         csEntries.length > 0
           ? {
-              analyzerId: CSHARP_ROSLYN_ADAPTER_ID,
-              version: CSHARP_ROSLYN_ADAPTER_VERSION,
+              analyzerId: this.adapters.csharp.analyzerId,
+              version: this.adapters.csharp.version,
               discovery,
               refPacks,
               settings: this.csharpSettings,
@@ -4822,8 +4803,8 @@ export class IndexService {
       python:
         pyEntries.length > 0
           ? {
-              analyzerId: PYTHON_WORKER_ADAPTER_ID,
-              version: PYTHON_WORKER_ADAPTER_VERSION,
+              analyzerId: this.adapters.python.analyzerId,
+              version: this.adapters.python.version,
               status: pythonStatus,
               settings: this.pythonSettings,
             }
@@ -4831,8 +4812,8 @@ export class IndexService {
       go:
         goEntries.length > 0
           ? {
-              analyzerId: GO_ADAPTER_ID,
-              version: GO_ADAPTER_VERSION,
+              analyzerId: this.adapters.go.analyzerId,
+              version: this.adapters.go.version,
               status: goStatus,
               settings: this.goSettings,
             }
@@ -4840,8 +4821,8 @@ export class IndexService {
       rust:
         rsEntries.length > 0
           ? {
-              analyzerId: RUST_ADAPTER_ID,
-              version: RUST_ADAPTER_VERSION,
+              analyzerId: this.adapters.rust.analyzerId,
+              version: this.adapters.rust.version,
               status: rustStatus,
               settings: this.rustSettings,
             }
@@ -4909,8 +4890,8 @@ export class IndexService {
               opened.buildId,
               opened.workspaceNode,
               {
-                analyzerId: TS_ADAPTER_ANALYZER_ID,
-                analyzerVersion: TS_ADAPTER_VERSION,
+                analyzerId: this.adapters.typescript.analyzerId,
+                analyzerVersion: this.adapters.typescript.version,
                 state: tsState,
                 nodes: tsNodes,
                 edges: tsEdges,

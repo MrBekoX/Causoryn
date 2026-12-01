@@ -1,10 +1,13 @@
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 
+import type {
+  GraphRepository,
+  IndexingAdaptersPort,
+  PublishableState,
+} from "@causoryn/domain/ports";
 import {
   InMemoryGraphRepository,
   serializeSnapshotContentSet,
-  type GraphRepository,
-  type PublishableState,
 } from "@causoryn/graph";
 import {
   WorkspaceAccessPolicy,
@@ -283,6 +286,7 @@ export async function runIndexWorkerTask(
   payload: IndexWorkerTaskInput,
   onProgress: IndexProgressCallback | undefined,
   SqliteRepoCtor: SqliteRepositoryConstructor,
+  adapters: IndexingAdaptersPort,
   onLeaseEvent?: (event: BuildLeaseEvent) => void,
   signal?: AbortSignal,
 ): Promise<IndexWorkerResultSummary> {
@@ -320,6 +324,7 @@ export async function runIndexWorkerTask(
       workspaceId: payload.workspaceId,
       policy,
       repository,
+      adapters,
       clock,
       limits: payload.limits,
       ...(payload.csharp === undefined ? {} : { csharp: payload.csharp }),
@@ -367,12 +372,14 @@ export async function runIndexWorkerTask(
 /** Runs one inventory analysis (in the analysis worker, or in-process for tests). */
 export async function runInventoryAnalysisTask(
   task: InventoryAnalysisTask,
+  adapters: IndexingAdaptersPort,
   onProgress?: IndexProgressCallback,
 ): Promise<InventoryAnalysisResult> {
   const service = new IndexService({
     workspaceId: task.workspaceId,
     policy: WorkspaceAccessPolicy.create(task.policyConfig),
     repository: new InMemoryGraphRepository(),
+    adapters,
     clock: () => task.fixedClockIso,
     limits: task.limits,
     inventorySource: () => Promise.resolve(task.entries),
@@ -427,26 +434,31 @@ export function markIndexWorkerStarted(): void {
  * the sidecar process reports and the `cancel` request. Idempotent per
  * worker thread.
  */
-export function startInventoryAnalysisWorker(): void {
+export function startInventoryAnalysisWorker(adapters: IndexingAdaptersPort): void {
   if (workerStarted) return;
   if (isMainThread || parentPort === null) return;
   workerStarted = true;
-  serveInventoryAnalysisRequests(parentPort, runInventoryAnalysisTask);
+  serveInventoryAnalysisRequests(parentPort, (task, onProgress) =>
+    runInventoryAnalysisTask(task, adapters, onProgress),
+  );
 }
 
 /**
  * Starts the `worker_threads` indexing loop using a statically injected
- * `SqliteGraphRepository` constructor. Idempotent per worker thread. A
- * worker started with InventoryAnalysisWorkerData serves the inventory
- * analysis mode instead (it uses no SQLite connection). The job runs under
- * serveIndexJob (index-worker-serve.ts): progress, lease and result messages,
- * sidecar process reports and the `cancel` request.
+ * `SqliteGraphRepository` constructor and `IndexingAdaptersPort`. Idempotent
+ * per worker thread. A worker started with InventoryAnalysisWorkerData serves
+ * the inventory analysis mode instead (it uses no SQLite connection). The job
+ * runs under serveIndexJob (index-worker-serve.ts): progress, lease and result
+ * messages, sidecar process reports and the `cancel` request.
  */
-export function startIndexWorker(SqliteRepoCtor: SqliteRepositoryConstructor): void {
+export function startIndexWorker(
+  SqliteRepoCtor: SqliteRepositoryConstructor,
+  adapters: IndexingAdaptersPort,
+): void {
   if (workerStarted) return;
   if (isMainThread || parentPort === null) return;
   if (isInventoryAnalysisWorkerData(workerData)) {
-    startInventoryAnalysisWorker();
+    startInventoryAnalysisWorker(adapters);
     return;
   }
   workerStarted = true;
@@ -461,6 +473,13 @@ export function startIndexWorker(SqliteRepoCtor: SqliteRepositoryConstructor): v
     return;
   }
   serveIndexJob(port, workerData, (payload, hooks) =>
-    runIndexWorkerTask(payload, hooks.onProgress, SqliteRepoCtor, hooks.onLeaseEvent, hooks.signal),
+    runIndexWorkerTask(
+      payload,
+      hooks.onProgress,
+      SqliteRepoCtor,
+      adapters,
+      hooks.onLeaseEvent,
+      hooks.signal,
+    ),
   );
 }

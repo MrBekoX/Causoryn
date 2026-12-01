@@ -13,7 +13,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { GraphRepositoryError } from "../packages/graph/src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
+import { isWithinUntrustedRoots } from "@causoryn/workspace/exec";
 import {
   defaultGitProcessRunner,
   parseGitVersion,
@@ -23,8 +24,7 @@ import {
   resolveGitCommitRef,
   setGitProcessRunnerForTesting,
   type GitProcessRunner,
-} from "../packages/graph/src/git-read.js";
-import { isWithinUntrustedRoots } from "../packages/graph/src/executable-resolution.js";
+} from "@causoryn/workspace/git";
 import {
   buildMarkerExecutable,
   plantMarkers,

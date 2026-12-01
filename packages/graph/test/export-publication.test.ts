@@ -29,7 +29,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createSnapshot, type SnapshotGraph } from "@causoryn/domain";
 import { OutputAccessPolicy } from "@causoryn/workspace";
 
-import { GraphRepositoryError } from "../src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import { EXPORT_DEFAULT_FILE_NAMES, serializeDocumentation, writeDocumentation } from "../src/export.js";
 
 const fsHooks = vi.hoisted(() => ({

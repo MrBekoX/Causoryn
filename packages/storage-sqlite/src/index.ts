@@ -14,7 +14,7 @@
  * wiki_aliases + wiki_fts; SqliteWikiStore atomik WikiSnapshot
  * yayımlaması ve overlay (anotasyon/alias) kalıcılığı sağlar.
  */
-export { GraphRepositoryError } from "@causoryn/graph";
+export { GraphRepositoryError } from "@causoryn/domain/ports";
 export {
   applySchema,
   createPrivateDatabaseFile,

@@ -6,14 +6,14 @@ import { promisify } from "node:util";
 
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 
-import { GraphRepositoryError } from "../src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
   assertValidGitRef,
   buildGitEnv,
   readGitBlob,
   readGitTree,
   runGit,
-} from "../src/git-read.js";
+} from "@causoryn/workspace/git";
 import {
   API_SURFACE_NODE_KINDS,
   diffContentSets,

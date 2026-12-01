@@ -9,11 +9,7 @@ import {
   resolveFindingById,
   type EvidenceChain,
   type EvidenceChainRecord,
-  type GraphRepository,
   type GuardFinding,
-  type SnapshotRead,
-  type SymbolSearchStore,
-  type WorkspaceSummaryMeta,
 } from "@causoryn/graph";
 import {
   EDGE_KINDS,
@@ -23,8 +19,13 @@ import {
   type GraphNode,
   type SnapshotGraph,
 } from "@causoryn/domain";
+import type {
+  GraphRepository,
+  SnapshotRead,
+  SymbolSearchStore,
+  WorkspaceSummaryMeta,
+} from "@causoryn/domain/ports";
 import {
-  INDEXED_ADAPTERS,
   IndexingError,
   type IndexJobRecord,
 } from "@causoryn/indexing";
@@ -32,16 +33,17 @@ import type { IndexJobManager } from "@causoryn/indexing";
 import type { SqliteWikiStore } from "@causoryn/storage-sqlite";
 import type { WikiSearchStore } from "@causoryn/wiki";
 import type { OutputAccessPolicy, WorkspaceAccessPolicy } from "@causoryn/workspace";
+import {
+  readOptionalBoundedTextFileSync,
+  type BoundedTextReadResult,
+} from "@causoryn/workspace/io";
 import { z } from "zod";
 
+import { DEFAULT_INDEXED_ADAPTERS } from "./composition/index.js";
 import { decodeCursor, encodeCursor } from "./cursor.js";
 import type { CausorynServerConfig } from "./config.js";
 import { CausorynToolError } from "./errors.js";
 import { buildEnvelope, type Coverage, type Envelope, type LanguageCoverage } from "./envelope.js";
-import {
-  readOptionalBoundedTextFileSync,
-  type BoundedTextReadResult,
-} from "./safe-file-read.js";
 import { SCHEMA_VERSION, SERVER_NAME, SERVER_VERSION, TOOL_NAMES } from "./version.js";
 
 /**
@@ -153,7 +155,7 @@ const L2_LANGUAGES: ReadonlySet<string> = new Set([
 ]);
 const L1_LANGUAGES: ReadonlySet<string> = new Set(["go", "rust"]);
 const ADAPTER_LANGUAGE_ORDER: ReadonlyMap<string, number> = new Map(
-  INDEXED_ADAPTERS.map((adapter, index) => [adapter.language, index]),
+  DEFAULT_INDEXED_ADAPTERS.map((adapter, index) => [adapter.language, index]),
 );
 
 const WORKSPACE_DEFINITION_KINDS: ReadonlySet<string> = new Set([
@@ -487,7 +489,7 @@ export function getCapabilities(
         schemaVersion: SCHEMA_VERSION,
       },
       protocol: { revision: LATEST_PROTOCOL_VERSION },
-      adapters: INDEXED_ADAPTERS.map((adapter) => ({
+      adapters: DEFAULT_INDEXED_ADAPTERS.map((adapter) => ({
         language: adapter.language,
         analyzerId: adapter.analyzerId,
         version: adapter.version,

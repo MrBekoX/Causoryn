@@ -3,30 +3,51 @@ import type {
   GraphEdge,
   GraphNode,
   RevisionRef,
-  SnapshotGraph,
-} from "@causoryn/domain";
+} from "../graph-types.js";
+import type { SnapshotGraph } from "../snapshot.js";
 
 /**
- * GraphRepository sözleşmesi — TŞ v2.1 §8/§9, ADR-004/005; sprint-1 görev 5.
+ * GraphRepository sözleşme hatası — TŞ v2.1 §8/§9, ADR-005.
+ *
+ * Hem bellek içi hem SQLite gerçekleme bu tipi fırlatır; arayüzü tüketen
+ * katmanlar (indexing, mcp-server) tek hata tipiyle çalışır.
+ */
+export class GraphRepositoryError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "GraphRepositoryError";
+  }
+}
+
+/**
+ * GraphRepository sözleşmesi — TŞ v2.1 §8/§9, ADR-004/005.
  *
  * Depo katmanı saat okumaz: `createdAt`/`publishedAt` çağıran tarafından
  * taşınır (determinizm; domain paketindeki aynı ilkenin devamı).
- *
- * Atomik yayımlama semantiği (TŞ §9):
- * - `beginBuild` yeni indekslemeyi `building` durumunda açar; building
- *   snapshot hiçbir okuma yolunda görünmez (yarım snapshot asla görünmez).
- * - Build sürerken `getLatestPublished` eski yayını döndürür ve
- *   `stale=true` bayrağıyla işaretler; eski snapshot ID ile sorgulanmaya
- *   devam eder.
- * - `publish(buildId, state, publishedAt)` bütünlük kontrolünden sonra
- *   snapshot'ı atomik olarak `ready`/`partial` yayımlar; tek işlemde
- *   gerçekleşir, yarım durum bırakmaz.
- * - `failBuild` başarısız denemeyi `failed` olarak kaydeder; failed kayıt
- *   yayın akışına girmez ve mevcut yayını stale yapmaz.
  */
 
 /** Yayımlanabilir snapshot durumları; `building`/`failed` yayımlanamaz. */
 export type PublishableState = "ready" | "partial";
+
+/** Snapshot meta girdisi (publish: ready/partial; okuma: satırdaki durum). */
+export interface SnapshotMetaInput {
+  readonly workspaceId: string;
+  readonly revision: { readonly id: string; readonly sequence: number };
+  readonly configHash: string;
+  readonly analyzerFingerprint: string;
+  readonly createdAt: string;
+  readonly state: SnapshotGraph["meta"]["state"];
+}
+
+/** Birikmiş içerik; GraphNode/GraphEdge/Evidence domain biçimindedir. */
+export interface BuildContent {
+  readonly nodes: readonly GraphNode[];
+  readonly edges: readonly GraphEdge[];
+  readonly evidence: readonly Evidence[];
+}
 
 /** Kayıtlı workspace kaydı (TŞ §9 workspaces tablosu). */
 export interface WorkspaceRecord {
@@ -161,8 +182,7 @@ export interface SymbolSearchHit {
 /**
  * Graph deposu sözleşmesi. `packages/storage-sqlite` bu arayüzün SQLite
  * gerçeklemesini verir; bellek içi gerçekleme test ve küçük iş yükleri
- * içindir. Bağımlılık sınırı: bu arayüz hiçbir adapter/MCP paketini
- * import etmez (TŞ §5 sınır 1/3).
+ * içindir.
  */
 export interface GraphRepository {
   registerWorkspace(record: WorkspaceRecord): void;
@@ -184,11 +204,8 @@ export interface GraphRepository {
   upsertFile(record: FileRecord): void;
   listFiles(workspaceId: string): readonly FileRecord[];
   /**
-   * Güvenlik bulgusu 3: silinen kaynak dosyanın files kaydını düşürür
-   * (envanter mutabakatı). Dönüş: kayıt vardı ve silindi → true; kayıt
-   * yok → false (idempotent). Graph tam türetildiğinden ghost kayıt kenar
-   * üretmez; ama files/fingerprint metadata'sı bayat kalırdı (TŞ §9 files
-   * tablosu = güncel envanter karşılığı).
+   * Silinen kaynak dosyanın files kaydını düşürür (envanter mutabakatı).
+   * Dönüş: kayıt vardı ve silindi → true; kayıt yok → false (idempotent).
    */
   deleteFile(workspaceId: string, relativePath: string): boolean;
 
@@ -226,7 +243,7 @@ export interface GraphRepository {
 
 /**
  * Sembol arama yeteneği: yalnızca SQLite gerçeklemesi (FTS5) sunar;
- * bellek içi gerçekleme bu arayüzü uygulamaz (Faz A kapsamı).
+ * bellek içi gerçekleme bu arayüzü uygulamaz.
  */
 export interface SymbolSearchStore {
   /**

@@ -15,6 +15,7 @@ import {
   type SourceSpan,
 } from "@causoryn/domain";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
+import { resolveSourceRevision } from "@causoryn/workspace/io";
 
 import { PreflightError } from "../src/errors.js";
 import {
@@ -25,7 +26,6 @@ import {
   type PreflightManifestInput,
   type PreflightSourceRevision,
 } from "../src/manifest.js";
-import { resolveSourceRevision } from "../src/source-revision.js";
 
 /**
  * causoryn_preflight_change manifest çekirdeği test üçlüleri — sprint-5 D4.

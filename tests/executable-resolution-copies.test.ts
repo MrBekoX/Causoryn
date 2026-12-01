@@ -1,45 +1,39 @@
 /**
- * The absolute-executable resolver exists in three self-contained copies
- * (packages that must not depend on each other). Their code below the
- * header comment must stay identical, and the child-environment helper
- * behaves the same in each.
+ * Single-source verification for absolute-executable resolution (ADR-014 Wave 1).
+ *
+ * The canonical implementation lives in `@causoryn/workspace/exec`
+ * (`packages/workspace/src/exec/executable-resolution.ts`), re-exported by
+ * `@causoryn/sidecar-ipc`. The three legacy self-contained duplicate files must
+ * no longer exist on disk.
  */
-import { readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import * as cliCopy from "../packages/causoryn/src/executable-resolution.js";
-import * as graphCopy from "../packages/graph/src/executable-resolution.js";
-import * as sidecarCopy from "../packages/sidecar-ipc/src/executable.js";
+import * as sidecarIpc from "@causoryn/sidecar-ipc";
+import * as workspaceExec from "@causoryn/workspace/exec";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const COPIES = [
+const CANONICAL_SOURCE = "packages/workspace/src/exec/executable-resolution.ts";
+const REMOVED_DUPLICATES = [
   "packages/sidecar-ipc/src/executable.ts",
   "packages/graph/src/executable-resolution.ts",
   "packages/causoryn/src/executable-resolution.ts",
 ] as const;
 
-/** Source text after the leading header comment, with normalized line endings. */
-function codeBelowHeader(relativePath: string): string {
-  const text = readFileSync(path.join(REPO_ROOT, relativePath), "utf8").replace(/\r\n/g, "\n");
-  const headerEnd = text.indexOf("*/\n");
-  expect(text.startsWith("/**")).toBe(true);
-  expect(headerEnd).toBeGreaterThan(0);
-  return text.slice(headerEnd + 3);
-}
-
-describe("executable resolver copies", () => {
-  it("are identical below their header comment", () => {
-    const [reference, ...others] = COPIES.map((copy) => codeBelowHeader(copy));
-    for (const [index, other] of others.entries()) {
-      expect(other, `${COPIES[index + 1]} differs from ${COPIES[0]}`).toBe(reference);
+describe("executable resolver single source (@causoryn/workspace/exec)", () => {
+  it("keeps the canonical module in @causoryn/workspace/exec and removes all legacy duplicate files", () => {
+    expect(existsSync(path.join(REPO_ROOT, CANONICAL_SOURCE))).toBe(true);
+    for (const removed of REMOVED_DUPLICATES) {
+      expect(existsSync(path.join(REPO_ROOT, removed)), `${removed} must be deleted`).toBe(false);
     }
+    expect(sidecarIpc.resolveExecutable).toBe(workspaceExec.resolveExecutable);
+    expect(sidecarIpc.withoutCwdExecutableSearch).toBe(workspaceExec.withoutCwdExecutableSearch);
   });
 
   for (const [label, impl] of [
-    ["sidecar-ipc", sidecarCopy],
-    ["graph copy", graphCopy],
-    ["cli copy", cliCopy],
+    ["@causoryn/workspace/exec", workspaceExec],
+    ["@causoryn/sidecar-ipc re-export", sidecarIpc],
   ] as const) {
     it(`withoutCwdExecutableSearch (${label}) sets NoDefaultCurrentDirectoryInExePath=1 on win32 only and never mutates its input`, () => {
       const input = { PATH: "C:\\tools", nodefaultcurrentdirectoryinexepath: "0" };

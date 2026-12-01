@@ -3,7 +3,7 @@ import {
   readBoundedTextFileSync,
   type BoundedFileReadOptions,
   type BoundedFileReadResult,
-} from "@causoryn/workspace";
+} from "../bounded-file-read.js";
 
 /**
  * Result of a bounded, descriptor-based optional text read (TŞ §19/§20

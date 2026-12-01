@@ -12,6 +12,11 @@
     "build:bundle": "node scripts/build-bundle.mjs"
   },
   "dependencies": {
+    "@causoryn/adapter-csharp-roslyn": "0.5.0",
+    "@causoryn/adapter-go": "0.5.0",
+    "@causoryn/adapter-python": "0.5.0",
+    "@causoryn/adapter-rust": "0.5.0",
+    "@causoryn/adapter-typescript": "0.5.0",
     "@causoryn/contracts": "0.5.0",
     "@causoryn/domain": "0.5.0",
     "@causoryn/graph": "0.5.0",

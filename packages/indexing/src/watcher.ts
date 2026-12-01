@@ -11,7 +11,7 @@ import {
 import path from "node:path";
 
 import { sha256Hex, utf8Encode } from "@causoryn/domain";
-import type { GraphRepository } from "@causoryn/graph";
+import type { GraphRepository } from "@causoryn/domain/ports";
 import type { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
 import { IndexingError } from "./errors.js";

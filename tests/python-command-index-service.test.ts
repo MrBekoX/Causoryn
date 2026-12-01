@@ -52,6 +52,7 @@ vi.mock("@causoryn/adapter-python", async (importOriginal) => {
 
 import { DEFAULT_PYTHON_COMMAND } from "@causoryn/adapter-python";
 import { InMemoryGraphRepository } from "@causoryn/graph";
+import { createDefaultIndexingAdapters } from "@causoryn/mcp-server";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
 import { IndexService } from "../packages/indexing/src/index.js";
@@ -87,6 +88,7 @@ async function indexWithPath(
     workspaceId: "pycmd",
     policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
     repository: new InMemoryGraphRepository(),
+    adapters: createDefaultIndexingAdapters(),
     clock: () => "2026-11-24T00:00:00.000Z",
     limits: { maxFiles: 100 },
     ...(python !== undefined ? { python } : {}),

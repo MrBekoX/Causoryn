@@ -12,10 +12,9 @@ import {
   type SourceSpan,
 } from "@causoryn/domain";
 
-import {
-  GraphRepositoryError,
-  InMemoryGraphRepository,
-} from "../src/index.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
+
+import { InMemoryGraphRepository } from "../src/index.js";
 
 /**
  * In-memory GraphRepository test üçlüleri (TŞ v2.1 §8/§9, ADR-005; sprint-1

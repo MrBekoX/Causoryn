@@ -32,7 +32,7 @@ import path from "node:path";
 
 import { isOwnerOnlyDirectoryDacl, readWindowsSddl } from "../../../tests/helpers/windows-sddl.js";
 import { buildWorkspaceAutoConfig, CausorynConfigError, createCausorynContext } from "../src/index.js";
-import { inspectWindowsAcls, windowsAclMethodNotice } from "../src/windows-acl.js";
+import { inspectWindowsAcls, windowsAclMethodNotice } from "@causoryn/workspace/security";
 import {
   assertWindowsDataPathsPrivate,
   assertWindowsDataPathsUnchanged,

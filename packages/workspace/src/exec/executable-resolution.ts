@@ -16,27 +16,28 @@
  *   `.cmd` / `.bat` are never candidates (they cannot run with shell:false),
  * - on POSIX the candidate must be an executable regular file.
  *
- * NOTE: this file is a self-contained copy of
- * `packages/sidecar-ipc/src/executable.ts` (graph does not depend on
- * sidecar-ipc and must not gain that dependency). Keep the two in sync;
- * `tests/executable-resolution.test.ts` runs one suite against both.
+ * NOTE: `@causoryn/workspace/exec` is the single-source executable resolver
+ * for workspace consumers. `packages/sidecar-ipc/src/executable.ts` keeps a
+ * standalone copy because `sidecar-ipc` is an independent Ring 2 leaf with
+ * zero `@causoryn/*` dependencies.
  */
 import { accessSync, constants as fsConstants, lstatSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export type ExecutableSearchEnv = Readonly<Record<string, string | undefined>>;
+import type {
+  ExecutableResolver,
+  ExecutableSearchEnv,
+  ResolveExecutableOptions,
+  RuntimePlatform,
+} from "@causoryn/domain/ports";
 
-export interface ResolveExecutableOptions {
-  /** Environment whose PATH is searched; defaults to process.env. */
-  readonly env?: ExecutableSearchEnv;
-  /** PATH entries inside these roots are never searched. */
-  readonly untrustedRoots?: readonly string[];
-  /** Extra directories searched before PATH (same filtering rules). */
-  readonly prependDirs?: readonly string[];
-  /** Platform semantics to apply; defaults to process.platform. */
-  readonly platform?: NodeJS.Platform;
-}
+export type {
+  ExecutableResolver,
+  ExecutableSearchEnv,
+  ResolveExecutableOptions,
+  RuntimePlatform,
+};
 
 type PathApi = typeof path.win32;
 
@@ -364,4 +365,16 @@ export function resolveWindowsSystemExecutable(
     !systemRoot.split(/[\\/]/).includes("..");
   const root = valid ? systemRoot!.replace(/[\\/]+$/, "") : "C:\\Windows";
   return path.win32.join(root, "System32", fileName);
+}
+
+/**
+ * Creates an {@link ExecutableResolver} port adapter backed by hardened
+ * absolute executable resolution and Windows cwd-search isolation.
+ */
+export function createExecutableResolver(): ExecutableResolver {
+  return {
+    resolveExecutable,
+    resolveWindowsSystemExecutable,
+    withoutCwdExecutableSearch,
+  };
 }

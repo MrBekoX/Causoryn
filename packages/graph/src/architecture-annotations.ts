@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import type { SnapshotGraph } from "@causoryn/domain";
 
-import { GraphRepositoryError } from "./errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import type { ArchitectureProjection } from "./architecture-projection.js";
 
 /**

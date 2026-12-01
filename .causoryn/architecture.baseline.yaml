@@ -1,14 +1,2 @@
 version: 1
-suppressions:
-  - ruleId: storage-sqlite-no-graph
-    from: "packages/storage-sqlite/src/**"
-    to: "packages/graph/src/**"
-    owner: "causoryn-architecture"
-    date: "2026-12-01"
-    reason: "ADR-014 Wave 1 leak: storage-sqlite imports @causoryn/graph repository contract and helpers until extraction into @causoryn/domain/ports."
-  - ruleId: indexing-no-adapters
-    from: "packages/indexing/src/**"
-    to: "adapters/**"
-    owner: "causoryn-architecture"
-    date: "2026-12-01"
-    reason: "ADR-014 Wave 1 leak: indexing imports concrete language adapters directly until @causoryn/domain/ports and explicit composition root wiring."
+suppressions: []

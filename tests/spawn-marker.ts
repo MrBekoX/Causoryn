@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveExecutable } from "../packages/graph/src/executable-resolution.js";
+import { resolveExecutable } from "@causoryn/workspace/exec";
 
 const MARKER_SOURCE = [
   "package main",

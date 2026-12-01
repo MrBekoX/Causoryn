@@ -33,6 +33,7 @@ import {
 } from "../src/index.js";
 import { InMemoryGraphRepository } from "@causoryn/graph";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -66,6 +67,7 @@ function makeHarness(
     workspaceId: "default",
     policy,
     repository,
+    adapters: TEST_INDEXING_ADAPTERS,
     clock: () => FIXED_NOW,
     limits: { maxFiles: 50_000 },
   });
@@ -99,6 +101,7 @@ describe("IndexJobManager — refresh_index iş yönetimi (sprint-2 B6)", () => 
       workspaceId: "default",
       policy,
       repository,
+      adapters: TEST_INDEXING_ADAPTERS,
       clock: () => FIXED_NOW,
       limits: { maxFiles: 50_000 },
     });

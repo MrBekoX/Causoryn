@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { GraphNode, SnapshotGraph } from "@causoryn/domain";
 import { generateAgentContext, InMemoryGraphRepository } from "@causoryn/graph";
 import { IndexService } from "@causoryn/indexing";
+import { createDefaultIndexingAdapters } from "@causoryn/mcp-server";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { isCargoAvailable } from "../adapters/rust/src/cargo.js";
 import { buildRoslynWorkerBinary } from "./roslyn-worker-build.js";
@@ -213,6 +214,7 @@ async function indexFixture(
     workspaceId: "ws-sidecar-spans",
     policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
     repository: new InMemoryGraphRepository(),
+    adapters: createDefaultIndexingAdapters(),
     clock: () => "2026-11-24T00:00:00.000Z",
     limits: { maxFiles: 1_000 },
     ...options,

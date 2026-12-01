@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { GraphRepositoryError } from "../packages/graph/src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
   assertValidGitRef,
   buildGitEnv,
@@ -17,7 +17,7 @@ import {
   resolveGitCommitRef,
   runGit,
   WORKING_TREE_REF,
-} from "../packages/graph/src/git-read.js";
+} from "@causoryn/workspace/git";
 
 const execFile = promisify(execFileCallback);
 

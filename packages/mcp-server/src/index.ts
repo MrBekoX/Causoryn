@@ -76,6 +76,14 @@ export type {
   LanguageCoverage,
 } from "./envelope.js";
 export { encodeCursor, decodeCursor } from "./cursor.js";
+export {
+  DEFAULT_INDEXED_ADAPTERS,
+  createDefaultIndexingAdapters,
+  createGitReader,
+  createSourceRevisionReader,
+  createWikiArtifactWriter,
+  resolveDefaultWorkerEntryPath,
+} from "./composition/index.js";
 export { createCausorynContext } from "./context.js";
 export type { CausorynContext, ContextOverrides } from "./context.js";
 export {

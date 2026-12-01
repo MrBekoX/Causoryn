@@ -8,6 +8,7 @@ import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { IndexService, IndexingError, type InventoryEntry } from "../src/index.js";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 /**
  * IndexServiceOptions.inventorySource: an injected inventory replaces the
@@ -51,6 +52,7 @@ function makeService(
     workspaceId: "inventory-source",
     policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
     repository: new InMemoryGraphRepository(),
+    adapters: TEST_INDEXING_ADAPTERS,
     clock: () => FIXED_NOW,
     limits: { maxFiles },
     inventorySource,
@@ -117,6 +119,7 @@ describe("IndexService inventorySource", { timeout: 60_000 }, () => {
       workspaceId: "inventory-source",
       policy: WorkspaceAccessPolicy.create({ allowRoots: [] }),
       repository: new InMemoryGraphRepository(),
+      adapters: TEST_INDEXING_ADAPTERS,
       clock: () => FIXED_NOW,
       limits: { maxFiles: 50 },
       inventorySource: async () => {

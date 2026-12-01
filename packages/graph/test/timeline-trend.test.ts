@@ -6,8 +6,10 @@ import { promisify } from "node:util";
 
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 
+import { GraphRepositoryError } from "@causoryn/domain/ports";
+import { createGitReader } from "@causoryn/workspace/git";
+
 import { parseArchitectureBaseline, parseArchitecturePolicy } from "../src/guard-policy-schema.js";
-import { GraphRepositoryError } from "../src/errors.js";
 import type { CompareContentSet, CompareEdge, CompareNode } from "../src/compare.js";
 import {
   TIMELINE_BASELINE_BLOB_PATH,
@@ -542,10 +544,12 @@ describe("timeline ihlal trendi git katmanı — geçici depo (salt-okunur)", ()
     }
   });
 
+  const gitOptions = { gitReader: createGitReader() };
+
   it("pozitif: 3 milestone → 2 diff özeti (Sprint-3 korunur) + ihlal trendi artış/azalış yönleri", async () => {
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["trend-m1", "trend-m2", "trend-m3"],
-    });
+    }, gitOptions);
 
     // Sprint-3 davranışı KIRILMAZ: diff aralıkları aynen.
     expect(timeline.requestedPoints).toBe(3);
@@ -579,7 +583,7 @@ describe("timeline ihlal trendi git katmanı — geçici depo (salt-okunur)", ()
     // Byte-determinizm (TŞ §8 invariant vi): aynı girdi iki koşum aynı JSON.
     const repeat = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["trend-m1", "trend-m2", "trend-m3"],
-    });
+    }, gitOptions);
     expect(JSON.stringify(repeat)).toBe(JSON.stringify(timeline));
   }, 30_000);
 
@@ -591,7 +595,7 @@ describe("timeline ihlal trendi git katmanı — geçici depo (salt-okunur)", ()
   it("partial: bozuk manifest milestone → unanalyzed-interval KORUNUR + trend eksik noktası dürüst işaretli", async () => {
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["trend-m1", "trend-bad"],
-    });
+    }, gitOptions);
     expect(timeline.points[1]).toMatchObject({ ref: "trend-bad", status: "unanalyzed" });
     expect(timeline.intervals).toHaveLength(1);
     expect(timeline.intervals[0]?.kind).toBe("unanalyzed-interval");
@@ -618,7 +622,7 @@ describe("timeline ihlal trendi git katmanı — geçici depo (salt-okunur)", ()
   it("partial: policy silinmiş / bozuk policy milestone → nokta unavailable, sayı uydurulmaz", async () => {
     const noPolicy = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["trend-m2", "trend-nopolicy"],
-    });
+    }, gitOptions);
     expect(noPolicy.trend.points[1]).toMatchObject({
       ref: "trend-nopolicy",
       status: "unavailable",
@@ -631,7 +635,7 @@ describe("timeline ihlal trendi git katmanı — geçici depo (salt-okunur)", ()
 
     const badPolicy = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["trend-m2", "trend-badpolicy"],
-    });
+    }, gitOptions);
     expect(badPolicy.trend.points[1]).toMatchObject({
       ref: "trend-badpolicy",
       status: "unavailable",
@@ -649,14 +653,14 @@ describe("timeline ihlal trendi git katmanı — geçici depo (salt-okunur)", ()
       () =>
         buildArchitectureTimelineFromGit(repoRoot, {
           refs: ["trend-m1", "no-such-milestone"],
-        }),
+        }, gitOptions),
       "compare/ref-not-found",
     );
     await expectRejectsCode(
       () =>
         buildArchitectureTimelineFromGit(repoRoot, {
           refs: ["trend-m1", "trend-m1"],
-        }),
+        }, gitOptions),
       "timeline/duplicate-ref",
     );
   }, 30_000);

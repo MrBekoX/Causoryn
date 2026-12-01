@@ -6,7 +6,9 @@ import { promisify } from "node:util";
 
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 
-import { GraphRepositoryError } from "../src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
+import { createGitReader } from "@causoryn/workspace/git";
+
 import type { CompareContentSet, CompareEdge, CompareNode } from "../src/compare.js";
 import * as graphIndex from "../src/index.js";
 import {
@@ -696,10 +698,12 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
     }
   });
 
+  const gitOptions = { gitReader: createGitReader() };
+
   it("pozitif: refs modu — 3 tag → 2 diff özeti + değişim sayıları", async () => {
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["v1", "v2", "v3"],
-    });
+    }, gitOptions);
 
     expect(timeline.requestedPoints).toBe(3);
     expect(timeline.sampling.applied).toBe(false);
@@ -726,7 +730,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
   it("pozitif: range modu — v1..v3 ilk-ebeveyn zinciri, sıralı 3 nokta", async () => {
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       range: { from: "v1", to: "v3" },
-    });
+    }, gitOptions);
 
     expect(timeline.requestedPoints).toBe(3);
     expect(timeline.points.map((p) => p.ref)).toEqual([
@@ -745,7 +749,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
   it("pozitif: annotated tag uçlu range — tag nesnesi commit'e peel edilir", async () => {
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       range: { from: "av1", to: "v2" },
-    });
+    }, gitOptions);
     expect(timeline.points.map((p) => p.ref)).toEqual(["av1", "v2"]);
     expect(timeline.intervals).toHaveLength(1);
     const only = timeline.intervals[0];
@@ -762,7 +766,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
       () =>
         buildArchitectureTimelineFromGit(repoRoot, {
           range: { from: "v1", to: "v1" },
-        }),
+        }, gitOptions),
       "timeline/invalid-range",
     );
     // Ref biçimi güvenlik desenine uymuyor.
@@ -770,7 +774,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
       () =>
         buildArchitectureTimelineFromGit(repoRoot, {
           range: { from: "--upload-pack=evil", to: "v3" },
-        }),
+        }, gitOptions),
       "compare/invalid-ref",
     );
     // Var olmayan ref.
@@ -778,7 +782,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
       () =>
         buildArchitectureTimelineFromGit(repoRoot, {
           range: { from: "refs/heads/no-such-branch", to: "v3" },
-        }),
+        }, gitOptions),
       "compare/ref-not-found",
     );
     // from, to'nun ilk-ebeveyn zincirinde değil (yan dal).
@@ -786,7 +790,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
       () =>
         buildArchitectureTimelineFromGit(repoRoot, {
           range: { from: "side", to: "v3" },
-        }),
+        }, gitOptions),
       "timeline/invalid-range",
     );
     // Girdi modu belirsiz: refs ve range birlikte / ikisi birden yok.
@@ -795,11 +799,11 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
         buildArchitectureTimelineFromGit(repoRoot, {
           refs: ["v1", "v2"],
           range: { from: "v1", to: "v3" },
-        }),
+        }, gitOptions),
       "timeline/invalid-input",
     );
     await expectRejectsCode(
-      () => buildArchitectureTimelineFromGit(repoRoot, {}),
+      () => buildArchitectureTimelineFromGit(repoRoot, {}, gitOptions),
       "timeline/invalid-input",
     );
     // Refs modunda var olmayan ref açık hatadır (sessiz unanalyzed DEĞİL).
@@ -807,7 +811,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
       () =>
         buildArchitectureTimelineFromGit(repoRoot, {
           refs: ["v1", "refs/heads/no-such-branch"],
-        }),
+        }, gitOptions),
       "compare/ref-not-found",
     );
     // Geçersiz repo kökü.
@@ -815,7 +819,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
       () =>
         buildArchitectureTimelineFromGit("relative/path", {
           refs: ["v1", "v2"],
-        }),
+        }, gitOptions),
       "compare/invalid-repo-root",
     );
   });
@@ -825,7 +829,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["v1", "v2", "v3", "v4", "v5"],
       maxRevisions: 3,
-    });
+    }, gitOptions);
 
     expect(timeline.sampling.applied).toBe(true);
     expect(timeline.sampling.selectedCount).toBe(3);
@@ -865,7 +869,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
   it("partial: şekli bozuk manifest → nokta unanalyzed, interval açık raporlu", async () => {
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["v3", "v4"],
-    });
+    }, gitOptions);
     expect(timeline.points[1]).toMatchObject({
       ref: "v4",
       status: "unanalyzed",
@@ -909,7 +913,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
 
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       range: { from: "v3", to: "no-manifest" },
-    });
+    }, gitOptions);
     expect(timeline.points.map((p) => p.ref)).toEqual(["v3", "no-manifest"]);
     const interval = timeline.intervals[0];
     if (interval === undefined || interval.kind !== "unanalyzed-interval") {
@@ -927,7 +931,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
     // üretmek yerine shape denetiminde yakalanır.
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["v1", "v6"],
-    });
+    }, gitOptions);
     expect(timeline.points[1]).toMatchObject({
       ref: "v6",
       status: "unanalyzed",
@@ -956,7 +960,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
         buildArchitectureTimelineFromGit(repoRoot, {
           refs: ["v1", "refs/heads/no-such-branch", "v3"],
           maxRevisions: 2,
-        }),
+        }, gitOptions),
       "compare/ref-not-found",
     );
   }, 30_000);
@@ -969,14 +973,14 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
         buildArchitectureTimelineFromGit(repoRoot, {
           range: { from: "v1", to: "v3" },
           maxRangeWalk: 2,
-        }),
+        }, gitOptions),
       "timeline/invalid-range",
     );
     // Tavan kırpımı: aşırı büyük sınır küçük depoda hatasız çalışır.
     const clamped = await buildArchitectureTimelineFromGit(repoRoot, {
       range: { from: "v1", to: "v3" },
       maxRangeWalk: TIMELINE_CEILINGS.maxRangeWalk + 1000,
-    });
+    }, gitOptions);
     expect(clamped.limits.maxRangeWalk).toBe(TIMELINE_CEILINGS.maxRangeWalk);
   }, 30_000);
 
@@ -987,7 +991,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
       () =>
         buildArchitectureTimelineFromGit(repoRoot, {
           range: { from: "deep6", to: "v3" },
-        }),
+        }, gitOptions),
       "timeline/invalid-range",
     );
     // Git-katmanı bütçesi konvansiyonu (951'deki maxRangeWalk kardeşiyle aynı).
@@ -1006,8 +1010,8 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
 
   it("determinizm: aynı refs iki koşum aynı timeline JSON", async () => {
     const input = { refs: ["v1", "v2", "v3"] };
-    const first = await buildArchitectureTimelineFromGit(repoRoot, input);
-    const second = await buildArchitectureTimelineFromGit(repoRoot, input);
+    const first = await buildArchitectureTimelineFromGit(repoRoot, input, gitOptions);
+    const second = await buildArchitectureTimelineFromGit(repoRoot, input, gitOptions);
     expect(JSON.stringify(first)).toBe(JSON.stringify(second));
     expect(first.points.map((p) => p.ref)).toEqual(["v1", "v2", "v3"]);
     expect(JSON.stringify(first)).not.toContain("qualityScore");
@@ -1016,7 +1020,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
   it("güven uyarısı: committed .causoryn/architecture-snapshot.json yedeği açık trustWarning ve warnings üretir", async () => {
     const timeline = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["v1", "v2"],
-    });
+    }, gitOptions);
     expect(timeline.points[0]?.trustWarning).toBe(
       "snapshot-loaded-from-committed-git-blob",
     );
@@ -1030,7 +1034,7 @@ describe("timeline git katmanı — geçici depo (salt-okunur)", () => {
     const trusted = await buildArchitectureTimelineFromGit(repoRoot, {
       refs: ["v1", "v2"],
       snapshotLookup: (_sha, ref) => (ref === "v1" ? setV1() : setV2()),
-    });
+    }, gitOptions);
     expect(trusted.points[0]?.trustWarning).toBeUndefined();
     expect(trusted.points[1]?.trustWarning).toBeUndefined();
     expect(trusted.warnings).toEqual([]);
@@ -1047,15 +1051,18 @@ describe("timeline refs bound (each ref costs sequential git reads)", () => {
     const scratch = await mkdtemp(path.join(tmpdir(), "causoryn-timeline-refs-"));
     try {
       const refs = Array.from({ length: TIMELINE_MAX_REFS + 1 }, (_, i) => `v${String(i)}`);
+      const gitOptions = { gitReader: createGitReader() };
       // A non-repository directory: had any ref been resolved first, the
       // error would be compare/ref-not-found instead of the bound rejection.
-      await expect(buildArchitectureTimelineFromGit(scratch, { refs })).rejects.toMatchObject({
+      await expect(
+        buildArchitectureTimelineFromGit(scratch, { refs }, gitOptions),
+      ).rejects.toMatchObject({
         code: "timeline/invalid-limit",
       });
       // Exactly at the bound the list is accepted and resolution starts.
       const atBound = buildArchitectureTimelineFromGit(scratch, {
         refs: refs.slice(0, TIMELINE_MAX_REFS),
-      });
+      }, gitOptions);
       await expect(atBound).rejects.toBeInstanceOf(GraphRepositoryError);
       await atBound.catch((error: unknown) => {
         expect((error as GraphRepositoryError).code).not.toBe("timeline/invalid-limit");
@@ -1064,4 +1071,47 @@ describe("timeline refs bound (each ref costs sequential git reads)", () => {
       await rm(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   }, 30_000);
+});
+
+describe("timeline GitReader port injection (Ring 1 purity)", () => {
+  it("runs buildArchitectureTimelineFromGit using only an injected in-memory GitReader", async () => {
+    const blobs = new Map<string, string>([
+      [`v1:.causoryn/architecture-snapshot.json`, JSON.stringify(setV1())],
+      [`v2:.causoryn/architecture-snapshot.json`, JSON.stringify(setV2())],
+    ]);
+    const calls: string[] = [];
+    const mockGitReader = {
+      async readGitTree() {
+        calls.push("readGitTree");
+        return [];
+      },
+      async readGitBlob(_repoRoot: string, ref: string, blobPath: string) {
+        calls.push(`readGitBlob:${ref}:${blobPath}`);
+        const value = blobs.get(`${ref}:${blobPath}`);
+        if (value === undefined) {
+          throw new GraphRepositoryError("compare/blob-not-found", `Blob missing: ${ref}:${blobPath}`);
+        }
+        return value;
+      },
+      async runGit(_repoRoot: string, args: readonly string[]) {
+        calls.push(`runGit:${args.join(" ")}`);
+        if (args[0] === "cat-file" && args[1] === "-t") {
+          return "commit\n";
+        }
+        throw new GraphRepositoryError("compare/git-command-failed", `Unexpected args: ${args.join(" ")}`);
+      },
+    };
+
+    const timeline = await buildArchitectureTimelineFromGit(
+      "/virtual/nonexistent-repo",
+      { refs: ["v1", "v2"] },
+      { gitReader: mockGitReader },
+    );
+
+    expect(timeline.analyzedPoints).toBe(2);
+    expect(timeline.intervals).toHaveLength(1);
+    expect(timeline.intervals[0]?.kind).toBe("diff");
+    expect(calls).toContain("runGit:cat-file -t v1");
+    expect(calls).toContain("readGitBlob:v1:.causoryn/architecture-snapshot.json");
+  });
 });

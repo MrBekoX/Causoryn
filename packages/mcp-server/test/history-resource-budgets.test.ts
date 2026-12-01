@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   defaultGitProcessRunner,
   setGitProcessRunnerForTesting,
-} from "../../graph/src/git-read.js";
+} from "@causoryn/workspace/git";
 import {
   acquireHistoryAnalysisSlot,
   DEFAULT_HISTORY_RESOURCE_LIMITS,

@@ -31,7 +31,7 @@ import {
   writeDocumentation,
 } from "../src/export.js";
 import { EXPORT_INTERACTIVE_HTML_FILE_NAME } from "../src/index.js";
-import { GraphRepositoryError } from "../src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 
 const WS = "ws_arch_export";
 const CREATED_AT = "2026-11-22T20:30:00.000Z";

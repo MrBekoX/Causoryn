@@ -12,7 +12,6 @@
     { "path": "../domain" },
     { "path": "../workspace" },
     { "path": "../graph" },
-    { "path": "../sidecar-ipc" },
-    { "path": "../../adapters/typescript" }
+    { "path": "../sidecar-ipc" }
   ]
 }

@@ -15,7 +15,7 @@ import {
 import {
   projectArchitecture,
 } from "../src/architecture-projection.js";
-import { GraphRepositoryError } from "../src/errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 
 const WS = "ws_arch_proj";
 const CREATED_AT = "2026-11-22T20:00:00.000Z";

@@ -15,12 +15,9 @@ import os from "node:os";
 import path from "node:path";
 
 import { canonicalJson, sha256Hex, utf8Encode, type JsonValue } from "@causoryn/domain";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
-  assertValidBlobPath,
   describeManifestShapeError,
-  GraphRepositoryError,
-  readGitBlob,
-  readGitTree,
   TIMELINE_SNAPSHOT_BLOB_PATH,
   type CompareContentSet,
 } from "@causoryn/graph";
@@ -40,7 +37,13 @@ import {
   isUncOrDevicePath,
   type WorkspacePolicyConfig,
 } from "@causoryn/workspace";
+import {
+  assertValidBlobPath,
+  readGitBlob,
+  readGitTree,
+} from "@causoryn/workspace/git";
 
+import { resolveDefaultWorkerEntryPath } from "./composition/index.js";
 import type { ServiceDeps } from "./services.js";
 import { SERVER_VERSION } from "./version.js";
 
@@ -878,6 +881,7 @@ export async function analyzeCommitContentSet(
     };
   });
   holdSlotUntil?.(released);
+  const workerEntryPath = analysisWorkerEntryOverride ?? resolveDefaultWorkerEntryPath();
   let result: Awaited<ReturnType<typeof runInventoryAnalysisInWorker>>;
   try {
     result = await runInventoryAnalysisInWorker(
@@ -897,7 +901,7 @@ export async function analyzeCommitContentSet(
           const error = meter.deadlineError();
           if (error !== undefined) stop(error);
         },
-        ...(analysisWorkerEntryOverride === undefined ? {} : { workerEntryPath: analysisWorkerEntryOverride }),
+        ...(workerEntryPath === undefined ? {} : { workerEntryPath }),
         onWorkerReleased: ({ orphanedSidecarPids }) => {
           if (orphanedSidecarPids.length > 0) {
             deps.logger(

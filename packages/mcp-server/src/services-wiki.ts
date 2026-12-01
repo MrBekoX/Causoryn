@@ -7,12 +7,12 @@ import {
   type GraphNode,
   type SnapshotGraph,
 } from "@causoryn/domain";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
-  GraphRepositoryError,
   WORKING_TREE_REF,
   assertValidGitRef,
   runGit,
-} from "@causoryn/graph";
+} from "@causoryn/workspace/git";
 import {
   WikiStoreError,
   SqliteWikiStore,

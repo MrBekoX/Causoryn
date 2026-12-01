@@ -37,12 +37,13 @@ import { isCargoAvailable } from "../../../adapters/rust/src/cargo.js";
  */
 
 import {
-  INDEXED_ADAPTERS,
+  buildIndexedAdapters,
   IndexService,
 } from "../src/index.js";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { InMemoryGraphRepository } from "@causoryn/graph";
 import { snapshotCanonicalJson } from "@causoryn/domain";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -144,6 +145,7 @@ function makeService(
     workspaceId,
     policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
     repository,
+    adapters: TEST_INDEXING_ADAPTERS,
     clock: () => FIXED_NOW,
     limits: { maxFiles: 50_000 },
     ...(config.pythonCommand === undefined ? {} : { python: { pythonCommand: config.pythonCommand } }),
@@ -156,9 +158,10 @@ function makeService(
 /* INDEXED_ADAPTERS — beş adapter kaydı (get_capabilities yüzeyi)       */
 /* ------------------------------------------------------------------ */
 
-describe("INDEXED_ADAPTERS — beş adapter kaydı (M2)", () => {
+describe("buildIndexedAdapters — beş adapter kaydı (M2)", () => {
   it("python/go/rust kayıtları gerçek worker kimlikleri + dürüst seviyelerle", () => {
-    expect(INDEXED_ADAPTERS.map((a) => a.language)).toEqual([
+    const indexedAdapters = buildIndexedAdapters(TEST_INDEXING_ADAPTERS);
+    expect(indexedAdapters.map((a) => a.language)).toEqual([
       "typescript",
       "csharp",
       "python",
@@ -166,7 +169,7 @@ describe("INDEXED_ADAPTERS — beş adapter kaydı (M2)", () => {
       "rust",
     ]);
 
-    const py = INDEXED_ADAPTERS.find((a) => a.language === "python");
+    const py = indexedAdapters.find((a) => a.language === "python");
     expect(py).toBeDefined();
     expect(py?.analyzerId).toBe("python-worker");
     expect(py?.version).toBe("0.1.0");
@@ -177,7 +180,7 @@ describe("INDEXED_ADAPTERS — beş adapter kaydı (M2)", () => {
     // (dekoratör örüntüsü) bilgisinin dürüst taşıyıcısıdır (worker.py:1026).
     expect(py?.levels.frameworkLinkers).toContain("L3");
 
-    const go = INDEXED_ADAPTERS.find((a) => a.language === "go");
+    const go = indexedAdapters.find((a) => a.language === "go");
     expect(go).toBeDefined();
     expect(go?.analyzerId).toBe("go-worker");
     expect(go?.version).toBe("0.1.0");
@@ -190,7 +193,7 @@ describe("INDEXED_ADAPTERS — beş adapter kaydı (M2)", () => {
     expect(go?.levels.symbolResolution).toContain("heuristic");
     expect(go?.levels.frameworkLinkers).toContain("L3");
 
-    const rust = INDEXED_ADAPTERS.find((a) => a.language === "rust");
+    const rust = indexedAdapters.find((a) => a.language === "rust");
     expect(rust).toBeDefined();
     expect(rust?.analyzerId).toBe("rust-worker");
     expect(rust?.version).toBe("0.1.0");

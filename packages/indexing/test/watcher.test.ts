@@ -47,6 +47,7 @@ import {
 import { InMemoryGraphRepository } from "@causoryn/graph";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 import { sha256Hex, utf8Encode } from "@causoryn/domain";
+import { TEST_INDEXING_ADAPTERS } from "./helpers/default-adapters.js";
 
 const DEBOUNCE_MS = 300; // TŞ §9 bandının [300,1000] alt sınırı
 const FIXED_NOW = "2026-11-04T00:00:00.000Z";
@@ -151,6 +152,7 @@ function makeHarness(
     workspaceId: "default",
     policy,
     repository,
+    adapters: TEST_INDEXING_ADAPTERS,
     clock: () => FIXED_NOW,
     limits: { maxFiles: 50_000 },
   });

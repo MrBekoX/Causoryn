@@ -14,7 +14,6 @@ import {
 } from "node:fs";
 import path from "node:path";
 
-import { describeJsonSyntaxError } from "./diagnostics.js";
 import {
   collectUntrustedRoots,
   readPathVariable,
@@ -23,7 +22,16 @@ import {
   sanitizePathValue,
   trustedWorkingDirectory,
   withoutCwdExecutableSearch,
-} from "./executable-resolution.js";
+} from "@causoryn/workspace/exec";
+import {
+  inspectWindowsAclsTiered,
+  windowsAclMethodNotice,
+  WINDOWS_POWERSHELL_RELATIVE_PATH,
+  type WindowsAclInspection,
+  type WindowsAclTarget,
+} from "@causoryn/workspace/security";
+
+import { describeJsonSyntaxError } from "./diagnostics.js";
 import { getPersistentRuntimeDir } from "./runtime-stage.js";
 import {
   detectInstalledClients,
@@ -67,13 +75,6 @@ import {
   type ToolchainProbeOutcome,
   type WindowsAclReader,
 } from "./types.js";
-import {
-  inspectWindowsAclsTiered,
-  windowsAclMethodNotice,
-  WINDOWS_POWERSHELL_RELATIVE_PATH,
-  type WindowsAclInspection,
-  type WindowsAclTarget,
-} from "./windows-acl.js";
 
 /**
  * Salt-okunur sağlık ve hizalama denetçisi (`causoryn doctor`, K-021).

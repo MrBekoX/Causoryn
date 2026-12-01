@@ -12,8 +12,15 @@ import {
   type IndexProgressEvent,
   type IndexRunResult,
 } from "@causoryn/indexing";
+import {
+  createDefaultIndexingAdapters,
+  resolveDefaultWorkerEntryPath,
+} from "@causoryn/mcp-server";
 import { SqliteGraphRepository } from "@causoryn/storage-sqlite";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
+
+const DEFAULT_ADAPTERS = createDefaultIndexingAdapters();
+const DEFAULT_WORKER_ENTRY = resolveDefaultWorkerEntryPath();
 
 /**
  * Task 1.7 follow-up — shared index honesty:
@@ -144,6 +151,7 @@ describe("job honesty: a job that did not publish is never `done`", { timeout: 6
     const repo = new SqliteGraphRepository(arena.dbPath);
     try {
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repo,
@@ -184,6 +192,7 @@ describe("job honesty: a job that did not publish is never `done`", { timeout: 6
     const repo = new SqliteGraphRepository(arena.dbPath);
     try {
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repo,
@@ -196,6 +205,7 @@ describe("job honesty: a job that did not publish is never `done`", { timeout: 6
         policy: arena.policy,
         clock: () => new Date().toISOString(),
         workerDbPath: arena.dbPath,
+        ...(DEFAULT_WORKER_ENTRY !== undefined ? { workerEntryPath: DEFAULT_WORKER_ENTRY } : {}),
       });
       const full = await manager.waitForJob(
         manager.refreshIndex(arena.workspaceDir, { mode: "full" }).jobId,
@@ -221,6 +231,7 @@ describe("job honesty: a job that did not publish is never `done`", { timeout: 6
     const repoB = new SqliteGraphRepository(arena.dbPath);
     try {
       const serviceA = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repoA,
@@ -230,6 +241,7 @@ describe("job honesty: a job that did not publish is never `done`", { timeout: 6
       });
       // Constructed before A publishes: B still believes sequence 1 is free.
       const serviceB = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repoB,
@@ -273,6 +285,7 @@ describe("lease claimed before analysis: the second builder waits and reuses", {
     const stubB = makeCSharpStub();
     try {
       const serviceA = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repoA,
@@ -282,6 +295,7 @@ describe("lease claimed before analysis: the second builder waits and reuses", {
         tolerateConcurrentPublishRace: true,
       });
       const serviceB = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repoB,
@@ -336,6 +350,7 @@ describe("lease claimed before analysis: the second builder waits and reuses", {
         return originalAcquire(input);
       };
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repo,
@@ -360,6 +375,7 @@ describe("lease claimed before analysis: the second builder waits and reuses", {
     const stubB = makeCSharpStub();
     try {
       const serviceA = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repoA,
@@ -381,6 +397,7 @@ describe("lease claimed before analysis: the second builder waits and reuses", {
       await waitUntil(() => stubA.calls === 2);
 
       const serviceB = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repoB,
@@ -416,6 +433,7 @@ describe("lease claimed before analysis: the second builder waits and reuses", {
     const stubB = makeCSharpStub();
     try {
       const serviceA = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repoA,
@@ -441,6 +459,7 @@ describe("lease claimed before analysis: the second builder waits and reuses", {
 
       // B observes the world 2 minutes later: A's lease is long past its 30 s TTL.
       const serviceB = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repoB,
@@ -482,6 +501,7 @@ describe("heartbeat does not depend on the analyzing thread", { timeout: 60_000 
         return originalRenew(workspaceId, leaseId, nowIso, ttlMs);
       };
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repo,
@@ -504,6 +524,7 @@ describe("heartbeat does not depend on the analyzing thread", { timeout: 60_000 
     try {
       repo.registerWorkspace({ id: WS, rootPath: arena.workspaceDir, createdAt: T0 });
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repo,
@@ -559,6 +580,7 @@ describe("heartbeat does not depend on the analyzing thread", { timeout: 60_000 
     try {
       repo.registerWorkspace({ id: WS, rootPath: arena.workspaceDir, createdAt: T0 });
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy: arena.policy,
         repository: repo,

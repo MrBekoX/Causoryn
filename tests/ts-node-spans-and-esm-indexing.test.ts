@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { generateAgentContext, InMemoryGraphRepository } from "@causoryn/graph";
 import { IndexService } from "@causoryn/indexing";
+import { createDefaultIndexingAdapters } from "@causoryn/mcp-server";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
 /**
@@ -69,6 +70,7 @@ function indexFixture(root: string) {
     workspaceId: "ws-spans-esm",
     policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
     repository,
+    adapters: createDefaultIndexingAdapters(),
     clock: () => "2026-11-24T00:00:00.000Z",
     limits: { maxFiles: 1_000 },
   });

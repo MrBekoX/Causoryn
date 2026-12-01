@@ -2,66 +2,32 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, workerData } from "node:worker_threads";
 
-import { IndexingError } from "./errors.js";
-import type { BuildLeaseEvent, IndexProgressCallback } from "./index-service.js";
 import {
   hasIndexWorkerStarted,
   isInventoryAnalysisWorkerData,
   isWorkerTaskPayload,
   markIndexWorkerStarted,
-  runIndexWorkerTask as runIndexWorkerTaskCore,
   startIndexWorker,
-  startInventoryAnalysisWorker,
-  type CloseableGraphRepository,
   type IndexWorkerMessage,
-  type IndexWorkerResultSummary,
-  type IndexWorkerTaskInput,
-  type SqliteRepositoryConstructor,
+  type InventoryAnalysisWorkerMessage,
 } from "./index-worker-core.js";
 
 /**
- * Direct dev / Vitest `worker_threads` entrypoint for `packages/indexing`.
+ * Composition-boundary guard for direct `worker_threads` startup of
+ * `@causoryn/indexing`.
  *
- * NOT imported by `@causoryn/indexing`'s barrel `src/index.ts` or by bundled
- * `dist/mcp-server.mjs` (bundled builds use `packages/mcp-server/src/index-worker-entry.ts`
- * with static `SqliteGraphRepository` injection). Keeping the dev-only
- * `import("@causoryn/storage-sqlite")` isolated to this standalone file prevents
- * esbuild from wrapping `zod` in lazy `__esm` thunks inside `mcp-server.mjs`.
+ * `@causoryn/indexing` is a Ring 1 core package with ZERO direct imports of
+ * concrete language adapter packages or `@causoryn/storage-sqlite`. Production callers must
+ * supply `workerEntryPath` pointing to a Ring 3 composition wrapper (e.g.
+ * `packages/mcp-server/src/index-worker-entry.ts` / bundled `dist/index-worker.mjs`)
+ * or a test helper wrapper that statically injects `SqliteGraphRepository` and
+ * `IndexingAdaptersPort` into `startIndexWorker(SqliteRepoCtor, adapters)`.
  */
 
-export type {
-  CloseableGraphRepository,
-  IndexWorkerMessage,
-  IndexWorkerResultSummary,
-  IndexWorkerTaskInput,
-  SqliteRepositoryConstructor,
-};
 export { startIndexWorker };
 
-interface StorageSqliteExports {
-  readonly SqliteGraphRepository: SqliteRepositoryConstructor;
-}
-
-async function loadDefaultSqliteRepositoryCtor(): Promise<SqliteRepositoryConstructor> {
-  const loaded = (await import("@causoryn/storage-sqlite")) as Partial<StorageSqliteExports>;
-  if (typeof loaded.SqliteGraphRepository !== "function") {
-    throw new IndexingError(
-      "indexing/internal",
-      "SqliteGraphRepository export not found in @causoryn/storage-sqlite",
-    );
-  }
-  return loaded.SqliteGraphRepository;
-}
-
-export async function runIndexWorkerTask(
-  payload: IndexWorkerTaskInput,
-  onProgress?: IndexProgressCallback,
-  SqliteRepoCtor?: SqliteRepositoryConstructor,
-  onLeaseEvent?: (event: BuildLeaseEvent) => void,
-): Promise<IndexWorkerResultSummary> {
-  const RepoCtor = SqliteRepoCtor ?? (await loadDefaultSqliteRepositoryCtor());
-  return runIndexWorkerTaskCore(payload, onProgress, RepoCtor, onLeaseEvent);
-}
+const DIRECT_START_ERROR_MESSAGE =
+  "@causoryn/indexing/index-worker cannot auto-start without injected SQLite repository and language adapters; supply workerEntryPath pointing to a composition-root wrapper (or test helper) that calls startIndexWorker(SqliteRepoCtor, adapters)";
 
 function isSameFileUrl(urlA: string, urlB: string): boolean {
   try {
@@ -102,23 +68,25 @@ if (shouldAutoStartDirectWorker()) {
   const port = parentPort;
   queueMicrotask(() => {
     if (hasIndexWorkerStarted() || port === null) return;
-    // The inventory analysis mode uses an in-memory repository: no SQLite.
+    markIndexWorkerStarted();
     if (isInventoryAnalysisWorkerData(workerData)) {
-      startInventoryAnalysisWorker();
+      port.on("message", (raw: unknown) => {
+        const taskId = (raw as { readonly taskId?: unknown } | null)?.taskId;
+        const msg: InventoryAnalysisWorkerMessage = {
+          type: "error",
+          taskId: typeof taskId === "number" ? taskId : -1,
+          code: "indexing/internal",
+          message: DIRECT_START_ERROR_MESSAGE,
+        };
+        port.postMessage(msg);
+      });
       return;
     }
-    void (async () => {
-      try {
-        const SqliteRepoCtor = await loadDefaultSqliteRepositoryCtor();
-        startIndexWorker(SqliteRepoCtor);
-      } catch (error) {
-        if (hasIndexWorkerStarted()) return;
-        markIndexWorkerStarted();
-        const code = error instanceof IndexingError ? error.code : "indexing/internal";
-        const message = error instanceof Error ? error.message : String(error);
-        const errorMsg: IndexWorkerMessage = { type: "error", code, message };
-        port.postMessage(errorMsg);
-      }
-    })();
+    const errorMsg: IndexWorkerMessage = {
+      type: "error",
+      code: "indexing/internal",
+      message: DIRECT_START_ERROR_MESSAGE,
+    };
+    port.postMessage(errorMsg);
   });
 }

@@ -84,7 +84,7 @@ import { constants as fsConstants, type Dirent } from "node:fs";
 import { lstat, open, readdir, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
 
-import { GraphRepositoryError } from "./errors.js";
+import { GraphRepositoryError } from "@causoryn/domain/ports";
 
 export type RepositoryLayoutKind =
   | "git-directory"

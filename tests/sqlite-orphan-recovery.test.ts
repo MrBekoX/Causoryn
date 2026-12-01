@@ -7,11 +7,18 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { IndexJobManager, IndexService } from "@causoryn/indexing";
 import {
+  createDefaultIndexingAdapters,
+  resolveDefaultWorkerEntryPath,
+} from "@causoryn/mcp-server";
+import {
   SCHEMA_VERSION,
   SqliteGraphRepository,
   defaultIsPidAlive,
 } from "@causoryn/storage-sqlite";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
+
+const DEFAULT_ADAPTERS = createDefaultIndexingAdapters();
+const DEFAULT_WORKER_ENTRY = resolveDefaultWorkerEntryPath();
 
 /**
  * Wave 1 Track C (Task 1.7) — TDD verification suite.
@@ -160,6 +167,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
     let firstSnapshotId = "";
     try {
       const service1 = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: repo1,
@@ -200,6 +208,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
     const repo2 = new SqliteGraphRepository(dbPath);
     try {
       const service2 = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: repo2,
@@ -211,6 +220,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
         indexService: service2,
         policy,
         clock: () => T1,
+        ...(DEFAULT_WORKER_ENTRY !== undefined ? { workerEntryPath: DEFAULT_WORKER_ENTRY } : {}),
       });
 
       const job = jobManager.refreshIndex(workspaceDir, { mode: "full" });
@@ -240,6 +250,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
     try {
       let currentTime = T0;
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: repo,
@@ -297,6 +308,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
     const repo = new SqliteGraphRepository(dbPath);
     try {
       const serviceInit = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: repo,
@@ -332,6 +344,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
       );
 
       const serviceRecovery = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: repo,
@@ -357,6 +370,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
     const repo = new SqliteGraphRepository(dbPath);
     try {
       const serviceA = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: repo,
@@ -394,6 +408,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
 
       // Peer B runs while Peer A's lease is LIVE (isPidAlive returns true, T1 < expiresAt).
       const serviceB = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: repo,
@@ -443,6 +458,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
     const repo = new SqliteGraphRepository(dbPath);
     try {
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: repo,
@@ -498,6 +514,7 @@ describe("Task 1.7 — SQLite schema v5, build leases & orphan recovery", { time
       };
 
       const service = new IndexService({
+        adapters: DEFAULT_ADAPTERS,
         workspaceId: WS,
         policy,
         repository: repo,

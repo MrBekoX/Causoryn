@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import {
   canonicalJson,
   DomainError,
@@ -12,6 +10,12 @@ import {
   type JsonValue,
   type SnapshotGraph,
 } from "@causoryn/domain";
+import {
+  GraphRepositoryError,
+  type GitReader,
+  type ReadGitTreeOptions,
+  type RunGitOptions,
+} from "@causoryn/domain/ports";
 
 import type {
   CompareContentSet,
@@ -25,17 +29,6 @@ import {
   diffContentSets,
   RENAME_MATCHING_BUDGET,
 } from "./compare.js";
-import { GraphRepositoryError } from "./errors.js";
-import {
-  assertValidGitRef,
-  readGitBlob,
-  readGitTree,
-  resolveGitCommitRef,
-  runGit,
-  WORKING_TREE_REF,
-  type ReadGitTreeOptions,
-  type RunGitOptions,
-} from "./git-read.js";
 import {
   GuardError,
   parseArchitectureBaseline,
@@ -173,15 +166,155 @@ function isReconstructUnanalyzed(
   return record.status === "unanalyzed" && typeof record.reason === "string";
 }
 
+/** Git read options with an explicit Ring 0 `GitReader` port adapter. */
+export interface TimelineGitOptions extends RunGitOptions {
+  readonly gitReader: GitReader;
+}
+
+/** Options for `reconstructFileContentSetFromGitTree`. */
+export interface ReconstructFileContentSetOptions extends ReadGitTreeOptions {
+  readonly gitReader: GitReader;
+}
+
 /**
- * Options for `readTimelinePointFromGit` (backward-compatible superset of
- * `RunGitOptions`).
+ * Options for `readTimelinePointFromGit`.
  */
-export interface ReadTimelinePointOptions extends RunGitOptions {
+export interface ReadTimelinePointOptions extends TimelineGitOptions {
   readonly snapshotLookup?: TimelineSnapshotLookup;
   readonly reconstructFromGitTree?: TimelineReconstructFromGitTree;
   /** Pre-resolved canonical commit SHA when already computed by the caller. */
   readonly commitSha?: string;
+}
+
+const WORKING_TREE_REF = "working-tree";
+const MAX_REF_LENGTH = 200;
+const REF_PATTERN = /^[A-Za-z0-9._/-]+(?:[~^][0-9]{0,6})*$/;
+
+/** Pure cross-platform absolute-path check (POSIX `/...`, Windows `C:\...` / `\\...`). */
+function isAbsolutePath(value: string): boolean {
+  if (typeof value !== "string" || value.length === 0) return false;
+  if (value.startsWith("/") || value.startsWith("\\")) return true;
+  return /^[A-Za-z]:[\\/]/.test(value);
+}
+
+/** Pure git ref grammar check (matches `@causoryn/workspace/git` `assertValidGitRef`). */
+function assertValidGitRef(ref: string): string {
+  if (
+    typeof ref !== "string" ||
+    ref.length === 0 ||
+    ref.length > MAX_REF_LENGTH ||
+    !REF_PATTERN.test(ref)
+  ) {
+    throw new GraphRepositoryError(
+      "compare/invalid-ref",
+      `Invalid ref format (pattern: [A-Za-z0-9._/-]+(?:[~^][0-9]{0,6})*, length 1–${String(MAX_REF_LENGTH)}): ${String(ref)}`,
+    );
+  }
+  if (ref.startsWith("-")) {
+    throw new GraphRepositoryError(
+      "compare/invalid-ref",
+      `Ref must not start with '-' (including '--'; it could be read as a command-line option): ${ref}`,
+    );
+  }
+  if (ref.startsWith(".")) {
+    throw new GraphRepositoryError(
+      "compare/invalid-ref",
+      `Ref must not start with '.': ${ref}`,
+    );
+  }
+  if (ref.startsWith("/")) {
+    throw new GraphRepositoryError(
+      "compare/invalid-ref",
+      `Ref must not start with '/': ${ref}`,
+    );
+  }
+  if (ref.includes("..")) {
+    throw new GraphRepositoryError(
+      "compare/invalid-ref",
+      `Ref must not contain '..': ${ref}`,
+    );
+  }
+  if (ref.includes("@{")) {
+    throw new GraphRepositoryError(
+      "compare/invalid-ref",
+      `Ref must not contain '@{': ${ref}`,
+    );
+  }
+  if (ref.includes("//")) {
+    throw new GraphRepositoryError(
+      "compare/invalid-ref",
+      `Ref must not contain '//': ${ref}`,
+    );
+  }
+  const suffixStart = ref.search(/[~^]/);
+  const baseRef = suffixStart >= 0 ? ref.slice(0, suffixStart) : ref;
+  if (baseRef.endsWith("/")) {
+    throw new GraphRepositoryError(
+      "compare/invalid-ref",
+      `Ref must not end with '/': ${ref}`,
+    );
+  }
+  if (baseRef.endsWith(".lock")) {
+    throw new GraphRepositoryError(
+      "compare/invalid-ref",
+      `Ref must not end with '.lock': ${ref}`,
+    );
+  }
+  return ref;
+}
+
+function assertGitReader(options: TimelineGitOptions | undefined): GitReader {
+  if (
+    options === undefined ||
+    options === null ||
+    typeof options !== "object" ||
+    options.gitReader === undefined ||
+    options.gitReader === null ||
+    typeof options.gitReader.readGitBlob !== "function" ||
+    typeof options.gitReader.readGitTree !== "function"
+  ) {
+    throw new GraphRepositoryError(
+      "timeline/invalid-input",
+      "options.gitReader is required",
+    );
+  }
+  return options.gitReader;
+}
+
+function toRunGitOptions(options: RunGitOptions): RunGitOptions {
+  return {
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.maxBufferBytes === undefined ? {} : { maxBufferBytes: options.maxBufferBytes }),
+  };
+}
+
+function toReadGitTreeOptions(options: ReadGitTreeOptions): ReadGitTreeOptions {
+  return {
+    ...toRunGitOptions(options),
+    ...(options.maxEntries === undefined ? {} : { maxEntries: options.maxEntries }),
+  };
+}
+
+function requireGitRun(gitReader: GitReader): NonNullable<GitReader["runGit"]> {
+  if (typeof gitReader.runGit !== "function") {
+    throw new GraphRepositoryError(
+      "timeline/invalid-input",
+      "gitReader must provide runGit for timeline commit and range resolution",
+    );
+  }
+  return gitReader.runGit.bind(gitReader);
+}
+
+function requireResolveGitCommitRef(
+  gitReader: GitReader,
+): NonNullable<GitReader["resolveGitCommitRef"]> {
+  if (typeof gitReader.resolveGitCommitRef !== "function") {
+    throw new GraphRepositoryError(
+      "timeline/invalid-input",
+      "gitReader must provide resolveGitCommitRef for snapshotLookup commit resolution",
+    );
+  }
+  return gitReader.resolveGitCommitRef.bind(gitReader);
 }
 
 /** Node/edge dizilerini id'ye göre kanonik sıraya alır (determinizm). */
@@ -1334,17 +1467,19 @@ function parseTagObjectTarget(rawTag: string): string {
 async function resolveCommitId(
   repoRoot: string,
   ref: string,
-  options?: RunGitOptions,
+  options: TimelineGitOptions,
 ): Promise<string> {
   // TŞ §13 güven sözleşmesi: dışarıdan gelen ref, argv'ya girmeden ÖNCE
   // biçim doğrulamasından geçer ('--' ile başlayan seçenek enjeksiyonu
   // dahil reddedilir). Hata kodu C3 katmanının kodudur.
   assertValidGitRef(ref);
+  const runGit = requireGitRun(assertGitReader(options));
+  const gitOptions = toRunGitOptions(options);
   let current = ref;
   for (let depth = 0; depth <= MAX_TAG_PEEL_DEPTH; depth++) {
     let type: string;
     try {
-      type = (await runGit(repoRoot, ["cat-file", "-t", current], options)).trim();
+      type = (await runGit(repoRoot, ["cat-file", "-t", current], gitOptions)).trim();
     } catch (error) {
       if (
         error instanceof GraphRepositoryError &&
@@ -1359,7 +1494,7 @@ async function resolveCommitId(
     }
     if (type === "commit") return current;
     if (type === "tag") {
-      const raw = await runGit(repoRoot, ["cat-file", "tag", current], options);
+      const raw = await runGit(repoRoot, ["cat-file", "tag", current], gitOptions);
       current = parseTagObjectTarget(raw);
       continue;
     }
@@ -1391,7 +1526,7 @@ async function resolveRangeCommitChain(
   from: string,
   to: string,
   maxRangeWalk: number,
-  options?: RunGitOptions,
+  options: TimelineGitOptions,
 ): Promise<string[]> {
   if (from === to) {
     throw new GraphRepositoryError(
@@ -1399,12 +1534,14 @@ async function resolveRangeCommitChain(
       `Range endpoints must differ: ${from}`,
     );
   }
+  const runGit = requireGitRun(assertGitReader(options));
+  const gitOptions = toRunGitOptions(options);
   const fromId = await resolveCommitId(repoRoot, from, options);
-  const fromRaw = await runGit(repoRoot, ["cat-file", "commit", fromId], options);
+  const fromRaw = await runGit(repoRoot, ["cat-file", "commit", fromId], gitOptions);
   const tipId = await resolveCommitId(repoRoot, to, options);
   const chain: string[] = [tipId];
   let cursorId = tipId;
-  let cursorRaw = await runGit(repoRoot, ["cat-file", "commit", cursorId], options);
+  let cursorRaw = await runGit(repoRoot, ["cat-file", "commit", cursorId], gitOptions);
   while (cursorRaw !== fromRaw) {
     const parents = parseCommitParents(cursorRaw);
     const firstParent = parents[0];
@@ -1422,7 +1559,7 @@ async function resolveRangeCommitChain(
         `History walk exceeded maxRangeWalk=${maxRangeWalk}; from ('${from}') was not found within that limit`,
       );
     }
-    cursorRaw = await runGit(repoRoot, ["cat-file", "commit", cursorId], options);
+    cursorRaw = await runGit(repoRoot, ["cat-file", "commit", cursorId], gitOptions);
   }
   chain.reverse();
   return chain;
@@ -1441,16 +1578,19 @@ async function resolveRangeCommitChain(
 export async function reconstructFileContentSetFromGitTree(
   repoRoot: string,
   ref: string,
-  options?: ReadGitTreeOptions,
+  options: ReconstructFileContentSetOptions,
 ): Promise<CompareContentSet> {
-  const entries = await readGitTree(repoRoot, ref, options);
+  const gitReader = assertGitReader(options);
+  const treeOptions = toReadGitTreeOptions(options);
+  const blobOptions = toRunGitOptions(options);
+  const entries = await gitReader.readGitTree(repoRoot, ref, treeOptions);
   const nodes: CompareNode[] = [];
   for (const entry of entries) {
     if (entry.type !== "blob") continue;
     if (entry.path === TIMELINE_SNAPSHOT_BLOB_PATH) continue;
     const blobSha =
       entry.sha ??
-      sha256Hex(utf8Encode(await readGitBlob(repoRoot, ref, entry.path, options)));
+      sha256Hex(utf8Encode(await gitReader.readGitBlob(repoRoot, ref, entry.path, blobOptions)));
     nodes.push({
       kind: "File",
       qualifiedName: entry.path,
@@ -1481,7 +1621,7 @@ export async function reconstructFileContentSetFromGitTree(
 export async function readTimelinePointFromGit(
   repoRoot: string,
   ref: string,
-  options?: ReadTimelinePointOptions,
+  options: ReadTimelinePointOptions,
 ): Promise<TimelinePointContent> {
   if (
     options?.snapshotLookup !== undefined &&
@@ -1501,16 +1641,18 @@ export async function readTimelinePointFromGit(
       "reconstructFromGitTree must be a function",
     );
   }
+  const gitReader = assertGitReader(options);
+  const gitOptions = toRunGitOptions(options);
 
   // Tier 1: Trusted local snapshot lookup by canonical commit SHA (SQLite seam).
   let commitSha: string | undefined;
-  if (options?.snapshotLookup !== undefined && ref !== WORKING_TREE_REF) {
+  if (options.snapshotLookup !== undefined && ref !== WORKING_TREE_REF) {
     commitSha =
       options.commitSha !== undefined && SHA_PATTERN.test(options.commitSha)
         ? options.commitSha
         : SHA_PATTERN.test(ref)
           ? ref
-          : await resolveGitCommitRef(repoRoot, ref, options);
+          : await requireResolveGitCommitRef(gitReader)(repoRoot, ref, gitOptions);
     const lookedUp = await options.snapshotLookup(commitSha, ref);
     if (lookedUp !== undefined) {
       const shapeError = describeManifestShapeError(lookedUp);
@@ -1526,7 +1668,7 @@ export async function readTimelinePointFromGit(
 
   // Tier 2: Trusted local source-tree reconstruction via readGitTree/readGitBlob seam.
   let reconstructReason: string | undefined;
-  if (options?.reconstructFromGitTree !== undefined) {
+  if (options.reconstructFromGitTree !== undefined) {
     const knownSha =
       ref === WORKING_TREE_REF
         ? undefined
@@ -1564,7 +1706,7 @@ export async function readTimelinePointFromGit(
   });
   let raw: string;
   try {
-    raw = await readGitBlob(repoRoot, ref, TIMELINE_SNAPSHOT_BLOB_PATH, options);
+    raw = await gitReader.readGitBlob(repoRoot, ref, TIMELINE_SNAPSHOT_BLOB_PATH, gitOptions);
   } catch (error) {
     if (
       error instanceof GraphRepositoryError &&
@@ -1608,11 +1750,17 @@ export async function readTimelinePointFromGit(
 export async function readTimelineTrendPolicyFromGit(
   repoRoot: string,
   ref: string,
-  options?: RunGitOptions,
+  options: TimelineGitOptions,
 ): Promise<TimelineTrendPolicyResult> {
+  const gitReader = assertGitReader(options);
   let text: string;
   try {
-    text = await readGitBlob(repoRoot, ref, TIMELINE_POLICY_BLOB_PATH, options);
+    text = await gitReader.readGitBlob(
+      repoRoot,
+      ref,
+      TIMELINE_POLICY_BLOB_PATH,
+      toRunGitOptions(options),
+    );
   } catch (error) {
     if (
       error instanceof GraphRepositoryError &&
@@ -1640,11 +1788,17 @@ export async function readTimelineTrendPolicyFromGit(
 export async function readTimelineTrendBaselineFromGit(
   repoRoot: string,
   ref: string,
-  options?: RunGitOptions,
+  options: TimelineGitOptions,
 ): Promise<TimelineTrendBaselineResult> {
+  const gitReader = assertGitReader(options);
   let text: string;
   try {
-    text = await readGitBlob(repoRoot, ref, TIMELINE_BASELINE_BLOB_PATH, options);
+    text = await gitReader.readGitBlob(
+      repoRoot,
+      ref,
+      TIMELINE_BASELINE_BLOB_PATH,
+      toRunGitOptions(options),
+    );
   } catch (error) {
     if (
       error instanceof GraphRepositoryError &&
@@ -1756,9 +1910,9 @@ export function describeManifestShapeError(parsed: unknown): string | null {
 export async function buildArchitectureTimelineFromGit(
   repoRoot: string,
   input: TimelineGitInput,
-  options?: RunGitOptions,
+  options: TimelineGitOptions,
 ): Promise<ArchitectureTimelineWithTrend> {
-  if (!path.isAbsolute(repoRoot)) {
+  if (!isAbsolutePath(repoRoot)) {
     throw new GraphRepositoryError(
       "compare/invalid-repo-root",
       `repoRoot must be an absolute path: ${repoRoot}`,
@@ -1790,6 +1944,7 @@ export async function buildArchitectureTimelineFromGit(
       "reconstructFromGitTree must be a function",
     );
   }
+  assertGitReader(options);
 
   const maxRevisions = resolveLimit(
     "maxRevisions",
@@ -1879,7 +2034,7 @@ export async function buildArchitectureTimelineFromGit(
   const selectedSet = new Set(selection);
 
   const pointOptions: ReadTimelinePointOptions = {
-    ...(options ?? {}),
+    ...options,
     ...(input.snapshotLookup === undefined ? {} : { snapshotLookup: input.snapshotLookup }),
     ...(input.reconstructFromGitTree === undefined
       ? {}

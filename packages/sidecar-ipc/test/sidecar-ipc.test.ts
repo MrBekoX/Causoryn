@@ -20,7 +20,9 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildAllowlistedWorkerEnv,
+  executeSidecarAnalyze,
   resolveCausorynAssetRoot,
+  resolveWindowsSystemExecutable,
   runLineJsonWorker,
   type SidecarSpawnOptions,
 } from "@causoryn/sidecar-ipc";
@@ -962,5 +964,115 @@ describe("runLineJsonWorker process termination and child environment", () => {
         ? { PATH: "/bin", NoDefaultCurrentDirectoryInExePath: "1" }
         : { PATH: "/bin", NODEFAULTCURRENTDIRECTORYINEXEPATH: "0" },
     );
+  });
+});
+
+describe("executeSidecarAnalyze", () => {
+  it("refuses relative requiredAbsolutePaths before spawning", async () => {
+    let spawned = false;
+    const outcome = await executeSidecarAnalyze({
+      requiredAbsolutePaths: [{ value: "relative/worker.dll", label: "worker DLL path" }],
+      envAllowlist: ["PATH"],
+      command: { kind: "absolute", path: WORKER_COMMAND },
+      args: [],
+      requestPayload: { id: "rel-path" },
+      requestTimeoutMs: 5_000,
+      spawnProcess: () => {
+        spawned = true;
+        return createFakeChild().child;
+      },
+    });
+    expect(spawned).toBe(false);
+    expect(outcome.status).toBe("unavailable");
+    expect(outcome.detail).toBe(
+      "worker process was not started: the worker DLL path must be absolute (got: relative/worker.dll)",
+    );
+  });
+
+  it("applies env overrides, transformEnv, PATH sanitization, and custom command resolution", async () => {
+    const fake = createFakeChild();
+    const captured: { command: string; args: readonly string[]; options: SidecarSpawnOptions }[] = [];
+    const untrustedDir = mkdtempSync(path.join(os.tmpdir(), "causoryn-ipc-untrusted-"));
+    try {
+      const outcome = await executeSidecarAnalyze({
+        envAllowlist: [],
+        envOverrides: {
+          PATH: `${untrustedDir}${path.delimiter}${os.tmpdir()}`,
+          CUSTOM_FLAG: "1",
+        },
+        untrustedRoots: [untrustedDir],
+        transformEnv: (env) => ({ ...env, TRANSFORMED: "yes" }),
+        command: {
+          kind: "custom",
+          resolve: () => ({ command: WORKER_COMMAND }),
+        },
+        args: ["--analyze"],
+        cwd: os.tmpdir(),
+        requestPayload: { id: "exec-ok" },
+        requestTimeoutMs: 5_000,
+        spawnProcess: (command, args, options) => {
+          captured.push({ command, args, options });
+          queueMicrotask(() => {
+            fake.stdout.emit("data", Buffer.from('{"status":"ready"}\n', "utf8"));
+          });
+          return fake.child;
+        },
+      });
+      expect(outcome.status).toBe("ok");
+      expect(outcome.response).toEqual({ status: "ready" });
+      expect(captured).toHaveLength(1);
+      expect(captured[0]?.command).toBe(WORKER_COMMAND);
+      expect(captured[0]?.args).toEqual(["--analyze"]);
+      expect(captured[0]?.options.env["CUSTOM_FLAG"]).toBe("1");
+      expect(captured[0]?.options.env["TRANSFORMED"]).toBe("yes");
+      expect(captured[0]?.options.env["PATH"] ?? "").not.toContain(untrustedDir);
+    } finally {
+      rmSync(untrustedDir, { recursive: true, force: true });
+    }
+  });
+
+  it("attaches Windows taskkill tree-kill before direct kill when killProcessTreeOnWin32 is true", async () => {
+    const events: string[] = [];
+    const fakeWorker = createFakeChild({ pid: 9201 });
+    const workerRecord = fakeWorker.child as unknown as Record<string, unknown>;
+    workerRecord["kill"] = (): boolean => {
+      events.push("kill:worker");
+      fakeWorker.killCount += 1;
+      workerRecord["killed"] = true;
+      return true;
+    };
+    const taskkill = resolveWindowsSystemExecutable("taskkill.exe");
+
+    const outcome = await executeSidecarAnalyze({
+      envAllowlist: [],
+      command: { kind: "absolute", path: WORKER_COMMAND },
+      args: ["run", "./cmd/worker"],
+      cwd: os.tmpdir(),
+      requestPayload: { id: "exec-tree-kill" },
+      requestTimeoutMs: 40,
+      killProcessTreeOnWin32: true,
+      spawnProcess: (command) => {
+        if (command === taskkill) {
+          events.push("spawn:taskkill");
+          const fakeKiller = createFakeChild({ pid: 9202 });
+          setTimeout(() => {
+            events.push("exit:taskkill");
+            fakeKiller.child.emit("exit", 0, null);
+          }, 15);
+          return fakeKiller.child;
+        }
+        events.push("spawn:worker");
+        return fakeWorker.child;
+      },
+    });
+
+    expect(outcome.status).toBe("timeout");
+    if (process.platform === "win32") {
+      await vi.waitFor(() => {
+        expect(events).toEqual(["spawn:worker", "spawn:taskkill", "exit:taskkill", "kill:worker"]);
+      });
+    } else {
+      expect(events).toEqual(["spawn:worker", "kill:worker"]);
+    }
   });
 });

@@ -1,22 +1,17 @@
 import path from "node:path";
 
+import type { SnapshotGraph } from "@causoryn/domain";
+import { GraphRepositoryError, type SnapshotRead } from "@causoryn/domain/ports";
 import {
-  assertValidGitRef,
-  GraphRepositoryError,
   GuardError,
   InMemoryGraphRepository,
   parseArchitectureBaseline,
   parseArchitecturePolicy,
-  readGitBlob,
-  resolveGitCommitRef,
-  WORKING_TREE_REF,
   type ArchitectureBaseline,
   type ArchitecturePolicy,
-  type SnapshotRead,
 } from "@causoryn/graph";
 import { IndexService, IndexingError } from "@causoryn/indexing";
 import type { PreflightManifest } from "@causoryn/preflight";
-import type { SnapshotGraph } from "@causoryn/domain";
 import {
   OBSERVED_TEST_RUN_SCHEMA,
   TEST_RUN_STATUS_SCHEMA,
@@ -26,8 +21,19 @@ import {
   type VerificationReport,
   type VerifyRulesProvenance,
 } from "@causoryn/verification";
+import {
+  assertValidGitRef,
+  readGitBlob,
+  resolveGitCommitRef,
+  WORKING_TREE_REF,
+} from "@causoryn/workspace/git";
+import {
+  readOptionalBoundedTextFile,
+  type BoundedTextReadResult,
+} from "@causoryn/workspace/io";
 import { z } from "zod";
 
+import { createDefaultIndexingAdapters } from "./composition/index.js";
 import type { ServiceDeps } from "./services.js";
 import {
   coverageOf,
@@ -40,10 +46,6 @@ import { graphErrorToToolError, GuardFindingSchema } from "./services-architectu
 import { CausorynToolError } from "./errors.js";
 import { buildEnvelope, type Envelope } from "./envelope.js";
 import type { PreflightManifestStore } from "./preflight-store.js";
-import {
-  readOptionalBoundedTextFile,
-  type BoundedTextReadResult,
-} from "./safe-file-read.js";
 
 /**
  * Faz E uygulama servisi (sprint-6 causoryn_verify_change — Agent Change
@@ -406,6 +408,7 @@ async function projectWorkingTree(
     workspaceId: deps.config.workspaceId,
     policy: deps.policy,
     repository: scratch,
+    adapters: createDefaultIndexingAdapters(),
     clock: deps.clock,
     limits: { maxFiles: deps.config.index.maxFiles },
   });

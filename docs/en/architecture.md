@@ -47,79 +47,81 @@ All analysis runs locally inside Causoryn with no LLM, embedding, or model depen
 
 `packages/graph` produces offline architecture artifacts through adaptive module projection, Tarjan SCC, and Sugiyama-style SVG layout. `view="architecture"` writes zero-JS `causoryn-architecture.html` (`default-src 'none'`); `view="interactive"` writes `causoryn-architecture-interactive.html` with a `script-src 'sha256-...'` CSP computed from the embedded script (no `'unsafe-inline'` script permission). Optional host-written `annotations` are validated against the schema, size budgets, and graph/projection IDs (`moduleId`, `nodeId`, `evidenceId`, `keyFiles`), collecting up to 25 errors per call under `INVALID_ARGUMENT` (`packages/graph/src/architecture-annotations.ts`). See [Prompting & Architecture Portals](prompting-and-architecture-portals.md).
 
-## Layered Dependency & Distribution Diagram
+## 4-Ring Onion Dependency & Distribution Diagram
 
 ```mermaid
 flowchart TD
-    subgraph L0["Layer 0 — Leaf Domain & Security Gateways"]
-        DOM["packages/domain<br/>Zod schemas, canonical JSON, streaming SHA-256 IDs"]
-        IPC["packages/sidecar-ipc<br/>NDJSON framing, shell:false, timeouts, allowlisted env"]
-        WS["packages/workspace<br/>path-safety (UNC pre-check), WorkspaceAccessPolicy, OutputAccessPolicy"]
+    subgraph R0["Ring 0 — Pure Domain & Port Contracts (zero Node.js I/O)"]
+        DOM["packages/domain<br/>@causoryn/domain + @causoryn/domain/ports<br/>Zod schemas, branded types, port interfaces, streaming SHA-256 IDs"]
     end
 
-    subgraph L1["Layer 1 — Language Adapters, Storage & Contracts"]
+    subgraph R1["Ring 1 — Pure Core: Query, Verification, Contracts, Wiki & Orchestration"]
+        CON["packages/contracts<br/>OpenAPI / AsyncAPI / SQL / JSON Schema / Protobuf discovery & drift"]
+        GR["packages/graph<br/>Traversal, impact, guard, GitReader port timeline, agent context, portals"]
+        PRE["packages/preflight<br/>candidateOnly manifest + derive_test_plan"]
+        VER["packages/verification<br/>verify_change core (4 checks, host_asserted tests)"]
+        WIK["packages/wiki<br/>Living Wiki projection, 11 link kinds, WikiArtifactWriter port"]
+        IDX["packages/indexing<br/>IndexService (IndexingAdaptersPort), IndexJobManager (worker_threads), file_facts, fp3"]
+    end
+
+    subgraph R2["Ring 2 — OS, IPC, Storage & Language Adapters"]
+        WS["packages/workspace<br/>path-safety, WorkspaceAccessPolicy, OutputAccessPolicy<br/>@causoryn/workspace/{exec,security,git,io} single-source subpaths"]
+        IPC["packages/sidecar-ipc<br/>NDJSON framing, executeSidecarAnalyze, shell:false, @causoryn/workspace/exec only"]
+        SQL["packages/storage-sqlite<br/>SQLite WAL schema v6 (@causoryn/domain/ports only; zero graph dependency)"]
         TSA["adapters/typescript<br/>In-process TS/JS/CJS + workspaces + CHA INHERITS/IMPLEMENTS + Test"]
         CSA["adapters/csharp-roslyn<br/>↔ native/roslyn-worker (.NET 10 DLL, CHA, read-only NuGet)"]
         PYA["adapters/python<br/>↔ native/python-worker (python -I -B -X utf8, stdlib ast)"]
         GOA["adapters/go<br/>↔ native/go-worker (GOTOOLCHAIN=local, directory + go.mod keying)"]
         RSA["adapters/rust<br/>↔ native/rust-worker (syn 3, trusted Cargo cwd + SHA-256 pin)"]
-        SQL["packages/storage-sqlite<br/>SQLite WAL schema v6 (build_leases, file_facts, symbol_fts, wiki_*)"]
-        CON["packages/contracts<br/>OpenAPI / AsyncAPI / SQL / JSON Schema / Protobuf discovery & drift"]
     end
 
-    subgraph L2["Layer 2 — Orchestration, Querying, Verification & Projection"]
-        IDX["packages/indexing<br/>IndexService, IndexJobManager (worker_threads), file_facts, fp3 fingerprint"]
-        GR["packages/graph<br/>Traversal, impact, guard, read-only git, agent context, portals"]
-        PRE["packages/preflight<br/>candidateOnly manifest + derive_test_plan"]
-        VER["packages/verification<br/>verify_change core (4 checks, host_asserted tests)"]
-        WIK["packages/wiki<br/>Living Wiki projection, 11 link kinds, FTS5 search"]
+    subgraph R3["Ring 3 — Composition Root, MCP Protocol, CLI & 4-Host Distribution"]
+        MCP["packages/mcp-server<br/>src/composition/ + src/index-worker-entry.ts (all adapter + I/O wiring)<br/>stdio transport, tool profiles (11 core / 32 full), 10-field envelope"]
+        CLI["packages/causoryn<br/>self-contained bundled dist/index.js (dependencies: {})<br/>causoryn setup | doctor | mcp + plugin-mcp-launcher.mjs"]
         VIS["apps/visualizer<br/>Offline HTML+SVG viewer generator (strict CSP)"]
-    end
-
-    subgraph L3["Layer 3 — MCP Protocol, CLI & 4-Host Distribution"]
-        MCP["packages/mcp-server<br/>stdio transport, tool profiles (11 core / 32 full), 10-field envelope"]
-        CLI["packages/causoryn<br/>causoryn setup | doctor | mcp + plugin-mcp-launcher.mjs"]
         HOSTS["4 Host Environments<br/>Antigravity · Claude Code · Codex · ZCode (GLM)"]
     end
 
-    DOM --> TSA & CSA & PYA & GOA & RSA & SQL & CON & GR & PRE & VER & WIK
+    DOM --> CON & GR & PRE & VER & WIK & IDX & WS & SQL & TSA & CSA & PYA & GOA & RSA & VIS
+    WS --> IPC
     IPC --> CSA & PYA & GOA & RSA & IDX
     WS --> IDX & MCP
-    TSA & CSA & PYA & GOA & RSA --> IDX
-    SQL --> MCP
     CON --> GR & PRE & VER & MCP
-    GR --> PRE & VER & WIK & MCP
-    IDX & PRE & VER & WIK --> MCP
-    DOM --> VIS
+    GR --> PRE & VER & WIK & IDX & MCP
+    SQL & TSA & CSA & PYA & GOA & RSA & IDX & PRE & VER & WIK --> MCP
     MCP --> CLI --> HOSTS
 ```
 
-## Dependency Rules (Fixed Boundaries)
+## Dependency Rules (Enforced Onion Boundaries)
 
-1. `packages/domain` never imports any MCP, language adapter, or host package; it depends only on its own modules and `zod`.
-2. Language adapters implement fixed input/output snapshot contracts. If an adapter or sidecar crashes, times out, or its toolchain is missing, the engine keeps running and degrades that language to L0/L1 file provenance (`partial` + explicit `warnings` + `coverage.byLanguage`).
-3. `packages/mcp-server` consumes application-level service interfaces only; compiler/AST internals never leak into MCP tool handlers.
-4. Visualization renders published graph JSON as-is and never invents edges or evidence.
-5. Plugin skills (`skills/*/SKILL.md`) guide the host-selected model's workflow; they never select, route, or call models.
-6. Workspaces are read-only: Causoryn writes only to its own data directory and to explicitly authorized export directories. Git access is read-only (`cat-file`, `ls-tree`, constrained `rev-parse`); `checkout`, `reset`, and `clean` cannot be reached.
-7. `stdout` carries only MCP JSON-RPC frames; all logs go to `stderr`.
+These boundaries are mechanically enforced by `eslint.config.js` (`no-restricted-imports`, `max-lines`) and `.causoryn/architecture.rules.yaml` (with zero baseline suppressions in `.causoryn/architecture.baseline.yaml`):
+
+1. **Ring 0 (`packages/domain`)** never imports any `@causoryn/*` package or Node.js built-in (`node:*`); it depends only on its own modules and `zod`, and publishes Ring 0 ports (`GraphRepository`, `GitReader`, `SourceRevisionReader`, `WikiArtifactWriter`, `ExecutableResolver`, `IndexingAdaptersPort`) under `@causoryn/domain/ports`.
+2. **Ring 1 pure core packages (`graph`, `contracts`, `preflight`, `verification`, `wiki`)** never import `node:fs`, `node:fs/promises`, `node:child_process`, storage, or adapters; OS/I/O capabilities are injected via Ring 0 ports. `packages/indexing` never imports concrete `@causoryn/adapter-*` packages directly (it consumes `IndexingAdaptersPort`).
+3. **Ring 2 storage & infrastructure boundaries:** `packages/storage-sqlite` never imports `@causoryn/graph` (it implements `@causoryn/domain/ports` directly); `packages/sidecar-ipc` may only import `@causoryn/workspace/exec` among `@causoryn/*` packages; executable resolution, Windows ACL inspection, hardened read-only Git, and bounded I/O helpers are single-sourced under `@causoryn/workspace/{exec,security,git,io}`.
+4. **Language adapters** implement fixed input/output snapshot contracts. If an adapter or sidecar crashes, times out, or its toolchain is missing, the engine keeps running and degrades that language to L0/L1 file provenance (`partial` + explicit `warnings` + `coverage.byLanguage`).
+5. **Ring 3 Composition Root (`packages/mcp-server`):** concrete language adapters (`@causoryn/adapter-*`) are wired solely inside `packages/mcp-server/src/composition/**` and `packages/mcp-server/src/index-worker-entry.ts`; MCP service modules and tool handlers consume application-level interfaces only.
+6. Visualization renders published graph JSON as-is and never invents edges or evidence.
+7. Plugin skills (`skills/*/SKILL.md`) guide the host-selected model's workflow; they never select, route, or call models.
+8. Workspaces are read-only: Causoryn writes only to its own data directory and to explicitly authorized export directories. Git access is read-only (`cat-file`, `ls-tree`, constrained `rev-parse`); `checkout`, `reset`, and `clean` cannot be reached.
+9. `stdout` carries only MCP JSON-RPC frames; all logs go to `stderr`.
 
 ## Package & Directory Responsibility Map
 
 | Package / Directory | Role | Status |
 |---|---|---|
-| `packages/domain` | Graph and evidence contracts, Zod schemas, canonical JSON, deterministic SHA-256 IDs, streaming snapshot hash (`computeStreamingSnapshotId`), deep-frozen snapshots; 27 node kinds and 20 edge kinds (`graph-kinds.ts`) | Done |
-| `packages/sidecar-ipc` | Shared sidecar IPC core (zero external npm dependencies): line-delimited NDJSON framing, per-request timeout, `responseMaxChars`/`stderrMaxChars` budgets (64 MiB each by default), `stdin` EPIPE suppression, `shell: false` + `windowsHide: true` on every spawn, rejection of an empty or NUL-containing `cwd`, `buildAllowlistedWorkerEnv`, `resolveCausorynAssetRoot`, and a per-thread registry of running sidecar processes (`registerSidecarProcess`, `terminateSidecarProcesses`) that `packages/indexing` uses to stop the sidecars of the history analysis worker and of index job workers with them | Done |
-| `packages/workspace` | Workspace Gateway: lexical `assertNotUncOrDevicePath` (`path-safety.ts`), trusted `allowRoots`, file inventory filters, zero-RegExp polynomial-time `ignore-matcher.ts`, symlink-escape rejection, binary/size filters (`DEFAULT_MAX_FILE_BYTES = 2_000_000`), `OutputAccessPolicy` | Done |
-| `packages/indexing` | 5-language pipeline orchestration (`INDEXED_ADAPTERS`, 5 entries), `collectInventoryAsync`, `IndexJobManager` with `worker_threads` execution and in-process fallback (sidecar processes a closed, crashed or finished worker still reports are killed from the main thread; `IndexJobManagerOptions.onWorkerReleased` reports the thread exit and the killed PIDs; `close()` sets a job's shared cancel flag, `IndexWorkerTaskInput.cancelFlag`, before it releases the build lease, and `IndexService` (`isCancelled` option) checks it inside the `BEGIN IMMEDIATE` write transactions of the file facts and of the publish, so a cancelled job writes no file facts and publishes nothing; such a job syncs the `files` table only inside the publish transaction, so one that does not publish leaves it unchanged), `file_facts` incremental planner with early cutoff (a worker diagnostic without a path, such as `RESPONSE_TRUNCATED`, keeps that adapter language's files out of the cache, the whole run's when it cannot be attributed; its comment-stripping tokenizer walks each regex-literal scan state at most once, so it stays linear), build-lease acquisition/heartbeat and orphan recovery, `fp3` analyzer fingerprint (`refpack=` records pack, version and target framework directory name, not an absolute path), `tsconfig`/`jsconfig`/`go.mod`/workspace `package.json` change detection, `symbol_fts` population | Partial: the in-process `WorkspaceWatcher` exists but is not exposed as an MCP tool; re-indexing is triggered through `causoryn_status` `action: "refresh"` |
-| `packages/graph` | Snapshot queries, bounded traversal and cursor pagination, reverse-BFS impact (excludes `CONTAINS` by default, includes `INHERITS`/`IMPLEMENTS`), architecture guard (YAML policy DSL parsed with the linear duplicate-key check `parseYamlDocument` from `@causoryn/contracts`, Tarjan SCC), read-only `git-read.ts` (compare/timeline, `HEAD~N`/`HEAD^`), agent context with identifier/path tokenization over FTS5, evidence chains, multi-format export (`json`/`markdown`/`mermaid`/`html`/`snapshot`; `view: architecture\|interactive\|full`) | Done |
-| `packages/storage-sqlite` | SQLite WAL + FTS5 persistence: `SqliteGraphRepository` (schema `user_version = 6`; `build_leases` with host/instance liveness, `file_facts`, `symbol_fts` ranked with `bm25`), `PRAGMA data_version`-guarded published-snapshot cache (`MAX_PUBLISHED_CACHE_ENTRIES = 1`), `getLatestSnapshotMeta`, `pruneOldSnapshots`, O(1) position counters for batched writes, and `SqliteWikiStore` (`wiki_*` tables, `wiki_fts`, annotation CAS) | Done |
+| `packages/domain` | Ring 0 pure core (zero Node.js I/O): graph and evidence contracts, Zod schemas, canonical JSON, deterministic SHA-256 IDs, streaming snapshot hash (`computeStreamingSnapshotId`), deep-frozen snapshots; 27 node kinds and 20 edge kinds (`graph-kinds.ts`) plus `@causoryn/domain/ports` port & branded-type contracts (`GraphRepository`, `SymbolSearchStore`, `GraphRepositoryError`, `GitReader`, `SourceRevisionReader`, `WikiArtifactWriter`, `ExecutableResolver`, `IndexingAdaptersPort`) | Done |
+| `packages/sidecar-ipc` | Ring 2 shared sidecar IPC core (imports only `@causoryn/workspace/exec`, zero external npm dependencies): line-delimited NDJSON framing, shared `executeSidecarAnalyze` worker lifecycle runner, per-request timeout, `responseMaxChars`/`stderrMaxChars` budgets (64 MiB each by default), `stdin` EPIPE suppression, `shell: false` + `windowsHide: true` on every spawn, rejection of an empty or NUL-containing `cwd`, `buildAllowlistedWorkerEnv`, `resolveCausorynAssetRoot`, and a per-thread registry of running sidecar processes (`registerSidecarProcess`, `terminateSidecarProcesses`) that `packages/indexing` uses to stop the sidecars of the history analysis worker and of index job workers with them | Done |
+| `packages/workspace` | Ring 2 Workspace Gateway and single-source OS/I/O adapters: lexical `assertNotUncOrDevicePath` (`path-safety.ts`), trusted `allowRoots`, file inventory filters, zero-RegExp polynomial-time `ignore-matcher.ts`, symlink-escape rejection, binary/size filters (`DEFAULT_MAX_FILE_BYTES = 2_000_000`), `OutputAccessPolicy`; plus consolidated subpaths `@causoryn/workspace/exec` (absolute executable resolution), `@causoryn/workspace/security` (Windows DACL/SDDL policy), `@causoryn/workspace/git` (read-only `git-read.ts`, `git-repository-layout.ts`, `createGitReader`), and `@causoryn/workspace/io` (`source-revision.ts`, `wiki-artifact-writer.ts`, `safe-file-read.ts`) | Done |
+| `packages/indexing` | Ring 1 adapter-free 5-language pipeline orchestration (`IndexingAdaptersPort` + `buildIndexedAdapters`, zero direct `@causoryn/adapter-*` imports), `collectInventoryAsync`, `IndexJobManager` with `worker_threads` execution and in-process fallback (sidecar processes a closed, crashed or finished worker still reports are killed from the main thread; `IndexJobManagerOptions.onWorkerReleased` reports the thread exit and the killed PIDs; `close()` sets a job's shared cancel flag, `IndexWorkerTaskInput.cancelFlag`, before it releases the build lease, and `IndexService` (`isCancelled` option) checks it inside the `BEGIN IMMEDIATE` write transactions of the file facts and of the publish, so a cancelled job writes no file facts and publishes nothing; such a job syncs the `files` table only inside the publish transaction, so one that does not publish leaves it unchanged), `file_facts` incremental planner with early cutoff (a worker diagnostic without a path, such as `RESPONSE_TRUNCATED`, keeps that adapter language's files out of the cache, the whole run's when it cannot be attributed; its comment-stripping tokenizer walks each regex-literal scan state at most once, so it stays linear), build-lease acquisition/heartbeat and orphan recovery, `fp3` analyzer fingerprint (`refpack=` records pack, version and target framework directory name, not an absolute path), `tsconfig`/`jsconfig`/`go.mod`/workspace `package.json` change detection, `symbol_fts` population | Partial: the in-process `WorkspaceWatcher` exists but is not exposed as an MCP tool; re-indexing is triggered through `causoryn_status` `action: "refresh"` |
+| `packages/graph` | Ring 1 pure query and projection core (zero `node:fs`/`node:child_process`): snapshot queries, bounded traversal and cursor pagination, reverse-BFS impact (excludes `CONTAINS` by default, includes `INHERITS`/`IMPLEMENTS`), architecture guard (YAML policy DSL parsed with the linear duplicate-key check `parseYamlDocument` from `@causoryn/contracts`, Tarjan SCC), compare/timeline via injected `GitReader` port (`HEAD~N`/`HEAD^`), agent context with identifier/path tokenization over FTS5, evidence chains, multi-format export (`json`/`markdown`/`mermaid`/`html`/`snapshot`; `view: architecture\|interactive\|full`) | Done |
+| `packages/storage-sqlite` | Ring 2 SQLite WAL + FTS5 persistence (decoupled from `@causoryn/graph`; implements `@causoryn/domain/ports`): `SqliteGraphRepository` (schema `user_version = 6`; `build_leases` with host/instance liveness, `file_facts`, `symbol_fts` ranked with `bm25`), `PRAGMA data_version`-guarded published-snapshot cache (`MAX_PUBLISHED_CACHE_ENTRIES = 1`), `getLatestSnapshotMeta`, `pruneOldSnapshots`, O(1) position counters for batched writes, and `SqliteWikiStore` (`wiki_*` tables, `wiki_fts`, annotation CAS) | Done |
 | `packages/contracts` | Read-only contract discovery (OpenAPI, AsyncAPI, SQL DDL, JSON Schema, Protobuf) with parser quotas (1 MiB, depth, YAML alias cap), a projection work budget per spec document (`MAX_PROJECTION_WORK_UNITS`, linear duplicate-key YAML parsing) and static compatibility/drift classification | Partial: OpenAPI response schemas are discovered but response-schema drift is not classified; event-version rules are open |
 | `packages/preflight` | Candidate-only Preflight Manifest (`candidateOnly: true`, never edits sources) + `derive_test_plan` (`direct` / `call-site` / `naming` signals; `preflightId` lookup) | Done for TS/JS `TESTS` edges; sidecar `TESTS` edges are not extracted yet |
 | `packages/verification` | Pure `verify_change` engine: 4 checks (`architecture`, `graph-diff`, `test-plan`, optional `contracts`), 8-rule deterministic verdict chain, architecture rules read from the trusted Git `baseRef` (default `HEAD`; working-tree fallback emits `trustWarning`), caller-supplied test results recorded as `state: "host_asserted"` with `engineVerified: false` | Done (a `passed` test status relies on the caller's assertion, not on Causoryn running tests) |
-| `packages/wiki` | Living Wiki projection: 11-kind typed link resolution, FTS5 search, incremental invalidation, CAS annotation overlay, offline Markdown + HTML export | Done; incremental publish still rebuilds link/FTS indexes from the full graph |
-| `packages/mcp-server` | `stdio` transport, Zod input validation with `.describe()` guidance, workspace authorization, deferred non-blocking startup, `--allow-cwd` + MCP `roots/list` + `--auto-data-dir`, persistent `storage.dataDbPath` or default `InMemoryGraphRepository`, tool profiles, `outputSchema` profile, `notifications/progress`, 10-field envelope + 15 error codes, bundle entry (`src/stdio.ts`) and worker entry (`src/index-worker-entry.ts`) | Done (`@modelcontextprotocol/sdk` 1.32.2, v1.x line) |
-| `packages/causoryn` | Publishable CLI and plugin package (`causoryn`, `MIT`, `"dependencies": {}`): `causoryn mcp\|setup\|doctor`, `plugin-mcp-launcher.mjs`, staged `dist/mcp-server.mjs` + `dist/index-worker.mjs` + `mcp-server.mjs.LEGAL.txt` + vendored `better-sqlite3` + `dist/typescript-lib/lib*.d.ts` + 4 `native/` workers + 5 `skills/` (`architecture-blueprint`, `causoryn`, `map-system`, `preflight-change`, `verify-change`) + host manifests + `THIRD-PARTY-NOTICES.md` | Done |
+| `packages/wiki` | Ring 1 Living Wiki projection (zero `node:fs`; exports via `WikiArtifactWriter` port): 11-kind typed link resolution, FTS5 search, incremental invalidation, CAS annotation overlay, offline Markdown + HTML export | Done; incremental publish still rebuilds link/FTS indexes from the full graph |
+| `packages/mcp-server` | Ring 3 delivery and explicit Composition Root (`src/composition/` + `src/index-worker-entry.ts` wiring all 5 adapters, SQLite, and workspace I/O ports): `stdio` transport, Zod input validation with `.describe()` guidance, workspace authorization, deferred non-blocking startup, `--allow-cwd` + MCP `roots/list` + `--auto-data-dir`, persistent `storage.dataDbPath` or default `InMemoryGraphRepository`, tool profiles, `outputSchema` profile, `notifications/progress`, 10-field envelope + 15 error codes, bundle entry (`src/stdio.ts`) and worker entry (`src/index-worker-entry.ts`) | Done (`@modelcontextprotocol/sdk` 1.32.2, v1.x line) |
+| `packages/causoryn` | Publishable CLI and plugin package (`causoryn`, `MIT`, `"dependencies": {}`): self-contained bundled CLI `dist/index.js` (zero `@causoryn/*` runtime imports), `causoryn mcp\|setup\|doctor`, `plugin-mcp-launcher.mjs`, staged `dist/mcp-server.mjs` + `dist/index-worker.mjs` + `mcp-server.mjs.LEGAL.txt` + vendored `better-sqlite3` + `dist/typescript-lib/lib*.d.ts` + 4 `native/` workers + 5 `skills/` (`architecture-blueprint`, `causoryn`, `map-system`, `preflight-change`, `verify-change`) + host manifests + `THIRD-PARTY-NOTICES.md` | Done |
 | `adapters/typescript` | In-process TypeScript Compiler API + `TypeChecker`: TS and JS/CJS (`require`/`exports`/`module.exports`), in-root monorepo workspace package resolution, confined `tsconfig.json`/`jsconfig.json` loader, CHA `INHERITS`/`IMPLEMENTS`, `oldProgram` reuse, Express/Next.js L3 routes, BDD `Test`/`TESTS` | Done (cross-file Express receivers emit generic routes without the framework label) |
 | `adapters/csharp-roslyn` + `native/roslyn-worker` | `dotnet exec` sidecar (worker `cwd`, `DOTNET_STARTUP_HOOKS=""`): Roslyn `SemanticModel`, CHA `INHERITS`/`IMPLEMENTS`, bounded read-only NuGet reference discovery from `obj/project.assets.json`, ASP.NET Core controller and Minimal API routes; deterministic Release DLL with no `.pdb` or `.resources.dll` files | Done; missing .NET runtime degrades to L0/L1 |
 | `adapters/python` + `native/python-worker` | `python -I -B -X utf8 worker.py` sidecar (pure stdlib `ast`, zero pip packages), decorator L3 routes | Done; same-module calls `verified`, imported symbols `heuristic` |
@@ -179,7 +181,7 @@ packages/mcp-server/dist/
 
 The same outputs are staged atomically into `integrations/antigravity/causoryn/scripts/`.
 
-`packages/causoryn/scripts/build-package.mjs` assembles the npm package. It first checks that `SERVER_VERSION` and every manifest version agree, stages the bare bundle artifacts (`index-worker.mjs`, `bundle-manifest.json`, vendored `better-sqlite3`), and then re-bundles `dist/mcp-server.mjs` from the zero-config CLI entry `src/cli-stdio.ts` (the bare bundle's `src/stdio.ts` entry expects a `CAUSORYN_CONFIG` JSON instead). It also stages TypeScript default library declarations (`dist/typescript-lib/lib*.d.ts`), the portable Release Roslyn runtime files (`native/roslyn-worker/`), Python/Go/Rust sidecar sources, the 5 `skills/`, host plugin manifests, `LICENSE`, `licenses/`, and a generated `THIRD-PARTY-NOTICES.md`. `verify-package-ready.mjs` (run before `npm pack`) checks that every staged manifest entry matches its SHA-256, that license notices are present, that published entry scripts are LF-only, and that the Roslyn binaries are clean (no user-profile paths, `.pdb` references, or `.resources.dll` files). The Rust worker ships as source only and is built locally on first use.
+`packages/causoryn/scripts/build-package.mjs` assembles the npm package. It first checks that `SERVER_VERSION` and every manifest version agree, bundles `packages/causoryn/src/index.ts` into a self-contained `dist/index.js` with zero `@causoryn/*` runtime imports (preserving `"dependencies": {}`), stages the bare bundle artifacts (`index-worker.mjs`, `bundle-manifest.json`, vendored `better-sqlite3`), and then re-bundles `dist/mcp-server.mjs` from the zero-config CLI entry `src/cli-stdio.ts` (the bare bundle's `src/stdio.ts` entry expects a `CAUSORYN_CONFIG` JSON instead). It also stages TypeScript default library declarations (`dist/typescript-lib/lib*.d.ts`), the portable Release Roslyn runtime files (`native/roslyn-worker/`), Python/Go/Rust sidecar sources, the 5 `skills/`, host plugin manifests, `LICENSE`, `licenses/`, and a generated `THIRD-PARTY-NOTICES.md`. `verify-package-ready.mjs` (run before `npm pack`) checks that every staged manifest entry matches its SHA-256, that license notices are present, that published entry scripts are LF-only, and that the Roslyn binaries are clean (no user-profile paths, `.pdb` references, or `.resources.dll` files). The Rust worker ships as source only and is built locally on first use.
 
 ## CI/CD & Supply-Chain Workflows
 
@@ -203,7 +205,7 @@ Every GitHub Action is pinned to a 40-character commit SHA, and every Linux job 
 | TypeScript analysis | In-process TypeScript Compiler API | `adapters/typescript` + bundled `dist/typescript-lib/lib*.d.ts` |
 | Sidecars | C# Roslyn, Python `ast`, Go `go/parser`, Rust `syn` 3 | `native/{roslyn,python,go,rust}-worker` + `adapters/*` + `packages/sidecar-ipc`; Roslyn `Microsoft.CodeAnalysis.CSharp` `5.12.0` on `net10.0` |
 | Graph & wiki store | SQLite + FTS5, WAL | `better-sqlite3` `^13.2.0` (SQLite 3.54.1) |
-| Git | Read-only CLI | `packages/graph/src/git-read.ts` (`execFile`, `shell: false`, absolute `git` path, allowlist `cat-file`/`ls-tree`/constrained `rev-parse`, plus internal `--version` and read-only `config` probes) |
+| Git | Read-only CLI | `packages/workspace/src/git/git-read.ts` (`execFile`, `shell: false`, absolute `git` path, allowlist `cat-file`/`ls-tree`/constrained `rev-parse`, plus internal `--version` and read-only `config` probes) |
 | Testing | Vitest + golden fixtures + MCP stdio integration | `vitest` `5.1.0` |
 | Linting | `typescript-eslint` recommended | `eslint` `^10.15.0` + `typescript-eslint` `^8.73.0` |
 

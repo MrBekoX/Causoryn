@@ -1,18 +1,21 @@
+import { DomainError } from "./errors.js";
+import type { Evidence, GraphNode } from "./graph-types.js";
 import {
-  DomainError,
+  GraphRepositoryError,
+  type BuildContent,
+  type SnapshotMetaInput,
+} from "./ports/graph-repository.js";
+import {
   createSnapshot,
-  type Evidence,
-  type GraphEdge,
-  type GraphNode,
   type NodeRef,
   type SnapshotEdgeInput,
   type SnapshotEvidenceInput,
   type SnapshotGraph,
   type SnapshotNodeInput,
-} from "@causoryn/domain";
-
-import { GraphRepositoryError } from "./errors.js";
+} from "./snapshot.js";
 import { nodeIdentityRelativePath } from "./validation.js";
+
+export type { BuildContent, SnapshotMetaInput };
 
 /**
  * Publish/okuma çekirdeği: birikmiş node/edge/evidence kümesini domain
@@ -24,23 +27,6 @@ import { nodeIdentityRelativePath } from "./validation.js";
  * birebir aynı canonical çıktıyı üretir (invariant vi) ve SQLite'tan
  * geri okunan her snapshot domain doğrulamasından geçmiş olur.
  */
-
-/** Snapshot meta girdisi (publish: ready/partial; okuma: satırdaki durum). */
-export interface SnapshotMetaInput {
-  readonly workspaceId: string;
-  readonly revision: { readonly id: string; readonly sequence: number };
-  readonly configHash: string;
-  readonly analyzerFingerprint: string;
-  readonly createdAt: string;
-  readonly state: SnapshotGraph["meta"]["state"];
-}
-
-/** Birikmiş içerik; GraphNode/GraphEdge/Evidence domain biçimindedir. */
-export interface BuildContent {
-  readonly nodes: readonly GraphNode[];
-  readonly edges: readonly GraphEdge[];
-  readonly evidence: readonly Evidence[];
-}
 
 function toNodeRef(node: GraphNode): NodeRef {
   const relativePath = nodeIdentityRelativePath(node);

@@ -5,14 +5,29 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { GraphRepositoryError } from "./errors.js";
+import {
+  GraphRepositoryError,
+  type GitReader,
+  type GitTreeEntry,
+  type GitTreeEntryType,
+  type ReadGitTreeOptions,
+  type RunGitOptions,
+} from "@causoryn/domain/ports";
 import {
   collectUntrustedRoots,
   resolveExecutable,
   sanitizePathValue,
   trustedWorkingDirectory,
-} from "./executable-resolution.js";
+} from "../exec/executable-resolution.js";
 import { validateRepositoryLayout, type RepositoryLayout } from "./git-repository-layout.js";
+
+export type {
+  GitReader,
+  GitTreeEntry,
+  GitTreeEntryType,
+  ReadGitTreeOptions,
+  RunGitOptions,
+};
 
 /**
  * Git okuma katmanı — causoryn_compare_architecture spawn yardımcısı
@@ -367,11 +382,6 @@ export function buildGitEnv(
  * mingw64/share/doc/git-doc/git.html; https://git-scm.com/docs/git#Documentation/git.txt-GITALLOWPROTOCOL
  */
 const GIT_ALLOW_NO_PROTOCOL = "";
-
-export interface RunGitOptions {
-  readonly timeoutMs?: number;
-  readonly maxBufferBytes?: number;
-}
 
 /* ------------------------------------------------------------------ */
 /* git process runtime: absolute executable, trusted cwd, test seam    */
@@ -915,20 +925,6 @@ export async function resolveGitCommitRef(
   return sha;
 }
 
-export type GitTreeEntryType = "blob" | "tree" | "commit";
-
-/** `git ls-tree` girişi; working-tree okumalarında sha yoktur. */
-export interface GitTreeEntry {
-  readonly mode: string;
-  readonly type: GitTreeEntryType;
-  readonly sha?: string;
-  readonly path: string;
-}
-
-export interface ReadGitTreeOptions extends RunGitOptions {
-  readonly maxEntries?: number;
-}
-
 function compareByPath(a: GitTreeEntry, b: GitTreeEntry): number {
   if (a.path < b.path) return -1;
   if (a.path > b.path) return 1;
@@ -1268,4 +1264,17 @@ export async function readGitBlob(
     }
     throw error;
   }
+}
+
+/**
+ * Creates a read-only {@link GitReader} port adapter backed by hardened
+ * repository layout validation and allowlisted read-only git commands.
+ */
+export function createGitReader(): GitReader {
+  return {
+    readGitTree,
+    readGitBlob,
+    resolveGitCommitRef,
+    runGit,
+  };
 }
