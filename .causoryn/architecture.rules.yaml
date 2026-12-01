@@ -698,6 +698,46 @@ rules:
     severity: error
     description: "mcp-server windows-data-acl and workspace-ignore-discovery modules must not import language adapters directly; wire via src/composition/**."
 
+  - id: mcp-server-tools-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/tools/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server vertical tool slice modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-context-dir-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/context/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server context subdirectory modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-runtime-dir-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/runtime/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server runtime subdirectory modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-history-dir-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/history/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server history subdirectory modules must not import language adapters directly; wire via src/composition/**."
+
+  - id: mcp-server-ignore-dir-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/ignore/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server ignore subdirectory modules must not import language adapters directly; wire via src/composition/**."
+
   # ---------------------------------------------------------------------------
   # Wave-1 Onion rules (enforced with zero baseline suppressions)
   # ---------------------------------------------------------------------------

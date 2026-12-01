@@ -23,56 +23,6 @@ const DEEP_IMPORT_PATTERNS = [
   },
 ];
 
-// Wave 2/4 will split these legacy files and delete this allowlist.
-const WAVE_0_MAX_LINES_ALLOWLIST = [
-  "adapters/csharp-roslyn/src/analyzer.ts",
-  "adapters/csharp-roslyn/src/project-model.ts",
-  "adapters/rust/src/analyzer.ts",
-  "adapters/rust/src/cargo.ts",
-  "adapters/typescript/src/analyzer.ts",
-  "adapters/typescript/src/tsconfig-loader.ts",
-  "packages/causoryn/src/doctor.ts",
-  "packages/causoryn/src/setup.ts",
-  "packages/causoryn/src/toml-patch.ts",
-  "packages/contracts/src/compatibility.ts",
-  "packages/contracts/src/parse-safety.ts",
-  "packages/domain/src/snapshot.ts",
-  "packages/graph/src/agent-context.ts",
-  "packages/graph/src/architecture-annotations.ts",
-  "packages/graph/src/architecture-export.ts",
-  "packages/graph/src/architecture-layout.ts",
-  "packages/graph/src/architecture-projection.ts",
-  "packages/graph/src/business-flow.ts",
-  "packages/graph/src/compare.ts",
-  "packages/graph/src/impact.ts",
-  "packages/graph/src/memory-repository.ts",
-  "packages/graph/src/onboarding.ts",
-  "packages/graph/src/timeline.ts",
-  "packages/indexing/src/index-service.ts",
-  "packages/indexing/src/job-manager.ts",
-  "packages/mcp-server/src/context.ts",
-  "packages/mcp-server/src/history-commit-analysis.ts",
-  "packages/mcp-server/src/runtime-cli.ts",
-  "packages/mcp-server/src/server.ts",
-  "packages/mcp-server/src/services-architecture.ts",
-  "packages/mcp-server/src/services-differentiation.ts",
-  "packages/mcp-server/src/services-verification.ts",
-  "packages/mcp-server/src/services-wiki.ts",
-  "packages/mcp-server/src/services.ts",
-  "packages/mcp-server/src/workspace-ignore-discovery.ts",
-  "packages/preflight/src/manifest.ts",
-  "packages/preflight/src/test-plan.ts",
-  "packages/storage-sqlite/src/sqlite-repository.ts",
-  "packages/storage-sqlite/src/wiki-store.ts",
-  "packages/verification/src/verify-change.ts",
-  "packages/wiki/src/incremental.ts",
-  "packages/wiki/src/projection.ts",
-  "packages/workspace/src/git/git-read.ts",
-  "packages/workspace/src/git/git-repository-layout.ts",
-  "packages/workspace/src/security/windows-acl.ts",
-  "packages/workspace/src/workspace-access-policy.ts",
-];
-
 export default tseslint.config(
   {
     ignores: [
@@ -373,7 +323,7 @@ export default tseslint.config(
       ],
     },
   },
-  // Production 500-line cap (tests exempt); Wave 2/4 will delete the allowlist.
+  // Production 500-line cap (tests exempt); zero TS exemptions enforced since Wave 2.
   {
     files: PRODUCTION_SRC_FILES,
     ignores: ["**/*.test.ts", "**/*.spec.ts"],
@@ -386,12 +336,6 @@ export default tseslint.config(
           skipComments: true,
         },
       ],
-    },
-  },
-  {
-    files: WAVE_0_MAX_LINES_ALLOWLIST,
-    rules: {
-      "max-lines": "off",
     },
   },
 );
