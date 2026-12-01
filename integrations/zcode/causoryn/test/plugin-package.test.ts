@@ -103,11 +103,14 @@ if (BUNDLE_SKIP) {
   console.warn("[plugin-package] bundle missing — run npm run build:bundle --workspace packages/mcp-server first");
 }
 
-const SERVER_TS = readFileSync(
-  path.join(REPO_ROOT, "packages", "mcp-server", "src", "server.ts"),
-  "utf8",
-);
-const PUBLISHED_TOOLS = extractRegisteredTools(SERVER_TS);
+const MCP_SERVER_SRC_DIR = path.join(REPO_ROOT, "packages", "mcp-server", "src");
+const SERVER_TS = readFileSync(path.join(MCP_SERVER_SRC_DIR, "server.ts"), "utf8");
+const SERVER_REGISTRATION_SOURCES = [
+  SERVER_TS,
+  readFileSync(path.join(MCP_SERVER_SRC_DIR, "server-registrations-core.ts"), "utf8"),
+  readFileSync(path.join(MCP_SERVER_SRC_DIR, "server-registrations-workflow.ts"), "utf8"),
+].join("\n");
+const PUBLISHED_TOOLS = extractRegisteredTools(SERVER_REGISTRATION_SOURCES);
 
 /**
  * Sabit envelope hata kodu seti — packages/mcp-server/src/errors.ts'teki

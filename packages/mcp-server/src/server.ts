@@ -113,6 +113,7 @@ function withAppendedWarning(envelope: Envelope, warning: string): Envelope {
 
 function resolveProfileToolNames(profiles: readonly ToolProfile[]): readonly string[] {
   if (profiles.includes("full")) {
+    // Full profile registers all 29 legacy tools plus the 3 consolidated aliases (32 total).
     const fullSet = new Set<string>(TOOL_NAMES);
     const out: string[] = [...TOOL_NAMES];
     for (const coreName of CORE_TOOL_NAMES) {
