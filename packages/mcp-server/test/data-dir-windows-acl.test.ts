@@ -32,8 +32,14 @@ import path from "node:path";
 
 import { isOwnerOnlyDirectoryDacl, readWindowsSddl } from "../../../tests/helpers/windows-sddl.js";
 import { buildWorkspaceAutoConfig, CausorynConfigError, createCausorynContext } from "../src/index.js";
-import { inspectWindowsAcls } from "../src/windows-acl.js";
-import { assertWindowsDataPathsPrivate, assertWindowsDataPathsUnchanged, WindowsDataDirCreateError } from "../src/windows-data-acl.js";
+import { inspectWindowsAcls, windowsAclMethodNotice } from "../src/windows-acl.js";
+import {
+  assertWindowsDataPathsPrivate,
+  assertWindowsDataPathsUnchanged,
+  windowsAclMethodsOf,
+  windowsAclMethodWarnings,
+  WindowsDataDirCreateError,
+} from "../src/windows-data-acl.js";
 
 const IS_WIN = process.platform === "win32";
 const ICACLS = path.join(process.env["SystemRoot"] ?? "C:\\Windows", "System32", "icacls.exe");
@@ -466,6 +472,60 @@ describe("assertWindowsDataPathsPrivate result handling (every platform, injecte
     expect(error.message).toContain("S-1-1-0 (Everyone)");
     expect(error.message).toContain("only your account, SYSTEM and Administrators can read or write it");
     expect(error.message).toContain(file);
+  });
+
+  describe("the method a locked-down machine needed (tiers 2 and 3)", () => {
+    it("records the fallback method of the run with what it verified, and keeps it for paths covered later", () => {
+      const { dir, file } = setup();
+      const constrained = assertWindowsDataPathsPrivate(targets(dir, file), {
+        inspect: (paths) => ({ ok: true, method: "constrained-powershell", results: paths.map(() => ({ state: "private" as const })) }),
+      });
+      expect(windowsAclMethodsOf(constrained)).toEqual(["constrained-powershell"]);
+      expect(windowsAclMethodWarnings(constrained)).toEqual([windowsAclMethodNotice("constrained-powershell")]);
+      // A later check of the same paths reads nothing again and keeps the method of the run that verified them.
+      const later = assertWindowsDataPathsPrivate(targets(dir, file), {
+        preverified: constrained,
+        inspect: () => {
+          throw new Error("covered paths are not read again");
+        },
+      });
+      expect(windowsAclMethodWarnings(later)).toEqual([windowsAclMethodNotice("constrained-powershell")]);
+      const icacls = assertWindowsDataPathsPrivate(targets(dir, file), {
+        inspect: (paths) => ({ ok: true, method: "icacls", results: paths.map(() => ({ state: "private" as const })) }),
+      });
+      expect(windowsAclMethodWarnings(icacls)).toEqual([windowsAclMethodNotice("icacls")]);
+    });
+
+    it("has no warning for the full check (an injected reader without a method counts as the full check)", () => {
+      const { dir, file } = setup();
+      for (const method of ["powershell" as const, undefined]) {
+        const verified = assertWindowsDataPathsPrivate(targets(dir, file), {
+          inspect: (paths) => ({ ok: true, ...(method === undefined ? {} : { method }), results: paths.map(() => ({ state: "private" as const })) }),
+        });
+        expect(windowsAclMethodsOf(verified)).toEqual(["powershell"]);
+        expect(windowsAclMethodWarnings(verified)).toEqual([]);
+      }
+    });
+
+    it("refuses a path outside the profile (check without PowerShell) with that reason and the fix", () => {
+      const { dir, file } = setup();
+      const reason = "it does not resolve inside your user profile: without Windows PowerShell the owner of a path cannot be read";
+      const error = configError(() =>
+        assertWindowsDataPathsPrivate(targets(dir, file), {
+          inspect: (paths) => ({
+            ok: true,
+            method: "icacls",
+            results: paths.map((p) =>
+              p === dir ? { state: "refused" as const, reason, outsideProfile: true as const } : { state: "private" as const },
+            ),
+          }),
+        }),
+      );
+      expect(error.message).toContain(reason);
+      expect(error.message).toContain("Choose a data directory inside your user profile");
+      expect(error.message).toContain(dir);
+      expect(error.message).not.toContain("Remove the entries");
+    });
   });
 
   describe("a directory the run creates", () => {

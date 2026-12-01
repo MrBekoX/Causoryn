@@ -40,6 +40,8 @@ import {
   assertWindowsDataPathsPrivate,
   assertWindowsDataPathsUnchanged,
   verifiedWindowsDataPathsOf,
+  windowsAclMethodWarnings,
+  type VerifiedWindowsDataPaths,
   type WindowsDataPathTarget,
 } from "./windows-data-acl.js";
 
@@ -171,9 +173,10 @@ export interface CausorynContext {
   /**
    * Warnings about how this context was configured (an ignore discovery that ran
    * out of a work budget, see ignore-discovery-notice.ts), which causoryn_status
-   * and every index job report, followed by the launch warnings of
-   * ContextOverrides (causoryn_status only). Absent or empty when there is
-   * nothing to say.
+   * and every index job report, followed by the Windows data directory check's
+   * fallback method on a locked-down machine (windows-data-acl.ts) and the
+   * launch warnings of ContextOverrides (causoryn_status only). Absent or empty
+   * when there is nothing to say.
    */
   readonly startupWarnings?: readonly string[];
 }
@@ -221,7 +224,6 @@ export function createCausorynContext(
   const config = parseCausorynServerConfig(rawConfig);
   // Recorded against the configuration object buildWorkspaceAutoConfig returned.
   const configWarnings = ignoreDiscoveryWarningsOf(rawConfig);
-  const startupWarnings = Object.freeze([...configWarnings, ...(overrides.launchWarnings ?? [])]);
   if (
     overrides.historyMaxFreshAnalyses !== undefined &&
     (!Number.isSafeInteger(overrides.historyMaxFreshAnalyses) || overrides.historyMaxFreshAnalyses < 0)
@@ -247,8 +249,13 @@ export function createCausorynContext(
     ((message: string): void => {
       console.error(message);
     });
-  const assertOpenedUnchanged =
-    process.platform === "win32" ? assertWindowsDataFilesPrivate(rawConfig, config, overrides) : undefined;
+  const windowsCheck = process.platform === "win32" ? assertWindowsDataFilesPrivate(rawConfig, config, overrides) : undefined;
+  const assertOpenedUnchanged = windowsCheck?.assertOpenedUnchanged;
+  // Windows: how the data paths' ACLs were read on a locked-down machine (ConstrainedLanguage, or no
+  // PowerShell) and what that method cannot do, for causoryn_status and stderr (windows-data-acl.ts).
+  const aclWarnings = windowsAclMethodWarnings(windowsCheck?.verified ?? verifiedWindowsDataPathsOf(rawConfig));
+  for (const warning of aclWarnings) logger(`[causoryn] ${warning}`);
+  const startupWarnings = Object.freeze([...configWarnings, ...aclWarnings, ...(overrides.launchWarnings ?? [])]);
   const storage = openStorageRepository(config, overrides, clock, logger);
   let wiki: ReturnType<typeof openWikiStores> | undefined;
   try {
@@ -621,7 +628,7 @@ function assertWindowsDataFilesPrivate(
   rawConfig: unknown,
   config: CausorynServerConfig,
   overrides: ContextOverrides,
-): (() => void) | undefined {
+): { readonly assertOpenedUnchanged: () => void; readonly verified: VerifiedWindowsDataPaths } | undefined {
   const declared: Array<["storage.dataDbPath" | "wiki.dataDbPath", string]> = [];
   if (overrides.repository === undefined && config.storage.dataDbPath !== undefined) {
     declared.push(["storage.dataDbPath", config.storage.dataDbPath]);
@@ -648,8 +655,11 @@ function assertWindowsDataFilesPrivate(
   // After the databases are opened: the directory and the database file still name what was
   // verified (stat after open). The -wal / -shm / -journal side files are left out: SQLite of
   // another host may delete and recreate them meanwhile, inside that same verified directory.
-  return () => {
-    assertWindowsDataPathsUnchanged(verified, bound, "a database file or its directory");
+  return {
+    assertOpenedUnchanged: () => {
+      assertWindowsDataPathsUnchanged(verified, bound, "a database file or its directory");
+    },
+    verified,
   };
 }
 

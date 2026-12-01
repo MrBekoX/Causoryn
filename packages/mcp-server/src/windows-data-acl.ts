@@ -5,9 +5,11 @@ import { resolveWindowsSystemExecutable } from "@causoryn/graph";
 
 import { CausorynConfigError } from "./config.js";
 import {
-  inspectWindowsAcls,
+  inspectWindowsAclsTiered,
+  windowsAclMethodNotice,
   WINDOWS_POWERSHELL_RELATIVE_PATH,
   type WindowsAclInspection,
+  type WindowsAclMethod,
   type WindowsAclRule,
   type WindowsAclTarget,
 } from "./windows-acl.js";
@@ -52,6 +54,13 @@ import {
  * SYSTEM, Administrators) can change its ACL; a side file that did not exist
  * when its directory was verified and appeared since was created by one of
  * those accounts (nobody else may create entries there).
+ *
+ * Locked-down machines: the run is windows-acl.ts' inspectWindowsAclsTiered,
+ * so a Windows PowerShell in ConstrainedLanguage mode (AppLocker / WDAC) or
+ * one that cannot run leads to the fallback checks instead of a refusal. The
+ * method a run used is recorded with what it verified (windowsAclMethodsOf):
+ * createCausorynContext turns a fallback method into a startup warning, which
+ * causoryn_status reports, and a stderr line.
  */
 
 type PathIdentity =
@@ -101,6 +110,29 @@ export class WindowsDataDirCreateError extends CausorynConfigError {
 }
 
 const verifiedByConfig = new WeakMap<object, VerifiedWindowsDataPaths>();
+
+/** The methods of the runs that verified the paths of a VerifiedWindowsDataPaths (see windowsAclMethodsOf). */
+const methodsByVerified = new WeakMap<VerifiedWindowsDataPaths, ReadonlySet<WindowsAclMethod>>();
+
+/**
+ * How the paths of `verified` had their ACL read: the method of the run that
+ * returned it and of the runs that verified what it was built on (empty when
+ * no run read anything). Sorted.
+ */
+export function windowsAclMethodsOf(verified: VerifiedWindowsDataPaths | undefined): readonly WindowsAclMethod[] {
+  return verified === undefined ? [] : [...(methodsByVerified.get(verified) ?? [])].sort();
+}
+
+/**
+ * The startup warnings for `verified`: one per fallback method that read its
+ * paths (windows-acl.ts' windowsAclMethodNotice), none for the full check.
+ */
+export function windowsAclMethodWarnings(verified: VerifiedWindowsDataPaths | undefined): readonly string[] {
+  return windowsAclMethodsOf(verified).flatMap((method) => {
+    const notice = windowsAclMethodNotice(method);
+    return notice === undefined ? [] : [notice];
+  });
+}
 
 /** Binds what `prepareWorkspaceDataDir` verified to the configuration object built from it. */
 export function rememberVerifiedWindowsDataPaths(config: object, verified: VerifiedWindowsDataPaths): void {
@@ -192,6 +224,8 @@ export function assertWindowsDataPathsPrivate(
   }
   /** The directories the run created (absent before, owner-only after). */
   const createdNow = new Set<string>();
+  /** How the paths were read: this run's method and those of the runs `preverified` came from. */
+  const methods = new Set<WindowsAclMethod>(windowsAclMethodsOf(preverified));
 
   if (toInspect.length > 0) {
     const paths = toInspect.map((target) => target.path);
@@ -208,8 +242,10 @@ export function assertWindowsDataPathsPrivate(
     const inspection =
       options.inspect !== undefined
         ? options.inspect(paths, aclTargets)
-        : inspectWindowsAcls(aclTargets, {
+        : inspectWindowsAclsTiered(aclTargets, {
             powershellPath: resolveWindowsSystemExecutable(WINDOWS_POWERSHELL_RELATIVE_PATH),
+            icaclsPath: resolveWindowsSystemExecutable("icacls.exe"),
+            whoamiPath: resolveWindowsSystemExecutable("whoami.exe"),
             narrowing: "apply",
           });
     if (!inspection.ok) {
@@ -217,12 +253,15 @@ export function assertWindowsDataPathsPrivate(
         `the Windows ACL of the data directory could not be checked (${inspection.failure}); refusing a data directory other local users might write (fail closed): ${toInspect[0]?.path ?? ""}`,
       ]);
     }
+    methods.add(inspection.method ?? "powershell");
     const issues: string[] = [];
     const createIssues: string[] = [];
     inspection.results.forEach((result, index) => {
       const target = toInspect[index] as WindowsDataPathTarget;
       const rule = aclTargets[index]?.rule ?? "no-write";
-      if (result.state === "refused" && result.createFailed === true) {
+      if (result.state === "refused" && result.outsideProfile === true) {
+        issues.push(`${target.subject} cannot be trusted on Windows: ${result.reason}. ${OUTSIDE_PROFILE_ADVICE}: ${target.path}`);
+      } else if (result.state === "refused" && result.createFailed === true) {
         createIssues.push(`${target.subject} could not be created: ${result.reason}: ${target.path}`);
       } else if (result.state === "refused") {
         issues.push(
@@ -274,6 +313,7 @@ export function assertWindowsDataPathsPrivate(
       `${target.subject} changed while its Windows ACL was checked (another entry or a link); refusing it: ${target.path}`,
     ]);
   }
+  methodsByVerified.set(verified, methods);
   return verified;
 }
 
@@ -299,6 +339,10 @@ export function assertWindowsDataPathsUnchanged(
     }
   }
 }
+
+/** What to do about a path the check without PowerShell refused because it lies outside the profile. */
+const OUTSIDE_PROFILE_ADVICE =
+  "Choose a data directory inside your user profile (such as the default ~/.causoryn) with --data-dir, or let Windows PowerShell run so that Causoryn can read the owner";
 
 /** What to do about a refused path, by its rule. */
 const REFUSAL_ADVICE: Readonly<Record<WindowsAclRule, string>> = {
