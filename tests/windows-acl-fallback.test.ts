@@ -14,7 +14,7 @@
  * The SIDs below are synthetic (S-1-5-21-111-222-333-<rid>).
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -742,7 +742,9 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
             expect(result, `${name} ${narrowing}`).toMatchObject({ state: "refused" });
             expect(JSON.stringify(result)).toContain("S-1-5-32-545 (Users)");
           }
-          expect(JSON.stringify(inspection.results[0])).toContain(middle.replace(/\\/g, "\\\\"));
+          // The refusal names the folder by its real path: on a GitHub runner tmpdir() is an 8.3 short
+          // name (RUNNER~1), which the check expands like every other path.
+          expect(JSON.stringify(inspection.results[0])).toContain(realpathSync.native(middle).replace(/\\/g, "\\\\"));
         }
         // Nothing was narrowed.
         expect(readWindowsSddl(owned).sddl, name).toBe(before);
