@@ -1903,9 +1903,12 @@ function legacyWorkspaceDatabaseNames(workspaceDataDir: string): string[] {
  *
  * The directories that do not exist yet (`missing`, top down: missing
  * parents of the base, the base, `workspaces`, the workspace directory,
- * `exports`) are created by that run, owner-only from the start, once every
- * existing path passed its rule (POSIX creates them 0700 after it checked
- * the base); Node creates none of them. When the base is among them, the
+ * `exports`) are created by that run, owner-only from the start (tier 1;
+ * without PowerShell's full language, tiers 2 and 3 create them with
+ * mkdirSync and narrow them right after, and refuse a folder that would pass
+ * write access on to them), once every existing path passed its rule
+ * (POSIX creates them 0700 after it checked the base); in tier 1 Node
+ * creates none of them. When the base is among them, the
  * existing folder it is created in must pass the `parent` rule.
  *
  * The directories POSIX makes 0700 are narrowed in that run when another
@@ -2034,7 +2037,8 @@ function prepareWorkspaceDataDir(
   // with no group/other write (the workspace directories owner-only). On
   // Windows (no uid there) one PowerShell run first checks the ACLs of what
   // exists (narrowing Causoryn's own directories) and then creates what is
-  // missing, owner-only from the start, before any database is read or
+  // missing, owner-only from the start (tiers 2 and 3: created, then narrowed
+  // right after), before any database is read or
   // opened; the calls below then find them and only verify them.
   const owned = [workspacesDir, workspaceDataDir, exportsDir];
   // Where the process has a uid (POSIX), Node creates and chmods them below. A

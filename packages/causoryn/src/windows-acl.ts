@@ -812,6 +812,14 @@ export interface WindowsAclEvaluationOptions {
   readonly ignoreInherited?: boolean | undefined;
   /** `parent` rule only: the path is the root directory of a volume, which cannot be deleted or renamed (DELETE allowed). */
   readonly volumeRoot?: boolean | undefined;
+  /**
+   * `parent` rule only: the directory will be created in it with mkdirSync and narrowed afterwards
+   * (tiers 2 and 3), so until then it carries what the parent passes on. Every inheritable entry
+   * (object or container inherit, inherit-only ones included) must then give no other SID a
+   * write-capable right: an account that may write the new directory could open a handle in that
+   * window and keep its access after the narrowing. Tier 1 creates it owner-only from the start.
+   */
+  readonly inheritedByNewEntries?: boolean | undefined;
 }
 
 /** Whether `target` is the root directory of a drive-letter volume (`D:\`). */
@@ -885,6 +893,17 @@ export function evaluateWindowsDataPathSddl(
     // OWNER RIGHTS entries apply to the owner: trusted only when the owner was read and passed above.
     if (ace.type === "D" || trusted(ace.sid) || (!ownerUnknown && ace.sid === OWNER_RIGHTS_SID)) continue;
     if (ace.sid === CREATOR_OWNER_SID && ace.flags.has("IO")) continue;
+    if (
+      rule === "parent" &&
+      options.inheritedByNewEntries === true &&
+      (ace.flags.has("OI") || ace.flags.has("CI")) &&
+      (ace.mask & WRITE_CAPABLE_RIGHTS) !== 0
+    ) {
+      return {
+        ok: false,
+        reason: `its DACL passes on to a directory created in it a right for ${describeWindowsSid(ace.sid)} to write, delete or re-permission it (access mask ${hexMask(ace.mask)}), and without PowerShell's full language Causoryn creates the directory first and narrows it afterwards; create the data directory yourself with only your account, SYSTEM and Administrators allowed, or choose one inside your user profile`,
+      };
+    }
     // An inherit-only entry of the parent never applies to it, and the directories created in it get
     // their own protected DACL: only what applies to the parent itself counts there.
     if (rule === "parent" && ace.flags.has("IO")) continue;
@@ -2133,7 +2152,9 @@ function openIcaclsScratch(
   context: FallbackContext,
   principal: WindowsAclPrincipal,
   narrow: NarrowDirectory,
-): { readonly ok: true; readonly dir: string } | { readonly ok: false; readonly failure: string } {
+):
+  | { readonly ok: true; readonly dir: string; readonly identity: { readonly dev: number | bigint; readonly ino: number | bigint } }
+  | { readonly ok: false; readonly failure: string } {
   let dir: string;
   try {
     dir = mkdtempSync(path.win32.join(profileDir, ".causoryn-acl-"));
@@ -2163,7 +2184,30 @@ function openIcaclsScratch(
   const own = readOneWithIcacls(dir, context, path.win32.join(dir, "self.acl"));
   if ("failure" in own) return fail(`could not be checked (${own.failure})`);
   if (!("sddl" in own) || !evaluateWindowsDataPathSddl(own.sddl, principal, "owner-only").ok) return fail("is not private after narrowing");
-  return { ok: true, dir };
+  return { ok: true, dir, identity };
+}
+
+/**
+ * After the last read: the scratch folder must still be the one created, and still owner-only.
+ * Every ACL of the check (the profile root's included) was read through files in it, so a folder
+ * swapped or re-permissioned meanwhile (only possible when the profile root itself lets another
+ * account do that) would have let saved files be rewritten: fail closed.
+ */
+function scratchStillPrivate(
+  dir: string,
+  identity: { readonly dev: number | bigint; readonly ino: number | bigint },
+  context: FallbackContext,
+  principal: WindowsAclPrincipal,
+): string | undefined {
+  const now = directoryIdentity(dir);
+  if (now === undefined || now.dev !== identity.dev || now.ino !== identity.ino) {
+    return "the private folder for the output of icacls.exe was replaced while the ACLs were read (fail closed)";
+  }
+  const own = readOneWithIcacls(dir, context, path.win32.join(dir, "self-after.acl"));
+  if ("failure" in own || !("sddl" in own) || !evaluateWindowsDataPathSddl(own.sddl, principal, "owner-only").ok) {
+    return "the private folder for the output of icacls.exe was not private any more after the ACLs were read (fail closed)";
+  }
+  return undefined;
 }
 
 function removeScratch(dir: string): void {
@@ -2257,6 +2301,8 @@ function passesGate(target: NormalizedTarget, read: WindowsAclRead, principal: W
   const rule = target.rule === "parent" ? "parent" : "no-write";
   return evaluateWindowsDataPathSddl(read.sddl, principal, rule, {
     volumeRoot: target.rule === "parent" && isVolumeRoot(target.path),
+    // This gate runs only in tiers 2 and 3, which create a missing directory before narrowing it.
+    inheritedByNewEntries: target.rule === "parent",
   }).ok;
 }
 
@@ -2415,6 +2461,7 @@ export function inspectWindowsAclsTiered(
     if (problem !== undefined) refusedFirst.set(index, { reason: problem, outsideProfile: true });
   });
   let scratch: string | undefined;
+  let scratchIdentity: { readonly dev: number | bigint; readonly ino: number | bigint } | undefined;
   if (refusedFirst.size < normalized.length && profileDir !== undefined) {
     if (options.icaclsScratch === false) {
       return {
@@ -2426,6 +2473,7 @@ export function inspectWindowsAclsTiered(
     const opened = openIcaclsScratch(profileDir, context, ownerUnknown, narrow);
     if (!opened.ok) return { ok: false, failure: `${reasons}; ${opened.failure}` };
     scratch = opened.dir;
+    scratchIdentity = opened.identity;
   }
   try {
     if (scratch !== undefined) {
@@ -2434,6 +2482,10 @@ export function inspectWindowsAclsTiered(
     }
     const outcome = runFallbackCheck(normalized, apply, ownerUnknown, readWithIcacls(context, scratch, refusedFirst), narrow);
     if (!outcome.ok) return { ok: false, failure: `${reasons}; ${outcome.failure}` };
+    if (scratch !== undefined && scratchIdentity !== undefined) {
+      const swapped = scratchStillPrivate(scratch, scratchIdentity, context, ownerUnknown);
+      if (swapped !== undefined) return { ok: false, failure: `${reasons}; ${swapped}` };
+    }
     const results = judgeReads(normalized, outcome.read, apply).map((result, index): WindowsAclPathResult => {
       const refused = refusedFirst.get(index);
       if (refused === undefined) return result;

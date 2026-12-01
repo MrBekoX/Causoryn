@@ -825,3 +825,37 @@ describe.runIf(IS_WIN)("the fallback checks against the real Windows tools (Wind
     });
   });
 });
+
+/**
+ * Tiers 2 and 3 create a missing directory with mkdirSync and narrow it with icacls afterwards, so
+ * until then it carries what its parent passes on: an account that may write it could open a
+ * handle in that window and keep its access after the narrowing. Their gate therefore also counts
+ * the parent's inheritable entries (tier 1 creates the directory owner-only from the start).
+ */
+describe("fallback gate: what the parent passes on to a directory created in it", () => {
+  const me = "S-1-5-21-1-2-3-1001";
+  const principal = { userSid: me };
+  // A data drive's root: Authenticated Users may create folders in it and modify what they create.
+  const driveRoot = "O:SYG:SYD:(A;OICIIO;SDGXGWGR;;;AU)(A;;0x1301bf;;;AU)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+  // A user profile: only the user, SYSTEM and Administrators; another group may read.
+  const profile = `O:${me}G:${me}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${me})(A;OICI;0x1200a9;;;S-1-5-32-545)`;
+
+  for (const [label, impl] of [["server copy", serverCopy], ["cli copy", cliCopy]] as const) {
+    it(`${label}: tier 1 accepts a drive root as the parent; the fallback gate refuses it`, () => {
+      expect(impl.evaluateWindowsDataPathSddl(driveRoot, principal, "parent", { volumeRoot: true }).ok).toBe(true);
+      const fallback = impl.evaluateWindowsDataPathSddl(driveRoot, principal, "parent", { volumeRoot: true, inheritedByNewEntries: true });
+      expect(fallback.ok).toBe(false);
+      expect(fallback.ok ? "" : fallback.reason).toContain("S-1-5-11 (Authenticated Users)");
+      expect(fallback.ok ? "" : fallback.reason).toContain("passes on");
+    });
+
+    it(`${label}: the fallback gate accepts a profile whose inheritable entries let other accounts only read`, () => {
+      expect(impl.evaluateWindowsDataPathSddl(profile, principal, "parent", { inheritedByNewEntries: true }).ok).toBe(true);
+    });
+
+    it(`${label}: the fallback gate refuses an inheritable write entry even when it also applies to the parent itself`, () => {
+      const parent = `O:${me}D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${me})(A;CI;0x100116;;;S-1-5-32-545)`;
+      expect(impl.evaluateWindowsDataPathSddl(parent, principal, "parent", { inheritedByNewEntries: true }).ok).toBe(false);
+    });
+  }
+});

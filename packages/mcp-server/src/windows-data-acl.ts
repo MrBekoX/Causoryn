@@ -29,7 +29,9 @@ import {
  *
  * The data directories that do not exist yet are created by that run, after
  * every existing one passed its rule (as POSIX checks the base before it
- * creates anything inside it), with the owner-only DACL from the start
+ * creates anything inside it), with the owner-only DACL from the start (tier 1;
+ * tiers 2 and 3 create them with mkdirSync and narrow them right after, and
+ * refuse a folder that would pass write access on to them)
  * (windows-acl.ts, WindowsAclTarget.create): whatever the folder they are
  * created in passes on (a data drive's root gives Authenticated Users Modify
  * on new folders) never reaches them, and nobody else can act on them in
@@ -88,7 +90,8 @@ export interface WindowsDataPathTarget {
   readonly narrow?: boolean | undefined;
   /**
    * A required directory that may not exist yet (implies `narrow`): the
-   * check's run creates it owner-only from the start, once every existing
+   * check's run creates it owner-only from the start (tiers 2 and 3: created,
+   * then narrowed right after), once every existing
    * path passed its rule (see WindowsAclTarget.create). List such targets top
    * down.
    */
