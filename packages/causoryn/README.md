@@ -201,3 +201,18 @@ Reserved catalog identifiers not emitted as envelope errors in `0.5.0` (6 codes;
 - **Code of Conduct:** [CODE_OF_CONDUCT.md](https://github.com/MrBekoX/Causoryn/blob/main/CODE_OF_CONDUCT.md)
 - **Third-party notices:** `THIRD-PARTY-NOTICES.md` (included in package)
 - **License:** [MIT](LICENSE)
+
+---
+
+## Agent Map
+
+- **Purpose:** Publishable CLI (`causoryn mcp|setup|doctor`), multi-host setup/diagnostics engine, and self-contained npm/plugin distribution wrapper (`"dependencies": {}`).
+- **Onion Ring:** `Ring 3` — Delivery & Multi-Host Distribution
+- **Public Entrypoints:** `src/index.ts` (bundled to `dist/index.js` with `dist/index.d.ts`), CLI launcher `scripts/causoryn.cmd` / `scripts/causoryn.mjs`, plugin launcher `scripts/plugin-mcp-launcher.mjs`
+- **Key Modules:**
+  - `src/cli.ts`, `src/index.ts`, `src/types.ts` — CLI dispatch (`mcp`, `setup`, `doctor`) and public API barrel.
+  - `src/setup.ts`, `src/setup-{configs,codex-config,zcode-config,io,paths,skills}.ts`, `src/toml-{lexer,patch,values}.ts`, `src/owned-keys.ts`, `src/skill-ownership.ts` — Idempotent 4-host config patching (JSON + surgical TOML), backup preservation, and skill installation.
+  - `src/doctor.ts`, `src/doctor-{hosts,runtime,toolchains,windows-checks,workspace-checks}.ts`, `src/diagnostics.ts` — Read-only installation, runtime, ACL, and toolchain health checks.
+  - `src/runtime-stage.ts`, `src/fs-guard.ts`, `scripts/build-package.mjs`, `scripts/verify-package-ready.mjs` — Persistent runtime staging, package assembly (`dist/mcp-server.mjs`, `dist/index-worker.mjs`, vendored `better-sqlite3`, `dist/typescript-lib/`, 4 `native/` workers, 5 `skills/`), and fail-closed `prepack` verification.
+- **Dependency Rules:** Allowed: dev-time `@causoryn/workspace/{exec,security}` (inlined into `dist/index.js` by `build:package`) and Node.js built-ins. Forbidden: runtime npm dependencies (`"dependencies": {}`), `@causoryn/*` runtime imports in `dist/index.js`, and deep `@causoryn/*/{src,dist}/**` imports.
+- **Test Command:** `npx vitest run packages/causoryn/test`

@@ -1,14 +1,16 @@
 /**
- * Wave 0 TS-Native Onion Architecture mechanical guardrail tests (ADR-014).
+ * TS-Native Onion Architecture permanent mechanical guardrail tests (ADR-014, Waves 0–4).
  *
  * Covers:
  * - `scripts/check-file-size.mjs`: per-language non-blank/non-comment line
- *   counting, 500-line enforcement across native workers, `*_test.go` and build
- *   directory exclusions, and Wave-3 ratchet stale/missing allowlist checks.
+ *   counting, permanent 500-line enforcement across all 4 native workers with
+ *   `WAVE_3_ALLOWLIST = []` (0 exemptions), `*_test.go` and build directory
+ *   exclusions, and stale/missing allowlist checks.
  * - `eslint.config.js`: deep-import bans, 4-ring `no-restricted-imports`
- *   boundaries, and `max-lines` enforcement via ESLint's `lintText` API.
+ *   boundaries, and permanent zero-exemption `max-lines: 500` enforcement via
+ *   ESLint's `lintText` API and flat-config inspection.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,6 +41,7 @@ interface CheckFileSizeResult {
 
 interface CheckFileSizeModule {
   readonly MAX_CODE_LINES: number;
+  readonly NATIVE_WORKER_DIRS: readonly string[];
   readonly WAVE_3_ALLOWLIST: readonly string[];
   readonly countCodeLines: (content: string, extension: string) => number;
   readonly checkNativeFileSizes: (options?: {
@@ -86,16 +89,38 @@ describe("scripts/check-file-size.mjs — native 500-line guardrail", () => {
     temps.cleanup();
   });
 
-  it("passes on the real repository with empty Wave-3 allowlist (zero exemptions) and zero violations", async () => {
+  it("permanently locks WAVE_3_ALLOWLIST to [] (zero native exemptions) and passes on all 4 native workers", async () => {
     const mod = await loadCheckFileSize();
+    const scriptSource = readFileSync(path.join(REPO_ROOT, "scripts", "check-file-size.mjs"), "utf8");
+    expect(mod.MAX_CODE_LINES).toBe(500);
+    expect(mod.WAVE_3_ALLOWLIST).toEqual([]);
+    expect(mod.WAVE_3_ALLOWLIST).toHaveLength(0);
+    expect(scriptSource).toMatch(/export\s+const\s+WAVE_3_ALLOWLIST\s*=\s*\[\s*\]\s*;/);
+
+    const expectedWorkerDirs = [
+      "native/roslyn-worker",
+      "native/python-worker",
+      "native/rust-worker",
+      "native/go-worker",
+    ];
+    expect([...mod.NATIVE_WORKER_DIRS].sort()).toEqual([...expectedWorkerDirs].sort());
+
     const result = mod.checkNativeFileSizes({ rootDir: REPO_ROOT });
     expect(result.violations).toEqual([]);
     expect(result.staleAllowlist).toEqual([]);
     expect(result.missingAllowlist).toEqual([]);
     expect(result.ok).toBe(true);
     expect(result.scannedFiles.length).toBeGreaterThanOrEqual(4);
-    expect(mod.WAVE_3_ALLOWLIST).toEqual([]);
     expect(result.scannedFiles.filter((f) => f.allowlisted)).toEqual([]);
+
+    for (const workerDir of expectedWorkerDirs) {
+      const workerFiles = result.scannedFiles.filter((f) => f.path.startsWith(`${workerDir}/`));
+      expect(workerFiles.length, `Expected scanned native files under ${workerDir}`).toBeGreaterThan(0);
+      for (const entry of workerFiles) {
+        expect(entry.allowlisted, `${entry.path} must not be allowlisted`).toBe(false);
+        expect(entry.codeLines, `${entry.path} must stay <= 500 code lines`).toBeLessThanOrEqual(500);
+      }
+    }
   });
 
   it("fails on a synthetic temp dir when any .py, .rs, .cs, or .go file exceeds 500 code lines", async () => {
@@ -310,32 +335,94 @@ describe("eslint.config.js — 4-ring Onion boundaries, deep-import ban, and max
     expect(msgs.some((m) => m.ruleId === "max-lines")).toBe(true);
   });
 
-  it("enforces zero TS max-lines allowlist entries across every package and adapter source file", async () => {
+  it("permanently locks zero TS max-lines allowlist entries and zero max-lines overrides across every package and adapter source file", async () => {
     const configSource = readFileSync(path.join(REPO_ROOT, "eslint.config.js"), "utf8");
     expect(configSource).not.toContain("WAVE_0_MAX_LINES_ALLOWLIST");
+    expect(configSource).not.toContain("MAX_LINES_ALLOWLIST");
+    expect(configSource).not.toMatch(/["']max-lines["']\s*:\s*(?:["']off["']|0|\[?\s*["']off["']|\[\s*0\b)/);
+
+    interface FlatConfigEntry {
+      readonly files?: readonly string[];
+      readonly ignores?: readonly string[];
+      readonly rules?: Readonly<Record<string, unknown>>;
+    }
 
     const loaded = (await import(
       new URL("../eslint.config.js", import.meta.url).href
-    )) as { default: ReadonlyArray<{ readonly rules?: Readonly<Record<string, unknown>> }> };
-    const maxLinesOffEntries = loaded.default.filter((entry) => {
+    )) as { default: readonly FlatConfigEntry[] };
+
+    const maxLinesEntries = loaded.default.filter(
+      (entry) => entry.rules !== undefined && Object.prototype.hasOwnProperty.call(entry.rules, "max-lines"),
+    );
+    const maxLinesWeakOrOffEntries = maxLinesEntries.filter((entry) => {
       const rule = entry.rules?.["max-lines"];
-      if (rule === "off" || rule === 0) return true;
-      return Array.isArray(rule) && (rule[0] === "off" || rule[0] === 0);
+      if (rule === "off" || rule === 0 || rule === "warn" || rule === 1) return true;
+      return Array.isArray(rule) && (rule[0] === "off" || rule[0] === 0 || rule[0] === "warn" || rule[0] === 1);
     });
-    expect(maxLinesOffEntries).toEqual([]);
+    expect(maxLinesWeakOrOffEntries).toEqual([]);
+    expect(maxLinesEntries).toHaveLength(1);
+
+    const activeMaxLines = maxLinesEntries[0];
+    expect(activeMaxLines?.files).toEqual(["packages/*/src/**/*.ts", "adapters/*/src/**/*.ts"]);
+    expect([...(activeMaxLines?.ignores ?? [])].sort()).toEqual(["**/*.spec.ts", "**/*.test.ts"]);
+    expect(activeMaxLines?.rules?.["max-lines"]).toEqual([
+      "error",
+      {
+        max: 500,
+        skipBlankLines: true,
+        skipComments: true,
+      },
+    ]);
+
+    const inlineMaxLinesDisables: string[] = [];
+    const scanProductionTs = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          scanProductionTs(full);
+        } else if (
+          entry.isFile() &&
+          entry.name.endsWith(".ts") &&
+          !entry.name.endsWith(".test.ts") &&
+          !entry.name.endsWith(".spec.ts")
+        ) {
+          const content = readFileSync(full, "utf8");
+          if (/eslint-disable[^\r\n]*\bmax-lines\b/.test(content)) {
+            inlineMaxLinesDisables.push(path.relative(REPO_ROOT, full).replace(/\\/g, "/"));
+          }
+        }
+      }
+    };
+    for (const parent of ["packages", "adapters"]) {
+      for (const pkgEntry of readdirSync(path.join(REPO_ROOT, parent), { withFileTypes: true })) {
+        if (!pkgEntry.isDirectory()) continue;
+        const srcDir = path.join(REPO_ROOT, parent, pkgEntry.name, "src");
+        try {
+          scanProductionTs(srcDir);
+        } catch {
+          // Packages without a src/ directory are skipped.
+        }
+      }
+    }
+    expect(inlineMaxLinesDisables).toEqual([]);
 
     const bigCode = repeatLine("export const c_{i} = {i};", 501) + "\n";
     for (const relPath of [
       "packages/mcp-server/src/services.ts",
       "packages/mcp-server/src/tools/discover/__big.ts",
+      "packages/mcp-server/src/composition/__big.ts",
       "packages/graph/src/memory-repository.ts",
       "packages/storage-sqlite/src/sqlite-repository.ts",
+      "packages/workspace/src/__big.ts",
+      "packages/indexing/src/__big.ts",
+      "packages/causoryn/src/__big.ts",
       "adapters/typescript/src/analyzer.ts",
+      "adapters/rust/src/__big.ts",
     ]) {
       const msgs = await lintVirtual(relPath, bigCode);
       expect(
-        msgs.some((m) => m.ruleId === "max-lines"),
-        `Expected max-lines violation with zero TS allowlist for ${relPath}`,
+        msgs.some((m) => m.ruleId === "max-lines" && m.severity === 2),
+        `Expected error-level max-lines violation with zero TS allowlist for ${relPath}`,
       ).toBe(true);
     }
   });

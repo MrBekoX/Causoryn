@@ -1,0 +1,19 @@
+# @causoryn/domain
+
+Pure domain core defining Causoryn's graph/evidence contracts, deterministic SHA-256 IDs, branded types, and Ring 0 ports with zero Node.js I/O.
+
+## Agent Map
+
+- **Onion Ring:** `Ring 0` — Pure Domain & Port Contracts
+- **Public Entrypoints:** `src/index.ts` (`@causoryn/domain`), `src/ports/index.ts` (`@causoryn/domain/ports`)
+- **Allowed Dependencies:** Own modules and `zod` only (zero `@causoryn/*`, zero `node:*`).
+- **Forbidden Dependencies:** All `@causoryn/*` packages, `causoryn`, `adapters/*`, and all Node.js built-ins (`node:*`, `fs`, `path`, `child_process`, `os`, `crypto`, `url`, `worker_threads`).
+- **Test Command:** `npx vitest run packages/domain/test`
+
+### Key Modules
+
+- `src/graph-kinds.ts`, `src/graph-types.ts`, `src/graph-schema.ts` — 27 node kinds, 20 edge kinds, resolution levels, and Zod schemas.
+- `src/ids.ts`, `src/canonical-json.ts`, `src/sha256.ts`, `src/streaming-sha256.ts` — Content-addressed SHA-256 IDs and streaming snapshot hashes.
+- `src/snapshot.ts`, `src/snapshot-hash.ts`, `src/finalize.ts`, `src/validation.ts` — Deep-frozen immutable snapshot builder and graph invariant checks.
+- `src/branded.ts`, `src/symbol-tokens.ts`, `src/markup-escape.ts` — Branded path/ID types (`CanonicalRootPath`, `RelativePath`, `SnapshotId`, `WorkspaceId`), FTS5 tokenization, and escaping.
+- `src/ports/{graph-repository,io-ports,indexing-adapters}.ts` — Ring 0 dependency-inversion ports (`GraphRepository`, `SymbolSearchStore`, `GitReader`, `SourceRevisionReader`, `WikiArtifactWriter`, `ExecutableResolver`, `IndexingAdaptersPort`).

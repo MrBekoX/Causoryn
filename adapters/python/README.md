@@ -1,12 +1,23 @@
 # @causoryn/adapter-python
 
-Python dil adapter'ı — `native/python-worker` (saf stdlib `ast` sidecar)
-süreç yönetimi (TŞ v2.1 §7: "Python AST + framework rules; L1/L2, seçili
-L3"). `adapters/csharp-roslyn` deseninin birebir Python uyarlaması:
-spawn → stdin'e tek satır JSON istek → satır-bazlı framing ile ilk tam
-satırı oku → katalog doğrulaması → domain `createSnapshot` girdisine map.
+Python language adapter managing the stdlib-only `native/python-worker` (`ast`) sidecar over NDJSON IPC with isolated interpreter flags, decorator L3 route detection, and L0/L1 fallback.
 
-## Kullanım
+## Agent Map
+
+- **Onion Ring:** `Ring 2` — Language Adapter (Sidecar)
+- **Public Entrypoints:** `src/index.ts` (`@causoryn/adapter-python`)
+- **Allowed Dependencies:** `@causoryn/domain`, `@causoryn/sidecar-ipc`, and Node.js process/path built-ins.
+- **Forbidden Dependencies:** All Ring 1 packages (`graph`, `contracts`, `preflight`, `verification`, `wiki`, `indexing`), `@causoryn/storage-sqlite`, `@causoryn/mcp-server`, `causoryn`, and deep `@causoryn/*/{src,dist}/**`.
+- **Test Command:** `npx vitest run adapters/python/test`
+
+### Key Modules
+
+- `src/analyzer.ts`, `src/node-span.ts`, `src/types.ts` — `analyzePythonWorkspace`, ID-less `SnapshotNodeInput`/`SnapshotEdgeInput`/`SnapshotEvidenceInput` mapping, and L0/L1 fallback.
+- `src/worker-process.ts` — `resolvePythonWorkerCommand` and `runWorkerAnalyze` executing `worker.py` in isolated mode via `@causoryn/sidecar-ipc`.
+
+---
+
+## Usage
 
 ```ts
 import { analyzePythonWorkspace } from "@causoryn/adapter-python";
@@ -15,56 +26,32 @@ const result = await analyzePythonWorkspace({
   workspaceId: "ws-1",
   files: [{ path: "app.py", content: sourceCode }],
 });
-// result.nodes / result.edges / result.evidence → createSnapshot girdisi
+// result.nodes / result.edges / result.evidence feed directly into createSnapshot
 ```
 
-Adapter ID ÜRETMEZ (TŞ §7.1: canonical ID merkezi normalizer'dadır);
-çıktı `SnapshotNodeInput`/`SnapshotEdgeInput`/`SnapshotEvidenceInput`
-sözleşmesiyle ID'sizdir.
+The adapter never generates canonical IDs; output uses ID-less `SnapshotNodeInput` / `SnapshotEdgeInput` / `SnapshotEvidenceInput` records normalized by `@causoryn/domain`.
 
-## Süreç politikası
+## Process Policy & Spawn Security
 
-- **Analyze başına yeni süreç** (long-lived daemon değil): çökme/timeout
-  durumu diğer isteklere sızmaz; "restart" = bir sonraki istekte taze
-  süreç (csharp-roslyn README kuralıyla aynı).
-- **Timeout/çökme/bozuk yanıt → L0/L1 fallback:** motor ÇÖKMEZ;
-  `workerAvailable=false`, `state=partial`, `coverageRatio=0`, File
-  node'ları (sourceHash'li) korunur, explicit `warnings` + stderr log.
-- **Spawn güvenliği (kırmızı çizgi 6):** komut `python` (varsayılan; POSIX'te
-  önce `python3` denenir; `pythonCommand` seçeneğiyle override), analiz edilen
-  workspace dışındaki `PATH` girdilerinden mutlak yola çözümlenir; argümanlar
-  SABİT `["-I", "-B", "-X", "utf8", workerScriptPath]` (izole mod, bytecode
-  yazımı yok, UTF-8 stdio) ve `cwd` = worker script dizini. Worker script yolu
-  mutlak olmalıdır ve repo içi sabittir;
-  `CAUSORYN_PYTHON_WORKER_SCRIPT` ortam değişkeniyle config düzeyinde
-  override edilebilir. İstek içeriği yalnızca stdin JSON'da taşınır.
-- **Env allowlist:** worker yalnızca `PATH`, `SystemRoot`, `COMSPEC`,
-  `TEMP`, `TMP`, `USERPROFILE`, `HOME` değişkenlerini görür;
-  `PYTHONPATH` bilinçli taşınmaz (saf stdlib — ortam determinizmi
-  etkileyemez). `PYTHONIOENCODING` parent değerinden bağımsız her zaman
-  `utf-8` sabitlenir (takım denetimi bulgusu: piped stderr locale kod
-  sayfasına düşüp log metnini bozuyordu; worker da kendi tarafında
-  `reconfigure` ile sabitler).
-- **Framing bütçesi:** yanıt satırı `responseMaxChars` (varsayılan 64M
-  char) aşarsa süreç kill edilir + fallback.
+- **Fresh process per request:** Never runs as a long-lived daemon; crashes or timeouts cannot leak state into subsequent requests.
+- **Graceful L0/L1 fallback:** On startup failure, crash, timeout (`requestTimeoutMs` default `30,000` ms), or malformed output, the engine stays up and returns `workerAvailable: false`, `state: "partial"`, `coverageRatio: 0`, preserved `File` nodes (with `sourceHash`), explicit `warnings`, and a `stderr` log.
+- **Command resolution & fixed flags:** Resolves `python3` then `python` on POSIX (`python` on Windows, overridable via `pythonCommand`) to an absolute path strictly outside analyzed roots. Always spawns with fixed arguments `["-I", "-B", "-X", "utf8", workerScriptPath]` (isolated mode, no `__pycache__` bytecode writes, UTF-8 stdio), `cwd` set to `dirname(workerScriptPath)`, and `shell: false`. The worker script path must be absolute and can be overridden via `CAUSORYN_PYTHON_WORKER_SCRIPT`. Source code travels strictly over stdin JSON.
+- **Environment allowlist:** Forwards only `PATH`, `SystemRoot`, `COMSPEC`, `TEMP`, `TMP`, `USERPROFILE`, and `HOME`. Intentionally omits `PYTHONPATH` (pure stdlib determinism) and forces `PYTHONIOENCODING=utf-8` regardless of parent locale settings.
+- **Framing budget:** Exceeding `responseMaxChars` or `stderrMaxChars` (default `64 MiB`) kills the worker and falls back to L0/L1.
 
-## Yetenekler (TŞ §7 beyanı)
+## Capabilities
 
-| Alan | Değer | Not |
+Detailed message schemas, limits, and resolution rules are documented in `native/python-worker/PROTOCOL.md`.
+
+| Field | Value | Notes |
 |---|---|---|
-| `astParse` | true | stdlib `ast` — L1 bildirim geçişi (File/Function/Method/Class/Endpoint) |
-| `symbolResolution` | true | L2 isim bağlamı: aynı modül → verified; import → heuristic (ambiguity'li); çözümsüz → UnknownExternal + unresolved. Tam type inference YOK. |
-| `containsEdges` / `callEdges` | true | CONTAINS + CALLS, her kenar ≥1 evidence |
-| `importEdges` | false | IMPORTS kenarı bu dilimde üretilmez; import tablosu yalnızca CALLS çözümü içindir |
-| `routeDetection` | `"python-decorator-route-pattern"` | L3: FastAPI tarzı `@app.get/@app.post...`, Flask `@app.route` (+ `methods` listesi, varsayılan GET); Endpoint node + verified ROUTES_TO (route-attribute kanıtı) |
-| `frameworkLinkers` | false | Express/Next.js tarzı linker bu dilimde yok |
+| `astParse` | `true` | Stdlib `ast` L1 declarations (`File`, `Function`, `Method`, `Class`, `Endpoint`) |
+| `symbolResolution` | `true` | L2 name binding: same-module calls `verified`; imported calls `heuristic` (with ambiguity handling); unresolved -> `UnknownExternal` + `unresolved`; no full type inference |
+| `containsEdges` / `callEdges` | `true` | `CONTAINS` + `CALLS`, every edge backed by `>= 1` evidence record |
+| `importEdges` | `false` | `IMPORTS` edges are not emitted; import tables drive `CALLS` resolution only |
+| `routeDetection` | `"python-decorator-route-pattern"` | L3 FastAPI (`@app.get`/`@app.post`...) and Flask (`@app.route` + `methods`, default `GET`) -> `Endpoint` + verified `ROUTES_TO` |
+| `frameworkLinkers` | `false` | No separate JS-style framework linker layer |
 
-Ayrıntılı mesaj şemaları, sınırlar ve resolution dürüstlük tablosu:
-`native/python-worker/PROTOCOL.md`.
+## Unsupported Constructs
 
-## Örtülü kapsam dışı (unsupported)
-
-`unsupportedConstructs` worker yanıtında taşınır: monkey-patching,
-runtime DI, `importlib/__import__` dinamik importu, yerel değişken tip
-çıkarımı (local-variable-type-inference), caller'sız modül düzeyi
-çağrılar, literal olmayan dekoratör yolları, fonksiyon-içi importlar.
+Reported explicitly in `unsupportedConstructs`: monkey-patching, runtime DI, dynamic `importlib`/`__import__` imports, local-variable type inference, caller-less module-level calls, non-literal decorator paths, and function-local imports.

@@ -111,15 +111,17 @@ function makeSnapshot(
 }
 
 describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml)", () => {
-  it("parses .causoryn/architecture.rules.yaml and .causoryn/architecture.baseline.yaml with zero orphan suppressions", () => {
+  it("permanently locks .causoryn/architecture.baseline.yaml to zero suppressions and preserves all Ring 0–3 boundaries & no-module-cycles with zero orphan suppressions", () => {
     expect(existsSync(RULES_PATH), ".causoryn/architecture.rules.yaml must exist").toBe(true);
     expect(existsSync(BASELINE_PATH), ".causoryn/architecture.baseline.yaml must exist").toBe(true);
 
+    const baselineRaw = readFileSync(BASELINE_PATH, "utf8");
     const policy = parseArchitecturePolicy(readFileSync(RULES_PATH, "utf8"));
-    const baseline = parseArchitectureBaseline(readFileSync(BASELINE_PATH, "utf8"));
+    const baseline = parseArchitectureBaseline(baselineRaw);
 
     expect(policy.version).toBe(1);
     expect(baseline.version).toBe(1);
+    expect(baselineRaw).toMatch(/^\s*suppressions:\s*\[\s*\]\s*$/m);
 
     const noCycles = policy.rules.find((rule) => rule.id === "no-module-cycles");
     expect(noCycles).toBeDefined();
@@ -137,7 +139,86 @@ describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml
       }
     }
 
+    const forbiddenById = new Map<string, ForbiddenDependencyRule>();
+    for (const rule of policy.rules) {
+      if (rule.type === "forbidden-dependency") {
+        forbiddenById.set(rule.id, rule);
+      }
+    }
+
+    const requiredRingBoundaryRuleIds: readonly string[] = [
+      // Ring 0 leaf: packages/domain
+      "domain-no-graph",
+      "domain-no-workspace",
+      "domain-no-indexing",
+      "domain-no-storage-sqlite",
+      "domain-no-mcp-server",
+      "domain-no-contracts",
+      "domain-no-preflight",
+      "domain-no-verification",
+      "domain-no-wiki",
+      "domain-no-sidecar-ipc",
+      "domain-no-causoryn",
+      "domain-no-adapters",
+      // Ring 1 pure core packages
+      ...["graph", "contracts", "preflight", "verification", "wiki"].flatMap((pkg) => [
+        `${pkg}-no-mcp-server`,
+        `${pkg}-no-indexing`,
+        `${pkg}-no-storage-sqlite`,
+        `${pkg}-no-causoryn`,
+        `${pkg}-no-adapters`,
+      ]),
+      // Ring 1 orchestration
+      "indexing-no-adapters",
+      // Ring 2 storage, workspace, sidecar-ipc, adapters
+      "storage-sqlite-no-graph",
+      "workspace-no-graph",
+      "workspace-no-indexing",
+      "workspace-no-mcp-server",
+      "workspace-no-storage-sqlite",
+      "workspace-no-contracts",
+      "workspace-no-preflight",
+      "workspace-no-verification",
+      "workspace-no-wiki",
+      "workspace-no-causoryn",
+      "workspace-no-adapters",
+      "sidecar-ipc-no-adapters",
+      "sidecar-ipc-no-mcp-server",
+      "sidecar-ipc-no-graph",
+      "sidecar-ipc-no-indexing",
+      "sidecar-ipc-no-storage-sqlite",
+      "sidecar-ipc-no-domain",
+      "sidecar-ipc-no-workspace",
+      "sidecar-ipc-no-workspace-security",
+      "sidecar-ipc-no-workspace-git",
+      "sidecar-ipc-no-workspace-io",
+      "sidecar-ipc-no-contracts",
+      "sidecar-ipc-no-preflight",
+      "sidecar-ipc-no-verification",
+      "sidecar-ipc-no-wiki",
+      "sidecar-ipc-no-causoryn",
+      "adapters-no-indexing",
+      "adapters-no-graph",
+      "adapters-no-mcp-server",
+      "adapters-no-storage-sqlite",
+      "adapters-no-contracts",
+      "adapters-no-preflight",
+      "adapters-no-verification",
+      "adapters-no-wiki",
+      "adapters-no-causoryn",
+      // Ring 3 non-composition vertical slices
+      "mcp-server-tools-no-adapters",
+    ];
+
+    for (const ruleId of requiredRingBoundaryRuleIds) {
+      const rule = forbiddenById.get(ruleId);
+      expect(rule, `Required Onion ring boundary rule missing: ${ruleId}`).toBeDefined();
+      expect(rule?.severity, `${ruleId} must remain error severity`).toBe("error");
+      expect(rule?.edgeKinds, `${ruleId} must enforce IMPORTS`).toEqual(["IMPORTS"]);
+    }
+
     expect(findOrphanSuppressions(policy, baseline)).toEqual([]);
+    expect(baseline.suppressions).toEqual([]);
     expect(baseline.suppressions).toHaveLength(0);
   });
 
@@ -350,11 +431,14 @@ describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml
     expect(lines).toContain("!.causoryn/architecture.baseline.yaml");
   });
 
-  it("documents ADR-014 with required sections and public-safe hygiene", () => {
+  it("documents ADR-014 as Implemented (Wave 0–4 complete) with required sections and public-safe hygiene", () => {
     expect(existsSync(ADR_014_PATH), "ADR-014 must exist").toBe(true);
     const adr = readFileSync(ADR_014_PATH, "utf8");
 
     for (const requiredToken of [
+      "Uygulandı",
+      "Implemented",
+      "2026-12-02",
       "Ring 0",
       "Ring 1",
       "Ring 2",
@@ -365,11 +449,15 @@ describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml
       "SnapshotId",
       "WorkspaceId",
       "packages/mcp-server/src/composition/",
+      "packages/mcp-server/src/tools/*",
       "src/index-worker-entry.ts",
       "@causoryn/workspace",
       "packages/causoryn",
       '"dependencies": {}',
       "500",
+      "WAVE_3_ALLOWLIST = []",
+      "suppressions: []",
+      "Agent Map",
       "Wave 0",
       "Wave 1",
       "Wave 2",

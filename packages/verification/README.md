@@ -1,0 +1,19 @@
+# @causoryn/verification
+
+Pure post-change verification engine comparing a base snapshot or preflight manifest against a working-tree projection across architecture, graph-diff, test-plan, and contract checks.
+
+## Agent Map
+
+- **Onion Ring:** `Ring 1` — Pure Core
+- **Public Entrypoints:** `src/index.ts` (`@causoryn/verification`)
+- **Allowed Dependencies:** `@causoryn/domain`, `@causoryn/contracts`, `@causoryn/graph`, `@causoryn/preflight`, and `zod` (zero Node.js I/O).
+- **Forbidden Dependencies:** `@causoryn/indexing`, `@causoryn/storage-sqlite`, `@causoryn/mcp-server`, `causoryn`, `@causoryn/adapter-*`, deep `@causoryn/*/{src,dist}/**`, and direct `node:fs` / `node:child_process`.
+- **Test Command:** `npx vitest run packages/verification/test`
+
+### Key Modules
+
+- `src/verify-change.ts`, `src/verify-inputs.ts` — `verifyChange` orchestration and fail-closed authorization/input normalization.
+- `src/verify-checks.ts` — Execution of the four checks (`architecture`, `graph-diff`, `test-plan`, optional `contracts`) with trusted `baseRef` rule provenance.
+- `src/verify-verdict.ts` — Deterministic 8-rule verdict chain with explicit `no_findings` safety disclaimer (`NO_FINDINGS_DISCLAIMER`).
+- `src/test-status-schema.ts` — Zod validation recording caller-reported test runs honestly as `host_asserted` (`engineVerified: false`).
+- `src/verify-serialization.ts`, `src/types.ts`, `src/errors.ts` — Byte-deterministic report serialization, contracts, and `VerificationError`.
