@@ -7,7 +7,7 @@ Pure Living Wiki projection engine transforming `GraphSnapshot` data into determ
 - **Onion Ring:** `Ring 1` — Pure Core
 - **Public Entrypoints:** `src/index.ts` (`@causoryn/wiki`)
 - **Allowed Dependencies:** `@causoryn/domain`, `@causoryn/domain/ports`, `@causoryn/contracts`, `zod`, and `node:buffer`.
-- **Forbidden Dependencies:** `@causoryn/indexing`, `@causoryn/storage-sqlite`, `@causoryn/mcp-server`, `causoryn`, `@causoryn/adapter-*`, deep `@causoryn/*/{src,dist}/**`, and direct `node:fs` / `node:child_process`.
+- **Forbidden Dependencies:** `@causoryn/indexing`, `@causoryn/storage-sqlite`, `@causoryn/mcp-server`, `causoryn`, `@causoryn/adapter-*`, `@causoryn/workspace`, `@causoryn/sidecar-ipc`, deep `@causoryn/*/{src,dist}/**`, direct `node:fs` / `node:child_process` / `node:module`, dynamic `import()`, and `require()`.
 - **Test Command:** `npx vitest run packages/wiki/test`
 
 ### Key Modules

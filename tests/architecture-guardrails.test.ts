@@ -329,6 +329,70 @@ describe("eslint.config.js — 4-ring Onion boundaries, deep-import ban, and max
     }
   });
 
+  it("rejects the import forms the Ring 0 / Ring 1 rules used to let through (any bare built-in, dynamic import, require, createRequire)", async () => {
+    const boundaryRules = new Set(["no-restricted-imports", "no-restricted-syntax", "@typescript-eslint/no-require-imports"]);
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      // Ring 0: every Node.js built-in, not only the hand-picked ones.
+      ["packages/domain/src/__fake.ts", 'import net from "net";\nexport const x = net;\n'],
+      ["packages/domain/src/__fake.ts", 'import http from "http";\nexport const x = http;\n'],
+      ["packages/domain/src/__fake.ts", 'import dns from "dns/promises";\nexport const x = dns;\n'],
+      // Ring 0 and Ring 1 pure core: no dynamic import / require escape hatch.
+      ["packages/domain/src/__fake.ts", 'export const load = () => import("node:fs");\n'],
+      ["packages/graph/src/__fake.ts", 'export const load = () => import("node:fs");\n'],
+      ["packages/verification/src/__fake.ts", 'export const load = (name: string) => import(name);\n'],
+      ["packages/wiki/src/__fake.ts", 'const fs = require("fs");\nexport const x = fs;\n'],
+      ["packages/contracts/src/__fake.ts", 'import { createRequire } from "node:module";\nexport const x = createRequire;\n'],
+      ["packages/preflight/src/__fake.ts", 'import { createRequire } from "module";\nexport const x = createRequire;\n'],
+    ];
+    for (const [relPath, code] of cases) {
+      const msgs = await lintVirtual(relPath, code);
+      expect(
+        msgs.some((m) => m.ruleId !== null && boundaryRules.has(m.ruleId)),
+        `Expected a ring-boundary violation for ${relPath}: ${code.trim()}`,
+      ).toBe(true);
+    }
+  });
+
+  it("limits Ring 1 -> Ring 2 imports to the documented ADR-014 exceptions (graph/src/export.ts and contracts/src/discover.ts -> @causoryn/workspace, indexing -> workspace + sidecar-ipc)", async () => {
+    const refused: ReadonlyArray<readonly [string, string]> = [
+      ["packages/preflight/src/__fake.ts", 'import { s } from "@causoryn/workspace";\nexport const x = s;\n'],
+      ["packages/verification/src/__fake.ts", 'import { s } from "@causoryn/workspace";\nexport const x = s;\n'],
+      ["packages/wiki/src/__fake.ts", 'import { s } from "@causoryn/workspace";\nexport const x = s;\n'],
+      ["packages/wiki/src/__fake.ts", 'import { s } from "@causoryn/workspace/io";\nexport const x = s;\n'],
+      // graph and contracts: only the two documented files, and only the package root.
+      ["packages/graph/src/__fake.ts", 'import { OutputAccessPolicy } from "@causoryn/workspace";\nexport const x = OutputAccessPolicy;\n'],
+      ["packages/contracts/src/__fake.ts", 'import { readBoundedTextFile } from "@causoryn/workspace";\nexport const x = readBoundedTextFile;\n'],
+      ["packages/graph/src/export.ts", 'import { s } from "@causoryn/workspace/git";\nexport const x = s;\n'],
+      ["packages/contracts/src/discover.ts", 'import { s } from "@causoryn/workspace/exec";\nexport const x = s;\n'],
+      ["packages/graph/src/__fake.ts", 'import { s } from "@causoryn/sidecar-ipc";\nexport const x = s;\n'],
+      ["packages/contracts/src/__fake.ts", 'import { s } from "@causoryn/sidecar-ipc";\nexport const x = s;\n'],
+      ["packages/preflight/src/__fake.ts", 'import { s } from "@causoryn/sidecar-ipc";\nexport const x = s;\n'],
+      ["packages/verification/src/__fake.ts", 'import { s } from "@causoryn/sidecar-ipc";\nexport const x = s;\n'],
+      ["packages/wiki/src/__fake.ts", 'import { s } from "@causoryn/sidecar-ipc";\nexport const x = s;\n'],
+    ];
+    for (const [relPath, code] of refused) {
+      const msgs = await lintVirtual(relPath, code);
+      expect(
+        msgs.some((m) => m.ruleId === "no-restricted-imports"),
+        `Expected no-restricted-imports violation for ${relPath}: ${code.trim()}`,
+      ).toBe(true);
+    }
+
+    const allowed: ReadonlyArray<readonly [string, string]> = [
+      ["packages/graph/src/export.ts", 'import { OutputAccessPolicy } from "@causoryn/workspace";\nexport const x = OutputAccessPolicy;\n'],
+      ["packages/contracts/src/discover.ts", 'import { readBoundedTextFile } from "@causoryn/workspace";\nexport const x = readBoundedTextFile;\n'],
+      ["packages/indexing/src/__fake.ts", 'import { s } from "@causoryn/workspace";\nexport const x = s;\n'],
+      ["packages/indexing/src/__fake.ts", 'import { s } from "@causoryn/sidecar-ipc";\nexport const x = s;\n'],
+    ];
+    for (const [relPath, code] of allowed) {
+      const msgs = await lintVirtual(relPath, code);
+      expect(
+        msgs.filter((m) => m.ruleId === "no-restricted-imports"),
+        `Unexpected no-restricted-imports violation for ${relPath}: ${code.trim()}`,
+      ).toEqual([]);
+    }
+  });
+
   it("rejects a new 501-code-line TS file in packages/domain/src/__big.ts via max-lines", async () => {
     const bigCode = repeatLine("export const c_{i} = {i};", 501) + "\n";
     const msgs = await lintVirtual("packages/domain/src/__big.ts", bigCode);

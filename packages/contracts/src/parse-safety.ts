@@ -9,6 +9,7 @@ import {
 
 import { ContractDiscoveryError } from "./errors.js";
 import type { ProjectionOptions } from "./projection-budget.js";
+import { MAX_SPEC_BYTES, MAX_SPEC_DEPTH, MAX_SPEC_NODES, MAX_TEXT_NESTING } from "./spec-limits.js";
 import { createLineLocator, YamlKeyIndex } from "./spec-index.js";
 import {
   assertSpecConversionWithinBudget,
@@ -72,17 +73,8 @@ export function describeSpecParserFailure(error: unknown): string {
  * Bu modül fs/thread/saat okumaz; dosya okuma `discover.ts`'in işidir.
  */
 
-/** Tek spec dosyası için UTF-8 bayt üst sınırı (TŞ §20 maxFileBytes ile aynı kibarlıkta). */
-export const MAX_SPEC_BYTES = 1_048_576; // 1 MiB
-
-/** Çözümlenmiş JS yapısının izin verilen en fazla iç içe derinliği. */
-export const MAX_SPEC_DEPTH = 64;
-
-/** Çözümlenmiş yapıdaki toplam node kotası (alias bombası savunma derinliği). */
-export const MAX_SPEC_NODES = 250_000;
-
-/** Ham metin taramasında izin verilen en fazla parantez derinliği (parser önü). */
-export const MAX_TEXT_NESTING = 100;
+/** Parser limits; defined in `spec-limits.ts`, re-exported for existing importers. */
+export { MAX_SPEC_BYTES, MAX_SPEC_DEPTH, MAX_SPEC_NODES, MAX_TEXT_NESTING };
 
 /** Ham metinde izin verilen en fazla YAML alias referansı (parser önü). */
 const MAX_ALIAS_REFS = 5_000;

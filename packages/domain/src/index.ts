@@ -102,6 +102,7 @@ export {
   tokenizeSymbolText,
 } from "./symbol-tokens.js";
 export { GraphRepositoryError } from "./ports/graph-repository.js";
+export { assertValidGitRef } from "./git-ref.js";
 export type {
   BuildContent,
   FileRecord,

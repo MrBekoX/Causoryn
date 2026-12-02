@@ -1401,3 +1401,26 @@ describe("Wave 3 Track 3B: Jargon-free public English docs, 5-minute tutorial & 
     }
   });
 });
+
+describe("root package.json _versionDecision", () => {
+  it("names the current version, its CHANGELOG date and the bump kind implied by the previous release", () => {
+    const rootPkg = JSON.parse(
+      readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8"),
+    ) as { version: string; _versionDecision: string };
+    const decision = rootPkg._versionDecision;
+    expect(rootPkg.version).toBe(SERVER_VERSION);
+
+    const releases = [...readFileSync(DOC_PATHS.changelog, "utf8").matchAll(/^## \[(\d+)\.(\d+)\.(\d+)\] - (\d{4}-\d{2}-\d{2})$/gm)];
+    const current = releases.find((m) => `${m[1]}.${m[2]}.${m[3]}` === SERVER_VERSION);
+    expect(current, `CHANGELOG has no ## [${SERVER_VERSION}] heading`).toBeDefined();
+    const previous = releases[releases.indexOf(current!) + 1];
+    expect(previous, "CHANGELOG has no release before the current one").toBeDefined();
+
+    expect(decision.startsWith(`${current![4]}: ${SERVER_VERSION} pre-1.0 `)).toBe(true);
+    const bump = current![1] !== previous![1] ? "Major" : current![2] !== previous![2] ? "Minor" : "Patch";
+    expect(decision, `${SERVER_VERSION} after ${previous![1]}.${previous![2]}.${previous![3]} is a ${bump.toLowerCase()} bump`).toContain(`${bump} bump because`);
+    for (const other of ["Major", "Minor", "Patch"].filter((kind) => kind !== bump)) {
+      expect(decision).not.toContain(`${other} bump because`);
+    }
+  });
+});

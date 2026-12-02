@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 import type {
@@ -110,6 +111,75 @@ function makeSnapshot(
   };
 }
 
+/**
+ * The repository's real module graph: one Module node per production source file under
+ * packages/<name>/src and adapters/<name>/src, and one IMPORTS edge per static import, re-export,
+ * side-effect import or dynamic import whose specifier resolves to another such file (relative
+ * paths, and `@causoryn/*` specifiers through each package.json `exports` map). Type-only imports
+ * count too. Specifiers are read with `ts.preProcessFile`, so imports inside comments are ignored.
+ */
+function buildRepositoryImportGraph(): {
+  readonly snapshot: SnapshotGraph;
+  readonly fileCount: number;
+  readonly unresolved: readonly string[];
+} {
+  const toRel = (absolute: string): string => path.relative(REPO_ROOT, absolute).split(path.sep).join("/");
+  const packageDirs: string[] = [];
+  for (const top of ["packages", "adapters"]) {
+    for (const entry of readdirSync(path.join(REPO_ROOT, top), { withFileTypes: true })) {
+      const dir = path.join(REPO_ROOT, top, entry.name);
+      if (entry.isDirectory() && existsSync(path.join(dir, "src")) && existsSync(path.join(dir, "package.json"))) {
+        packageDirs.push(dir);
+      }
+    }
+  }
+  const entryPoints = new Map<string, string>();
+  for (const dir of packageDirs) {
+    const manifest = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")) as {
+      name: string;
+      exports?: Record<string, string | { default?: string }>;
+    };
+    for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
+      const file = typeof target === "string" ? target : target.default;
+      if (typeof file === "string" && file.endsWith(".ts")) {
+        entryPoints.set(subpath === "." ? manifest.name : manifest.name + subpath.slice(1), toRel(path.join(dir, file)));
+      }
+    }
+  }
+  const walk = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return walk(full);
+      return entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts") ? [full] : [];
+    });
+  const files = packageDirs.flatMap((dir) => walk(path.join(dir, "src"))).sort();
+  const known = new Set(files.map(toRel));
+  const nodes = files.map((file) => makeNode(`mod:${toRel(file)}`, "Module", toRel(file)));
+  const edges: GraphEdge[] = [];
+  const unresolved: string[] = [];
+  for (const file of files) {
+    const from = toRel(file);
+    const info = ts.preProcessFile(readFileSync(file, "utf8"), true, true);
+    for (const { fileName: specifier } of info.importedFiles) {
+      let target: string | undefined;
+      if (specifier.startsWith(".")) {
+        const base = path.resolve(path.dirname(file), specifier.replace(/.js$/, ".ts"));
+        target = [base, `${base}.ts`, path.join(base, "index.ts")].map(toRel).find((candidate) => known.has(candidate));
+      } else if (specifier === "causoryn" || specifier.startsWith("@causoryn/")) {
+        target = entryPoints.get(specifier);
+      } else {
+        continue; // npm packages and Node.js built-ins are outside the module graph
+      }
+      if (target === undefined || !known.has(target)) {
+        unresolved.push(`${from} -> ${specifier}`);
+        continue;
+      }
+      edges.push(makeEdge(`imp:${from}->${target}`, `mod:${from}`, `mod:${target}`));
+    }
+  }
+  return { snapshot: makeSnapshot(nodes, edges), fileCount: files.length, unresolved };
+}
+
 describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml)", () => {
   it("permanently locks .causoryn/architecture.baseline.yaml to zero suppressions and preserves all Ring 0–3 boundaries & no-module-cycles with zero orphan suppressions", () => {
     expect(existsSync(RULES_PATH), ".causoryn/architecture.rules.yaml must exist").toBe(true);
@@ -206,6 +276,15 @@ describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml
       "adapters-no-verification",
       "adapters-no-wiki",
       "adapters-no-causoryn",
+      // Ring 1 -> Ring 2: only graph/contracts/indexing -> workspace and indexing -> sidecar-ipc (ADR-014)
+      "preflight-no-workspace",
+      "verification-no-workspace",
+      "wiki-no-workspace",
+      "graph-no-sidecar-ipc",
+      "contracts-no-sidecar-ipc",
+      "preflight-no-sidecar-ipc",
+      "verification-no-sidecar-ipc",
+      "wiki-no-sidecar-ipc",
       // Ring 3 non-composition vertical slices
       "mcp-server-tools-no-adapters",
     ];
@@ -420,6 +499,23 @@ describe("repo architecture policy (.causoryn/architecture.{rules,baseline}.yaml
       "indexing-no-adapters",
       "storage-sqlite-no-graph",
     ]);
+  });
+
+  it("holds on the repository's real import graph: zero findings, zero suppressions (dogfooding, ADR-014)", () => {
+    const policy = parseArchitecturePolicy(readFileSync(RULES_PATH, "utf8"));
+    const baseline = parseArchitectureBaseline(readFileSync(BASELINE_PATH, "utf8"));
+    const { snapshot, fileCount, unresolved } = buildRepositoryImportGraph();
+
+    // The graph really is the repository: every workspace import resolves, and the size is plausible.
+    expect(unresolved).toEqual([]);
+    expect(fileCount).toBeGreaterThan(300);
+    expect(snapshot.edges.length).toBeGreaterThan(1000);
+
+    const result = evaluateArchitectureGuard(snapshot, policy, baseline);
+    expect(
+      result.findings.map((finding) => `${finding.ruleId}: ${finding.fromPath ?? finding.from} -> ${finding.toPath ?? finding.to}${finding.cycle ? ` [${finding.cycle.join(", ")}]` : ""}`),
+    ).toEqual([]);
+    expect(result.suppressedCount).toBe(0);
   });
 
   it("tracks .causoryn/architecture.{rules,baseline}.yaml in .gitignore while keeping runtime artifacts ignored", () => {

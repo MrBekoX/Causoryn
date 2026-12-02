@@ -7,7 +7,7 @@ Pure post-change verification engine comparing a base snapshot or preflight mani
 - **Onion Ring:** `Ring 1` — Pure Core
 - **Public Entrypoints:** `src/index.ts` (`@causoryn/verification`)
 - **Allowed Dependencies:** `@causoryn/domain`, `@causoryn/contracts`, `@causoryn/graph`, `@causoryn/preflight`, and `zod` (zero Node.js I/O).
-- **Forbidden Dependencies:** `@causoryn/indexing`, `@causoryn/storage-sqlite`, `@causoryn/mcp-server`, `causoryn`, `@causoryn/adapter-*`, deep `@causoryn/*/{src,dist}/**`, and direct `node:fs` / `node:child_process`.
+- **Forbidden Dependencies:** `@causoryn/indexing`, `@causoryn/storage-sqlite`, `@causoryn/mcp-server`, `causoryn`, `@causoryn/adapter-*`, `@causoryn/workspace`, `@causoryn/sidecar-ipc`, deep `@causoryn/*/{src,dist}/**`, direct `node:fs` / `node:child_process` / `node:module`, dynamic `import()`, and `require()`.
 - **Test Command:** `npx vitest run packages/verification/test`
 
 ### Key Modules

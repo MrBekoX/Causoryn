@@ -22,6 +22,8 @@
  *    exist and contain ZERO `\r` (0x0d) bytes (pure LF).
  * 6. On POSIX, `scripts/causoryn-plugin` (run directly by a host) is executable (mode 0755),
  *    so the packed tarball carries the exec bit.
+ * 7. `dist/index.js` and every published `dist/**\/*.d.ts` (outside `dist/typescript-lib` and
+ *    `dist/node_modules`) name ZERO private `@causoryn/*` packages.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -164,6 +166,26 @@ export function verifyPackageReady(pkgDir = DEFAULT_PKG_DIR) {
     if (pattern.test(cliEntryText)) {
       throw new Error(
         "[verify-package-ready] dist/index.js contains a @causoryn/* runtime import specifier (run build:package to bundle CLI)",
+      );
+    }
+  }
+
+  // 2c) Published type declarations must not name a private @causoryn/* workspace package either:
+  //     those packages are not on npm, so a TypeScript consumer would get TS2307 (or silent `any`
+  //     under skipLibCheck). dist/typescript-lib (TypeScript's own lib) and the vendored
+  //     dist/node_modules are third-party files and are not scanned.
+  const declarationSpecifier = /(?:\bfrom\s+|\bimport\s+|\bimport\s*\(\s*|\brequire\s*\(\s*)["']@causoryn\//;
+  const skippedDistDirs = new Set([path.join(distDir, "typescript-lib"), path.join(distDir, "node_modules")]);
+  const declarationFiles = collectFilesRecursive(distDir).filter(
+    (file) =>
+      file.endsWith(".d.ts") &&
+      ![...skippedDistDirs].some((skipped) => file === skipped || file.startsWith(skipped + path.sep)),
+  );
+  for (const declarationFile of declarationFiles) {
+    if (declarationSpecifier.test(readFileSync(declarationFile, "utf8"))) {
+      const relative = path.relative(pkgDir, declarationFile).split(path.sep).join("/");
+      throw new Error(
+        `[verify-package-ready] ${relative} .d.ts names a private @causoryn/* package (declare the public types inside packages/causoryn)`,
       );
     }
   }

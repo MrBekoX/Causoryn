@@ -2,15 +2,51 @@ import { readFileSync, type Stats } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type {
-  WindowsAclInspection,
-  WindowsAclMethod,
-  WindowsAclTarget,
-} from "@causoryn/workspace/security";
-
 /**
  * Ortak tipler, sabitler ve hata sınıfları (`packages/causoryn`, K-021).
  */
+
+/*
+ * Windows ACL types used in the published declarations. They are declared here, not imported
+ * from `@causoryn/workspace/security`: that package is private (not on npm), so an import in
+ * dist/*.d.ts would break TypeScript consumers. `test/public-windows-acl-types.test.ts` keeps
+ * them equal to the workspace types (checked by `npm run typecheck`), and
+ * `scripts/verify-package-ready.mjs` refuses any published .d.ts naming a @causoryn/* package.
+ */
+export type WindowsAclRule = "no-write" | "owner-only" | "parent";
+
+export type WindowsAclMethod = "powershell" | "constrained-powershell" | "icacls";
+
+export interface WindowsAclTarget {
+  readonly path: string;
+  /** Default `no-write`; a `narrow` target is always `owner-only`. */
+  readonly rule?: WindowsAclRule | undefined;
+  readonly narrow?: boolean | undefined;
+  readonly create?: boolean | undefined;
+}
+
+export type WindowsAclPathResult =
+  | { readonly state: "private"; readonly narrowed?: true; readonly created?: true }
+  | { readonly state: "missing" }
+  | {
+      readonly state: "refused";
+      readonly reason: string;
+      readonly createFailed?: true;
+      readonly outsideProfile?: true;
+    }
+  | { readonly state: "needs-narrowing" };
+
+export type WindowsAclInspection =
+  | {
+      readonly ok: true;
+      readonly results: readonly WindowsAclPathResult[];
+      readonly method?: WindowsAclMethod;
+    }
+  | {
+      readonly ok: false;
+      readonly failure: string;
+      readonly method?: WindowsAclMethod;
+    };
 
 function readPackageVersion(): string {
   try {
