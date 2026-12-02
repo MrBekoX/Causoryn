@@ -2,7 +2,7 @@
 
 > **Dil / Language:** **Türkçe** | [English](en/cli-and-configuration.md) · [Dokümantasyon Merkezi](README.md)
 >
-> **Durum:** Causoryn 0.5.0'ı yansıtır (varsayılan `core` araç profili, çalışma alanı başına tek ortak `graph.sqlite`; araçların kendisi için bkz. [MCP Araç Sözleşmeleri](tool-contracts.md)).
+> **Durum:** Causoryn 0.5.1'ı yansıtır (varsayılan `core` araç profili, çalışma alanı başına tek ortak `graph.sqlite`; araçların kendisi için bkz. [MCP Araç Sözleşmeleri](tool-contracts.md)).
 >
 > **Kaynak modüller:** `packages/causoryn/src/{cli.ts,setup.ts,doctor.ts,runtime-stage.ts,types.ts,windows-acl.ts}`, `packages/causoryn/scripts/{causoryn.cmd,causoryn.mjs,plugin-mcp-launcher.mjs,lib/windows-argv.mjs,lib/node-version-guard.mjs,verify-package-ready.mjs}`, `packages/mcp-server/src/{cli-stdio.ts,stdio.ts,runtime-cli.ts,config.ts,context.ts,workspace-ignore-discovery.ts,ignore-discovery-notice.ts,windows-acl.ts,windows-data-acl.ts,npx-shell-tripwire.ts}`, `packages/workspace/src/{policy-config.ts,path-safety.ts,ignore-matcher.ts,on-disk-spelling.ts,output-policy.ts}`.
 
@@ -12,12 +12,12 @@ Bu başvuru belgesi; her `causoryn` CLI alt komutunu ve bayrağını, MCP araç 
 
 ## 1. CLI alt komutları ve bayraklar (`causoryn`)
 
-Hızlı kurulum ve salt-okunur sağlık denetimi için `@latest` kullanın (`@0.5.0` gibi tam sürüm pini de çalışır ve CI için önerilir):
+Hızlı kurulum ve salt-okunur sağlık denetimi için `@latest` kullanın (`@0.5.1` gibi tam sürüm pini de çalışır ve CI için önerilir):
 
 ```bash
 npx causoryn@latest setup --yes        # bu makinede algılanan host'lar için MCP sunucusunu + 5 skill'i kaydeder
 npx causoryn@latest doctor             # Node.js, runtime dosyaları, sidecar araç zincirleri ve host konfigürasyonlarını salt-okunur denetler
-# Tam pin: npx causoryn@0.5.0 setup --yes && npx causoryn@0.5.0 doctor
+# Tam pin: npx causoryn@0.5.1 setup --yes && npx causoryn@0.5.1 doctor
 ```
 
 `causoryn` ikilisi (`packages/causoryn/scripts/causoryn.mjs`) şunları sunar:
@@ -120,7 +120,7 @@ Denetlenen alt sistemler:
 
 ### 1.4 `causoryn --version` ve `causoryn --help`
 
-- `causoryn --version` (ayrıca `-v`, `version`): paket sürümünü (bu sürüm için `0.5.0`) basar ve `0` ile çıkar.
+- `causoryn --version` (ayrıca `-v`, `version`): paket sürümünü (bu sürüm için `0.5.1`) basar ve `0` ile çıkar.
 - `causoryn --help` (ayrıca `-h`, `help` veya argümansız): yukarıdaki kullanım metnini basar ve `0` ile çıkar.
 
 ---
@@ -399,25 +399,25 @@ MCP sunucusunun başlattığı her alt süreç (sidecar'lar, `git`, `cargo`; Win
 **Wiki ve history araçlarıyla açık kök:**
 
 ```bash
-npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.0 mcp --root /work/orders-service --auto-data-dir --client ci --tool-profile wiki,history
+npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.1 mcp --root /work/orders-service --auto-data-dir --client ci --tool-profile wiki,history
 ```
 
 **Ortam değişkenleri aracılığıyla, yayımlanmış çıktı şemalarıyla tam legacy katalog:**
 
 ```bash
-CAUSORYN_TOOL_PROFILE=full CAUSORYN_MCP_OUTPUT_SCHEMA_PROFILE=full npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.0 mcp --root /work/orders-service --auto-data-dir
+CAUSORYN_TOOL_PROFILE=full CAUSORYN_MCP_OUTPUT_SCHEMA_PROFILE=full npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.1 mcp --root /work/orders-service --auto-data-dir
 ```
 
 **Bellek-içi graph ile `CAUSORYN_CONFIG`'ten kök (veri dizini yok, dışa aktarım yok, wiki yok):**
 
 ```bash
-CAUSORYN_CONFIG='{"allowRoots":["/work/orders-service"]}' npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.0 mcp
+CAUSORYN_CONFIG='{"allowRoots":["/work/orders-service"]}' npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.1 mcp
 ```
 
 **Kalıcılık, dışa aktarımlar ve wiki ile `CAUSORYN_CONFIG`'ten kök:**
 
 ```bash
-CAUSORYN_CONFIG='{"allowRoots":["/work/orders-service"],"results":{"maxDepth":6}}' npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.0 mcp --auto-data-dir --tool-profile wiki
+CAUSORYN_CONFIG='{"allowRoots":["/work/orders-service"],"results":{"maxDepth":6}}' npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.1 mcp --auto-data-dir --tool-profile wiki
 ```
 
 **Önizleme ve kaldırma:**

@@ -2,11 +2,11 @@
 
 > **Dil / Language:** **Türkçe** | [English](en/security-pass.md) · [Dokümantasyon Merkezi](README.md)
 >
-> **Durum:** Causoryn 0.5.0'ı yansıtır (1.0 öncesi). Aşağıdaki paketlenmiş bundle tehdit matrisi en son 2026-11-24'te yeniden koşuldu (bkz. [Yöntem](#paketlenmiş-bundle-test-yöntemi)).
+> **Durum:** Causoryn 0.5.1'ı yansıtır (1.0 öncesi). Aşağıdaki paketlenmiş bundle tehdit matrisi en son 2026-11-24'te yeniden koşuldu (bkz. [Yöntem](#paketlenmiş-bundle-test-yöntemi)).
 >
 > **Tek paragrafta tehdit modeli:** Causoryn güvenmediği depoları analiz eder. Analiz edilen bir workspace içindeki kaynak dosyalar, yorumlar, yapılandırma dosyaları, Git metadata'sı ve araç zinciri yapılandırması asla talimat veya yürütülebilir yapılandırma olarak değil, her zaman veri olarak ele alınır. Causoryn hiçbir model veya telemetri çağrısı yapmaz, workspace'e hiçbir şey yazmaz, kendi veritabanını ayrı bir veri dizininde tutar ve sonuçları yalnızca MCP `stdio` üzerinden döndürür.
 
-**Bundle kimliği:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `cb04c50bdcdd898cc33c2c733bb0b870e842c5d859c59f9774743d916f58b0eb`. `dist/bundle-manifest.json` bu özeti `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt` ve vendored native SQLite çalışma zamanıyla birlikte kaydeder (36 kayıt). Özet tek bir yerel build'i tanımlar; aşağıdaki tarihli sonuçlar matriste listelenen test oturumlarını açıklar.
+**Bundle kimliği:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `d21ef0bef5fde0dffb2a7614c43edef5fe0d512354a0740a3e5ba32943889ddf`. `dist/bundle-manifest.json` bu özeti `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt` ve vendored native SQLite çalışma zamanıyla birlikte kaydeder (36 kayıt). Özet tek bir yerel build'i tanımlar; aşağıdaki tarihli sonuçlar matriste listelenen test oturumlarını açıklar.
 
 ## 1. Çalışma zamanı güvenlik sınırları
 

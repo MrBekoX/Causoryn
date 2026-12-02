@@ -23,7 +23,7 @@ function readPackageVersion(): string {
   } catch {
     // Fallback aşağıda.
   }
-  return "0.5.0";
+  return "0.5.1";
 }
 
 export const CAUSORYN_PACKAGE_NAME = "causoryn" as const;

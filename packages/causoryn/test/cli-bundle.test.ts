@@ -31,7 +31,7 @@ describe("causoryn CLI standalone bundling (ADR-014 Wave 1)", () => {
       readonly devDependencies?: Record<string, string>;
     };
     expect(pkgJson.dependencies).toEqual({});
-    expect(pkgJson.devDependencies?.["@causoryn/workspace"]).toBe("0.5.0");
+    expect(pkgJson.devDependencies?.["@causoryn/workspace"]).toBe("0.5.1");
   });
 
   it("bundles src/index.ts into a self-contained ESM module with zero @causoryn/* runtime imports", async () => {

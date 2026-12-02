@@ -25,6 +25,24 @@ Before `1.0.0`, a breaking change bumps the minor version.
 - Bundle fidelity decision for the bare monorepo bundle's default lib (`.d.ts`) files (`packages/causoryn` already ships `dist/typescript-lib/lib*.d.ts` and reaches `state: "ready"`; the bare `packages/mcp-server/dist/` bundle does not include them).
 - Rate-limit/concurrency resource budget enforcement across concurrent MCP requests (currently out of scope; only the history tools' fresh commit analyses have their own byte, time and concurrency limits, see Changed). Already closed: the dedicated secret-scan gate (`scripts/secret-scan.mjs` over 13 directory roots + 13 root files) and `npm audit` with **0 vulnerabilities**.
 
+## [0.5.1] - 2026-12-02
+
+### Release Decision
+
+**`0.5.1` is a Pre-1.0 patch release — explicitly NOT `1.0.0`.** External MCP tool names, CLI flags, host manifests, and envelope `schemaVersion` (`2.0`) are unchanged. Internal module boundaries and source layout completed the 5-wave TS-Native Onion architecture migration (`ADR-014`, Waves 0–4) with zero ESLint or native file-size exemptions and zero architecture baseline suppressions. Root `package.json`, every workspace package, `packages/causoryn/package.json`, `SERVER_VERSION`, `INDEXING_VERSION`, `server.json`, and all four host marketplace/plugin manifests are kept in sync at `0.5.1`. The open gates under `[Unreleased]` keep `1.0.0` closed.
+
+### Changed
+
+- **TS-Native Onion architecture migration (Waves 0–4, `ADR-014`):** aligned all internal dependencies along 4 Onion rings (`domain` → Pure Core → Infra/Adapters/Native → Delivery) enforced by ESLint, `scripts/check-file-size.mjs`, `.causoryn/architecture.rules.yaml` (92 rules, `suppressions: []`), and permanent regression guardrails.
+- **Ring 0 ports, Branded Types & Explicit Composition Root:** added `@causoryn/domain/ports` and 4 Branded Types (`CanonicalRootPath`, `RelativePath`, `SnapshotId`, `WorkspaceId`), inverted `storage-sqlite -> graph` and `indexing -> adapters/*` dependencies, and centralized concrete language-adapter wiring inside `packages/mcp-server/src/composition/` (`index-worker-entry.ts`).
+- **Vertical slices, I/O consolidation & 500-line modular decomposition:** consolidated duplicated Windows ACL, Git, exec, and file I/O helpers under `@causoryn/workspace/{exec,security,git,io}`; decomposed oversized `mcp-server` services into 9 vertical tool slices (`src/tools/{status,discover,preflight,verify,contracts,wiki,history,export}/`, `shared/`) and split all 4 native sidecar workers (`go-worker`, `python-worker` `causoryn_pyworker`, `rust-worker` `src/analyzer/`, `roslyn-worker` partial classes) below 500 code lines with `0` allowlist exemptions across 37 native source files.
+- **Agent Map documentation:** added 17 standardized `## Agent Map` `README.md` guides across `12 packages/*` and `5 adapters/*`.
+
+### Fixed
+
+- **Windows NTFS 64-bit `ino` precision:** used `lstatSync(..., { bigint: true })` so large NTFS file IDs do not collide during identity checks.
+- **ZCode plugin package test tool extraction:** updated `integrations/zcode/causoryn/test/plugin-package.test.ts` to resolve tools across decomposed `mcp-server` vertical slice modules.
+
 ## [0.5.0] - 2026-12-01
 
 ### Release Decision

@@ -187,7 +187,7 @@ const CODEX_PLUGIN_ROOT_LAUNCHER = {
   file: "packages/causoryn/.codex-plugin/mcp.json",
   command: "./scripts/causoryn-plugin",
   cwd: ".",
-  launcherArgs: ["--expected-version", "0.5.0", "--auto-data-dir", "--client", "codex", "--bind-codex-sandbox-cwd"],
+  launcherArgs: ["--expected-version", "0.5.1", "--auto-data-dir", "--client", "codex", "--bind-codex-sandbox-cwd"],
   env: { NoDefaultCurrentDirectoryInExePath: "1" },
   envVars: ["CODEX_HOME"],
 } as const;
@@ -230,7 +230,7 @@ interface PluginRootLauncherForm {
 const ANTIGRAVITY_PLUGIN_ROOT_LAUNCHERS: Readonly<Record<string, PluginRootLauncherForm>> = {
   "packages/causoryn/mcp_config.json": {
     command: "scripts/causoryn-plugin",
-    launcherArgs: ["--expected-version", "0.5.0", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
+    launcherArgs: ["--expected-version", "0.5.1", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
     launcherFiles: ["packages/causoryn/scripts/causoryn-plugin", "packages/causoryn/scripts/causoryn-plugin.cmd"],
     shippedBy: "packages/causoryn/package.json",
   },
@@ -238,7 +238,7 @@ const ANTIGRAVITY_PLUGIN_ROOT_LAUNCHERS: Readonly<Record<string, PluginRootLaunc
   // tracked files of the repository (tests/antigravity-root-launcher.test.ts).
   "mcp_config.json": {
     command: "scripts/causoryn-antigravity",
-    launcherArgs: ["causoryn@0.5.0", "mcp", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
+    launcherArgs: ["causoryn@0.5.1", "mcp", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
     launcherFiles: ["scripts/causoryn-antigravity", "scripts/causoryn-antigravity.cmd"],
   },
 };
@@ -680,7 +680,7 @@ describe("host launch manifests never start the server from the analyzed project
   });
 
   it("rejects the unsafe launch forms the scan was written for", () => {
-    const pkg = "causoryn@0.5.0";
+    const pkg = "causoryn@0.5.1";
     const cases: ReadonlyArray<[string, ServerEntry]> = [
       [
         "bare npx in the host cwd",
@@ -818,7 +818,7 @@ describe("host launch manifests never start the server from the analyzed project
           name: "causoryn",
           entry: {
             command: "npx",
-            args: ["-y", "--ignore-scripts", "--prefix", token("PLUGIN_DATA"), "causoryn@0.5.0", "mcp", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
+            args: ["-y", "--ignore-scripts", "--prefix", token("PLUGIN_DATA"), "causoryn@0.5.1", "mcp", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
             cwd: token("PLUGIN_ROOT"),
           },
         },
@@ -838,7 +838,7 @@ describe("host launch manifests never start the server from the analyzed project
           name: "causoryn",
           entry: {
             command: "node",
-            args: [`${token("PLUGIN_ROOT")}/scripts/plugin-mcp-launcher.mjs`, "--expected-version", "0.5.0", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
+            args: [`${token("PLUGIN_ROOT")}/scripts/plugin-mcp-launcher.mjs`, "--expected-version", "0.5.1", "--allow-cwd", "--auto-data-dir", "--client", "antigravity"],
             cwd: token("PLUGIN_ROOT"),
           },
         },
