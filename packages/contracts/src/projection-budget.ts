@@ -1,5 +1,5 @@
 import { ContractDiscoveryError } from "./errors.js";
-import { MAX_SPEC_NODES } from "./parse-safety.js";
+import { MAX_SPEC_NODES } from "./spec-limits.js";
 
 /**
  * Total projection work budget for one spec document (CAU-04, CWE-407/400).

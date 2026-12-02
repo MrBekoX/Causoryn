@@ -516,6 +516,76 @@ rules:
     description: "Ring 1 (wiki) must not import Ring 2 (adapters)."
 
   # ---------------------------------------------------------------------------
+  # Ring 1 -> Ring 2 (ADR-014): the only allowed edges are graph/contracts/indexing ->
+  # @causoryn/workspace and indexing -> @causoryn/sidecar-ipc. Every other Ring 1 package
+  # stays off both.
+  # ---------------------------------------------------------------------------
+
+  - id: preflight-no-workspace
+    type: forbidden-dependency
+    from: "packages/preflight/src/**"
+    to: "packages/workspace/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (preflight) must not import Ring 2 (workspace); only graph, contracts and indexing may (ADR-014)."
+
+  - id: verification-no-workspace
+    type: forbidden-dependency
+    from: "packages/verification/src/**"
+    to: "packages/workspace/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (verification) must not import Ring 2 (workspace); only graph, contracts and indexing may (ADR-014)."
+
+  - id: wiki-no-workspace
+    type: forbidden-dependency
+    from: "packages/wiki/src/**"
+    to: "packages/workspace/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (wiki) must not import Ring 2 (workspace); only graph, contracts and indexing may (ADR-014)."
+
+  - id: graph-no-sidecar-ipc
+    type: forbidden-dependency
+    from: "packages/graph/src/**"
+    to: "packages/sidecar-ipc/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (graph) must not import Ring 2 (sidecar-ipc); only indexing may (ADR-014)."
+
+  - id: contracts-no-sidecar-ipc
+    type: forbidden-dependency
+    from: "packages/contracts/src/**"
+    to: "packages/sidecar-ipc/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (contracts) must not import Ring 2 (sidecar-ipc); only indexing may (ADR-014)."
+
+  - id: preflight-no-sidecar-ipc
+    type: forbidden-dependency
+    from: "packages/preflight/src/**"
+    to: "packages/sidecar-ipc/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (preflight) must not import Ring 2 (sidecar-ipc); only indexing may (ADR-014)."
+
+  - id: verification-no-sidecar-ipc
+    type: forbidden-dependency
+    from: "packages/verification/src/**"
+    to: "packages/sidecar-ipc/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (verification) must not import Ring 2 (sidecar-ipc); only indexing may (ADR-014)."
+
+  - id: wiki-no-sidecar-ipc
+    type: forbidden-dependency
+    from: "packages/wiki/src/**"
+    to: "packages/sidecar-ipc/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "Ring 1 (wiki) must not import Ring 2 (sidecar-ipc); only indexing may (ADR-014)."
+
+  # ---------------------------------------------------------------------------
   # Ring 2 language adapters: adapters/**
   # ---------------------------------------------------------------------------
   - id: adapters-no-indexing

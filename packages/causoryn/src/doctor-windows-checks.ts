@@ -12,8 +12,6 @@ import {
   inspectWindowsAclsTiered,
   windowsAclMethodNotice,
   WINDOWS_POWERSHELL_RELATIVE_PATH,
-  type WindowsAclInspection,
-  type WindowsAclTarget,
 } from "@causoryn/workspace/security";
 
 import { buildDoctorProbeEnv } from "./doctor-toolchains.js";
@@ -26,7 +24,9 @@ import type {
   DoctorDataDirAclFinding,
   DoctorWindowsLaunchCheck,
   HostClientId,
+  WindowsAclInspection,
   WindowsAclReader,
+  WindowsAclTarget,
 } from "./types.js";
 
 const COMMAND_PROCESSOR_KEY = "Software\\Microsoft\\Command Processor";

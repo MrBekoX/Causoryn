@@ -4,6 +4,7 @@
  */
 import path from "node:path";
 
+import { assertValidGitRef } from "@causoryn/domain";
 import { GraphRepositoryError } from "@causoryn/domain/ports";
 
 /**
@@ -72,8 +73,6 @@ export function repositoryGlobalOptions(root: string): string[] {
   return ["-C", root, "--no-pager", ...GIT_HARDENED_CONFIG_FLAGS];
 }
 
-const MAX_REF_LENGTH = 200;
-const REF_PATTERN = /^[A-Za-z0-9._/-]+(?:[~^][0-9]{0,6})*$/;
 export const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$|^[0-9a-f]{64}$/;
 
 /** Special revision identifier representing the checked-out working tree. */
@@ -96,71 +95,8 @@ export function assertRepoRoot(repoRoot: string): void {
   }
 }
 
-/** Validates a Git ref name against linear-time grammar and check-ref-format rules. */
-export function assertValidGitRef(ref: string): string {
-  if (
-    typeof ref !== "string" ||
-    ref.length === 0 ||
-    ref.length > MAX_REF_LENGTH ||
-    !REF_PATTERN.test(ref)
-  ) {
-    throw new GraphRepositoryError(
-      "compare/invalid-ref",
-      `Invalid ref format (pattern: [A-Za-z0-9._/-]+(?:[~^][0-9]{0,6})*, length 1–${String(MAX_REF_LENGTH)}): ${String(ref)}`,
-    );
-  }
-  if (ref.startsWith("-")) {
-    throw new GraphRepositoryError(
-      "compare/invalid-ref",
-      `Ref must not start with '-' (including '--'; it could be read as a command-line option): ${ref}`,
-    );
-  }
-  if (ref.startsWith(".")) {
-    throw new GraphRepositoryError(
-      "compare/invalid-ref",
-      `Ref must not start with '.': ${ref}`,
-    );
-  }
-  if (ref.startsWith("/")) {
-    throw new GraphRepositoryError(
-      "compare/invalid-ref",
-      `Ref must not start with '/': ${ref}`,
-    );
-  }
-  if (ref.includes("..")) {
-    throw new GraphRepositoryError(
-      "compare/invalid-ref",
-      `Ref must not contain '..': ${ref}`,
-    );
-  }
-  if (ref.includes("@{")) {
-    throw new GraphRepositoryError(
-      "compare/invalid-ref",
-      `Ref must not contain '@{': ${ref}`,
-    );
-  }
-  if (ref.includes("//")) {
-    throw new GraphRepositoryError(
-      "compare/invalid-ref",
-      `Ref must not contain '//': ${ref}`,
-    );
-  }
-  const suffixStart = ref.search(/[~^]/);
-  const baseRef = suffixStart >= 0 ? ref.slice(0, suffixStart) : ref;
-  if (baseRef.endsWith("/")) {
-    throw new GraphRepositoryError(
-      "compare/invalid-ref",
-      `Ref must not end with '/': ${ref}`,
-    );
-  }
-  if (baseRef.endsWith(".lock")) {
-    throw new GraphRepositoryError(
-      "compare/invalid-ref",
-      `Ref must not end with '.lock': ${ref}`,
-    );
-  }
-  return ref;
-}
+/** Git ref grammar check; single source in `@causoryn/domain` (pure, Ring 0). */
+export { assertValidGitRef };
 
 /** Validates a POSIX blob path inside a git tree or working tree. */
 export function assertValidBlobPath(blobPath: string): string {

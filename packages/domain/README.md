@@ -7,7 +7,7 @@ Pure domain core defining Causoryn's graph/evidence contracts, deterministic SHA
 - **Onion Ring:** `Ring 0` — Pure Domain & Port Contracts
 - **Public Entrypoints:** `src/index.ts` (`@causoryn/domain`), `src/ports/index.ts` (`@causoryn/domain/ports`)
 - **Allowed Dependencies:** Own modules and `zod` only (zero `@causoryn/*`, zero `node:*`).
-- **Forbidden Dependencies:** All `@causoryn/*` packages, `causoryn`, `adapters/*`, and all Node.js built-ins (`node:*`, `fs`, `path`, `child_process`, `os`, `crypto`, `url`, `worker_threads`).
+- **Forbidden Dependencies:** All `@causoryn/*` packages, `causoryn`, `adapters/*`, all Node.js built-ins (`node:*` and every bare name in `module.builtinModules`, e.g. `fs`, `net`, `http`), dynamic `import()`, and `require()`.
 - **Test Command:** `npx vitest run packages/domain/test`
 
 ### Key Modules

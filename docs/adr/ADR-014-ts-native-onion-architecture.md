@@ -4,6 +4,8 @@
 >
 > **Durum:** **Uygulandı (Implemented — Wave 0–4 tamamlandı, 2026-12-02)** — Causoryn 0.5.1 (pre-1.0) üzerinde 5 dalgalı geçiş planı tamamlanmıştır; sıfır TS/native dosya boyutu muafiyeti ve sıfır mimari baseline baskılaması kalıcı regresyon testleriyle kilitlidir.
 > **Tarihler:** 2026-12-01'de kaydedildi; 2026-12-02'de Wave 0–4 tamamlanarak uygulamaya geçirildi.
+>
+> **Düzeltme (2026-12-02, 0.5.1 sonrası):** İlk metin Ring 1'in Ring 2'ye hiç bağımlı olmadığını ve `.causoryn/architecture.rules.yaml` politikasının bu repoya uygulandığını söylüyordu. Gerçekte üç Ring 1 → Ring 2 bağlantısı vardı ve kural dosyası yalnızca yapay test graflarında sınanıyordu. Metin kodun gerçek hâline göre düzeltildi; izinli bağlantılar §1a'daki kapalı listeye bağlandı, ESLint ve kural dosyası bu listenin dışını reddedecek şekilde sıkılaştırıldı ve kural dosyası artık repo'nun gerçek import grafında da çalıştırılıyor.
 
 ## Bağlam
 
@@ -17,16 +19,34 @@ Bu karar, Causoryn'in sıfır-LLM ve determinizm ilkelerini ([No-LLM karar kayd�
 
 ## Karar
 
-Causoryn tüm iç bağımlılık yönlerini **yalnızca içe doğru (inward-only)** olacak şekilde dört eşmerkezli halkaya ayırır: **Ring 0 → Ring 1 → Ring 2 → Ring 3**. Hiçbir iç halka kendisinden dışarıdaki bir halkaya veya kendi dışındaki eş düzey bir adaptöre doğrudan bağımlı olamaz.
+Causoryn iç bağımlılıkları dört eşmerkezli halkaya ayırır: **Ring 0 → Ring 1 → Ring 2 → Ring 3**. Bağımlılık yönü içe doğrudur: bir halka kendisinden dışarıdaki bir halkaya bağımlı olamaz. **Tek istisna, §1a'daki kapalı listede adı geçen Ring 1 → Ring 2 bağlantılarıdır**; listenin dışındaki her dışa doğru bağlantı ESLint ve `.causoryn/architecture.rules.yaml` tarafından reddedilir.
 
 ### 1. Dört Halkalı TS-Native Onion Yapısı
 
 | Halka | Rol | Paketler / Dizinler | İzinli Bağımlılık Yönü |
 |---|---|---|---|
 | **Ring 0 — Domain & Portlar** | Saf alan modeli, kimlikler, şemalar, kaçış yardımcıları ve saf port arayüzleri | `packages/domain` (`@causoryn/domain`, `@causoryn/domain/ports`) | Yalnızca kendi modülleri + `zod` (sıfır `node:*`, sıfır `@causoryn/*`) |
-| **Ring 1 — Saf Çekirdek (Pure Core)** | Graf sorguları, guard, etki/akış analizi, kontrat keşfi, preflight, doğrulama, Living Wiki projeksiyonu, indeksleme orkestrasyonu | `packages/{graph,contracts,preflight,verification,wiki,indexing}` | Yalnızca **Ring 0** ve izinli Ring 1 çekirdek arayüzleri; `mcp-server`, `storage-sqlite`, `adapters/*` ve `causoryn` yasak (`graph`/`contracts`/`preflight`/`verification`/`wiki` için `node:fs`/`node:child_process` yasak) |
-| **Ring 2 — Altyapı & Adaptörler** | SQLite kalıcılığı, workspace/output erişim kapıları, sidecar IPC çekirdeği, 5 dil adaptörü ve yerel worker'lar | `packages/{storage-sqlite,workspace,sidecar-ipc}`, `adapters/*`, `native/*` | Yalnızca **Ring 0** portları/tipleri (`sidecar-ipc` içinde `@causoryn/*` olarak yalnızca `@causoryn/workspace/exec`; sidecar adaptörleri için `@causoryn/sidecar-ipc`) |
+| **Ring 1 — Saf Çekirdek (Pure Core)** | Graf sorguları, guard, etki/akış analizi, kontrat keşfi, preflight, doğrulama, Living Wiki projeksiyonu, indeksleme orkestrasyonu | `packages/{graph,contracts,preflight,verification,wiki,indexing}` | **Ring 0** ve izinli Ring 1 çekirdek arayüzleri; Ring 2'ye yalnızca §1a'daki kapalı istisnalar. `mcp-server`, `storage-sqlite`, `adapters/*` ve `causoryn` yasak; `graph`/`contracts`/`preflight`/`verification`/`wiki` için `node:fs`/`node:child_process`/`node:module`, dinamik `import()` ve `require()` yasak |
+| **Ring 2 — Altyapı & Adaptörler** | SQLite kalıcılığı, workspace/output erişim kapıları, sidecar IPC çekirdeği, 5 dil adaptörü ve yerel worker'lar | `packages/{storage-sqlite,workspace,sidecar-ipc}`, `adapters/*`, `native/*` | **Ring 0** portları/tipleri; Ring 2 içinde yalnızca şu yatay bağlantılar: `sidecar-ipc` → `@causoryn/workspace/exec`, sidecar adaptörleri (`csharp`/`go`/`python`/`rust`) → `@causoryn/sidecar-ipc` |
 | **Ring 3 — Teslimat & Bileşim (Delivery)** | MCP `stdio` sunucusu, `packages/mcp-server/src/tools/*` dikey dilimleri (Vertical Slices), açık bileşim kökü, worker giriş noktası, CLI ve host eklentileri | `packages/{mcp-server,causoryn}` | **Ring 0, Ring 1, Ring 2** (`packages/mcp-server` içinde `adapters/*` yalnızca `src/composition/**` ve `src/index-worker-entry.ts` içinde bağlanır) |
+
+### 1a. Belgelenmiş Ring 1 → Ring 2 İstisnaları (Kapalı Liste)
+
+Ring 1'de G/Ç'ye dokunan bağlantılar yalnızca şunlardır:
+
+| Ring 1 kaynağı | Ring 2 hedefi | Neden |
+|---|---|---|
+| `packages/graph/src/export.ts` | `@causoryn/workspace` paket kökü (`OutputAccessPolicy`, `OutputPolicyError`) | Graf dışa aktarımını yalnızca yetkilendirilmiş export dizinine yazmak |
+| `packages/contracts/src/discover.ts` | `@causoryn/workspace` paket kökü (`WorkspaceAccessPolicy`, `readBoundedTextFile`, `PolicyDecision`) | OpenAPI/AsyncAPI spec dosyalarını workspace politikasıyla, sınırlı boyutta okumak |
+| `packages/indexing/src/**` | `@causoryn/workspace`, `@causoryn/sidecar-ipc` | İndeksleme orkestrasyonu: workspace envanteri/politikası ve worker thread içindeki sidecar süreçlerinin yaşam döngüsü |
+
+Mekanik zorunluluk:
+
+- **ESLint (`eslint.config.js`):** `graph` ve `contracts` içinde `@causoryn/workspace` yalnızca yukarıdaki iki dosyada ve yalnızca paket kökünden import edilebilir (`@causoryn/workspace/*` alt yolları yasak). `preflight`, `verification` ve `wiki` ne `@causoryn/workspace` ne `@causoryn/sidecar-ipc` import edebilir; `graph` ve `contracts` `@causoryn/sidecar-ipc` import edemez. Ring 0 ve Ring 1 saf çekirdekte dinamik `import()`, `require()` ve `createRequire` (`node:module`) yasaktır; Ring 0'da Node.js'in tüm yerleşik modülleri (`builtinModules`) yasaktır.
+- **Kural dosyası (`.causoryn/architecture.rules.yaml`):** `preflight|verification|wiki-no-workspace` ve `graph|contracts|preflight|verification|wiki-no-sidecar-ipc` kuralları paket düzeyinde aynı sınırı korur; dosya düzeyindeki ayrım ESLint'tedir.
+- **Kalıcı test:** `tests/architecture-guardrails.test.ts` istisna dışı her bağlantının reddedildiğini, listedeki bağlantıların ise geçtiğini sınar.
+
+Bu istisnaları Ring 0 portlarının arkasına taşımak (ör. export yazıcısı ve spec okuyucu için port) ayrı bir iyileştirme olarak açıktır (öneri; bu kararın parçası değildir).
 
 ### 2. `@causoryn/domain/ports` ve 4 Markalı Tip (Branded Types)
 
@@ -54,7 +74,7 @@ Tüm dosya sistemi güvenliği ve salt-okunur workspace I/O primitifleri (UNC/ay
 - `@causoryn/workspace/git` — Salt-okunur Git okuyucusu (`git-read.ts`, `git-repository-layout.ts`, `createGitReader`).
 - `@causoryn/workspace/io` — Sınırlı dosya okuma, kaynak revizyon çözümleme ve `WikiArtifactWriter` dışa aktarımı.
 
-Ring 0 tamamen I/O'suz kalır; Ring 1 saf çekirdek paketleri dosya sistemine veya alt süreçlere doğrudan erişmek yerine Ring 0 portları üzerinden enjekte edilen `@causoryn/workspace` gerçeklemelerinden geçer.
+Ring 0 tamamen I/O'suz kalır. Ring 1 saf çekirdek paketleri `node:fs` veya `node:child_process` import etmez; G/Ç gerektiğinde ya Ring 0 portları üzerinden enjekte edilen gerçeklemeleri kullanır ya da §1a'daki iki dosyada (`graph/src/export.ts`, `contracts/src/discover.ts`) `@causoryn/workspace` paket kökünü doğrudan import eder.
 
 ### 5. `packages/causoryn` CLI `esbuild` Paketlemesi (`"dependencies": {}`)
 
@@ -86,7 +106,7 @@ Yayımlanan `causoryn` npm paketi (`packages/causoryn/package.json`) **`"depende
 
 ## Sonuçlar
 
-1. **Çift katmanlı mimari denetim:** Geliştirme anında ESLint + TypeScript proje referansları, doğrulama ve CI aşamasında ise Causoryn'in kendi `.causoryn/architecture.rules.yaml` politikası ve `npm run check:file-size` kapısı aynı mimari kuralları zorlar (kendi kendini köpek mamasıyla test etme / dogfooding).
+1. **Çift katmanlı mimari denetim:** Geliştirme anında ESLint + TypeScript proje referansları, doğrulama ve CI aşamasında ise Causoryn'in kendi `.causoryn/architecture.rules.yaml` politikası ve `npm run check:file-size` kapısı aynı mimari kuralları zorlar (dogfooding). `tests/repo-architecture-policy.test.ts`, tüm `packages/*/src` ve `adapters/*/src` üretim dosyalarının import grafını TypeScript'in `preProcessFile` ayrıştırıcısıyla kurar (yalnızca-tip import'lar dahil), Causoryn'in kural motorunu (`findViolations`) bu grafa uygular ve sıfır bulgu bekler (`no-module-cycles` dahil).
 2. **Sıfır istisnalı kalıcı kilit:** Wave 0–4 sonunda tüm geçici istisnalar tamamen kapatılmıştır (`eslint.config.js` 0 TS `max-lines` allowlist / 0 `"max-lines": "off"` geçersiz kılması; `scripts/check-file-size.mjs` `WAVE_3_ALLOWLIST = []` ve 37 native dosyanın tamamı `<= 500` satır; `.causoryn/architecture.baseline.yaml` `suppressions: []` ve 0 yetim baskılama). Herhangi bir istisna veya halka ihlali yeniden eklendiğinde CI ve kalıcı regresyon testleri fail-closed olarak kırılır.
 3. **Sıfır dış kırılma ve ajan-dostu haritalar:** Wave 0–4 boyunca kullanıcılar, host eklentileri ve MCP istemcileri aynı CLI, profil, envelope ve deterministik graf sözleşmesini görür; tüm 17 paket/adaptör standartlaştırılmış Agent Map `README.md` belgeleriyle yerel keşfi hızlandırır.
 
@@ -101,9 +121,9 @@ Yayımlanan `causoryn` npm paketi (`packages/causoryn/package.json`) **`"depende
 | Kontrol | Kanıtlanan Kalıcı Durum (Wave 0–4 Tamamlandı) | Nerede |
 |---|---|---|
 | TypeScript çözüm referansları | 17 workspace projesinin tamamı `tsc -b` ve `npm run typecheck` ile hatasız derlenir | `tsconfig.json`, `tsconfig.typecheck.json`, `tests/smoke.test.ts` |
-| ESLint halka & sıfır-muafiyet `max-lines` kilidi | Derin import yasağı (`@causoryn/*/src/**`, `@causoryn/*/dist/**`), 4 halkalı `no-restricted-imports` sınırları, `max-lines: 500` üzerinde **0 TS allowlist** ve **0 `"max-lines": "off"`** geçersiz kılması | `eslint.config.js`, `tests/architecture-guardrails.test.ts` |
+| ESLint halka & sıfır-muafiyet `max-lines` kilidi | Derin import yasağı (`@causoryn/*/src/**`, `@causoryn/*/dist/**`), 4 halkalı `no-restricted-imports` sınırları (Ring 0'da tüm Node.js yerleşikleri; §1a dışında Ring 1 → Ring 2 yasağı), Ring 0/Ring 1 saf çekirdekte `no-restricted-syntax` ile dinamik `import()`/`require()` yasağı, `max-lines: 500` üzerinde **0 TS allowlist** ve **0 `"max-lines": "off"`** geçersiz kılması | `eslint.config.js`, `tests/architecture-guardrails.test.ts` |
 | Native dosya boyutu kapısı (`0` muafiyet) | 4 yerel worker'daki **37 üretim dosyası**nın tamamı `<= 500` kod satırı, `WAVE_3_ALLOWLIST = []` (0 muafiyet; `*_test.go` hariç) | `scripts/check-file-size.mjs`, `.github/workflows/ci.yml`, `tests/architecture-guardrails.test.ts` |
-| Deklaratif mimari guard & sıfır baseline kilidi | `no-module-cycles` + tüm Ring 0/1/2/3 `forbidden-dependency` kuralları, `packages/mcp-server/src/tools/*` dahil bileşim-dışı tam kapsama, `.causoryn/architecture.baseline.yaml` üzerinde **`suppressions: []`** ve **0 yetim baskılama** | `.causoryn/architecture.rules.yaml`, `.causoryn/architecture.baseline.yaml`, `tests/repo-architecture-policy.test.ts` |
+| Deklaratif mimari guard & sıfır baseline kilidi | `no-module-cycles` + tüm Ring 0/1/2/3 `forbidden-dependency` kuralları, `packages/mcp-server/src/tools/*` dahil bileşim-dışı tam kapsama, `.causoryn/architecture.baseline.yaml` üzerinde **`suppressions: []`** ve **0 yetim baskılama**; politika repo'nun gerçek import grafında **0 bulgu** verir | `.causoryn/architecture.rules.yaml`, `.causoryn/architecture.baseline.yaml`, `tests/repo-architecture-policy.test.ts` |
 | Standartlaştırılmış Agent Map'ler | 12 `packages/*/README.md` ve 5 `adapters/*/README.md` (17 paket/adaptör) halka, giriş noktaları, modül haritası, bağımlılık kuralları ve test komutunu belgeler | `packages/*/README.md`, `adapters/*/README.md` |
 | Gizlilik, açık ağaç ve doküman paritesi | Politika, baseline, Agent Map ve TR/EN mimari belgelerinde kişisel yol, e-posta veya gizli dizin sızıntısı yoktur | `npm run secret-scan`, `node scripts/export-public-tree.mjs --verify-temp --ref HEAD`, `tests/release-docs.test.ts` |
 

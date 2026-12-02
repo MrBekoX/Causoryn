@@ -6,9 +6,77 @@
  * tutulur. Kural seti kasıtlı olarak küçük tutulur: kesin doğrulama
  * `npm run typecheck` (strict TS) ve testlerle yapılır.
  */
+import { builtinModules } from "node:module";
+
 import tseslint from "typescript-eslint";
 
 const PRODUCTION_SRC_FILES = ["packages/*/src/**/*.ts", "adapters/*/src/**/*.ts"];
+
+/** Ring 0 + Ring 1 pure core: the packages that must not load code at runtime by any other means. */
+const RING_0_AND_PURE_CORE_FILES = [
+  "packages/domain/src/**/*.ts",
+  "packages/contracts/src/**/*.ts",
+  "packages/preflight/src/**/*.ts",
+  "packages/verification/src/**/*.ts",
+  "packages/wiki/src/**/*.ts",
+  "packages/graph/src/**/*.ts",
+];
+
+/**
+ * The only Ring 1 pure-core files that may import Ring 2 `@causoryn/workspace` (its package root):
+ * the graph export writer (OutputAccessPolicy, authorised export directories) and the contract spec
+ * reader (WorkspaceAccessPolicy + readBoundedTextFile). ADR-014 lists them; nothing else in Ring 1
+ * pure core imports workspace or sidecar-ipc.
+ */
+const RING_1_WORKSPACE_EXCEPTION_FILES = [
+  "packages/graph/src/export.ts",
+  "packages/contracts/src/discover.ts",
+];
+
+const RING_1_IO_MESSAGE =
+  "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.";
+const RING_1_RING_2_MESSAGE =
+  "Ring 1 pure core may import Ring 2 only where ADR-014 lists it: @causoryn/workspace in graph/src/export.ts and contracts/src/discover.ts.";
+
+/** no-restricted-imports options of the Ring 1 pure-core packages. */
+function ring1PureCoreImportRule({ allowWorkspaceRoot }) {
+  return [
+    "error",
+    {
+      paths: [
+        "@causoryn/mcp-server",
+        "@causoryn/indexing",
+        "@causoryn/storage-sqlite",
+        "@causoryn/sidecar-ipc",
+        "causoryn",
+        ...(allowWorkspaceRoot ? [] : [{ name: "@causoryn/workspace", message: RING_1_RING_2_MESSAGE }]),
+        ...["node:fs", "node:fs/promises", "node:child_process", "fs", "fs/promises", "child_process"].map(
+          (name) => ({ name, message: RING_1_IO_MESSAGE }),
+        ),
+        ...["node:module", "module"].map((name) => ({
+          name,
+          message: "Ring 1 pure core must not load modules at runtime (createRequire).",
+        })),
+      ],
+      patterns: [
+        ...DEEP_IMPORT_PATTERNS,
+        {
+          group: ["@causoryn/adapter-*"],
+          message:
+            "Ring 1 pure core packages may not import adapters, storage-sqlite, indexing, or delivery packages.",
+        },
+        {
+          group: ["@causoryn/workspace/*", "@causoryn/sidecar-ipc/*"],
+          message: RING_1_RING_2_MESSAGE,
+        },
+        {
+          group: ["fs/*", "child_process/*"],
+          message: RING_1_IO_MESSAGE,
+        },
+      ],
+    },
+  ];
+}
 
 const DEEP_IMPORT_PATTERNS = [
   {
@@ -79,16 +147,9 @@ export default tseslint.config(
       "no-restricted-imports": [
         "error",
         {
-          paths: [
-            "fs",
-            "path",
-            "child_process",
-            "os",
-            "crypto",
-            "url",
-            "worker_threads",
-            "causoryn",
-          ],
+          // Every Node.js built-in by its bare name (net, http, dns/promises, ...), not a
+          // hand-picked list; `node:*` is covered by the pattern below.
+          paths: [...builtinModules.filter((name) => !name.startsWith("node:")), "causoryn"],
           patterns: [
             ...DEEP_IMPORT_PATTERNS,
             {
@@ -223,58 +284,29 @@ export default tseslint.config(
       "packages/graph/src/**/*.ts",
     ],
     rules: {
-      "no-restricted-imports": [
+      "no-restricted-imports": ring1PureCoreImportRule({ allowWorkspaceRoot: false }),
+    },
+  },
+  // ADR-014 Ring 1 -> Ring 2 exceptions (later block wins for these files).
+  {
+    files: RING_1_WORKSPACE_EXCEPTION_FILES,
+    rules: {
+      "no-restricted-imports": ring1PureCoreImportRule({ allowWorkspaceRoot: true }),
+    },
+  },
+  // Ring 0 + Ring 1 pure core: no runtime module loading that no-restricted-imports cannot see.
+  {
+    files: RING_0_AND_PURE_CORE_FILES,
+    rules: {
+      "no-restricted-syntax": [
         "error",
         {
-          paths: [
-            "@causoryn/mcp-server",
-            "@causoryn/indexing",
-            "@causoryn/storage-sqlite",
-            "causoryn",
-            {
-              name: "node:fs",
-              message:
-                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
-            },
-            {
-              name: "node:fs/promises",
-              message:
-                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
-            },
-            {
-              name: "node:child_process",
-              message:
-                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
-            },
-            {
-              name: "fs",
-              message:
-                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
-            },
-            {
-              name: "fs/promises",
-              message:
-                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
-            },
-            {
-              name: "child_process",
-              message:
-                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
-            },
-          ],
-          patterns: [
-            ...DEEP_IMPORT_PATTERNS,
-            {
-              group: ["@causoryn/adapter-*"],
-              message:
-                "Ring 1 pure core packages may not import adapters, storage-sqlite, indexing, or delivery packages.",
-            },
-            {
-              group: ["fs/*", "child_process/*"],
-              message:
-                "Ring 1 pure core packages must not import filesystem or child_process I/O; use Ring 0 ports from @causoryn/domain/ports.",
-            },
-          ],
+          selector: "ImportExpression",
+          message: "Ring 0 / Ring 1 pure core must not use dynamic import(); import statically so the ring rules apply.",
+        },
+        {
+          selector: "CallExpression[callee.type='Identifier'][callee.name='require']",
+          message: "Ring 0 / Ring 1 pure core must not use require(); import statically so the ring rules apply.",
         },
       ],
     },

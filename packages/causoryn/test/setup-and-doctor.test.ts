@@ -1661,6 +1661,39 @@ describe(
     );
     expect(() => verifyMod.verifyPackageReady(badBinDir)).toThrow(/bin\.causoryn mismatch/);
 
+    // Positive 6f: published type declarations that import only relative modules
+    // and Node built-ins pass (dist/typescript-lib is TypeScript's own lib).
+    const cleanDtsDir = buildReadyPkg("clean-dts");
+    writeFileSync(
+      path.join(cleanDtsDir, "dist", "index.d.ts"),
+      'export type { DoctorReport } from "./types.js";\n',
+      "utf8",
+    );
+    writeFileSync(
+      path.join(cleanDtsDir, "dist", "types.d.ts"),
+      'import type { Stats } from "node:fs";\nexport interface DoctorReport { readonly stats?: Stats }\n',
+      "utf8",
+    );
+    expect(verifyMod.verifyPackageReady(cleanDtsDir).ok).toBe(true);
+
+    // Negative 6f: a published .d.ts that imports a private @causoryn/* workspace
+    // package (not on npm) breaks TypeScript consumers (TS2307, or silent `any`
+    // under skipLibCheck). Every form of the specifier must be refused, in any
+    // nested dist folder.
+    for (const [label, rel, text] of [
+      ["type-import", "types.d.ts", 'import type { WindowsAclTarget } from "@causoryn/workspace/security";\n'],
+      ["named-import", "doctor-windows-checks.d.ts", 'import { type WindowsAclInspection } from "@causoryn/workspace/security";\n'],
+      ["re-export", path.join("nested", "index.d.ts"), 'export * from "@causoryn/domain";\n'],
+      ["import-type-query", "x.d.ts", 'export declare const x: import("@causoryn/workspace").Foo;\n'],
+    ] as const) {
+      const badDtsDir = buildReadyPkg(`bad-dts-${label}`);
+      mkdirSync(path.dirname(path.join(badDtsDir, "dist", rel)), { recursive: true });
+      writeFileSync(path.join(badDtsDir, "dist", rel), text, "utf8");
+      expect(() => verifyMod.verifyPackageReady(badDtsDir), `${label} must fail`).toThrow(
+        /\.d\.ts .*@causoryn\/\* /,
+      );
+    }
+
     // Negative 7: missing package root LICENSE, dist/index.js, mcp-server.mjs.LEGAL.txt, or Roslyn deps.json
     for (const relMissing of [
       path.join("scripts", "causoryn.cmd"),

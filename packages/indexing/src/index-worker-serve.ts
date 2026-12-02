@@ -14,11 +14,11 @@ import type {
   InventoryAnalysisResult,
   InventoryAnalysisTask,
   InventoryAnalysisWorkerMessage,
-} from "./index-worker-core.js";
+} from "./index-worker-protocol.js";
 
 /**
  * Worker-side request loop of the index worker's inventory analysis mode
- * (the protocol types live in index-worker-core.ts). Kept free of the
+ * (the protocol types live in index-worker-protocol.ts). Kept free of the
  * analyzers so a test worker can serve the same protocol with its own
  * analysis function.
  *

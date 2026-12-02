@@ -6,8 +6,8 @@ Pure snapshot query, traversal, architecture guard, impact/flow analysis, git ti
 
 - **Onion Ring:** `Ring 1` — Pure Core
 - **Public Entrypoints:** `src/index.ts` (`@causoryn/graph`)
-- **Allowed Dependencies:** `@causoryn/domain`, `@causoryn/domain/ports`, `@causoryn/contracts`, `@causoryn/workspace`, `yaml`, `zod`, and `node:crypto`.
-- **Forbidden Dependencies:** `@causoryn/indexing`, `@causoryn/storage-sqlite`, `@causoryn/mcp-server`, `causoryn`, `@causoryn/adapter-*`, deep `@causoryn/*/{src,dist}/**`, and direct `node:fs` / `node:child_process`.
+- **Allowed Dependencies:** `@causoryn/domain`, `@causoryn/domain/ports`, `@causoryn/contracts`, `yaml`, `zod`, and `node:crypto`; `@causoryn/workspace` (package root only) in `src/export.ts` only — a documented ADR-014 §1a exception.
+- **Forbidden Dependencies:** `@causoryn/indexing`, `@causoryn/storage-sqlite`, `@causoryn/mcp-server`, `causoryn`, `@causoryn/adapter-*`, `@causoryn/sidecar-ipc`, `@causoryn/workspace` outside `src/export.ts` (and its subpaths everywhere), deep `@causoryn/*/{src,dist}/**`, direct `node:fs` / `node:child_process` / `node:module`, dynamic `import()`, and `require()`.
 - **Test Command:** `npx vitest run packages/graph/test`
 
 ### Key Modules

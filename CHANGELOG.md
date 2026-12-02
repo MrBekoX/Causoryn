@@ -8,6 +8,16 @@ Before `1.0.0`, a breaking change bumps the minor version.
 
 ## [Unreleased]
 
+### Changed
+
+- **Architecture rules now hold on the real repository; Ring 1 → Ring 2 exceptions are a closed list (`ADR-014` §1a):** `tests/repo-architecture-policy.test.ts` runs `.causoryn/architecture.rules.yaml` on the import graph of every `packages/*/src` and `adapters/*/src` production file (type-only imports included) and expects zero findings; in `0.5.1` the rules were exercised on synthetic graphs only. The first run found two module cycles, removed without behaviour change: `contracts` `parse-safety.ts` ↔ `projection-budget.ts` (the parser limits moved to `spec-limits.ts`) and `indexing` `index-worker-core.ts` ↔ `index-worker-serve.ts` (the worker message types moved to `index-worker-protocol.ts`; `index-worker-core.ts` still exports them). Eight new rules (100 in total) and the ESLint config refuse every Ring 1 → Ring 2 import except `graph/src/export.ts` and `contracts/src/discover.ts` → the `@causoryn/workspace` package root, and `indexing` → `@causoryn/workspace` and `@causoryn/sidecar-ipc`. Ring 0 now refuses every Node.js built-in by its bare name (it listed 7), and Ring 0 and the Ring 1 pure core refuse dynamic `import()`, `require()` and `createRequire`; no source used them.
+- **`assertValidGitRef` single source:** the git ref check had two identical copies (the graph timeline and `@causoryn/workspace/git`) and no test keeping them equal. It now lives once in `@causoryn/domain` and both places re-export it; `tests/git-ref-single-source.test.ts` checks that there is one definition and that refs are accepted and refused as before.
+
+### Fixed
+
+- **Published type declarations named a private package:** `causoryn@0.5.1`'s `dist/types.d.ts` and `dist/doctor-windows-checks.d.ts` imported types from `@causoryn/workspace/security`, a workspace package that is not on npm, so a TypeScript project importing `causoryn` types got `TS2307` (or silent `any` with `skipLibCheck`). The Windows ACL types are now declared in `packages/causoryn` (a type test keeps them equal to the `@causoryn/workspace` source), and `verify-package-ready.mjs` refuses a package whose published `.d.ts` files name any `@causoryn/*` package. The CLI and server are unchanged.
+- **Release notes and version record corrected:** the `[0.5.1]` notes said a bigint `lstat` fixed Windows NTFS identity checks; the change is in the check that re-verifies a data directory the server just created, and that comparison runs on POSIX only (on Windows it returns early). They also said all internal dependencies follow the rings and that `.causoryn/architecture.rules.yaml` enforced them, while three Ring 1 → Ring 2 edges remained and the rules file never ran on the repository (see Changed). Both entries are corrected below. The root `package.json` `_versionDecision` called `0.5.1` a minor bump; it now says patch, and `tests/release-docs.test.ts` derives the bump kind from the version numbers.
+
 ### Remaining 1.0.0 Release Gates (Pre-1.0 Honesty Policy — `1.0.0` Not Declared)
 
 `1.0.0` will not be declared until the open gates below are closed (see [`docs/en/implementation-status.md`](docs/en/implementation-status.md) and [`docs/en/BACKLOG.md`](docs/en/BACKLOG.md)):
@@ -33,14 +43,14 @@ Before `1.0.0`, a breaking change bumps the minor version.
 
 ### Changed
 
-- **TS-Native Onion architecture migration (Waves 0–4, `ADR-014`):** aligned all internal dependencies along 4 Onion rings (`domain` → Pure Core → Infra/Adapters/Native → Delivery) enforced by ESLint, `scripts/check-file-size.mjs`, `.causoryn/architecture.rules.yaml` (92 rules, `suppressions: []`), and permanent regression guardrails.
+- **TS-Native Onion architecture migration (Waves 0–4, `ADR-014`):** aligned internal dependencies along 4 Onion rings (`domain` → Pure Core → Infra/Adapters/Native → Delivery), enforced by ESLint, `scripts/check-file-size.mjs` and permanent regression guardrails. Three Ring 1 → Ring 2 edges remained (`graph` and `contracts` → `@causoryn/workspace`, `indexing` → `@causoryn/workspace` and `@causoryn/sidecar-ipc`), and `.causoryn/architecture.rules.yaml` (92 rules, `suppressions: []`) was tested on synthetic graphs only, not on this repository. Corrected after the release; see `[Unreleased]`.
 - **Ring 0 ports, Branded Types & Explicit Composition Root:** added `@causoryn/domain/ports` and 4 Branded Types (`CanonicalRootPath`, `RelativePath`, `SnapshotId`, `WorkspaceId`), inverted `storage-sqlite -> graph` and `indexing -> adapters/*` dependencies, and centralized concrete language-adapter wiring inside `packages/mcp-server/src/composition/` (`index-worker-entry.ts`).
 - **Vertical slices, I/O consolidation & 500-line modular decomposition:** consolidated duplicated Windows ACL, Git, exec, and file I/O helpers under `@causoryn/workspace/{exec,security,git,io}`; decomposed oversized `mcp-server` services into 9 vertical tool slices (`src/tools/{status,discover,preflight,verify,contracts,wiki,history,export}/`, `shared/`) and split all 4 native sidecar workers (`go-worker`, `python-worker` `causoryn_pyworker`, `rust-worker` `src/analyzer/`, `roslyn-worker` partial classes) below 500 code lines with `0` allowlist exemptions across 37 native source files.
 - **Agent Map documentation:** added 17 standardized `## Agent Map` `README.md` guides across `12 packages/*` and `5 adapters/*`.
 
 ### Fixed
 
-- **Windows NTFS 64-bit `ino` precision:** used `lstatSync(..., { bigint: true })` so large NTFS file IDs do not collide during identity checks.
+- **Created data directory identity, 64-bit `ino` precision (POSIX):** the check that re-verifies a data directory the server just created, before and after its `chmod 0700`, reads it with `lstatSync(..., { bigint: true })`, so two different inode numbers above 2^53 no longer compare equal after Number rounding. On Windows this comparison does not run, and the other identity checks are as in `0.5.0`. (Corrected after the release: this note first said Windows NTFS identity checks.)
 - **ZCode plugin package test tool extraction:** updated `integrations/zcode/causoryn/test/plugin-package.test.ts` to resolve tools across decomposed `mcp-server` vertical slice modules.
 
 ## [0.5.0] - 2026-12-01
