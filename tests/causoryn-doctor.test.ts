@@ -977,7 +977,7 @@ describe("doctor: data directory Windows ACL (F41 / F48)", { timeout: 60_000 }, 
  * overall status or the exit code.
  */
 describe("doctor: npx launch advisory (npm's sh lookup, POSIX)", { timeout: 30_000 }, () => {
-  const REGISTRY_ARGS = ["--ignore-scripts", "--prefix=~/", "causoryn@0.5.0", "mcp", "--allow-cwd", "--auto-data-dir"];
+  const REGISTRY_ARGS = ["--ignore-scripts", "--prefix=~/", "causoryn@0.5.1", "mcp", "--allow-cwd", "--auto-data-dir"];
 
   const sandboxFor = (name: string) => {
     const sandbox = createTempDir(name);
@@ -1024,7 +1024,7 @@ describe("doctor: npx launch advisory (npm's sh lookup, POSIX)", { timeout: 30_0
   it("names each selected host whose entry starts Causoryn through npx or npm exec, without changing the overall status", () => {
     const box = sandboxFor("npx-warn");
     box.claude("npx", REGISTRY_ARGS);
-    box.codex("/usr/local/bin/npm", ["exec", "--yes", "causoryn@0.5.0", "--", "mcp"]);
+    box.codex("/usr/local/bin/npm", ["exec", "--yes", "causoryn@0.5.1", "--", "mcp"]);
     box.antigravity("node", [box.script, "mcp"], { command: "npx", args: ["-y", "causoryn", "mcp"] });
     box.zcode("node", [box.script, "mcp"]);
     for (const platform of ["linux", "darwin"] as const) {

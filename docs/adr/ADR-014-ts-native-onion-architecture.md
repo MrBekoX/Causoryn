@@ -2,7 +2,7 @@
 
 > **Dil / Language:** **Türkçe** · [Dokümantasyon Merkezi](../README.md) · [Mimari Özeti](../architecture.md)
 >
-> **Durum:** **Uygulandı (Implemented — Wave 0–4 tamamlandı, 2026-12-02)** — Causoryn 0.5.0 (pre-1.0) üzerinde 5 dalgalı geçiş planı tamamlanmıştır; sıfır TS/native dosya boyutu muafiyeti ve sıfır mimari baseline baskılaması kalıcı regresyon testleriyle kilitlidir.
+> **Durum:** **Uygulandı (Implemented — Wave 0–4 tamamlandı, 2026-12-02)** — Causoryn 0.5.1 (pre-1.0) üzerinde 5 dalgalı geçiş planı tamamlanmıştır; sıfır TS/native dosya boyutu muafiyeti ve sıfır mimari baseline baskılaması kalıcı regresyon testleriyle kilitlidir.
 > **Tarihler:** 2026-12-01'de kaydedildi; 2026-12-02'de Wave 0–4 tamamlanarak uygulamaya geçirildi.
 
 ## Bağlam

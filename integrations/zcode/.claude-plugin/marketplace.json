@@ -4,11 +4,11 @@
     "name": "Causoryn Contributors",
     "url": "https://github.com/MrBekoX/Causoryn"
   },
-  "description": "Local development marketplace for the Causoryn ZCode plugin. Add this directory (integrations/zcode) via Settings -> Plugin Management -> Discover -> the + button as a local directory, then install causoryn from the list. Development and testing only; end users should install via `npx causoryn@0.5.0 setup --client zcode --yes` or, from 0.4.0, the release marketplace file causoryn-zcode-marketplace.json (sha256-pinned release zip; see docs/en/hosts/zcode.md). Do not add the GitHub repository in ZCode: its marketplace lists an npm source, which ZCode does not support.",
+  "description": "Local development marketplace for the Causoryn ZCode plugin. Add this directory (integrations/zcode) via Settings -> Plugin Management -> Discover -> the + button as a local directory, then install causoryn from the list. Development and testing only; end users should install via `npx causoryn@0.5.1 setup --client zcode --yes` or, from 0.4.0, the release marketplace file causoryn-zcode-marketplace.json (sha256-pinned release zip; see docs/en/hosts/zcode.md). Do not add the GitHub repository in ZCode: its marketplace lists an npm source, which ZCode does not support.",
   "plugins": [
     {
       "name": "causoryn",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "description": "Deterministic, local, LLM-free code analysis for ZCode: read-only workspace graphs, architecture mapping, symbol search and evidence provenance over a stdio MCP server.",
       "author": {
         "name": "Causoryn"
