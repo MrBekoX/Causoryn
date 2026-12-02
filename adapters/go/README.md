@@ -1,94 +1,60 @@
-# @causoryn/adapter-go — Go Sidecar Worker Adapter (M1-Go)
+# @causoryn/adapter-go
 
-> Kanıt: TŞ v2.1 §7 (dil adapter'ları), §23 (dil planı — Go satırı) ·
-> native/go-worker/PROTOCOL.md v1 · desen: adapters/csharp-roslyn
-> (kanıtlanmış Roslyn sidecar örüntüsü)
+Go language adapter managing the `native/go-worker` (`go/parser` + `go/ast`) sidecar over NDJSON IPC with toolchain isolation, `go.mod` package keying, L3 HTTP route extraction, and L0/L1 fallback.
 
-`native/go-worker/` sürecini yöneten TypeScript adapter. analyze başına
-worker süreci başlatır, satır-bazlı stdin/stdout JSON protokolüyle konuşur,
-çıktıyı **packages/domain `createSnapshot` GİRDİ sözleşmesine** (ID'siz
-SnapshotNodeInput / SnapshotEdgeInput / SnapshotEvidenceInput) map eder —
-canonical ID / de-duplication / dangling kontrolü merkezi normalizer'da
-kalır (TŞ §7.1).
+## Agent Map
 
-## Süreç yaşam döngüsü ve spawn kararı
+- **Onion Ring:** `Ring 2` — Language Adapter (Sidecar)
+- **Public Entrypoints:** `src/index.ts` (`@causoryn/adapter-go`)
+- **Allowed Dependencies:** `@causoryn/domain`, `@causoryn/sidecar-ipc`, and Node.js process/path built-ins.
+- **Forbidden Dependencies:** All Ring 1 packages (`graph`, `contracts`, `preflight`, `verification`, `wiki`, `indexing`), `@causoryn/storage-sqlite`, `@causoryn/mcp-server`, `causoryn`, and deep `@causoryn/*/{src,dist}/**`.
+- **Test Command:** `npx vitest run adapters/go/test`
 
-- **Varsayılan: `go run ./cmd/worker`** — komut config sabiti
-  (`goBinaryPath`, default literal `"go"`), argümanlar SABİT dizi
-  (`["run", "./cmd/worker"]`), cwd SABİT (`native/go-worker`). Gerekçe:
-  worker kaynağı repo-içi tek doğruluk kaynağıdır; go build cache
-  (GOCACHE) ısınmış koşumları saniyelere indirir; derleme hatası
-  stderr'de açıkça görülür ve unavailable fallback gerekçesine yazılır;
-  release paketinde binary artefaktı taşımaya gerek kalmaz. **Sapma:**
-  soğuk ilk derleme 30 sn'yi aşabildiğinden default timeout
-  120.000 ms'dir (Roslyn adapter 30.000 ms; PROTOCOL.md §8'de belgeli).
-- **Önceden derlenmiş binary:** `goWorkerBinaryPath` opsiyonu ya da
-  `CAUSORYN_GO_WORKER_BIN` env değişkeni verilirse spawn
-  `[binaryPath, []]` olur (go run atlanır). Test konvansiyonu:
-  `go build -o native/go-worker/bin/go-worker-test.exe ./cmd/worker`
-  (bin/ gitignore kapsamındadır). Kabul testleri her iki modun birebir
-  aynı graph ürettiğini kanıtlar.
-- **analyze başına yeni süreç** (long-lived daemon değil): timeout/çökmede
-  paylaşılan durum yoktur; **restart politikası = bir sonraki istek taze
-  süreçle yürütülür** (TŞ §7 adapter izolasyonu).
-- **Per-request timeout**: `requestTimeoutMs` (default 120.000 ms).
-  Aşımda süreç `kill()` edilir, analize L0/L1 fallback ile devam edilir.
-- **Komut güvenliği (kırmızı çizgi 6):** çalıştırılabilir yalnızca
-  config sabitidir; kullanıcı girdisi asla komut satırına interpole
-  edilmez; fixture içerikleri yalnızca stdin JSON'da taşınır; shell
-  kullanılmaz.
+### Key Modules
 
-## Ortam allowlist'i
+- `src/analyzer.ts`, `src/node-span.ts`, `src/types.ts` — `analyzeGoWorkspace`, ID-less `createSnapshot` input mapping, capability honesty (`symbolResolution: false`), and L0/L1 fallback.
+- `src/worker-process.ts` — `runGoWorkerAnalyze` managing `go run ./cmd/worker` or prebuilt binary mode (`CAUSORYN_GO_WORKER_BIN`), Go env isolation, and Win32 process-tree termination.
 
-Worker süreci parent'ın TÜM env'ini miraslamaz; yalnızca go toolchain'in
-çalışması için gerekenler taşınır: `PATH`, `SystemRoot`, `COMSPEC`,
-`TEMP`, `TMP`, `USERPROFILE`, `HOME`, `APPDATA` (go env config),
-`LOCALAPPDATA` (GOCACHE default), `GOPATH`, `GOROOT`, `GOCACHE`,
-`GOMODCACHE`. Anahtar/token gibi allowlist dışı değerler süreç
-listesinden okunamaz (güvenlik bulgusu 1 deseni).
+---
 
-Ek olarak sabit override'lar uygulanır: `GOTOOLCHAIN=local`, `GOWORK=off`,
-`GOPROXY=off`, `GOENV=off` (kullanıcı `go env -w` dosyası okunmaz),
-`GOFLAGS=-mod=readonly`, `CGO_ENABLED=0`; win32'de child env'e
-`NoDefaultCurrentDirectoryInExePath=1` eklenir. win32 ağaç-kill'de
-`taskkill /T /F` doğrudan kill'den ÖNCE çalışır.
+## Process Lifecycle & Spawn Modes
 
-## Graceful fallback (motor çökmez)
+The adapter spawns a fresh `native/go-worker` process per analysis request (never a long-lived daemon) and speaks line-delimited stdin/stdout JSON (`native/go-worker/PROTOCOL.md`). Canonical IDs, deduplication, and dangling-edge checks stay centralized in `@causoryn/domain` (`createSnapshot`).
 
-Worker başlatılamazsa / çökerse / zaman aşımına düşerse / sözleşmeye
-aykırı yanıt verirse:
+- **Default (`go run ./cmd/worker`):** Runs the configured Go binary (`goBinaryPath`, default `"go"`, resolved outside analyzed roots) with fixed arguments `["run", "./cmd/worker"]` and fixed `cwd` = `native/go-worker`. Because a cold `GOCACHE` build can exceed 30s, `requestTimeoutMs` defaults to `120,000` ms.
+- **Prebuilt binary mode:** Passing `goWorkerBinaryPath` or setting `CAUSORYN_GO_WORKER_BIN` spawns `[binaryPath, []]` directly without invoking `go run`. For local tests, a binary can be built via `go build -o native/go-worker/bin/go-worker-test.exe ./cmd/worker` (`bin/` is gitignored).
+- **Command security:** Executables come strictly from static config; source contents travel only over stdin JSON and `shell: false` is always enforced.
 
-- `workerAvailable: false`, `state: "partial"`, `coverageRatio: 0`
-- `nodes`: L0/L1 — File node'ları (sourceHash attribute'lu) korunur,
-  sembol/kenar üretilmez (uydurma yok)
-- `warnings`: explicit sebep ("Go worker kullanılamıyor (...)") +
-  "L0/L1 dosya düzeyine düşüldü" + worker stderr başlığı; ayrıca stderr'e
-  `[go-adapter]` önekli log yazılır
-- worker'ın PROTOCOL.md §4'e uygun `status:"error"` yanıtı
-  (LIMIT_EXCEEDED vb.) istek reddi olarak ayrıştırılır: hata kodu +
-  mesaj warnings'te
-- tek dosyadaki girdi sorunu (mutlak yol, `..`, duplicate) DomainError ile
-  reddedilir — adapter izolasyonu motorun hata toplayıcısına aittir
+## Environment Allowlist & Toolchain Isolation
 
-## Yetenek beyanı (dürüstlük)
+Worker processes never inherit the full parent environment. Only Go toolchain variables are forwarded: `PATH`, `SystemRoot`, `COMSPEC`, `TEMP`, `TMP`, `USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`, `GOPATH`, `GOROOT`, `GOCACHE`, and `GOMODCACHE`.
 
-`symbolResolution: false` — go/types semantik model KULLANILMAZ.
-Çözümleme tablosu (tam hâli PROTOCOL.md §3):
+Forced overrides keep execution offline and read-only: `GOTOOLCHAIN=local`, `GOWORK=off`, `GOPROXY=off`, `GOENV=off`, `GOFLAGS=-mod=readonly`, and `CGO_ENABLED=0`. On Windows, `NoDefaultCurrentDirectoryInExePath=1` is set and `go run` timeouts invoke `taskkill /T /F` before direct kill to terminate grandchild worker processes.
 
-| Kalıp | resolution |
+## Graceful Fallback
+
+If the worker fails to start, crashes, times out, exceeds the 64 MiB response/stderr budget, or returns a malformed response:
+
+- Returns `workerAvailable: false`, `state: "partial"`, and `coverageRatio: 0`.
+- Preserves L0/L1 `File` nodes (with `sourceHash`) with zero fabricated symbols or edges.
+- Emits explicit `warnings` (including protocol `status: "error"` codes such as `LIMIT_EXCEEDED`) and logs to `stderr` with the `[go-adapter]` prefix.
+- Invalid file inputs (absolute paths, `..`, duplicates) are rejected with `DomainError`.
+
+## Capability Honesty
+
+`symbolResolution` is `false` — semantic `go/types` resolution is not used. Full resolution table is in `native/go-worker/PROTOCOL.md`:
+
+| Call Pattern | Resolution |
 |---|---|
-| Aynı package top-level func'a bare-ident çağrı | `verified` (go/ast) |
-| `pkg.Func` (pkg analiz setinde, Func tanımlı) | `heuristic` |
-| Set dışı package çağrısı (import temelli, zincirli dahil) | `heuristic` → UnknownExternal |
-| Benzersiz metot adı (`x.M()`, `x.field.M()`) | `heuristic` |
-| Çok adaylı metot adı / çözümsüz selector | `unresolved` → UnknownExternal |
+| Bare-identifier call to a top-level function in the same package | `verified` (`go/ast`) |
+| `pkg.Func` where `pkg` is in the analysis set and `Func` is defined | `heuristic` |
+| External package call (import-based, including chained calls) | `heuristic` -> `UnknownExternal` |
+| Unique method name (`x.M()`, `x.field.M()`) | `heuristic` |
+| Ambiguous method name or unresolved selector | `unresolved` -> `UnknownExternal` |
 
-Route katmanı (L3): `http.HandleFunc/Handle` (`*` metot) + gin/echo/chi
-fiil kayıtları (`GET/POST/...`, büyük/küçük harf duyarsız) → Endpoint node +
-ROUTES_TO; named handler verified, selector handler tabloyla, func literal
-handler Endpoint korunur + uyarı (kenar üretilmez).
+**L3 routes:** `http.HandleFunc`/`Handle` (`*` method) and gin/echo/chi HTTP verb registrations (`GET`/`POST`/..., case-insensitive) emit `Endpoint` nodes and `ROUTES_TO` edges (named handlers `verified`, selector handlers per the table above, func-literal handlers preserve `Endpoint` with a warning and no edge).
 
-## Kullanım
+## Usage & Verification
 
 ```ts
 import { analyzeGoWorkspace } from "@causoryn/adapter-go";
@@ -97,11 +63,7 @@ import { createSnapshot } from "@causoryn/domain";
 const result = await analyzeGoWorkspace({
   workspaceId: "ws-1",
   files: [{ path: "cmd/app/main.go", content: "package main ..." }],
-  options: {
-    // goBinaryPath: "/path/to/go",  // default "go" (PATH)
-    // goWorkerBinaryPath: "native/go-worker/bin/go-worker.exe", // binary modu
-    requestTimeoutMs: 120_000,
-  },
+  options: { requestTimeoutMs: 120_000 },
 });
 
 const snapshot = createSnapshot({
@@ -110,20 +72,14 @@ const snapshot = createSnapshot({
   configHash: "cfg",
   analyzerFingerprint: `go-worker@${result.analyzerVersion}`,
   state: result.state === "partial" ? "partial" : "ready",
-  createdAt: "<kurucu saat>.toISOString()",
+  createdAt: new Date().toISOString(),
   nodes: result.nodes,
   edges: result.edges,
   evidence: result.evidence,
 });
 ```
 
-Aynı .go dosyaları indexed snapshot'a TS/C# graph'ıyla birlikte katılır
-(analyzerFingerprint fp3 şeması packages/indexing'ten; Go adapter'ının
-INDEXED_ADAPTERS/get_capabilities kaydı ayrı entegrasyon dilimidir).
-
-## Doğrulama
-
 ```bash
-cd native/go-worker && go build ./...          # derleme kanıtı (stdlib-only)
-npx vitest run adapters/go/test/go-adapter.test.ts   # kabul testleri (M1)
+cd native/go-worker && go build ./...
+npx vitest run adapters/go/test
 ```
