@@ -5,7 +5,7 @@
 > `SnapshotEvidenceInput` — ID-less, with `NodeRef` endpoints). The wire pattern is the same as
 > the Roslyn worker's (`native/roslyn-worker/PROTOCOL.md`); the differences are the parser —
 > `syn` 3 from crates.io (`Cargo.lock` version `3.0.10`) — and the HONEST RESOLUTION LIMITS
-> below. The source of truth for these rules is `src/analyzer.rs`.
+> below. The source of truth for these rules is `src/analyzer/`.
 
 **Causoryn Rust sidecar worker** — a local, deterministic Rust analyzer that runs no LLM. The
 process reads requests line by line from stdin, answers each request with exactly one JSON line,
@@ -227,7 +227,7 @@ and every candidate is listed in `ambiguity.candidates` and in the rationale.
 `verified` CALLS edges come only from same-module bare calls. Qualified paths are never
 `verified`, even with a single candidate, because the match ignores the module prefix (the unit
 test `two_segment_suffix_match_emits_heuristic_with_explicit_ambiguity_never_verified` in
-`src/analyzer.rs` pins this). CONTAINS edges are always `verified`.
+`src/analyzer/tests.rs` pins this). CONTAINS edges are always `verified`.
 
 **Route detection (L3):** an attribute whose last path segment is `get`, `post`, `put`, `delete`,
 `patch`, `head`, `options`, `connect` or `trace` (case-insensitive; `actix_web::get` works too)
