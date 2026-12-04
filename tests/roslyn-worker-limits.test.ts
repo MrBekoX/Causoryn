@@ -189,17 +189,20 @@ describe.skipIf(!dotnetAvailable)("roslyn-worker emitted text bounds (F9 / F29)"
   it("F29: deep expressions and type arguments are compiled in parallel without a crash", () => {
     // Roslyn compiles in parallel on .NET thread-pool threads, and some of its
     // recursion has no stack guard. With the default pool stack (1.5 MB on
-    // Windows and macOS), chained calls, nested lambdas and nested generic type
-    // arguments 8,000 levels deep each overflowed a pool thread; pool threads
-    // now get the worker's 256 MB stack. Their declarations are shallow, so
-    // they stay in the analysis set.
-    const depth = 8000;
+    // Windows and macOS), 8,000 chained calls, 1,000 nested lambdas and 8,000
+    // nested generic type arguments each overflowed a pool thread (first
+    // crashes measured at about 3,000, 216 and 768 levels); pool threads now
+    // get the worker's 256 MB stack. The lambdas stay at 1,000 because binding
+    // them takes super-linear time: 8,000 took over 200 s. Their declarations
+    // are shallow, so they stay in the analysis set.
+    const deep = 8000;
+    const lambdas = 1000;
     const response = analyze(
       "parallel-depth",
       [
-        { path: "Deep/Chain.cs", content: `class Chain { Chain a() => this; void M() { this${".a()".repeat(depth)}; } }\n` },
-        { path: "Deep/Lambda.cs", content: `class Lambda { System.Func<int> F = ${"() => ".repeat(depth)}1; }\n` },
-        { path: "Deep/Generic.cs", content: `class G<T> { } class Generic { ${"G<".repeat(depth)}int${">".repeat(depth)} F; }\n` },
+        { path: "Deep/Chain.cs", content: `class Chain { Chain a() => this; void M() { this${".a()".repeat(deep)}; } }\n` },
+        { path: "Deep/Lambda.cs", content: `class Lambda { System.Func<int> F = ${"() => ".repeat(lambdas)}1; }\n` },
+        { path: "Deep/Generic.cs", content: `class G<T> { } class Generic { ${"G<".repeat(deep)}int${">".repeat(deep)} F; }\n` },
         FLAT_FILE,
       ],
       TWO_PROCESSORS,
