@@ -81,6 +81,19 @@ afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }, 120_000);
 
+/**
+ * Time budget of every test below. They all start npm, synchronously
+ * (spawnSync), so the vitest timeout cannot stop a start that hangs: each
+ * start is bounded by its own spawnSync timeout, and the vitest timeout only
+ * fails a test after it has finished. With the 20 s default, tests that had
+ * passed failed on loaded Windows runners, where one npx start sometimes took
+ * about 20 s longer than its usual 1-4 s, in both attempts, including a test
+ * whose start never reaches the launcher (CI runs 46949283205, 47240595188,
+ * 47270124381). The budget follows the spawnSync bound instead; tests that
+ * check speed say so themselves.
+ */
+const NPM_TEST_TIMEOUT_MS = 120_000;
+
 interface Sandbox {
   readonly home: string;
   readonly cache: string;
@@ -147,7 +160,7 @@ function npm(sandbox: Sandbox, args: readonly string[]): { status: number | null
 
 const cwdProbe = ["-c", "node -e \"console.log('CWD=' + process.cwd())\""];
 
-describe.skipIf(NPM_CLI === undefined)("F20: the registry npx entry keeps npm out of the project's context", () => {
+describe.skipIf(NPM_CLI === undefined)("F20: the registry npx entry keeps npm out of the project's context", { timeout: NPM_TEST_TIMEOUT_MS }, () => {
   it("the hostile project does take over a bare npx (control: the fixture is effective)", () => {
     const sandbox = hostileProject();
     expect(npm(sandbox, ["config", "get", "registry"]).stdout.trim()).toBe(PROJECT_REGISTRY);
@@ -388,7 +401,7 @@ function expectServerRan(run: ProbeRun, args: readonly string[] = []): void {
   expect(run.probe?.execPath.toLowerCase()).toBe(process.execPath.toLowerCase());
 }
 
-describe.skipIf(NPM_CLI === undefined)("F20 round 3: the server starts with npm's own node", () => {
+describe.skipIf(NPM_CLI === undefined)("F20 round 3: the server starts with npm's own node", { timeout: NPM_TEST_TIMEOUT_MS }, () => {
   /**
    * The schema is a verbatim copy of
    * https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
@@ -602,7 +615,7 @@ const ENV_PROBE_CLI = [
   "",
 ].join("\n");
 
-describe.skipIf(NPM_CLI === undefined || IS_WINDOWS)("F20 tripwire: the server sees the shell npm looked up", () => {
+describe.skipIf(NPM_CLI === undefined || IS_WINDOWS)("F20 tripwire: the server sees the shell npm looked up", { timeout: NPM_TEST_TIMEOUT_MS }, () => {
   it("npx marks the start and lists the project's node_modules/.bin/sh before the system shell", () => {
     const sandbox = plantedProject(null);
     const binDir = path.join(sandbox.project, "node_modules", ".bin");
@@ -644,7 +657,7 @@ describe.skipIf(NPM_CLI === undefined || IS_WINDOWS)("F20 tripwire: the server s
   });
 });
 
-describe.skipIf(NPM_CLI === undefined || !IS_WINDOWS)("F20 round 6: the launcher's console lock", () => {
+describe.skipIf(NPM_CLI === undefined || !IS_WINDOWS)("F20 round 6: the launcher's console lock", { timeout: NPM_TEST_TIMEOUT_MS }, () => {
   // (3) A file named `lock` never went stale: every start waited 15 s and refused.
   it("a file named lock refuses the start at once, naming it", () => {
     const sandbox = plantedProject(null);
@@ -813,6 +826,7 @@ function shiftJisTrailCharacters(): string {
  */
 describe.skipIf(NPM_CLI === undefined || !IS_WINDOWS)(
   "F20 round 4: the capture is exact in every console code page",
+  { timeout: NPM_TEST_TIMEOUT_MS },
   () => {
     const BEST_FIT = ["＂&echo,INJECTED&＂", "“&echo,INJECTED&”", "„&echo,INJECTED&„", "ʺ&echo,INJECTED&ʺ", "x\u030E&echo,INJECTED&x\u030E", "″&echo,INJECTED&″"];
     it.each([
@@ -900,7 +914,7 @@ const GIT_BASH = IS_WINDOWS
  * Git Bash). The directory it runs in plants node.cmd, node.bat and a
  * node.exe (a copy of cmd.exe, which would print its banner).
  */
-describe.skipIf(NPM_CLI === undefined || !IS_WINDOWS)("F20 round 4: a global install finds node on PATH only", () => {
+describe.skipIf(NPM_CLI === undefined || !IS_WINDOWS)("F20 round 4: a global install finds node on PATH only", { timeout: NPM_TEST_TIMEOUT_MS }, () => {
   function globalInstall(): { prefix: string; cwd: string; env: NodeJS.ProcessEnv } {
     const sandbox = plantedProject(null);
     const pkg = probePackage(sandbox.root, "launcher");

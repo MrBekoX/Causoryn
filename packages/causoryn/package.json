@@ -48,7 +48,14 @@
     }
   },
   "files": [
-    "dist/**",
+    "dist/index.js",
+    "dist/*.d.ts",
+    "dist/mcp-server.mjs",
+    "dist/mcp-server.mjs.LEGAL.txt",
+    "dist/index-worker.mjs",
+    "dist/bundle-manifest.json",
+    "dist/node_modules/**",
+    "dist/typescript-lib/**",
     "!dist/**/*.map",
     "scripts/causoryn.cmd",
     "scripts/causoryn.mjs",
