@@ -4,7 +4,7 @@
       "command": "scripts/causoryn-plugin",
       "args": [
         "--expected-version",
-        "0.5.1",
+        "0.5.2",
         "--allow-cwd",
         "--auto-data-dir",
         "--client",
