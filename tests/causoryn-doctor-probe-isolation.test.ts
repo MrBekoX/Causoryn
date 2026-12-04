@@ -5,8 +5,10 @@
  * - the probe runs from the probed executable's own directory, not from
  *   the shared temporary directory, so project files there (go.mod,
  *   rust-toolchain.toml, .python-version, global.json) do not apply,
- * - the probe environment pins the Go toolchain like the Go adapter and
- *   disables the Windows cwd-first executable search.
+ * - the probe environment pins the Go toolchain like the Go adapter,
+ *   turns off rustup's toolchain auto-install (a rustup proxy whose default
+ *   toolchain is missing would otherwise download it) and disables the
+ *   Windows cwd-first executable search.
  * Doctor stays read-only: the probes create no files or directories.
  */
 import { mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
@@ -51,6 +53,18 @@ async function withTmpdir<T>(dir: string, fn: () => Promise<T> | T): Promise<T> 
   }
 }
 
+/** Runs `fn` with `process.env[key]` set to `value`. */
+async function withEnvVar<T>(key: string, value: string, fn: () => Promise<T> | T): Promise<T> {
+  const saved = process.env[key];
+  process.env[key] = value;
+  try {
+    return await fn();
+  } finally {
+    if (saved === undefined) delete process.env[key];
+    else process.env[key] = saved;
+  }
+}
+
 const PROBED = ["dotnet", "python", "python3", "go", "cargo"] as const;
 
 describe("doctor toolchain probes are isolated from the working and temporary directories", () => {
@@ -88,7 +102,7 @@ describe("doctor toolchain probes are isolated from the working and temporary di
     240_000,
   );
 
-  it("probes run from the executable's own directory with the Go toolchain pinned and create no files", async () => {
+  it("probes run from the executable's own directory with the Go toolchain pinned, rustup auto-install off, and create no files", async () => {
     const fixture = tempDir("causoryn-doctor-probe-env-");
     const script = [
       "console.log(JSON.stringify({",
@@ -96,11 +110,13 @@ describe("doctor toolchain probes are isolated from the working and temporary di
       "  gotoolchain: process.env.GOTOOLCHAIN ?? null,",
       "  goenv: process.env.GOENV ?? null,",
       "  gowork: process.env.GOWORK ?? null,",
+      "  rustupAutoInstall: process.env.RUSTUP_AUTO_INSTALL ?? null,",
       "  noDefault: process.env.NoDefaultCurrentDirectoryInExePath ?? null,",
       "}));",
     ].join("\n");
-    const outcome = await withTmpdir(fixture, () =>
-      defaultToolchainProbe(process.execPath, ["-e", script], 10_000),
+    // An ambient opt-in must not reach the probe.
+    const outcome = await withEnvVar("RUSTUP_AUTO_INSTALL", "1", () =>
+      withTmpdir(fixture, () => defaultToolchainProbe(process.execPath, ["-e", script], 10_000)),
     );
     expect(outcome.available).toBe(true);
     const seen = JSON.parse(outcome.version ?? "{}") as Record<string, string | null>;
@@ -110,6 +126,7 @@ describe("doctor toolchain probes are isolated from the working and temporary di
     expect(seen["gotoolchain"]).toBe("local");
     expect(seen["goenv"]).toBe("off");
     expect(seen["gowork"]).toBe("off");
+    expect(seen["rustupAutoInstall"]).toBe("0");
     expect(seen["noDefault"]).toBe(IS_WIN ? "1" : null);
     expect(readdirSync(fixture)).toEqual([]);
   });
