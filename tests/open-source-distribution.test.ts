@@ -1000,6 +1000,16 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
       expect(files).toContain("dist/index.d.ts");
       const unpackedCliJs = readFileSync(path.join(unpackedPkg, "dist", "index.js"), "utf8");
       expect(unpackedCliJs).not.toMatch(/\b(?:from|import|require)\s*\(?\s*["']@causoryn\//);
+      // No module of our own in the tarball needs the private workspace packages, which
+      // are not published: 0.5.1 and 0.5.2 shipped dist/cli.js and its unbundled tsc
+      // siblings, and `node dist/cli.js` failed on `@causoryn/workspace/exec`.
+      const privateImports = files.filter(
+        (rel) =>
+          /\.(?:c|m)?js$/.test(rel) &&
+          !rel.startsWith("dist/node_modules/") &&
+          /\b(?:from|import|require)\s*\(?\s*["']@causoryn\//.test(readFileSync(path.join(unpackedPkg, rel), "utf8")),
+      );
+      expect(privateImports).toEqual([]);
 
       expect(files).toContain("dist/mcp-server.mjs");
       expect(files).toContain("dist/mcp-server.mjs.LEGAL.txt");

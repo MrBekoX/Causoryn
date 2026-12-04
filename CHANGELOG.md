@@ -25,6 +25,10 @@ Before `1.0.0`, a breaking change bumps the minor version.
 - Bundle fidelity decision for the bare monorepo bundle's default lib (`.d.ts`) files (`packages/causoryn` already ships `dist/typescript-lib/lib*.d.ts` and reaches `state: "ready"`; the bare `packages/mcp-server/dist/` bundle does not include them).
 - Rate-limit/concurrency resource budget enforcement across concurrent MCP requests (currently out of scope; only the history tools' fresh commit analyses have their own byte, time and concurrency limits, see Changed). Already closed: the dedicated secret-scan gate (`scripts/secret-scan.mjs` over 13 directory roots + 13 root files) and `npm audit` with **0 vulnerabilities**.
 
+### Fixed
+
+- **The npm package shipped CLI modules that could not load:** since `0.5.1`, `packages/causoryn` bundles its CLI into `dist/index.js`, but its `files` entry `dist/**` still published the unbundled `tsc` output beside it (`dist/cli.js`, `dist/doctor*.js`, `dist/setup*.js`, …). `dist/doctor-toolchains.js` and `dist/doctor-windows-checks.js` import `@causoryn/workspace`, a workspace package that is not on npm, so `node dist/cli.js` failed with `ERR_MODULE_NOT_FOUND`. No supported entry loaded them: the `causoryn` bin, `import "causoryn"` and the MCP server use `dist/index.js` and `dist/mcp-server.mjs`. The `files` list now names the `dist` files the package ships (the bundles, the type declarations, `bundle-manifest.json`, the vendored `better-sqlite3` and `typescript-lib`), and the `.tgz` end-to-end test refuses any published module of our own that imports an `@causoryn/*` package. The ZCode release zip is built from the same tarball and drops the same files.
+
 ## [0.5.2] - 2026-12-04
 
 ### Release Decision
