@@ -1,6 +1,6 @@
 # Causoryn for Antigravity
 
-> **Monorepo Development Fixture:** This directory (`integrations/antigravity/causoryn`) is a local monorepo development/testing fixture for verifying staged bundle compatibility. End users can install Causoryn via `npx causoryn@0.5.2 setup --client antigravity --yes` or from the repository root (`https://github.com/MrBekoX/Causoryn`).
+> **Monorepo Development Fixture:** This directory (`integrations/antigravity/causoryn`) is a local monorepo development/testing fixture for verifying staged bundle compatibility. End users can install Causoryn via `npx causoryn@0.5.3 setup --client antigravity --yes` or from the repository root (`https://github.com/MrBekoX/Causoryn`).
 
 > Evidence: TŞ v2.1 §17.1, §17.4, §22 · `docs/hosts/antigravity.md` · `packages/mcp-server` (29 published MCP tools)
 
@@ -60,6 +60,6 @@ This plugin directory has one MCP server definition, in the file the Antigravity
 
 ## Verification Honesty (`agy plugin validate --strict` run; live Antigravity session `NOT RUN`)
 
-- **Direct `stdio` spawn coverage:** With the bundle staged, `antigravity-plugin.test.ts` spawns `node scripts/mcp-server.mjs` from this directory using `mcp_config.json` (`command`, `args`, `env`). It asserts `initialize` against `SERVER_VERSION` (`0.5.2`), `tools/list` (the 11 default `core` tools), `causoryn_status` (`ok`), `causoryn_map_system` (`WORKSPACE_NOT_AUTHORIZED`), and JSON-RPC-only `stdout`.
+- **Direct `stdio` spawn coverage:** With the bundle staged, `antigravity-plugin.test.ts` spawns `node scripts/mcp-server.mjs` from this directory using `mcp_config.json` (`command`, `args`, `env`). It asserts `initialize` against `SERVER_VERSION` (`0.5.3`), `tools/list` (the 11 default `core` tools), `causoryn_status` (`ok`), `causoryn_map_system` (`WORKSPACE_NOT_AUTHORIZED`), and JSON-RPC-only `stdout`.
 - **`agy plugin validate --strict ./integrations/antigravity/causoryn`:** passes on agy 1.5.16 (Windows, isolated home, no sign-in needed): `skills 0 · agents 0 · rules 0 · hooks 0 · mcpServers 1 · sidecars 0`, `✔ Validation passed`, with one informational note (`plugin.json: no logo`).
 - **`NOT RUN` (TŞ §22):** `agy plugin install` / `agy plugin list` of this fixture and a live Antigravity session that starts it need a signed-in Antigravity account and were not run; they are listed in `docs/hosts/antigravity.md`.

@@ -8,7 +8,7 @@
         "--ignore-scripts",
         "--prefix",
         "${PLUGIN_DATA}",
-        "causoryn@0.5.2",
+        "causoryn@0.5.3",
         "mcp",
         "--allow-cwd",
         "--auto-data-dir"

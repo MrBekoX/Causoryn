@@ -1,7 +1,7 @@
 {
   "name": "causoryn",
   "mcpName": "io.github.mrbekox/causoryn",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": false,
   "publishConfig": {
     "access": "public"
@@ -81,6 +81,6 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@causoryn/workspace": "0.5.2"
+    "@causoryn/workspace": "0.5.3"
   }
 }
