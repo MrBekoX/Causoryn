@@ -3,7 +3,7 @@
     "causoryn": {
       "command": "scripts/causoryn-antigravity",
       "args": [
-        "causoryn@0.5.2",
+        "causoryn@0.5.3",
         "mcp",
         "--allow-cwd",
         "--auto-data-dir",

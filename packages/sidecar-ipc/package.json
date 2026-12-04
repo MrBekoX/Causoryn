@@ -1,6 +1,6 @@
 {
   "name": "@causoryn/sidecar-ipc",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "license": "MIT",
   "description": "Shared sidecar worker IPC core: line-delimited JSON framing, per-request timeouts, stdout/stderr character budgets, EPIPE handling and an allowlisted worker environment.",
@@ -9,6 +9,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@causoryn/workspace": "0.5.2"
+    "@causoryn/workspace": "0.5.3"
   }
 }

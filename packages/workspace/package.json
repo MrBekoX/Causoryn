@@ -1,6 +1,6 @@
 {
   "name": "@causoryn/workspace",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "license": "MIT",
   "description": "Workspace gateway: trusted-root validation, file inventory, ignore rules, symlink-escape protection, binary and size filters, and output path policies.",
@@ -13,7 +13,7 @@
     "./io": "./src/io/index.ts"
   },
   "dependencies": {
-    "@causoryn/domain": "0.5.2",
+    "@causoryn/domain": "0.5.3",
     "zod": "^4.6.7"
   }
 }

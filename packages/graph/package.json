@@ -1,6 +1,6 @@
 {
   "name": "@causoryn/graph",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "license": "MIT",
   "description": "Graph repository contract with an in-memory implementation, plus the analyses that run on published snapshots: impact, call and business-flow tracing, architecture guard and comparison, agent context, onboarding, timeline and documentation export.",
@@ -9,9 +9,9 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@causoryn/contracts": "0.5.2",
-    "@causoryn/domain": "0.5.2",
-    "@causoryn/workspace": "0.5.2",
+    "@causoryn/contracts": "0.5.3",
+    "@causoryn/domain": "0.5.3",
+    "@causoryn/workspace": "0.5.3",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   }

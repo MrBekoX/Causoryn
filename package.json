@@ -1,8 +1,8 @@
 {
   "name": "causoryn-monorepo",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
-  "_versionDecision": "2026-12-04: 0.5.2 pre-1.0 patch release (1.0.0 is not declared). Patch bump because only fixes changed: the causoryn doctor cargo probe no longer lets rustup install a toolchain, the published type declarations no longer import a private workspace package, and the architecture rules now run on the real import graph; MCP tool names and schemas, CLI flags, host manifests and the envelope schemaVersion are unchanged, and no setup that 0.5.1 accepted is refused. See CHANGELOG.md. Must stay equal to SERVER_VERSION.",
+  "_versionDecision": "2026-12-04: 0.5.3 pre-1.0 patch release (1.0.0 is not declared). Patch bump because only fixes changed: the npm package no longer ships unbundled CLI modules that could not load, the Roslyn worker writes its stderr log as UTF-8, and deeply nested C# files no longer crash the Roslyn worker (F29; a file whose declarations nest deeper than 1,000 levels is removed from the analysis set with a diagnostic); MCP tool names and schemas, CLI flags, host manifests and the envelope schemaVersion are unchanged, and no setup that 0.5.2 accepted is refused. See CHANGELOG.md. Must stay equal to SERVER_VERSION.",
   "description": "Causoryn: a local, deterministic code-analysis MCP engine that runs no LLM.",
   "type": "module",
   "license": "MIT",
