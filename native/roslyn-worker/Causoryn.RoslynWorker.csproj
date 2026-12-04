@@ -37,4 +37,18 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
   </ItemGroup>
 
+  <!--
+    Security finding F29: every thread the runtime starts gets the same 256 MB
+    stack as the worker's main loop thread (Program.Main). Roslyn compiles in
+    parallel on thread-pool threads, whose default stack is 1.5 MB on Windows
+    and macOS, and some of its recursion has no stack guard: about 220 nested
+    lambdas or 380 nested object initializers overflowed a pool thread and
+    killed the worker. Written to Causoryn.RoslynWorker.runtimeconfig.json
+    (System.Threading.DefaultStackSize, .NET 10+); the stack is reserved, not
+    committed, so only the depth actually used costs memory.
+  -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Threading.DefaultStackSize" Value="268435456" />
+  </ItemGroup>
+
 </Project>

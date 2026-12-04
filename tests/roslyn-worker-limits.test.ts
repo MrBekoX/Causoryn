@@ -62,12 +62,26 @@ if (!dotnetAvailable) {
   console.error("[roslyn-worker-limits] dotnet SDK not found: worker limit tests were not run (reported as not executed)");
 }
 
-function analyzeRaw(id: string, files: ReadonlyArray<{ path: string; content: string }>): string {
+/**
+ * Runs the worker as if on a 2-processor machine. DOTNET_PROCESSOR_COUNT sizes
+ * the .NET thread pool and Parallel.For, which Roslyn's parallel compile uses,
+ * so the parallel compile uses the same number of threads on any machine. In this
+ * setting, before the F29 thread-stack fix, each deep file used with it below
+ * overflowed a pool thread when analyzed on its own (0xC00000FD on Windows).
+ */
+const TWO_PROCESSORS: Readonly<Record<string, string>> = { DOTNET_PROCESSOR_COUNT: "2" };
+
+function analyzeRaw(
+  id: string,
+  files: ReadonlyArray<{ path: string; content: string }>,
+  env?: Readonly<Record<string, string>>,
+): string {
   const run = spawnSync("dotnet", ["exec", WORKER_DLL], {
     input: `${JSON.stringify({ id, type: "analyze", protocolVersion: "1", files })}\n`,
     encoding: "utf8",
     maxBuffer: 512 * 1024 * 1024,
     shell: false,
+    ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
   });
   if (run.status !== 0) {
     throw new Error(`worker exited with ${String(run.status)}: ${String(run.stderr).slice(-400)}`);
@@ -77,8 +91,21 @@ function analyzeRaw(id: string, files: ReadonlyArray<{ path: string; content: st
   return line;
 }
 
-function analyze(id: string, files: ReadonlyArray<{ path: string; content: string }>): WorkerResponse {
-  return JSON.parse(analyzeRaw(id, files)) as WorkerResponse;
+function analyze(
+  id: string,
+  files: ReadonlyArray<{ path: string; content: string }>,
+  env?: Readonly<Record<string, string>>,
+): WorkerResponse {
+  return JSON.parse(analyzeRaw(id, files, env)) as WorkerResponse;
+}
+
+/** An ordinary file next to the deep ones: it must still be analyzed. */
+const FLAT_FILE = { path: "Flat/Flat.cs", content: "namespace Flat { class Shallow { void M() { } } }\n" };
+
+function depthLimitDiagnostics(response: WorkerResponse, relativePath: string): WorkerResponse["diagnostics"] {
+  return (response.diagnostics ?? []).filter(
+    (diag) => diag.relativePath === relativePath && diag.message.includes("declaration nesting depth exceeded the 1000 limit"),
+  );
 }
 
 function allEmittedNames(response: WorkerResponse): string[] {
@@ -119,6 +146,70 @@ describe.skipIf(!dotnetAvailable)("roslyn-worker emitted text bounds (F9 / F29)"
     expect((response.nodes ?? []).some((node) => node.qualifiedName.endsWith("Deep"))).toBe(false);
     expect(longest(allEmittedNames(response))).toBeLessThanOrEqual(MAX_NAME);
   }, 120_000);
+
+  it("F29: a file whose declarations nest deeper than the limit, dotted namespace parts included, is removed before compiling", () => {
+    // Roslyn builds and completes namespace and type declarations recursively
+    // without a stack guard. Nested declarations and a dotted namespace name
+    // (each part is a nested namespace symbol) both crashed the worker.
+    const depth = 8000;
+    const response = analyze(
+      "declaration-depth",
+      [
+        { path: "Deep/Namespaces.cs", content: `${"namespace a { ".repeat(depth)}class Deep { }${" }".repeat(depth)}\n` },
+        { path: "Deep/Dotted.cs", content: `namespace ${"a.".repeat(depth - 1)}a { class Deep { } }\n` },
+        FLAT_FILE,
+      ],
+      TWO_PROCESSORS,
+    );
+    expect(response.status).toBe("partial");
+    for (const relativePath of ["Deep/Namespaces.cs", "Deep/Dotted.cs"]) {
+      const diagnostics = depthLimitDiagnostics(response, relativePath);
+      expect(diagnostics, relativePath).toHaveLength(1);
+      expect(diagnostics?.[0]?.code).toBe("ADAPTER_INTERNAL");
+      expect(diagnostics?.[0]?.message).toContain("removed from the analysis set");
+      expect((response.nodes ?? []).some((node) => node.relativePath === relativePath), relativePath).toBe(false);
+    }
+    expect((response.nodes ?? []).some((node) => node.qualifiedName === "Flat.Shallow")).toBe(true);
+  }, 300_000);
+
+  it("F29: the densest nesting the file size limit allows is removed before compiling", () => {
+    // 222,222 nested classes fill the 2,000,000-byte file limit. Even on the
+    // worker's 256 MB thread, Roslyn's declaration tree builder overflowed at
+    // about 106,000 levels (a crash on the worker's own thread, not a pool one).
+    const depth = 222_222;
+    const content = `${"class a{".repeat(depth)}${"}".repeat(depth)}\n`;
+    expect(Buffer.byteLength(content)).toBeLessThanOrEqual(2_000_000);
+    const response = analyze("densest-nesting", [{ path: "Deep/Classes.cs", content }, FLAT_FILE]);
+    expect(response.status).toBe("partial");
+    expect(depthLimitDiagnostics(response, "Deep/Classes.cs")).toHaveLength(1);
+    expect((response.nodes ?? []).some((node) => node.relativePath === "Deep/Classes.cs")).toBe(false);
+    expect((response.nodes ?? []).some((node) => node.qualifiedName === "Flat.Shallow")).toBe(true);
+  }, 300_000);
+
+  it("F29: deep expressions and type arguments are compiled in parallel without a crash", () => {
+    // Roslyn compiles in parallel on .NET thread-pool threads, and some of its
+    // recursion has no stack guard. With the default pool stack (1.5 MB on
+    // Windows and macOS), 8,000 chained calls, 1,000 nested lambdas and 8,000
+    // nested generic type arguments each overflowed a pool thread (first
+    // crashes measured at about 3,000, 216 and 768 levels); pool threads now
+    // get the worker's 256 MB stack. The lambdas stay at 1,000 because binding
+    // them takes super-linear time: 8,000 took over 200 s. Their declarations
+    // are shallow, so they stay in the analysis set.
+    const deep = 8000;
+    const lambdas = 1000;
+    const response = analyze(
+      "parallel-depth",
+      [
+        { path: "Deep/Chain.cs", content: `class Chain { Chain a() => this; void M() { this${".a()".repeat(deep)}; } }\n` },
+        { path: "Deep/Lambda.cs", content: `class Lambda { System.Func<int> F = ${"() => ".repeat(lambdas)}1; }\n` },
+        { path: "Deep/Generic.cs", content: `class G<T> { } class Generic { ${"G<".repeat(deep)}int${">".repeat(deep)} F; }\n` },
+        FLAT_FILE,
+      ],
+      TWO_PROCESSORS,
+    );
+    const classes = (response.nodes ?? []).filter((node) => node.kind === "Class").map((node) => node.qualifiedName);
+    expect(classes).toEqual(expect.arrayContaining(["Chain", "Lambda", "Generic", "Flat.Shallow"]));
+  }, 300_000);
 
   it("F29: a long namespace prefix is shared by nested declarations as one bounded, distinct name each", () => {
     const content = [

@@ -7,8 +7,8 @@ namespace Causoryn.RoslynWorker;
  * Giriş noktası — satır-bazlı stdin/stdout JSON protokol döngüsü.
  *
  * Kırmızı çizgi (proje sözleşmesi 4): stdout'ta YALNIZCA protokol satırları
- * taşınır; her log satırı Console.Error (stderr) üzerinden yazılır. Girdi/
- * çıktı kodlaması BOM'suz UTF-8'dir; her yanıt tek satırdır (JSON içindeki
+ * taşınır; her log satırı Console.Error (stderr) üzerinden yazılır. stdin,
+ * stdout ve stderr kodlaması BOM'suz UTF-8'dir; her yanıt tek satırdır (JSON içindeki
  * yeni satırlar serileştirici tarafından \n olarak kaçırılır).
  *
  * Hata davranışı: bozuk JSON / doğrulama hatası → status:"error" yanıtı ve
@@ -20,7 +20,10 @@ namespace Causoryn.RoslynWorker;
  * AST'lerde stack tüketir. Ana döngü, geniş stack'li ayrı bir thread'de
  * koşar (WorkerAnalyzer'ın MAX_TRAVERSAL_DEPTH sert sınırıyla birlikte
  * iki katmanlı savunma — çöküş kanıtı: eski binary 5000 katmanlı ifadede
- * 0xC00000FD STATUS_STACK_OVERFLOW ile ölmüştü).
+ * 0xC00000FD STATUS_STACK_OVERFLOW ile ölmüştü). Roslyn compiles in parallel
+ * on thread-pool threads; the runtimeconfig gives them the same 256 MB stack
+ * (System.Threading.DefaultStackSize, set in Causoryn.RoslynWorker.csproj,
+ * security finding F29).
  */
 public static class Program
 {
@@ -29,6 +32,15 @@ public static class Program
 
     public static int Main()
     {
+        // stderr is BOM-less UTF-8 like stdout. .NET would otherwise encode it
+        // in the console's code page (Windows) or the locale's charset (Linux,
+        // macOS), where the log's "—" has no byte and becomes "-" (code page
+        // 437 or 857, ISO-8859-1): the same log on every machine.
+        Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
+        {
+            AutoFlush = true,
+        });
+
         // 256 MB: Roslyn guard'lı derinlik istisnası (InsufficientExecutionStackException)
         // fırlatmadan önce mümkün olduğunca derine inmeye çalışır; büyük stack
         // makul derinliklerde istisnasız çalışmayı sağlar, üstünde ise worker
