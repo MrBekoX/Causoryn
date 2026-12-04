@@ -80,11 +80,16 @@ Sınırlar sabittir (protokol v1'de istekte yapılandırılamaz) ve aynı girdiy
 deterministik davranışı korur. Çalışma zamanı ayrıca parser/gezinme için
 geniş stack'li thread kullanır; AST gezinme derinliği 1000'i aşan alt
 ağaçlar atlanır ve dosya başına bir kez `ADAPTER_INTERNAL` tanısı + uyarı
-verilir (analiz `partial` olur — süreç StackOverflow ile ölmez). The Phase-1
-declaration walk (namespaces, types and their members) has the same
-1000-level limit: deeper declarations are skipped, and the file gets its own
-`ADAPTER_INTERNAL` diagnostic (`declaration nesting depth exceeded the 1000
-limit; deeper declarations were skipped`) plus one warning, once per file.
+verilir (analiz `partial` olur — süreç StackOverflow ile ölmez). Declarations
+(namespaces, types and their members) have the same 1000-level limit, checked
+right after parsing; each part of a dotted namespace name counts as one level.
+A file that nests deeper is removed from the analysis set before compiling: it
+gets one `ADAPTER_INTERNAL` diagnostic (`declaration nesting depth exceeded the
+1000 limit; the file was removed from the analysis set`) plus one warning, and
+the response is `partial`. Roslyn builds declarations with recursion that has
+no stack guard. Roslyn compiles in parallel on thread-pool threads; the
+worker's runtimeconfig gives every runtime thread the same 256 MB stack as the
+main loop (`System.Threading.DefaultStackSize`).
 
 ### Referans keşfi (otomatik)
 

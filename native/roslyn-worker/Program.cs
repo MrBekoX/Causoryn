@@ -20,7 +20,10 @@ namespace Causoryn.RoslynWorker;
  * AST'lerde stack tüketir. Ana döngü, geniş stack'li ayrı bir thread'de
  * koşar (WorkerAnalyzer'ın MAX_TRAVERSAL_DEPTH sert sınırıyla birlikte
  * iki katmanlı savunma — çöküş kanıtı: eski binary 5000 katmanlı ifadede
- * 0xC00000FD STATUS_STACK_OVERFLOW ile ölmüştü).
+ * 0xC00000FD STATUS_STACK_OVERFLOW ile ölmüştü). Roslyn compiles in parallel
+ * on thread-pool threads; the runtimeconfig gives them the same 256 MB stack
+ * (System.Threading.DefaultStackSize, set in Causoryn.RoslynWorker.csproj,
+ * security finding F29).
  */
 public static class Program
 {

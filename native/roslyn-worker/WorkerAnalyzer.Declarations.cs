@@ -33,11 +33,78 @@ public static partial class WorkerAnalyzer
     }
 
     /**
+     * Declaration nesting check run right after parsing (security finding
+     * F29). Roslyn builds and completes namespace and type declarations
+     * recursively without a stack guard: the densest nesting a 2,000,000-byte
+     * file allows (222,222 nested classes) overflowed even the worker's 256 MB
+     * stack. Levels are counted as WalkMember counts them (the members of a
+     * top-level declaration are at level 1), except that a dotted namespace
+     * name counts one level per part, because `namespace A.B.C` declares three
+     * nested namespace symbols. Iterative, so the check itself cannot overflow
+     * the stack. Returns the first declaration found beyond MaxTraversalDepth,
+     * or null.
+     */
+    private static SyntaxNode? FirstMemberBeyondDeclarationLimit(SyntaxNode root)
+    {
+        if (root is not CompilationUnitSyntax unit)
+        {
+            return null;
+        }
+
+        var pending = new Stack<(SyntaxList<MemberDeclarationSyntax> Members, int Depth)>();
+        pending.Push((unit.Members, 0));
+        while (pending.Count > 0)
+        {
+            var (members, depth) = pending.Pop();
+            foreach (var member in members)
+            {
+                if (depth > MaxTraversalDepth)
+                {
+                    return member;
+                }
+
+                switch (member)
+                {
+                    case BaseNamespaceDeclarationSyntax ns:
+                        // The innermost part of a dotted name is a level of its own.
+                        var parts = NamespaceNameParts(ns.Name);
+                        if (depth + parts - 1 > MaxTraversalDepth)
+                        {
+                            return ns;
+                        }
+
+                        pending.Push((ns.Members, depth + parts));
+                        break;
+
+                    case TypeDeclarationSyntax type:
+                        pending.Push((type.Members, depth + 1));
+                        break;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static int NamespaceNameParts(NameSyntax name)
+    {
+        var parts = 1;
+        for (var current = name; current is QualifiedNameSyntax qualified; current = qualified.Left)
+        {
+            parts++;
+        }
+
+        return parts;
+    }
+
+    /**
      * Declaration walk (security finding F29): limited to MaxTraversalDepth
      * levels like WalkMemberHierarchies and VisitNode, with one diagnostic per
-     * file. A namespace's prefix is composed once (capped, CapText) and shared
-     * by all of its children, so a deep nesting keeps one bounded prefix per
-     * level instead of a growing copy per child.
+     * file. FirstMemberBeyondDeclarationLimit already removes every file that
+     * nests deeper, so this limit is a second layer that keeps the walk bounded
+     * on its own. A namespace's prefix is composed once (capped, CapText) and
+     * shared by all of its children, so a deep nesting keeps one bounded prefix
+     * per level instead of a growing copy per child.
      */
     private static void WalkMember(
         SourceEntry entry,

@@ -127,6 +127,23 @@ public static partial class WorkerAnalyzer
                 continue;
             }
 
+            // Security finding F29: a file whose declarations nest deeper than
+            // the limit never reaches the compiler (FirstMemberBeyondDeclarationLimit).
+            var beyondLimit = FirstMemberBeyondDeclarationLimit(tree.GetRoot());
+            if (beyondLimit is not null)
+            {
+                var lineSpan = tree.GetLineSpan(beyondLimit.Span);
+                parseDiagnostics.Add(new DiagnosticOut
+                {
+                    RelativePath = relativePath,
+                    Code = "ADAPTER_INTERNAL",
+                    Message = $"declaration nesting depth exceeded the {MaxTraversalDepth.ToString(CultureInfo.InvariantCulture)} limit; the file was removed from the analysis set",
+                    Line = lineSpan.IsValid ? lineSpan.StartLinePosition.Line + 1 : 0,
+                });
+                warnings.Add($"declaration depth limit exceeded: {relativePath} (file removed from the analysis set)");
+                continue;
+            }
+
             entries.Add(new SourceEntry(relativePath, Sha256Hex(file.Content), tree));
         }
 

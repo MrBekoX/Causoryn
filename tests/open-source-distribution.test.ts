@@ -1028,6 +1028,12 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
       expect(files).toContain("native/roslyn-worker/Causoryn.RoslynWorker.dll");
       expect(files).toContain("native/roslyn-worker/Causoryn.RoslynWorker.deps.json");
       expect(files).toContain("native/roslyn-worker/Causoryn.RoslynWorker.runtimeconfig.json");
+      // Security finding F29: the shipped worker gives Roslyn's parallel-compile
+      // threads the same 256 MB stack as its main loop.
+      const roslynRuntimeConfig = JSON.parse(
+        readFileSync(path.join(unpackedPkg, "native", "roslyn-worker", "Causoryn.RoslynWorker.runtimeconfig.json"), "utf8"),
+      ) as { runtimeOptions?: { configProperties?: Record<string, unknown> } };
+      expect(roslynRuntimeConfig.runtimeOptions?.configProperties?.["System.Threading.DefaultStackSize"]).toBe(268_435_456);
       expect(files).toContain("native/roslyn-worker/Microsoft.CodeAnalysis.dll");
       expect(files).toContain("native/roslyn-worker/Microsoft.CodeAnalysis.CSharp.dll");
       expect(files).toContain("skills/causoryn/SKILL.md");
