@@ -1,8 +1,8 @@
 {
   "name": "causoryn-monorepo",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
-  "_versionDecision": "2026-12-02: 0.5.1 pre-1.0 patch release (1.0.0 is not declared). Patch bump because only the internal module layout changed (TS-Native Onion migration, ADR-014); MCP tool names and schemas, CLI flags, host manifests and the envelope schemaVersion are unchanged, and no setup that 0.5.0 accepted is refused. See CHANGELOG.md. Must stay equal to SERVER_VERSION.",
+  "_versionDecision": "2026-12-04: 0.5.2 pre-1.0 patch release (1.0.0 is not declared). Patch bump because only fixes changed: the causoryn doctor cargo probe no longer lets rustup install a toolchain, the published type declarations no longer import a private workspace package, and the architecture rules now run on the real import graph; MCP tool names and schemas, CLI flags, host manifests and the envelope schemaVersion are unchanged, and no setup that 0.5.1 accepted is refused. See CHANGELOG.md. Must stay equal to SERVER_VERSION.",
   "description": "Causoryn: a local, deterministic code-analysis MCP engine that runs no LLM.",
   "type": "module",
   "license": "MIT",
