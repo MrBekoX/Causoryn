@@ -47,8 +47,16 @@ export const DOCTOR_PROBE_ENV_ALLOWLIST = [
 
 /**
  * Probe environment: allowlisted variables only, plus the same Go toolchain
- * pinning the Go adapter uses (`GOTOOLCHAIN=local`, `GOENV=off`, `GOWORK=off`)
- * and, on win32, `NoDefaultCurrentDirectoryInExePath=1`.
+ * pinning the Go adapter uses (`GOTOOLCHAIN=local`, `GOENV=off`, `GOWORK=off`),
+ * `RUSTUP_AUTO_INSTALL=0` and, on win32, `NoDefaultCurrentDirectoryInExePath=1`.
+ *
+ * `RUSTUP_AUTO_INSTALL=0`: a rustup proxy (`cargo`) whose default toolchain is
+ * not installed in `RUSTUP_HOME` would otherwise download and install it
+ * (rustup's default is `1`). Homebrew's rustup sets a fallback default of
+ * `stable`, so with an empty `RUSTUP_HOME` the probe started a download that
+ * outlasted the 5 s timeout and wrote a toolchain under the home directory.
+ * With the variable set, the proxy exits with "toolchain ... is not
+ * installed" and the toolchain reports `absent`.
  */
 export function buildDoctorProbeEnv(
   sourceEnv: NodeJS.ProcessEnv = process.env,
@@ -64,6 +72,7 @@ export function buildDoctorProbeEnv(
   env["GOTOOLCHAIN"] = "local";
   env["GOENV"] = "off";
   env["GOWORK"] = "off";
+  env["RUSTUP_AUTO_INSTALL"] = "0";
   return withoutCwdExecutableSearch(env);
 }
 

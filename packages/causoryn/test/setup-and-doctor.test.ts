@@ -1043,6 +1043,17 @@ describe("doctor (strictly read-only health check + injectable toolchain seam + 
     expect(filtered["RUSTC_WRAPPER"]).toBeUndefined();
   });
 
+  it("turns off rustup toolchain auto-install in buildDoctorProbeEnv, whatever the ambient value", () => {
+    // A rustup proxy whose default toolchain is not installed (Homebrew's
+    // rustup ships `default_toolchain = "stable"` as a fallback setting)
+    // would otherwise download and install it during the read-only probe.
+    for (const ambient of [undefined, "1", "0"]) {
+      const env: NodeJS.ProcessEnv = { PATH: "/usr/bin:/bin", HOME: "/tmp/fake-home" };
+      if (ambient !== undefined) env["RUSTUP_AUTO_INSTALL"] = ambient;
+      expect(buildDoctorProbeEnv(env)["RUSTUP_AUTO_INSTALL"]).toBe("0");
+    }
+  });
+
   it("rejects non-regular / symlink config or backup targets fail-closed and preserves restrictive file modes", async () => {
     const sandbox = createTempDir("setup-perms-and-symlinks");
     const fakeHome = path.join(sandbox, "home");
