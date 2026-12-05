@@ -12,7 +12,7 @@ Go language adapter managing the `native/go-worker` (`go/parser` + `go/ast`) sid
 
 ### Key Modules
 
-- `src/analyzer.ts`, `src/node-span.ts`, `src/types.ts` — `analyzeGoWorkspace`, ID-less `createSnapshot` input mapping, capability honesty (`symbolResolution: false`), and L0/L1 fallback.
+- `src/analyzer.ts`, `src/node-span.ts`, `src/types.ts` — `analyzeGoWorkspace`, ID-less `createSnapshot` input mapping, capability honesty (`symbolResolution: false`, `importEdges: true`; the catalog-checked mapping passes `Test`, `TESTS`, `IMPORTS` and `INHERITS` through unchanged), and L0/L1 fallback.
 - `src/worker-process.ts` — `runGoWorkerAnalyze` managing `go run ./cmd/worker` or prebuilt binary mode (`CAUSORYN_GO_WORKER_BIN`), Go env isolation, and Win32 process-tree termination.
 
 ---
@@ -51,6 +51,8 @@ If the worker fails to start, crashes, times out, exceeds the 64 MiB response/st
 | External package call (import-based, including chained calls) | `heuristic` -> `UnknownExternal` |
 | Unique method name (`x.M()`, `x.field.M()`) | `heuristic` |
 | Ambiguous method name or unresolved selector | `unresolved` -> `UnknownExternal` |
+
+**Graph facts (WP3-Go):** `capabilities.importEdges` is `true`. The worker also emits `Test` nodes and `TESTS` edges for `go test` unit tests and fuzz targets (`TestXxx(*testing.T)` / `FuzzXxx(*testing.F)` in `_test.go` files; the `TESTS` edge keeps the resolution of the call), file-level `IMPORTS` edges (`verified` only for exact `go.mod` module-path matches to analyzed package directories; standard-library, third-party and go.mod-less matches are `heuristic`) and `INHERITS` edges for struct/interface embedding. No `IMPLEMENTS` (interface satisfaction needs `go/types`). Rules and limits: `native/go-worker/PROTOCOL.md`, "Graph facts".
 
 **L3 routes:** `http.HandleFunc`/`Handle` (`*` method) and gin/echo/chi HTTP verb registrations (`GET`/`POST`/..., case-insensitive) emit `Endpoint` nodes and `ROUTES_TO` edges (named handlers `verified`, selector handlers per the table above, func-literal handlers preserve `Endpoint` with a warning and no edge).
 
