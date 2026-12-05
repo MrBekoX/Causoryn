@@ -98,9 +98,34 @@ function findingOf(
 /* ekleme + zorunluluk gevşemesi → backward-safe                       */
 /* ------------------------------------------------------------------ */
 
+/**
+ * WP1 (gate 7a): the v2 fixture removes the required `currency` from the `Order`
+ * RESPONSE schema ("breaking_candidate malzemesi"). Response bodies are now
+ * compared, so the real fixture pair is no longer a purely backward-safe
+ * scenario. The positive scenario is kept on the same fixture with ONLY that
+ * response material restored (`currency` back in Order): every assertion below
+ * is the original one, run against that variant. The real pair is asserted in
+ * the "gate 7a" block that follows.
+ */
+function restoreOrderCurrency(v2Text: string): string {
+  const normalized = v2Text.replace(/\r\n/gu, "\n");
+  const restored = normalized
+    .replace("required: [id, amount]\n", "required: [id, amount, currency]\n")
+    .replace(
+      "        amount:\n          type: number\n    OrderList:",
+      "        amount:\n          type: number\n        currency:\n          type: string\n    OrderList:",
+    );
+  if (restored === normalized) throw new Error("fixture shape changed: Order block not found");
+  return restored;
+}
+
 describe("checkContractCompatibility — pozitif (backward-safe)", () => {
   const base = discoverOpenApiContracts("w_drift", "openapi.yaml", readFixture("openapi.yaml"));
-  const target = discoverOpenApiContracts("w_drift", "openapi-v2.yaml", readFixture("openapi-v2.yaml"));
+  const target = discoverOpenApiContracts(
+    "w_drift",
+    "openapi-v2.yaml",
+    restoreOrderCurrency(readFixture("openapi-v2.yaml")),
+  );
   const report = checkContractCompatibility(base, target);
 
   it("POST /orders çifti backward-safe; her bulguda kural adı + eski/yeni satır kanıtı var", () => {
@@ -147,6 +172,40 @@ describe("checkContractCompatibility — pozitif (backward-safe)", () => {
     expect(JSON.stringify(again)).toBe(JSON.stringify(report));
     // saflık: girdi adayları mutasyona uğramaz
     expect(() => JSON.parse(JSON.stringify(base))).not.toThrow();
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Gate 7a (WP1): the REAL v1 → v2 fixture pair now exposes the        */
+/* response-side break the fixture documents (Order loses `currency`). */
+/* ------------------------------------------------------------------ */
+
+describe("checkContractCompatibility — gerçek fixture çifti: yanıt gövdesi sapması (gate 7a)", () => {
+  const base = discoverOpenApiContracts("w_drift", "openapi.yaml", readFixture("openapi.yaml"));
+  const target = discoverOpenApiContracts("w_drift", "openapi-v2.yaml", readFixture("openapi-v2.yaml"));
+  const report = checkContractCompatibility(base, target);
+
+  it("POST /orders: istek tarafı bulguları backward-safe kalır, 201 yanıtından currency silinmesi breaking_candidate", () => {
+    const evaluation = report.evaluations.find((entry) => entry.matchKey === "POST /orders") as ContractPairEvaluation;
+    expect(findingOf(evaluation, "optional-property-added", "note")?.classification).toBe("backward-safe");
+    expect(findingOf(evaluation, "required-property-relaxed", "currency")?.classification).toBe("backward-safe");
+    const removed = findingOf(evaluation, "response-property-removed", "currency");
+    expect(removed?.classification).toBe("breaking_candidate");
+    expect(removed?.summary).toContain("201");
+    expect(evaluation.classification).toBe("breaking_candidate");
+  });
+
+  it("GET /orders/{orderId}: istek tarafı aynı, 200 yanıtı currency'yi kaybettiği için artık unchanged değil", () => {
+    const evaluation = report.evaluations.find(
+      (entry) => entry.matchKey === "GET /orders/{orderId}",
+    ) as ContractPairEvaluation;
+    expect(evaluation.changeKind).toBe("modified");
+    expect(findingOf(evaluation, "response-property-removed", "currency")?.classification).toBe("breaking_candidate");
+  });
+
+  it("rapor toplam sınıflaması breaking_candidate ve deterministik", () => {
+    expect(report.classification).toBe("breaking_candidate");
+    expect(JSON.stringify(checkContractCompatibility(base, target))).toBe(JSON.stringify(report));
   });
 });
 
@@ -293,8 +352,9 @@ describe("checkContractCompatibility — SQL fixture drift (gerçek keşif)", ()
     expect(findingOf(pair, "required-property-removed", "amount")).toBeUndefined();
     // ADD COLUMN note → backward-safe ekleme
     expect(findingOf(pair, "optional-property-added", "note")?.classification).toBe("backward-safe");
-    // RENAME tanıma dilimi: sınıflandırma TŞ'de yok → unknown (uydurma yok)
-    expect(findingOf(pair, "column-renamed", "amount")?.classification).toBe("unknown");
+    // Gate 7c (WP1): a RENAME removes the old name for existing readers → breaking_candidate
+    // (it used to be "unknown"; unknown remains only when the target name cannot be read).
+    expect(findingOf(pair, "column-renamed", "amount")?.classification).toBe("breaking_candidate");
   });
 });
 
