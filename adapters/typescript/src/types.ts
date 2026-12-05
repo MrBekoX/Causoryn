@@ -23,8 +23,11 @@ import type {
 /** Adapter çıktılarında sabit analyzer kimliği (TŞ §8 Evidence.analyzerId). */
 export const TS_ADAPTER_ANALYZER_ID = "ts-adapter";
 
-/** Paket sürümü; Evidence.analyzerVersion'a yazılır. */
-export const TS_ADAPTER_VERSION = "0.1.0";
+/**
+ * Analyzer version; written to Evidence.analyzerVersion and into the `fp4` fingerprint.
+ * 0.2.0 (WP9c): `attributes.cyclomatic` on Function/Method/Test nodes.
+ */
+export const TS_ADAPTER_VERSION = "0.2.0";
 
 /** Adapter'a verilen tek kaynak dosya (bellek-içi, salt-okunur). */
 export interface TsAdapterSourceFile {

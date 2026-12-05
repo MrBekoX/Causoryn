@@ -254,9 +254,37 @@ export const DeletePreviewDataSchema = z.strictObject({
   limits: PreviewLimits,
 });
 
+export const ComplexityDataSchema = z.strictObject({
+  mode: z.literal("complexity"),
+  snapshotId: z.string(),
+  /** The value is a metric, not a quality verdict. */
+  notice: z.string(),
+  /** Highest cyclomatic value first, then qualified name, path, line and symbol ID. */
+  rows: z.array(
+    z.strictObject({
+      symbolId: z.string(),
+      qualifiedName: z.string(),
+      kind: z.string(),
+      path: z.string().optional(),
+      line: Count.optional(),
+      cyclomatic: z.number().int().min(1),
+    }),
+  ),
+  /** Counted over the whole scope. `functionsWithoutMetric` are never listed as a zero. */
+  totals: z.strictObject({
+    functionsWithMetric: Count,
+    functionsWithoutMetric: Count,
+    aboveThreshold: Count,
+  }),
+  truncated: z.boolean(),
+  truncatedBy: z.array(z.string()),
+  limits: z.strictObject({ minCyclomatic: Count, maxResults: Count }),
+});
+
 export const InsightsDataSchema = z.union([
   DeadCodeDataSchema,
   DependenciesDataSchema,
   RenamePreviewDataSchema,
   DeletePreviewDataSchema,
+  ComplexityDataSchema,
 ]);

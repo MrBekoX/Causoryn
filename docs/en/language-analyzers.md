@@ -2,7 +2,7 @@
 
 > **Language:** [Türkçe](../language-analyzers.md) | **English** · [Documentation Hub](README.md)
 >
-> **Status:** reflects Causoryn 0.5.3 (pre-1.0). Internal analyzer versions remain `0.1.0` (see §6).
+> **Status:** reflects Causoryn 0.5.3 (pre-1.0) plus the cyclomatic-complexity metric (§7). Internal analyzer versions track extraction semantics, not package releases (see §6.2).
 >
 > **Source modules:** `packages/indexing/src/{index.ts,index-service.ts,job-manager.ts,inventory.ts,fingerprint.ts}`, `packages/workspace/src/ignore-matcher.ts`, `packages/mcp-server/src/{services.ts,workspace-ignore-discovery.ts}`, `packages/sidecar-ipc/src/index.ts`, `adapters/typescript/src/{analyzer.ts,tsconfig-loader.ts}`, `adapters/{csharp-roslyn,python,go,rust}/src/*`, `native/{roslyn-worker,python-worker,go-worker,rust-worker}`.
 
@@ -18,7 +18,7 @@ Polyglot indexing merges pathless external or virtual nodes that share an ID acr
 
 | Language | `analyzerId` (`version`) | Execution model | `astParse` | `symbolResolution` | `frameworkLinkers` (routes & tests) | Emitted edge kinds |
 |---|---|---|---|---|---|---|
-| **TypeScript / JavaScript** | `ts-adapter` (`0.1.0`) | In-process TypeScript Compiler API `5.9.3` (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs`; `allowJs: true`, `checkJs: false`, `jsx: Preserve`) | `L1` | `L2` (`TypeChecker`; ESM + CommonJS; CHA) | `express+nextjs` + generic `<x>.<verb>` routes + BDD `Test` nodes / `TESTS` edges | `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `IMPLEMENTS`, `ROUTES_TO`, `TESTS` |
+| **TypeScript / JavaScript** | `ts-adapter` (`0.2.0`) | In-process TypeScript Compiler API `5.9.3` (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs`; `allowJs: true`, `checkJs: false`, `jsx: Preserve`) | `L1` | `L2` (`TypeChecker`; ESM + CommonJS; CHA) | `express+nextjs` + generic `<x>.<verb>` routes + BDD `Test` nodes / `TESTS` edges | `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `IMPLEMENTS`, `ROUTES_TO`, `TESTS` |
 | **C# / .NET** | `roslyn-worker` (`0.2.0`) | Sidecar: `adapters/csharp-roslyn` ↔ `native/roslyn-worker` (`dotnet exec`) | `L1` | `L2` (Roslyn `SemanticModel`; CHA) | `aspnet-core-route-attributes (L3)` (controller `[Route]`/`[Http*]` + Minimal API `MapGet`/…) | `CONTAINS`, `CALLS`, `IMPORTS`, `INHERITS`, `IMPLEMENTS`, `ROUTES_TO`, `TESTS` (`importEdges: true`; `Test` nodes from xUnit/NUnit/MSTest attributes); `attributes.cyclomatic` (cyclomatic complexity, 1..100000) on `Function`/`Method`/`Test` nodes that have a body |
 | **Python** | `python-worker` (`0.2.0`) | Sidecar: `adapters/python` ↔ `native/python-worker/worker.py` | `L1` | `L2` (lexical/class scope; no type inference) | `decorator-route-pattern (L3)` (FastAPI/Starlette `@app.get`/… + Flask `@app.route`) | `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `ROUTES_TO`, `TESTS` (`importEdges: true`); `attributes.cyclomatic` (cyclomatic complexity, 1..100000) on `Function`/`Method`/`Test` nodes that have a body |
 | **Go** | `go-worker` (`0.2.0`) | Sidecar: `adapters/go` ↔ `native/go-worker/cmd/worker` | `L1` | `heuristic-only (no semantic L2)` (`symbolResolution: false`, no `go/types`) | `http-router-registration (L3)` (`net/http` `Handle`/`HandleFunc` + gin/echo/chi) | `CONTAINS`, `CALLS`, `ROUTES_TO`, `IMPORTS`, `INHERITS` (struct/interface embedding), `Test` nodes + `TESTS` (`importEdges: true`) |
@@ -51,6 +51,7 @@ The Go label `heuristic-only (no semantic L2)` is the literal runtime string.
 - **Monorepo workspaces:** in-root `package.json` manifests (`name`, `exports`, `types`, `main`, `workspaces`; up to 256 manifests, scan depth 4) let workspace package imports such as `@scope/pkg` and subpath exports resolve to in-memory workspace sources. Symlinks that escape the root are rejected. The root `workspaces` include and exclude patterns are de-duplicated and capped at 256 (warning past the cap), pattern expansion stops once 256 manifest candidates are found, and one discovery run lists at most 2,048 distinct directories (one warning when the budget is spent).
 - **Class Hierarchy Analysis:** `TypeChecker`-resolved `INHERITS` (`class A extends B`, `interface X extends Y`) and `IMPLEMENTS` (`class A implements C`) edges; impact analysis and `causoryn_preflight_change` follow them.
 - **Incremental reuse:** incremental runs pass the previous `ts.Program` as `oldProgram` and combine it with the `file_facts` early-cutoff cache (see [Architecture Overview](architecture.md)).
+- **Cyclomatic complexity:** `Function`, `Method` and `Test` nodes with a body carry `attributes.cyclomatic` (definition and counting rules in [§7](#7-cyclomatic-complexity-attributescyclomatic)). The count runs over the AST that is already parsed, once per file after every other phase, so it adds no second parse and never changes an edge. A nested `Function`, `Method` or `Test` node keeps its own decision points and the enclosing node does not count them; everything else nested (callbacks, `Handler` nodes for variable-bound arrow functions, accessors, constructors, local classes) counts toward the enclosing node.
 - **Input bounds:** every program source file (bundled `lib*.d.ts` files excepted) is screened with an iterative nesting check before the parser, binder and checker see it. A file nested deeper than `MAX_SYNTAX_NESTING_DEPTH` (500 levels of what TypeScript handles recursively: among binary operators only `&&`, `||`, `??`, their assignment forms and destructuring assignments count, while comma, plain assignment, exponent, arithmetic, bitwise and comparison chains do not, so the `exports.a = exports.b = … = void 0` header of tsc/Babel CommonJS output is analysed normally; member and call chains and other nesting still count), or one whose parse overflows the stack, reaches the program as an empty module and is indexed at file level only, with an `ADAPTER_LIMIT` diagnostic (also on incremental runs); such a declaration file outside the analyzed sources only gets a warning. If creating the type checker still throws, every source is indexed at file level with an `ADAPTER_INTERNAL` diagnostic instead of the run failing. Qualified names longer than 512 characters (`MAX_QUALIFIED_NAME_CHARS`; File nodes excepted) are cut to a 200-character head plus `...<N chars, sha256 <16 hex>>`; shorter names, and therefore existing outputs, are unchanged. The analysis phases that walk whole files (calls and routes, heritage clauses, Express detection and route collection, `describe` / `it` test extraction) use an explicit stack, so long chains cannot overflow a phase either; a test file with a very long comma or assignment chain keeps its `Test` nodes whatever the stack size of the thread it is analysed on.
 
 ### 2.2 Confined `tsconfig.json` / `jsconfig.json` Loader (`tsconfig-loader.ts`)
@@ -177,7 +178,7 @@ When `dotnet`, `python`, `go`, or `cargo` is missing, crashes, or times out, the
 `packages/indexing/src/fingerprint.ts` computes the positional `fp4` fingerprint so persisted snapshots and `file_facts` are not reused across toolchain or reference-pack changes. `fp4` replaces `fp3` (0.3.0): the Go, Python, C# and Rust sidecars now emit `Test` nodes, `TESTS`, `IMPORTS` and (where the language has them) `INHERITS` / `IMPLEMENTS` edges, which changes analyzer output, so no index run reuses snapshots or `file_facts` written under `fp3`: a full run analyses every file again, and an incremental run (`runIncrementalIndex`, `runIncrementalIndexAsync`, the index job manager and the watcher that call them, and the reuse of a peer's snapshot) falls back to a full run when the latest snapshot carries another schema version, analyzer version or option hash, instead of reporting it unchanged or carrying its `file_facts` over (`fp3` itself replaced `fp2`: real TypeScript declaration spans, ESM/CJS module-format detection and the English evidence text):
 
 ```text
-fp4|ts-adapter@0.1.0|roslyn-worker@0.2.0|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
+fp4|ts-adapter@0.2.0|roslyn-worker@0.2.0|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
    [|python-worker@0.2.0|pystate=<status>|pyopts=<sha256-16>]
    [|go-worker@0.2.0|gostate=<status>|goopts=<sha256-16>]
    [|rust-worker@0.2.0|ruststate=<status>|rustopts=<sha256-16>]
@@ -188,13 +189,47 @@ fp4|ts-adapter@0.1.0|roslyn-worker@0.2.0|refpack=<pack>@<version>@<tfm>;...|refs
 - **Incremental runs:** before an incremental or no-change run reuses the latest snapshot or its `file_facts`, it compares the stored fingerprint with the one it would write, ignoring only the segments that depend on what the workers did at run time (`refpack=`, `refsrc=` and the `*state=` segments). A snapshot with the same schema version, analyzer versions and option hashes keeps the cheap paths (no-change reuse, per-file early cutoff); any other snapshot is replaced by a full run under the current fingerprint.
 - **Invalidation:** the snapshot ID hashes `[workspaceId, revision.id, revision.sequence, configHash, analyzerFingerprint, contentHash]`, so installing a missing toolchain (`worker-unavailable` → `ready`) or changing .NET reference packs yields a new fingerprint and a fresh build.
 
-### 6.2 Why Internal Analyzer Versions Stay at `0.1.0`
+### 6.2 Internal Analyzer Versions Track Extraction Semantics
 
-The package and MCP server versions follow releases (0.3.0), but `ts-adapter`, `roslyn-worker`, `python-worker`, `go-worker`, and `rust-worker` (and `native/rust-worker/Cargo.toml`) stay at `0.1.0`:
+The package and MCP server versions follow releases, but the analyzer versions (`ts-adapter`, `roslyn-worker`, `python-worker`, `go-worker`, `rust-worker`, and `native/rust-worker/Cargo.toml`) change only when what an analyzer emits changes:
 
 1. `analyzerVersion` is part of every evidence record (and therefore of evidence IDs) and of the `fp4` fingerprint.
 2. Bumping it on packaging-only releases, when extraction semantics and NDJSON `protocolVersion: "1"` did not change, would invalidate every persisted graph and churn evidence hashes.
-3. Internal analyzer versions therefore track extraction semantics, independent of the package release.
+3. Internal analyzer versions therefore track extraction semantics, independent of the package release. The cyclomatic metric (§7) is such a change: `ts-adapter`, `roslyn-worker`, `python-worker`, `go-worker` and `rust-worker` (with `native/rust-worker/Cargo.toml`) went from `0.1.0` to `0.2.0` when they began to attach `attributes.cyclomatic`, so no snapshot or `file_facts` record written without the metric is reused and the next index run analyses every source file of these languages again. The fingerprint schema stays `fp4`: the version is one of its segments. The versions in the capability matrix (§1) are the current ones.
+
+---
+
+## 7. Cyclomatic Complexity (`attributes.cyclomatic`)
+
+Every analyzer attaches the same metric to the `Function`, `Method` and `Test` nodes it emits **with a body**. `causoryn_insights` mode `complexity` ranks them ([MCP Tool Contracts](tool-contracts.md)); the value is a metric, not a quality verdict.
+
+- **Value:** a JSON integer `1 <= n <= 100000`, equal to `1 + D`, where `D` is the number of decision points inside that node's own body. It is a pure function of the source text: the same file gives the same value on every platform. No other attribute is added, and existing ones (such as `sourceHash`) are unchanged.
+- **No body, no key:** abstract, interface, extern and declaration-only members, overload signatures and trait methods without a default body carry no `cyclomatic` key; the value is never `0` and never a guess. `causoryn_insights` counts such nodes (and nodes of a language whose analyzer does not count, or of a snapshot written before the metric existed) in `totals.functionsWithoutMetric` and adds one fixed warning.
+- **A node with several bodies:** bodies that form one unit (overloads with bodies, accessors, a redefinition, same-named methods in several impl blocks) give `1 + sum of D`, capped. Unrelated bodies that share a node only because of how it is named give the **max** of their own `1 + D`, so no node looks more complex than any of its bodies. TypeScript/JavaScript: bodies declared in the same scope (source file, block, module block, case clause, class body or object literal) with the same qualified name are a redefinition and add up (for example two `function dup` in one file, two same-named methods in one class, or two same-named methods in one object literal); the same name in different scopes (a local function or local class of the same name in two functions, or a method of the same name in two different object literals, which the adapter names without an owner) takes the max; every `Test` body is a unit of its own, so tests with the same title take the max.
+- **Cap and work budget:** a body whose value would exceed `100000`, or whose count exceeds a fixed per-body work budget (TypeScript/JavaScript: 2,000,000 visited syntax nodes), reports `100000`, with no diagnostic, no crash and no new error code. The count reuses the analyzer's existing parse; it never parses a file a second time.
+- **Fingerprint:** an analyzer whose output gained the metric raised its version string (§6.2), so snapshots without the metric are not reused. `cyclomatic` is excluded from the public-interface hash used for early cutoff: a body edit that only changes the value does not invalidate the files that depend on it. Graph comparisons (`causoryn_compare_architecture`, the graph diff of `causoryn_verify_change`) report a changed or newly added `cyclomatic` as an attribute change of the node.
+
+**Decision points (each occurrence counts once):**
+
+| Construct | Counts |
+|---|---|
+| `if` (each `if`, including `else if` / `elif`) | +1; a plain `else` adds nothing |
+| conditional expression (`a ? b : c`, Python `x if c else y`) | +1 |
+| loops: `for`, `for-in` / `for-of` / `foreach`, `while`, `do … while`, Go `for` (any form), Rust `loop` / `while` / `while let` / `for` | +1 each |
+| Python comprehension / generator `for` clause and each comprehension `if` clause | +1 each |
+| `case` / `switch` arm / `match` arm / Go `select` case, except the default arm (`default`, a wildcard-only `_` arm, `case _`) | +1 each; an arm with an `if` guard adds +1 more for the guard |
+| `catch` / `except` clause | +1 each; `finally` adds nothing |
+| short-circuit operators `&&`, `||` (TS/JS, C#, Go, Rust) and Python `and` / `or` | +1 per operator (Python `a and b and c` is one `BoolOp` with 3 values: +2) |
+| Rust `if let` / `let … else` | +1 |
+| C# `when` filter on `catch` / pattern `case … when` | +1 |
+
+**Not counted:** `?.`, `??`, `??=`, the `?:` Elvis operator, Rust `?`, Go `defer` / `go`, `goto` and labels, `break` / `continue` / `return`, `try` / `finally`, a plain `else`. A Go `if err != nil` is a normal `if` (+1).
+
+**Nested bodies:** decision points inside a nested function, method, lambda, closure, local function or class that the analyzer emits **as its own metric node** belong to that node, not to the enclosing one. Decision points inside a nested lambda or closure that is not such a node count toward the enclosing node. Several declarations merged into one node (the same qualified name in one file: sloppy-mode duplicate functions, an overload set) add up: `1 + sum(D)`.
+
+| Language | Nodes that carry the metric | Nested constructs that are their own node | Language notes |
+|---|---|---|---|
+| **TypeScript / JavaScript** | `Function` (function declarations, CommonJS `exports.x = function …`), `Method` (class, interface and object-literal members with an identifier name, and a class property that holds a function and is called), `Test` (the callback of a `describe` / `it` / `test` call) | A function declaration or a method with an identifier name is its own node wherever it sits, also inside another function; a `Test` callback is its own node, so the code between tests belongs to no node | Callbacks and variable-bound arrow functions (`Handler` nodes carry no metric) count toward the enclosing node, as do accessors, constructors and static blocks; a `Handler` or an accessor on its own is not ranked. Decision points in parameter defaults and decorators are outside the body and not counted. Only the `&&` and `||` tokens count: the assignment forms `&&=` and `||=` do not. Types (conditional types, type guards) are never counted |
 
 ---
 

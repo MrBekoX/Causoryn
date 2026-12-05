@@ -19,6 +19,7 @@ import {
   type TypeScriptIncrementalAnalysisRun,
 } from "./types.js";
 import { boundName, type SourceLanguage } from "./analyzer-primitives.js";
+import { CyclomaticTracker } from "./cyclomatic.js";
 
 export interface SourceEntry {
   readonly relativePath: string;
@@ -160,8 +161,17 @@ export class GraphAssembler {
   readonly nodes = new Map<string, NodeRecord>();
   readonly edges = new Map<string, EdgeRecord>();
   readonly warnings: string[] = [];
+  /** Body-carrying declarations of the Function/Method/Test nodes; `cyclomatic` is written from it once all phases ran. */
+  private readonly cyclomatic = new CyclomaticTracker<NodeRecord>();
   private readonly workspaceId: string;
   private readonly warningSeen = new Set<string>();
+
+  /** Writes `attributes.cyclomatic` on the Function/Method/Test nodes of one file (call after every node-creating phase). */
+  applyCyclomatic(relativePath: string): void {
+    this.cyclomatic.apply(relativePath, (record, cyclomatic) => {
+      record.node = { ...record.node, attributes: { ...record.node.attributes, cyclomatic } };
+    });
+  }
 
   constructor(workspaceId: string) {
     this.workspaceId = workspaceId;
@@ -171,7 +181,10 @@ export class GraphAssembler {
     return canonicalJson([kind, qualifiedName, relativePath ?? null]);
   }
 
-  /** Node kaydını getirir; yoksa oluşturur (dedupe nodeKey ile). */
+  /**
+   * Node kaydını getirir; yoksa oluşturur (dedupe nodeKey ile). `bodyOwner`: the declaration
+   * the node stands for (a Function/Method/Test node gets its cyclomatic value from its body).
+   */
   ensureNode(input: {
     kind: NodeKind;
     qualifiedName: string;
@@ -179,11 +192,15 @@ export class GraphAssembler {
     language?: string;
     attributes?: Record<string, unknown>;
     location?: SnapshotNodeInput["location"];
+    bodyOwner?: ts.Node;
   }): NodeRecord {
     const qualifiedName = input.kind === "File" ? input.qualifiedName : boundName(input.qualifiedName);
     const key = this.nodeKey(input.kind, qualifiedName, input.relativePath);
     const existing = this.nodes.get(key);
-    if (existing !== undefined) return withLocation(existing, input.location);
+    if (existing !== undefined) {
+      if (input.bodyOwner !== undefined) this.cyclomatic.track(existing, input.bodyOwner);
+      return withLocation(existing, input.location);
+    }
     const ref: NodeRef = {
       kind: input.kind,
       qualifiedName,
@@ -201,6 +218,7 @@ export class GraphAssembler {
       },
     };
     this.nodes.set(key, record);
+    if (input.bodyOwner !== undefined) this.cyclomatic.track(record, input.bodyOwner);
     return withLocation(record, input.location);
   }
 
