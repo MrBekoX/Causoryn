@@ -32,6 +32,7 @@ import {
   type IndexDiagnostic,
   type PreparedRun,
 } from "./index-service-types.js";
+import { csharpBuildInputs, type BuildInputFile } from "./build-inputs.js";
 import type { InventoryEntry } from "./inventory.js";
 
 export interface AdapterDispatchContext {
@@ -43,6 +44,8 @@ export interface AdapterDispatchContext {
   readonly rustSettings: RustIndexSettings;
   readonly hasExplicitRustWorkerDir: boolean;
   readonly analyzeCSharpFn: AnalyzeCSharpFunction;
+  /** Build files of an analyzed commit (history); undefined: the analyzers read the working tree. */
+  readonly buildInputs?: readonly BuildInputFile[];
 }
 
 /**
@@ -94,6 +97,7 @@ export function runCSharpAdapter(
       path: entry.relativePath,
       content: entry.content,
     })),
+    ...(ctx.buildInputs === undefined ? {} : { buildInputs: csharpBuildInputs(ctx.buildInputs) }),
     options: {
       dotnetCommand: ctx.csharpSettings.dotnetCommand,
       requestTimeoutMs: ctx.csharpSettings.requestTimeoutMs,

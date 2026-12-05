@@ -44,6 +44,16 @@ export function isWorkspacePackageJsonFile(relativePath: string): boolean {
   return !normalized.split("/").includes("node_modules");
 }
 
+/** Whether the TypeScript adapter analyzes the path (a TypeScript or JavaScript source). */
+export function isTypeScriptSourcePath(relativePath: string): boolean {
+  return TS_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
+}
+
+/** Whether the C# adapter analyzes the path. */
+export function isCSharpSourcePath(relativePath: string): boolean {
+  return CS_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
+}
+
 /** Uzantının dil pipeline kapsamında olup olmadığı (senkron + async ortak). */
 export function isLanguageSource(extension: string): boolean {
   return (

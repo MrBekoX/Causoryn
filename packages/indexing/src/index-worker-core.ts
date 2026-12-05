@@ -10,6 +10,7 @@ import {
 } from "@causoryn/graph";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
+import { buildInputNotesOf } from "./build-inputs.js";
 import { IndexingError } from "./errors.js";
 import {
   IndexService,
@@ -201,6 +202,7 @@ export async function runInventoryAnalysisTask(
     clock: () => task.fixedClockIso,
     limits: task.limits,
     inventorySource: () => Promise.resolve(task.entries),
+    ...(task.buildInputs === undefined ? {} : { buildInputs: task.buildInputs }),
   });
   const run = await service.runIndexAsync(
     task.rootPath,
@@ -212,6 +214,7 @@ export async function runInventoryAnalysisTask(
     analyzerFingerprint: run.snapshot.meta.analyzerFingerprint,
     fileCount: run.fileCount,
     warningCount: run.warnings.length,
+    buildInputNotes: task.buildInputs === undefined ? [] : buildInputNotesOf(run.warnings),
   };
 }
 

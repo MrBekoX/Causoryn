@@ -42,6 +42,7 @@ const RESULT: InventoryAnalysisResult = {
   analyzerFingerprint: "sidecar-stub",
   fileCount: 0,
   warningCount: 0,
+  buildInputNotes: [],
 };
 
 async function analyze(task: InventoryAnalysisTask): Promise<InventoryAnalysisResult> {

@@ -76,6 +76,7 @@ export type {
   WikiOutputDeny,
 } from "./io-ports.js";
 
+export { BUILD_INPUT_NOTE_PREFIX } from "./indexing-adapters.js";
 export type {
   AdapterDiagnostic,
   AdapterLanguage,
