@@ -43,6 +43,8 @@ The adapter never generates canonical IDs; output uses ID-less `SnapshotNodeInpu
 
 Detailed message schemas, limits, and resolution rules are documented in `native/python-worker/PROTOCOL.md`.
 
+- **Cyclomatic complexity (`analyzer` `0.2.0`):** every `Function`, `Method` and `Test` node that has a body carries `attributes.cyclomatic`, an integer `1..100000` (`1 + decision points inside the node's own body`; a nested `def`/`class` that is its own node keeps its own count; body-less declarations carry no key). The adapter maps it unchanged, so it reaches the published snapshot; the analyzer version `0.2.0` enters the fingerprint, so snapshots without the metric are not reused. Tests: `test/python-complexity.test.ts`, `tests/python-worker-complexity.test.ts`.
+
 | Field | Value | Notes |
 |---|---|---|
 | `astParse` | `true` | Stdlib `ast` L1 declarations (`File`, `Function`, `Method`, `Class`, `Test`, `Endpoint`) |

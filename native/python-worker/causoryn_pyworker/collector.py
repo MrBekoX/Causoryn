@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from .complexity import merge_cyclomatic_attribute
 from .protocol import (
     ANALYZER_ID,
     ANALYZER_VERSION,
@@ -87,7 +88,9 @@ class RequestCollector:
     ) -> None:
         key = (kind, qualified_name, relative_path or "")
         if key in self._nodes:
-            widen_node_span(self._nodes[key], span)
+            existing = self._nodes[key]
+            widen_node_span(existing, span)
+            merge_cyclomatic_attribute(existing["attributes"], attributes)
             return
         node: Dict[str, Any] = {"kind": kind, "qualifiedName": qualified_name}
         node["language"] = "python"

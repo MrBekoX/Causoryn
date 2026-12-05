@@ -153,7 +153,7 @@ Analiz tamamlandığında:
   "id": "fixture-orders-1",
   "protocolVersion": "1",
   "status": "ready",
-  "worker": { "analyzerId": "python-worker", "analyzerVersion": "0.1.0" },
+  "worker": { "analyzerId": "python-worker", "analyzerVersion": "0.2.0" },
   "capabilities": {
     "astParse": true, "symbolResolution": true, "containsEdges": true,
     "callEdges": true, "importEdges": true,
@@ -225,9 +225,59 @@ Analiz tamamlandığında:
     çözülebiliyorsa zincir (ör. `logger.info`, `_ORDERS.values`), yoksa
     `ast.unparse` çıktısı. **Dil bilgisi olmayan sembol uydurulmaz.**
 - `attributes` — File: `sourceHash` (UTF-8 SHA-256, 64 hex); Endpoint:
-  `method` + `path` (önde `/` ile). Diğer kind'lerde `{}`.
+  `method` + `path` (önde `/` ile); Function / Method / Test: `cyclomatic`
+  (aşağıdaki "Cyclomatic complexity" bölümü; Test'te `framework` yanında).
+  Diğer kind'lerde `{}`.
 - `language` — tüm node'larda `"python"` (UnknownExternal dahil; çağrı
   noktası Python kaynağıdır).
+
+### Cyclomatic complexity — `attributes.cyclomatic` (additive, `ANALYZER_VERSION` 0.2.0)
+
+Every `Function`, `Method` and `Test` node carries `attributes.cyclomatic`, a
+JSON integer `1 <= n <= 100000`: `1 + D`, where D is the number of decision
+points inside the node's own body (the decision-point table below, shared by
+all analyzers). A pure
+function of the source text, identical on every platform. A client that ignores
+the field keeps working; the version bump (`python-worker@0.2.0`, and
+`PYTHON_WORKER_ADAPTER_VERSION`) makes an earlier snapshot, which lacks the
+metric, stale in the analyzer fingerprint.
+
+Counted, once per occurrence: `if` and each `elif`; the conditional expression
+`x if c else y`; `for` / `async for` and `while`; every comprehension and
+generator `for` clause and every `if` clause of it; every `except` handler (also
+`except*`); every `match` case except a wildcard-only `case _` (a guard adds +1
+to any case, also `case _ if g`; a capture pattern `case x` is not `_` and counts
++1); a boolean operation `and` / `or` adds its number of operands minus one
+(`a and b and c` is +2). Not counted: `else`, `finally`, `try`, `with`,
+`assert`, `break` / `continue` / `return`, the walrus operator, chained
+comparisons, `lambda` itself.
+
+Every `def` has a body, so every Function/Method/Test carries the key: an
+abstract method or stub whose body is `...`, `pass` or a docstring has the
+value 1 (never a missing key). `Class`, `File`, `Endpoint` and `UnknownExternal`
+nodes carry none.
+
+Nested constructs (spec section 3). The declaration pass emits a `def`, `async
+def` or `class` only when it is a direct statement of a module, class or
+function body; those are separate nodes, and their decision points belong to
+them. Everything else counts toward the enclosing function: every `lambda`,
+every comprehension, and a `def` / `class` under an `if` / `for` / `while` /
+`try` / `with` / `match` block (the declaration pass skips it, it is no node).
+The decorators, default values, annotations and base classes of a nested `def` /
+`class` are evaluated by the enclosing function and count toward it. The body
+of a nested class belongs to the `Class` node, which carries no metric, so its
+decision points are counted nowhere (its methods are `Method` nodes).
+
+A node declared more than once (a property getter and its setter, a redefined
+function) is one node: its value is `1 + the sum of D` over all declarations
+(addition is commutative, so the visit order does not matter).
+
+Bounds. The count is one iterative walk over the already parsed tree (an
+explicit stack, no recursion, no second parse): a body nested deeper than the
+interpreter recursion limit is counted like any other, and the stack of the
+interpreter does not grow. The work per body is limited to 4,000,000 visited
+nodes and counting stops as soon as the value reaches 100000; above either
+limit the value is reported as 100000 with no diagnostic and no error code.
 
 ### Edge alanları (domain GraphEdge karşılığı — ID'siz)
 
@@ -239,7 +289,7 @@ Analiz tamamlandığında:
             "relativePath": "services/orders_service.py" },
   "resolution": "heuristic",
   "evidence": [ { "kind": "ast-span", "span": {...}, "analyzerId": "python-worker",
-                  "analyzerVersion": "0.1.0", "rationale": "CALLS: ... (heuristic; ...)." } ],
+                  "analyzerVersion": "0.2.0", "rationale": "CALLS: ... (heuristic; ...)." } ],
   "ambiguity": { "candidates": ["services.orders_service.create_order"],
                  "reason": "imported module symbol; Python name binding is dynamic, ..." }
 }
@@ -263,7 +313,7 @@ Analiz tamamlandığında:
   "kind": "ast-span",
   "span": { "relativePath": "...", "startLine": 19, "endLine": 19, "sourceHash": "<sha256-hex>" },
   "analyzerId": "python-worker",
-  "analyzerVersion": "0.1.0",
+  "analyzerVersion": "0.2.0",
   "rationale": "CALLS: app.add_order → ... (heuristic; tam type inference yok)."
 }
 ```
@@ -329,7 +379,8 @@ python_functions of pytest.ini or pyproject.toml are not read)`.
 ### Graph facts — `Test`, `TESTS`, `INHERITS`, `IMPORTS` (additive, protocol v1)
 
 These are catalog kinds that v1 already declared; a client that ignores them
-keeps working, and `ANALYZER_VERSION` / `PROTOCOL_VERSION` are unchanged.
+keeps working, and `PROTOCOL_VERSION` is unchanged (`ANALYZER_VERSION` is 0.2.0
+since the cyclomatic complexity metric, see its section).
 Conventions mirror `adapters/typescript` (gap-closure CD2). Everything is
 static: no import is executed, no file outside the request is read, and the
 facts are bounded (iterative discovery, base-chain depth 16, re-export hops 8,
@@ -349,8 +400,9 @@ nothing while the budget holds.
 **`Test` nodes (replace the Function/Method node of the definition).**
 `qualifiedName` keeps the module-qualified scheme
 (`tests.test_orders.TestOrders.test_inner`); `attributes` is
-`{"framework": "pytest" | "unittest"}`, plus `"classification": "heuristic"`
-when the discovery rule is not exact (see the table). Discovery follows
+`{"framework": "pytest" | "unittest", "cyclomatic": <int>}`, plus
+`"classification": "heuristic"` when the discovery rule is not exact (see the
+table). Discovery follows
 pytest's default rules (docs.pytest.org, "Conventions for Python test
 discovery": files `test_*.py` or `*_test.py`, `test`-prefixed functions,
 `Test`-prefixed classes without `__init__`):
@@ -450,7 +502,7 @@ layouts (`src/pkg/...`) are not detected: module names are workspace-relative.
 - `protocolVersion` istekte opsiyoneldir; mevcutsa `"1"` olmalıdır.
   Desteklenmeyen sürüm `INVALID_ARGUMENT` döner.
 - Yanıt her zaman `protocolVersion: "1"` taşır; `worker.analyzerVersion`
-  worker.py `ANALYZER_VERSION` (0.1.0) ile senkron tutulur ve
+  worker.py `ANALYZER_VERSION` (0.2.0) ile senkron tutulur ve
   `Evidence.analyzerVersion`'a yazılır. TS adapter sabiti
   (`PYTHON_WORKER_ADAPTER_VERSION`) aynı değeri taşır.
 - Kırılabilir değişiklik (alan adı/anlamsal değişim) → sürüm artışı; yeni

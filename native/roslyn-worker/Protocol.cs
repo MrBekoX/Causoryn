@@ -34,7 +34,7 @@ public static class ProtocolConstants
     public const string AnalyzerId = "roslyn-worker";
 
     /** csproj Version ile senkron tutulur; Evidence.analyzerVersion'a yazılır. */
-    public const string AnalyzerVersion = "0.1.0";
+    public const string AnalyzerVersion = "0.2.0";
 
     /** Node dil etiketi — TS adapter'ın "typescript" karşılığı. */
     public const string Language = "csharp";
