@@ -245,7 +245,7 @@ describe.skipIf(!workerReady)(
       expect(fp.startsWith(`${ANALYZER_FINGERPRINT_SCHEMA_VERSION}|`)).toBe(true);
       const segments = fp.split("|");
       expect(segments).toContain("ts-adapter@0.1.0");
-      expect(segments).toContain("roslyn-worker@0.1.0");
+      expect(segments).toContain("roslyn-worker@0.2.0");
       // Ref-pack: worker healthy koştu → NETCore.App.Ref sürümü yüklü
       // (bu makinede packs dizini SDK ile gelir; ReferenceResolver.cs:144
       // formatı: "reference pack loaded: <pack> <version> (<tfmDir>)").
@@ -616,7 +616,7 @@ describe("buildIndexedAdapters — beş adapter kaydı (get_capabilities yüzeyi
     const cs = indexedAdapters.find((a) => a.language === "csharp");
     expect(cs).toBeDefined();
     expect(cs?.analyzerId).toBe("roslyn-worker");
-    expect(cs?.version).toBe("0.1.0");
+    expect(cs?.version).toBe("0.2.0");
     expect(cs?.source).toBe("adapters/csharp-roslyn");
     // TŞ §7 seviye tablosu + K-019(1): C#/.NET → L2 + controller/minimal API L3.
     expect(cs?.levels.astParse).toBe("L1");
