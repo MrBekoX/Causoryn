@@ -21,10 +21,10 @@
  * fp2 şeması: fingerprint, koşumun GERÇEK analyzer bağlamını taşır —
  * "|" ile ayrılmış konumsal segmentler:
  *
- *   fp2|ts-adapter@0.1.0|roslyn-worker@0.1.0|refpack=<pack>@<sürüm>@<tfm>;...|refsrc=<kaynak>|opts=<sha256-16>
- *      [|python-worker@0.1.0|pystate=<durum>|pyopts=<sha256-16>
- *       |go-worker@0.1.0|gostate=<durum>|goopts=<sha256-16>
- *       |rust-worker@0.1.0|ruststate=<durum>|rustopts=<sha256-16>]  (M2)
+ *   fp2|ts-adapter@<sürüm>|roslyn-worker@<sürüm>|refpack=<pack>@<sürüm>@<tfm>;...|refsrc=<kaynak>|opts=<sha256-16>
+ *      [|python-worker@<sürüm>|pystate=<durum>|pyopts=<sha256-16>
+ *       |go-worker@<sürüm>|gostate=<durum>|goopts=<sha256-16>
+ *       |rust-worker@<sürüm>|ruststate=<durum>|rustopts=<sha256-16>]  (M2)
  *
  * - adapter segmentleri: koşuma katılan her dil adapter'ının id@versiyonu.
  * - M2 sidecar dil blokları (python/go/rust): ilgili dilin dosyası YOKSA

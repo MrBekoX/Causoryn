@@ -226,7 +226,7 @@ Typical error codes: `WORKSPACE_NOT_AUTHORIZED`, `INDEX_NOT_READY`, `INVALID_ARG
 
 ### 2. Language Adapter Matrix (`INDEXED_ADAPTERS`, `packages/indexing/src/index.ts`)
 
-`causoryn_status` (`data.capabilities.adapters`) and `causoryn_get_capabilities` project this table without needing a snapshot. Per-adapter protocol versions stay `"0.1.0"` so the persistent SQLite analyzer fingerprint stays stable.
+`causoryn_status` (`data.capabilities.adapters`) and `causoryn_get_capabilities` project this table without needing a snapshot. The per-adapter version is the analyzer version (`0.2.0` for all five since the cyclomatic metric); it changes only when an analyzer's output changes, so the persistent SQLite analyzer fingerprint stays stable across packaging-only releases ([Language Analyzers §6.2](language-analyzers.md)).
 
 | Language | `analyzerId` | `astParse` | `symbolResolution` | `frameworkLinkers` | Execution model |
 |---|---|---|---|---|---|

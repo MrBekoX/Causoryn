@@ -226,7 +226,7 @@ Tipik hata kodları: `WORKSPACE_NOT_AUTHORIZED`, `INDEX_NOT_READY`, `INVALID_ARG
 
 ### 2. Dil adapter matrisi (`INDEXED_ADAPTERS`, `packages/indexing/src/index.ts`)
 
-`causoryn_status` (`data.capabilities.adapters`) ve `causoryn_get_capabilities` bu tabloyu snapshot gerektirmeden yansıtır. Kalıcı SQLite analizör parmak izinin kararlı kalması için adapter başına protokol sürümleri `"0.1.0"` olarak kalır.
+`causoryn_status` (`data.capabilities.adapters`) ve `causoryn_get_capabilities` bu tabloyu snapshot gerektirmeden yansıtır. Adapter başına sürüm, analizör sürümüdür (döngüsel karmaşıklık metriğinden beri beşi de `0.2.0`); yalnızca bir analizörün çıktısı değiştiğinde değişir, böylece kalıcı SQLite analizör parmak izi yalnızca paketlemeye ilişkin sürümlerde kararlı kalır ([Dil Analizörleri §6.2](language-analyzers.md)).
 
 | Dil | `analyzerId` | `astParse` | `symbolResolution` | `frameworkLinkers` | Çalışma modeli |
 |---|---|---|---|---|---|
