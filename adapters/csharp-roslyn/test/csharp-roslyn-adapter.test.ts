@@ -141,7 +141,7 @@ describe.skipIf(!dotnetAvailable)("adapters/csharp-roslyn (sprint-2 B2)", () => 
     expect(positive?.capabilities.symbolResolution).toBe(true);
     expect(positive?.capabilities.containsEdges).toBe(true);
     expect(positive?.capabilities.callEdges).toBe(true);
-    expect(positive?.capabilities.importEdges).toBe(false);
+    expect(positive?.capabilities.importEdges).toBe(true);
     expect(positive?.capabilities.frameworkLinkers).toBe(false);
     expect(positive?.capabilities.routeDetection).toBe(
       "aspnetcore-controller-attribute-and-minimal-api-call-pattern",
