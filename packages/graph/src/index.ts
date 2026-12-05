@@ -321,3 +321,57 @@ export type {
   TimelineUnanalyzedInterval,
   TimelineViolationTrend,
 } from "./timeline.js";
+
+export {
+  CHURN_CEILINGS,
+  CHURN_DEFAULTS,
+  ChurnOptionsSchema,
+  collectSnapshotFileMetrics,
+  computeChurnHotspots,
+} from "./insights-churn.js";
+export type {
+  ChurnFileEntry,
+  ChurnOptions,
+  ChurnReport,
+  SnapshotFileMetric,
+} from "./insights-churn.js";
+export {
+  COUPLING_CEILINGS,
+  COUPLING_DEFAULTS,
+  CouplingOptionsSchema,
+  computeChangeCoupling,
+} from "./insights-coupling.js";
+export type {
+  CouplingOptions,
+  CouplingPair,
+  CouplingReport,
+  ResolvedCouplingOptions,
+} from "./insights-coupling.js";
+export {
+  GIT_HISTORY_CEILINGS,
+  GIT_HISTORY_DEFAULTS,
+  GitHistoryOptionsSchema,
+  readGitHistory,
+} from "./insights-git-history.js";
+export type {
+  GitHistory,
+  GitHistoryOptions,
+  GitHistoryWindow,
+  ResolvedGitHistoryOptions,
+} from "./insights-git-history.js";
+export {
+  CODEOWNERS_LOCATIONS,
+  OWNERSHIP_CEILINGS,
+  OWNERSHIP_DEFAULTS,
+  OwnershipOptionsSchema,
+  computeCodeownersOwnership,
+  readCodeownersOwnership,
+} from "./insights-ownership.js";
+export type {
+  OwnershipFileEntry,
+  OwnershipOptions,
+  OwnershipReport,
+  ResolvedOwnershipOptions,
+  UnownedReason,
+} from "./insights-ownership.js";
+export type { HistoryCommit, HistoryFileChange, InsightLimits } from "./insights-types.js";

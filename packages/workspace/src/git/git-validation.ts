@@ -7,6 +7,8 @@ import path from "node:path";
 import { assertValidGitRef } from "@causoryn/domain";
 import { GraphRepositoryError } from "@causoryn/domain/ports";
 
+import { describeLogArgumentViolation } from "./git-log-validation.js";
+
 /**
  * Git-compatible null device path: POSIX `/dev/null`, Windows `NUL`.
  * Note: Node's `os.devNull` is `\\.\nul` on Windows, which Git for Windows
@@ -20,6 +22,7 @@ export const GIT_DEV_NULL = process.platform === "win32" ? "NUL" : "/dev/null";
  */
 export const GIT_ALLOWED_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "cat-file",
+  "log",
   "ls-tree",
   "rev-parse",
 ]);
@@ -30,6 +33,14 @@ const LS_TREE_FLAGS: ReadonlySet<string> = new Set(["-r", "--full-tree", "-z"]);
 /**
  * Per-invocation `-c` overrides placed BEFORE the subcommand so malicious
  * `.git/config` entries can never execute external commands.
+ *
+ * `diff.orderFile` and `core.attributesFile` are path-valued keys that only
+ * `git log --numstat` reads (cat-file, ls-tree and rev-parse never do). Left to
+ * the repository they could point at a network share (an NTLM credential leak on
+ * Windows), at a device such as `/dev/zero` (an unbounded read until the timeout)
+ * or at a secret file whose lines git echoes in an error message. They are
+ * pointed at the null device instead; an empty value is NOT accepted by git for
+ * `diff.orderFile` (`failed to read orderfile ''`), so the null device it is.
  */
 export const GIT_HARDENED_CONFIG_FLAGS: readonly string[] = [
   "-c",
@@ -46,6 +57,12 @@ export const GIT_HARDENED_CONFIG_FLAGS: readonly string[] = [
   "credential.helper=",
   "-c",
   "diff.external=false",
+  "-c",
+  `diff.orderFile=${GIT_DEV_NULL}`,
+  "-c",
+  `core.attributesFile=${GIT_DEV_NULL}`,
+  "-c",
+  "log.showSignature=false",
   "-c",
   "protocol.allow=never",
   "-c",
@@ -194,6 +211,15 @@ export function assertReadOnlyArguments(subcommand: string, args: readonly strin
       ? rawTarget.slice(0, -"^{commit}".length)
       : rawTarget;
     assertValidGitRef(refToValidate);
+    return;
+  }
+  if (subcommand === "log") {
+    const violation = describeLogArgumentViolation(args);
+    if (violation !== undefined) {
+      throw notAllowed(
+        `git log may only run in the validated history form (see git-log-validation.ts); rejected: ${violation}`,
+      );
+    }
     return;
   }
   if (subcommand === "cat-file") {
