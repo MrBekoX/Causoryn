@@ -169,6 +169,52 @@ export function getLatestPublishedWikiOp(
 }
 
 /**
+ * Id of the newest published snapshot of the workspace, read without loading
+ * its pages, sections or links (cheap head lookup for write paths that only
+ * need the identity).
+ */
+export function getLatestPublishedWikiSnapshotIdOp(
+  access: SqliteWikiStoreAccess,
+  workspaceId: string,
+): string | undefined {
+  requireNonEmptyField("workspaceId", workspaceId);
+  const row = access
+    .stmt(
+      `SELECT id FROM wiki_snapshots
+       WHERE workspace_id = ? AND status IN ('ready','partial')
+       ORDER BY sid DESC LIMIT 1`,
+    )
+    .get(workspaceId) as { id: string } | undefined;
+  return row?.id;
+}
+
+/**
+ * Whether `pageId` exists in the NEWEST published snapshot of the workspace
+ * (one primary-key lookup; false when the workspace has no published
+ * snapshot).
+ */
+export function latestPublishedWikiHasPageOp(
+  access: SqliteWikiStoreAccess,
+  workspaceId: string,
+  pageId: string,
+): boolean {
+  requireNonEmptyField("workspaceId", workspaceId);
+  requireNonEmptyField("pageId", pageId);
+  const row = access
+    .stmt(
+      `SELECT 1 AS hit FROM wiki_pages p
+       WHERE p.page_id = ?
+         AND p.wiki_snapshot_sid = (
+           SELECT sid FROM wiki_snapshots
+           WHERE workspace_id = ? AND status IN ('ready','partial')
+           ORDER BY sid DESC LIMIT 1)
+       LIMIT 1`,
+    )
+    .get(pageId, workspaceId);
+  return row !== undefined;
+}
+
+/**
  * Temel FTS5 arama (W2 kanıt düzeyi): sorgu phrase sözdizimiyle
  * sarmalanır ve PARAMETRE olarak bağlanır; yalnızca publish edilmiş
  * wiki snapshot'ların satırları eşleşir.
