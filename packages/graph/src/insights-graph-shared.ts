@@ -221,10 +221,40 @@ export function dirContains(dir: string, path: string): boolean {
   return dir.length === 0 || path === dir || path.startsWith(`${dir}/`);
 }
 
-/** Last identifier of a qualified name ("A.b" → "b", "ns::f" → "f"). */
+const IDENTIFIER_CHAR = /^[\p{L}\p{N}_$]$/u;
+const WHITESPACE_CHAR = /^\s$/;
+
+/**
+ * Width (1 or 2 UTF-16 units) of the code point that ends at `end`; 0 at the start of the text.
+ * Identifier scans walk backwards with this, so their cost is linear whatever the input is
+ * (a regex with a quantified class before `$` backtracks quadratically on hostile text).
+ */
+function codePointWidthBefore(text: string, end: number): number {
+  if (end <= 0) return 0;
+  const low = text.charCodeAt(end - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && end >= 2) {
+    const high = text.charCodeAt(end - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return 2;
+  }
+  return 1;
+}
+
+/** Start of the run of identifier characters (letters, digits, `_`, `$`) that ends at `end`. */
+function identifierRunStart(text: string, end: number): number {
+  let start = end;
+  for (;;) {
+    const width = codePointWidthBefore(text, start);
+    if (width === 0 || !IDENTIFIER_CHAR.test(text.slice(start - width, start))) return start;
+    start -= width;
+  }
+}
+
+/** Last identifier of a qualified name ("A.b" → "b", "ns::f" → "f"); the whole text when it does not end in one. */
 export function simpleName(qualifiedName: string): string {
-  const match = /([\p{L}\p{N}_$]+)\s*$/u.exec(qualifiedName);
-  return match?.[1] ?? qualifiedName;
+  let end = qualifiedName.length;
+  while (end > 0 && WHITESPACE_CHAR.test(qualifiedName.charAt(end - 1))) end -= 1;
+  const start = identifierRunStart(qualifiedName, end);
+  return start === end ? qualifiedName : qualifiedName.slice(start, end);
 }
 
 /** Hard cap clamp helper for numeric options: default applied by the schema, ceiling by the schema max. */
@@ -317,7 +347,13 @@ export const REGISTRATION_KINDS: ReadonlySet<string> = new Set([
 
 /** Last identifier of free text such as a callee expression ("bus.handleEvent(" → "handleEvent"). */
 export function lastIdentifier(text: string): string {
-  return simpleName(text.replace(/[^\p{L}\p{N}_$]+$/u, ""));
+  let end = text.length;
+  for (;;) {
+    const width = codePointWidthBefore(text, end);
+    if (width === 0 || IDENTIFIER_CHAR.test(text.slice(end - width, end))) break;
+    end -= width;
+  }
+  return text.slice(identifierRunStart(text, end), end);
 }
 
 /** Everything before the final `.` / `::` segment ("Owner.member" → "Owner"); undefined without an owner. */

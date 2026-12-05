@@ -249,7 +249,9 @@ describe("analyzeDependencyUsage - other ecosystems", () => {
     expect(find(f, "unused-declared", "golang.org/x/text")).toBeUndefined();
     expect(find(f, "undeclared-import", "github.com/missing/dep/sub")?.confidence).toBe("medium");
     expect(find(f, "undeclared-import", "github.com/gin-gonic/gin2")).toBeDefined();
-    expect(f.some((finding) => finding.name === "fmt" || finding.name.startsWith("example.com"))).toBe(false);
+    // The module's own host (exact, or followed by a path boundary) and the standard library are never reported.
+    const isOwnHost = (name: string): boolean => name === "example.com" || name.startsWith("example.com/");
+    expect(f.some((finding) => finding.name === "fmt" || isOwnHost(finding.name))).toBe(false);
   });
 
   it("cargo: normalizes hyphens, reads dependency tables and skips std/crate paths", () => {

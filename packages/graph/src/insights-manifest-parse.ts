@@ -259,13 +259,29 @@ function parsePyproject(file: ManifestFile): ParsedManifest {
   };
 }
 
+const INDIRECT_MARKER = /\s*indirect\b/y;
+
+/**
+ * True when any `//` comment opener in `text` (the first one is at `first`, -1 for none) is
+ * followed by `indirect`. One sticky, anchored check per opener: every character is looked at a
+ * bounded number of times, unlike an unanchored `\/\/.*$` regex on a line full of `//`.
+ */
+function hasIndirectMarker(text: string, first: number): boolean {
+  for (let at = first; at >= 0; at = text.indexOf("//", at + 1)) {
+    INDIRECT_MARKER.lastIndex = at + 2;
+    if (INDIRECT_MARKER.test(text)) return true;
+  }
+  return false;
+}
+
 function parseGoMod(file: ManifestFile): ParsedManifest {
   const dependencies: DeclaredDependency[] = [];
   let modulePath: string | undefined;
   let inRequire = false;
   const pushRequire = (text: string): void => {
-    const indirect = /\/\/\s*indirect\b/.test(text);
-    const match = /^\s*(\S+)\s+(v\S+)/.exec(text.replace(/\/\/.*$/, ""));
+    const commentStart = text.indexOf("//");
+    const indirect = hasIndirectMarker(text, commentStart);
+    const match = /^\s*(\S+)\s+(v\S+)/.exec(commentStart < 0 ? text : text.slice(0, commentStart));
     if (match?.[1] !== undefined) {
       dependencies.push({
         name: match[1],
