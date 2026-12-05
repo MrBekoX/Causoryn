@@ -93,7 +93,12 @@ export function logIndexWarnings(warnings: readonly string[], log: (message: str
 export async function prepareAnalysis(env: StageEnv): Promise<Analysis> {
   const { context, canonicalRoot } = env;
   const walked = await collectInventoryAsync(context.policy, canonicalRoot, context.config.index.maxFiles);
-  const scope = await scopeToCommitted({ canonicalRoot, policy: context.policy, walked });
+  const scope = await scopeToCommitted({
+    canonicalRoot,
+    policy: context.policy,
+    walked,
+    ...(env.options.base === undefined ? {} : { baseRef: env.options.base }),
+  });
   const entries: readonly InventoryEntry[] = scope.analysed;
   const projection = await projectWorkingTree(context, canonicalRoot, {
     inventorySource: () => Promise.resolve(entries),
@@ -114,8 +119,9 @@ export async function prepareAnalysis(env: StageEnv): Promise<Analysis> {
 /**
  * The strict gate for coverage: with an explicit `--checks`, a comparison that could not be
  * made, or tracked source files that were not analysed for a reason a change can use to hide a
- * file (too large, link or special, other), are an error. Files that only the operator's ignore
- * list left out are counted in the report but do not fail the run.
+ * file (too large, link or special, other, colliding paths, or an ignored file the change added
+ * or modified since `--base`), are an error. Files that only the operator's ignore list left out
+ * and that are unchanged since `--base` are counted in the report but do not fail the run.
  */
 export function enforceStrictCoverage(strict: boolean, summary: TrackedFilesSummary | undefined): void {
   if (!strict) return;
@@ -125,7 +131,7 @@ export function enforceStrictCoverage(strict: boolean, summary: TrackedFilesSumm
   const blockers = strictBlockers(summary);
   if (blockers > 0) {
     throw new CheckRuntimeError(
-      `${String(blockers)} tracked source file(s) were not analysed for a reason a change can use to hide a file (too large: ${String(summary.tooLarge)}, link or special: ${String(summary.linkOrSpecial)}, other: ${String(summary.other)}); an explicit --checks does not accept that`,
+      `${String(blockers)} tracked source file(s) were not analysed for a reason a change can use to hide a file (too large: ${String(summary.tooLarge)}, link or special: ${String(summary.linkOrSpecial)}, other: ${String(summary.other)}, changed since --base: ${String(summary.changedIgnored)}); an explicit --checks does not accept that`,
     );
   }
 }

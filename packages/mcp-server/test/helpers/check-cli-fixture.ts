@@ -112,26 +112,59 @@ export function writeFiles(root: string, files: Readonly<Record<string, string>>
   }
 }
 
+const GIT_FIXTURE_ENV: NodeJS.ProcessEnv = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "Test Bot",
+  GIT_AUTHOR_EMAIL: "test@example.com",
+  GIT_COMMITTER_NAME: "Test Bot",
+  GIT_COMMITTER_EMAIL: "test@example.com",
+  // Fixed dates: the report names the commit the rules came from (rules-source), so two
+  // fixtures with the same content must get the same commit id to be byte-identical.
+  GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+  GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+};
+
 function git(root: string, args: readonly string[]): void {
   execFileSync("git", ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-C", root, ...args], {
     shell: false,
     stdio: "ignore",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test Bot",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test Bot",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-      // Fixed dates: the report names the commit the rules came from (rules-source), so two
-      // fixtures with the same content must get the same commit id to be byte-identical.
-      GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
-      GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
-    },
+    env: GIT_FIXTURE_ENV,
   });
 }
 
 export function commitAll(root: string, message: string): void {
   git(root, ["add", "-A"]);
+  git(root, ["commit", "-q", "-m", message]);
+}
+
+export interface PlumbingBlob {
+  readonly path: string;
+  readonly content: string;
+}
+
+/**
+ * Commits blobs through git plumbing (`hash-object`, `update-index --index-info`, `commit`),
+ * without reading or writing the working tree. Tracked paths that one file system cannot hold at
+ * the same time (two names that differ only in case or in Unicode form) can only be created this
+ * way, so the test works on a case-insensitive file system too.
+ */
+export function commitBlobs(root: string, message: string, blobs: readonly PlumbingBlob[]): void {
+  const records = blobs.map((blob) => {
+    const sha = execFileSync("git", ["-C", root, "hash-object", "-w", "--stdin"], {
+      shell: false,
+      encoding: "utf8",
+      input: blob.content,
+      env: GIT_FIXTURE_ENV,
+    }).trim();
+    return `100644 blob ${sha}\t${blob.path}\0`;
+  });
+  // `--index-info` must be the last option.
+  execFileSync("git", ["-c", "core.ignorecase=false", "-C", root, "update-index", "-z", "--index-info"], {
+    shell: false,
+    input: records.join(""),
+    stdio: ["pipe", "ignore", "ignore"],
+    env: GIT_FIXTURE_ENV,
+  });
   git(root, ["commit", "-q", "-m", message]);
 }
 

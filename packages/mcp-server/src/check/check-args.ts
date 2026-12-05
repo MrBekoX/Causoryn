@@ -61,8 +61,9 @@ Options:
                        when --contract is given. An explicit list is the CI gate (strict):
                        a check that cannot run, rules read from the working tree, a
                        contract file that yields no contract, or tracked source files
-                       skipped as too large, link/special or unreadable end the run
-                       with exit code 2 (files the ignore list covers do not). The
+                       skipped as too large, link/special or unreadable, colliding tracked
+                       paths, or ignored files the change added or modified since --base
+                       end the run with exit code 2 (other ignored files do not). The
                        analysed set is the files tracked at HEAD; untracked ones are counted.
   --insights <list>    Optional dead-code and/or dependencies findings (notes and warnings).
   --contract <path>    Workspace-relative contract spec file (OpenAPI, AsyncAPI, JSON Schema,

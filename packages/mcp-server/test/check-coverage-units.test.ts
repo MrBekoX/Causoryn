@@ -109,7 +109,7 @@ describe("classifyTrackedFiles", () => {
       analysed: new Set(["src/a.ts", "src/UPPER.TS"]),
       decide: (path) => (path === "vendor/x.ts" ? "ignored" : path === "src/big.ts" ? "too-large" : undefined),
     });
-    expect(summary).toEqual({ tooLarge: 1, ignored: 1, linkOrSpecial: 1, other: 1, total: 4 });
+    expect(summary).toEqual({ tooLarge: 1, ignored: 1, linkOrSpecial: 1, other: 1, collided: 0, changedIgnored: 0, total: 4 });
   });
 
   it("reports nothing when every tracked source file was read", () => {
@@ -123,7 +123,7 @@ describe("classifyTrackedFiles", () => {
   });
 
   it("builds a fixed-template warning with the reason classes", () => {
-    const note = trackedFilesNotification({ tooLarge: 1, ignored: 2, linkOrSpecial: 0, other: 3, total: 6 });
+    const note = trackedFilesNotification({ tooLarge: 1, ignored: 2, linkOrSpecial: 0, other: 3, collided: 0, changedIgnored: 0, total: 6 });
     expect(note).toEqual({
       code: "tracked-files-not-analysed",
       level: "warning",
@@ -135,7 +135,7 @@ describe("classifyTrackedFiles", () => {
   it("gives every unread tracked source file its own decision (no limit, so nothing beyond it is lumped into other)", () => {
     const many = Array.from({ length: 2600 }, (_, index) => blob(`src/gen/f${String(index)}.ts`));
     const summary = classifyTrackedFiles({ entries: many, analysed: new Set<string>(), decide: () => "too-large" });
-    expect(summary).toEqual({ tooLarge: 2600, ignored: 0, linkOrSpecial: 0, other: 0, total: 2600 });
+    expect(summary).toEqual({ tooLarge: 2600, ignored: 0, linkOrSpecial: 0, other: 0, collided: 0, changedIgnored: 0, total: 2600 });
   });
 
   it("counts a tracked symlink as ignored when its directory is ignored, and as link or special otherwise", () => {
@@ -144,7 +144,7 @@ describe("classifyTrackedFiles", () => {
       analysed: new Set<string>(),
       decide: (path) => (path.startsWith("vendor/") ? "ignored" : undefined),
     });
-    expect(summary).toEqual({ tooLarge: 0, ignored: 1, linkOrSpecial: 1, other: 0, total: 2 });
+    expect(summary).toEqual({ tooLarge: 0, ignored: 1, linkOrSpecial: 1, other: 0, collided: 0, changedIgnored: 0, total: 2 });
   });
 
   it("uses the indexing planner's language list (no copy that can drift)", () => {
@@ -161,7 +161,7 @@ describe("classifyTrackedFiles", () => {
 });
 
 describe("enforceStrictCoverage (the strict gate on coverage)", () => {
-  const none = { tooLarge: 0, ignored: 0, linkOrSpecial: 0, other: 0, total: 0 };
+  const none = { tooLarge: 0, ignored: 0, linkOrSpecial: 0, other: 0, collided: 0, changedIgnored: 0, total: 0 };
 
   it("does nothing outside strict mode", () => {
     expect(() => enforceStrictCoverage(false, undefined)).not.toThrow();
@@ -186,8 +186,8 @@ describe("enforceStrictCoverage (the strict gate on coverage)", () => {
 
 describe("strictBlockers", () => {
   it("counts every reason a change can use to hide a file, and not the operator's ignore list", () => {
-    expect(strictBlockers({ tooLarge: 1, ignored: 5, linkOrSpecial: 2, other: 3, total: 11 })).toBe(6);
-    expect(strictBlockers({ tooLarge: 0, ignored: 5, linkOrSpecial: 0, other: 0, total: 5 })).toBe(0);
+    expect(strictBlockers({ tooLarge: 1, ignored: 5, linkOrSpecial: 2, other: 3, collided: 0, changedIgnored: 0, total: 11 })).toBe(6);
+    expect(strictBlockers({ tooLarge: 0, ignored: 5, linkOrSpecial: 0, other: 0, collided: 0, changedIgnored: 0, total: 5 })).toBe(0);
   });
 });
 
