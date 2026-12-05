@@ -382,7 +382,7 @@ Yalnızca `--tool-profile wiki`, `wiki,history` veya `full` altında kullanılab
 
 ### 8.1 Ortak davranış
 
-- **MCP araç annotations'ları:** `causoryn_wiki_build` `readOnlyHint: false` taşır (yalnızca wiki SQLite veri köküne yazar); altı okuma aracı `readOnlyHint: true` taşır. Yedisinin tamamı `destructiveHint: false`, `openWorldHint: false` taşır.
+- **MCP araç annotations'ları:** `causoryn_wiki_build` `readOnlyHint: false` taşır (yalnızca wiki SQLite veri köküne yazar); altı okuma aracı `readOnlyHint: true` taşır. Yedisinin tamamı `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false` taşır.
 - **Girdi doğrulama:** kayıtlı katı girdi şemasıyla eşleşmeyen argümanlar (bilinmeyen alanlar, yanlış enum değerleri, `limit < 1`, `depth > 8`, 200'den fazla `refs`) handler çalışmadan reddedilir; çağrı bir Causoryn envelope'u yerine `isError: true` döndürür.
 - **Önce yetkilendirme:** her araç her şeyden önce çalışma alanını denetler (`workspaceId` varsayılan olarak yapılandırılmış çalışma alanıdır) → `WORKSPACE_NOT_AUTHORIZED`.
 - **Envelope alanları:** `envelope.snapshotId`, servis edilen **`WikiSnapshot`** kimliğidir (core araçlar oraya bir graph snapshot kimliği koyar). `envelope.coverage` yalnızca `causoryn_wiki_build` tarafından (kaynak graftan) doldurulur; okuma araçları `null` döndürür. Servis edilen wiki `partial` olduğunda `envelope.status` `partial` olur (`causoryn_wiki_diff` için taraflardan biri `partial` olduğunda).

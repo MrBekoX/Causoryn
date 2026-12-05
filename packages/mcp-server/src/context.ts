@@ -1,6 +1,7 @@
 import { IndexJobManager, IndexService } from "@causoryn/indexing";
 import { OutputAccessPolicy, WorkspaceAccessPolicy } from "@causoryn/workspace";
 
+import { runOutsideCallScope } from "./call-scope.js";
 import {
   createDefaultIndexingAdapters,
   resolveDefaultWorkerEntryPath,
@@ -8,6 +9,7 @@ import {
 import { CausorynConfigError, parseCausorynServerConfig } from "./config.js";
 import { assertWindowsDataFilesPrivate, errorText } from "./context/data-db-validation.js";
 import { createDeferredIndexController } from "./context/deferred-index.js";
+import { startLiveWatch } from "./context/live-watch.js";
 import { openStorageRepository, openWikiStores } from "./context/stores.js";
 import type { CausorynContext, ContextOverrides } from "./context/types.js";
 import { ignoreDiscoveryWarningsOf } from "./ignore-discovery-notice.js";
@@ -22,6 +24,7 @@ export type {
   CausorynContext,
   ContextOverrides,
   IndexWaitProgress,
+  LiveWatchStatus,
   WaitForInitialIndexOptions,
 } from "./context/types.js";
 
@@ -90,10 +93,20 @@ export function createCausorynContext(
       ...(overrides.hostLabel === undefined ? {} : { hostLabel: overrides.hostLabel }),
     });
     const defaultWorkerEntryPath = resolveDefaultWorkerEntryPath();
+    // The live watcher (created below, after the first boot index) needs every settled index job:
+    // it starts at the first publish and re-reads its fingerprints after jobs it did not queue.
+    const settledListener: { current?: (record: { jobId: string; status: string }) => void } = {};
     const jobManager = new IndexJobManager({
       indexService,
       policy,
       clock,
+      onJobSettled: (record) => settledListener.current?.(record),
+      // The drain loop serves every call and outlives the one that queues a job (the first call
+      // starts the deferred index, `causoryn_status` refresh, the watcher): it must not run inside
+      // that call's cancellation scope, or its job steps would observe that request's signal.
+      scheduler: (task) => {
+        runOutsideCallScope(() => setImmediate(task));
+      },
       ...(defaultWorkerEntryPath === undefined ? {} : { workerEntryPath: defaultWorkerEntryPath }),
       ...(configWarnings.length === 0 ? {} : { configWarnings }),
     });
@@ -108,7 +121,7 @@ export function createCausorynContext(
     // must still name what was verified; a tree put there in between is refused (stat after open).
     assertOpenedUnchanged?.();
 
-    const { startDeferredIndex, waitForInitialIndex, getActiveIndexJob } =
+    const { startDeferredIndex, waitForInitialIndex, getActiveIndexJob, hasPublishedSnapshot } =
       createDeferredIndexController({
         config,
         overrides,
@@ -117,6 +130,26 @@ export function createCausorynContext(
         jobManager,
         logger,
       });
+
+    // Opt-in (`--watch`): bound to this context's first root for the context's life; it
+    // starts once the first snapshot is published (see context/live-watch.ts).
+    const liveWatch =
+      overrides.liveWatch === true
+        ? startLiveWatch({
+            config,
+            policy,
+            repository,
+            jobManager,
+            clock,
+            logger,
+            getActiveIndexJob,
+            hasPublishedSnapshot,
+            ...(overrides.liveWatchFactory === undefined
+              ? {}
+              : { watchFactory: overrides.liveWatchFactory }),
+          })
+        : undefined;
+    if (liveWatch !== undefined) settledListener.current = liveWatch.onIndexJobSettled;
 
     const activeWiki = wiki;
     return {
@@ -139,7 +172,11 @@ export function createCausorynContext(
       ...(overrides.historyMaxFreshAnalyses === undefined
         ? {}
         : { historyMaxFreshAnalyses: overrides.historyMaxFreshAnalyses }),
+      ...(liveWatch === undefined
+        ? {}
+        : { liveWatchStatus: liveWatch.status, stopLiveWatch: liveWatch.stop }),
       close: (): void => {
+        liveWatch?.stop();
         try {
           (jobManager as { close?: () => void }).close?.();
         } catch (error) {

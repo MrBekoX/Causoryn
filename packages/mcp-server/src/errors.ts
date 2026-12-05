@@ -63,9 +63,11 @@
  * `SYMBOL_NOT_FOUND` ise K-011 (`wiki/decisions.md:37`) ile karara
  * bağlanmıştır.
  *
- * Rezerve sabit kod notu: `UNSUPPORTED_LANGUAGE` kodu TŞ §10.1 sabit taban
- * listesinden korunmuştur; mevcut dilimde adapter fallback mekanizması
- * nedeniyle servislerce fırlatılmaz (rezerve sabit kod).
+ * UNSUPPORTED_LANGUAGE notu: kod TŞ §10.1 sabit taban listesinden korunur.
+ * Eksik/çöken worker'lar adapter fallback (L0/L1) ile düştüğü için indeksleme
+ * bu kodu fırlatmaz; kod yalnızca açık bir dil filtresi hiçbir analyzer'ın
+ * kapsamadığı bir dili adlandırdığında fırlatılır (WP2/A8:
+ * tools/shared/language-filter.ts, şu an causoryn_wiki_search.language).
  */
 export const CAUSORYN_TOOL_ERROR_CODES = [
   "WORKSPACE_NOT_AUTHORIZED",
@@ -106,7 +108,8 @@ export const TOOL_ERROR_GUIDANCE: Readonly<
   },
   INDEX_NOT_READY: {
     retryable: true,
-    userAction: "Wait for indexing to finish (or run refresh_index) and retry",
+    userAction:
+      'Wait for indexing to finish (see causoryn_status), or queue one with causoryn_status action "refresh", then retry',
   },
   AMBIGUOUS_SYMBOL: {
     retryable: false,
@@ -125,12 +128,12 @@ export const TOOL_ERROR_GUIDANCE: Readonly<
   EVIDENCE_NOT_FOUND: {
     retryable: false,
     userAction:
-      "Use node, edge, finding, or evidence IDs from the current snapshot; if stale, run refresh_index and retry",
+      'Use node, edge, finding, or evidence IDs from the current snapshot; if stale, call causoryn_status with action "refresh" and retry',
   },
   SYMBOL_NOT_FOUND: {
     retryable: false,
     userAction:
-      "Use symbolId values from map_system or find_symbols; if the codebase changed, run refresh_index and retry",
+      'Use symbolId values from causoryn_map_system or causoryn_find_symbols; if the codebase changed, call causoryn_status with action "refresh" and retry',
   },
   POLICY_INVALID: {
     retryable: false,
@@ -150,7 +153,7 @@ export const TOOL_ERROR_GUIDANCE: Readonly<
   WIKI_PAGE_NOT_FOUND: {
     retryable: false,
     userAction:
-      "Use pageId values returned by wiki_get_tree; if querying an older WikiSnapshot, retry against the latest snapshot",
+      "Use pageId values returned by causoryn_wiki_get_tree; if querying an older WikiSnapshot, retry against the latest snapshot",
   },
   CONTRACT_PARSE_FAILED: {
     retryable: false,
@@ -159,7 +162,8 @@ export const TOOL_ERROR_GUIDANCE: Readonly<
   },
   UNSUPPORTED_LANGUAGE: {
     retryable: false,
-    userAction: "Run get_capabilities to inspect supported language adapters and coverage levels",
+    userAction:
+      "Call causoryn_status to inspect the analyzed languages and coverage levels; a language filter does not narrow results yet, so leave it out",
   },
   INTERNAL_ERROR: {
     retryable: true,
@@ -167,11 +171,14 @@ export const TOOL_ERROR_GUIDANCE: Readonly<
   },
 };
 
-/** Sabit rehber kaydından retryable/userAction kopyalar (deterministik). */
-export function toolErrorGuidance(code: CausorynToolErrorCode): {
+/** Retry guidance carried on every error envelope. */
+export interface ErrorGuidance {
   readonly retryable: boolean;
   readonly userAction: string;
-} {
+}
+
+/** Sabit rehber kaydından retryable/userAction kopyalar (deterministik). */
+export function toolErrorGuidance(code: CausorynToolErrorCode): ErrorGuidance {
   return TOOL_ERROR_GUIDANCE[code];
 }
 
@@ -183,6 +190,7 @@ export function toolErrorGuidance(code: CausorynToolErrorCode): {
 export class CausorynToolError extends Error {
   readonly code: CausorynToolErrorCode;
   readonly details: Readonly<Record<string, unknown>> | undefined;
+  private ownGuidance: ErrorGuidance | undefined;
 
   constructor(
     code: CausorynToolErrorCode,
@@ -193,5 +201,27 @@ export class CausorynToolError extends Error {
     this.name = "CausorynToolError";
     this.code = code;
     this.details = details;
+  }
+
+  /**
+   * Retry guidance of this one error, when it differs from the fixed table. The
+   * table says "not retryable" for LIMIT_EXCEEDED (lower the request); a
+   * saturated server is a transient condition the caller can simply retry, so
+   * the call limiter builds its errors with `withGuidance`.
+   */
+  get guidance(): ErrorGuidance | undefined {
+    return this.ownGuidance;
+  }
+
+  /** An error that carries its own retry guidance (an options object, so no positional placeholders). */
+  static withGuidance(options: {
+    readonly code: CausorynToolErrorCode;
+    readonly message: string;
+    readonly guidance: ErrorGuidance;
+    readonly details?: Readonly<Record<string, unknown>>;
+  }): CausorynToolError {
+    const error = new CausorynToolError(options.code, options.message, options.details);
+    error.ownGuidance = options.guidance;
+    return error;
   }
 }

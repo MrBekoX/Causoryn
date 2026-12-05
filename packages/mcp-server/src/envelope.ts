@@ -135,7 +135,7 @@ export function errorEnvelope(
   snapshotId: string | null,
   error: CausorynToolError,
 ): Envelope {
-  const guidance = toolErrorGuidance(error.code);
+  const guidance = error.guidance ?? toolErrorGuidance(error.code);
   return buildEnvelope({
     requestId,
     workspaceId,

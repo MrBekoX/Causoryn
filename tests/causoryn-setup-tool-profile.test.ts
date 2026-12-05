@@ -22,7 +22,9 @@ import {
   upsertCodexMcpServer,
   type HostClientId,
 } from "../packages/causoryn/src/index.js";
+import { extractPreservedMcpArgs } from "../packages/causoryn/src/setup-configs.js";
 import { SETUP_TOOL_PROFILES } from "../packages/causoryn/src/types.js";
+import { CALL_LIMIT_FLAGS } from "../packages/mcp-server/src/runtime/call-limit-settings.js";
 import { TOOL_PROFILES } from "../packages/mcp-server/src/version.js";
 
 /**
@@ -316,6 +318,86 @@ describe("causoryn setup --tool-profile", () => {
     expect(readFileSync(configPathFor(sb, "codex"), "utf8")).toContain('model = "gpt-5"');
   });
 
+  it("preserves every call-limit flag the server accepts (the setup list is pinned to the server's CALL_LIMIT_FLAGS)", () => {
+    const flags = Object.keys(CALL_LIMIT_FLAGS);
+    const existing = flags.flatMap((flag, index) => [flag, String(index + 1)]);
+    const preserved = extractPreservedMcpArgs(["mcp", ...existing]);
+    expect([...preserved.callLimits].sort()).toEqual([...existing].sort());
+  });
+
+  it("keeps the call-limit and --watch arguments of an existing entry when setup is re-run (JSON hosts and Codex TOML)", async () => {
+    const sb = createSandbox("preserve-mcp-flags");
+    for (const client of HOST_CLIENT_IDS) {
+      writeCustomizedEntry(sb, client, {
+        command: "/opt/old-node/bin/node",
+        extraArgs: [
+          "--tool-profile",
+          "wiki",
+          "--max-concurrent-calls",
+          "2",
+          "--max-queued-calls=10",
+          "--queue-wait-ms",
+          "5000",
+          "--call-budget-ms=90000",
+          "--watch",
+        ],
+        env: {},
+      });
+    }
+    const result = await runSetup({
+      homeDir: sb.home,
+      codexHomeDir: sb.codexHome,
+      packageRoot: sb.pkgRoot,
+      ephemeralTmpDir: path.join(sb.sandbox, "unused-tmp"),
+      clients: [...HOST_CLIENT_IDS],
+      installSkills: false,
+      yes: true,
+    });
+    expect(result.applied).toBe(true);
+    for (const client of HOST_CLIENT_IDS) {
+      expect(readEntry(sb, client).args, client).toEqual([
+        ...baseArgs(sb, client),
+        "--tool-profile",
+        "wiki",
+        "--max-concurrent-calls",
+        "2",
+        "--max-queued-calls=10",
+        "--queue-wait-ms",
+        "5000",
+        "--call-budget-ms=90000",
+        "--watch",
+      ]);
+    }
+  });
+
+  it("keeps only the last of --watch / --no-watch and the last value of a repeated limit flag", async () => {
+    const sb = createSandbox("preserve-mcp-flags-last");
+    for (const client of HOST_CLIENT_IDS) {
+      writeCustomizedEntry(sb, client, {
+        command: "/opt/old-node/bin/node",
+        extraArgs: ["--watch", "--max-concurrent-calls", "2", "--no-watch", "--max-concurrent-calls", "4"],
+        env: {},
+      });
+    }
+    await runSetup({
+      homeDir: sb.home,
+      codexHomeDir: sb.codexHome,
+      packageRoot: sb.pkgRoot,
+      ephemeralTmpDir: path.join(sb.sandbox, "unused-tmp"),
+      clients: [...HOST_CLIENT_IDS],
+      installSkills: false,
+      yes: true,
+    });
+    for (const client of HOST_CLIENT_IDS) {
+      expect(readEntry(sb, client).args, client).toEqual([
+        ...baseArgs(sb, client),
+        "--max-concurrent-calls",
+        "4",
+        "--no-watch",
+      ]);
+    }
+  });
+
   it("keeps inline Codex env tables and the --output-schema-profile spelling", async () => {
     const sb = createSandbox("codex-inline-env");
     mkdirSync(sb.codexHome, { recursive: true });
@@ -502,6 +584,26 @@ describe("causoryn setup --tool-profile", () => {
     expect(setupUsage).toContain("--tool-profile");
     expect(res.stdout).toMatch(/--tool-profile <list>.*\n(?:.*\n)*?.*(existing|kept|keeps)/i);
   });
+
+  it("lists every `causoryn mcp` flag of the server, call limits and --watch included, in `causoryn --help`", async () => {
+    const sb = createSandbox("help-mcp-flags");
+    const res = await runCliIn(sb, ["--help"]);
+    expect(res.exitCode).toBe(0);
+    const lines = res.stdout.split("\n");
+    const mcpUsage = lines
+      .slice(
+        lines.findIndex((line) => line.trim().startsWith("causoryn mcp")),
+        lines.findIndex((line) => line.trim().startsWith("causoryn setup")),
+      )
+      .join("\n");
+    for (const flag of Object.keys(CALL_LIMIT_FLAGS)) {
+      expect(mcpUsage, flag).toContain(flag);
+    }
+    expect(mcpUsage).toContain("--watch");
+    expect(mcpUsage).toContain("--no-watch");
+    // Setup keeps these arguments of an existing entry; the help says so.
+    expect(res.stdout).toMatch(/--max-concurrent-calls|call-limit/i);
+  });
 });
 
 describe("causoryn setup --all-detected", () => {
@@ -549,5 +651,63 @@ describe("causoryn setup --all-detected", () => {
     expect(normalize(applyAlias.stdout, b)).toBe(normalize(applyPlain.stdout, a));
     expect(existsSync(configPathFor(b, "antigravity"))).toBe(false);
     expect(existsSync(configPathFor(b, "zcode"))).toBe(false);
+  });
+});
+
+describe("causoryn setup contradictory host-selection and skill flags (A8)", () => {
+  const CONFLICTS: readonly (readonly [readonly string[], string, string])[] = [
+    [["--all", "--all-detected"], "--all", "--all-detected"],
+    [["--all-detected", "--all"], "--all", "--all-detected"],
+    [["--client", "codex", "--all"], "--client", "--all"],
+    [["--all", "--client", "codex"], "--client", "--all"],
+    [["--client=codex", "--all-detected"], "--client", "--all-detected"],
+    [["--skill", "--no-skill"], "--skill", "--no-skill"],
+    [["--no-skill", "--skill"], "--skill", "--no-skill"],
+  ];
+
+  it.each(CONFLICTS)(
+    "rejects %j with exit code 2, one stderr line naming both flags, and writes nothing",
+    async (flags, first, second) => {
+      const sb = createSandbox("conflict");
+      writeFileSync(path.join(sb.home, ".claude.json"), "{}\n", "utf8");
+      const before = readFileSync(path.join(sb.home, ".claude.json"), "utf8");
+      const res = await runCliIn(sb, ["setup", "--yes", ...flags]);
+      expect(res.exitCode).toBe(2);
+      expect(res.stdout).toBe("");
+      const lines = res.stderr.trim().split("\n");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(first);
+      expect(lines[0]).toContain(second);
+      expect(lines[0]).toMatch(/cannot be combined|mutually exclusive/i);
+      expect(readFileSync(path.join(sb.home, ".claude.json"), "utf8")).toBe(before);
+      expect(existsSync(sb.codexHome)).toBe(false);
+    },
+  );
+
+  it("runSetup (programmatic API) rejects the same contradictory selections", async () => {
+    const sb = createSandbox("conflict-api");
+    const base = {
+      homeDir: sb.home,
+      codexHomeDir: sb.codexHome,
+      packageRoot: sb.pkgRoot,
+      ephemeralTmpDir: path.join(sb.sandbox, "unused-tmp"),
+      yes: true,
+    };
+    await expect(runSetup({ ...base, all: true, allDetected: true })).rejects.toThrow(/--all-detected/);
+    await expect(runSetup({ ...base, clients: ["codex"], all: true })).rejects.toThrow(/--client/);
+    await expect(
+      runSetup({ ...base, clients: ["codex"], allDetected: true }),
+    ).rejects.toThrow(/--all-detected/);
+  });
+
+  it("accepts the explicit --skill and documents both skill flags in the help text", async () => {
+    const sb = createSandbox("skill-help");
+    const help = await runCliIn(sb, ["--help"]);
+    for (const flag of ["--skill", "--no-skill"]) {
+      const line = help.stdout.split("\n").find((l) => l.trim().startsWith(flag));
+      expect(line, `${flag} must have its own description line`).toBeDefined();
+    }
+    const dry = await runCliIn(sb, ["setup", "--client", "codex", "--skill", "--dry-run", "--json"]);
+    expect(dry.exitCode).toBe(0);
   });
 });

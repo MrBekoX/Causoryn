@@ -46,8 +46,10 @@ export type {
 export {
   acquireHistoryAnalysisSlot,
   HISTORY_ANALYSIS_WORKER_MAX_HEAP_MB,
+  HISTORY_CALL_BUDGET_MARGIN_MS,
   historyAnalysisWorkerHeapMb,
   historyBusyError,
+  historyCallBudgetMs,
   HistoryRequestBudget,
   resolveHistoryAnalysisBudget,
   resolveHistoryCacheQuota,

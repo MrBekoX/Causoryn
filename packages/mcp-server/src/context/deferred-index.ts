@@ -28,6 +28,8 @@ export interface DeferredIndexController {
     timeoutOrOptions?: number | WaitForInitialIndexOptions,
   ) => Promise<void>;
   readonly getActiveIndexJob: () => ActiveIndexJobInfo | null;
+  /** True once the workspace has a published snapshot (a cheap metadata check). */
+  readonly hasPublishedSnapshot: () => boolean;
 }
 
 /**
@@ -321,5 +323,6 @@ export function createDeferredIndexController(
     startDeferredIndex,
     waitForInitialIndex,
     getActiveIndexJob,
+    hasPublishedSnapshot: hasPublishedSnapshotFast,
   };
 }
