@@ -73,6 +73,7 @@ export class IndexJobManager {
     | ((jobId: string, event: IndexProgressEvent) => void)
     | undefined;
   private readonly onWorkerReleased: IndexJobManagerOptions["onWorkerReleased"];
+  private readonly onJobSettled: IndexJobManagerOptions["onJobSettled"];
   private readonly configWarnings: readonly string[];
   /** Sayaç tabanlı default jobId üretimi için monoton sayaç. */
   private counter = 0;
@@ -119,6 +120,7 @@ export class IndexJobManager {
     this.workerFixedClockIso = options.workerFixedClockIso;
     this.onProgressListener = options.onProgress;
     this.onWorkerReleased = options.onWorkerReleased;
+    this.onJobSettled = options.onJobSettled;
   }
 
   /**
@@ -512,6 +514,13 @@ export class IndexJobManager {
   /** Bekleyen waiter'ları terminal kayıtla çözer. */
   private settle(jobId: string): void {
     const record = this.records.get(jobId);
+    if (record !== undefined && isTerminalIndexJobStatus(record.status)) {
+      try {
+        this.onJobSettled?.(record);
+      } catch {
+        // A listener bug must not fail the job or the queue.
+      }
+    }
     const list = this.waiters.get(jobId);
     if (list === undefined) return;
     this.waiters.delete(jobId);
