@@ -30,8 +30,15 @@ const HELP_TEXT = `Usage:
                [--max-concurrent-calls <n>] [--max-queued-calls <n>] [--queue-wait-ms <ms>] [--call-budget-ms <ms>] [--watch | --no-watch]
   causoryn setup [--client <antigravity|claude-code|codex|zcode>...] [--all] [--all-detected] [--tool-profile <list>] [--yes] [--dry-run] [--uninstall] [--skill | --no-skill] [--json]
   causoryn doctor [--client <antigravity|claude-code|codex|zcode>...] [--json]
+  causoryn check [<workspace>] [--base <ref>] [--format <sarif|text|json>] [--output <file>] [--fail-on <error|warning|note|none>]
+                 [--checks <architecture,contracts>] [--insights <dead-code,dependencies>] [--contract <path>]...
   causoryn --version
   causoryn --help
+
+Check (CI mode, no MCP host): runs the architecture rules (from --base, so a change cannot weaken
+them), contract drift and optional insights, and reports SARIF 2.1.0, text or JSON. Exit code 0 means
+no finding at or above --fail-on, 1 means findings, 2 means a usage or runtime error. Run
+\`causoryn check --help\` for every option.
 
 Setup options:
   --client <id>          Configure only the named host(s); repeat the flag or use a comma list.
@@ -365,6 +372,15 @@ export async function runCli(
         );
       }
       return report.healthy ? 0 : 1;
+    }
+
+    if (first === "check") {
+      // The launcher (scripts/causoryn.mjs) hands `check` to dist/mcp-server.mjs like `mcp`;
+      // this module has no copy of the analysis, so reaching it means the launcher was bypassed.
+      throw new CausorynCliError(
+        "cli/invalid-arguments",
+        "causoryn check is started by the causoryn launcher (scripts/causoryn.mjs); run `causoryn check` instead of calling this module.",
+      );
     }
 
     throw new CausorynCliError(
