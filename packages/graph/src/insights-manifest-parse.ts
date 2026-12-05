@@ -259,17 +259,47 @@ function parsePyproject(file: ManifestFile): ParsedManifest {
   };
 }
 
-const INDIRECT_MARKER = /\s*indirect\b/y;
+const INDIRECT_WORD = "indirect";
+
+/** Same character set as the JS regex class `\s`. */
+function isJsWhitespace(code: number): boolean {
+  return (
+    (code >= 0x09 && code <= 0x0d) ||
+    code === 0x20 ||
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+}
+
+/** Same character set as the regex class `\w` (what `\b` looks at without the `u` flag). */
+function isWordCode(code: number): boolean {
+  return (
+    (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f
+  );
+}
 
 /**
  * True when any `//` comment opener in `text` (the first one is at `first`, -1 for none) is
- * followed by `indirect`. One sticky, anchored check per opener: every character is looked at a
- * bounded number of times, unlike an unanchored `\/\/.*$` regex on a line full of `//`.
+ * followed by optional whitespace and the word `indirect`. A plain character scan, no regex:
+ * each opener skips the whitespace run right after it and then compares at most 8 characters.
+ * The runs are disjoint, because the next opener starts with `/`, which is not whitespace, so it
+ * lies beyond the run of the previous one; and `indexOf` resumes one character after the previous
+ * opener, so it covers each character at most twice. Total work is O(text.length).
  */
 function hasIndirectMarker(text: string, first: number): boolean {
   for (let at = first; at >= 0; at = text.indexOf("//", at + 1)) {
-    INDIRECT_MARKER.lastIndex = at + 2;
-    if (INDIRECT_MARKER.test(text)) return true;
+    let i = at + 2;
+    while (i < text.length && isJsWhitespace(text.charCodeAt(i))) i += 1;
+    if (!text.startsWith(INDIRECT_WORD, i)) continue;
+    const end = i + INDIRECT_WORD.length;
+    if (end >= text.length || !isWordCode(text.charCodeAt(end))) return true;
   }
   return false;
 }
