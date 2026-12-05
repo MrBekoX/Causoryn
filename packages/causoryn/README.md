@@ -93,6 +93,32 @@ With no detected host and no `--client`/`--all`, `setup` writes nothing and exit
 
 ---
 
+## CI Mode: `causoryn check` (SARIF, no MCP host)
+
+`causoryn check` runs Causoryn's deterministic checks without an MCP host, so a CI job can fail a pull request and feed GitHub code scanning. It uses no LLM, no network and no data database: the index is built in memory, the workspace is only read, and git is called read-only.
+
+```bash
+# CI gate: architecture rules read from the target branch, explicit --checks (strict), SARIF 2.1.0 written to a file you name
+npx causoryn@latest check . --base origin/main --checks architecture --format sarif --output causoryn.sarif
+
+# Plain text on stdout, fail on warnings too
+npx causoryn@latest check . --fail-on warning
+
+# Contract drift for one OpenAPI file against the base ref, plus optional dead-code and dependency notes
+npx causoryn@latest check . --base origin/main --contract api/openapi.yaml --insights dead-code,dependencies
+```
+
+- **Rules cannot be weakened by the change under test:** with `--base <ref>` the architecture rules and baseline are read from that ref and never fall back to the working tree. Without `--base` they come from `HEAD`, which a pull request controls, and the working tree is only a flagged fallback; a `rules-source` notification names where the rules came from.
+- **Strict mode is the CI gate:** an explicit `--checks` list makes the run exit `2` when a requested check cannot run, the rules come from the working tree, a contract file yields no contract, or tracked source files were skipped as too large, link/special or unreadable (files that only the operator's ignore list covers, such as a committed `vendor/`, do not count). Without `--checks` those cases are only notifications, so the default mode can pass although a check was not evaluated.
+- **The analysed set is the committed set, not decided by the change:** when the workspace is a git root with a readable `HEAD`, the working-tree content of the files tracked at `HEAD` is analysed (untracked files are only counted, `untracked-files-not-analysed`); the working tree's `.gitignore` and `.git/info/exclude` are never read; tracked source files that were not analysed are counted by reason (`tracked-files-not-analysed`).
+- **Exit codes:** `0` = no finding at or above `--fail-on` (default `error`), `1` = findings, `2` = usage or runtime error (no report; one error line on `stderr`). The summary and the exit code are computed from all findings even when the written list is capped.
+- **Formats:** `--format sarif|text|json` (default `text`); the report goes to `stdout` unless you name a file with `--output`. Output is byte-deterministic: stable ordering, no timestamps, workspace-relative paths only (`%SRCROOT%`).
+- **Not included:** graph diff and the test plan (use `causoryn_verify_change` in an MCP host for those); contract consumers are not scanned.
+
+Every flag, rule id, notification and a GitHub Actions `upload-sarif` workflow are documented in [CLI & Configuration, section 1.5](https://github.com/MrBekoX/Causoryn/blob/main/docs/en/cli-and-configuration.md).
+
+---
+
 ## Example Prompts: Deterministic vs. Annotated
 
 - **Deterministic / Pure Structural (no `annotations`):**
@@ -206,11 +232,11 @@ Reserved catalog identifiers not emitted as envelope errors in `0.5.3` (6 codes;
 
 ## Agent Map
 
-- **Purpose:** Publishable CLI (`causoryn mcp|setup|doctor`), multi-host setup/diagnostics engine, and self-contained npm/plugin distribution wrapper (`"dependencies": {}`).
+- **Purpose:** Publishable CLI (`causoryn mcp|check|setup|doctor`), multi-host setup/diagnostics engine, and self-contained npm/plugin distribution wrapper (`"dependencies": {}`).
 - **Onion Ring:** `Ring 3` — Delivery & Multi-Host Distribution
 - **Public Entrypoints:** `src/index.ts` (bundled to `dist/index.js` with `dist/index.d.ts`), CLI launcher `scripts/causoryn.cmd` / `scripts/causoryn.mjs`, plugin launcher `scripts/plugin-mcp-launcher.mjs`
 - **Key Modules:**
-  - `src/cli.ts`, `src/index.ts`, `src/types.ts` — CLI dispatch (`mcp`, `setup`, `doctor`) and public API barrel. `causoryn mcp` also accepts `--max-concurrent-calls`, `--max-queued-calls`, `--queue-wait-ms`, `--call-budget-ms` and `--watch` / `--no-watch` (documented in `docs/cli-and-configuration.md` §3.6–§3.7); re-running `causoryn setup` keeps these flags of an existing entry (`src/setup-configs.ts`).
+  - `src/cli.ts`, `src/index.ts`, `src/types.ts` — CLI dispatch (`mcp`, `setup`, `doctor`; `check` is handed by `scripts/causoryn.mjs` to `dist/mcp-server.mjs` like `mcp`, its code lives in `packages/mcp-server/src/check/`: `check-args.ts`, `check-types.ts`, `check-errors.ts`, `check-runner.ts`, `check-stages.ts`, `tracked-files.ts`, `findings-order.ts`, `findings-cap.ts`, `manifest-reader.ts`, `sanitize.ts`, `path-guard.ts`, `output-writer.ts` and the report writers) and public API barrel. `causoryn mcp` also accepts `--max-concurrent-calls`, `--max-queued-calls`, `--queue-wait-ms`, `--call-budget-ms` and `--watch` / `--no-watch` (documented in `docs/cli-and-configuration.md` §3.6–§3.7); re-running `causoryn setup` keeps these flags of an existing entry (`src/setup-configs.ts`).
   - `src/setup-selection.ts` — Host-selection rules of `causoryn setup`: `--client`, `--all` and `--all-detected` are mutually exclusive and `--skill` cannot be combined with `--no-skill`; contradictory flags fail with `cli/invalid-arguments` (exit `2`) before anything is written.
   - `src/setup.ts`, `src/setup-{configs,codex-config,zcode-config,io,paths,skills}.ts`, `src/toml-{lexer,patch,values}.ts`, `src/owned-keys.ts`, `src/skill-ownership.ts` — Idempotent 4-host config patching (JSON + surgical TOML), backup preservation, and skill installation.
   - `src/doctor.ts`, `src/doctor-{hosts,runtime,toolchains,windows-checks,workspace-checks}.ts`, `src/diagnostics.ts` — Read-only installation, runtime, ACL, and toolchain health checks.

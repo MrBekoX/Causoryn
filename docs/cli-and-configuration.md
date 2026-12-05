@@ -4,7 +4,7 @@
 >
 > **Durum:** Causoryn 0.5.3'ü yansıtır (varsayılan `core` araç profili, çalışma alanı başına tek ortak `graph.sqlite`; araçların kendisi için bkz. [MCP Araç Sözleşmeleri](tool-contracts.md)).
 >
-> **Kaynak modüller:** `packages/causoryn/src/{cli.ts,setup.ts,doctor.ts,runtime-stage.ts,types.ts,windows-acl.ts}`, `packages/causoryn/scripts/{causoryn.cmd,causoryn.mjs,plugin-mcp-launcher.mjs,lib/windows-argv.mjs,lib/node-version-guard.mjs,verify-package-ready.mjs}`, `packages/mcp-server/src/{cli-stdio.ts,stdio.ts,runtime-cli.ts,config.ts,context.ts,workspace-ignore-discovery.ts,ignore-discovery-notice.ts,windows-acl.ts,windows-data-acl.ts,npx-shell-tripwire.ts}`, `packages/workspace/src/{policy-config.ts,path-safety.ts,ignore-matcher.ts,on-disk-spelling.ts,output-policy.ts}`.
+> **Kaynak modüller:** `packages/causoryn/src/{cli.ts,setup.ts,doctor.ts,runtime-stage.ts,types.ts,windows-acl.ts}`, `packages/causoryn/scripts/{causoryn.cmd,causoryn.mjs,plugin-mcp-launcher.mjs,lib/windows-argv.mjs,lib/node-version-guard.mjs,verify-package-ready.mjs}`, `packages/mcp-server/src/check/*.ts` (`causoryn check`), `packages/mcp-server/src/{cli-stdio.ts,stdio.ts,runtime-cli.ts,config.ts,context.ts,workspace-ignore-discovery.ts,ignore-discovery-notice.ts,windows-acl.ts,windows-data-acl.ts,npx-shell-tripwire.ts}`, `packages/workspace/src/{policy-config.ts,path-safety.ts,ignore-matcher.ts,on-disk-spelling.ts,output-policy.ts}`.
 
 Bu başvuru belgesi; her `causoryn` CLI alt komutunu ve bayrağını, MCP araç profillerini, ön-yükleme Node.js `>= 24` korumasını, sürümü sabitlenmiş plugin başlatıcısını, çalışma alanı kökü keşfini ve kök güvenlik filtresini, kaynak ağacı dışındaki veri dizinini, katı `CAUSORYN_CONFIG` şemasını, tüm ortam değişkenlerini ve çıktı/loglama politikasını kapsar.
 
@@ -27,11 +27,13 @@ causoryn mcp [--allow-cwd] [--root <path>] [--auto-data-dir] [--data-dir <path>]
              [--max-concurrent-calls <n>] [--max-queued-calls <n>] [--queue-wait-ms <ms>] [--call-budget-ms <ms>] [--watch | --no-watch]
 causoryn setup [--client <antigravity|claude-code|codex|zcode>...] [--all] [--all-detected] [--tool-profile <list>] [--yes] [--dry-run] [--uninstall] [--skill | --no-skill] [--json]
 causoryn doctor [--client <antigravity|claude-code|codex|zcode>...] [--json]
+causoryn check [<workspace>] [--base <ref>] [--format <sarif|text|json>] [--output <file>] [--fail-on <error|warning|note|none>]
+               [--checks <architecture,contracts>] [--insights <dead-code,dependencies>] [--contract <path>]...
 causoryn --version
 causoryn --help
 ```
 
-`causoryn mcp` doğrudan `dist/mcp-server.mjs`'e devredilir; `setup`, `doctor`, `--version` ve `--help` ise `dist/index.js` (`runCli`) içinde çalışır. Bilinmeyen alt komutlar ve bilinmeyen `setup`/`doctor` bayrakları `2` koduyla ve `stderr`'de bir `[causoryn] error: ...` satırıyla çıkar; `mcp` argüman hataları `[causoryn] CLI argument error: ...` ile `2` koduyla çıkar.
+`causoryn mcp` ve `causoryn check` doğrudan `dist/mcp-server.mjs`'e devredilir (`check` MCP sunucusunu başlatmaz); `setup`, `doctor`, `--version` ve `--help` ise `dist/index.js` (`runCli`) içinde çalışır. Bilinmeyen alt komutlar ve bilinmeyen `setup`/`doctor` bayrakları `2` koduyla ve `stderr`'de bir `[causoryn] error: ...` satırıyla çıkar; `mcp` argüman hataları `[causoryn] CLI argument error: ...` ile `2` koduyla çıkar.
 
 ### 1.1 `causoryn setup` — 4 host için kurulum ve kaldırma
 
@@ -128,6 +130,99 @@ Denetlenen alt sistemler:
 
 - `causoryn --version` (ayrıca `-v`, `version`): paket sürümünü (bu sürüm için `0.5.3`) basar ve `0` ile çıkar.
 - `causoryn --help` (ayrıca `-h`, `help` veya argümansız): yukarıdaki kullanım metnini basar ve `0` ile çıkar.
+
+### 1.5 `causoryn check` — CI modu (MCP host'u olmadan, SARIF çıktısı)
+
+`causoryn check`, Causoryn'in deterministik denetimlerini bir MCP host'u olmadan çalıştırır ve sonucu SARIF 2.1.0, düz metin veya JSON olarak `stdout`'a (ya da adını verdiğiniz bir dosyaya) yazar. LLM, ağ ve veri veritabanı kullanmaz: indeks bellekte kurulur, çalışma alanı yalnızca okunur, git yalnızca salt-okunur argüman dizisiyle çağrılır. Mimari kuralları `causoryn_verify_change` ile aynı motordan, sözleşme kaymasını `causoryn_contracts` ile aynı motordan geçirir; iki araçla aynı kural ve baseline dosyalarını okur.
+
+```bash
+causoryn check . --base origin/main --format sarif --output causoryn.sarif
+```
+
+| Bayrak | Açıklama |
+|---|---|
+| `<workspace>` | Çalışma alanı kökü (varsayılan: geçerli dizin). Git komutları bu dizinde çalışır; bu yüzden git deposunun kökünü verin. Yol gerçek yola çözülür; dizin değilse `2` ile çıkar. |
+| `--base <ref>` | Git commit, dal veya etiket (en çok 200 karakter, `-` ile başlayamaz). **Mimari kuralları (`.causoryn/architecture.rules.yaml`) ve baseline bu ref'ten okunur**; böylece bir değişiklik, karşısında denetlendiği kuralları zayıflatamaz. `--contract` dosyalarının "önceki" tarafı da bu ref'ten okunur. **Açıkça verilen bir `--base` çalışma ağacı kurallarına asla düşmez:** kural dosyası o ref'te yoksa veya okunamıyorsa mimari denetim "değerlendirilmedi" olur (`architecture-rules-missing` uyarısı; katı kipte `2`). `--base` verilmezse kurallar `HEAD`'den okunur — bir pull request `HEAD`'i kendisi belirlediği için bu, hedef daldaki kurallar kadar güvenilir değildir; `HEAD` okunamazsa (git deposu değil, henüz commit yok, kural dosyası `HEAD`'de yok) çalışma ağacından okunur ve rapora `rules-untrusted-working-tree` uyarısı eklenir. Kuralların nereden geldiği her raporda bir `rules-source` bildirimiyle (ref adı ve kısa commit, ya da çalışma ağacı) yazılır. |
+| `--format <sarif\|text\|json>` | Çıktı biçimi (varsayılan `text`). Üçü de bayt düzeyinde deterministiktir (kararlı sıralama, zaman damgası yok). |
+| `--output <file>` | Raporu `stdout` yerine bu dosyaya yazar. Yalnızca sizin adlandırdığınız yol yazılır; varsayılan bir dosya yoktur. Üst dizin mevcut olmalıdır (oluşturulmaz). Değer `-` ile başlayamaz (tek başına `-` dahil; `./-ad` yazın), dosya adı bir Windows aygıt adı (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`; uzantılı, büyük/küçük harfsiz, sondaki nokta ve boşluklarla) olamaz ve `:` içeremez; bu kurallar her platformda uygulanır. Hedef normal bir dosya olmalıdır (dizin veya link olamaz). Analiz edilen çalışma alanının `.git` ve `.causoryn` dizinlerine — **dosya kimliğine (dev/ino) göre** karar verilir; sembolik bağlantı veya junction ile yönlendirilmiş `.git`, bir `.git` dosyasının (`gitdir: ...`, worktree/submodule) gösterdiği git dizini ve 8.3 kısa adlar da dahil — yazılamaz. Çalışma alanının içindeki bir yolu açıkça verebilirsiniz (örneğin CI'da `causoryn.sarif`). Yazım geçici dosya + `rename` ile atomiktir ve bir sembolik bağlantının üzerinden asla yazılmaz. Yol, analizden **önce** doğrulanır. |
+| `--fail-on <error\|warning\|note\|none>` | Çalışmayı başarısız kılan en düşük seviye (varsayılan `error`; `warning` hem `warning` hem `error`'ı, `note` üçünü sayar, `none` hiçbir bulguda başarısız olmaz). Baseline ile bastırılmış bulgular sayılmaz. Karar, rapora yazılan değil, **tam** bulgu listesi üzerinden verilir (aşağıdaki "Sınırlar"). |
+| `--checks <list>` | `architecture` ve/veya `contracts` (virgülle). Varsayılan: `architecture` (ve `--contract` verilmişse `contracts`). **Açık bir liste, CI kapısıdır (katı kip):** istenen bir denetim çalıştırılamazsa, mimari kurallar çalışma ağacından geliyorsa, bir `--contract` dosyası hiçbir sözleşme üretmiyorsa, izlenen (tracked) kaynak dosyalar listelenemediği için karşılaştırılamıyorsa veya izlenen kaynak dosyalardan bazıları **bir değişikliğin dosyayı gizlemek için kullanabileceği bir nedenle** (aşırı büyük, link veya özel dosya, okunamayan/eksik) analiz edilmediyse `2` ile çıkar. Yalnızca operatörün kendi ignore listesinin (varsayılan liste veya `CAUSORYN_CONFIG`) dışarıda bıraktığı izlenen dosyalar (örneğin commit'lenmiş bir `vendor/`) `tracked-files-not-analysed` içinde `ignored` olarak sayılır ama katı kipi **bozmaz**; çıkış yine bulgulara bağlıdır. Varsayılan kipte aynı durumlar bir bildirimle (`architecture-rules-missing`, `rules-untrusted-working-tree`, `contracts-file-not-recognised`, `tracked-files-not-analysed`, `tracked-files-not-compared`) yazılır ve çıkış yalnızca bulgulara bağlıdır — yani **varsayılan kip, bir denetim değerlendirilmediği hâlde `0` ile geçebilir**. |
+| `--insights <list>` | İsteğe bağlı ek bulgular: `dead-code` ve/veya `dependencies` (aynı indeksten, tek bir çalışma alanı taramasıyla). Bulgular `note` (ölü kod, kullanılmayan bağımlılık) veya `warning` (bildirilmemiş import) seviyesindedir. Graph'ın kullanım kenarı üretmediği diller "değerlendirilmedi" bildirimiyle anılır, temiz sayılmaz. |
+| `--contract <path>` | Çalışma alanına göreli sözleşme dosyası (OpenAPI, AsyncAPI, JSON Schema, SQL, protobuf); tekrarlanabilir (en çok 50). `--base` gerektirir; mutlak yol ve `..` reddedilir. Dosyanın `--base` ref'indeki hâli ile çalışma ağacındaki hâli karşılaştırılır. Tüketici kenarları taranmadığı için sonuç sözleşme değişikliklerini listeler, onları kullanan kodu değil (`contracts-consumers-not-scanned`). |
+| `--help`, `-h` | Kullanım metnini basar ve `0` ile çıkar. |
+
+Bayraklar `--bayrak değer` ve `--bayrak=değer` biçimlerini kabul eder. Bilinmeyen bir bayrak, eksik değer, yinelenen bayrak (`--contract` hariç), ikinci bir konumsal argüman, NUL baytı veya geçersiz bir değer `2` ile çıkar; bunların hiçbiri git, dosya veya indeks işi başlamadan önce reddedilir.
+
+**Çıkış kodları:** `0` = `--fail-on` eşiğinde veya üstünde bulgu yok; `1` = en az bir bulgu var; `2` = kullanım veya çalışma hatası (bilinmeyen/çelişen bayrak, çalışma alanı yok, `--base` çözülemedi, geçersiz kural dosyası, yazılamayan `--output`, `stdout`'a yazılamayan rapor — örneğin okuyan uç kapandı —, katı kipte çalıştırılamayan denetim veya katı kipin kabul etmediği durumlar). `2` ile çıkışta rapor yazılmaz; hata `stderr`'e tek bir `[causoryn] error: ...` satırı olarak gider (yığın izi yok). Bildirimler (aşağıda) çıkış kodunu değiştirmez.
+
+**Analiz edilen dosya kümesi = commit'lenmiş küme.** `check`, çalışma ağacındaki `.gitignore`, iç içe `.gitignore` ve `.git/info/exclude` dosyalarını **okumaz**: bunlar denetlenen değişikliğin parçasıdır ve bir değişiklik kendi dosyasını analizden gizleyememelidir. Çalışma alanı bir git deposunun kökü ve `HEAD` listelenebiliyorsa analiz edilen küme, **`HEAD`'de izlenen (tracked) dosyaların çalışma ağacındaki içeriğidir**; yalnızca varsayılan ignore listesi ile `CAUSORYN_CONFIG`'in ignore anahtarları (ikisi de operatör tarafında, güvenilir) bu kümeyi daraltır. İzlenmeyen dosyalar (yeni, commit'lenmemiş veya yalnızca `git add` ile hazırlanmış dosyalar, derleme çıktıları) **analiz edilmez**; sayıları `untracked-files-not-analysed` notuyla bildirilir (yalnızca sayı; yeni bir dosyanın bulgusunu görmek için önce commit'leyin). İzlenen bir dosyanın çalışma ağacındaki (commit'lenmemiş) değişikliği analiz edilir. Çalışma alanı git deposunun kökü değilse (alt dizin) veya `HEAD` listelenemiyorsa (commit yok, ağaç çok büyük) küme belirlenemez: tüm çalışma ağacı analiz edilir ve `tracked-files-not-compared` notu yazılır; katı kip bu durumda `2` ile çıkar. Her çalışmada `check`, `HEAD`'in izlenen kaynak dosyalarını (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs`, `.cs`, `.py`, `.go`, `.rs`; liste indeksleyicinin dil listesidir) okunanlarla karşılaştırır ve okunmayanları nedenine göre sayar (`tracked-files-not-analysed` uyarısı: `too large`, `ignored`, `link or special`, `other`); okunmayan **her** dosya tek tek karar alır (üst sınır yoktur; ignore listesinin kapsadığı bir dizin tek seferde karara bağlanır). Bunlardan yalnızca `ignored` katı kipi bozmaz (operatörün kendi listesi); `too large`, `link or special` ve `other` bozar. Not: varsayılan ignore listesi `vendor/`, `dist/` ve `bin/` gibi dizinleri kapsar; operatör bu dizinlerde analiz istiyorsa `CAUSORYN_CONFIG.ignore` ile listeyi değiştirmelidir. Alt modül (submodule) içerikleri karşılaştırmaya girmez. İndeksin uyarı metinleri (temizlenmiş, en çok 20 satır) `stderr`'e yazılır; rapora yalnızca sayı girer (`index-warnings`).
+
+**Bulgular ve kural kimlikleri.** Kural kimlikleri kararlıdır:
+
+| Kural kimliği | Seviye | Anlamı |
+|---|---|---|
+| `causoryn/architecture/<kural-id>` | kuralın `severity` değeri (`error`→`error`, `warning`→`warning`, `info`→`note`) | `.causoryn/architecture.rules.yaml` kural ihlali. Konum: ihlali taşıyan dosya ve (varsa) kanıt satırı. Baseline ile bastırılmış ihlal SARIF'te `suppressions: [{kind: "external", status: "accepted"}]` ile işaretlenir ve çıkış kodunu etkilemez. |
+| `causoryn/contracts/<kural-id>` | `breaking_candidate`→`error`, `risk`→`warning`, `unknown`→`note` | Sözleşme uyumluluk kuralı (`causoryn_contracts` ile aynı sınıflandırma). |
+| `causoryn/insights/dead-code` | `note` | Kullanımı görünmeyen dosya veya sembol (güven en az `medium`). |
+| `causoryn/insights/unused-dependency` | `note` | Bildirilmiş ama hiçbir dosyanın import etmediği bağımlılık. |
+| `causoryn/insights/undeclared-import` | `warning` | Hiçbir manifestin bildirmediği bir paketin import edilmesi. |
+| `causoryn/insights/unknown-dependency` | `note` | Kullanımı karara bağlanamayan bağımlılık. |
+
+**Bildirimler** rapora yazılır (SARIF'te `invocations[0].toolExecutionNotifications`, metinde `[seviye] kod: mesaj`, JSON'da `notifications`) ve bir bulgu değildir: `rules-source`, `rules-untrusted-working-tree`, `architecture-rules-missing`, `architecture-findings-truncated`, `tracked-files-not-analysed`, `tracked-files-not-compared`, `untracked-files-not-analysed`, `index-warnings`, `contracts-findings-truncated`, `contracts-file-not-recognised`, `contracts-consumers-not-scanned`, `change-checks-not-in-check`, `insights-dead-code-not-evaluated`, `insights-dead-code-truncated`, `insights-dead-code-entry-points-incomplete`, `insights-manifests-skipped`, `insights-dependencies-no-manifest`, `insights-dependencies-all-skipped`, `insights-dependencies-not-evaluated`, `insights-dependencies-truncated`. Bir `--insights dependencies` çalışması, hiç manifest bulunmadığında (`...-no-manifest`) ile tüm manifestlerin sınır nedeniyle atlandığında (`...-all-skipped`) farklı bildirim yazar; ikisinde de denetim `not_evaluated` sayılır. `--base` verildiğinde `change-checks-not-in-check` notu, graph diff ve test planının `check` kapsamında olmadığını (bunlar için bir MCP host'unda `causoryn_verify_change` çalıştırın) açıkça belirtir.
+
+**SARIF biçimi** ([OASIS SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os.html)):
+
+- `tool.driver` adı `causoryn`, sürümü paket sürümüdür; yalnızca bulgu üreten kurallar `rules` içinde kural kimliğine göre sıralı listelenir (`ruleIndex` ile eşleşir).
+- Konumlar yalnızca çalışma alanına göreli POSIX yollarıdır (`artifactLocation.uri` + `uriBaseId: "%SRCROOT%"`); `originalUriBaseIds` içinde `uri` yoktur, yani rapora hiçbir makine yolu girmez. Mutlak, `..` içeren, sürücü harfli veya URL benzeri bir yol konumdan düşürülür. `uri`, RFC 3986'ya göre segment segment yüzde-kodlanır (`/` korunur; boşluk, `#`, `?`, `%`, `:` ve ASCII dışı karakterler kodlanır); metin ve JSON çıktıları düz göreli yolu korur.
+- Her sonuç için `partialFingerprints["causorynFinding/v1"]`, satır numarasını içermeyen kararlı bir özettir (kod kayınca değişmez).
+- Mesajlar temizlenir (denetim karakterleri ve ANSI kaçışları atılır) ve 1000 karakterle sınırlıdır; ham hata metni veya makine yolu rapora girmez.
+- Zaman damgası yoktur; sonuçlar yola, satıra, kural kimliğine ve parmak iziyle sıralanır, bu yüzden aynı girdide çıktı bayt bayt aynıdır.
+
+**Sınırlar.** Çıktı sınırlıdır: mimari ve sözleşme bulguları en çok 1000, insight bulguları (her biri için) en çok 500 satırdır. Kesme, **yalnızca yazılan listeyi** etkiler: bulgular önce sıralanır (baseline ile bastırılmamışlar önce, sonra `error`, `warning`, `note`) ve ilk N tanesi yazılır; özet sayıları ve çıkış kodu **tam** listeden hesaplanır. Aşıldığında bir `...-truncated` bildirimi, yazılmayan bulgu sayısını seviye başına söyler. İndeks, MCP sunucusuyla aynı `CAUSORYN_CONFIG.index` ve `maxFileBytes` sınırlarına tabidir; `index.maxFiles` sınırını aşan bir çalışma alanı `2` ile çıkar, sessizce kısaltılmaz. `CAUSORYN_CONFIG` okunur, ancak yalnızca okuma tarafı anahtarları (`ignore`, `extraIgnore`, `gitignorePatterns`, `gitignoreIgnoreCase`, `binaryExtensions`, `extensionFilterMode`, `allowedExtensions`, `maxFileBytes`, `index`) uygulanır; `storage`, `wiki`, `output` ve `allowRoots` yok sayılır, böylece hiçbir veri veritabanı açılmaz ve hiçbir dizin oluşturulmaz.
+
+**GitHub Actions: SARIF'i code scanning'e yüklemek.** Aşağıdaki iş akışı, bir pull request'in mimari kurallarını **hedef dalın kurallarına** göre denetler (kural dosyasını değiştiren bir PR kendi kuralıyla değil, hedef daldaki kuralla ölçülür) ve sonucu GitHub'ın code scanning sekmesine yükler. İki ayrıntı kapıyı kapalı tutar: `--base` hedef dalı verir (verilmezse kurallar `HEAD`'den okunur ve `HEAD`'i pull request belirler) ve `--checks architecture` açık bir liste olduğu için **katı kiptir** (kurallar bulunamazsa, çalışma ağacından gelirse veya izlenen kaynak dosyaların bir kısmı aşırı büyük, link/özel ya da okunamaz olduğu için analiz edilmediyse iş `2` ile kırmızı biter; commit'lenmiş bir `vendor/` gibi operatörün ignore listesinin kapsadığı dosyalar kapıyı bozmaz; varsayılan kip bir denetim değerlendirilmediği hâlde `0` ile geçebilir). `fetch-depth: 0`, `--base`'in çözülebilmesi için gereklidir; dal adı kabuğa bir ortam değişkeniyle geçirilir (enjeksiyon önlemi); hata durumunda (`2`) dosya oluşmadığı için yükleme atlanır.
+
+```yaml
+name: causoryn-check
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # upload-sarif için
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Run causoryn check
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        # Çıkış 1 (bulgu var) bu adımı kırmızıya çevirir; sonraki adım yine de çalışır (SARIF dosyası varsa) ve raporu yükler.
+        run: npx causoryn@<sürüm> check . --base "origin/${BASE_REF}" --checks architecture --format sarif --output causoryn.sarif --fail-on error
+
+      - name: Upload SARIF to code scanning
+        if: ${{ !cancelled() && hashFiles('causoryn.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: causoryn.sarif
+          category: causoryn
+```
+
+`<sürüm>` yerine `check`'i içeren tam bir paket sürümü yazın (CI için tam sürüm pini önerilir). `--output causoryn.sarif`, çalışma alanının içine açıkça adlandırılmış bir dosya yazar; deponuzda `.gitignore`'a eklemek isteyebilirsiniz. Ham metin isteyen bir adımda `--format text` kullanın.
 
 ---
 
