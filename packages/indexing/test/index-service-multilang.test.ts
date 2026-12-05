@@ -183,7 +183,7 @@ describe("buildIndexedAdapters — beş adapter kaydı (M2)", () => {
     const go = indexedAdapters.find((a) => a.language === "go");
     expect(go).toBeDefined();
     expect(go?.analyzerId).toBe("go-worker");
-    expect(go?.version).toBe("0.1.0");
+    expect(go?.version).toBe("0.2.0");
     expect(go?.source).toBe("adapters/go");
     expect(go?.levels.astParse).toBe("L1");
     // Dürüstlük: go/types semantik çözümleme yok — worker
@@ -196,7 +196,7 @@ describe("buildIndexedAdapters — beş adapter kaydı (M2)", () => {
     const rust = indexedAdapters.find((a) => a.language === "rust");
     expect(rust).toBeDefined();
     expect(rust?.analyzerId).toBe("rust-worker");
-    expect(rust?.version).toBe("0.1.0");
+    expect(rust?.version).toBe("0.2.0");
     expect(rust?.source).toBe("adapters/rust");
     expect(rust?.levels.astParse).toBe("L1");
     // Dürüst gösterim: syn tabanlı çözümleme heuristic-ağırlıklıdır
@@ -332,8 +332,8 @@ describe.skipIf(!(pythonAvailable && goAvailable && cargoAvailable))(
     expect(segments).toContain("ts-adapter@0.1.0");
     expect(segments).toContain("roslyn-worker@0.1.0");
     expect(segments).toContain("python-worker@0.1.0");
-    expect(segments).toContain("go-worker@0.1.0");
-    expect(segments).toContain("rust-worker@0.1.0");
+    expect(segments).toContain("go-worker@0.2.0");
+    expect(segments).toContain("rust-worker@0.2.0");
     // Worker durumları: hepsi healthy koştu.
     expect(segments).toContain("pystate=ready");
     expect(segments).toContain("gostate=ready");
