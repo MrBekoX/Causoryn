@@ -141,7 +141,7 @@ Every tool listed below is genuinely implemented and registered by the compiled 
 14. `causoryn_generate_onboarding` — Structural onboarding guide (entrypoints, high-centrality modules, SCC learning order; consolidated into `causoryn_map_system` `profile: "onboarding"` in `core`).
 15. `causoryn_export_documentation` — Atomic visual architecture portal & documentation export (`json`, `markdown`, `mermaid`, `html`, `snapshot`; `view: architecture | interactive | full`, optional fail-closed Host-LLM `annotations`) to `output.allowedOutputDirs`.
 16. `causoryn_preflight_change` — Candidate-only pre-change impact, contract, and test-plan manifest (`candidateOnly: true`).
-17. `causoryn_check_contracts` — Static compatibility classification across OpenAPI, AsyncAPI, JSON Schema, SQL, and Protobuf pairs *(consolidated into **causoryn_contracts** `action: "check"` in `core`)*.
+17. `causoryn_check_contracts` — Static compatibility classification across OpenAPI, AsyncAPI, JSON Schema, SQL, Protobuf, and GraphQL SDL pairs *(consolidated into **causoryn_contracts** `action: "check"` in `core`)*.
 18. `causoryn_detect_contract_drift` — Revision-to-revision contract drift and producer/consumer anchor impact detection *(consolidated into **causoryn_contracts** `action: "drift"` in `core`)*.
 19. `causoryn_verify_change` — Deterministic post-change verification across `architecture`, `graph-diff`, `test-plan`, and optional `contracts`, loading Git rules from trusted `baseRef` and labeling host-reported tests as `host_asserted`.
 20. `causoryn_derive_test_plan` — Content-addressed (`testplan:<sha256>`) candidate test plan (accepts `changeSet` or `preflightId`) without executing tests *(consolidated into `causoryn_preflight_change` in `core`)*.
