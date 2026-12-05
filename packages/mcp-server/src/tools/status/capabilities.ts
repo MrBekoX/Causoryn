@@ -41,10 +41,16 @@ export const CapabilitiesDataSchema = z.strictObject({
   tools: z.array(z.string()),
 });
 
+/**
+ * `activeToolNames` is the tool list of the active profile (what `tools/list`
+ * advertises). Without it the static legacy catalog is returned, which is only
+ * correct for direct callers that have no server profile.
+ */
 export function getCapabilities(
   deps: ServiceDeps,
   requestId: string,
   input: z.infer<typeof GetCapabilitiesInputSchema>,
+  activeToolNames?: readonly string[],
 ): Envelope {
   if (input.workspace !== undefined) {
     const decision = deps.policy.authorizeRoot(input.workspace);
@@ -87,7 +93,7 @@ export function getCapabilities(
         maxDepth: deps.config.results.maxDepth,
         maxPaths: deps.config.results.maxPaths,
       },
-      tools: [...TOOL_NAMES],
+      tools: [...(activeToolNames ?? TOOL_NAMES)],
     },
   });
 }

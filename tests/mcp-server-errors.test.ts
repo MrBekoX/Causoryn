@@ -1,3 +1,5 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -5,7 +7,13 @@ import {
   TOOL_ERROR_GUIDANCE,
   toolErrorGuidance,
 } from "../packages/mcp-server/src/errors.js";
-import { createCausorynContext, errorEnvelope, CausorynToolError } from "@causoryn/mcp-server";
+import {
+  CausorynToolError,
+  TOOL_NAMES,
+  createCausorynContext,
+  createCausorynMcpServer,
+  errorEnvelope,
+} from "@causoryn/mcp-server";
 
 describe("Task 1.6d — mcp-server errors.ts guidance honesty and English surface", () => {
   it("WORKSPACE_NOT_AUTHORIZED guidance never suggests nonexistent 'causoryn workspace authorize' and lists real authorization methods", () => {
@@ -48,6 +56,27 @@ describe("Task 1.6d — mcp-server errors.ts guidance honesty and English surfac
     }
   });
 
+  it("CausorynToolError.withGuidance carries its own retry guidance into the envelope; the plain constructor keeps the table", () => {
+    const own = CausorynToolError.withGuidance({
+      code: "LIMIT_EXCEEDED",
+      message: "the server is busy",
+      guidance: { retryable: true, userAction: "Retry in a few seconds" },
+      details: { running: 8 },
+    });
+    expect(own.code).toBe("LIMIT_EXCEEDED");
+    expect(own.details).toEqual({ running: 8 });
+    const env = errorEnvelope("req-g-1", "default", null, own);
+    expect(env.error?.retryable).toBe(true);
+    expect(env.error?.userAction).toBe("Retry in a few seconds");
+
+    const plain = new CausorynToolError("LIMIT_EXCEEDED", "over the ceiling", { limit: 1 });
+    expect(plain.guidance).toBeUndefined();
+    expect(plain.details).toEqual({ limit: 1 });
+    const plainEnv = errorEnvelope("req-g-2", "default", null, plain);
+    expect(plainEnv.error?.retryable).toBe(false);
+    expect(plainEnv.error?.userAction).toBe(TOOL_ERROR_GUIDANCE.LIMIT_EXCEEDED.userAction);
+  });
+
   it("errorEnvelope attaches honest English WORKSPACE_NOT_AUTHORIZED guidance", () => {
     const ctx = createCausorynContext({ workspaceId: "default", allowRoots: [], autoIndex: false });
     try {
@@ -68,4 +97,58 @@ describe("Task 1.6d — mcp-server errors.ts guidance honesty and English surfac
       ctx.close();
     }
   });
+});
+
+describe("A8 — error guidance only names tools registered in the active profile", () => {
+  const WIKI_ONLY_CODES: ReadonlySet<string> = new Set(["WIKI_PAGE_NOT_FOUND"]);
+  const bareNames = new Set(TOOL_NAMES.map((name) => name.replace(/^causoryn_/, "")));
+  const fullNames = new Set<string>(TOOL_NAMES);
+
+  async function registeredTools(profile: string): Promise<ReadonlySet<string>> {
+    const context = createCausorynContext({
+      workspaceId: "default",
+      allowRoots: [],
+      autoIndex: false,
+    });
+    const server = createCausorynMcpServer(context, { toolProfile: profile });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "vitest-client", version: "0.0.0" });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      return new Set((await client.listTools()).tools.map((tool) => tool.name));
+    } finally {
+      await client.close();
+      await server.close();
+      context.close();
+    }
+  }
+
+  /** snake_case tokens of the guidance that are tool names (full or bare). */
+  function toolTokens(text: string): string[] {
+    const tokens = text.match(/[a-z]+(?:_[a-z]+)+/g) ?? [];
+    return tokens.filter((token) => fullNames.has(token) || bareNames.has(token));
+  }
+
+  it.each(["core", "wiki", "history", "wiki,history", "full"])(
+    "every tool named in a guidance string is registered in profile %s (always by its full name)",
+    async (profile) => {
+      const registered = await registeredTools(profile);
+      const hasWiki = registered.has("causoryn_wiki_get_tree");
+      for (const code of CAUSORYN_TOOL_ERROR_CODES) {
+        if (WIKI_ONLY_CODES.has(code) && !hasWiki) continue;
+        const { userAction } = toolErrorGuidance(code);
+        for (const token of toolTokens(userAction)) {
+          expect(
+            fullNames.has(token),
+            `${code} guidance names "${token}" without the causoryn_ prefix: ${userAction}`,
+          ).toBe(true);
+          expect(
+            registered.has(token),
+            `${code} guidance names "${token}" which profile ${profile} does not register: ${userAction}`,
+          ).toBe(true);
+        }
+      }
+    },
+  );
 });

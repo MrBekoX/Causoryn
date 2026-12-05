@@ -47,6 +47,11 @@ const SETTINGS_ENV_KEYS = [
   "CAUSORYN_TOOL_PROFILE",
   "CAUSORYN_MCP_OUTPUT_SCHEMA_PROFILE",
   "CAUSORYN_INDEX_WAIT_MS",
+  "CAUSORYN_MAX_CONCURRENT_CALLS",
+  "CAUSORYN_MAX_QUEUED_CALLS",
+  "CAUSORYN_QUEUE_WAIT_MS",
+  "CAUSORYN_CALL_BUDGET_MS",
+  "CAUSORYN_WATCH",
 ] as const;
 
 function cleanEnv(overrides: Record<string, string>): NodeJS.ProcessEnv {
@@ -312,5 +317,44 @@ describe("MCP entry points resolve the same startup settings", { timeout: 300_00
       expect(outcome.stderr).toContain("CAUSORYN_CONFIG.toolProfile");
       expect(outcome.stderr).toContain('Invalid tool profile "bogus"');
     }
+  });
+
+  it("both entries stop with exit code 2 and name the variable for an invalid call limit or watch setting", async () => {
+    for (const [name, value] of [
+      ["CAUSORYN_MAX_CONCURRENT_CALLS", "0"],
+      ["CAUSORYN_CALL_BUDGET_MS", "soon"],
+      ["CAUSORYN_WATCH", "maybe"],
+    ] as const) {
+      const env = cleanEnv({ [name]: value });
+      const [bare, cli] = await Promise.all([
+        runEntry(BARE_ENTRY, [], env),
+        runEntry(CLI_ENTRY, ["mcp"], env),
+      ]);
+      for (const outcome of [bare, cli]) {
+        expect(outcome.exitCode, `${name} ${outcome.stderr}`).toBe(2);
+        expect(outcome.tools).toBeUndefined();
+        expect(outcome.stdoutLines).toEqual([]);
+        expect(outcome.stderr).toContain(name);
+      }
+    }
+  });
+
+  it("the cli entry rejects an invalid call limit flag with exit code 2 and accepts valid limits and --watch", async () => {
+    const env = cleanEnv({});
+    const bad = await runEntry(CLI_ENTRY, ["mcp", "--max-concurrent-calls", "0"], env);
+    expect(bad.exitCode).toBe(2);
+    expect(bad.tools).toBeUndefined();
+    expect(bad.stdoutLines).toEqual([]);
+    expect(bad.stderr).toContain("--max-concurrent-calls");
+
+    const good = await runEntry(
+      CLI_ENTRY,
+      ["mcp", "--max-concurrent-calls", "2", "--call-budget-ms", "60000", "--watch"],
+      env,
+    );
+    expect(good.exitCode).toBe(0);
+    expect((good.tools ?? []).length).toBeGreaterThan(0);
+    // Without an authorized root the watcher says so on stderr and watches nothing.
+    expect(good.stderr).toContain("live watch is on but no workspace root is authorized yet");
   });
 });

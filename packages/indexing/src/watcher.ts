@@ -1,21 +1,14 @@
-import { Buffer } from "node:buffer";
-import {
-  closeSync,
-  constants as fsConstants,
-  fstatSync,
-  openSync,
-  readSync,
-  watch as fsWatch,
-  type FSWatcher,
-} from "node:fs";
+import { watch as fsWatch, type FSWatcher } from "node:fs";
 import path from "node:path";
 
-import { sha256Hex, utf8Encode } from "@causoryn/domain";
 import type { GraphRepository } from "@causoryn/domain/ports";
 import type { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
 import { IndexingError } from "./errors.js";
 import type { IndexJobManager } from "./job-manager.js";
+import { hashWorkspaceFile } from "./watcher-hash.js";
+
+export { hashWorkspaceFile };
 
 /**
  * WorkspaceWatcher — Live Architecture FS watcher (TŞ v2.1 §9 "Incremental
@@ -76,6 +69,25 @@ export const WATCHER_MAX_WAIT_DEFAULT_MULTIPLIER = 4;
 /** maxWaitMs için üst sınır (makul bütçe; testler alt değer verir). */
 export const WATCHER_MAX_WAIT_MAX_MS = 60_000;
 
+/**
+ * Bir debounce penceresinde tutulan farklı yol sayısının sınırı (bellek
+ * bütçesi). Aşılırsa küme atılır ve pencere sonunda TEK full reconciliation
+ * işi açılır (TŞ §9 "overflow ... reconciliation scan"); sürekli büyük bir
+ * olay fırtınası (ör. toplu checkout) sınırsız bellek tutamaz.
+ */
+export const WATCHER_MAX_PENDING_DEFAULT = 5_000;
+export const WATCHER_MAX_PENDING_MAX = 100_000;
+
+/**
+ * Bound on the bytes one debounce flush may read to fingerprint its paths
+ * (64 MiB). Each file is already bounded by `maxFileBytes`; this bounds the
+ * synchronous work of a whole flush (a window of 5 000 paths x 1 MiB would
+ * otherwise block the event loop of the MCP server for seconds). The paths that
+ * did not fit are deferred to the next window, so nothing is lost; at least one
+ * path is always processed, so a flush always makes progress.
+ */
+export const WATCHER_MAX_HASH_BYTES_PER_FLUSH_DEFAULT = 64 * 1024 * 1024;
+
 /** Watcher yaşam döngüsü durumları. */
 export type WorkspaceWatcherState = "stopped" | "watching" | "degraded";
 
@@ -131,6 +143,18 @@ export interface WorkspaceWatcherOptions {
    * Varsayılan: debounceMs × 4.
    */
   readonly maxWaitMs?: number;
+  /**
+   * Bir debounce penceresinde tutulacak en fazla farklı yol sayısı; aşılınca
+   * küme atılır ve tek full reconciliation işi açılır. Tam sayı, [1, 100_000];
+   * dışı RangeError. Varsayılan 5_000.
+   */
+  readonly maxPendingPaths?: number;
+  /**
+   * Most bytes one flush reads to fingerprint its paths; the remaining paths
+   * wait for the next debounce window. Positive integer; anything else is a
+   * RangeError. Default `WATCHER_MAX_HASH_BYTES_PER_FLUSH_DEFAULT` (64 MiB).
+   */
+  readonly maxHashBytesPerFlush?: number;
   /** Varsayılan: stderr'e tek satır yazar (kırmızı çizgi: stdout MCP'dir). */
   readonly log?: (line: string) => void;
   /** Degrade epizotunda çağrılır; watcher hatayı yine de kendi loglar. */
@@ -160,104 +184,10 @@ function toPosix(nativeRelative: string): string {
   return nativeRelative.split(path.sep).join("/");
 }
 
-const READ_CHUNK_BYTES = 64 * 1024;
-
-/**
- * Tek dosyanın güncel içerik karması. TŞ §19 TOCTOU sözleşmesi bu açma
- * noktasında da uygulanır (workspace-access-policy.ts:27-32; envanterdeki
- * karşılığı inventory.ts:75-121): (1) leksik sınır + null byte koruması,
- * (2) `O_RDONLY | O_NOFOLLOW` ile tek fd açılıp `fstatSync` + sınırlı
- * `readSync` (≤ `maxFileBytes + 1`) okuması (TOCTOU yarış penceresi yok),
- * (3) okuma sonrası `policy.checkFile` ile YENİDEN denetim (realpath kapsamı
- * + ignore + boyut). checkPath ile hash arasında symlink takasıyla kök
- * dışına çıkan dosya hash'LENMEZ.
- *
- * Dönüş: string = içerik karması; null = yok/dizin/kural-dışı (silinme-
- * benzeri semantik: indekslenmişse değişim sayılır, hiç indekslenmemişse
- * geçici dosya sayılır); undefined = okunamaz/boyut aşımı (konservatif
- * değişim).
- */
-export function hashWorkspaceFile(
-  policy: WorkspaceAccessPolicy,
-  canonicalRoot: string,
-  relativePosix: string,
-  maxFileBytes: number,
-): string | undefined | null {
-  // Leksik + null byte koruması (savunma derinliği): olay anındaki
-  // checkPath `..`/mutlak yolu zaten reddeder; hash kendi girdisinde de
-  // zorunlu kılar (açma, policy kararından farklı zamanda olur).
-  if (
-    relativePosix.length === 0 ||
-    relativePosix.includes("\0") ||
-    relativePosix.split("/").some((segment) => segment === "..")
-  ) {
-    return null;
-  }
-  const absolute = path.resolve(canonicalRoot, relativePosix);
-  if (absolute !== canonicalRoot && !absolute.startsWith(canonicalRoot + path.sep)) {
-    return null;
-  }
-  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
-  let fd: number;
-  try {
-    fd = openSync(absolute, openFlags);
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException | null | undefined)?.code;
-    if (
-      code === "ENOENT" ||
-      code === "ENOTDIR" ||
-      code === "EISDIR" ||
-      code === "ELOOP"
-    ) {
-      return null; // yok/dizin/symlink → yok sayılır (silinme fingerprints tarafında)
-    }
-    return undefined; // açılamadı: konservatif değişim
-  }
-  let content: string;
-  let sizeBytes: number;
-  try {
-    const fdStat = fstatSync(fd);
-    if (!fdStat.isFile()) return null; // dosya değil (dizin/FIFO vb.) → yok sayılır
-    if (fdStat.size > maxFileBytes) return undefined; // okunmaz: konservatif değişim
-    const chunks: Buffer[] = [];
-    let totalRead = 0;
-    const hardCap = maxFileBytes + 1;
-    while (totalRead < hardCap) {
-      const toRead = Math.min(READ_CHUNK_BYTES, hardCap - totalRead);
-      const chunk = Buffer.allocUnsafe(toRead);
-      const bytesRead = readSync(fd, chunk, 0, toRead, null);
-      if (bytesRead <= 0) break;
-      chunks.push(bytesRead === toRead ? chunk : chunk.subarray(0, bytesRead));
-      totalRead += bytesRead;
-    }
-    if (totalRead > maxFileBytes) {
-      return undefined; // okuma sırasında boyut sınırı aşıldı: konservatif değişim
-    }
-    content = Buffer.concat(chunks, totalRead).toString("utf8");
-    sizeBytes = Buffer.byteLength(content, "utf8");
-    if (sizeBytes > maxFileBytes) {
-      return undefined;
-    }
-  } catch {
-    return undefined; // okunamadı: konservatif değişim
-  } finally {
-    try {
-      closeSync(fd);
-    } catch {
-      // Kapatma hatası yutulur.
-    }
-  }
-  // TŞ §19 "file handle sonrası path tekrar kontrolü": okunan gerçek
-  // boyutla politika kararı YENİDEN alınır; deny → workspace dışı içerik.
-  // Event names come from the OS (fs.watch), and the hash only decides whether
-  // a refresh runs (its inventory walks the listings): no spelling re-check.
-  const postDecision = policy.checkFile(canonicalRoot, relativePosix, sizeBytes, {
-    namesFromDirectoryListing: true,
-  });
-  if (!postDecision.allowed) {
-    return null;
-  }
-  return sha256Hex(utf8Encode(content));
+/** Outcome of fingerprinting one path: whether it changed and its new hash (see `resolveChange`). */
+interface ChangeResolution {
+  readonly changed: boolean;
+  readonly hash: string | undefined | null;
 }
 
 const DEFAULT_LOG = (line: string): void => {
@@ -266,7 +196,9 @@ const DEFAULT_LOG = (line: string): void => {
 
 /** Varsayılan factory: gerçek node:fs.watch (recursive). */
 function defaultWatchFactory(root: string, listener: (event: string, filename: string | null) => void): WatchHandle {
-  const watcher: FSWatcher = fsWatch(root, { recursive: true }, (event, filename) => {
+  // `persistent: false`: the OS watch handle must not keep the process alive. A host that closes the
+  // server's stdin expects it to exit (MCP stdio shutdown); a persistent handle would leave an orphan.
+  const watcher: FSWatcher = fsWatch(root, { recursive: true, persistent: false }, (event, filename) => {
     // Kodlanamayan dosya adı (Buffer) null'a düşer: watcher bunu
     // "politika kararı verilemez" kovasına sayar (eventsFiltered).
     listener(event, typeof filename === "string" ? filename : null);
@@ -283,6 +215,10 @@ export class WorkspaceWatcher {
   private readonly clock: () => string;
   private readonly debounceMs: number;
   private readonly maxWaitMs: number;
+  private readonly maxPendingPaths: number;
+  private readonly maxHashBytesPerFlush: number;
+  /** Jobs this watcher queued itself: their completion is handled by `trackJob`. */
+  private readonly ownJobIds = new Set<string>();
   private readonly log: (line: string) => void;
   private readonly onError: ((error: Error) => void) | undefined;
   private readonly watchFactory: WatchFactory;
@@ -293,12 +229,18 @@ export class WorkspaceWatcher {
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Debounce penceresindeki aday yollar (POSIX kök-göreceli). */
   private readonly pending = new Set<string>();
+  /** Paths the last flush could not hash within its byte budget, in deferral order (they lead the next flush). */
+  private deferred: readonly string[] = [];
   /**
    * Güncel bekleyen kümenin İLK olayının monotonic ms damgası (Date.now;
    * setTimeout ile aynı gerçek-zaman tabanı). max-wait liveness bütçesi
    * bunun üzerinden ölçülür; flush/stop/degrade'de temizlenir.
    */
   private pendingSince: number | undefined;
+  /** Pencere sınırı aşıldı: küme atıldı, flush'ta full reconciliation açılır. */
+  private overflowed = false;
+  /** Politikadan geçen son olayın `clock()` damgası (hiç olay yoksa null). */
+  private lastEventIso: string | null = null;
   /** En son indekslenen durum: relativePath → contentHash (TŞ fingerprint). */
   private fingerprints = new Map<string, string>();
 
@@ -330,6 +272,25 @@ export class WorkspaceWatcher {
         `maxWaitMs must be an integer within [debounceMs, ${String(WATCHER_MAX_WAIT_MAX_MS)}] (>= ${String(debounceMs)}); received: ${String(maxWaitMs)}`,
       );
     }
+    const maxPendingPaths = options.maxPendingPaths ?? WATCHER_MAX_PENDING_DEFAULT;
+    if (
+      !Number.isInteger(maxPendingPaths) ||
+      maxPendingPaths < 1 ||
+      maxPendingPaths > WATCHER_MAX_PENDING_MAX
+    ) {
+      throw new RangeError(
+        `maxPendingPaths must be an integer within [1, ${String(WATCHER_MAX_PENDING_MAX)}]; received: ${String(maxPendingPaths)}`,
+      );
+    }
+    const maxHashBytesPerFlush =
+      options.maxHashBytesPerFlush ?? WATCHER_MAX_HASH_BYTES_PER_FLUSH_DEFAULT;
+    if (!Number.isInteger(maxHashBytesPerFlush) || maxHashBytesPerFlush < 1) {
+      throw new RangeError(
+        `maxHashBytesPerFlush must be a positive integer; received: ${String(maxHashBytesPerFlush)}`,
+      );
+    }
+    this.maxHashBytesPerFlush = maxHashBytesPerFlush;
+    this.maxPendingPaths = maxPendingPaths;
     this.rootPath = options.rootPath;
     this.policy = options.policy;
     this.jobManager = options.jobManager;
@@ -358,6 +319,19 @@ export class WorkspaceWatcher {
   /** Yaşam döngüsü durumu (test ve tanı yüzeyi). */
   get state(): WorkspaceWatcherState {
     return this.watcherState;
+  }
+
+  /** Politika süzgecinden geçen son olayın zamanı (`clock()`); hiç olay yoksa null. */
+  get lastEventAt(): string | null {
+    return this.lastEventIso;
+  }
+
+  /**
+   * Henüz bir işe dönüşmemiş değişiklik sayısı: debounce penceresindeki yollar;
+   * pencere sınırı aşıldıysa (reconciliation bekliyor) sınır değeri.
+   */
+  get pendingChanges(): number {
+    return this.overflowed ? this.maxPendingPaths : this.pending.size;
   }
 
   /* ---------------------------------------------------------------- */
@@ -441,7 +415,9 @@ export class WorkspaceWatcher {
       this.handle = undefined;
     }
     this.pending.clear();
+    this.deferred = [];
     this.pendingSince = undefined;
+    this.overflowed = false;
     this.watcherState = "stopped";
   }
 
@@ -473,7 +449,17 @@ export class WorkspaceWatcher {
         this.eventsFiltered += 1;
         return;
       }
-      this.pending.add(decision.relativePath);
+      this.lastEventIso = this.clock();
+      if (
+        this.overflowed ||
+        (this.pending.size >= this.maxPendingPaths && !this.pending.has(decision.relativePath))
+      ) {
+        // Too many distinct paths for one window: stop collecting, reconcile fully at flush.
+        this.pending.clear();
+        this.overflowed = true;
+      } else {
+        this.pending.add(decision.relativePath);
+      }
       if (this.pendingSince === undefined) {
         this.pendingSince = Date.now();
       }
@@ -513,19 +499,48 @@ export class WorkspaceWatcher {
       if (this.watcherState !== "watching") {
         this.pending.clear();
         this.pendingSince = undefined;
+        this.overflowed = false;
         return;
       }
-      if (this.pending.size === 0) return;
+      if (this.pending.size === 0 && !this.overflowed) return;
       // Küme tüketildi: max-wait ölçümü yeni batch için sıfırlanır.
       this.pendingSince = undefined;
-      const candidates = [...this.pending].sort();
+      if (this.overflowed) {
+        this.overflowed = false;
+        this.pending.clear();
+        const job = this.jobManager.refreshIndex(this.rootPath, { mode: "full" });
+        this.jobsEnqueued += 1;
+        this.safeLog(`[${this.clock()}] [causoryn-watch] more than ${String(this.maxPendingPaths)} distinct paths changed in one window; full reconciliation job queued (${job.jobId})`);
+        this.trackJob(job.jobId, new Map());
+        return;
+      }
+      // Paths the previous flush ran out of budget for go first (in the order they were deferred);
+      // everything else follows in sorted order. Plain sorted order would let churn on earlier-named
+      // paths starve a late-named one for ever; this way no path waits more than one window per
+      // flush that precedes it in the carry-over queue.
+      const carried = this.deferred.filter((relativePosix) => this.pending.has(relativePosix));
+      const carriedSet = new Set(carried);
+      const candidates = [
+        ...carried,
+        ...[...this.pending].filter((relativePosix) => !carriedSet.has(relativePosix)).sort(),
+      ];
       this.pending.clear();
-      const evaluated = candidates.map((relativePosix) => ({
-        relativePosix,
-        ...this.resolveChange(relativePosix),
-      }));
+      this.deferred = [];
+      // Bounded hashing: stop reading once the flush used its byte budget (at least one path is
+      // always processed) and carry the rest into the next debounce window.
+      const meter = { bytesRead: 0 };
+      const evaluated: Array<{ relativePosix: string } & ChangeResolution> = [];
+      let next = 0;
+      while (next < candidates.length) {
+        const relativePosix = candidates[next] as string;
+        next += 1;
+        evaluated.push({ relativePosix, ...this.resolveChange(relativePosix, meter) });
+        if (meter.bytesRead >= this.maxHashBytesPerFlush) break;
+      }
+      const deferred = candidates.slice(next);
+      if (deferred.length > 0) this.deferToNextWindow(deferred);
       const changed = evaluated.filter((entry) => entry.changed);
-      const skipped = candidates.length - changed.length;
+      const skipped = evaluated.length - changed.length;
       if (skipped > 0) this.noOpSkipped += skipped;
       if (changed.length === 0) {
         this.safeLog(`[${this.clock()}] [causoryn-watch] no content change in the debounce batch (no-op skip: ${String(skipped)})`);
@@ -574,16 +589,14 @@ export class WorkspaceWatcher {
    * flushPending'in optimist fingerprint yazımı içindir (denetim
    * bulgusu 3).
    */
-  private resolveChange(relativePosix: string): {
-    changed: boolean;
-    hash: string | undefined | null;
-  } {
+  private resolveChange(relativePosix: string, meter: { bytesRead: number }): ChangeResolution {
     const previous = this.fingerprints.get(relativePosix);
     const current = hashWorkspaceFile(
       this.policy,
       this.canonicalRoot as string,
       relativePosix,
       this.policy.config.maxFileBytes,
+      meter,
     );
     let changed: boolean;
     if (current === null) {
@@ -619,9 +632,11 @@ export class WorkspaceWatcher {
    * değişiklik yok; denetim bulgusu 3'ün yarım-kalma durumu).
    */
   private trackJob(jobId: string, rollback: ReadonlyMap<string, string | undefined>): void {
+    this.ownJobIds.add(jobId);
     this.jobManager
       .waitForJob(jobId)
       .then((record) => {
+        this.ownJobIds.delete(jobId);
         // `done` (published) and `reused` (no new snapshot needed) both mean
         // the indexed state matches; only `failed` rolls back.
         if (record.status === "done" || record.status === "reused") {
@@ -634,7 +649,33 @@ export class WorkspaceWatcher {
           else this.fingerprints.set(relativePosix, previous);
         }
       })
-      .catch(() => undefined); // kayıt evict edildi/bilinmiyor: yok sayılır
+      .catch(() => {
+        this.ownJobIds.delete(jobId); // kayıt evict edildi/bilinmiyor: yok sayılır
+      });
+  }
+
+  /**
+   * An index job finished. Jobs this watcher queued refresh the fingerprints
+   * themselves (`trackJob`); a job somebody else ran (the first deferred index,
+   * a manual `refresh`, a freshness check) changes the indexed state without the
+   * watcher noticing, so the fingerprints are re-read from the repository.
+   * Without this a file restored to its previously indexed content, or deleted
+   * after an external job, would compare equal to a stale fingerprint and be missed.
+   */
+  noteIndexJobSettled(record: { readonly jobId: string; readonly status: string }): void {
+    if (this.watcherState === "stopped" || this.ownJobIds.has(record.jobId)) return;
+    if (record.status === "done" || record.status === "reused") this.seedFingerprints();
+  }
+
+  /** Paths this flush did not fingerprint wait for the next window (bounded hashing). */
+  private deferToNextWindow(paths: readonly string[]): void {
+    this.deferred = paths;
+    for (const relativePosix of paths) this.pending.add(relativePosix);
+    this.pendingSince = Date.now();
+    this.safeLog(
+      `[${this.clock()}] [causoryn-watch] hashing budget of ${String(this.maxHashBytesPerFlush)} bytes reached; ${String(paths.length)} paths deferred to the next window`,
+    );
+    this.scheduleDebounce();
   }
 
   /** Çalışma anı error olayı: degrade + reconciliation full işi. */
@@ -655,7 +696,9 @@ export class WorkspaceWatcher {
       this.timer = undefined;
     }
     this.pending.clear();
+    this.deferred = [];
     this.pendingSince = undefined;
+    this.overflowed = false;
     if (this.handle !== undefined) {
       try {
         this.handle.close();

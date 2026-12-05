@@ -210,7 +210,8 @@ Reserved catalog identifiers not emitted as envelope errors in `0.5.3` (6 codes;
 - **Onion Ring:** `Ring 3` — Delivery & Multi-Host Distribution
 - **Public Entrypoints:** `src/index.ts` (bundled to `dist/index.js` with `dist/index.d.ts`), CLI launcher `scripts/causoryn.cmd` / `scripts/causoryn.mjs`, plugin launcher `scripts/plugin-mcp-launcher.mjs`
 - **Key Modules:**
-  - `src/cli.ts`, `src/index.ts`, `src/types.ts` — CLI dispatch (`mcp`, `setup`, `doctor`) and public API barrel.
+  - `src/cli.ts`, `src/index.ts`, `src/types.ts` — CLI dispatch (`mcp`, `setup`, `doctor`) and public API barrel. `causoryn mcp` also accepts `--max-concurrent-calls`, `--max-queued-calls`, `--queue-wait-ms`, `--call-budget-ms` and `--watch` / `--no-watch` (documented in `docs/cli-and-configuration.md` §3.6–§3.7); re-running `causoryn setup` keeps these flags of an existing entry (`src/setup-configs.ts`).
+  - `src/setup-selection.ts` — Host-selection rules of `causoryn setup`: `--client`, `--all` and `--all-detected` are mutually exclusive and `--skill` cannot be combined with `--no-skill`; contradictory flags fail with `cli/invalid-arguments` (exit `2`) before anything is written.
   - `src/setup.ts`, `src/setup-{configs,codex-config,zcode-config,io,paths,skills}.ts`, `src/toml-{lexer,patch,values}.ts`, `src/owned-keys.ts`, `src/skill-ownership.ts` — Idempotent 4-host config patching (JSON + surgical TOML), backup preservation, and skill installation.
   - `src/doctor.ts`, `src/doctor-{hosts,runtime,toolchains,windows-checks,workspace-checks}.ts`, `src/diagnostics.ts` — Read-only installation, runtime, ACL, and toolchain health checks.
   - `src/runtime-stage.ts`, `src/fs-guard.ts`, `scripts/build-package.mjs`, `scripts/verify-package-ready.mjs` — Persistent runtime staging, package assembly (`dist/mcp-server.mjs`, `dist/index-worker.mjs`, vendored `better-sqlite3`, `dist/typescript-lib/`, 4 `native/` workers, 5 `skills/`), and fail-closed `prepack` verification.

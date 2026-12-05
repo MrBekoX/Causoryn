@@ -135,7 +135,7 @@ export async function preflightChange(
     );
   } else {
     hostLimitations.push(
-      "no contract check record derived: the preflight input has no contract version pair (contractChecks is empty; use causoryn_check_contracts or causoryn_detect_contract_drift to evaluate contracts)",
+      "no contract check record derived: the preflight input has no contract version pair (contractChecks is empty; use causoryn_contracts to evaluate contracts)",
     );
   }
 

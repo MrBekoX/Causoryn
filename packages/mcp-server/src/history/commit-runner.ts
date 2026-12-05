@@ -6,6 +6,7 @@ import {
   runInventoryAnalysisInWorker,
 } from "@causoryn/indexing";
 
+import { abortReasonToError, currentCallSignal, throwIfCallCancelled } from "../call-scope.js";
 import { resolveDefaultWorkerEntryPath } from "../composition/index.js";
 import type { ServiceDeps } from "../tools/shared/service-deps.js";
 import { collectCommitInventory } from "./commit-inventory.js";
@@ -93,6 +94,8 @@ export async function analyzeCommitContentSet(
   }
   const maxFiles = deps.config.index.maxFiles;
   const inventory = await collectCommitInventory(deps, canonicalRoot, commitSha, maxFiles, meter);
+  // A call cancelled (or out of budget) while its inventory was read starts no worker.
+  throwIfCallCancelled();
   meter.checkDeadline();
   const fileCount = inventory.entries.length;
   const heapMb = meter.workerHeapMb;
@@ -103,6 +106,14 @@ export async function analyzeCommitContentSet(
   const timer = setTimeout(() => {
     stop(meter.expiredError());
   }, Math.min(MAX_TIMER_MS, Math.ceil(meter.remainingMs())));
+  // The tool call's own cancellation (client cancel, closed connection, call
+  // budget) stops the worker the same way the analysis deadline does; the run
+  // then rejects with the call's reason and the caller rethrows it.
+  const callSignal = currentCallSignal();
+  const onCallAbort = (): void => {
+    if (!controller.signal.aborted) controller.abort(abortReasonToError(callSignal?.reason));
+  };
+  callSignal?.addEventListener("abort", onCallAbort, { once: true });
   deps.logger(
     `history: analyzing commit ${commitSha} in a worker thread (${String(fileCount)} file(s), heap limit ${String(heapMb)} MiB)`,
   );
@@ -151,6 +162,7 @@ export async function analyzeCommitContentSet(
     throw error;
   } finally {
     clearTimeout(timer);
+    callSignal?.removeEventListener("abort", onCallAbort);
     if (!threadReleased) {
       const bound = setTimeout(() => {
         deps.logger(

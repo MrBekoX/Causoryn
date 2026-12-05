@@ -2,6 +2,7 @@ import readline from "node:readline/promises";
 
 import { formatDoctorReportText, runDoctor } from "./doctor.js";
 import { normalizeSetupToolProfile, runSetup } from "./setup.js";
+import { assertConsistentSetupSelection, assertConsistentSkillFlags } from "./setup-selection.js";
 import {
   CAUSORYN_PACKAGE_VERSION,
   CausorynCliError,
@@ -26,6 +27,7 @@ const SETUP_NO_HOST_EXIT_CODE = 1;
 
 const HELP_TEXT = `Usage:
   causoryn mcp [--allow-cwd] [--root <path>] [--auto-data-dir] [--data-dir <path>] [--client <id>] [--tool-profile <core|full|wiki|history>] [--output-schema <omit|full>]
+               [--max-concurrent-calls <n>] [--max-queued-calls <n>] [--queue-wait-ms <ms>] [--call-budget-ms <ms>] [--watch | --no-watch]
   causoryn setup [--client <antigravity|claude-code|codex|zcode>...] [--all] [--all-detected] [--tool-profile <list>] [--yes] [--dry-run] [--uninstall] [--skill | --no-skill] [--json]
   causoryn doctor [--client <antigravity|claude-code|codex|zcode>...] [--json]
   causoryn --version
@@ -36,12 +38,19 @@ Setup options:
   --all                  Configure every supported host, detected or not.
   --all-detected         Explicit alias of the default: configure only the hosts detected on
                          this machine (used when neither --client nor --all is given).
+                         --client, --all and --all-detected cannot be combined with each other.
+  --skill                Install the Causoryn skills for the selected host(s); this is the
+                         default and the explicit spelling of it.
+  --no-skill             Do not install the skills. Cannot be combined with --skill.
   --tool-profile <list>  Write \`--tool-profile <list>\` into every generated \`causoryn mcp\`
                          entry: ${SETUP_TOOL_PROFILES.join(", ")}, or a comma list such as wiki,history.
                          Without it, an existing entry keeps its --tool-profile and
-                         --output-schema arguments. Setup owns only command, args and
-                         type; env and every other key of the entry are always kept,
-                         and a Codex startup_timeout_sec is kept unless it is below 30.
+                         --output-schema arguments. An existing entry also keeps its
+                         call-limit flags (--max-concurrent-calls, --max-queued-calls,
+                         --queue-wait-ms, --call-budget-ms) and --watch / --no-watch.
+                         Setup owns only command, args and type; env and every other
+                         key of the entry are always kept, and a Codex
+                         startup_timeout_sec is kept unless it is below 30.
 `;
 
 function defaultCliIo(): CliIo {
@@ -116,7 +125,8 @@ function parseSetupFlags(args: readonly string[]): ParsedSetupCliFlags {
   let yes = false;
   let dryRun = false;
   let uninstall = false;
-  let installSkills = true;
+  let skillFlag = false;
+  let noSkillFlag = false;
   let json = false;
   let help = false;
 
@@ -135,9 +145,9 @@ function parseSetupFlags(args: readonly string[]): ParsedSetupCliFlags {
     } else if (arg === "--uninstall") {
       uninstall = true;
     } else if (arg === "--skill") {
-      installSkills = true;
+      skillFlag = true;
     } else if (arg === "--no-skill") {
-      installSkills = false;
+      noSkillFlag = true;
     } else if (arg === "--json") {
       json = true;
     } else if (arg === "--client") {
@@ -175,6 +185,9 @@ function parseSetupFlags(args: readonly string[]): ParsedSetupCliFlags {
       "--tool-profile cannot be combined with --uninstall",
     );
   }
+  assertConsistentSetupSelection({ clients, all, allDetected });
+  assertConsistentSkillFlags(skillFlag, noSkillFlag);
+  const installSkills = !noSkillFlag;
 
   return {
     clients,

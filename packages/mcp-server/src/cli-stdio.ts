@@ -1,6 +1,6 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { createCausorynContext, type CausorynContext } from "./context.js";
+import { createCausorynContext, type CausorynContext, type ContextOverrides } from "./context.js";
 import { logLine } from "./log-escape.js";
 import { reportNpxLaunchShell } from "./npx-shell-tripwire.js";
 import {
@@ -92,7 +92,13 @@ async function main(): Promise<void> {
       `configuration error: ${describeStartupError(error)}`,
     );
   }
-  const { outputSchemaProfile, toolProfile, indexWaitTimeoutMs } = settings;
+  const { outputSchemaProfile, toolProfile, indexWaitTimeoutMs, callLimits, liveWatch } = settings;
+  // Every context this process creates (also after a roots rebind) carries the launch
+  // warnings and the opt-in live watcher.
+  const contextOverrides: ContextOverrides = {
+    ...launchOverrides,
+    ...(liveWatch ? { liveWatch: true } : {}),
+  };
 
   let activeContext: CausorynContext;
   let beforeToolCallHook:
@@ -102,7 +108,7 @@ async function main(): Promise<void> {
 
   try {
     if (!cliArgs.hasCliActivation) {
-      activeContext = createCausorynContext(parsed, launchOverrides);
+      activeContext = createCausorynContext(parsed, contextOverrides);
     } else {
       const explicitRoots = cliArgs.roots.length > 0 || hasNonEmptyAllowRoots(parsed);
       if (explicitRoots) {
@@ -124,7 +130,7 @@ async function main(): Promise<void> {
           createCausorynContext(config, {
             deferAutoIndex: true,
             ...(cliArgs.client === undefined ? {} : { hostLabel: cliArgs.client }),
-            ...launchOverrides,
+            ...contextOverrides,
           }),
         );
       } else if (cliArgs.allowCwd || cliArgs.bindCodexSandboxCwd === true) {
@@ -147,7 +153,7 @@ async function main(): Promise<void> {
             createCausorynContext(config, {
               deferAutoIndex: true,
               ...(cliArgs.client === undefined ? {} : { hostLabel: cliArgs.client }),
-              ...launchOverrides,
+              ...contextOverrides,
             }),
           );
           activeContext.logger(
@@ -160,7 +166,7 @@ async function main(): Promise<void> {
             rawBaseConfig: parsed,
           });
           activeContext = createDynamicCausorynContext(
-            createCausorynContext(fallbackConfig, { deferAutoIndex: true, ...launchOverrides }),
+            createCausorynContext(fallbackConfig, { deferAutoIndex: true, ...contextOverrides }),
           );
         }
         needsDynamicBinder = true;
@@ -173,7 +179,7 @@ async function main(): Promise<void> {
           autoDataDir: false,
           rawBaseConfig: parsed,
         });
-        activeContext = createCausorynContext(config, launchOverrides);
+        activeContext = createCausorynContext(config, contextOverrides);
       }
     }
   } catch (error) {
@@ -187,6 +193,8 @@ async function main(): Promise<void> {
     outputSchemaProfile,
     toolProfile,
     indexWaitTimeoutMs,
+    callLimits,
+    liveWatch,
     ...(cliArgs.hasCliActivation
       ? {
           beforeToolCall: async (
@@ -235,7 +243,7 @@ async function main(): Promise<void> {
         ...(cliArgs.client !== undefined ? { client: cliArgs.client } : {}),
         rawBaseConfig: parsed,
         // Each roots/list or sandbox rebind builds a new context: it keeps the launch warnings.
-        contextOverrides: launchOverrides,
+        contextOverrides,
       },
     );
     beforeToolCallHook = binder.beforeToolCall;
