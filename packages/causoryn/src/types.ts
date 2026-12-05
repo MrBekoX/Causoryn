@@ -123,7 +123,7 @@ export function isHostClientId(value: string): value is HostClientId {
  * `TOOL_PROFILES` from `@causoryn/mcp-server` (this package has no runtime
  * dependency on it); `tests/causoryn-setup-tool-profile.test.ts` guards drift.
  */
-export const SETUP_TOOL_PROFILES = ["core", "full", "wiki", "history"] as const;
+export const SETUP_TOOL_PROFILES = ["core", "full", "wiki", "history", "insights"] as const;
 
 export type SetupToolProfile = (typeof SETUP_TOOL_PROFILES)[number];
 
@@ -221,7 +221,7 @@ export interface SetupOptions {
   /** Explicit alias of the default selection: configure the hosts detected on this machine. */
   readonly allDetected?: boolean | undefined;
   /**
-   * Tool profile list (`core`, `full`, `wiki`, `history` or a comma list) written as
+   * Tool profile list (`core`, `full`, `wiki`, `history`, `insights` or a comma list) written as
    * `--tool-profile <list>` into every generated `causoryn mcp` entry. When omitted,
    * an existing `--tool-profile` argument of the entry is kept.
    */
