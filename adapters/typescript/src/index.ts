@@ -62,3 +62,8 @@ export {
   type ScopedTsConfig,
   type WorkspacePackageManifest,
 } from "./tsconfig-loader.js";
+
+export {
+  selectWorkspaceManifestPaths,
+  type WorkspaceManifestSelection,
+} from "./workspace-manifest-selection.js";
