@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .calls import resolve_file_calls
 from .collector import RequestCollector
+from .complexity import cyclomatic
 from .discovery import (
     FRAMEWORK_PYTEST,
     FRAMEWORK_UNITTEST,
@@ -276,11 +277,12 @@ class FileAnalyzer:
             # name tables below keep the raw name as the lookup key.
             qualified = bounded_name(f"{prefix}.{name}")
             test_style = self._test_style(name, prefix, in_class, class_style)
-            attributes: Optional[Dict[str, Any]] = None
+            # Cyclomatic complexity of the body (complexity.py); a def always has one.
+            attributes: Dict[str, Any] = {"cyclomatic": cyclomatic(statement)}
             if test_style is not None:
                 # A test replaces the definition's Function/Method node.
                 kind = "Test"
-                attributes = {"framework": test_style.framework}
+                attributes["framework"] = test_style.framework
                 if test_style.classification != "verified":
                     attributes["classification"] = test_style.classification
                 self.test_classification[qualified] = test_style.classification
