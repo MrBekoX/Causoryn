@@ -330,7 +330,7 @@ describe("Faz D katalog büyümesi", { timeout: 60_000 }, () => {
     const pair = await connectClient(makeContext());
     try {
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(32);
+      expect(tools).toHaveLength(34);
       for (const name of [
         "causoryn_check_contracts",
         "causoryn_detect_contract_drift",

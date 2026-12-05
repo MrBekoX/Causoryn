@@ -86,8 +86,8 @@ export const causorynServerConfigSchema = workspacePolicyConfigSchema.extend({
     })
     .default({}),
   /**
-   * Optional default tool profile ("core", "full", "wiki", "history" or a
-   * comma-separated combination). Used when neither `--tool-profile` nor
+   * Optional default tool profile (any value of `TOOL_PROFILES`: "core",
+   * "full", "wiki", "history", "insights", or a comma-separated combination). Used when neither `--tool-profile` nor
    * `CAUSORYN_TOOL_PROFILE` is set; validated with the same parser as both.
    */
   toolProfile: z

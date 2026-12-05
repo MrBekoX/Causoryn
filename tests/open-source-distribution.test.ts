@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   CAUSORYN_TOOL_ERROR_CODES,
   CORE_TOOL_NAMES,
+  INSIGHTS_TOOL_NAMES,
   SERVER_NAME,
   SERVER_VERSION,
   TOOL_NAMES,
@@ -447,7 +448,8 @@ async function runStdioHandshake(
 }
 
 describe("1. Canonical skills/ (YAML frontmatter + ADR-010 tool honesty)", () => {
-  const knownTools = new Set<string>([...TOOL_NAMES, ...CORE_TOOL_NAMES]);
+  // The insights tools are published but kept out of the legacy TOOL_NAMES list.
+  const knownTools = new Set<string>([...TOOL_NAMES, ...CORE_TOOL_NAMES, ...INSIGHTS_TOOL_NAMES]);
 
   it("ships all 5 canonical skills with valid frontmatter and strictly real published tools", () => {
     for (const skillName of EXPECTED_SKILLS) {

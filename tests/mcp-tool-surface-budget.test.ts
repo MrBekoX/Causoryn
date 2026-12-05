@@ -38,6 +38,7 @@ import {
   CORE_TOOL_NAMES,
   DEPRECATED_TOOL_REPLACEMENTS,
   HISTORY_TOOL_NAMES,
+  INSIGHTS_TOOL_NAMES,
   TOOL_NAMES,
   WIKI_TOOL_NAMES,
   type ToolProfile,
@@ -175,7 +176,7 @@ describe("Task 2.1 — Lean English-First MCP Surface & Tool Profiles", { timeou
   });
 
   it("zero Turkish diacritics/words and zero internal codes in ALL tool & parameter descriptions; every core input property has a description", async () => {
-    const profiles: readonly ToolProfile[] = ["core", "wiki", "history", "full"];
+    const profiles: readonly ToolProfile[] = ["core", "wiki", "history", "insights", "full"];
     const ctx = makeFixtureContext({ autoIndex: false });
     try {
       for (const profile of profiles) {
@@ -256,10 +257,38 @@ describe("Task 2.1 — Lean English-First MCP Surface & Tool Profiles", { timeou
         await comboPair.close();
       }
 
+      const insightsPair = await connectClient(ctx, { toolProfile: "insights" });
+      try {
+        const { tools } = await insightsPair.client.listTools();
+        expect(tools.map((t) => t.name)).toEqual([...CORE_TOOL_NAMES, ...INSIGHTS_TOOL_NAMES]);
+        expect(tools).toHaveLength(13);
+        // The extension stays lean: both consolidated tools together are a small part of the core budget.
+        const extension = tools.filter((t) => (INSIGHTS_TOOL_NAMES as readonly string[]).includes(t.name));
+        expect(JSON.stringify(extension).length).toBeLessThanOrEqual(7_500);
+      } finally {
+        await insightsPair.close();
+      }
+
+      const insightsComboPair = await connectClient(ctx, { toolProfile: "core,wiki,insights" });
+      try {
+        const { tools } = await insightsComboPair.client.listTools();
+        expect(tools.map((t) => t.name)).toEqual([
+          ...CORE_TOOL_NAMES,
+          ...WIKI_TOOL_NAMES,
+          ...INSIGHTS_TOOL_NAMES,
+        ]);
+      } finally {
+        await insightsComboPair.close();
+      }
+
       const fullPair = await connectClient(ctx, { toolProfile: "full" });
       try {
         const { tools } = await fullPair.client.listTools();
         const names = new Set(tools.map((t) => t.name));
+        expect(tools).toHaveLength(34);
+        for (const insightsName of INSIGHTS_TOOL_NAMES) {
+          expect(names.has(insightsName), `full profile missing insights tool ${insightsName}`).toBe(true);
+        }
         for (const legacyName of TOOL_NAMES) {
           expect(names.has(legacyName), `full profile missing legacy tool ${legacyName}`).toBe(true);
         }

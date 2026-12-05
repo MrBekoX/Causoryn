@@ -9,6 +9,7 @@ import { buildEnvelope, errorEnvelope, type Envelope } from "./envelope.js";
 import { CausorynToolError } from "./errors.js";
 import { buildServerInstructions } from "./server-instructions.js";
 import { buildCoreDiscoveryRegistrations } from "./server-registrations-core.js";
+import { buildInsightsRegistrations } from "./server-registrations-insights.js";
 import { buildWorkflowExtensionRegistrations } from "./server-registrations-workflow.js";
 import {
   activeIndexingJobOf,
@@ -22,6 +23,7 @@ import {
   CORE_TOOL_NAMES,
   DEPRECATED_TOOL_REPLACEMENTS,
   HISTORY_TOOL_NAMES,
+  INSIGHTS_TOOL_NAMES,
   SERVER_NAME,
   SERVER_VERSION,
   TOOL_NAMES,
@@ -112,29 +114,28 @@ function withAppendedWarning(envelope: Envelope, warning: string): Envelope {
 
 function resolveProfileToolNames(profiles: readonly ToolProfile[]): readonly string[] {
   if (profiles.includes("full")) {
-    // Full profile registers all 29 legacy tools plus the 3 consolidated aliases (32 total).
+    // Full profile registers all 29 legacy tools plus the 3 consolidated aliases (32 total),
+    // plus the 2 insights tools (34 with insights).
     const fullSet = new Set<string>(TOOL_NAMES);
     const out: string[] = [...TOOL_NAMES];
-    for (const coreName of CORE_TOOL_NAMES) {
-      if (!fullSet.has(coreName)) {
-        fullSet.add(coreName);
-        out.push(coreName);
+    for (const name of [...CORE_TOOL_NAMES, ...INSIGHTS_TOOL_NAMES]) {
+      if (!fullSet.has(name)) {
+        fullSet.add(name);
+        out.push(name);
       }
     }
     return out;
   }
   const out: string[] = [...CORE_TOOL_NAMES];
   const seen = new Set<string>(out);
-  if (profiles.includes("wiki")) {
-    for (const name of WIKI_TOOL_NAMES) {
-      if (!seen.has(name)) {
-        seen.add(name);
-        out.push(name);
-      }
-    }
-  }
-  if (profiles.includes("history")) {
-    for (const name of HISTORY_TOOL_NAMES) {
+  const extensions: ReadonlyArray<readonly [ToolProfile, readonly string[]]> = [
+    ["wiki", WIKI_TOOL_NAMES],
+    ["history", HISTORY_TOOL_NAMES],
+    ["insights", INSIGHTS_TOOL_NAMES],
+  ];
+  for (const [profile, names] of extensions) {
+    if (!profiles.includes(profile)) continue;
+    for (const name of names) {
       if (!seen.has(name)) {
         seen.add(name);
         out.push(name);
@@ -154,6 +155,7 @@ function buildAllRegistrations(
   const registrations: ToolRegistration[] = [
     ...buildCoreDiscoveryRegistrations(context, { activeToolNames: options.activeToolNames }),
     ...buildWorkflowExtensionRegistrations(context, { isFullProfile: options.isFullProfile }),
+    ...buildInsightsRegistrations(context),
   ];
   const byName = new Map<string, ToolRegistration>();
   for (const reg of registrations) {

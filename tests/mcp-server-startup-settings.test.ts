@@ -187,7 +187,7 @@ describe("CAUSORYN_CONFIG.toolProfile — validation and precedence", () => {
       );
       const issues = (caught as CausorynConfigError).issues.join("; ");
       expect(issues).toContain("toolProfile");
-      expect(issues).toContain("valid profiles: core, full, wiki, history");
+      expect(issues).toContain("valid profiles: core, full, wiki, history, insights");
     }
     expect(() => createCausorynContext({ toolProfile: "bogus" })).toThrow(CausorynConfigError);
   });

@@ -130,7 +130,7 @@ describe("A8 — error guidance only names tools registered in the active profil
     return tokens.filter((token) => fullNames.has(token) || bareNames.has(token));
   }
 
-  it.each(["core", "wiki", "history", "wiki,history", "full"])(
+  it.each(["core", "wiki", "history", "wiki,history", "insights", "wiki,history,insights", "full"])(
     "every tool named in a guidance string is registered in profile %s (always by its full name)",
     async (profile) => {
       const registered = await registeredTools(profile);

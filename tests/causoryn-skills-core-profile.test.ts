@@ -30,6 +30,7 @@ import {
 import {
   CORE_TOOL_NAMES,
   HISTORY_TOOL_NAMES,
+  INSIGHTS_TOOL_NAMES,
   TOOL_NAMES,
   WIKI_TOOL_NAMES,
 } from "../packages/mcp-server/src/version.js";
@@ -82,7 +83,10 @@ const EXPECTED_WIKI_TOOLS = [
   "causoryn_wiki_search",
 ] as const;
 
+const EXPECTED_INSIGHTS_TOOLS = ["causoryn_git_insights", "causoryn_insights"] as const;
+
 const CORE = new Set<string>(EXPECTED_CORE_TOOLS);
+const INSIGHTS = new Set<string>(EXPECTED_INSIGHTS_TOOLS);
 const HISTORY = new Set<string>(EXPECTED_HISTORY_TOOLS);
 const WIKI = new Set<string>(EXPECTED_WIKI_TOOLS);
 const LEGACY_FULL = new Set<string>(TOOL_NAMES);
@@ -122,6 +126,7 @@ interface Violation {
 function providingProfiles(tool: string): readonly string[] | null {
   if (CORE.has(tool)) return null;
   if (HISTORY.has(tool)) return ["history", "full"];
+  if (INSIGHTS.has(tool)) return ["insights", "full"];
   if (WIKI.has(tool)) return ["wiki", "full"];
   if (LEGACY_FULL.has(tool)) return ["full"];
   return [];
@@ -345,6 +350,7 @@ describe("shipped skills only use the default core tool profile", () => {
   it("pins the 11-tool core catalog (and the optional history/wiki catalogs) independently of the source", () => {
     expect([...CORE_TOOL_NAMES].sort()).toEqual([...EXPECTED_CORE_TOOLS]);
     expect([...HISTORY_TOOL_NAMES].sort()).toEqual([...EXPECTED_HISTORY_TOOLS]);
+    expect([...INSIGHTS_TOOL_NAMES].sort()).toEqual([...EXPECTED_INSIGHTS_TOOLS]);
     expect([...WIKI_TOOL_NAMES].sort()).toEqual([...EXPECTED_WIKI_TOOLS]);
     expect(Object.keys(CORE_INPUT_SCHEMAS).sort()).toEqual([...EXPECTED_CORE_TOOLS]);
   });

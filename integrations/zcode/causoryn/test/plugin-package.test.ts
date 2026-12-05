@@ -109,6 +109,7 @@ const SERVER_REGISTRATION_SOURCES = [
   SERVER_TS,
   readFileSync(path.join(MCP_SERVER_SRC_DIR, "server-registrations-core.ts"), "utf8"),
   readFileSync(path.join(MCP_SERVER_SRC_DIR, "server-registrations-workflow.ts"), "utf8"),
+  readFileSync(path.join(MCP_SERVER_SRC_DIR, "server-registrations-insights.ts"), "utf8"),
 ].join("\n");
 const PUBLISHED_TOOLS = extractRegisteredTools(SERVER_REGISTRATION_SOURCES);
 
@@ -145,7 +146,8 @@ const VERSION_TS = readFileSync(
 
 /**
  * TOOL_NAMES ve CORE_TOOL_NAMES katalogları — packages/mcp-server/src/version.ts'ten
- * çıkarılır (sprint-2 takım denetimi + Wave 2 11-core / 32-full profil koruması):
+ * çıkarılır (sprint-2 takım denetimi + Wave 2 profil koruması: 11-core /
+ * 29-legacy / 32-katalog (legacy + core) / 34-full (katalog + 2 insights)):
  * server.ts'te kaydedilen araçlar ve docstring'lerdeki araç sayıları bu kataloglarla
  * desenkronize olmamalıdır.
  */
@@ -165,10 +167,24 @@ function extractCoreToolNames(versionSource: string): string[] {
   return [...(block[1] ?? "").matchAll(/"([a-z_]+)"/g)].map((m) => m[1] as string);
 }
 
+function extractInsightsToolNames(versionSource: string): string[] {
+  const block = versionSource.match(
+    /export const INSIGHTS_TOOL_NAMES = \[([\s\S]*?)\] as const/,
+  );
+  if (block === null) return [];
+  return [...(block[1] ?? "").matchAll(/"([a-z_]+)"/g)].map((m) => m[1] as string);
+}
+
 const TOOL_NAMES_FROM_SOURCE = extractToolNames(VERSION_TS);
 const CORE_TOOL_NAMES_FROM_SOURCE = extractCoreToolNames(VERSION_TS);
-const FULL_CATALOG_FROM_SOURCE = [
+const INSIGHTS_TOOL_NAMES_FROM_SOURCE = extractInsightsToolNames(VERSION_TS);
+/** Legacy 29 + the 3 consolidated aliases that are not legacy names = the 32-name catalog. */
+const LEGACY_AND_CORE_CATALOG_FROM_SOURCE = [
   ...new Set([...TOOL_NAMES_FROM_SOURCE, ...CORE_TOOL_NAMES_FROM_SOURCE]),
+].sort();
+/** The `full` profile: the 32-name catalog plus the 2 insights tools (34). */
+const FULL_CATALOG_FROM_SOURCE = [
+  ...new Set([...LEGACY_AND_CORE_CATALOG_FROM_SOURCE, ...INSIGHTS_TOOL_NAMES_FROM_SOURCE]),
 ].sort();
 
 /**
@@ -958,10 +974,12 @@ describe("README.md", () => {
 /* ------------------------------------------------------------------ */
 
 describe("mcp-server katalog desenkron korumaları (sprint-2 takım denetimi)", () => {
-  it("BAĞLANTI: server.ts kayıtlı araçları version.ts 11-core / 32-full katalog birleşimiyle birebir eşit", () => {
+  it("BAĞLANTI: server.ts kayıtlı araçları version.ts 11-core / 29-legacy / 2-insights katalog birleşimiyle (34-full) birebir eşit", () => {
     expect(CORE_TOOL_NAMES_FROM_SOURCE.length, "CORE_TOOL_NAMES çıkarılamadı").toBe(11);
     expect(TOOL_NAMES_FROM_SOURCE.length, "TOOL_NAMES çıkarılamadı").toBe(29);
-    expect(FULL_CATALOG_FROM_SOURCE.length).toBe(32);
+    expect(INSIGHTS_TOOL_NAMES_FROM_SOURCE.length, "INSIGHTS_TOOL_NAMES çıkarılamadı").toBe(2);
+    expect(LEGACY_AND_CORE_CATALOG_FROM_SOURCE.length).toBe(32);
+    expect(FULL_CATALOG_FROM_SOURCE.length).toBe(34);
     // Kayıt ↔ katalog desenkronu: server.ts'e eklenen/çıkarılan her araç
     // version.ts TOOL_NAMES / CORE_TOOL_NAMES'e de yansımalıdır (ve tersi).
     expect(PUBLISHED_TOOLS).toEqual(FULL_CATALOG_FROM_SOURCE);
@@ -978,11 +996,14 @@ describe("mcp-server katalog desenkron korumaları (sprint-2 takım denetimi)", 
     expect(staleCatalog).not.toEqual(["causoryn_a", "causoryn_b"]);
   });
 
-  it("BAĞLANTI: docstring araç sayıları 11-core / 29-legacy / 32-full kataloglarıyla eşittir (bayat yorum koruması)", () => {
+  it("BAĞLANTI: docstring araç sayıları 11-core / 29-legacy / 32-katalog / 2-insights / 34-full kataloglarıyla eşittir (bayat yorum koruması)", () => {
     const expectedLegacy = String(TOOL_NAMES_FROM_SOURCE.length);
     const expectedCore = String(CORE_TOOL_NAMES_FROM_SOURCE.length);
+    const expectedCatalog = String(LEGACY_AND_CORE_CATALOG_FROM_SOURCE.length);
+    const expectedInsights = String(INSIGHTS_TOOL_NAMES_FROM_SOURCE.length);
     const expectedFull = String(FULL_CATALOG_FROM_SOURCE.length);
 
+    // The legacy phrase and its count guard stay exactly as before (29 legacy + 3 aliases = 32).
     const serverFullDoc = SERVER_TS.match(
       /all (\d+) legacy tools plus the \d+ consolidated aliases \((\d+) total\)/,
     );
@@ -990,7 +1011,18 @@ describe("mcp-server katalog desenkron korumaları (sprint-2 takım denetimi)", 
     expect(serverFullDoc?.[1], "server.ts legacy araç sayısı katalogla desenkron").toBe(
       expectedLegacy,
     );
-    expect(serverFullDoc?.[2], "server.ts full toplam araç sayısı katalogla desenkron").toBe(
+    expect(serverFullDoc?.[2], "server.ts katalog (legacy + alias) toplamı katalogla desenkron").toBe(
+      expectedCatalog,
+    );
+    // The insights tools on top of that catalog are pinned by their own phrase.
+    const serverInsightsDoc = SERVER_TS.match(
+      /plus the (\d+) insights tools \((\d+) with insights\)/,
+    );
+    expect(serverInsightsDoc, "server.ts full-profile insights yorumu bulunamadı").not.toBeNull();
+    expect(serverInsightsDoc?.[1], "server.ts insights araç sayısı katalogla desenkron").toBe(
+      expectedInsights,
+    );
+    expect(serverInsightsDoc?.[2], "server.ts full toplam araç sayısı katalogla desenkron").toBe(
       expectedFull,
     );
 
@@ -1186,8 +1218,8 @@ describe("F2: manifest şeması güçlendirmeleri (resmî plugin.json sözleşme
 describe("F2: TOOL_NAMES↔README çapraz kontrol", () => {
   const catalog = FULL_CATALOG_FROM_SOURCE;
 
-  it("BAĞLANTI: README geri tırnak araç kümesi 32-araçlık tam katalogla (11 core + 29 legacy birleşimi) birebir eşit", () => {
-    expect(catalog.length, "katalog çıkarılamadı").toBe(32);
+  it("BAĞLANTI: README geri tırnak araç kümesi 34-araçlık tam katalogla (11 core + 29 legacy birleşimi + 2 insights) birebir eşit", () => {
+    expect(catalog.length, "katalog çıkarılamadı").toBe(34);
     const readme = readPluginFile("README.md");
     const tokens = extractReadmeToolTokens(readme);
     expect(tokens, "README backtick kümesi katalogla eşit değil").toEqual(catalog);

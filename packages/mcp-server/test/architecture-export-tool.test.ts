@@ -85,7 +85,7 @@ describe("causoryn_export_documentation — v0.2.2 visual architecture & Host-LL
     );
     try {
       const list = await pair.client.listTools();
-      expect(list.tools).toHaveLength(32);
+      expect(list.tools).toHaveLength(34);
       expect(TOOL_NAMES).toHaveLength(29);
       for (const name of TOOL_NAMES) {
         expect(list.tools.some((t) => t.name === name)).toBe(true);
