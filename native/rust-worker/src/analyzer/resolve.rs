@@ -10,12 +10,22 @@ use super::tables::{clip, NodeKey};
 
 pub(super) type ModTypes = BTreeMap<(ModId, String), Vec<NodeKey>>;
 
+/// What following the globs of one module produced, with the query budget it cost.
+#[derive(Clone)]
+pub(super) struct GlobMemo {
+    pub(super) targets: Vec<ModId>,
+    pub(super) blind: bool,
+    pub(super) spent: u32,
+}
+
 const MAX_DEPTH: usize = 8;
 /// Upper bound on lookups per top-level query (glob cycles / dense glob webs).
 const QUERY_BUDGET: u32 = 1024;
 /// A module with more glob imports than this is treated as "blind": scanning them all per
 /// lookup would make dense `use` files quadratic.
 const MAX_GLOBS_SCANNED: usize = 32;
+/// Entries kept in `ModuleTree::glob_memo`; past it the walks are simply not remembered.
+const MAX_GLOB_MEMO: usize = 10_000;
 
 /// Traits of the std prelude that heritage clauses commonly name bare (no `use` needed).
 const PRELUDE_TRAITS: &[&str] = &[
@@ -185,15 +195,38 @@ impl<'a> Scope<'a> {
     /// Modules `module` glob-imports that resolve inside the workspace, and whether some glob
     /// could not be followed (or there are too many to scan), so a name that none of the
     /// followed globs provides may still come from one of them.
+    ///
+    /// Only the first `MAX_GLOBS_SCANNED` globs are read. The walk is a pure function of the
+    /// module, the depth and the budget left (the tree does not change), so its answer and the
+    /// budget it used are kept under that key and replayed for every later query that arrives
+    /// in the same state; the result is the one an unshared walk would produce.
     fn glob_modules(&self, module: &ModId, depth: usize) -> (Vec<ModId>, bool) {
-        let globs = self.tree.globs(module);
-        let mut blind = globs.len() > MAX_GLOBS_SCANNED;
+        let budget_before = self.budget.get();
+        let key = (module.clone(), depth, budget_before);
+        let memo = self.tree.glob_memo.borrow().get(&key).cloned();
+        if let Some(memo) = memo {
+            self.budget.set(budget_before - memo.spent);
+            return (memo.targets, memo.blind);
+        }
+        let (globs, total) = self.tree.globs(module, MAX_GLOBS_SCANNED);
+        let mut blind = total > MAX_GLOBS_SCANNED;
         let mut targets = Vec::new();
-        for glob in globs.into_iter().take(MAX_GLOBS_SCANNED) {
+        for glob in globs {
             match self.module_prefix(module, glob.leading_colon, &glob.path, depth + 1) {
                 Prefix::Module(target, count) if count == glob.path.len() => targets.push(target),
                 _ => blind = true,
             }
+        }
+        let mut memo = self.tree.glob_memo.borrow_mut();
+        if memo.len() < MAX_GLOB_MEMO {
+            memo.insert(
+                key,
+                GlobMemo {
+                    targets: targets.clone(),
+                    blind,
+                    spent: budget_before - self.budget.get(),
+                },
+            );
         }
         (targets, blind)
     }

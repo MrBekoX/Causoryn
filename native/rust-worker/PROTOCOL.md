@@ -37,8 +37,23 @@ stderr ← [rust-worker] ...                     (logs; not part of the protocol
 - The request loop runs on a separate thread with a 256 MB stack, and a linear pre-parse scan
   rejects a file with a `PARSE_ERROR` diagnostic ("nesting limit exceeded") when its bracket /
   angle-bracket nesting or prefix-operator chain exceeds 2000 levels (spaced `<` such as
-  `a < b` count against a looser 10 000), or when 20 000 tokens pass without a `;`, `,`, `{` or
-  `}` (`return return …`, `|a| |a| …`). Deeply nested input thus ends up as a diagnostic or as
+  `a < b` count against a looser 10 000, except after `for` or before a lifetime, where it is
+  a generic binder and counts as an angle bracket), or when the token runs that are open at
+  one moment sum to more than 20 000 (`return return …`, `|a| |a| …`, `fn(u8,) -> fn(u8,) -> …`).
+  Tokens are counted per bracket level: `;`, `{` and `}` end the run of their level, and a `,`
+  ends it unless it sits inside an open angle bracket (`for<'a, 'b> fn() -> …`) or inside a
+  closure parameter list. A lone `|` opens a parameter list when the token before it is not an
+  operand (identifier other than an expression-starting keyword, literal, `)`, `]`, `}`, `?`)
+  and the next lone `|` of the level closes it; after an operand it is a binary `|` and opens
+  nothing (`[A | B, 1, 1, …]` is accepted at any length). There is no comma-blind token limit.
+  Accepted tradeoff: a chain whose only separators sit inside brackets (`fn(u8,) -> …`) is
+  bounded by the 20 000-token run of its own level, about 5 000 links. A block body restarts
+  the run, so closures are also counted per bracket level since its last `,`, `;` or `=>` (a
+  `,` inside a parameter list or angle bracket is no separator; `||` counts as a closure unless
+  it follows an operand): more than 2 000 on one level end in the same diagnostic
+  (`|| {} | || {} | …` overflowed the stack at 38 800 to 41 600 links). Closures in arrays and
+  calls, match arms, `let` statements and iterator chains (`.map(|x| x)`, one pair of
+  parentheses each) stay far below it. Deeply nested input thus ends up as a diagnostic or as
   a completed analysis instead of a stack overflow (the counterpart of the Roslyn worker's
   two-layer defense).
 

@@ -69,6 +69,8 @@ mod tests_limits;
 mod tests_round2;
 #[cfg(test)]
 mod tests_round3;
+#[cfg(test)]
+mod tests_round4;
 
 use std::collections::BTreeSet;
 

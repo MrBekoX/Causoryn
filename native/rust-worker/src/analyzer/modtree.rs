@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use syn::spanned::Spanned;
 use syn::{Attribute, Expr, ExprLit, Item, Lit, Meta};
 
+use super::resolve::GlobMemo;
 use super::tables::{clip, join_q, module_path_of, raw_name, FileEntry};
 use super::uses::{flatten_use, UseEntry, MAX_LEAVES_PER_USE};
 
@@ -77,6 +78,9 @@ pub(super) struct ModDecl {
 
 #[derive(Default)]
 pub(super) struct ModuleTree {
+    /// `(module, depth, query budget left)` -> followed globs of the module (see
+    /// `Scope::glob_modules`); filled while resolving, never read by anything else.
+    pub(super) glob_memo: std::cell::RefCell<BTreeMap<(ModId, usize, u32), GlobMemo>>,
     pub(super) mod_file: BTreeMap<ModId, String>,
     pub(super) children: BTreeMap<ModId, BTreeMap<String, ModId>>,
     pub(super) uses: BTreeMap<ModId, Vec<UseEntry>>,
@@ -269,12 +273,16 @@ impl ModuleTree {
         self.uses.get(module)?.get(index)
     }
 
-    pub(super) fn globs(&self, module: &ModId) -> Vec<&UseEntry> {
+    /// The first `limit` glob imports of `module` (in source order) and how many it has in all.
+    /// Only the returned entries are visited, so a module with thousands of globs costs `limit`
+    /// per call, not its glob count.
+    pub(super) fn globs(&self, module: &ModId, limit: usize) -> (Vec<&UseEntry>, usize) {
         let (Some(indices), Some(entries)) = (self.glob_index.get(module), self.uses.get(module))
         else {
-            return Vec::new();
+            return (Vec::new(), 0);
         };
-        indices.iter().map(|&i| &entries[i]).collect()
+        let first = indices.iter().take(limit).map(|&i| &entries[i]).collect();
+        (first, indices.len())
     }
 }
 
