@@ -26,8 +26,11 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { nodeSpanSources } from "./node-span.js";
 import { validateSafeLocalDirectory } from "./nuget-assets.js";
+import type { CommitBuildInputsField } from "./build-inputs.js";
 import { discoverNugetReferenceDirs } from "./nuget-discovery.js";
-import { resolveCSharpProjects } from "./project-model.js";
+import { discoverCommitNugetReferenceDirs } from "./nuget-restore-match.js";
+import { createMemoryProjectFileSource } from "./project-file-source.js";
+import { resolveCSharpProjects, resolveCSharpProjectsFrom } from "./project-model.js";
 import { runWorkerAnalyze, type WorkerRunOutcome } from "./worker-process.js";
 import { mapWorkerResponse } from "./worker-response.js";
 import {
@@ -182,7 +185,7 @@ function fallbackResult(
 /* ------------------------------------------------------------------ */
 
 export async function analyzeCSharpWorkspace(
-  input: AnalyzeCSharpWorkspaceInput,
+  input: AnalyzeCSharpWorkspaceInput & CommitBuildInputsField,
 ): Promise<RoslynAdapterResult>
 {
   const { workspaceId, files } = input;
@@ -224,9 +227,16 @@ export async function analyzeCSharpWorkspace(
   // 1.5) Read-only NuGet `obj/project.assets.json` referenceDirs discovery (bounded, symlink/UNC-safe).
   const mergedRefDirs = new Set<string>();
   const nugetWarnings: string[] = [];
+  // Commit analysis (buildInputs): the project files come from the commit, and
+  // the working tree's restore output counts only where it matches them.
+  const commitSource =
+    input.buildInputs === undefined ? undefined : createMemoryProjectFileSource(input.buildInputs);
   if (input.rootDir !== undefined)
   {
-    const discovered = discoverNugetReferenceDirs(input.rootDir);
+    const discovered =
+      commitSource === undefined
+        ? discoverNugetReferenceDirs(input.rootDir)
+        : discoverCommitNugetReferenceDirs(input.rootDir, commitSource);
     for (const dir of discovered.referenceDirs)
     {
       mergedRefDirs.add(dir);
@@ -252,10 +262,13 @@ export async function analyzeCSharpWorkspace(
   // 1.6) Read-only MSBuild project model (.csproj + Directory.Build.props inside
   //      rootDir): one compilation per project with the SDK's implicit global
   //      usings, Using items and ProjectReference closure (project-model.ts).
+  const sourcePaths = entries.map((entry) => entry.relativePath);
   const projectModel =
-    input.rootDir !== undefined
-      ? resolveCSharpProjects(input.rootDir, entries.map((entry) => entry.relativePath))
-      : { projects: [], warnings: [] };
+    commitSource !== undefined
+      ? resolveCSharpProjectsFrom(commitSource, sourcePaths)
+      : input.rootDir !== undefined
+        ? resolveCSharpProjects(input.rootDir, sourcePaths)
+        : { projects: [], warnings: [] };
 
   const options = resolveOptions(input.options);
   const request = {
