@@ -210,3 +210,28 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+// WP9c: attributes.cyclomatic is an integer on the wire, absent for a body-less
+// declaration, and the analyzer version that enters the fingerprint moved with it.
+func TestResponseCarriesCyclomaticAndTheBumpedAnalyzerVersion(t *testing.T) {
+	req := `{"id":"cc1","type":"analyze","protocolVersion":"1","files":[` +
+		`{"path":"m/m.go","content":"package m\nfunc f(a, b bool) int {\n\tif a && b {\n\t\treturn 1\n\t}\n\treturn 0\n}\nfunc ext(x int) int\n"}]}`
+	out := processLine(req)
+	var resp workerResponse
+	if err := json.Unmarshal(out, &resp); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+	if resp.Worker.AnalyzerVersion != "0.2.0" {
+		t.Fatalf("analyzer version must be bumped to 0.2.0, got %q", resp.Worker.AnalyzerVersion)
+	}
+	if !strings.Contains(string(out), `"qualifiedName":"m.f","language":"go","relativePath":"m/m.go","span":{"startLine":2,"endLine":7},"attributes":{"cyclomatic":3}`) {
+		t.Fatalf("expected an integer cyclomatic of 3 on m.f, got %s", string(out))
+	}
+	for _, n := range resp.Nodes {
+		if n.Kind == "Function" && n.QualifiedName == "m.ext" {
+			if _, has := n.Attributes["cyclomatic"]; has {
+				t.Fatalf("body-less declaration must carry no cyclomatic key: %+v", n.Attributes)
+			}
+		}
+	}
+}

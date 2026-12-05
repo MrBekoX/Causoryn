@@ -46,6 +46,7 @@ func (gb *graphBuilder) addNode(n Node) NodeRef {
 		gb.nodeSet[key] = n
 	} else if n.Span != nil {
 		existing.Span = widenSpan(existing.Span, n.Span)
+		mergeCyclomatic(existing.Attributes, n.Attributes)
 		gb.nodeSet[key] = existing
 	}
 	return ref
@@ -75,7 +76,11 @@ func (gb *graphBuilder) ensureNodeRef(ref NodeRef) {
 }
 
 func (gb *graphBuilder) funcRef(fi *funcInfo) NodeRef {
-	return gb.addNode(Node{Kind: funcKind(fi), QualifiedName: fi.qname, Language: "go", RelativePath: fi.file.relativePath, Span: gb.nodeSpan(fi.decl.Pos(), fi.decl.End()), Attributes: map[string]any{}})
+	attributes := map[string]any{}
+	if cyclomatic := fi.cyclomatic(); cyclomatic > 0 {
+		attributes["cyclomatic"] = cyclomatic // absent for a declaration without a body
+	}
+	return gb.addNode(Node{Kind: funcKind(fi), QualifiedName: fi.qname, Language: "go", RelativePath: fi.file.relativePath, Span: gb.nodeSpan(fi.decl.Pos(), fi.decl.End()), Attributes: attributes})
 }
 
 func (gb *graphBuilder) typeRef(ti *typeInfo) NodeRef {

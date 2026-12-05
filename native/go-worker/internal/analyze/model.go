@@ -23,7 +23,7 @@ const AnalyzerID = "go-worker"
 
 // AnalyzerVersion — csproj <Version> karşılığı; Evidence.analyzerVersion'a
 // yazılır ve yanıttaki worker.analyzerVersion ile senkrondur.
-const AnalyzerVersion = "0.1.0"
+const AnalyzerVersion = "0.2.0"
 
 // Protokol sürümü (PROTOCOL.md v1).
 const ProtocolVersion = "1"

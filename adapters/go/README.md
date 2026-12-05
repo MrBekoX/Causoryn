@@ -54,6 +54,8 @@ If the worker fails to start, crashes, times out, exceeds the 64 MiB response/st
 
 **Graph facts (WP3-Go):** `capabilities.importEdges` is `true`. The worker also emits `Test` nodes and `TESTS` edges for `go test` unit tests and fuzz targets (`TestXxx(*testing.T)` / `FuzzXxx(*testing.F)` in `_test.go` files; the `TESTS` edge keeps the resolution of the call), file-level `IMPORTS` edges (`verified` only for exact `go.mod` module-path matches to analyzed package directories; standard-library, third-party and go.mod-less matches are `heuristic`) and `INHERITS` edges for struct/interface embedding. No `IMPLEMENTS` (interface satisfaction needs `go/types`). Rules and limits: `native/go-worker/PROTOCOL.md`, "Graph facts".
 
+**Cyclomatic complexity (WP9c):** every `Function`, `Method` and `Test` node with a body carries `attributes.cyclomatic` (integer `1 + decision points`, capped at 100000; no key for a body-less declaration). Function literals are not nodes, so their decision points count toward the enclosing declaration. The adapter passes the attribute through unchanged; the analyzer version (and so the fingerprint segment `go-worker@<version>`) is `0.2.0`. Rules: `native/go-worker/PROTOCOL.md`, "Cyclomatic complexity".
+
 **L3 routes:** `http.HandleFunc`/`Handle` (`*` method) and gin/echo/chi HTTP verb registrations (`GET`/`POST`/..., case-insensitive) emit `Endpoint` nodes and `ROUTES_TO` edges (named handlers `verified`, selector handlers per the table above, func-literal handlers preserve `Endpoint` with a warning and no edge).
 
 ## Usage & Verification

@@ -43,9 +43,13 @@
 //! - Hostile input: files that exceed the bounds of `nesting.rs` (bracket / angle-bracket
 //!   nesting, prefix-operator chains, token runs) are rejected with a diagnostic before
 //!   parsing; inline `mod` nesting, `use` leaves and nested `assert!` re-parsing are bounded.
+//! - Cyclomatic complexity (WP9c, `complexity.rs`): every Function / Method / Test with a body
+//!   carries `attributes.cyclomatic` = 1 + decision points, counted inside the existing
+//!   `CallVisitor` walk (no second walk); a trait method without a default body has no key.
 //! - Determinism: BTreeMap/BTreeSet, canonical ordering, no clock reads.
 
 mod calls;
+mod complexity;
 mod declarations;
 mod heritage;
 mod imports;
@@ -59,6 +63,8 @@ mod uses;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_complexity;
 #[cfg(test)]
 mod tests_facts;
 #[cfg(test)]

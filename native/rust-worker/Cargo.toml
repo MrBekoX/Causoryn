@@ -1,7 +1,7 @@
 [package]
 name = "causoryn-rust-worker"
 # Internal analyzer protocol version (locked to protocol::ANALYZER_VERSION & SQLite analyzerFingerprint; independent of causoryn package release version).
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Causoryn Rust sidecar worker: local, deterministic analysis based on syn 3."

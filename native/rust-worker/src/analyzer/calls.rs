@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use syn::visit::Visit;
 use syn::{Expr, Item};
 
+use super::complexity;
 use super::modtree::MAX_INLINE_DEPTH;
 use super::tables::{
     insert_node, join_q, push_edge, push_evidence, raw_name, span_lines, NodeKey, Tables,
@@ -27,6 +28,8 @@ struct CallVisitor<'a> {
     caller: NodeKey,
     /// Walked macros currently being visited (nested asserts).
     macro_depth: usize,
+    /// Decision points of the body walked so far (cyclomatic complexity, `complexity.rs`).
+    decisions: usize,
 }
 
 impl<'a> CallVisitor<'a> {
@@ -383,6 +386,43 @@ impl<'a, 'ast> Visit<'ast> for CallVisitor<'a> {
         // Walk receiver chains and arguments (e.g. `a.b().c()`).
         syn::visit::visit_expr_method_call(self, call);
     }
+
+    // Decision points (cyclomatic complexity): counted in this one walk, then the default
+    // visitor continues, so the recursion is the existing one.
+    fn visit_expr_if(&mut self, expr: &'ast syn::ExprIf) {
+        self.decisions += 1;
+        syn::visit::visit_expr_if(self, expr);
+    }
+
+    fn visit_expr_while(&mut self, expr: &'ast syn::ExprWhile) {
+        self.decisions += 1;
+        syn::visit::visit_expr_while(self, expr);
+    }
+
+    fn visit_expr_loop(&mut self, expr: &'ast syn::ExprLoop) {
+        self.decisions += 1;
+        syn::visit::visit_expr_loop(self, expr);
+    }
+
+    fn visit_expr_for_loop(&mut self, expr: &'ast syn::ExprForLoop) {
+        self.decisions += 1;
+        syn::visit::visit_expr_for_loop(self, expr);
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        self.decisions += complexity::arm_decisions(arm);
+        syn::visit::visit_arm(self, arm);
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        self.decisions += complexity::let_else_decisions(local);
+        syn::visit::visit_local(self, local);
+    }
+
+    fn visit_expr_binary(&mut self, expr: &'ast syn::ExprBinary) {
+        self.decisions += complexity::short_circuit_decisions(&expr.op);
+        syn::visit::visit_expr_binary(self, expr);
+    }
 }
 
 /// Body pass for one list of items: runs `CallVisitor` over each fn, test, trait default
@@ -400,11 +440,16 @@ pub(super) fn process_bodies(
             rel_path,
             source_hash,
             module,
-            tables,
+            tables: &mut *tables,
             caller,
             macro_depth: 0,
+            decisions: 0,
         };
         visitor.visit_block(block);
+        let CallVisitor {
+            caller, decisions, ..
+        } = visitor;
+        complexity::record(tables, &caller, decisions);
     };
     for item in items {
         match item {

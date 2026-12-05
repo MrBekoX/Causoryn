@@ -100,7 +100,7 @@ file and the result becomes `partial`.
   "id": "fixture-go-1",
   "protocolVersion": "1",
   "status": "ready",
-  "worker": { "analyzerId": "go-worker", "analyzerVersion": "0.1.0" },
+  "worker": { "analyzerId": "go-worker", "analyzerVersion": "0.2.0" },
   "capabilities": {
     "astParse": true, "symbolResolution": false, "containsEdges": true,
     "callEdges": true, "importEdges": true,
@@ -177,7 +177,8 @@ file and the result becomes `partial`.
     directories can therefore produce the same `qualifiedName`; their nodes stay distinct
     because the node key also includes `relativePath`.
 - `attributes` — File: `sourceHash` (SHA-256 of the UTF-8 content, 64 hex); Endpoint: `method`
-  and `path` (`http.HandleFunc` carries no HTTP verb, so `method` is `"*"`). `{}` for other kinds.
+  and `path` (`http.HandleFunc` carries no HTTP verb, so `method` is `"*"`); Function, Method and Test
+  with a body: `cyclomatic` (see "Cyclomatic complexity" below). `{}` for other kinds.
 
 ### Edge fields (domain GraphEdge equivalent — no IDs)
 
@@ -187,7 +188,7 @@ file and the result becomes `partial`.
   "from": { "kind": "Function", "qualifiedName": "main.ordersHandler", "relativePath": "main.go" },
   "to":   { "kind": "Method", "qualifiedName": "services.OrdersService.GetOrders", "relativePath": "services/orders_service.go" },
   "resolution": "heuristic",
-  "evidence": [ { "kind": "ast-span", "span": {...}, "analyzerId": "go-worker", "analyzerVersion": "0.1.0", "rationale": "..." } ],
+  "evidence": [ { "kind": "ast-span", "span": {...}, "analyzerId": "go-worker", "analyzerVersion": "0.2.0", "rationale": "..." } ],
   "ambiguity": { "candidates": ["services.OrdersService.GetOrders"], "reason": "unique method name rule; ..." }
 }
 ```
@@ -214,7 +215,7 @@ file and the result becomes `partial`.
   "kind": "ast-span",
   "span": { "relativePath": "main.go", "startLine": 38, "endLine": 38, "sourceHash": "<sha256-hex>" },
   "analyzerId": "go-worker",
-  "analyzerVersion": "0.1.0",
+  "analyzerVersion": "0.2.0",
   "rationale": "CALLS: ... (verified)."
 }
 ```
@@ -273,6 +274,33 @@ shadowing cannot be told apart from the AST alone and is a documented boundary
 (`semantic-type-resolution` in `unsupportedConstructs`). Row 4 requires the exact `go.mod`
 module-path mapping; without `go.mod`, package-qualified calls are at most `heuristic`.
 Candidate labels include the file path when two candidates share a `qualifiedName`.
+
+### Cyclomatic complexity (`attributes.cyclomatic`)
+
+Every Function, Method and Test node whose declaration has a body carries `attributes.cyclomatic`:
+a JSON integer `1 + D` in `1..100000`, where `D` is the number of decision points inside that
+declaration's own body. A declaration without a body (an assembly or external `func f()`) carries
+**no** key — never `0`. The value is a pure function of the source text (same file, same value on
+every platform) and is computed in the same `go/ast` walk that measures the body depth
+(`GO_AST_DEPTH` guard); there is no second parse.
+
+| Construct | Counts |
+|---|---|
+| `if` (each one; an `else if` is a nested `if`, a plain `else` adds nothing; `if err != nil` is an ordinary `if`) | +1 |
+| `for` in any form (three-clause, condition-only, infinite, `range`) | +1 |
+| each non-default `case` of a `switch` / type switch (a `case a, b:` clause is one) and of a `select` | +1 |
+| `&&`, `\|\|` | +1 per operator |
+
+Not counted: `default`, plain `else`, `defer`, `go`, `goto` and labels, `break` / `continue` / `return`.
+
+Nested bodies: only top-level declarations are nodes, so a function literal is never a separate node
+and its decision points count toward the enclosing declaration; a literal outside any function (a
+package-level `var`) belongs to no node. A node that several declarations share (two `init`
+functions of one file) is one node with a widened `span`; its value is `1 + D1 + D2`.
+
+Bounds: one linear pass per body (bodies never overlap, so the total work is linear in the file size);
+a larger value is capped at `100000` with no diagnostic. A body deeper than the AST depth limit is
+still skipped for call extraction (`GO_AST_DEPTH`) but keeps its exact value.
 
 ### Graph facts: Test/TESTS, IMPORTS, INHERITS
 
@@ -387,7 +415,7 @@ file-name suffixes are not evaluated by IMPORTS targets or Test detection).
 
 - `protocolVersion` is optional in requests; if present it must be `"1"`.
 - Responses always carry `protocolVersion: "1"`; `worker.analyzerVersion` matches the
-  `AnalyzerVersion` constant in `model.go` (`0.1.0`) and is written to `Evidence.analyzerVersion`.
+  `AnalyzerVersion` constant in `model.go` (`0.2.0`) and is written to `Evidence.analyzerVersion`.
 - A breaking change bumps the version; adding a new optional field (such as `moduleFiles`) does
   not.
 
