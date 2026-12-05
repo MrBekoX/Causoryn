@@ -27,7 +27,7 @@ than guesswork. Every tool named here is part of the default `core` tool profile
 4. **Deepen Analysis When Needed**
    - Impact paths only: `causoryn_preflight_change` `{"include": ["impact"], "targetSymbols": ["<resolved symbol>"], "maxDepth": 4}` returns reverse-dependency `paths` and `affectedNodes` across callers and consumers (do not pass `intent` or `targetFiles` with this form).
    - Test plan only, for a preflight you already ran in this server session: `causoryn_preflight_change` `{"include": ["test-plan"], "preflightId": "<preflightId>"}` lists `direct`, `call-site`, and `naming` test `candidates` plus `missingCoverageCandidates`.
-   - Contract pairs (OpenAPI, AsyncAPI, JSON Schema, SQL, or `.proto`): `causoryn_contracts` `{"action": "check", "contracts": [{"name": "<label>", "base": "<old spec path>", "target": "<new spec path>"}]}` (`CONTRACT_PARSE_FAILED` indicates malformed spec syntax).
+   - Contract pairs (OpenAPI, AsyncAPI, JSON Schema, SQL, `.proto`, or GraphQL SDL `.graphql` / `.graphqls` / `.gql`): `causoryn_contracts` `{"action": "check", "contracts": [{"name": "<label>", "base": "<old spec path>", "target": "<new spec path>"}]}` (`CONTRACT_PARSE_FAILED` indicates malformed spec syntax).
    - Contract drift with producer/consumer impact: `causoryn_contracts` `{"action": "drift", "base": ["<old spec path>"], "target": ["<new spec path>"], "anchorFiles": ["<source file that produces or consumes the contract>"]}`.
    - Exact source lines behind a critical dependency edge: `causoryn_get_evidence` `{"id": "<edge or evidence id>"}`.
 

@@ -52,6 +52,16 @@ export function compareEdges(a: ContractEdgeCandidate, b: ContractEdgeCandidate)
   );
 }
 
+/**
+ * Appends every item of `source` to `target`. Use this instead of
+ * `target.push(...source)`: a call spread passes every item as an argument, and
+ * V8 rejects roughly 120k arguments with a raw RangeError, which input inside
+ * the 1 MiB spec quota can exceed (large enums, field lists, finding lists).
+ */
+export function appendAll<T>(target: T[], source: readonly T[]): void {
+  for (const item of source) target.push(item);
+}
+
 export function sortUnique<T>(values: readonly T[], compare: (a: T, b: T) => number): T[] {
   const sorted = [...values].sort(compare);
   const out: T[] = [];

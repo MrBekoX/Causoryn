@@ -1,4 +1,5 @@
 import { ContractDiscoveryError } from "./errors.js";
+import { ASSESSMENT_MARKER_RULES } from "./compat-types.js";
 import {
   checkContractCompatibility,
   type ContractChangeKind,
@@ -7,7 +8,7 @@ import {
   type ContractCompatibilityReport,
   type ContractPairEvaluation,
 } from "./compatibility.js";
-import { compareEdges, compareStrings } from "./order.js";
+import { appendAll, compareEdges, compareStrings } from "./order.js";
 import { isPlainObject } from "./parse-safety.js";
 import type {
   ContractEdgeCandidate,
@@ -236,12 +237,6 @@ function assertEdges(value: readonly ContractEdgeCandidate[], label: string): re
 /* Yardımcılar                                                         */
 /* ------------------------------------------------------------------ */
 
-const ASSESSMENT_MARKER_RULES: ReadonlySet<string> = new Set([
-  "serializer-unknown",
-  "discovery-partial",
-  "no-change-detected",
-]);
-
 function isChanged(changeKind: ContractChangeKind): boolean {
   return changeKind === "added" || changeKind === "removed" || changeKind === "modified";
 }
@@ -412,8 +407,8 @@ export function detectContractDrift(input: ContractDriftInput): ContractDriftRes
   if (changedPairs === 0) {
     rationale.push("no structural change found; drift is empty");
   }
-  rationale.push(...unchangedNotes);
-  rationale.push(...unconsumedNotes);
+  appendAll(rationale, unchangedNotes);
+  appendAll(rationale, unconsumedNotes);
   for (const finding of report.unattachedFindings) {
     rationale.push(`unattached finding: ${finding.ruleId} — ${finding.summary}`);
   }
