@@ -34,6 +34,7 @@ import {
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { stageTypeScriptLib, TYPESCRIPT_LIB_DIR_NAME } from "../../../scripts/lib/stage-typescript-lib.mjs";
 import { scanRoslynBinaryClean } from "./verify-package-ready.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -828,22 +829,11 @@ export function stageCausorynPackage(options = {}) {
   writeFileSync(pkgManifestPath, `${JSON.stringify(pkgManifestObj, null, 2)}\n`, "utf8");
 
   // 2) TypeScript lib*.d.ts -> packages/causoryn/dist/typescript-lib/
-  const tsLibSrcDir = path.join(repoRoot, "node_modules", "typescript", "lib");
-  if (!existsSync(tsLibSrcDir)) {
-    throw new Error(`[build:package] TypeScript lib directory not found: ${tsLibSrcDir}`);
-  }
-  const tsLibDestDir = path.join(pkgDistDir, "typescript-lib");
-  rmSync(tsLibDestDir, { recursive: true, force: true });
-  mkdirSync(tsLibDestDir, { recursive: true });
-  const dtsFiles = readdirSync(tsLibSrcDir)
-    .filter((name) => /^lib(\..+)?\.d\.ts$/.test(name))
-    .sort();
-  if (!dtsFiles.includes("lib.es2022.full.d.ts")) {
-    throw new Error("[build:package] lib.es2022.full.d.ts not found");
-  }
-  for (const dtsName of dtsFiles) {
-    copyFileSync(path.join(tsLibSrcDir, dtsName), path.join(tsLibDestDir, dtsName));
-  }
+  stageTypeScriptLib({
+    repoRoot,
+    destDirs: [path.join(pkgDistDir, TYPESCRIPT_LIB_DIR_NAME)],
+    label: "[build:package]",
+  });
 
   // 3) native/{python-worker,go-worker,rust-worker,roslyn-worker} + düz Roslyn runtime
   const pkgNativeDir = path.join(pkgDir, "native");
