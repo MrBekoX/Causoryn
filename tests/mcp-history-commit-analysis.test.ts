@@ -41,7 +41,7 @@ import {
  */
 
 const ANALYZED_NOTE =
-  "was analyzed from its git objects (source files from the commit; project files and installed packages from the working tree)";
+  "was analyzed from its git objects (source files and build files from the commit; installed packages are not in git: NuGet restore outputs are used only when they match the commit's package references, node_modules type declarations come from the working tree)";
 const CACHED_NOTE = "served from the history cache";
 const TRUST_WARNING = "snapshot-loaded-from-committed-git-blob";
 const BUDGET_ENV = "CAUSORYN_HISTORY_MAX_ANALYSES";
