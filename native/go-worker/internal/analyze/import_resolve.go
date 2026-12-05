@@ -151,7 +151,7 @@ func resolveImportedSelectorCall(
 			targetPkg := dirPkgs[0]
 			if callee, ok := actx.pkgFuncs[targetPkg][selName]; ok && callee.recv == "" {
 				return &callTarget{
-					ref:        NodeRef{Kind: "Function", QualifiedName: callee.qname, RelativePath: callee.file.relativePath},
+					ref:        NodeRef{Kind: funcKind(callee), QualifiedName: callee.qname, RelativePath: callee.file.relativePath},
 					resolution: ResolutionVerified,
 					rationale: fmt.Sprintf(
 						"CALLS: %s → %s; import path '%s' resolved exactly to directory '%s' via go.mod (verified).",
@@ -237,7 +237,7 @@ func resolveImportedSelectorCall(
 				matchKind = "directory suffix"
 			}
 			return &callTarget{
-				ref:        NodeRef{Kind: "Function", QualifiedName: callee.qname, RelativePath: callee.file.relativePath},
+				ref:        NodeRef{Kind: funcKind(callee), QualifiedName: callee.qname, RelativePath: callee.file.relativePath},
 				resolution: ResolutionHeuristic,
 				ambiguity: &Ambiguity{
 					Candidates: []string{callee.qname},
@@ -281,7 +281,7 @@ func resolveImportedSelectorCall(
 		if callees.count == 1 {
 			only := callees.only
 			return &callTarget{
-				ref:        NodeRef{Kind: "Function", QualifiedName: only.qname, RelativePath: only.file.relativePath},
+				ref:        NodeRef{Kind: funcKind(only), QualifiedName: only.qname, RelativePath: only.file.relativePath},
 				resolution: ResolutionHeuristic,
 				ambiguity: callees.dirLabels.ambiguity(fmt.Sprintf(
 					"import path '%s' matched multiple directories without go.mod; '%s' is defined in only one of them, so it was linked heuristically.",
