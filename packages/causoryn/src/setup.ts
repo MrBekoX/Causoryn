@@ -14,6 +14,7 @@ import {
   stagePersistentRuntime,
 } from "./runtime-stage.js";
 import { planCodexMcpConfig } from "./setup-codex-config.js";
+import { assertConsistentSetupSelection } from "./setup-selection.js";
 import { planMcpServersJsonFile } from "./setup-configs.js";
 import { planZcodeMcpConfig } from "./setup-zcode-config.js";
 import {
@@ -117,6 +118,7 @@ function buildExecutionPlan(options: ExtendedSetupOptions): {
     toolProfile = normalizeSetupToolProfile(options.toolProfile);
   }
 
+  assertConsistentSetupSelection(options);
   let selectedClients: HostClientId[];
   let noClientsDetected = false;
   if (options.clients !== undefined && options.clients.length > 0) {
