@@ -10,7 +10,7 @@ import {
   type ArchitectureBaseline,
   type ArchitecturePolicy,
 } from "@causoryn/graph";
-import { IndexService, IndexingError } from "@causoryn/indexing";
+import { IndexService, IndexingError, type InventorySource } from "@causoryn/indexing";
 import { VerificationError, type VerifyRulesProvenance } from "@causoryn/verification";
 import {
   assertValidGitRef,
@@ -58,8 +58,9 @@ export function runVerification<T>(work: () => T, requestId: string): T {
 }
 
 export async function projectWorkingTree(
-  deps: VerificationServiceDeps,
+  deps: Pick<VerificationServiceDeps, "config" | "policy" | "clock">,
   canonicalRoot: string,
+  options: { readonly inventorySource?: InventorySource } = {},
 ): Promise<{ readonly snapshot: SnapshotGraph; readonly warnings: readonly string[] }> {
   const scratch = new InMemoryGraphRepository();
   const projectionService = new IndexService({
@@ -69,6 +70,9 @@ export async function projectWorkingTree(
     adapters: createDefaultIndexingAdapters(),
     clock: deps.clock,
     limits: { maxFiles: deps.config.index.maxFiles },
+    // `causoryn check` reads the inventory once for its manifest insights and hands the same
+    // entries over, so the workspace is walked a single time; MCP callers pass nothing.
+    ...(options.inventorySource === undefined ? {} : { inventorySource: options.inventorySource }),
   });
   // Phase boundaries of the scratch index are the cancellation points: a call
   // cancelled (or out of budget) stops here; the scratch repository is simply
