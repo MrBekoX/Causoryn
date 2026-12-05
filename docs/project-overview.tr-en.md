@@ -54,7 +54,7 @@ Monorepo **18 npm workspace paketi** (`12 packages/*` + `5 adapters/*` + `1 inte
 | `indexing` | 5 dilli orkestrasyon (`INDEXED_ADAPTERS`), `collectInventoryAsync`, `worker_threads` ve süreç-içi geri dönüşlü `IndexJobManager`, `file_facts` erken kesmeli artımlı planlayıcı, build lease ve yetim build kurtarma, `symbol_fts` besleme |
 | `graph` | Snapshot sorguları, traversal/impact/guard/compare, mimari projeksiyon ve dışa aktarım (`snapshot` dahil), agent context yerelleştirme, salt-okunur `git-read.ts` |
 | `storage-sqlite` | SQLite WAL + FTS5 (`SqliteGraphRepository` + `SqliteWikiStore`); şema `user_version = 6` (`build_leases`, `file_facts`, `symbol_fts`, `workspaces.root_canonical`) |
-| `contracts` | Salt-okunur sözleşme keşfi ve drift sınıflandırması (OpenAPI, AsyncAPI, SQL DDL, JSON Schema, Protobuf) |
+| `contracts` | Salt-okunur sözleşme keşfi ve drift sınıflandırması (OpenAPI, AsyncAPI, SQL DDL, JSON Schema, Protobuf, GraphQL SDL) |
 | `preflight` | Candidate-only manifest + test planı türetimi; kod yazmaz |
 | `verification` | `verify_change` saf çekirdeği (4 denetim, `host_asserted` test durumu) |
 | `wiki` | GraphSnapshot→WikiSnapshot projeksiyonu, FTS5 arama |
@@ -305,7 +305,7 @@ The monorepo comprises **18 npm workspace packages** (`12 packages/*` + `5 adapt
 | `indexing` | 5-language orchestration (`INDEXED_ADAPTERS`), `collectInventoryAsync`, `IndexJobManager` with `worker_threads` and in-process fallback, `file_facts` early-cutoff incremental planner, build leases and orphan-build recovery, `symbol_fts` population |
 | `graph` | Snapshot queries, traversal/impact/guard/compare, architecture projection and export (`snapshot` included), agent-context localization, read-only `git-read.ts` |
 | `storage-sqlite` | SQLite WAL + FTS5 (`SqliteGraphRepository` + `SqliteWikiStore`); schema `user_version = 6` (`build_leases`, `file_facts`, `symbol_fts`, `workspaces.root_canonical`) |
-| `contracts` | Read-only contract discovery and drift classification (OpenAPI, AsyncAPI, SQL DDL, JSON Schema, Protobuf) |
+| `contracts` | Read-only contract discovery and drift classification (OpenAPI, AsyncAPI, SQL DDL, JSON Schema, Protobuf, GraphQL SDL) |
 | `preflight` | Candidate-only manifest + test-plan derivation; writes no code |
 | `verification` | Pure `verify_change` core (4 checks, `host_asserted` test state) |
 | `wiki` | GraphSnapshot → WikiSnapshot projection, FTS5 search |
