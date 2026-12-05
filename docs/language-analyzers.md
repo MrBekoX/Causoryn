@@ -19,8 +19,8 @@ Polyglot indeksleme, analizörler arasında aynı kimliği paylaşan yolsuz (pat
 | Dil | `analyzerId` (`version`) | Çalışma modeli | `astParse` | `symbolResolution` | `frameworkLinkers` (rotalar ve testler) | Üretilen kenar türleri |
 |---|---|---|---|---|---|---|
 | **TypeScript / JavaScript** | `ts-adapter` (`0.1.0`) | Süreç içi TypeScript Compiler API `5.9.3` (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs`; `allowJs: true`, `checkJs: false`, `jsx: Preserve`) | `L1` | `L2` (`TypeChecker`; ESM + CommonJS; CHA) | `express+nextjs` + genel `<x>.<verb>` rotaları + BDD `Test` düğümleri / `TESTS` kenarları | `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `IMPLEMENTS`, `ROUTES_TO`, `TESTS` |
-| **C# / .NET** | `roslyn-worker` (`0.1.0`) | Sidecar: `adapters/csharp-roslyn` ↔ `native/roslyn-worker` (`dotnet exec`) | `L1` | `L2` (Roslyn `SemanticModel`; CHA) | `aspnet-core-route-attributes (L3)` (controller `[Route]`/`[Http*]` + Minimal API `MapGet`/…) | `CONTAINS`, `CALLS`, `IMPORTS`, `INHERITS`, `IMPLEMENTS`, `ROUTES_TO`, `TESTS` (`importEdges: true`; `Test` düğümleri xUnit/NUnit/MSTest özniteliklerinden) |
-| **Python** | `python-worker` (`0.1.0`) | Sidecar: `adapters/python` ↔ `native/python-worker/worker.py` | `L1` | `L2` (sözcüksel/sınıf kapsamı; tür çıkarımı yok) | `decorator-route-pattern (L3)` (FastAPI/Starlette `@app.get`/… + Flask `@app.route`) | `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `ROUTES_TO`, `TESTS` (`importEdges: true`) |
+| **C# / .NET** | `roslyn-worker` (`0.2.0`) | Sidecar: `adapters/csharp-roslyn` ↔ `native/roslyn-worker` (`dotnet exec`) | `L1` | `L2` (Roslyn `SemanticModel`; CHA) | `aspnet-core-route-attributes (L3)` (controller `[Route]`/`[Http*]` + Minimal API `MapGet`/…) | `CONTAINS`, `CALLS`, `IMPORTS`, `INHERITS`, `IMPLEMENTS`, `ROUTES_TO`, `TESTS` (`importEdges: true`; `Test` düğümleri xUnit/NUnit/MSTest özniteliklerinden); gövdesi olan `Function`/`Method`/`Test` düğümlerinde `attributes.cyclomatic` (döngüsel karmaşıklık, 1..100000) |
+| **Python** | `python-worker` (`0.2.0`) | Sidecar: `adapters/python` ↔ `native/python-worker/worker.py` | `L1` | `L2` (sözcüksel/sınıf kapsamı; tür çıkarımı yok) | `decorator-route-pattern (L3)` (FastAPI/Starlette `@app.get`/… + Flask `@app.route`) | `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `ROUTES_TO`, `TESTS` (`importEdges: true`); gövdesi olan `Function`/`Method`/`Test` düğümlerinde `attributes.cyclomatic` (döngüsel karmaşıklık, 1..100000) |
 | **Go** | `go-worker` (`0.1.0`) | Sidecar: `adapters/go` ↔ `native/go-worker/cmd/worker` | `L1` | `heuristic-only (no semantic L2)` (`symbolResolution: false`, `go/types` yok) | `http-router-registration (L3)` (`net/http` `Handle`/`HandleFunc` + gin/echo/chi) | `CONTAINS`, `CALLS`, `ROUTES_TO`, `IMPORTS`, `INHERITS` (struct/interface gömme), `Test` düğümleri + `TESTS` (`importEdges: true`) |
 | **Rust** | `rust-worker` (`0.1.0`) | Sidecar: `adapters/rust` ↔ `native/rust-worker` | `L1` | `heuristic-heavy` (`syn` 3 AST + sembol tablosu) | `attribute-macro-route (L3)` (Actix-Web / Axum / Rocket fiil makroları) | `CONTAINS`, `CALLS`, `ROUTES_TO`, `TESTS`, `IMPLEMENTS`, `INHERITS`, `IMPORTS` (`importEdges: true`) |
 
@@ -175,8 +175,8 @@ Dört sidecar adapter'ın tamamı sıfır bağımlılıklı `@causoryn/sidecar-i
 `packages/indexing/src/fingerprint.ts`, kalıcı snapshot'ların ve `file_facts` kayıtlarının araç zinciri veya referans paketi değişiklikleri arasında yeniden kullanılmaması için konumsal `fp4` parmak izini hesaplar:
 
 ```text
-fp4|ts-adapter@0.1.0|roslyn-worker@0.1.0|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
-   [|python-worker@0.1.0|pystate=<status>|pyopts=<sha256-16>]
+fp4|ts-adapter@0.1.0|roslyn-worker@0.2.0|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
+   [|python-worker@0.2.0|pystate=<status>|pyopts=<sha256-16>]
    [|go-worker@0.1.0|gostate=<status>|goopts=<sha256-16>]
    [|rust-worker@0.1.0|ruststate=<status>|rustopts=<sha256-16>]
 ```
