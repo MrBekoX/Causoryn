@@ -5,6 +5,8 @@ import type {
 } from "@causoryn/domain";
 
 import { PreflightError } from "./errors.js";
+import { validateCoverageInput } from "./test-plan-coverage-input.js";
+import { deriveCoverage, refineMissingCoverageReason, type CoverageDerivation } from "./test-plan-coverage.js";
 import {
   cmp,
   collectCallSiteSignals,
@@ -14,16 +16,24 @@ import {
   mergeRawSignals,
 } from "./test-plan-signals.js";
 import {
+  MAX_ATTRIBUTION_STEPS,
+  MAX_COVERAGE_REPORTS,
+  MAX_UNMAPPED_LISTED,
   TEST_PLAN_DEFAULTS,
   TEST_PLAN_LIMIT_CEILINGS,
   type DeriveTestPlanInput,
   type RawSignal,
   type TestPlanAppliedLimits,
   type TestPlanCandidate,
+  type TestPlanCoverageReportSummary,
+  type TestPlanCoverageSection,
+  type TestPlanCoverageSource,
   type TestPlanEdgeRef,
   type TestPlanMatchLevel,
   type TestPlanMissingCoverageCandidate,
+  type TestPlanObservedCandidate,
   type TestPlanResult,
+  type TestPlanSuiteCoveredSymbol,
   type TestPlanSummary,
   type TestPlanSymbolRef,
   type TestPlanTruncatedBy,
@@ -39,15 +49,26 @@ import {
  * JSON'u üretir; girdi dizi sırası çıktıyı değiştirmez.
  */
 
-export { TEST_PLAN_DEFAULTS, TEST_PLAN_LIMIT_CEILINGS };
+export {
+  MAX_ATTRIBUTION_STEPS,
+  MAX_COVERAGE_REPORTS,
+  MAX_UNMAPPED_LISTED,
+  TEST_PLAN_DEFAULTS,
+  TEST_PLAN_LIMIT_CEILINGS,
+};
 export type {
   DeriveTestPlanInput,
   TestPlanAppliedLimits,
   TestPlanCandidate,
+  TestPlanCoverageReportSummary,
+  TestPlanCoverageSection,
+  TestPlanCoverageSource,
   TestPlanEdgeRef,
   TestPlanMatchLevel,
   TestPlanMissingCoverageCandidate,
+  TestPlanObservedCandidate,
   TestPlanResult,
+  TestPlanSuiteCoveredSymbol,
   TestPlanSummary,
   TestPlanSymbolRef,
   TestPlanTruncatedBy,
@@ -139,6 +160,9 @@ export function deriveTestPlan(
       rationales,
     ),
   };
+
+  // 3b) Kapsam girdisi (WP8 / D21): yapı doğrulaması; boş liste = girdi yok.
+  const coverageReports = validateCoverageInput(input.coverage);
 
   // 4) Node/kenar endeksleri: id → node; TESTS ve CALLS ters komşulukları.
   const nodeById = new Map<string, GraphNode>();
@@ -249,32 +273,65 @@ export function deriveTestPlan(
     rawSignals,
   );
 
+  // 10b) Kapsam raporu sinyali (WP8 / D21): gözlenen adaylar; aynı (değişen, test)
+  //      çiftindeki naming sinyalini geçersiz kılar (gözlem isimden güçlüdür).
+  let coverage: CoverageDerivation | undefined;
+  if (coverageReports.length > 0) {
+    coverage = deriveCoverage(snapshot, coverageReports, changedNodes, limits.maxCandidates);
+    if (coverage.truncated) truncatedBy.add("maxCandidates");
+    rationales.push(...coverage.rationales);
+  }
+  const observedPairs = coverage?.observedPairs;
+  const signals =
+    observedPairs === undefined
+      ? rawSignals
+      : rawSignals.filter(
+          (signal) =>
+            signal.matchLevel !== "naming" ||
+            !observedPairs.has(`${signal.changedNodeId}\u0000${signal.testNodeId}`),
+        );
+
   // 11–12) Birleşme, kanonik sıralama, maxCandidates bütçesi ve kimlik ataması.
   const candidates = mergeRawSignals(
-    rawSignals,
+    signals,
     nodeById,
     limits.maxCandidates,
     truncatedBy,
   );
 
   // 13) missingCoverageCandidates: hiç incoming TESTS kenarı bilmeyen değişen semboller.
+  //     Kapsam raporu varsa: raporda kapsanan semboller listeden çıkar (kapsam bölümünde
+  //     görünürler); kapsanmayan/verisiz semboller gerekçeyle işaretlenir.
   const missingCoverageCandidates: TestPlanMissingCoverageCandidate[] = [];
+  let coveredByReport = 0;
   for (const symbol of identifiedSymbols) {
     if ((incomingTests.get(symbol.nodeId) ?? []).length > 0) continue;
+    const reason = `missing-coverage: no TESTS edge points to changed symbol "${symbol.qualifiedName}"; possible coverage gap (a candidate only; whether tests exist has not been verified)`;
+    const refined = coverage === undefined ? reason : refineMissingCoverageReason(coverage, symbol.nodeId, reason);
+    if (refined === undefined) {
+      coveredByReport += 1;
+      continue;
+    }
     missingCoverageCandidates.push({
       nodeId: symbol.nodeId,
       kind: symbol.kind,
       qualifiedName: symbol.qualifiedName,
-      reason: `missing-coverage: no TESTS edge points to changed symbol "${symbol.qualifiedName}"; possible coverage gap (a candidate only; whether tests exist has not been verified)`,
+      reason: refined,
     });
   }
   missingCoverageCandidates.sort((a, b) => {
     const nameGap = cmp(a.qualifiedName, b.qualifiedName);
     return nameGap !== 0 ? nameGap : cmp(a.nodeId, b.nodeId);
   });
+  if (coveredByReport > 0) {
+    rationales.push(
+      `${String(coveredByReport)} changed symbol(s) without a TESTS edge are covered according to the supplied coverage reports and are not listed as missing-coverage candidates (see coverage.observedCandidates and coverage.suiteCovered)`,
+    );
+  }
 
   // 14) Gerekçeler: sinyalsiz eşleşen dosyalar + boş plan notu.
   const candidateChangedIds = new Set(candidates.map((c) => c.changedNodeId));
+  for (const id of coverage?.signalledNodeIds ?? []) candidateChangedIds.add(id);
   for (const node of matchedFileNodes) {
     if (!candidateChangedIds.has(node.id)) {
       rationales.push(
@@ -282,7 +339,7 @@ export function deriveTestPlan(
       );
     }
   }
-  if (candidates.length === 0) {
+  if (candidates.length === 0 && (coverage?.section.observedCandidates.length ?? 0) === 0) {
     rationales.push(
       "test plan is empty: no test candidate can be derived from the change set using structural signals (this is a candidate gap; deciding which tests to run is up to the user or host workflow)",
     );
@@ -295,6 +352,7 @@ export function deriveTestPlan(
     callSite: candidates.filter((c) => c.matchLevel === "call-site").length,
     totalCandidates: candidates.length,
     missingCoverageCandidates: missingCoverageCandidates.length,
+    ...(coverage === undefined ? {} : { observed: coverage.section.observedCandidates.length }),
   };
   const truncatedByOrder: TestPlanTruncatedBy[] = ["maxCandidates", "maxDepth"];
   const truncatedByList = truncatedByOrder.filter((reason) => truncatedBy.has(reason));
@@ -311,5 +369,6 @@ export function deriveTestPlan(
     truncatedBy: truncatedByList,
     limits,
     rationales: uniqueRationales,
+    ...(coverage === undefined ? {} : { coverage: coverage.section }),
   };
 }

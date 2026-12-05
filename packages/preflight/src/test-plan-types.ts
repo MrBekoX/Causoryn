@@ -4,6 +4,8 @@ import type {
   Resolution,
 } from "@causoryn/domain";
 
+import type { CoverageFormat, CoverageReport } from "./coverage-types.js";
+
 /** TŞ v2.1 §20 (Sayfa 22) resource budget tavanları (impact örüntüsü). */
 export const TEST_PLAN_LIMIT_CEILINGS: TestPlanAppliedLimits = {
   maxDepth: 6,
@@ -15,6 +17,19 @@ export const TEST_PLAN_DEFAULTS: TestPlanAppliedLimits = {
   maxDepth: 3,
   maxCandidates: 20,
 };
+
+/** Most coverage reports `DeriveTestPlanInput.coverage` accepts (more fails closed, WP8 / D21). */
+export const MAX_COVERAGE_REPORTS = 16;
+
+/** Most unmapped test names `TestPlanCoverageSection.unmappedTests` lists (the count is exact). */
+export const MAX_UNMAPPED_LISTED = 50;
+
+/**
+ * Work budget of per-test attribution: how many coverage-index entries (a test reaching a line
+ * of a changed symbol) all changed symbols together may visit. Beyond it, the remaining symbols
+ * keep their coverage status but get no per-test attribution, and a rationale says so.
+ */
+export const MAX_ATTRIBUTION_STEPS = 5_000_000;
 
 /**
  * Eşleşme düzeyi (sprint-5 D6): direct — TESTS kenarı; naming — test
@@ -57,6 +72,13 @@ export interface DeriveTestPlanInput {
   readonly maxDepth?: number;
   /** Tutulacak toplam aday sınırı (tavan: TEST_PLAN_LIMIT_CEILINGS). */
   readonly maxCandidates?: number;
+  /**
+   * Mevcut kapsam raporları (parseCoverageReport çıktısı; WP8 / D21), en çok
+   * MAX_COVERAGE_REPORTS (16) tane; raporlar COVERAGE_LIMITS içinde kalmalıdır. Boş/yok →
+   * kapsam sinyali yok ve çıktı kapsam alanları içermez. Rapor çalışma ağacı
+   * değişikliğinden ESKİ olabilir; bu yüzden sinyal `observed` + heuristic olarak etiketlenir.
+   */
+  readonly coverage?: readonly CoverageReport[];
 }
 
 /** Aday yolundaki tek kenar referansı (ImpactEdgeRef örüntüsü). */
@@ -124,6 +146,84 @@ export interface TestPlanSummary {
   readonly callSite: number;
   readonly totalCandidates: number;
   readonly missingCoverageCandidates: number;
+  /** Yalnızca kapsam girdisi verildiğinde: `coverage.observedCandidates` sayısı. */
+  readonly observed?: number;
+}
+
+/** Kapsam raporunun hangi dosyası/formatı bir sinyali üretti (rapor kanıt deposunda değildir). */
+export interface TestPlanCoverageSource {
+  /** 1 tabanlı; `DeriveTestPlanInput.coverage` dizisindeki sıra. */
+  readonly reportIndex: number;
+  readonly format: CoverageFormat;
+  /** Snapshot'taki dosya yolu (rapor yoluyla eşlenmiş). */
+  readonly file: string;
+}
+
+/**
+ * Gözlenen test adayı (WP8 / D21): harici bir kapsam raporu, adı geçen testin değişen
+ * sembolün satırlarına ulaştığını kaydetmiş. Test kimliği YALNIZCA graph node'larından gelir
+ * (Test node'u veya test dosyası File node'u); eşleşmeyen adlar `unmappedTests`'e yazılır.
+ * Testin geçtiği/şimdi çalıştığı iddia edilmez; rapor tazeliği doğrulanmaz.
+ */
+export interface TestPlanObservedCandidate {
+  /** testplan:observed:0001, ... */
+  readonly candidateId: string;
+  readonly testNodeId: string;
+  readonly testQualifiedName: string;
+  readonly testKind: NodeKind;
+  readonly changedNodeId: string;
+  readonly changedQualifiedName: string;
+  readonly matchLevel: "observed";
+  /** Daima heuristic: rapor tazeliği ve satır→sembol eşlemesi doğrulanamaz. */
+  readonly resolution: Resolution;
+  /** Raporun test adı, olduğu gibi (ilk sıradaki ad). */
+  readonly observedTestName: string;
+  /** Değişen aralıkta bu testin ulaştığı satır sayısı (adlar birleşimi). */
+  readonly coveredLines: number;
+  /** Aynı aralıkta raporun çalıştırılabilir saydığı satır sayısı. */
+  readonly executableLines: number;
+  readonly source: TestPlanCoverageSource;
+  /** Rapor kanıt deposunda değildir → daima boş (naming adaylarıyla aynı şekil). */
+  readonly evidenceIds: readonly string[];
+  readonly reason: string;
+}
+
+/** Kapsanıyor ama hangi testin kapsadığı bilinmiyor ("covered by the suite (test unknown)"). */
+export interface TestPlanSuiteCoveredSymbol {
+  readonly nodeId: string;
+  readonly kind: NodeKind;
+  readonly qualifiedName: string;
+  /** unknown: format test kimliği tutmuyor; unmapped: adlar var ama graph'ta karşılığı yok. */
+  readonly testIdentity: "unknown" | "unmapped";
+  readonly coveredLines: number;
+  readonly executableLines: number;
+  readonly source: TestPlanCoverageSource;
+  readonly reason: string;
+}
+
+export interface TestPlanCoverageReportSummary {
+  /** 1 tabanlı rapor sırası. */
+  readonly index: number;
+  readonly format: CoverageFormat;
+  readonly testIdentity: "recorded" | "none";
+  /** Rapordaki dosya sayısı. */
+  readonly files: number;
+  readonly mappedFiles: number;
+  /** Snapshot'ta karşılığı olmayan (yok sayılan) dosyalar. */
+  readonly unmatchedFiles: number;
+  /** Birden çok snapshot dosyasına eşlenebilen (yok sayılan) dosyalar. */
+  readonly ambiguousFiles: number;
+}
+
+/** Kapsam girdisinin sonuç bölümü; yalnızca `coverage` verildiğinde bulunur. */
+export interface TestPlanCoverageSection {
+  readonly reports: readonly TestPlanCoverageReportSummary[];
+  readonly observedCandidates: readonly TestPlanObservedCandidate[];
+  readonly suiteCovered: readonly TestPlanSuiteCoveredSymbol[];
+  /** Graph'ta karşılığı bulunamayan test adları (sıralı; en çok MAX_UNMAPPED_LISTED (50) listelenir). */
+  readonly unmappedTests: readonly string[];
+  readonly unmappedTestCount: number;
+  readonly diagnostics: readonly string[];
 }
 
 /**
@@ -142,6 +242,8 @@ export interface TestPlanResult {
   readonly truncatedBy: readonly TestPlanTruncatedBy[];
   readonly limits: TestPlanAppliedLimits;
   readonly rationales: readonly string[];
+  /** Yalnızca `DeriveTestPlanInput.coverage` boş değilse bulunur (WP8 / D21). */
+  readonly coverage?: TestPlanCoverageSection;
 }
 
 /** Birleşme öncesi ham sinyal: (changedNodeId, testNodeId) çifti başına. */
