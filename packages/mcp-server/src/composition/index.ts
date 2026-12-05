@@ -11,6 +11,8 @@ export {
   createDefaultIndexingAdapters,
   resolveDefaultWorkerEntryPath,
 } from "./create-default-adapters.js";
+export { fingerprintWorkspaceRestoreState } from "./restore-fingerprint.js";
+export { COMMIT_PACKAGE_MANIFEST_LIMITS, selectCommitPackageManifests } from "./workspace-manifests.js";
 export { createGitReader } from "@causoryn/workspace/git";
 export {
   createSourceRevisionReader,

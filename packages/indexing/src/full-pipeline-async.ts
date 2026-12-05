@@ -20,6 +20,7 @@ import {
   runPythonAdapter,
   runRustAdapter,
 } from "./adapter-dispatch.js";
+import { packageManifestInputs } from "./build-inputs.js";
 import { countPathlessDiagnostic } from "./file-facts.js";
 import type { PipelineRuntime } from "./full-pipeline-sync.js";
 import { addAdapterGraph, appendAll } from "./graph-assembly.js";
@@ -97,6 +98,9 @@ export async function runAsyncFullPipeline(
         relativePath: entry.relativePath,
         content: entry.content,
       })),
+      ...(dispatch.buildInputs === undefined
+        ? {}
+        : { packageFiles: packageManifestInputs(dispatch.buildInputs) }),
     });
     tsState = adapterResult.state;
     tsNodes = adapterResult.nodes;

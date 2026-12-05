@@ -16,6 +16,7 @@ C#/.NET language adapter managing the `native/roslyn-worker` sidecar over NDJSON
 - `src/worker-process.ts` — Isolated `dotnet exec` execution via `@causoryn/sidecar-ipc`, `DOTNET_ROOT` validation, and timeout/buffer enforcement.
 - `src/project-model.ts`, `src/msbuild-{xml,eval}.ts`, `src/sdk-global-usings.ts` — Read-only `.csproj` / `Directory.Build.props` evaluation, implicit global usings, and `ProjectReference` graphs.
 - `src/nuget-{discovery,assets,roots}.ts`, `src/safe-fs.ts` — Link-safe, probe-bounded `obj/project.assets.json` compile-time DLL discovery.
+- `src/project-file-source.ts`, `src/package-references.ts`, `src/nuget-restore-match.ts`, `src/build-inputs.ts` — Commit analysis: the project model is built from the commit's in-memory project files (`ProjectFileSource`), and a working-tree restore output is used only when its target frameworks and its direct package and project references equal the commit's declarations (otherwise it is skipped with a `build inputs:` warning). Each assets file is read once; the restore-state fingerprint (`fingerprintRestoreOutputs`) lists at most 50,000 directory entries and throws beyond that, so the history cache is not used rather than keyed by a guess.
 
 ---
 

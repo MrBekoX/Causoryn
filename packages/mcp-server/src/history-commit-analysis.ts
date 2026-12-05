@@ -16,6 +16,7 @@
  */
 
 export {
+  buildInputNoteDetails,
   COMMIT_ANALYSIS_NOTE,
   CommitAnalysisLimitError,
   DEFAULT_COMPARE_FRESH_ANALYSES,

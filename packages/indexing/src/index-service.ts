@@ -2,6 +2,7 @@ import type { GraphRepository, IndexingAdaptersPort } from "@causoryn/domain/por
 import type { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
 import type { AdapterDispatchContext } from "./adapter-dispatch.js";
+import type { BuildInputFile } from "./build-inputs.js";
 import { BuildLeaseCoordinator } from "./build-lease.js";
 import {
   DEFAULT_BUILD_LEASE_HEARTBEAT_MS,
@@ -117,6 +118,8 @@ export class IndexService {
   private readonly hostLabel: string | undefined;
   /** Injected inventory of the async pipeline (undefined: walk the root on disk). */
   private readonly inventorySource: InventorySource | undefined;
+  /** Build files of an analyzed commit (undefined: the analyzers read the working tree). */
+  private readonly buildInputs: readonly BuildInputFile[] | undefined;
 
   constructor(options: IndexServiceOptions) {
     this.workspaceId = options.workspaceId;
@@ -133,6 +136,13 @@ export class IndexService {
     this.rawGoOptions = options.go;
     this.rawRustOptions = options.rust;
     this.inventorySource = options.inventorySource;
+    this.buildInputs = options.buildInputs;
+    if (this.buildInputs !== undefined && this.inventorySource === undefined) {
+      throw new IndexingError(
+        "indexing/internal",
+        "buildInputs describe the build files of an injected inventory (a commit analysis); they need an inventorySource",
+      );
+    }
 
     const leaseTtlMs =
       options.leaseTtlMs !== undefined &&
@@ -188,6 +198,7 @@ export class IndexService {
       rustSettings: resolvedAdapters.rustSettings,
       hasExplicitRustWorkerDir: resolvedAdapters.hasExplicitRustWorkerDir,
       analyzeCSharpFn: resolvedAdapters.analyzeCSharpFn,
+      ...(this.buildInputs === undefined ? {} : { buildInputs: this.buildInputs }),
     };
 
     this.leaseCoordinator = new BuildLeaseCoordinator({
@@ -437,7 +448,7 @@ export class IndexService {
       return claim.result;
     }
     try {
-      if (latestMeta !== undefined && !degradedSyncSnapshot) {
+      if (latestMeta !== undefined && !degradedSyncSnapshot && this.buildInputs === undefined) {
         const incremental = await tryRunIncrementalPipelineAsync({
           dispatch: this.dispatch,
           publisher: this.publisher,

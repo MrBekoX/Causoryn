@@ -1,6 +1,7 @@
 import type { PublishableState } from "@causoryn/domain/ports";
 import type { WorkspacePolicyConfig } from "@causoryn/workspace";
 
+import type { BuildInputFile } from "./build-inputs.js";
 import type { InventoryEntry } from "./inventory.js";
 import type {
   BuildLeaseInfo,
@@ -101,6 +102,11 @@ export interface InventoryAnalysisTask {
   readonly limits: IndexLimits;
   /** Inventory contract of `IndexServiceOptions.inventorySource`. */
   readonly entries: readonly InventoryEntry[];
+  /**
+   * Build/project files of the analyzed commit (`IndexServiceOptions.buildInputs`);
+   * absent: the analyzers read the working tree under `rootPath`.
+   */
+  readonly buildInputs?: readonly BuildInputFile[];
   /** Clock of the scratch index (the caller's time, so results stay deterministic). */
   readonly fixedClockIso: string;
 }
@@ -112,6 +118,12 @@ export interface InventoryAnalysisResult {
   readonly analyzerFingerprint: string;
   readonly fileCount: number;
   readonly warningCount: number;
+  /**
+   * Analyzer warnings that say a build input was degraded (they start with
+   * BUILD_INPUT_NOTE_PREFIX): sorted, de-duplicated, bounded. Always empty
+   * when the task had no `buildInputs`.
+   */
+  readonly buildInputNotes: readonly string[];
 }
 
 /** Main thread → inventory analysis worker. */
