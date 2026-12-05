@@ -20,7 +20,9 @@ import { WIKI_ROOT_CATEGORIES, WIKI_TEMPLATE_VERSION } from "./taxonomy.js";
 
 /**
  * GLOBAL kök sayfalar: bölümleri tüm graph'ın agregatlarını taşır
- * (sayım/liste). CONST kök sayfalar: yalnızca sabit no_data şablonu.
+ * (sayım/liste). CONST kök sayfalar: graph'tan bağımsız (yalnızca sabit
+ * şablon ya da `extras` girdisi): graph farkıyla seçilmezler; extras verilince
+ * çağıran onları `alwaysAffected` olarak ekler (WP4 / B12).
  */
 const ROOT_PAGE_DEPENDENCY: Readonly<
   Partial<Record<WikiPageKind, "graph-global" | "constant">>
@@ -127,6 +129,7 @@ export function selectAffectedPageIds(
   nextGraph: SnapshotGraph,
   diff: WikiGraphDiff,
   supportedKinds: ReadonlySet<WikiPageKind>,
+  alwaysAffected: ReadonlySet<string> = new Set(),
 ): Set<string> {
   const workspaceId = nextGraph.meta.workspaceId;
   const contentChanged =
@@ -136,7 +139,7 @@ export function selectAffectedPageIds(
       0 ||
     diff.addedEvidenceIds.length + diff.removedEvidenceIds.length > 0;
 
-  const affected = new Set<string>();
+  const affected = new Set<string>(alwaysAffected);
   if (!contentChanged) return affected;
 
   for (const category of WIKI_ROOT_CATEGORIES) {

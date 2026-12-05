@@ -71,9 +71,12 @@ export type {
 export { applyWikiSchema } from "./wiki-schema.js";
 export {
   SqliteWikiStore,
+  WIKI_SNAPSHOT_RETENTION_LIMIT,
   WikiStoreError,
 } from "./wiki-store.js";
 export type {
+  WikiPageVersionEntry,
+  WikiSnapshotSummary,
   WikiAlias,
   WikiAliasInput,
   WikiAnnotation,

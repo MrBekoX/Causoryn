@@ -18,6 +18,13 @@ import {
   requireSnapshot,
   type ServiceDeps,
 } from "../shared/service-deps.js";
+import { exportWikiView, WikiExportSummarySchema } from "./export-wiki-view.js";
+
+/**
+ * Views the tool accepts: the graph engine's views plus `wiki`, which is
+ * handled here by `exportWikiView` (the graph engine knows nothing of it).
+ */
+const EXPORT_TOOL_VIEWS = [...EXPORT_DOCUMENTATION_VIEWS, "wiki"] as const;
 
 export const ExportDocumentationInputSchema = z.strictObject({
   workspaceId: z
@@ -48,7 +55,7 @@ export const ExportDocumentationInputSchema = z.strictObject({
     .min(1)
     .optional()
     .describe(
-      "Projection view: 'architecture' (default — layered zero-JS SVG HTML, Mermaid, Markdown brief, or JSON blueprint with architectureSummary.moduleIds), 'interactive' (HTML-only offline interactive portal with pan/zoom/search/evidence drawer), or 'full' (raw snapshot dump without options/annotations).",
+      "Projection view: 'architecture' (default — layered zero-JS SVG HTML, Mermaid, Markdown brief, or JSON blueprint with architectureSummary.moduleIds), 'interactive' (HTML-only offline interactive portal with pan/zoom/search/evidence drawer), 'full' (raw snapshot dump without options/annotations), or 'wiki' (the latest published WikiSnapshot as an offline static wiki: index.html plus markdown/; format html or markdown; overlay notes are never exported).",
     ),
   options: ArchitectureProjectionOptionsSchema.optional().describe(
     "Optional projection controls (maxModules, pathPrefix, includeTests) supported for 'architecture' and 'interactive' views.",
@@ -74,8 +81,10 @@ export const ExportDocumentationDataSchema = z.strictObject({
   format: z.enum(EXPORT_DOCUMENTATION_FORMATS),
   bytes: z.number().int().positive(),
   atomic: z.literal(true),
-  view: z.enum(EXPORT_DOCUMENTATION_VIEWS).optional(),
+  view: z.enum(EXPORT_TOOL_VIEWS).optional(),
   architectureSummary: ExportArchitectureSummarySchema.optional(),
+  /** Present for view="wiki": the offline static wiki file set. */
+  wiki: WikiExportSummarySchema.optional(),
 });
 
 export function exportDocumentationTool(
@@ -85,21 +94,18 @@ export function exportDocumentationTool(
 ): Envelope {
   const workspaceId = input.workspaceId ?? deps.config.workspaceId;
   requireAuthorizedWorkspace(deps, workspaceId);
+  if (input.view === "wiki") {
+    return exportWikiView(deps, requestId, workspaceId, input);
+  }
   const read = requireSnapshot(deps, workspaceId);
 
   let effectiveView: ExportDocumentationView | undefined;
   if (input.view !== undefined) {
-    if (input.view === "wiki") {
-      throw new CausorynToolError(
-        "INVALID_ARGUMENT",
-        'view="wiki" is not supported by this tool; the wiki view belongs to the Living Wiki tools (allowed view values: architecture, interactive, full)',
-      );
-    }
     const parsedView = exportDocumentationViewSchema.safeParse(input.view);
     if (!parsedView.success) {
       throw new CausorynToolError(
         "INVALID_ARGUMENT",
-        `unknown view: ${input.view}; allowed values: ${EXPORT_DOCUMENTATION_VIEWS.join(", ")}`,
+        `unknown view: ${input.view}; allowed values: ${EXPORT_TOOL_VIEWS.join(", ")}`,
       );
     }
     effectiveView = parsedView.data;

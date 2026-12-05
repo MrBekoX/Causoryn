@@ -33,10 +33,14 @@
  *   bu sabit kodla raporlanır (takım denetimi bulgusu: sayfa kimliği için
  *   EVIDENCE_NOT_FOUND uzantı kodunu kullanmak K-008 örüntüsünün
  *   önkoşulunu ihlal ederdi; TŞ listesinde bire bir kod vardı).
- *   WIKI_REVISION_NOT_AVAILABLE ve WIKI_BROKEN_LINK TŞ sabit kodları bu
- *   dilimde HÂLÂ kullanılmaz: revizyon çözümlemesi K-013 #6 ile
- *   INVALID_REVISION'a, bozuk link ise hata değil veri yüzeyine
- *   (brokenLinkDiagnostics, K-013 #4) gider.
+ *   WIKI_BROKEN_LINK TŞ sabit kodu HÂLÂ kullanılmaz: bozuk link
+ *   hata değil veri yüzeyine (brokenLinkDiagnostics, K-013 #4) gider.
+ * - WIKI_REVISION_NOT_AVAILABLE ve WIKI_NOTE_CONFLICT: TŞ §10.1 SABİT
+ *   listesinde ZATEN vardır (s.9); WP4 (kapı 9) ile İLK KEZ kullanıldı —
+ *   saklanmayan (prune edilmiş / hiç üretilmemiş) wiki revizyonu
+ *   (causoryn_wiki_diff, causoryn_wiki_search revision filtresi) ve
+ *   causoryn_wiki_annotate'in annotationVersion CAS uyuşmazlığı. Yeni
+ *   uzantı kodu basılmadı (K-008 örüntüsü).
  * - CONTRACT_PARSE_FAILED: TŞ §10.1 SABİT listesinde ZATEN vardır (s.9,
  *   birincil kaynak doğrulaması: plugin-package.test.ts
  *   TSH_BASE_ERROR_CODES); sprint-5 Faz D'de (D2/D3 sözleşme araçları:
@@ -80,6 +84,8 @@ export const CAUSORYN_TOOL_ERROR_CODES = [
   "INVALID_REVISION",
   "EXPORT_NOT_ALLOWED",
   "WIKI_PAGE_NOT_FOUND",
+  "WIKI_REVISION_NOT_AVAILABLE",
+  "WIKI_NOTE_CONFLICT",
   "CONTRACT_PARSE_FAILED",
   "UNSUPPORTED_LANGUAGE",
   "INTERNAL_ERROR",
@@ -151,6 +157,16 @@ export const TOOL_ERROR_GUIDANCE: Readonly<
     retryable: false,
     userAction:
       "Use pageId values returned by wiki_get_tree; if querying an older WikiSnapshot, retry against the latest snapshot",
+  },
+  WIKI_REVISION_NOT_AVAILABLE: {
+    retryable: false,
+    userAction:
+      "List the retained revisions with causoryn_wiki_get_versions and use one of its wikiSnapshotId or revisionRef values; older wiki snapshots are pruned (the newest 20 are kept), so run causoryn_wiki_build to capture the current revision",
+  },
+  WIKI_NOTE_CONFLICT: {
+    retryable: false,
+    userAction:
+      "The note changed after you read it; fetch the current annotationVersion with causoryn_wiki_get_page and repeat the change with that value as expectedVersion",
   },
   CONTRACT_PARSE_FAILED: {
     retryable: false,

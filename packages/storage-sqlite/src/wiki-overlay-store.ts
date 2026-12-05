@@ -5,6 +5,7 @@ import {
   type SqliteWikiStoreAccess,
   type WikiAlias,
   type WikiAliasInput,
+  type WikiAliasRetargetInput,
   type WikiAliasRow,
   type WikiAnnotation,
   type WikiAnnotationInput,
@@ -97,6 +98,64 @@ export function listAnnotationsOp(
     )
     .all(workspaceId) as WikiAnnotationRow[];
   return rows.map(annotationFromRow);
+}
+
+/** Upper bound of one orphan listing (the caller reports the true total). */
+export const WIKI_ORPHAN_LISTING_MAX = 500;
+
+/**
+ * Annotations whose page is NOT part of the newest published snapshot
+ * (orphans), ordered by (page, section, id) and bounded by `limit`; `total`
+ * is the unbounded count. `undefined` when the workspace has no published
+ * snapshot (orphan status cannot be decided). Two static statements, no
+ * snapshot payload is loaded.
+ */
+export function listOrphanedAnnotationsOp(
+  access: SqliteWikiStoreAccess,
+  workspaceId: string,
+  limit: number,
+): { readonly total: number; readonly annotations: readonly WikiAnnotation[] } | undefined {
+  access.requireWorkspace(workspaceId);
+  if (!Number.isInteger(limit) || limit < 1 || limit > WIKI_ORPHAN_LISTING_MAX) {
+    throw new WikiStoreError(
+      "wiki/invalid-field",
+      `limit must be an integer in 1..${String(WIKI_ORPHAN_LISTING_MAX)}: ${String(limit)}`,
+    );
+  }
+  const head = access
+    .stmt(
+      `SELECT sid FROM wiki_snapshots
+       WHERE workspace_id = ? AND status IN ('ready','partial')
+       ORDER BY sid DESC LIMIT 1`,
+    )
+    .get(workspaceId) as { sid: number } | undefined;
+  if (head === undefined) return undefined;
+  const total = (
+    access
+      .stmt(
+        `SELECT COUNT(*) AS n FROM wiki_annotations a
+         WHERE a.workspace_id = ?
+           AND NOT EXISTS (SELECT 1 FROM wiki_pages p
+                           WHERE p.wiki_snapshot_sid = ? AND p.page_id = a.stable_page_id)`,
+      )
+      .get(workspaceId, head.sid) as { n: number }
+  ).n;
+  const rows = access
+    .stmt(
+      `SELECT a.id AS id, a.stable_page_id AS stable_page_id,
+              a.section_key AS section_key, a.author_kind AS author_kind,
+              a.origin AS origin, a.verified AS verified, a.body AS body,
+              a.annotation_version AS annotation_version,
+              a.updated_at AS updated_at
+       FROM wiki_annotations a
+       WHERE a.workspace_id = ?
+         AND NOT EXISTS (SELECT 1 FROM wiki_pages p
+                         WHERE p.wiki_snapshot_sid = ? AND p.page_id = a.stable_page_id)
+       ORDER BY a.stable_page_id, a.section_key, a.id
+       LIMIT ?`,
+    )
+    .all(workspaceId, head.sid, limit) as WikiAnnotationRow[];
+  return { total, annotations: rows.map(annotationFromRow) };
 }
 
 /**
@@ -236,18 +295,7 @@ export function deleteAnnotationOp(
   }
 }
 
-/** Deterministik alias yazar (PK: workspace + page + alias). */
-export function writeAliasOp(
-  access: SqliteWikiStoreAccess,
-  workspaceId: string,
-  alias: WikiAliasInput,
-): void {
-  access.requireWorkspace(workspaceId);
-  requireNonEmptyField("alias.pageId", alias.pageId);
-  requireNonEmptyField("alias.alias", alias.alias);
-  requireNonEmptyField("alias.source", alias.source);
-  requireOptionalText("alias.candidateNewPageId", alias.candidateNewPageId ?? null);
-  const confidence = alias.matchConfidence ?? null;
+function requireMatchConfidence(confidence: number | null): void {
   if (
     confidence !== null &&
     (typeof confidence !== "number" ||
@@ -260,6 +308,21 @@ export function writeAliasOp(
       `alias.matchConfidence must be within 0..1: ${String(confidence)}`,
     );
   }
+}
+
+/** Deterministik alias yazar (PK: workspace + page + alias). */
+export function writeAliasOp(
+  access: SqliteWikiStoreAccess,
+  workspaceId: string,
+  alias: WikiAliasInput,
+): void {
+  access.requireWorkspace(workspaceId);
+  requireNonEmptyField("alias.pageId", alias.pageId);
+  requireNonEmptyField("alias.alias", alias.alias);
+  requireNonEmptyField("alias.source", alias.source);
+  requireOptionalText("alias.candidateNewPageId", alias.candidateNewPageId ?? null);
+  const confidence = alias.matchConfidence ?? null;
+  requireMatchConfidence(confidence);
   const exists = access
     .stmt(
       `SELECT 1 AS hit FROM wiki_aliases
@@ -289,6 +352,39 @@ export function writeAliasOp(
   );
 }
 
+/**
+ * Re-points an existing build-recorded (source "rename") alias at a newer
+ * candidate (a page id that vanished again). One UPDATE, so the redirect is
+ * never absent in between. A manual alias, another workspace's row or an
+ * unknown row is never touched (wiki/alias-not-found).
+ */
+export function retargetRenameAliasOp(
+  access: SqliteWikiStoreAccess,
+  workspaceId: string,
+  input: WikiAliasRetargetInput,
+): void {
+  access.requireWorkspace(workspaceId);
+  requireNonEmptyField("alias.pageId", input.pageId);
+  requireNonEmptyField("alias.alias", input.alias);
+  requireNonEmptyField("alias.candidateNewPageId", input.candidateNewPageId);
+  requireMatchConfidence(input.matchConfidence);
+  const result = access.runWrite(
+    `UPDATE wiki_aliases SET candidate_new_page_id = ?, match_confidence = ?
+     WHERE workspace_id = ? AND page_id = ? AND alias = ? AND source = 'rename'`,
+    input.candidateNewPageId,
+    input.matchConfidence,
+    workspaceId,
+    input.pageId,
+    input.alias,
+  );
+  if (result.changes !== 1) {
+    throw new WikiStoreError(
+      "wiki/alias-not-found",
+      `Rename alias not found: ${input.pageId}/${input.alias}`,
+    );
+  }
+}
+
 export function listAliasesOp(
   access: SqliteWikiStoreAccess,
   workspaceId: string,
@@ -311,4 +407,65 @@ export function listAliasesOp(
       ? {}
       : { matchConfidence: row.match_confidence }),
   }));
+}
+
+/**
+ * CAS delete (WP4): removes the annotation only when its `annotation_version`
+ * still equals the caller's expectation, in ONE guarded statement. A missing
+ * row (or a row of another workspace) is `wiki/annotation-not-found`; a stale
+ * version is `wiki/annotation-conflict` and leaves the row untouched.
+ */
+export function deleteAnnotationIfVersionOp(
+  access: SqliteWikiStoreAccess,
+  workspaceId: string,
+  id: string,
+  expectedAnnotationVersion: number,
+): void {
+  access.requireWorkspace(workspaceId);
+  requireNonEmptyField("annotation.id", id);
+  requireNonNegativeInt("annotation.expectedAnnotationVersion", expectedAnnotationVersion);
+  const result = access.runWrite(
+    `DELETE FROM wiki_annotations
+     WHERE workspace_id = ? AND id = ? AND annotation_version = ?`,
+    workspaceId,
+    id,
+    expectedAnnotationVersion,
+  );
+  if (result.changes === 1) return;
+  const current = access
+    .stmt(
+      "SELECT annotation_version FROM wiki_annotations WHERE workspace_id = ? AND id = ? LIMIT 1",
+    )
+    .get(workspaceId, id) as { annotation_version: number } | undefined;
+  if (current === undefined) {
+    throw new WikiStoreError("wiki/annotation-not-found", `Annotation not found: ${id}`);
+  }
+  throw new WikiStoreError(
+    "wiki/annotation-conflict",
+    `Annotation version conflict (expected ${String(expectedAnnotationVersion)}, current ${String(current.annotation_version)}): ${id}`,
+  );
+}
+
+/** Deletes exactly one alias row (workspace + page + alias). */
+export function deleteAliasOp(
+  access: SqliteWikiStoreAccess,
+  workspaceId: string,
+  pageId: string,
+  alias: string,
+): void {
+  access.requireWorkspace(workspaceId);
+  requireNonEmptyField("alias.pageId", pageId);
+  requireNonEmptyField("alias.alias", alias);
+  const result = access.runWrite(
+    "DELETE FROM wiki_aliases WHERE workspace_id = ? AND page_id = ? AND alias = ?",
+    workspaceId,
+    pageId,
+    alias,
+  );
+  if (result.changes !== 1) {
+    throw new WikiStoreError(
+      "wiki/alias-not-found",
+      `Alias not found: ${pageId}/${alias}`,
+    );
+  }
 }

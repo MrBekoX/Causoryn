@@ -40,12 +40,30 @@ export const CONTRACT_NODE_KINDS: readonly string[] = [
  * (projectWiki ile W6 incremental motorunun bölüm → sayfa eşlemesinin
  * TEK kaynağı; TŞ §16A.5 madde 4).
  */
+/** component/symbol sayfaları için sabit üst sınır (WP4 / B12; kenar derecesine göre seçilir). */
+export const WIKI_COMPONENT_PAGE_LIMIT = 300;
+export const WIKI_SYMBOL_PAGE_LIMIT = 300;
+
 export const WIKI_CHILD_PAGE_SOURCES: readonly {
   readonly categoryKey: string;
   readonly kinds: readonly string[];
   readonly pageKind: WikiPageKind;
+  /** Verilirse en fazla bu kadar sayfa üretilir (derece sıralı, deterministik). */
+  readonly maxPages?: number;
 }[] = [
   { categoryKey: "projects-modules", kinds: ["Module"], pageKind: "module" },
+  {
+    categoryKey: "projects-modules",
+    kinds: ["Class", "Interface", "Type"],
+    pageKind: "component",
+    maxPages: WIKI_COMPONENT_PAGE_LIMIT,
+  },
+  {
+    categoryKey: "architecture",
+    kinds: ["Function", "Method", "Handler"],
+    pageKind: "symbol",
+    maxPages: WIKI_SYMBOL_PAGE_LIMIT,
+  },
   { categoryKey: "apis-entry-points", kinds: ["Endpoint"], pageKind: "api" },
   { categoryKey: "events-integrations", kinds: ["Event", "Topic", "Queue"], pageKind: "event" },
   { categoryKey: "data-schemas", kinds: ["Table"], pageKind: "data" },
@@ -196,10 +214,18 @@ export function wikiChildPageId(
  * WikiSnapshot kimliği: kaynak graphSnapshotId + şablon sürümünden
  * deterministik türetim (TŞ §16A.4 iki düzey sürüm; K-013).
  */
-export function deriveWikiSnapshotId(graphSnapshotId: string): string {
-  return `wiki:${sha256Hex(
-    utf8Encode(canonicalJson([graphSnapshotId, WIKI_TEMPLATE_VERSION])),
-  )}`;
+export function deriveWikiSnapshotId(
+  graphSnapshotId: string,
+  extrasDigest?: string,
+): string {
+  // Extras (iş akışı/onboarding/timeline/policy girdisi) yoksa kimlik eski
+  // türetimle birebir aynıdır; varsa özet kimliğe karışır ki aynı graph'ın
+  // farklı extras'lı projeksiyonları farklı WikiSnapshot olsun (K-013).
+  const parts =
+    extrasDigest === undefined
+      ? [graphSnapshotId, WIKI_TEMPLATE_VERSION]
+      : [graphSnapshotId, WIKI_TEMPLATE_VERSION, extrasDigest];
+  return `wiki:${sha256Hex(utf8Encode(canonicalJson(parts)))}`;
 }
 
 export function resolutionLabel(resolution: string): string {
@@ -210,28 +236,37 @@ export function nodeDisplayName(ctx: WikiBuildContext, nodeId: string): string {
   return ctx.nodesById.get(nodeId)?.qualifiedName ?? nodeId;
 }
 
+/** Kanıt kimliklerinden span'lı kanıt referansları (kanonik: evidenceId sıralı). */
+export function evidenceRefsForIds(
+  ctx: WikiBuildContext,
+  evidenceIds: Iterable<string>,
+): EvidenceRef[] {
+  const refs = new Map<string, EvidenceRef>();
+  for (const evidenceId of evidenceIds) {
+    const evidence = ctx.evidenceById.get(evidenceId);
+    if (evidence?.span === undefined) continue;
+    if (!refs.has(evidence.id)) {
+      refs.set(evidence.id, {
+        evidenceId: evidence.id,
+        relativePath: evidence.span.relativePath,
+        startLine: evidence.span.startLine,
+        endLine: evidence.span.endLine,
+        sourceHash: evidence.span.sourceHash,
+      });
+    }
+  }
+  return [...refs.values()].sort((a, b) => byString(a.evidenceId, b.evidenceId));
+}
+
 /** Kenar kümesinden span'lı kanıt referansları (kanonik: evidenceId sıralı). */
 export function evidenceRefsForEdges(
   ctx: WikiBuildContext,
   edges: readonly GraphEdge[],
 ): EvidenceRef[] {
-  const refs = new Map<string, EvidenceRef>();
-  for (const edge of edges) {
-    for (const evidenceId of edge.evidenceIds) {
-      const evidence = ctx.evidenceById.get(evidenceId);
-      if (evidence?.span === undefined) continue;
-      if (!refs.has(evidence.id)) {
-        refs.set(evidence.id, {
-          evidenceId: evidence.id,
-          relativePath: evidence.span.relativePath,
-          startLine: evidence.span.startLine,
-          endLine: evidence.span.endLine,
-          sourceHash: evidence.span.sourceHash,
-        });
-      }
-    }
-  }
-  return [...refs.values()].sort((a, b) => byString(a.evidenceId, b.evidenceId));
+  return evidenceRefsForIds(
+    ctx,
+    edges.flatMap((edge) => edge.evidenceIds),
+  );
 }
 
 /**

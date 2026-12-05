@@ -17,6 +17,52 @@ import type {
 } from "./schema.js";
 import { WIKI_ROOT_CATEGORIES } from "./taxonomy.js";
 
+type ChildSource = (typeof WIKI_CHILD_PAGE_SOURCES)[number];
+
+/**
+ * Kaynağın node'ları (qualifiedName sıralı); `maxPages` aşılırsa kenar
+ * derecesi (giren+çıkan) en yüksek olanlar seçilir, eşitlikte qualifiedName
+ * ve node kimliği — girdi sırasından bağımsız, deterministik.
+ */
+function selectedNodes(graph: SnapshotGraph, source: ChildSource): GraphNode[] {
+  const nodes = sortedNodesOfKind(graph, source.kinds);
+  if (source.maxPages === undefined || nodes.length <= source.maxPages) return nodes;
+  const degree = new Map<string, number>();
+  for (const edge of graph.edges) {
+    degree.set(edge.from, (degree.get(edge.from) ?? 0) + 1);
+    degree.set(edge.to, (degree.get(edge.to) ?? 0) + 1);
+  }
+  return [...nodes]
+    .sort(
+      (a, b) =>
+        (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) ||
+        byString(a.qualifiedName, b.qualifiedName) ||
+        byString(a.id, b.id),
+    )
+    .slice(0, source.maxPages)
+    .sort((a, b) => byString(a.qualifiedName, b.qualifiedName) || byString(a.id, b.id));
+}
+
+/** Üst sınır yüzünden kırpılan sayfa türleri için deterministik uyarılar. */
+export function wikiChildPageLimitWarnings(
+  graph: SnapshotGraph,
+  supportedKinds: ReadonlySet<WikiPageKind>,
+): string[] {
+  const warnings: string[] = [];
+  for (const source of WIKI_CHILD_PAGE_SOURCES) {
+    if (source.maxPages === undefined) continue;
+    const category = WIKI_ROOT_CATEGORIES.find((entry) => entry.key === source.categoryKey);
+    if (category === undefined || !supportedKinds.has(category.kind)) continue;
+    const total = sortedNodesOfKind(graph, source.kinds).length;
+    if (total > source.maxPages) {
+      warnings.push(
+        `Page kind '${source.pageKind}': ${String(total)} matching nodes, ${String(source.maxPages)} pages generated (limit; the nodes with the most edges are kept)`,
+      );
+    }
+  }
+  return warnings;
+}
+
 interface PendingChild {
   readonly categoryKey: string;
   readonly categorySlug: string;
@@ -46,7 +92,7 @@ export function planWikiChildPages(
     if (!supportedKinds.has(category.kind)) {
       continue;
     }
-    for (const node of sortedNodesOfKind(graph, source.kinds)) {
+    for (const node of selectedNodes(graph, source)) {
       pendingChildren.push({
         categoryKey: category.key,
         categorySlug: category.slug,
@@ -129,6 +175,7 @@ export function wikiProjectionWarnings(
   sections: readonly WikiPageSection[],
   supportedKinds: ReadonlySet<WikiPageKind>,
   workspaceId: string,
+  extraWarnings: readonly string[] = [],
 ): string[] {
   const warnings: string[] = [];
   const sectionsByPage = new Map<string, WikiPageSection[]>();
@@ -148,7 +195,7 @@ export function wikiProjectionWarnings(
     for (const section of sectionsByPage.get(pageId) ?? []) {
       if (section.status === "partial") {
         warnings.push(
-          `Page '${category.title}' section '${section.sectionKey}': contains unresolved edges — partial`,
+          `Page '${category.title}' section '${section.sectionKey}': contains unresolved or unanalyzed data — partial`,
         );
       }
     }
@@ -171,11 +218,12 @@ export function wikiProjectionWarnings(
     for (const section of sectionsByPage.get(page.id) ?? []) {
       if (section.status === "partial") {
         warnings.push(
-          `Page '${page.title}' section '${section.sectionKey}': contains unresolved edges — partial`,
+          `Page '${page.title}' section '${section.sectionKey}': contains unresolved or unanalyzed data — partial`,
         );
       }
     }
   }
 
+  warnings.push(...extraWarnings);
   return warnings;
 }

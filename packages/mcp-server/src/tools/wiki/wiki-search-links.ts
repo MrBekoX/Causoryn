@@ -5,6 +5,7 @@ import {
   WikiLinkSchema,
   WikiPageKindSchema,
   WikiSearchResultSchema,
+  type WikiSearchFilters,
   type WikiSearchStore,
 } from "@causoryn/wiki";
 import { z } from "zod";
@@ -24,6 +25,12 @@ import {
   wikiStaleOf,
   wikiWarnings,
 } from "./shared.js";
+import {
+  aliasRedirectWarning,
+  requirePageWithAliasRedirect,
+  WikiAliasRedirectSchema,
+} from "./wiki-alias-redirect.js";
+import { resolveWikiSearchSelection } from "./wiki-search-scope.js";
 
 export const WikiSearchInputSchema = z.strictObject({
   workspaceId: z.string().min(1).optional(),
@@ -58,39 +65,16 @@ export function wikiSearch(
   }
   const wikiSearchStore: WikiSearchStore = deps.wikiSearch;
 
-  if (input.kinds !== undefined) {
-    throw new CausorynToolError(
-      "INVALID_ARGUMENT",
-      "the kinds (pageKind) filter is not supported by this tool yet; filter the results by kind on the client side",
-    );
-  }
-  if (input.scope !== undefined) {
-    throw new CausorynToolError(
-      "INVALID_ARGUMENT",
-      `a scoped search is not supported by this tool (${input.scope})`,
-    );
-  }
-  if (input.language !== undefined) {
-    throw new CausorynToolError(
-      "INVALID_ARGUMENT",
-      `the language filter is not supported by this tool yet (${input.language})`,
-    );
-  }
-  if (input.revision !== undefined) {
-    throw new CausorynToolError(
-      "INVALID_ARGUMENT",
-      `the revision filter is not supported by this tool yet (${input.revision}); use snapshotId to select a wiki snapshot`,
-    );
-  }
-  if (input.resolution !== undefined) {
-    throw new CausorynToolError(
-      "INVALID_ARGUMENT",
-      `the resolution filter is not supported by this tool yet (${input.resolution})`,
-    );
-  }
-
-  const wiki = requirePublishedWiki(deps, workspaceId, input.snapshotId);
+  const selection = resolveWikiSearchSelection(deps, workspaceId, input);
+  const wiki = selection.wiki;
   const limit = requireLimit(input.limit);
+
+  const filters: WikiSearchFilters = {
+    ...(input.kinds === undefined ? {} : { kinds: input.kinds }),
+    ...(input.scope === undefined ? {} : { scope: input.scope }),
+    ...(input.resolution === undefined ? {} : { resolution: input.resolution }),
+    ...(selection.languagePageIds === undefined ? {} : { pageIds: selection.languagePageIds }),
+  };
 
   const result = runWiki(
     deps,
@@ -99,10 +83,11 @@ export function wikiSearch(
         workspaceId,
         query: input.query,
         limit,
-        ...(input.snapshotId === undefined ? {} : { wikiSnapshotId: input.snapshotId }),
+        wikiSnapshotId: wiki.snapshot.id,
         ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        ...(Object.keys(filters).length === 0 ? {} : { filters }),
       }),
-    { snapshotIdGiven: input.snapshotId !== undefined },
+    { snapshotIdGiven: selection.snapshotIdGiven },
   );
 
   return buildEnvelope({
@@ -134,6 +119,8 @@ export const WikiGetLinksDataSchema = z.strictObject({
   wikiSnapshotId: z.string(),
   graphSnapshotId: z.string(),
   stale: z.boolean(),
+  /** Present when the requested pageId was resolved through a rename alias (heuristic). */
+  aliasRedirect: WikiAliasRedirectSchema.optional(),
   pageId: z.string(),
   direction: z.enum(["incoming", "outgoing", "both"]),
   outgoing: z.array(WikiLinkSchema),
@@ -153,15 +140,7 @@ export function wikiGetLinks(
   const wiki = requirePublishedWiki(deps, workspaceId, input.snapshotId);
   const limit = requireLimit(input.limit);
 
-  const page = wiki.pages.find(
-    (entry) => entry.id === input.pageId && entry.wikiSnapshotId === wiki.snapshot.id,
-  );
-  if (page === undefined) {
-    throw new CausorynToolError(
-      "WIKI_PAGE_NOT_FOUND",
-      `wiki page not found in this WikiSnapshot: ${input.pageId}; use pageId values from wiki_get_tree output`,
-    );
-  }
+  const { page, redirect } = requirePageWithAliasRedirect(deps, workspaceId, wiki, input.pageId);
 
   const data = runWiki(deps, () => {
     const index = buildWikiLinkIndex(
@@ -216,12 +195,16 @@ export function wikiGetLinks(
     snapshotId: wiki.snapshot.id,
     status: wikiEnvelopeStatus(wiki),
     coverage: null,
-    warnings: wikiWarnings(deps, wiki),
+    warnings: [
+      ...wikiWarnings(deps, wiki),
+      ...(redirect === undefined ? [] : [aliasRedirectWarning(redirect)]),
+    ],
     nextCursor: data.nextCursor,
     data: {
       wikiSnapshotId: wiki.snapshot.id,
       graphSnapshotId: wiki.snapshot.graphSnapshotId,
       stale: wikiStaleOf(deps, wiki),
+      ...(redirect === undefined ? {} : { aliasRedirect: redirect }),
       pageId: page.id,
       direction: input.direction,
       outgoing: data.outgoing,
