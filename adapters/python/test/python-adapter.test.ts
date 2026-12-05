@@ -97,7 +97,8 @@ describe.skipIf(!pythonAvailable)("adapters/python (M1-Python)", () => {
     expect(positive?.workerAvailable).toBe(true);
     expect(positive?.analyzerId).toBe(PYTHON_WORKER_ADAPTER_ID);
     expect(positive?.analyzerId).toBe("python-worker");
-    expect(positive?.coverageRatio).toBe(0.64);
+    // 18 verified of 28 edges (16/25 = 0.64 before the IMPORTS edges, WP3-Python).
+    expect(positive?.coverageRatio).toBe(0.6429);
   });
 
   it("pozitif: capabilities TŞ §7 sözleşmesiyle taşınır (worker'dan)", () => {
@@ -105,7 +106,7 @@ describe.skipIf(!pythonAvailable)("adapters/python (M1-Python)", () => {
     expect(positive?.capabilities.symbolResolution).toBe(true);
     expect(positive?.capabilities.containsEdges).toBe(true);
     expect(positive?.capabilities.callEdges).toBe(true);
-    expect(positive?.capabilities.importEdges).toBe(false);
+    expect(positive?.capabilities.importEdges).toBe(true);
     expect(positive?.capabilities.frameworkLinkers).toBe(false);
     expect(positive?.capabilities.routeDetection).toBe(
       "python-decorator-route-pattern",
@@ -167,6 +168,54 @@ describe.skipIf(!pythonAvailable)("adapters/python (M1-Python)", () => {
   it("pozitif: aynı girdi → birebir aynı sonuç JSON (determinizm)", () => {
     expect(JSON.stringify(positive)).toBe(positiveDeterminismJson);
   });
+
+  it("graph facts: Test/TESTS/INHERITS/IMPORTS worker çıktısından createSnapshot'a eksiksiz geçer (AC-9)", async () => {
+    const factsDir = join(REPO_ROOT, "tests", "fixtures", "python-graph-facts");
+    const relativePaths = [
+      "lib/base_case.py",
+      "pkg/__init__.py",
+      "pkg/models.py",
+      "pkg/services/__init__.py",
+      "pkg/services/helpers.py",
+      "pkg/services/orders.py",
+      "tests/test_orders.py",
+      "tests/test_unittest_styles.py",
+    ];
+    const result = await analyzePythonWorkspace({
+      workspaceId: "adapter-python-facts",
+      files: relativePaths.map((relativePath) => ({
+        path: relativePath,
+        content: readFileSync(join(factsDir, relativePath), "utf8"),
+      })),
+    });
+    expect(result.workerAvailable).toBe(true);
+    expect(result.capabilities.importEdges).toBe(true);
+    const kinds = new Set(result.edges.map((edge) => edge.kind));
+    for (const kind of ["IMPORTS", "INHERITS", "TESTS"] as const) {
+      expect(kinds.has(kind), kind).toBe(true);
+    }
+    expect(result.nodes.some((node) => node.kind === "Test")).toBe(true);
+    const snapshot = createSnapshot({
+      workspaceId: "adapter-python-facts",
+      revision: { id: "rev-python-facts", sequence: 0 },
+      configHash: "adapter-python-facts-config",
+      analyzerFingerprint: `python-worker@${result.analyzerVersion}`,
+      state: result.state === "partial" ? "partial" : "ready",
+      createdAt: "2026-12-05T00:00:00.000Z",
+      nodes: result.nodes,
+      edges: result.edges,
+      evidence: result.evidence,
+    });
+    const snapshotKinds = new Set(snapshot.edges.map((edge) => edge.kind));
+    for (const kind of ["IMPORTS", "INHERITS", "TESTS"] as const) {
+      expect(snapshotKinds.has(kind), kind).toBe(true);
+    }
+    const tests = snapshot.nodes.filter((node) => node.kind === "Test");
+    expect(tests.length).toBeGreaterThan(0);
+    for (const edge of snapshot.edges.filter((candidate) => candidate.kind === "TESTS")) {
+      expect(edge.evidenceIds.length).toBeGreaterThan(0);
+    }
+  }, 60_000);
 
   it("negatif: olmayan python komutu → motor çökmez, partial + L0/L1 + explicit warning", async () => {
     const result = await analyzePythonWorkspace({

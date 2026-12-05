@@ -156,11 +156,11 @@ Analiz tamamlandığında:
   "worker": { "analyzerId": "python-worker", "analyzerVersion": "0.1.0" },
   "capabilities": {
     "astParse": true, "symbolResolution": true, "containsEdges": true,
-    "callEdges": true, "importEdges": false,
+    "callEdges": true, "importEdges": true,
     "routeDetection": "python-decorator-route-pattern",
     "frameworkLinkers": false
   },
-  "coverageRatio": 0.64,
+  "coverageRatio": 0.6429,
   "unsupportedConstructs": [...],
   "warnings": ["app.py: the route path of decorator 'flask_app.get' is not a literal string; ..."],
   "diagnostics": [{ "relativePath": "broken.py", "code": "SyntaxError", "message": "...", "line": 1 }],
@@ -209,7 +209,7 @@ Analiz tamamlandığında:
   dropped with one warning and the node keeps its file anchor.
 - `kind` — TŞ §8 27-node kataloğuyla sınırlıdır; worker liste dışı kind
   üretemez (çıkış anında sert doğrulama). Kullanılanlar: `File`,
-  `Function`, `Method`, `Class`, `Endpoint`, `UnknownExternal`.
+  `Function`, `Method`, `Class`, `Test`, `Endpoint`, `UnknownExternal`.
 - `qualifiedName` kuralları:
   - **File:** relativePath'in kendisi (roslyn kuralıyla aynı).
   - **Modül adı türetme:** `app.py` → `app`; `services/orders_service.py` →
@@ -250,9 +250,9 @@ Analiz tamamlandığında:
   domain normalizer'da deterministik üretilir. **Worker KİMLİK ÜRETMEZ.**
 - UnknownExternal uçlar relativePath TAŞIMAZ (analiz seti dışı sembol;
   roslyn EnsureExternal kuralı).
-- Worker'ın ürettiği kenar türleri: `CONTAINS`, `CALLS`, `ROUTES_TO`.
-  (IMPORTS kenarı bu dilimde üretilmez — `capabilities.importEdges: false`
-  açık beyan; import tablosu yalnızca CALLS çözümlemesi için tutulur.)
+- Worker'ın ürettiği kenar türleri: `CONTAINS`, `CALLS`, `ROUTES_TO`,
+  `IMPORTS`, `INHERITS`, `TESTS` (the last three: see "Graph facts" below;
+  `capabilities.importEdges` is `true`).
 - TŞ §8 invariant (ii): dangling edge yok — UnknownExternal hedef, kenar
   eklenirken açık node olarak node kümesine girer.
 
@@ -322,7 +322,89 @@ verified) → `services.orders_service.create_order` (heuristic; import) →
 `dynamic-import (importlib/__import__)`, `local-variable-type-inference`
 (yerel değişkene atanan nesnenin metot çağrısı çözülmez),
 `module-level-calls (no caller)`, `decorator-arg-non-literal-path`,
-`function-level-imports (module-level import table only)`.
+`function-level-imports (module-level import table only)`,
+`pytest-configuration-overrides (python_files / python_classes /
+python_functions of pytest.ini or pyproject.toml are not read)`.
+
+### Graph facts — `Test`, `TESTS`, `INHERITS`, `IMPORTS` (additive, protocol v1)
+
+These are catalog kinds that v1 already declared; a client that ignores them
+keeps working, and `ANALYZER_VERSION` / `PROTOCOL_VERSION` are unchanged.
+Conventions mirror `adapters/typescript` (gap-closure CD2). Everything is
+static: no import is executed, no file outside the request is read, and the
+facts are bounded (iterative discovery, base-chain depth 16, re-export hops 8,
+dotted chains of at most 32 parts, the first 256 bases of a class, at most 200
+unresolved-fact warnings per request, then one notice).
+
+**Emission order.** Per request: declarations (nodes, `CONTAINS`, `ROUTES_TO`),
+then `CALLS` and `TESTS` for all files, and only then `IMPORTS` and `INHERITS`
+for all files. The order is the response-budget priority: the facts that existed
+before the graph facts keep their budget, so a workspace that was `ready` with
+all its `CALLS` never loses them to new `IMPORTS`/`INHERITS` edges; when the
+budget runs out, the graph facts are what is cut. The cut is announced once,
+after the last emitting pass, by the `RESPONSE_TRUNCATED` diagnostic (status
+`partial`), and edges never dangle. The output is sorted, so the order changes
+nothing while the budget holds.
+
+**`Test` nodes (replace the Function/Method node of the definition).**
+`qualifiedName` keeps the module-qualified scheme
+(`tests.test_orders.TestOrders.test_inner`); `attributes` is
+`{"framework": "pytest" | "unittest"}`, plus `"classification": "heuristic"`
+when the discovery rule is not exact (see the table). Discovery follows
+pytest's default rules (docs.pytest.org, "Conventions for Python test
+discovery": files `test_*.py` or `*_test.py`, `test`-prefixed functions,
+`Test`-prefixed classes without `__init__`):
+
+| Construct | Is a Test when |
+|---|---|
+| module-level `def`/`async def test*` | the file is `test_*.py` or `*_test.py` (pytest's defaults): `verified`; or `tests.py` / below a `tests`/`test` directory (a convention only, projects configure `python_files` for it): `heuristic`; never `conftest.py` / `__init__.py` |
+| method `test*` of class `Test*` | test module (same two classes as above, inherited by the methods), the class defines neither `__init__` nor `__new__`; a nested `Test*` class only inside a collected class |
+| method `test*` of a module-level `TestCase` subclass | any file; base chain of at most 16 in-workspace hops (followed across files, a pure function of the class graph, independent of declaration order) reaches `unittest.TestCase` / `unittest.IsolatedAsyncioTestCase`: `verified`; an unproven base whose name ends in `TestCase` (for example `django.test.TestCase`): `heuristic` |
+
+Not tests: a `test_*` function in a non-test module, a nested `def test_*`, a
+`Test*` class with `__init__`, a method without the `test` prefix. `CONTAINS`
+comes from the File (functions) or the Class (methods).
+
+**`TESTS`** (Test → in-workspace symbol): one edge per CALLS edge of a Test
+whose target is neither `UnknownExternal` nor a `Test`, with the same target,
+resolution, ambiguity and a `TESTS:` rationale (`ast-span` evidence on the
+call). A `heuristic` Test classification (unproven TestCase base, or a
+`tests.py` / tests-directory module) weakens a `verified` call to `heuristic`.
+
+**`INHERITS`** (Class → base): one edge per base expression (`Base[int]`
+names its value, keyword arguments such as `metaclass=` are not bases, a bare
+`object` is skipped). Same-module classes, imported classes (also through
+dotted chains `pkg.mod.Base`, aliases and package `__init__` re-exports) →
+`verified` to the `Class` node (a class defined inside a function body is not a
+module or class attribute, so no base expression resolves to it); external
+dotted names → `heuristic` to `UnknownExternal` with an ambiguity; builtin class
+names not bound in the module (a fixed table, the union over Python 3.8 to
+3.14, not the running interpreter's) → `heuristic` to
+`UnknownExternal "builtins.<name>"`; anything else (calls, undefined names,
+names of a workspace module that does not define the class) → `unresolved` + an
+`UnknownExternal` node + a warning. Repeated bases of one class yield one edge;
+only the first 256 bases are analysed, announced by one
+`INHERITS bases truncated:` warning. `typing.Protocol`
+and `abc.ABC` bases are plain `INHERITS`: Python has no `implements` clause and
+a Protocol is structural; the worker emits no `IMPLEMENTS`.
+
+**`IMPORTS`** (File → File | UnknownExternal): module-level `import` /
+`from … import` statements, including those inside module-level
+`if`/`try`/`with`/loop blocks (never function or class bodies). Targets are
+workspace files by dotted module name (`a/b/__init__.py` beats `a/b.py`);
+`from a.b import c` targets the submodule `a.b.c` when it is a workspace
+module, else `a.b`; relative imports resolve against the file's package
+directory. An existing workspace file → `verified`; a module whose root is not
+a workspace module → `heuristic` to `UnknownExternal "<module>"` with an
+ambiguity; a PEP 420 namespace package (a workspace directory of modules
+without `__init__.py`) → `heuristic` to `UnknownExternal "<package>"` with a
+namespace ambiguity and no warning; a relative import that finds no file (or
+climbs above the workspace), or a missing submodule of a workspace package →
+`unresolved` + warning, where `from . import name` / `from .. import name`
+name the target by the imported name (`.name`, `..name`). A module importing
+itself produces no edge. A file whose directory or stem is not an identifier
+(`settings.local.py`, `my-pkg/mod.py`) defines no importable module. Source-root
+layouts (`src/pkg/...`) are not detected: module names are workspace-relative.
 
 ## 4. Hata yanıtı — `status: "error"`
 

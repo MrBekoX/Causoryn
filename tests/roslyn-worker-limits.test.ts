@@ -351,6 +351,36 @@ describe.skipIf(!dotnetAvailable)("roslyn-worker emitted text bounds (F9 / F29)"
     expectNoDanglingEdges(response);
   }, 600_000);
 
+  // K-036 emission priority: IMPORTS is the last phase, so a response that runs out of
+  // budget loses the new file-level IMPORTS edges before any CALLS edge, node or
+  // CONTAINS edge, and the cut is announced after the last phase.
+  it("F9/K-036: when the response budget runs out, CALLS keep their budget and the cut IMPORTS are announced", () => {
+    const count = 45_000;
+    const methods = Array.from({ length: count }, (_, index) => {
+      const name = `m${String(index).padStart(5, "0")}`;
+      const next = `m${String(index + 1).padStart(5, "0")}`;
+      return index + 1 < count ? `    public void ${name}() { ${next}(); }` : `    public void ${name}() { }`;
+    });
+    const files = [
+      { path: "A/Other.cs", content: "namespace A;\n\npublic class Other { public void Run() { } }\n" },
+      { path: "A/Small.cs", content: "namespace A;\n\npublic class Small { public void M() { new Other().Run(); } }\n" },
+      { path: "Z/Chain.cs", content: ["namespace Short;", "public class Chain", "{", ...methods, "}", ""].join("\n") },
+    ];
+    const raw = analyzeRaw("budget-priority", files);
+    expect(raw.length).toBeLessThan(ADAPTER_RESPONSE_MAX_CHARS);
+    const response = JSON.parse(raw) as WorkerResponse;
+    expect(response.status).toBe("partial");
+    const truncated = (response.diagnostics ?? []).find((diag) => diag.code === "RESPONSE_TRUNCATED");
+    expect(truncated?.message).toContain("response size budget");
+    const edges = response.edges ?? [];
+    // The file processed before the budget ran out kept its CALLS edge ...
+    expect(edges.some((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "A.Small.M" && edge.to.qualifiedName === "A.Other")).toBe(true);
+    expect(edges.filter((edge) => edge.kind === "CALLS").length).toBeGreaterThan(1000);
+    // ... and no IMPORTS edge displaced any of them: the phase that runs last is skipped.
+    expect(edges.filter((edge) => edge.kind === "IMPORTS")).toEqual([]);
+    expectNoDanglingEdges(response);
+  }, 600_000);
+
   it("F9: compiler diagnostics and unresolved-call warnings are part of the response size budget", () => {
     const calls = Array.from({ length: 60_000 }, (_, index) => `        u${String(index).padStart(5, "0")}();`);
     const content = ["class Unresolved", "{", "    void Run()", "    {", ...calls, "    }", "}", ""].join("\n");

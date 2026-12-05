@@ -166,3 +166,47 @@ func TestWorkerMessagesAreEnglish(t *testing.T) {
 		t.Fatalf("worker response contains Turkish text: %s", string(out))
 	}
 }
+
+func TestResponseDeclaresImportEdgesAndEmitsGraphFacts(t *testing.T) {
+	req := `{"id":"gf1","type":"analyze","protocolVersion":"1","files":[` +
+		`{"path":"util/u.go","content":"package util\ntype Base struct{}\nfunc Help() {}\n"},` +
+		`{"path":"util/u_test.go","content":"package util\nimport \"testing\"\ntype T2 struct{ Base }\nfunc TestHelp(t *testing.T) { Help() }\n"}],` +
+		`"moduleFiles":[{"relativePath":"go.mod","content":"module example.com/demo\n"}]}`
+	var resp workerResponse
+	if err := json.Unmarshal(processLine(req), &resp); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+	if !resp.Capabilities.ImportEdges {
+		t.Fatalf("importEdges capability must be true")
+	}
+	if !contains(resp.UnsupportedConstructs, "interface-satisfaction") {
+		t.Fatalf("interface satisfaction (IMPLEMENTS) must be declared unsupported: %v", resp.UnsupportedConstructs)
+	}
+	kinds := map[string]bool{}
+	for _, e := range resp.Edges {
+		kinds[e.Kind] = true
+	}
+	for _, kind := range []string{"IMPORTS", "INHERITS", "TESTS", "CALLS", "CONTAINS"} {
+		if !kinds[kind] {
+			t.Fatalf("expected a %s edge in the response, got kinds %v", kind, kinds)
+		}
+	}
+	testNode := false
+	for _, n := range resp.Nodes {
+		if n.Kind == "Test" && n.QualifiedName == "util.TestHelp" {
+			testNode = true
+		}
+	}
+	if !testNode {
+		t.Fatalf("expected the Test node util.TestHelp")
+	}
+}
+
+func contains(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}

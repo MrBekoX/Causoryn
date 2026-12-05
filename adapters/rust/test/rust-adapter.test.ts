@@ -127,7 +127,7 @@ describe.skipIf(!cargoAvailable)("adapters/rust (M1)", () => {
     expect(positive?.capabilities.symbolResolution).toBe(true);
     expect(positive?.capabilities.containsEdges).toBe(true);
     expect(positive?.capabilities.callEdges).toBe(true);
-    expect(positive?.capabilities.importEdges).toBe(false);
+    expect(positive?.capabilities.importEdges).toBe(true);
     expect(positive?.capabilities.frameworkLinkers).toBe(false);
     expect(positive?.capabilities.routeDetection).toBe(
       "rust-attribute-macro-route-pattern",

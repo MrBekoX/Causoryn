@@ -72,11 +72,12 @@ import {
 } from "@causoryn/domain";
 
 /**
- * Fingerprint schema version. fp3 (0.3.0) supersedes fp2: node spans, ESM/CJS
- * module-format detection and the English evidence text changed analyzer output,
- * so snapshots and file_facts written by earlier builds must not be reused.
+ * Fingerprint schema version. fp4 supersedes fp3 (0.3.0): the Go, Python, C# and Rust
+ * sidecars now emit Test nodes, TESTS, IMPORTS, INHERITS and IMPLEMENTS facts, so
+ * snapshots and file_facts written under fp3 must not be reused. (fp3 itself superseded
+ * fp2: node spans, ESM/CJS module-format detection and the English evidence text.)
  */
-export const ANALYZER_FINGERPRINT_SCHEMA_VERSION = "fp3";
+export const ANALYZER_FINGERPRINT_SCHEMA_VERSION = "fp4";
 
 /** Worker'ın yüklediği tek ref-pack kaydı (ReferenceResolver.cs:144). */
 export interface RoslynRefPackEntry {
@@ -446,4 +447,30 @@ export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): strin
     );
   }
   return segments.join("|");
+}
+
+/** Segments whose value is only known after the workers ran (ref-pack discovery, worker state). */
+const RUN_STATE_SEGMENT_PREFIXES: readonly string[] = [
+  "refpack=",
+  "refsrc=",
+  "pystate=",
+  "gostate=",
+  "ruststate=",
+];
+
+/**
+ * True when `previous` was written by the same analyzer build and settings as `expected`:
+ * the schema version, every `<analyzerId>@<version>` pair and every `*opts=` hash match.
+ * Segments that depend on what the workers did at run time (ref-pack discovery, worker state)
+ * are ignored, because a no-change or incremental run cannot know them without running the
+ * workers; the `sync-run-degraded` and `worker-unavailable` markers are handled by the callers.
+ * The incremental paths use it to refuse facts and snapshots written by another build.
+ */
+export function isFingerprintCurrent(previous: string, expected: string): boolean {
+  const stable = (fingerprint: string): string =>
+    fingerprint
+      .split("|")
+      .filter((segment) => !RUN_STATE_SEGMENT_PREFIXES.some((prefix) => segment.startsWith(prefix)))
+      .join("|");
+  return stable(previous) === stable(expected);
 }

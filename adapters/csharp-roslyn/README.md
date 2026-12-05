@@ -13,6 +13,7 @@ C#/.NET language adapter managing the `native/roslyn-worker` sidecar over NDJSON
 ### Key Modules
 
 - `src/analyzer.ts`, `src/worker-response.ts`, `src/node-span.ts`, `src/types.ts` — `analyzeCSharpWorkspace`, ID-less `SnapshotNodeInput`/`SnapshotEdgeInput`/`SnapshotEvidenceInput` mapping, and L0/L1 fallback.
+- Graph facts produced by `native/roslyn-worker` and mapped unchanged by `src/worker-response.ts` (protocol v1, additive; see `native/roslyn-worker/PROTOCOL.md`): `Test` nodes + `TESTS` edges for xUnit/NUnit/MSTest test methods (attribute type resolved by the `SemanticModel`; `heuristic` by attribute simple name when the framework package is not restored; the `Test` node replaces the method's `Method` node, is contained by its class and is the only caller of its body, as in the Go/Python/Rust sidecars), file-level `IMPORTS` edges (`importEdges: true`; a file imports the in-workspace files that declare the types it references; `using` alone creates none; a region deeper than the shared 1000-level bound or a file past the name/work limit is skipped with a mandatory `ADAPTER_INTERNAL` diagnostic, so the result is `partial`), and `INHERITS`/`IMPLEMENTS`, all following the TypeScript adapter's conventions. Tests: `test/csharp-graph-facts.test.ts`, `packages/mcp-server/test/csharp-graph-facts-consumers.test.ts` (symbol resolution, impact and test plan on a C# result).
 - `src/worker-process.ts` — Isolated `dotnet exec` execution via `@causoryn/sidecar-ipc`, `DOTNET_ROOT` validation, and timeout/buffer enforcement.
 - `src/project-model.ts`, `src/msbuild-{xml,eval}.ts`, `src/sdk-global-usings.ts` — Read-only `.csproj` / `Directory.Build.props` evaluation, implicit global usings, and `ProjectReference` graphs.
 - `src/nuget-{discovery,assets,roots}.ts`, `src/safe-fs.ts` — Link-safe, probe-bounded `obj/project.assets.json` compile-time DLL discovery.
@@ -116,12 +117,12 @@ When `rootDir` is provided, `discoverNugetReferenceDirs` (`src/nuget-discovery.t
 - `packageFolders` entries with more than `256` path components (`MAX_PACKAGE_FOLDER_COMPONENTS`) are ignored before probing with a warning.
 - At most `8` usable `packageFolders` entries are inspected per assets file (`MAX_NUGET_PACKAGE_FOLDERS`); remaining entries are skipped with a warning.
 
-## `fp3` `analyzerFingerprint` Ref-Pack Contract
+## `fp4` `analyzerFingerprint` Ref-Pack Contract
 
-Because loaded .NET / ASP.NET Core reference packs affect semantic resolution, `@causoryn/indexing` (`packages/indexing/src/fingerprint.ts`) encodes C# reference-pack state in the pipe-delimited `fp3` fingerprint:
+Because loaded .NET / ASP.NET Core reference packs affect semantic resolution, `@causoryn/indexing` (`packages/indexing/src/fingerprint.ts`) encodes C# reference-pack state in the pipe-delimited `fp4` fingerprint:
 
 ```text
-fp3|<ts-adapter>@<ver>|roslyn-worker@<ver>|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
+fp4|<ts-adapter>@<ver>|roslyn-worker@<ver>|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
 ```
 
 - **`refpack`:** Derived from worker healthy warnings (`reference pack loaded: <pack> <version> (<tfmDir>)`), recording only the leaf `<tfm>` directory name (never an absolute user path). Uses `fallback-corelib` when no ref pack is found, or `unavailable` when discovery metadata is absent.

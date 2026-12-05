@@ -450,16 +450,20 @@ const workerSuite = describe.skipIf(!goAvailable)(
       expect(fixture?.capabilities?.symbolResolution).toBe(false);
       expect(fixture?.capabilities?.containsEdges).toBe(true);
       expect(fixture?.capabilities?.callEdges).toBe(true);
-      expect(fixture?.capabilities?.importEdges).toBe(false);
+      // WP3-Go: file-level IMPORTS edges (A6) — go.mod path match verified,
+      // std-lib / external modules heuristic.
+      expect(fixture?.capabilities?.importEdges).toBe(true);
       expect(fixture?.capabilities?.frameworkLinkers).toBe(false);
       expect(fixture?.capabilities?.routeDetection).toBe(
         "go-http-handlefunc-and-gin-echo-chi-registration-pattern",
       );
     });
 
-    it("pozitif: node kataloğu — 27 node, tür dağılımı TŞ §8 içinde", () => {
+    it("pozitif: node kataloğu — 31 node, tür dağılımı TŞ §8 içinde", () => {
       const nodes = fixture?.nodes ?? [];
-      expect(nodes).toHaveLength(27);
+      // 27 → 31: IMPORTS edges add one UnknownExternal node per external
+      // import path of the fixture (encoding/json, log, net/http, time).
+      expect(nodes).toHaveLength(31);
       const allowedKinds = new Set([
         "File",
         "Class",
@@ -482,7 +486,7 @@ const workerSuite = describe.skipIf(!goAvailable)(
       expect(count("Function")).toBe(8);
       expect(count("Method")).toBe(4);
       expect(count("Endpoint")).toBe(3);
-      expect(count("UnknownExternal")).toBe(6);
+      expect(count("UnknownExternal")).toBe(10);
       // File node sourceHash attribute'u gerçek dosya içeriğinin SHA-256'sı.
       const mainFile = nodes.find(
         (node) => node.kind === "File" && node.qualifiedName === "main.go",
@@ -691,9 +695,12 @@ const workerSuite = describe.skipIf(!goAvailable)(
 
     it("pozitif: coverageRatio ve edge toplamı", () => {
       const edges = fixture?.edges ?? [];
-      expect(edges).toHaveLength(39);
-      // verified = 19 CONTAINS + 5 CALLS + 3 ROUTES_TO = 27; 27/39 = 0.6923
-      expect(fixture?.coverageRatio).toBe(0.6923);
+      // 39 → 46: +7 IMPORTS edges (4 std-lib UnknownExternal + 3 in-workspace
+      // package files). The fixture is sent WITHOUT go.mod here, so the
+      // in-workspace imports are heuristic (directory-suffix rule), never
+      // verified; the verified count stays 27 and 27/46 = 0.587.
+      expect(edges).toHaveLength(46);
+      expect(fixture?.coverageRatio).toBe(0.587);
     });
 
     it("pozitif: evidence dedupe — kenar kanıtları tekil listede toplanır", () => {
@@ -1053,7 +1060,7 @@ const adapterSuite = describe.skipIf(!goAvailable)(
       expect(positive?.state).toBe("ready");
       expect(positive?.workerAvailable).toBe(true);
       expect(positive?.analyzerId).toBe("go-worker");
-      expect(positive?.coverageRatio).toBe(0.6923);
+      expect(positive?.coverageRatio).toBe(0.587);
     });
 
     it("pozitif: capabilities TŞ §7 sözleşmesiyle taşınır", () => {
@@ -1061,7 +1068,7 @@ const adapterSuite = describe.skipIf(!goAvailable)(
       expect(positive?.capabilities.symbolResolution).toBe(false);
       expect(positive?.capabilities.containsEdges).toBe(true);
       expect(positive?.capabilities.callEdges).toBe(true);
-      expect(positive?.capabilities.importEdges).toBe(false);
+      expect(positive?.capabilities.importEdges).toBe(true);
       expect(positive?.capabilities.frameworkLinkers).toBe(false);
       expect(positive?.capabilities.routeDetection).toBe(
         "go-http-handlefunc-and-gin-echo-chi-registration-pattern",
@@ -1104,8 +1111,8 @@ const adapterSuite = describe.skipIf(!goAvailable)(
         edges: positive?.edges ?? [],
         evidence: positive?.evidence ?? [],
       });
-      expect(snapshot.edges.length).toBe(39);
-      expect(snapshot.nodes.length).toBe(27);
+      expect(snapshot.edges.length).toBe(46);
+      expect(snapshot.nodes.length).toBe(31);
       const verifiedCalls = snapshot.edges.filter(
         (edge) => edge.kind === "CALLS" && edge.resolution === "verified",
       );
@@ -1301,6 +1308,182 @@ const adapterSuite = describe.skipIf(!goAvailable)(
 );
 
 void adapterSuite;
+
+/* ------------------------------------------------------------------ */
+/* 2b) WP3-Go graph facts: Test/TESTS (gate 6), IMPORTS + INHERITS (A6) */
+/* ------------------------------------------------------------------ */
+
+const GRAPH_FACT_FILES = [
+  {
+    path: "go.mod",
+    content: "module example.com/shop\n\ngo 1.22\n",
+  },
+  {
+    path: "internal/store/store.go",
+    content: [
+      "package store",
+      "",
+      "type Base struct{}",
+      "",
+      "type Store struct {",
+      "\tBase",
+      "}",
+      "",
+      "func Open() *Store { return &Store{} }",
+      "",
+    ].join("\n"),
+  },
+  {
+    path: "internal/store/extra.go",
+    content: "package store\n\nfunc Close() {}\n",
+  },
+  {
+    path: "internal/store/store_test.go",
+    content: [
+      "package store",
+      "",
+      'import "testing"',
+      "",
+      "func TestOpen(t *testing.T) {",
+      "\tOpen()",
+      "}",
+      "",
+      "func TestBadSignature(t *testing.T, extra int) {}",
+      "",
+    ].join("\n"),
+  },
+  {
+    path: "cmd/app/main.go",
+    content: [
+      "package main",
+      "",
+      "import (",
+      '\t"fmt"',
+      "",
+      '\t"example.com/shop/internal/store"',
+      ")",
+      "",
+      "type Cache struct {",
+      "\tstore.Base",
+      "}",
+      "",
+      "func main() { fmt.Println(store.Open()) }",
+      "",
+    ].join("\n"),
+  },
+] as const;
+
+describe.skipIf(!goAvailable)(
+  "adapters/go graph facts: Test/TESTS, IMPORTS, INHERITS (WP3-Go)",
+  { timeout: 120_000 },
+  () => {
+    let result: GoAdapterResult | null = null;
+    let secondRunJson = "";
+
+    beforeAll(
+      async () => {
+        const run = (): Promise<GoAdapterResult> =>
+          analyzeGoWorkspace({
+            workspaceId: "adapter-go-graph-facts",
+            files: GRAPH_FACT_FILES.filter((file) => file.path.endsWith(".go")),
+            moduleFiles: [{ relativePath: "go.mod", content: GRAPH_FACT_FILES[0].content }],
+            options: { goBinaryPath: GO_BINARY },
+          });
+        result = await run();
+        secondRunJson = JSON.stringify(await run());
+      },
+      600_000,
+    );
+
+    const edge = (
+      kind: string,
+      from: string,
+      to: string,
+    ): GoAdapterResult["edges"][number] | undefined =>
+      result?.edges.find(
+        (candidate) =>
+          candidate.kind === kind &&
+          candidate.from.qualifiedName === from &&
+          candidate.to.qualifiedName === to,
+      );
+
+    it("Test node + CONTAINS; invalid signature stays a Function", () => {
+      expect(result?.workerAvailable).toBe(true);
+      expect(result?.capabilities.importEdges).toBe(true);
+      const tests = (result?.nodes ?? []).filter((node) => node.kind === "Test");
+      expect(tests.map((node) => node.qualifiedName)).toEqual(["store.TestOpen"]);
+      expect(tests[0]?.relativePath).toBe("internal/store/store_test.go");
+      expect(tests[0]?.location?.startLine).toBe(5);
+      expect(
+        (result?.nodes ?? []).some(
+          (node) => node.kind === "Function" && node.qualifiedName === "store.TestBadSignature",
+        ),
+      ).toBe(true);
+      expect(edge("CONTAINS", "internal/store/store_test.go", "store.TestOpen")?.resolution).toBe(
+        "verified",
+      );
+    });
+
+    it("CALLS originates from the Test node and TESTS keeps the call resolution", () => {
+      const calls = edge("CALLS", "store.TestOpen", "store.Open");
+      expect(calls?.from.kind).toBe("Test");
+      expect(calls?.resolution).toBe("verified");
+      const tests = edge("TESTS", "store.TestOpen", "store.Open");
+      expect(tests?.resolution).toBe("verified");
+      expect(tests?.evidence?.[0]?.span?.relativePath).toBe("internal/store/store_test.go");
+      expect(tests?.evidence?.[0]?.span?.startLine).toBe(6);
+      // The test file is the only caller kind: no TESTS edge to external code.
+      expect(
+        (result?.edges ?? []).filter((candidate) => candidate.kind === "TESTS").every(
+          (candidate) => candidate.to.kind !== "UnknownExternal",
+        ),
+      ).toBe(true);
+    });
+
+    it("IMPORTS: go.mod path verified to non-test files, std-lib heuristic external", () => {
+      const imports = (result?.edges ?? []).filter(
+        (candidate) =>
+          candidate.kind === "IMPORTS" && candidate.from.qualifiedName === "cmd/app/main.go",
+      );
+      const verified = imports.filter((candidate) => candidate.resolution === "verified");
+      expect(verified.map((candidate) => candidate.to.qualifiedName)).toEqual([
+        "internal/store/extra.go",
+        "internal/store/store.go",
+      ]);
+      const stdlib = imports.find((candidate) => candidate.to.qualifiedName === "fmt");
+      expect(stdlib?.resolution).toBe("heuristic");
+      expect(stdlib?.to.kind).toBe("UnknownExternal");
+      expect(
+        (result?.edges ?? []).some(
+          (candidate) => candidate.kind === "IMPORTS" && candidate.to.qualifiedName.endsWith("_test.go"),
+        ),
+      ).toBe(false);
+    });
+
+    it("INHERITS: same-package and cross-package embedding verified, no IMPLEMENTS", () => {
+      expect(edge("INHERITS", "store.Store", "store.Base")?.resolution).toBe("verified");
+      expect(edge("INHERITS", "main.Cache", "store.Base")?.resolution).toBe("verified");
+      expect((result?.edges ?? []).some((candidate) => candidate.kind === "IMPLEMENTS")).toBe(false);
+      expect(result?.unsupportedConstructs).toContain("interface-satisfaction");
+    });
+
+    it("the result feeds createSnapshot and is deterministic across runs", () => {
+      const snapshot = createSnapshot({
+        workspaceId: "adapter-go-graph-facts",
+        revision: { id: "rev-go-gf", sequence: 0 },
+        configHash: "cfg",
+        analyzerFingerprint: `go-worker@${result?.analyzerVersion ?? "0.1.0"}`,
+        state: result?.state === "partial" ? "partial" : "ready",
+        createdAt: "2026-12-05T00:00:00.000Z",
+        nodes: result?.nodes ?? [],
+        edges: result?.edges ?? [],
+        evidence: result?.evidence ?? [],
+      });
+      expect(snapshot.edges.some((candidate) => candidate.kind === "TESTS")).toBe(true);
+      expect(JSON.stringify(result)).toBe(secondRunJson);
+    });
+  },
+);
 
 /* ------------------------------------------------------------------ */
 /* 3) Graceful fallback — sahte süreçler ve girdi reddiyeleri          */
