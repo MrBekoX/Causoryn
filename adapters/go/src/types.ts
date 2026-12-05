@@ -25,7 +25,7 @@ import type {
 export const GO_ADAPTER_ID = "go-worker";
 
 /** Adapter sürümü; analyzerFingerprint kurgusunda kullanılır. */
-export const GO_ADAPTER_VERSION = "0.1.0";
+export const GO_ADAPTER_VERSION = "0.2.0";
 
 /**
  * Tek analyze isteği için varsayılan üst sınır (ms). `go run` her koşumda

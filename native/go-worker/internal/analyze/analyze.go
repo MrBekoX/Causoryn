@@ -19,7 +19,6 @@ package analyze
 
 import (
 	"fmt"
-	"go/ast"
 	"go/token"
 )
 
@@ -45,26 +44,6 @@ type Result struct {
 	Nodes         []Node
 	Edges         []Edge
 	Evidence      []Evidence // kept edge kanıtlarının dedupe edilmiş listesi
-}
-
-// depthProbe — ast.Walk ile gövde başına maksimum derinlik ölçümü.
-// Visit(nil) çağrıları Walk'ın exit sinyalidir; asla nil döndürmeyiz,
-// böylece derinlik sayacı dengede kalır.
-type depthProbe struct {
-	max   int
-	depth int
-}
-
-func (p *depthProbe) Visit(n ast.Node) ast.Visitor {
-	if n == nil {
-		p.depth--
-		return nil
-	}
-	p.depth++
-	if p.depth > p.max {
-		p.max = p.depth
-	}
-	return p
 }
 
 // Analyze — verilen dosyalar (relativePath sıralı) üzerinden graph üretir.
@@ -157,9 +136,9 @@ func extractBodyEdges(
 		if fi.decl.Body == nil {
 			continue
 		}
-		probe := &depthProbe{}
-		ast.Walk(probe, fi.decl.Body)
-		if probe.max > MaxAstDepth {
+		// One walk per body measures the depth and counts the decision points
+		// (cached: the cyclomatic attribute was computed with the node).
+		if fi.scan().maxDepth > MaxAstDepth {
 			flagDepth(fi.file)
 			continue
 		}
