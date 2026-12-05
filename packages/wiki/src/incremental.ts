@@ -2,6 +2,12 @@ import { z } from "zod";
 
 import { WikiProjectionError } from "./errors.js";
 import {
+  buildWikiPolicyPageSections,
+  planWikiPolicyPages,
+  WIKI_EXTRAS_ROOT_KINDS,
+  wikiRootNoDataDetail,
+} from "./extras-sections.js";
+import {
   diffWikiGraphs,
   sortedStrings,
   WikiGraphDiffSchema,
@@ -25,12 +31,13 @@ import {
   materializeWikiPage,
   planWikiChildPages,
   projectWiki,
+  resolveWikiExtras,
   wikiBuildContext,
   wikiProjectionWarnings,
   wikiRootPageIdFor,
-  wikiStructuralNoDataDetail,
   wikiUnsupportedRootSections,
 } from "./projection.js";
+import { wikiChildPageLimitWarnings } from "./projection-plan.js";
 import {
   WikiPageKindSchema,
   WikiProjectionSchema,
@@ -121,8 +128,21 @@ export function projectWikiIncremental(
   }
 
   const previous = input.previous;
+  const { extras, digest: extrasDigest } = resolveWikiExtras(input.extras);
+  // Önceki projeksiyon extras'lıydı (kimliği extras'sız türetimden farklı)
+  // ama şimdi extras verilmedi: taşınacak extras sayfaları bayat kalırdı.
+  if (
+    extras === undefined &&
+    previous.snapshot.id !== deriveWikiSnapshotId(input.previousGraph.meta.id)
+  ) {
+    return fullRebuildFallback(
+      input,
+      diff,
+      "previous projection was built with extras (workflow/onboarding/timeline/policy input) but none were provided now; a full rebuild keeps the pages consistent",
+    );
+  }
   const ctx = wikiBuildContext(input.nextGraph);
-  const wikiSnapshotId = deriveWikiSnapshotId(input.nextGraph.meta.id);
+  const wikiSnapshotId = deriveWikiSnapshotId(input.nextGraph.meta.id, extrasDigest);
   const revisionRef = input.revisionRef ?? input.nextGraph.meta.revision.id;
   if (revisionRef.trim().length === 0) {
     throw new WikiProjectionError(
@@ -132,11 +152,23 @@ export function projectWikiIncremental(
   }
 
   // 5) Deterministik sayfa seçimi (bölüm → sayfa eşlemesi).
+  const policyPlan = supportedKinds.has("contract")
+    ? planWikiPolicyPages(workspaceId, extras)
+    : [];
+  const alwaysAffected = new Set<string>(policyPlan.map((entry) => entry.pageId));
+  if (extras !== undefined) {
+    for (const category of WIKI_ROOT_CATEGORIES) {
+      if (supportedKinds.has(category.kind) && WIKI_EXTRAS_ROOT_KINDS.includes(category.kind)) {
+        alwaysAffected.add(wikiRootPageIdFor(workspaceId, category.key, category.kind));
+      }
+    }
+  }
   const affected = selectAffectedPageIds(
     input.previousGraph,
     input.nextGraph,
     diff,
     supportedKinds,
+    alwaysAffected,
   );
 
   // 6) Sayfa inşası: seçilenler yeniden üretilir; hash koruması no-op'u belirler.
@@ -191,10 +223,10 @@ export function projectWikiIncremental(
     }
     const supported = supportedKinds.has(category.kind);
     const drafts = supported
-      ? buildWikiRootCategorySections(ctx, category.kind)
+      ? buildWikiRootCategorySections(ctx, category.kind, extras)
       : wikiUnsupportedRootSections(category.kind);
     const structuralDetail = supported
-      ? wikiStructuralNoDataDetail(category.kind)
+      ? wikiRootNoDataDetail(ctx, category.kind, extras)
       : undefined;
     pushMaterialized(
       materializeWikiPage({
@@ -252,6 +284,23 @@ export function projectWikiIncremental(
     );
   }
 
+  // Politika sayfaları: her zaman yeniden hesaplanır (full build ile aynı sıra).
+  for (const entry of policyPlan) {
+    pushMaterialized(
+      materializeWikiPage({
+        pageId: entry.pageId,
+        wikiSnapshotId,
+        kind: "policy",
+        parentId: entry.parentId,
+        title: entry.rule.id,
+        slug: entry.slug,
+        route: entry.route,
+        sections: buildWikiPolicyPageSections(entry.rule, extras?.policies?.sourcePath ?? ""),
+      }),
+      previousPageById.get(entry.pageId)?.contentHash,
+    );
+  }
+
   // 7) Snapshot üst verisi + uyarılar (full build ile AYNI üretici).
   const snapshot: WikiSnapshot = {
     id: wikiSnapshotId,
@@ -266,7 +315,13 @@ export function projectWikiIncremental(
     snapshot,
     pages,
     sections,
-    warnings: wikiProjectionWarnings(pages, sections, supportedKinds, workspaceId),
+    warnings: wikiProjectionWarnings(
+      pages,
+      sections,
+      supportedKinds,
+      workspaceId,
+      wikiChildPageLimitWarnings(input.nextGraph, supportedKinds),
+    ),
   };
 
   const projectionParse = WikiProjectionSchema.safeParse(projection);
@@ -312,6 +367,7 @@ function fullRebuildFallback(
     ...(input.supportedPageKinds === undefined
       ? {}
       : { supportedPageKinds: input.supportedPageKinds }),
+    ...(input.extras === undefined ? {} : { extras: input.extras }),
   });
   const previousHashByPageId = new Map(
     input.previous.pages.map((page) => [page.id, page.contentHash]),

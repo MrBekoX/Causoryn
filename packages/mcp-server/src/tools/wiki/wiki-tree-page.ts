@@ -4,6 +4,7 @@ import {
   FreshnessSchema,
   WikiPageKindSchema,
   WikiPageSectionSchema,
+  renderWikiPageWithOverlay,
 } from "@causoryn/wiki";
 import { z } from "zod";
 
@@ -17,11 +18,23 @@ import {
   pageWindow,
   requireLimit,
   requirePublishedWiki,
+  requireWikiStore,
   runWiki,
   wikiEnvelopeStatus,
   wikiStaleOf,
   wikiWarnings,
 } from "./shared.js";
+import {
+  aliasRedirectWarning,
+  requirePageWithAliasRedirect,
+  WikiAliasRedirectSchema,
+} from "./wiki-alias-redirect.js";
+import {
+  loadPageOverlay,
+  WikiPageAliasSchema,
+  WikiPageNoteSchema,
+  type WikiPageOverlay,
+} from "./wiki-overlay.js";
 
 export const WikiGetTreeInputSchema = z.strictObject({
   workspaceId: z.string().min(1).optional(),
@@ -171,6 +184,8 @@ export const WikiGetPageInputSchema = z.strictObject({
   pageId: z.string().min(1),
   snapshotId: z.string().min(1).optional(),
   sections: z.array(z.string().min(1)).optional(),
+  /** Attach the overlay (notes + aliases); default true. */
+  includeNotes: z.boolean().optional(),
   limit: z.number().int().min(1).optional(),
   cursor: z.string().min(1).optional(),
 });
@@ -179,6 +194,8 @@ export const WikiGetPageDataSchema = z.strictObject({
   wikiSnapshotId: z.string(),
   graphSnapshotId: z.string(),
   stale: z.boolean(),
+  /** Present when the requested pageId was resolved through a rename alias (heuristic). */
+  aliasRedirect: WikiAliasRedirectSchema.optional(),
   page: z.strictObject({
     pageId: z.string(),
     kind: WikiPageKindSchema,
@@ -196,6 +213,18 @@ export const WikiGetPageDataSchema = z.strictObject({
   sourceRefs: z.array(EvidenceRefSchema),
   sections: z.array(WikiPageSectionSchema),
   sectionsTotal: z.number().int().nonnegative(),
+  /** Notes attached to this page (overlay layer; never part of the generated content). */
+  annotations: z.array(WikiPageNoteSchema),
+  /** Aliases naming this page or redirecting to it after a rename. */
+  aliases: z.array(WikiPageAliasSchema),
+  /** Escaped overlay blocks (AI proposals are labelled); empty without notes. */
+  overlayMarkdown: z.string(),
+  /**
+   * Generated markdown of the returned sections composed with the overlay
+   * through renderWikiPageWithOverlay; the overlay is appended on the last
+   * window only so concatenating windows yields it exactly once.
+   */
+  renderedMarkdown: z.string(),
   nextCursor: z.string().nullable(),
 });
 
@@ -209,15 +238,7 @@ export function wikiGetPage(
   const wiki = requirePublishedWiki(deps, workspaceId, input.snapshotId);
   const limit = requireLimit(input.limit);
 
-  const page = wiki.pages.find(
-    (entry) => entry.id === input.pageId && entry.wikiSnapshotId === wiki.snapshot.id,
-  );
-  if (page === undefined) {
-    throw new CausorynToolError(
-      "WIKI_PAGE_NOT_FOUND",
-      `wiki page not found in this WikiSnapshot: ${input.pageId}; use pageId values from wiki_get_tree output`,
-    );
-  }
+  const { page, redirect } = requirePageWithAliasRedirect(deps, workspaceId, wiki, input.pageId);
 
   const pageSections = wiki.sections.filter((section) => section.pageId === page.id);
   const filteredSections =
@@ -252,18 +273,34 @@ export function wikiGetPage(
     cursor: input.cursor,
   });
 
+  const overlay: WikiPageOverlay =
+    input.includeNotes === false || deps.wikiStore === null
+      ? { annotations: [], overlayMarkdown: "", aliases: [] }
+      : runWiki(deps, () =>
+          loadPageOverlay(requireWikiStore(deps), workspaceId, wiki, page.id),
+        );
+  const generatedMarkdown = window.map((section) => section.generatedMarkdown).join("\n\n");
+  const renderedMarkdown = renderWikiPageWithOverlay(
+    generatedMarkdown,
+    nextCursor === null ? overlay.overlayMarkdown : "",
+  );
+
   return buildEnvelope({
     requestId,
     workspaceId,
     snapshotId: wiki.snapshot.id,
     status: wikiEnvelopeStatus(wiki),
     coverage: null,
-    warnings: wikiWarnings(deps, wiki),
+    warnings: [
+      ...wikiWarnings(deps, wiki),
+      ...(redirect === undefined ? [] : [aliasRedirectWarning(redirect)]),
+    ],
     nextCursor,
     data: {
       wikiSnapshotId: wiki.snapshot.id,
       graphSnapshotId: wiki.snapshot.graphSnapshotId,
       stale: wikiStaleOf(deps, wiki),
+      ...(redirect === undefined ? {} : { aliasRedirect: redirect }),
       page: {
         pageId: page.id,
         kind: page.kind,
@@ -288,6 +325,10 @@ export function wikiGetPage(
         status: section.status,
       })),
       sectionsTotal: filteredSections.length,
+      annotations: [...overlay.annotations],
+      aliases: [...overlay.aliases],
+      overlayMarkdown: overlay.overlayMarkdown,
+      renderedMarkdown,
       nextCursor,
     },
   });

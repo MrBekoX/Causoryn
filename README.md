@@ -265,7 +265,7 @@ Default **`--tool-profile core`** registers **11 consolidated tools**:
 - **Verify:** `causoryn_verify_change` (`.causoryn/architecture.rules.yaml` loaded from trusted `baseRef`)
 - **Explain & Export:** `causoryn_get_evidence`, `causoryn_export_documentation`
 
-Optional profiles add Living Wiki (`--tool-profile wiki`, 7 tools), Git architecture history (`--tool-profile history`, 2 tools), or full legacy compatibility (`--tool-profile full`, all 29 legacy tool names + 3 consolidated core tools). See [`packages/causoryn/README.md`](packages/causoryn/README.md) for the standalone npm package reference.
+Optional profiles add Living Wiki (`--tool-profile wiki`, 8 tools), Git architecture history (`--tool-profile history`, 2 tools), or full legacy compatibility (`--tool-profile full`, all 29 legacy tool names + 3 consolidated core tools). See [`packages/causoryn/README.md`](packages/causoryn/README.md) for the standalone npm package reference.
 
 ---
 

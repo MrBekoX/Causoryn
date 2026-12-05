@@ -18,6 +18,13 @@ import {
   decodeWikiSearchCursor,
   encodeWikiSearchCursor,
 } from "./search-cursor.js";
+import {
+  applyWikiSearchFilters,
+  readWikiEvidencePaths,
+  validateWikiSearchFilters,
+  type WikiEvidencePaths,
+  type WikiSearchFilters,
+} from "./search-filters.js";
 
 /**
  * Wiki FTS5 arama — storage katmanı (TŞ v2.1 §16A.3, §16A.7; sprint-4 W4).
@@ -74,10 +81,18 @@ export interface WikiSearchInput {
   /** Graph yakınlık ayak verisi: pageId → mesafe (küçük = yakın);
    * verilmezse ayak atlanır + skippedRankLegs degrade notu. */
   proximity?: ReadonlyMap<string, number>;
+  /**
+   * Sonuç filtreleri (kinds/scope/resolution/pageIds; WP4). FTS sonrası,
+   * sıralamadan önce uygulanır: totalMatches süzülmüş kümeyi sayar.
+   */
+  filters?: WikiSearchFilters;
 }
 
 export const DEFAULT_WIKI_SEARCH_LIMIT = 50;
 export const MAX_WIKI_SEARCH_LIMIT = 200;
+
+/** Snapshots whose evidence paths stay cached (the data root retains 20). */
+const WIKI_EVIDENCE_PATH_CACHE_LIMIT = 8;
 
 interface WikiSnapshotHit {
   sid: number;
@@ -294,6 +309,13 @@ function collectEvidenceIds(rawJson: string, pageId: string): string[] {
 
 export class WikiSearchStore {
   private readonly db: WikiSearchDatabase;
+  /**
+   * Section evidence paths per snapshot for the `scope` filter (SEC-8): one
+   * full read per snapshot, not one per search. A WikiSnapshot id is
+   * content-addressed (graph snapshot + template + extras), so an entry never
+   * goes stale; the sid is part of the key to keep rebuilt rows apart. Bounded.
+   */
+  private readonly evidencePathCache = new Map<string, WikiEvidencePaths>();
 
   constructor(db: WikiSearchDatabase) {
     if (db === null || typeof db.prepare !== "function") {
@@ -364,6 +386,7 @@ export class WikiSearchStore {
       }
     }
 
+    const filters = validateWikiSearchFilters(input.filters);
     const snapshot = this.resolveSnapshot(workspaceId, input.wikiSnapshotId);
     const matchExpression = buildWikiMatchExpression(query);
 
@@ -371,8 +394,14 @@ export class WikiSearchStore {
     const candidateRows = runFullTextQuery(() =>
       candidateStatement.all(matchExpression, snapshot.sid),
     );
-    const candidates = candidateRows.map((row) =>
-      this.toCandidate(asRecord(row, "wiki_fts candidate row")),
+    const candidates = applyWikiSearchFilters(
+      this.db,
+      snapshot.sid,
+      candidateRows.map((row) =>
+        this.toCandidate(asRecord(row, "wiki_fts candidate row")),
+      ),
+      filters,
+      () => this.evidencePathsOf(snapshot),
     );
 
     // Alan eşleşme gerçeği: altı statik sütun-filtreli sorgu; sonuç
@@ -499,6 +528,21 @@ export class WikiSearchStore {
       matchedFields: [],
       bm25Rank: asFiniteNumber(record, "bm25"),
     };
+  }
+
+  /** Snapshot'ın bölüm kanıt yolları (`scope` filtresi): snapshot başına tek
+   * okuma, sınırlı önbellek (WIKI_EVIDENCE_PATH_CACHE_LIMIT). */
+  private evidencePathsOf(snapshot: WikiSnapshotHit): WikiEvidencePaths {
+    const key = `${String(snapshot.sid)}:${snapshot.id}`;
+    const cached = this.evidencePathCache.get(key);
+    if (cached !== undefined) return cached;
+    const loaded = readWikiEvidencePaths(this.db, snapshot.sid);
+    if (this.evidencePathCache.size >= WIKI_EVIDENCE_PATH_CACHE_LIMIT) {
+      const oldest = this.evidencePathCache.keys().next();
+      if (oldest.done !== true) this.evidencePathCache.delete(oldest.value);
+    }
+    this.evidencePathCache.set(key, loaded);
+    return loaded;
   }
 
   /** Sonuç penceresindeki sayfaların kanıt kimlikleri (tekrarsız,

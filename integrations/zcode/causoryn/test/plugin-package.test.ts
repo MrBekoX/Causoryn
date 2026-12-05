@@ -109,6 +109,9 @@ const SERVER_REGISTRATION_SOURCES = [
   SERVER_TS,
   readFileSync(path.join(MCP_SERVER_SRC_DIR, "server-registrations-core.ts"), "utf8"),
   readFileSync(path.join(MCP_SERVER_SRC_DIR, "server-registrations-workflow.ts"), "utf8"),
+  // WP4: the wiki-profile-only notes/aliases tool (causoryn_wiki_annotate) is
+  // registered from its own module so the shared registration files stay small.
+  readFileSync(path.join(MCP_SERVER_SRC_DIR, "server-registrations-wiki-notes.ts"), "utf8"),
 ].join("\n");
 const PUBLISHED_TOOLS = extractRegisteredTools(SERVER_REGISTRATION_SOURCES);
 
@@ -165,10 +168,27 @@ function extractCoreToolNames(versionSource: string): string[] {
   return [...(block[1] ?? "").matchAll(/"([a-z_]+)"/g)].map((m) => m[1] as string);
 }
 
+function extractWikiToolNames(versionSource: string): string[] {
+  const block = versionSource.match(
+    /export const WIKI_TOOL_NAMES = \[([\s\S]*?)\] as const/,
+  );
+  if (block === null) return [];
+  return [...(block[1] ?? "").matchAll(/"([a-z_]+)"/g)].map((m) => m[1] as string);
+}
+
 const TOOL_NAMES_FROM_SOURCE = extractToolNames(VERSION_TS);
 const CORE_TOOL_NAMES_FROM_SOURCE = extractCoreToolNames(VERSION_TS);
+const WIKI_TOOL_NAMES_FROM_SOURCE = extractWikiToolNames(VERSION_TS);
 const FULL_CATALOG_FROM_SOURCE = [
   ...new Set([...TOOL_NAMES_FROM_SOURCE, ...CORE_TOOL_NAMES_FROM_SOURCE]),
+].sort();
+/**
+ * Every tool some profile registers: the 32-tool `full` catalog plus the
+ * wiki-profile-only tools (WP4: causoryn_wiki_annotate is registered for the
+ * `wiki` profile and is deliberately not part of the legacy `full` catalog).
+ */
+const PUBLISHED_CATALOG_FROM_SOURCE = [
+  ...new Set([...FULL_CATALOG_FROM_SOURCE, ...WIKI_TOOL_NAMES_FROM_SOURCE]),
 ].sort();
 
 /**
@@ -958,13 +978,18 @@ describe("README.md", () => {
 /* ------------------------------------------------------------------ */
 
 describe("mcp-server katalog desenkron korumaları (sprint-2 takım denetimi)", () => {
-  it("BAĞLANTI: server.ts kayıtlı araçları version.ts 11-core / 32-full katalog birleşimiyle birebir eşit", () => {
+  it("BAĞLANTI: server.ts kayıtlı araçları version.ts 11-core / 32-full katalog birleşimi + wiki profiline özgü araçlarla birebir eşit", () => {
     expect(CORE_TOOL_NAMES_FROM_SOURCE.length, "CORE_TOOL_NAMES çıkarılamadı").toBe(11);
     expect(TOOL_NAMES_FROM_SOURCE.length, "TOOL_NAMES çıkarılamadı").toBe(29);
     expect(FULL_CATALOG_FROM_SOURCE.length).toBe(32);
+    // WP4: causoryn_wiki_annotate yalnızca `wiki` profilindedir; eski 29'luk
+    // `full` kataloğuna ve 32 sayısına GİRMEZ (WIKI_TOOL_NAMES = 7 + 1).
+    expect(WIKI_TOOL_NAMES_FROM_SOURCE.length, "WIKI_TOOL_NAMES çıkarılamadı").toBe(8);
+    expect(PUBLISHED_CATALOG_FROM_SOURCE.length).toBe(33);
     // Kayıt ↔ katalog desenkronu: server.ts'e eklenen/çıkarılan her araç
-    // version.ts TOOL_NAMES / CORE_TOOL_NAMES'e de yansımalıdır (ve tersi).
-    expect(PUBLISHED_TOOLS).toEqual(FULL_CATALOG_FROM_SOURCE);
+    // version.ts TOOL_NAMES / CORE_TOOL_NAMES / WIKI_TOOL_NAMES'e de
+    // yansımalıdır (ve tersi).
+    expect(PUBLISHED_TOOLS).toEqual(PUBLISHED_CATALOG_FROM_SOURCE);
   });
 
   it("NEGATİF: katalog desenkronu sentetik girdiyle yakalanır (koruma sinyali kanıtı)", () => {
@@ -1184,10 +1209,11 @@ describe("F2: manifest şeması güçlendirmeleri (resmî plugin.json sözleşme
 });
 
 describe("F2: TOOL_NAMES↔README çapraz kontrol", () => {
-  const catalog = FULL_CATALOG_FROM_SOURCE;
+  const catalog = PUBLISHED_CATALOG_FROM_SOURCE;
 
-  it("BAĞLANTI: README geri tırnak araç kümesi 32-araçlık tam katalogla (11 core + 29 legacy birleşimi) birebir eşit", () => {
-    expect(catalog.length, "katalog çıkarılamadı").toBe(32);
+  it("BAĞLANTI: README geri tırnak araç kümesi tam katalogla (32-araçlık full: 11 core + 29 legacy birleşimi, + wiki profiline özgü causoryn_wiki_annotate) birebir eşit", () => {
+    expect(FULL_CATALOG_FROM_SOURCE.length, "full katalog çıkarılamadı").toBe(32);
+    expect(catalog.length, "katalog çıkarılamadı").toBe(33);
     const readme = readPluginFile("README.md");
     const tokens = extractReadmeToolTokens(readme);
     expect(tokens, "README backtick kümesi katalogla eşit değil").toEqual(catalog);

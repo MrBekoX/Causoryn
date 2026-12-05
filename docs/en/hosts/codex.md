@@ -137,7 +137,7 @@ The server starts with the `core` profile: 11 tools (`causoryn_status`, `causory
 
 | Profile | Adds |
 |---|---|
-| `wiki` | the 7 `causoryn_wiki_*` tools |
+| `wiki` | the 8 `causoryn_wiki_*` tools (including `causoryn_wiki_annotate`, which writes notes and aliases) |
 | `history` | `causoryn_compare_architecture`, `causoryn_architecture_timeline` |
 | `full` | all 29 legacy tools plus `causoryn_status`, `causoryn_trace`, `causoryn_contracts` (32 tools); superseded legacy tools carry a deprecation note |
 

@@ -10,16 +10,33 @@ import {
   validUserVersion,
 } from "./schema.js";
 import {
+  copyForwardWikiLinkOp,
+  copyForwardWikiPageSectionsOp,
+  findPublishedWikiSnapshotByRevisionOp,
+  listPublishedWikiSnapshotsOp,
+  listWikiPageVersionsOp,
+  pruneWikiSnapshotsOp,
+  WIKI_SNAPSHOT_RETENTION_LIMIT,
+  type WikiPageVersionEntry,
+  type WikiSnapshotSummary,
+} from "./wiki-history-store.js";
+import {
+  deleteAliasOp,
+  deleteAnnotationIfVersionOp,
   deleteAnnotationOp,
   getAnnotationOp,
   listAliasesOp,
   listAnnotationsOp,
+  listOrphanedAnnotationsOp,
+  retargetRenameAliasOp,
   updateAnnotationOp,
   writeAliasOp,
   writeAnnotationOp,
 } from "./wiki-overlay-store.js";
 import {
   getLatestPublishedWikiOp,
+  getLatestPublishedWikiSnapshotIdOp,
+  latestPublishedWikiHasPageOp,
   readWikiSnapshotOp,
   searchWikiOp,
 } from "./wiki-snapshot-reader.js";
@@ -38,6 +55,7 @@ import {
   type SqliteWikiStoreAccess,
   type WikiAlias,
   type WikiAliasInput,
+  type WikiAliasRetargetInput,
   type WikiAnnotation,
   type WikiAnnotationInput,
   type WikiCoverageStatus,
@@ -67,7 +85,8 @@ import {
 } from "./wiki-store-types.js";
 import { errorText } from "./wiki-store-validation.js";
 
-export { WikiStoreError };
+export { WikiStoreError, WIKI_SNAPSHOT_RETENTION_LIMIT };
+export type { WikiPageVersionEntry, WikiSnapshotSummary };
 export type {
   WikiAlias,
   WikiAliasInput,
@@ -214,6 +233,28 @@ export class SqliteWikiStore {
     return getLatestPublishedWikiOp(this.access, workspaceId);
   }
 
+  /** Newest published snapshot id without loading its payload. */
+  getLatestPublishedWikiSnapshotId(workspaceId: string): string | undefined {
+    return getLatestPublishedWikiSnapshotIdOp(this.access, workspaceId);
+  }
+
+  /** Whether the newest published snapshot contains `pageId` (one key lookup). */
+  latestPublishedWikiHasPage(workspaceId: string, pageId: string): boolean {
+    return latestPublishedWikiHasPageOp(this.access, workspaceId, pageId);
+  }
+
+  /**
+   * Notes whose page is absent from the newest published snapshot, ordered by
+   * (page, section, id), at most `limit` of them plus the true total;
+   * `undefined` without a published snapshot.
+   */
+  listOrphanedAnnotations(
+    workspaceId: string,
+    limit: number,
+  ): { readonly total: number; readonly annotations: readonly WikiAnnotation[] } | undefined {
+    return listOrphanedAnnotationsOp(this.access, workspaceId, limit);
+  }
+
   searchWiki(
     query: string,
     options?: { limit?: number; workspaceId?: string },
@@ -252,8 +293,75 @@ export class SqliteWikiStore {
     deleteAnnotationOp(this.access, workspaceId, id);
   }
 
+  /** CAS delete: removes the annotation only at `expectedAnnotationVersion`. */
+  deleteAnnotationIfVersion(
+    workspaceId: string,
+    id: string,
+    expectedAnnotationVersion: number,
+  ): void {
+    deleteAnnotationIfVersionOp(this.access, workspaceId, id, expectedAnnotationVersion);
+  }
+
   writeAlias(workspaceId: string, alias: WikiAliasInput): void {
     writeAliasOp(this.access, workspaceId, alias);
+  }
+
+  deleteAlias(workspaceId: string, pageId: string, alias: string): void {
+    deleteAliasOp(this.access, workspaceId, pageId, alias);
+  }
+
+  /** Re-points a build-recorded (source "rename") alias at a newer candidate; manual aliases are never touched. */
+  retargetRenameAlias(workspaceId: string, input: WikiAliasRetargetInput): void {
+    retargetRenameAliasOp(this.access, workspaceId, input);
+  }
+
+  /** Published snapshots of the workspace, newest first (metadata only). */
+  listPublishedWikiSnapshots(
+    workspaceId: string,
+    limit?: number,
+  ): readonly WikiSnapshotSummary[] {
+    return limit === undefined
+      ? listPublishedWikiSnapshotsOp(this.access, workspaceId)
+      : listPublishedWikiSnapshotsOp(this.access, workspaceId, limit);
+  }
+
+  findPublishedWikiSnapshotByRevision(
+    workspaceId: string,
+    revisionRef: string,
+  ): WikiSnapshotRead | undefined {
+    return findPublishedWikiSnapshotByRevisionOp(this.access, workspaceId, revisionRef);
+  }
+
+  listWikiPageVersions(
+    workspaceId: string,
+    pageId: string,
+    limit?: number,
+  ): readonly WikiPageVersionEntry[] {
+    return limit === undefined
+      ? listWikiPageVersionsOp(this.access, workspaceId, pageId)
+      : listWikiPageVersionsOp(this.access, workspaceId, pageId, limit);
+  }
+
+  /** Bounded retention: keeps the newest `keepPublished`; returns pruned ids. */
+  pruneWikiSnapshots(workspaceId: string, keepPublished: number): readonly string[] {
+    return pruneWikiSnapshotsOp(this.access, workspaceId, keepPublished);
+  }
+
+  /** Copies one unchanged page's section rows (no FTS row, no links); returns the row count. */
+  copyForwardWikiPageSections(
+    wikiSid: number,
+    previousWikiSnapshotId: string,
+    pageId: string,
+  ): number {
+    return copyForwardWikiPageSectionsOp(this.access, wikiSid, previousWikiSnapshotId, pageId);
+  }
+
+  copyForwardWikiLink(
+    wikiSid: number,
+    previousWikiSnapshotId: string,
+    linkId: string,
+  ): boolean {
+    return copyForwardWikiLinkOp(this.access, wikiSid, previousWikiSnapshotId, linkId);
   }
 
   listAliases(workspaceId: string): readonly WikiAlias[] {

@@ -6,6 +6,7 @@ import {
   toolErrorGuidance,
 } from "../packages/mcp-server/src/errors.js";
 import { createCausorynContext, errorEnvelope, CausorynToolError } from "@causoryn/mcp-server";
+import { CORE_TOOL_NAMES, WIKI_TOOL_NAMES } from "../packages/mcp-server/src/version.js";
 
 describe("Task 1.6d — mcp-server errors.ts guidance honesty and English surface", () => {
   it("WORKSPACE_NOT_AUTHORIZED guidance never suggests nonexistent 'causoryn workspace authorize' and lists real authorization methods", () => {
@@ -44,6 +45,26 @@ describe("Task 1.6d — mcp-server errors.ts guidance honesty and English surfac
     for (const code of CAUSORYN_TOOL_ERROR_CODES) {
       if (code !== "INDEX_NOT_READY" && code !== "INTERNAL_ERROR") {
         expect(toolErrorGuidance(code).retryable, `${code} should not be retryable`).toBe(false);
+      }
+    }
+  });
+
+  it("registers the two wiki fixed codes with guidance that names only wiki-profile tools (WP4 gate 9)", () => {
+    expect(CAUSORYN_TOOL_ERROR_CODES).toContain("WIKI_NOTE_CONFLICT");
+    expect(CAUSORYN_TOOL_ERROR_CODES).toContain("WIKI_REVISION_NOT_AVAILABLE");
+    const conflict = toolErrorGuidance("WIKI_NOTE_CONFLICT");
+    expect(conflict.retryable).toBe(false);
+    expect(conflict.userAction).toContain("causoryn_wiki_get_page");
+    expect(conflict.userAction).toContain("expectedVersion");
+    const missing = toolErrorGuidance("WIKI_REVISION_NOT_AVAILABLE");
+    expect(missing.retryable).toBe(false);
+    expect(missing.userAction).toContain("causoryn_wiki_get_versions");
+    expect(missing.userAction).toContain("causoryn_wiki_build");
+    // Every causoryn_ tool a guidance string names must belong to the wiki profile (or core).
+    const allowed = new Set<string>([...CORE_TOOL_NAMES, ...WIKI_TOOL_NAMES]);
+    for (const entry of [conflict, missing]) {
+      for (const match of entry.userAction.matchAll(/causoryn_[a-z_]+/g)) {
+        expect(allowed.has(match[0]), `guidance names ${match[0]}, which is not in core/wiki`).toBe(true);
       }
     }
   });

@@ -119,7 +119,7 @@ Full prompting recipes and `annotations` contract reference:
 
 By default (`--tool-profile core` or `CAUSORYN_TOOL_PROFILE=core`), Causoryn publishes a lean **11-tool core catalog** (`tools/list <= 15,000` characters) combining three consolidated dispatchers (**causoryn_status**, **causoryn_trace**, **causoryn_contracts**) with eight focused graph, preflight, verification, evidence, and export tools (`causoryn_map_system`, `causoryn_find_symbols`, `causoryn_get_symbol_context`, `causoryn_get_agent_context`, `causoryn_preflight_change`, `causoryn_verify_change`, `causoryn_get_evidence`, `causoryn_export_documentation`).
 
-Pass `--tool-profile wiki` (+7 Living Wiki tools), `--tool-profile history` (+2 Git history tools), `--tool-profile wiki,history`, or `--tool-profile full` (all 29 legacy tools below + the 3 consolidated core tools = 32 tools total).
+Pass `--tool-profile wiki` (+8 Living Wiki tools, 19 in total), `--tool-profile history` (+2 Git history tools), `--tool-profile wiki,history`, or `--tool-profile full` (all 29 legacy tools below + the 3 consolidated core tools = 32 tools total).
 
 ### Complete Legacy & Extension Catalog (29 Tools — `TOOL_NAMES`)
 
@@ -147,19 +147,21 @@ Every tool listed below is genuinely implemented and registered by the compiled 
 20. `causoryn_derive_test_plan` — Content-addressed (`testplan:<sha256>`) candidate test plan (accepts `changeSet` or `preflightId`) without executing tests *(consolidated into `causoryn_preflight_change` in `core`)*.
 21. `causoryn_get_evidence` — Source file, line span, hash, and analyzer provenance lookup for nodes, edges, and findings.
 22. `causoryn_architecture_timeline` — Sampled multi-revision architectural evolution over read-only git history (`history` profile).
-23. `causoryn_wiki_build` — Projects the published graph snapshot into a deterministic Living Wiki SQLite snapshot (`wiki.dataDbPath`, `wiki` profile).
+23. `causoryn_wiki_build` — Projects the published graph snapshot into a deterministic Living Wiki SQLite snapshot (`wiki.dataDbPath`, `wiki` profile); full or narrow incremental, retains the newest 20 snapshots, records rename aliases.
 24. `causoryn_wiki_get_tree` — Paginated 12-category Living Wiki taxonomy tree with freshness and coverage metadata (`wiki` profile).
-25. `causoryn_wiki_get_page` — Section-paginated Living Wiki page reader with `evidenceRefs` and `sourceRefs` (`wiki` profile).
-26. `causoryn_wiki_search` — Escaped multi-field FTS5 search over Living Wiki pages (`wiki` profile).
+25. `causoryn_wiki_get_page` — Section-paginated Living Wiki page reader with `evidenceRefs` and `sourceRefs`, plus the escaped notes/aliases overlay (`wiki` profile).
+26. `causoryn_wiki_search` — Escaped multi-field FTS5 search over Living Wiki pages with `kinds`, `scope`, `language`, `revision`, and `resolution` filters (`wiki` profile).
 27. `causoryn_wiki_get_links` — Outgoing links, reverse-indexed backlinks, and `brokenLinkDiagnostics` (`wiki` profile).
-28. `causoryn_wiki_get_versions` — Read-only git/snapshot version availability for Living Wiki pages (`wiki` profile).
-29. `causoryn_wiki_diff` — Structural diff (`changedSections`, `coverageDelta`, `contractChanges`) between two Living Wiki snapshots (`wiki` profile).
+28. `causoryn_wiki_get_versions` — Version history over the retained Living Wiki snapshots (newest 20) with per-page content hashes (`wiki` profile).
+29. `causoryn_wiki_diff` — Structural diff (`changedSections`, `coverageDelta`, `contractChanges`) between any two retained Living Wiki snapshots; a pruned or unknown snapshot is `WIKI_REVISION_NOT_AVAILABLE` (`wiki` profile).
+
+Wiki-profile-only addition (not part of the 29 legacy tools and not in `--tool-profile full`): `causoryn_wiki_annotate` — the only Living Wiki tool that writes notes: AI-proposal notes (every note is labelled `AI PROPOSAL` and stored as `verified: false`; `userApproved` is a confirmation flag, not proof of the user's consent) and page aliases in the overlay layer of the data root only (optimistic concurrency, `WIKI_NOTE_CONFLICT`; `list_orphans` lists notes whose page is gone); the workspace stays read-only and notes are never exported or generated into pages. `causoryn_export_documentation` accepts `view: "wiki"` to write the latest wiki as an offline static site (`html` or `markdown`) through the output-directory policy.
 
 ---
 
 ## Envelope Error Codes (`CAUSORYN_TOOL_ERROR_CODES` & Reserved Catalog)
 
-Active envelope error codes exported in `CAUSORYN_TOOL_ERROR_CODES` (15 codes):
+Active envelope error codes exported in `CAUSORYN_TOOL_ERROR_CODES` (17 codes):
 - `WORKSPACE_NOT_AUTHORIZED`
 - `PATH_DENIED`
 - `INDEX_NOT_READY`
@@ -172,17 +174,17 @@ Active envelope error codes exported in `CAUSORYN_TOOL_ERROR_CODES` (15 codes):
 - `INVALID_REVISION`
 - `EXPORT_NOT_ALLOWED`
 - `WIKI_PAGE_NOT_FOUND`
+- `WIKI_REVISION_NOT_AVAILABLE`
+- `WIKI_NOTE_CONFLICT`
 - `CONTRACT_PARSE_FAILED`
 - `UNSUPPORTED_LANGUAGE`
 - `INTERNAL_ERROR`
 
-Reserved catalog identifiers not emitted as envelope errors in `0.5.3` (6 codes; 21 total identifiers):
+Reserved catalog identifiers not emitted as envelope errors in `0.5.3` (4 codes; 21 total identifiers):
 - `UNRESOLVED_FLOW`
 - `STALE_PREFLIGHT`
 - `CANCELLED`
-- `WIKI_REVISION_NOT_AVAILABLE`
 - `WIKI_BROKEN_LINK`
-- `WIKI_NOTE_CONFLICT`
 
 ---
 

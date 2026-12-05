@@ -973,6 +973,11 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
     // düzeltildi. CONTRACT_PARSE_FAILED da TŞ §10.1 sabit kodudur: sprint-5
     // Faz D'de (D2/D3 sözleşme araçları; contracts/spec-* parse/şema
     // reddinin MCP eşlemesi) İLK KEZ kullanıldı — uzantı kodu basılmaz.
+    // WIKI_REVISION_NOT_AVAILABLE ve WIKI_NOTE_CONFLICT de TŞ §10.1 sabit
+    // kodlarıdır (src/errors.ts başlığı); WP4 wiki yüzeyinde İLK KEZ
+    // kullanıldılar: saklanmayan wiki sürümü (causoryn_wiki_diff) ve
+    // causoryn_wiki_annotate'in annotationVersion CAS çakışması. Yeni
+    // uzantı kodu basılmaz; set 15'ten 17'ye çıkar.
     expect([...CAUSORYN_TOOL_ERROR_CODES].sort()).toEqual(
       [
         "WORKSPACE_NOT_AUTHORIZED",
@@ -987,6 +992,8 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
         "INVALID_REVISION",
         "EXPORT_NOT_ALLOWED",
         "WIKI_PAGE_NOT_FOUND",
+        "WIKI_REVISION_NOT_AVAILABLE",
+        "WIKI_NOTE_CONFLICT",
         "CONTRACT_PARSE_FAILED",
         "UNSUPPORTED_LANGUAGE",
         "INTERNAL_ERROR",
