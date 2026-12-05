@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 
+import { fingerprintWorkspaceRestoreState } from "../composition/index.js";
 import type { ServiceDeps } from "../tools/shared/service-deps.js";
 import { resolveHistoryCacheQuota } from "./budgets.js";
 import {
@@ -52,6 +53,13 @@ export interface HistoryCacheOptions {
   /** Retention; default resolveHistoryCacheQuota (environment over the defaults). */
   readonly quota?: HistoryCacheQuota;
   readonly fileSystem?: HistoryCacheFileSystem;
+  /**
+   * Digest of the working tree's restore state for the cache key, read at the
+   * first lookup or store (before the first analysis); default
+   * fingerprintWorkspaceRestoreState. A throw means the state is unknown: no
+   * entry is read or written then.
+   */
+  readonly restoreFingerprint?: (canonicalRoot: string) => string;
 }
 
 /** A cache hit; `stale` marks an analysis the current toolchain could improve. */
@@ -69,6 +77,11 @@ export interface HistoryCache {
   readonly lookup: (commitSha: string) => Promise<CachedCommitAnalysis | undefined>;
   /** Stores an analysis; returns false when it could not be written (logged). */
   readonly store: (commitSha: string, analysis: CommitContentAnalysis) => Promise<boolean>;
+  /**
+   * Why this cache reads and writes nothing in this call (the working tree's
+   * restore state is unknown, so no entry could be keyed), or undefined.
+   */
+  readonly unavailableReason: () => string | undefined;
 }
 
 /**
@@ -92,8 +105,8 @@ export function openHistoryCache(
   const dataDir = path.dirname(path.resolve(dataDbPath));
   const dir = path.join(dataDir, HISTORY_DIR_NAME);
   const sourceIdentity = historySourceIdentity(workspaceId, canonicalRoot);
-  const cacheKey = historyCacheKey(deps, workspaceId, sourceIdentity);
-  const fileFor = (commitSha: string): string => path.join(dir, `${commitSha}-${cacheKey}.json`);
+  const restoreFingerprintOf = options.restoreFingerprint ?? fingerprintWorkspaceRestoreState;
+  const fileFor = (commitSha: string, cacheKey: string): string => path.join(dir, `${commitSha}-${cacheKey}.json`);
 
   // One line per distinct problem and cache handle (a call looks up several points).
   const logged = new Set<string>();
@@ -101,6 +114,26 @@ export function openHistoryCache(
     if (logged.has(message)) return;
     logged.add(message);
     deps.logger(message);
+  };
+
+  // The key covers the restore state; it is read once per handle, at the first use, so an
+  // analysis is stored under the state it started in (a later restore changes the key).
+  let memoizedKey: string | null | undefined;
+  let unavailable: string | undefined;
+  const currentCacheKey = (): string | undefined => {
+    if (memoizedKey === undefined) {
+      try {
+        memoizedKey = historyCacheKey(deps, workspaceId, sourceIdentity, restoreFingerprintOf(canonicalRoot));
+      } catch (error) {
+        logOnce(
+          `history: the restore state of the workspace could not be read, so the history cache is not used: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        unavailable =
+          "the working tree's restore state could not be read within its limits, so analyzed commits are not cached (see the server log)";
+        memoizedKey = null;
+      }
+    }
+    return memoizedKey ?? undefined;
   };
 
   /**
@@ -274,7 +307,9 @@ export function openHistoryCache(
     if (!COMMIT_SHA_PATTERN.test(commitSha)) return undefined;
     const verified = await verifyDir();
     if (verified === undefined) return undefined;
-    const file = fileFor(commitSha);
+    const cacheKey = currentCacheKey();
+    if (cacheKey === undefined) return undefined;
+    const file = fileFor(commitSha, cacheKey);
     let entryStat: HistoryCacheStat;
     try {
       entryStat = await fileSystemLstat(file);
@@ -325,6 +360,8 @@ export function openHistoryCache(
       deps.logger(`history: refusing to cache an entry for a value that is not a commit SHA: ${JSON.stringify(commitSha.slice(0, 80))}`);
       return false;
     }
+    const cacheKey = currentCacheKey();
+    if (cacheKey === undefined) return false;
     // The data directory is checked before anything is created in it.
     if ((await usableDirIdentity(dataDir, false)) === undefined) {
       deps.logger(`history: the data directory is not usable for the history cache: ${dataDir}`);
@@ -353,6 +390,7 @@ export function openHistoryCache(
       fileCount: analysis.fileCount,
       skippedFiles: analysis.skippedFiles,
       degradedWorkers: analysis.degradedWorkers,
+      buildInputNotes: analysis.buildInputNotes,
       contentSet: analysis.contentSet,
     };
     const json = JSON.stringify(entry);
@@ -363,7 +401,7 @@ export function openHistoryCache(
       );
       return false;
     }
-    const file = fileFor(commitSha);
+    const file = fileFor(commitSha, cacheKey);
     const temporary = path.join(
       dir,
       `.${path.basename(file)}.${String(process.pid)}.${randomBytes(8).toString("hex")}.tmp`,
@@ -394,5 +432,5 @@ export function openHistoryCache(
     return true;
   };
 
-  return { lookup, store };
+  return { lookup, store, unavailableReason: () => unavailable };
 }

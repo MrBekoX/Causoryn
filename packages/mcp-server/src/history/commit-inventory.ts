@@ -3,7 +3,7 @@ import path from "node:path";
 import { sha256Hex, utf8Encode } from "@causoryn/domain";
 import { GraphRepositoryError } from "@causoryn/domain/ports";
 import { TIMELINE_SNAPSHOT_BLOB_PATH } from "@causoryn/graph";
-import type { InventoryEntry } from "@causoryn/indexing";
+import { isBuildInputPath, type InventoryEntry } from "@causoryn/indexing";
 import {
   compileIgnoreRuleSet,
   IGNORE_MATCH_WORK_BUDGET,
@@ -80,14 +80,24 @@ export function pathRuleFilter(
  * HistoryBudgetError when `meter` stops the analysis (a byte budget, or the
  * deadline: checked between tree entries and blob reads; a git process
  * killed by its deadline-bounded timeout is reported as the deadline).
+ *
+ * `buildInputPaths` are the tree's regular blobs (no symlink, no gitlink, a
+ * path the read API accepts) the analyzers treat as build/project files
+ * (isBuildInputPath), sorted: the analyzers read those regardless of the
+ * ignore rules, so they are listed before the ignore rules apply; the content
+ * is read by readCommitBuildInputs.
  */
 export async function collectCommitInventory(
-  deps: ServiceDeps,
+  deps: Pick<ServiceDeps, "policy">,
   canonicalRoot: string,
   commitSha: string,
   maxFiles: number,
   meter: CommitAnalysisMeter,
-): Promise<{ readonly entries: InventoryEntry[]; readonly skippedFiles: number }> {
+): Promise<{
+  readonly entries: InventoryEntry[];
+  readonly skippedFiles: number;
+  readonly buildInputPaths: string[];
+}> {
   meter.checkDeadline();
   let tree: Awaited<ReturnType<typeof readGitTree>>;
   try {
@@ -103,6 +113,7 @@ export async function collectCommitInventory(
   const ignoreWork = { steps: 0, budgetDenials: 0 };
   const ruleOf = pathRuleFilter(deps.policy.config, ignoreWork);
   const candidates: string[] = [];
+  const buildInputPaths: string[] = [];
   let skippedFiles = 0;
   let visited = 0;
   let stepsAtYield = 0;
@@ -124,6 +135,7 @@ export async function collectCommitInventory(
       skippedFiles += 1;
       continue;
     }
+    if (isBuildInputPath(entry.path)) buildInputPaths.push(entry.path);
     // Ignore rules and extension filter on the commit's own path: such a file
     // is not part of the inventory in any checkout, so it is left out silently.
     // A path the ignore rules cannot decide within their budget is reported.
@@ -200,5 +212,6 @@ export async function collectCommitInventory(
   return {
     entries: read.filter((entry): entry is InventoryEntry => entry !== undefined),
     skippedFiles,
+    buildInputPaths: buildInputPaths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
   };
 }

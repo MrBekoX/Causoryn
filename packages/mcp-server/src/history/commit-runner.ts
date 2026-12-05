@@ -1,6 +1,7 @@
 import { GraphRepositoryError } from "@causoryn/domain/ports";
 import type { CompareContentSet } from "@causoryn/graph";
 import {
+  buildInputNotesOf,
   IndexingError,
   InventoryAnalysisWorkerError,
   runInventoryAnalysisInWorker,
@@ -8,6 +9,7 @@ import {
 
 import { resolveDefaultWorkerEntryPath } from "../composition/index.js";
 import type { ServiceDeps } from "../tools/shared/service-deps.js";
+import { readCommitBuildInputs } from "./commit-build-inputs.js";
 import { collectCommitInventory } from "./commit-inventory.js";
 import {
   COMMIT_SHA_PATTERN,
@@ -94,6 +96,15 @@ export async function analyzeCommitContentSet(
   const maxFiles = deps.config.index.maxFiles;
   const inventory = await collectCommitInventory(deps, canonicalRoot, commitSha, maxFiles, meter);
   meter.checkDeadline();
+  // The build files the analyzers read (project files, package.json) come from the commit too.
+  const buildInputs = await readCommitBuildInputs({
+    canonicalRoot,
+    commitSha,
+    candidates: inventory.buildInputPaths,
+    inventory: inventory.entries,
+    meter,
+  });
+  meter.checkDeadline();
   const fileCount = inventory.entries.length;
   const heapMb = meter.workerHeapMb;
   const controller = new AbortController();
@@ -125,6 +136,7 @@ export async function analyzeCommitContentSet(
         policyConfig: deps.policy.config,
         limits: { maxFiles },
         entries: inventory.entries,
+        buildInputs: buildInputs.files,
         fixedClockIso: deps.clock(),
       },
       {
@@ -166,6 +178,7 @@ export async function analyzeCommitContentSet(
   }
   const contentSet = JSON.parse(result.contentSetJson) as CompareContentSet;
   const degradedWorkers = degradedWorkersOf(result.analyzerFingerprint);
+  const buildInputNotes = buildInputNotesOf([...buildInputs.notes, ...result.buildInputNotes]);
   deps.logger(
     `history: commit ${commitSha} analyzed from git objects: ${String(fileCount)} file(s), state ${result.state}, ${String(result.warningCount)} warning(s)${degradedWorkers.length === 0 ? "" : `, worker(s) that could not run: ${degradedWorkers.join(", ")}`}`,
   );
@@ -175,6 +188,7 @@ export async function analyzeCommitContentSet(
     fileCount,
     skippedFiles: inventory.skippedFiles,
     degradedWorkers,
+    buildInputNotes,
   };
 }
 

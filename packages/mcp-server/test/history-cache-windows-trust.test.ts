@@ -42,6 +42,7 @@ const ANALYSIS: CommitContentAnalysis = {
   fileCount: 1,
   skippedFiles: 0,
   degradedWorkers: [],
+  buildInputNotes: [],
   contentSet: {
     nodes: [{ kind: "Function", qualifiedName: "alpha", relativePath: "src/a.ts", signature: "alpha(): number" }],
     edges: [],
