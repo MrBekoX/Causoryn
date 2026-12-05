@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -164,7 +164,8 @@ describe("noData reasons are fixed text (SEC-7)", { timeout: 120_000 }, () => {
     const extras = await buildWikiExtras({
       deps: pair.context as unknown as ServiceDeps,
       workspaceId: "default",
-      canonicalRoot: root,
+      // Production passes the authorized, realpath-resolved root (macOS tmpdir is a symlink).
+      canonicalRoot: realpathSync.native(root),
       snapshot: snapshot as NonNullable<typeof snapshot>,
       currentRevision: "r1",
     });
