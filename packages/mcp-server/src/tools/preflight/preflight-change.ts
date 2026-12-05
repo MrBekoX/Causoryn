@@ -10,12 +10,18 @@ import { createSourceRevisionReader } from "../../composition/index.js";
 import { buildEnvelope, type Envelope } from "../../envelope.js";
 import { ContractClassificationSchema } from "../contracts/shared.js";
 import { coverageOf, envelopeStatusOf, staleWarningOf } from "../shared/coverage.js";
+import { guardPreflightCoverageParams } from "../shared/cross-mode-guards.js";
 import {
   requireAuthorizedWorkspace,
   requireSnapshot,
   resolveEnvelopeSnapshot,
   type VerificationServiceDeps,
 } from "../shared/service-deps.js";
+import {
+  COVERAGE_BOUND_PLAN_LIMITATION,
+  CoverageReportsInputSchema,
+  loadCoverageReports,
+} from "./coverage-input.js";
 import {
   testPlanDataOf,
   TestPlanDataSchema,
@@ -35,6 +41,7 @@ export const PreflightChangeInputSchema = z.strictObject({
   maxPaths: z.number().int().positive().optional(),
   maxNodes: z.number().int().positive().optional(),
   maxDisambiguationCandidates: z.number().int().positive().optional(),
+  coverageReports: CoverageReportsInputSchema.optional(),
 });
 
 const PreflightManifestDataSchema = z.strictObject({
@@ -106,6 +113,7 @@ export async function preflightChange(
   requestId: string,
   input: z.infer<typeof PreflightChangeInputSchema>,
 ): Promise<Envelope> {
+  guardPreflightCoverageParams(input);
   const workspaceId = input.workspaceId ?? deps.config.workspaceId;
   const root = requireAuthorizedWorkspace(deps, workspaceId);
   const read =
@@ -116,12 +124,17 @@ export async function preflightChange(
   const revision = await createSourceRevisionReader().resolveSourceRevision(root);
 
   const hostLimitations: string[] = [...revision.limitations];
+  const coverageWarnings: string[] = [];
   let plan: TestPlanResult | undefined;
   if (input.includeTestPlan !== false) {
+    const coverage = await loadCoverageReports(deps, root, input.coverageReports);
+    coverageWarnings.push(...coverage.warnings);
+    if (coverage.reports.length > 0) hostLimitations.push(COVERAGE_BOUND_PLAN_LIMITATION);
     plan = runPreflight(deps.logger, () =>
       deriveTestPlanCore(read.snapshot, {
         ...(input.targetSymbols === undefined ? {} : { changedSymbols: input.targetSymbols }),
         ...(input.targetFiles === undefined ? {} : { changedFiles: input.targetFiles }),
+        ...(coverage.reports.length === 0 ? {} : { coverage: coverage.reports }),
       }),
     );
   } else {
@@ -176,7 +189,7 @@ export async function preflightChange(
 
   deps.preflightStore?.put(manifest);
 
-  const warnings = staleWarningOf(read);
+  const warnings = [...staleWarningOf(read), ...coverageWarnings];
   if (manifest.requiresDisambiguation) {
     warnings.push(
       `${String(manifest.candidateTargets.length)} target(s) could not be linked to a single symbol; candidateTargets are only candidates and are not resolved automatically`,

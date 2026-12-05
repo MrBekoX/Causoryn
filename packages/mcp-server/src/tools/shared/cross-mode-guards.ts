@@ -69,6 +69,28 @@ export function guardContractsParams(args: Args): void {
   ]);
 }
 
+/** A stored plan (preflightId) is content-addressed and carries no coverage reports. */
+export function guardDeriveTestPlanParams(args: Args): void {
+  if (args["preflightId"] === undefined) return;
+  rejectUnusedParameters("causoryn_derive_test_plan", "with preflightId", args, [
+    {
+      params: ["coverageReports"],
+      appliesTo: "changeSet calls (a stored plan is content-addressed and carries no coverage)",
+    },
+  ]);
+}
+
+/** Coverage reports feed the test plan, so a preflight that derives none cannot take them. */
+export function guardPreflightCoverageParams(args: Args): void {
+  if (args["includeTestPlan"] !== false) return;
+  rejectUnusedParameters("causoryn_preflight_change", "when no test plan is derived", args, [
+    {
+      params: ["coverageReports"],
+      appliesTo: "calls that derive a test plan (include with test-plan, or includeTestPlan not false)",
+    },
+  ]);
+}
+
 /** The three call shapes of causoryn_preflight_change. */
 export type PreflightShape = "test-plan-only" | "impact-only" | "full";
 
@@ -112,6 +134,7 @@ const PREFLIGHT_TEST_PLAN_ONLY: UnusedParameterRule = {
 };
 const PREFLIGHT_FULL_ONLY_PARAMS = [
   "baseSnapshot",
+  "coverageReports",
   "includeContracts",
   "includeTestPlan",
   "maxDisambiguationCandidates",

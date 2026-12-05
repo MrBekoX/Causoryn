@@ -1198,7 +1198,7 @@ describe("causoryn_trace_business_flow", { timeout: 60_000 }, () => {
 /* ------------------------------------------------------------------ */
 
 describe("causoryn_derive_test_plan", { timeout: 60_000 }, () => {
-  it("pozitif: TESTS kenarlı değişen sembol doğrudan direct aday üretir; çalıştırma iddiası taşımaz", () => {
+  it("pozitif: TESTS kenarlı değişen sembol doğrudan direct aday üretir; çalıştırma iddiası taşımaz", async () => {
     const context = makeContext(ORDERS_FIXTURE, { autoIndex: false });
     try {
       const changed: ManualNodeSpec = {
@@ -1217,7 +1217,7 @@ describe("causoryn_derive_test_plan", { timeout: 60_000 }, () => {
         [changed, test],
         [{ kind: "TESTS", from: test, to: changed, resolution: "verified" }],
       );
-      const envelope = deriveTestPlan(context, "req-tp-direct", {
+      const envelope = await deriveTestPlan(context, "req-tp-direct", {
         changeSet: { changedSymbols: ["OrdersService.create"] },
       });
       expect(envelope.status).toBe("ok");
@@ -1282,13 +1282,13 @@ describe("causoryn_derive_test_plan", { timeout: 60_000 }, () => {
     }
   });
 
-  it("unknown: çözülemeyen değişen sembol unresolvedSymbols'da raporlanır (uydurma aday yok); determinizm: aynı girdi aynı planId", () => {
+  it("unknown: çözülemeyen değişen sembol unresolvedSymbols'da raporlanır (uydurma aday yok); determinizm: aynı girdi aynı planId", async () => {
     const args = { changeSet: { changedSymbols: ["NoSuch.Changed.Symbol"] } };
     const first = makeContext();
-    const envelopeOne = deriveTestPlan(first, "req-tp-unknown-1", args);
+    const envelopeOne = await deriveTestPlan(first, "req-tp-unknown-1", args);
     first.close();
     const second = makeContext();
-    const envelopeTwo = deriveTestPlan(second, "req-tp-unknown-2", args);
+    const envelopeTwo = await deriveTestPlan(second, "req-tp-unknown-2", args);
     second.close();
     for (const envelope of [envelopeOne, envelopeTwo]) {
       expect(envelope.status).toBe("ok");
