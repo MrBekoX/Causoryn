@@ -156,7 +156,7 @@ Paketlenmiş `packages/causoryn/.zcode-plugin/plugin.json`, skill'leri taşır (
 
 | Profil | Ekledikleri |
 |---|---|
-| `wiki` | 7 `causoryn_wiki_*` aracı |
+| `wiki` | 8 `causoryn_wiki_*` aracı (not ve alias yazan `causoryn_wiki_annotate` dahil) |
 | `history` | `causoryn_compare_architecture`, `causoryn_architecture_timeline` |
 | `full` | 29 legacy aracın tamamı ile `causoryn_status`, `causoryn_trace`, `causoryn_contracts` (32 araç); yerini yenisine bırakan legacy araçlar deprecation notu taşır |
 
