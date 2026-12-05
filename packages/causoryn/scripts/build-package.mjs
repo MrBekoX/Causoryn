@@ -829,7 +829,7 @@ export function stageCausorynPackage(options = {}) {
   writeFileSync(pkgManifestPath, `${JSON.stringify(pkgManifestObj, null, 2)}\n`, "utf8");
 
   // 2) TypeScript lib*.d.ts -> packages/causoryn/dist/typescript-lib/
-  stageTypeScriptLib({
+  const dtsFiles = stageTypeScriptLib({
     repoRoot,
     destDirs: [path.join(pkgDistDir, TYPESCRIPT_LIB_DIR_NAME)],
     label: "[build:package]",
