@@ -126,6 +126,7 @@ public static partial class WorkerAnalyzer
             record.Test = new TestInfo(detection.Resolution, detection.Candidates);
         }
 
+        record.Declarations.Add(method);
         registry[symbol] = record;
         if (symbol.PartialDefinitionPart is { } definition)
         {

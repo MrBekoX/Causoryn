@@ -251,6 +251,7 @@ public static partial class WorkerAnalyzer
         memberName = CapText(memberName);
         var qualifiedName = MemberQualifiedName(ownerQualifiedName, memberName);
         var record = assembler.EnsureNode(kind, qualifiedName, entry.RelativePath, null);
+        record.Declarations.Add(declaration);
         var symbol = declaration switch
         {
             MethodDeclarationSyntax m => (ISymbol?)model.GetDeclaredSymbol(m),
@@ -281,6 +282,7 @@ public static partial class WorkerAnalyzer
         var ownerDisplay = CapText(symbol?.ContainingType?.ToDisplayString() ?? "Program");
         var qualifiedName = MemberQualifiedName(ownerDisplay, localFunction.Identifier.ValueText);
         var record = assembler.EnsureNode("Function", qualifiedName, entry.RelativePath, null);
+        record.Declarations.Add(localFunction);
         if (symbol is not null)
         {
             registry[symbol] = record;

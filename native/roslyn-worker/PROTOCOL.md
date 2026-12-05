@@ -197,7 +197,7 @@ Analiz tamamlandığında:
   "id": "fixture-orders-1",
   "protocolVersion": "1",
   "status": "ready",
-  "worker": { "analyzerId": "roslyn-worker", "analyzerVersion": "0.1.0" },
+  "worker": { "analyzerId": "roslyn-worker", "analyzerVersion": "0.2.0" },
   "capabilities": {
     "astParse": true, "symbolResolution": true, "containsEdges": true,
     "callEdges": true, "importEdges": true,
@@ -285,7 +285,68 @@ Analiz tamamlandığında:
 - `attributes` — File: `sourceHash` (UTF-8 SHA-256, 64 hex); Endpoint:
   `method` + `path` (önde `/` ile, ör. `"/api/Orders/{id}"`); Test:
   `framework` (`xunit` | `nunit` | `mstest`; yalnızca ad kuralıyla tanınan ve
-  birden çok çerçeveye uyabilen öznitelikte `unknown`).
+  birden çok çerçeveye uyabilen öznitelikte `unknown`); Function / Method / Test:
+  gövdesi olan bildirimlerde `cyclomatic` (aşağıdaki "Cyclomatic complexity"
+  bölümü; Test'te `framework` yanında).
+
+### Cyclomatic complexity — `attributes.cyclomatic` (additive, `AnalyzerVersion` 0.2.0)
+
+Every `Function`, `Method` and `Test` node whose declaration has a body carries
+`attributes.cyclomatic`, a JSON integer `1 <= n <= 100000`: `1 + D`, where D is
+the number of decision points inside the node's own body (the table below,
+shared by all analyzers). A pure function of the source text, identical on every
+platform. A client that ignores the field keeps working; the version bump
+(`roslyn-worker@0.2.0`, csproj `Version`, and `CSHARP_ROSLYN_ADAPTER_VERSION`)
+makes an earlier snapshot, which lacks the metric, stale in the analyzer
+fingerprint.
+
+Counted, once per occurrence: `if` (each `else if` is an `if` of its own);
+the conditional expression `?:`; `for`, `foreach` (also with a deconstruction),
+`while`, `do`; every `case` label of a switch statement (stacked labels each
+count; `default:` and the discard `case _:` add nothing); every switch
+expression arm except the discard `_` arm; every `when` clause (of a case label
+or an arm, also on a discard); every `catch` clause and every `catch ... when`
+filter (+1 more); `&&` and `||`. Not counted: `??`, `??=`, `?.`, `finally`,
+`try`, `using`, `lock`, `await`, `yield`, `is` / `and` / `or` / `not` patterns
+and every other expression.
+
+A declaration without a body carries **no** key (never 0): interface members,
+`abstract` and `extern` methods and properties, the defining part of a `partial`
+method, auto-properties (`{ get; set; }`, also with an initializer). Expression
+bodies (`=> ...`) and accessor bodies are bodies. Constructor initializers
+(`: base(...)`), field initializers and property initializers lie outside every
+body and are counted by no node. A property is a `Method` node: its value covers
+the expression body or the bodies of all its accessors.
+
+Nested constructs (spec section 3). Separate nodes are the members the
+declaration walk registers (methods, constructors, properties, tests), a local
+function of top-level statements (`Program.<name>` Function node) and a local
+function inside a body that a resolved call targets (the call phase derives its
+`Function` node). The decision points of those belong to them, not to the host.
+Lambdas, anonymous methods and local functions that no resolved call targets
+(no node is emitted for them) count toward the enclosing node. Top-level
+statements themselves belong to no node and are counted nowhere.
+
+A node declared more than once has several bodies, and two cases differ. The
+bodies of a `Method` or `Test` node form one unit (method overloads, the parts
+of a partial method, property accessors, instance and static constructors): the
+value is `1 + the sum of D` over all its declarations that have a body. The
+bodies of a `Function` node (a local function) share the node only by naming:
+it is keyed `<Type>.<name>` (`Program.<name>` for top-level statements) without
+its host method, so same-named local functions of different methods of one type
+(or of different top-level-statement functions) land on one node. Its value is
+the **maximum** of the bodies' own `1 + D`, never the sum, so twenty trivial
+`Helper` locals do not add up to a hotspot. Both rules are order independent
+(addition and maximum are commutative). A local function declared once is
+unaffected. No declaration with a body, no key.
+
+Bounds. The count runs after the call phase, once per declaration, over the
+syntax tree that is already parsed (no second parse), with Roslyn's iterative
+descendant enumeration: a deeply nested expression does not grow the thread
+stack. The work per declaration is limited to 4,000,000 visited syntax nodes and
+counting stops as soon as the value reaches 100000; above either limit the value
+is reported as 100000 with no diagnostic and no error code. The response size
+budget (F9) reserves the length of the attribute when a node is admitted.
 
 ### Edge alanları (domain GraphEdge karşılığı — ID'siz)
 
@@ -295,7 +356,7 @@ Analiz tamamlandığında:
   "from": { "kind": "Method", "qualifiedName": "...OrdersController.GetById", "relativePath": "..." },
   "to":   { "kind": "Method", "qualifiedName": "...OrdersService.GetById", "relativePath": "..." },
   "resolution": "verified",
-  "evidence": [ { "kind": "semantic-symbol", "span": {...}, "analyzerId": "roslyn-worker", "analyzerVersion": "0.1.0", "rationale": "..." } ],
+  "evidence": [ { "kind": "semantic-symbol", "span": {...}, "analyzerId": "roslyn-worker", "analyzerVersion": "0.2.0", "rationale": "..." } ],
   "ambiguity": { "candidates": ["HttpGet"], "reason": "..." }
 }
 ```
@@ -319,7 +380,7 @@ Analiz tamamlandığında:
   "kind": "semantic-symbol",
   "span": { "relativePath": "...", "startLine": 31, "endLine": 31, "sourceHash": "<sha256-hex>" },
   "analyzerId": "roslyn-worker",
-  "analyzerVersion": "0.1.0",
+  "analyzerVersion": "0.2.0",
   "rationale": "CALLS: ... Roslyn semantic model ile ... sembolüne çözümlendi (verified)."
 }
 ```
@@ -442,7 +503,7 @@ olmayan controller'da endpoint üretilmez + uyarı).
 - `protocolVersion` istekte opsiyoneldir; mevcutsa `"1"` olmalıdır.
   Desteklenen sürüm desteklenmiyorsa `INVALID_ARGUMENT` döner.
 - Yanıt her zaman `protocolVersion: "1"` taşır; `worker.analyzerVersion`
-  csproj `<Version>0.1.0</Version>` ile senkron tutulur ve
+  csproj `<Version>0.2.0</Version>` ile senkron tutulur ve
   `Evidence.analyzerVersion`'a yazılır.
 - Kırılabilir değişiklik (alan adı/anlamsal değişim) → sürüm artışı; yeni
   alan eklemek sürüm artışı gerektirmez.
