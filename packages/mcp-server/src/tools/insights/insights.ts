@@ -1,8 +1,10 @@
 import {
   analyzeDependencyUsage,
+  findComplexityHotspots,
   findDeadCode,
   previewRename,
   previewSafeDelete,
+  type ComplexityOptions,
   type DeadCodeOptions,
   type DependencyOptions,
   type RenameOptions,
@@ -24,6 +26,7 @@ import {
   DEPENDENCY_DEFAULT_MAX_FINDINGS,
   INSIGHT_LISTED_ITEMS_CEILING,
   MAX_UNMATCHED_ENTRY_CHARS,
+  type ComplexityDataSchema,
   type DeadCodeDataSchema,
   type DeletePreviewDataSchema,
   type DependenciesDataSchema,
@@ -48,6 +51,11 @@ const DELETE_NOTICE =
   "Preview only: nothing is deleted. no_known_usage means the graph found no usage, which is not a guarantee: dynamic use, reflection, framework wiring and consumers outside this workspace are invisible to it.";
 const NO_MANIFEST_WARNING =
   "no supported manifest (package.json, *.csproj, pyproject.toml, requirements*.txt, go.mod, Cargo.toml) could be read; dependency usage was not evaluated";
+const COMPLEXITY_NOTICE =
+  "Cyclomatic complexity is a metric, not a quality verdict: it counts decision points (1 plus branches, loops, case labels, catch clauses and short-circuit operators) in a function's own body, and a high value is a prompt to look, not a defect. Counting rules per language are in docs/language-analyzers.md.";
+/** Fixed text: the count of affected functions is in `totals.functionsWithoutMetric`. */
+export const COMPLEXITY_NO_METRIC_WARNING =
+  "some functions, methods or tests in scope have no cyclomatic value (declarations without a body, a language whose analyzer does not count it, or a snapshot built before the metric existed); they are counted in totals.functionsWithoutMetric and never listed as a zero, so re-index the workspace to refresh the snapshot";
 
 const RESOLVED_RENAME_STATUSES = ["ok", "invalid-name", "unsupported-kind", "conflicting"] as const;
 type ResolvedRenameStatus = (typeof RESOLVED_RENAME_STATUSES)[number];
@@ -276,6 +284,31 @@ function deletePreview(ctx: Context): Envelope {
   return finishInsightsEnvelope(ctx, data, truncationWarning("site", result.truncatedBy));
 }
 
+function complexity(ctx: Context): Envelope {
+  const { input } = ctx;
+  const options: ComplexityOptions = {
+    ...(input.minCyclomatic === undefined ? {} : { minCyclomatic: input.minCyclomatic }),
+    ...(input.maxResults === undefined ? {} : { maxResults: input.maxResults }),
+    ...(input.scope === undefined ? {} : { scope: input.scope }),
+  };
+  const result = runInsights(ctx.deps.logger, () => findComplexityHotspots(ctx.read.snapshot, options));
+  const data: DataOf<typeof ComplexityDataSchema> = {
+    mode: "complexity",
+    snapshotId: result.snapshotId,
+    notice: COMPLEXITY_NOTICE,
+    rows: result.rows,
+    totals: result.totals,
+    truncated: result.truncated,
+    truncatedBy: result.truncatedBy,
+    limits: result.limits,
+  };
+  const warnings = [
+    ...(result.totals.functionsWithoutMetric > 0 ? [COMPLEXITY_NO_METRIC_WARNING] : []),
+    ...truncationWarning("complexity", result.truncatedBy),
+  ];
+  return finishInsightsEnvelope(ctx, data, warnings);
+}
+
 /**
  * `causoryn_insights`: graph insights over the latest published snapshot. Read-only:
  * the only file reads are the bounded manifest reads of `readWorkspaceManifests`.
@@ -297,5 +330,7 @@ export async function insightsTool(
       return renamePreview(ctx);
     case "delete_preview":
       return deletePreview(ctx);
+    case "complexity":
+      return complexity(ctx);
   }
 }

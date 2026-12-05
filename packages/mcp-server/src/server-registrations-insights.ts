@@ -25,7 +25,7 @@ export function buildInsightsRegistrations(context: CausorynContext): ToolRegist
       name: "causoryn_insights",
       title: "Graph Insights",
       description:
-        "Read-only graph analysis with a mode: dead_code (unreferenced symbols and files), dependencies (declared packages versus recorded imports), rename_preview or delete_preview (sites a change would touch). Results are candidates with confidence labels and evidence, never proof; nothing is edited.",
+        "Read-only graph analysis with a mode: dead_code (unreferenced symbols and files), dependencies (declared packages versus recorded imports), rename_preview or delete_preview (sites a change would touch), complexity (cyclomatic hotspots: a metric, not a verdict). Results are candidates with confidence labels and evidence, never proof; nothing is edited.",
       inputSchema: InsightsToolInputSchema,
       outputSchema: envelopeOutputSchema(InsightsDataSchema),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
