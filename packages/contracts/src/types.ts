@@ -19,7 +19,8 @@ export type ContractSourceKind =
   | "asyncapi"
   | "sql"
   | "json-schema"
-  | "protobuf";
+  | "protobuf"
+  | "graphql";
 
 /** TŞ §8 node kataloğundaki sözleşme düğümü türleri. */
 export type ContractNodeKind = "ApiContract" | "EventContract" | "SchemaContract";
@@ -34,12 +35,56 @@ export interface ContractEvidenceSpan {
   readonly endLine: number;
 }
 
-/** Tek bir sözleşme alanı (tablo kolonu, schema property, proto alanı). */
+/** Tek bir sözleşme alanı (tablo kolonu, schema property, proto alanı, GraphQL alanı). */
 export interface ContractProperty {
   readonly name: string;
   readonly type: string;
   readonly required: boolean;
+  /** GraphQL object/interface fields only: the field's arguments (name, type, required = non-null without default). */
+  readonly arguments?: readonly ContractProperty[];
 }
+
+/**
+ * One response of an API operation (OpenAPI: one status code with a content
+ * schema; GraphQL operations: the single `data` result). Consumers READ these
+ * values, so the compatibility directions are the mirror of the request side.
+ */
+export interface ContractResponseShape {
+  /** OpenAPI status code / range / `default`; `data` for a GraphQL operation result. */
+  readonly status: string;
+  /** Last segment of the `$ref` (or the GraphQL named result type). */
+  readonly schemaId?: string;
+  /** Body type: JSON `type` keyword (`array` for collections) or the GraphQL type reference. */
+  readonly bodyType?: string;
+  /**
+   * OpenAPI: the media type the body was read from (`application/json` when it
+   * has a schema, else the alphabetically first one that does). Two sides that
+   * read different media types are not compared property by property.
+   */
+  readonly mediaType?: string;
+  /**
+   * false when the schema body could not be read (external/unresolved `$ref`,
+   * or `allOf`/`oneOf`/`anyOf` composition): no property comparison.
+   */
+  readonly resolved: boolean;
+  /**
+   * true when it is unknown whether the response declares a body schema at all
+   * (a `$ref` response object that cannot be followed): its absence on the other
+   * side is then neither a removal nor an addition.
+   */
+  readonly presenceUnknown?: true;
+  readonly properties: readonly ContractProperty[];
+}
+
+/** GraphQL SDL definition kinds carried on candidates (see graphql-discovery.ts). */
+export type GraphqlDefinitionKind =
+  | "object"
+  | "interface"
+  | "input"
+  | "enum"
+  | "union"
+  | "scalar"
+  | "operation";
 
 /**
  * Bulunan bir sözleşmenin node adayı. `contractId` domain paketinin
@@ -58,8 +103,24 @@ export interface ContractCandidate {
   readonly topic?: string;
   readonly channelDirection?: "publish" | "subscribe";
   readonly requestSchemaId?: string;
+  /**
+   * OpenAPI: the media type the request body was read from (`application/json`
+   * when it has a schema, else the alphabetically first one that does). Two
+   * sides that read different media types are not compared property by property.
+   */
+  readonly requestMediaType?: string;
   readonly payloadSchemaId?: string;
   readonly responseSchemaIds: readonly string[];
+  /**
+   * Response bodies with their properties (OpenAPI responses that carry a
+   * content schema; GraphQL operation result). Absent for formats without a
+   * response side and for candidates built before this field existed.
+   */
+  readonly responses?: readonly ContractResponseShape[];
+  /** AsyncAPI `info.version` of the document the candidate came from (event contract version). */
+  readonly contractVersion?: string;
+  /** GraphQL only: which SDL construct produced the candidate. */
+  readonly graphqlKind?: GraphqlDefinitionKind;
   readonly properties: readonly ContractProperty[];
   readonly requiredPropertyNames: readonly string[];
   /** Yerel dosya içinde çözümlenen $ref işaretçileri (sorted, unique). */

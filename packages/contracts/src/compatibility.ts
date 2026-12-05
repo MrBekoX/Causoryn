@@ -4,7 +4,6 @@ import {
   evaluateContractPair,
   firstWins,
   isEndpointCandidate,
-  lineSpan,
   maxClassification,
   sortedMapKeys,
   stableKey,
@@ -14,7 +13,9 @@ import {
   type ContractCompatibilityReport,
   type ContractPairEvaluation,
 } from "./compatibility-pair.js";
-import { compareContractCandidates, compareStrings, sortUnique } from "./order.js";
+import { eventVersionAlignmentFindings } from "./compat-event-version.js";
+import { sqlDiagnosticEvent } from "./compat-sql-events.js";
+import { appendAll, compareContractCandidates, compareStrings, sortUnique } from "./order.js";
 import type {
   ContractCandidate,
   ContractEvidenceSpan,
@@ -43,22 +44,6 @@ export type {
   ContractCompatibilityReport,
   ContractPairEvaluation,
 };
-
-/** sql-discovery.ts'in belgeli diagnostic kodlarından kural eşlemesi. */
-const SQL_DIAGNOSTIC_RULES: ReadonlyMap<
-  string,
-  { readonly ruleId: string; readonly classification: ContractCompatibilityClassification }
-> = new Map([
-  ["contracts/sql-drop-column", { ruleId: "column-dropped", classification: "breaking_candidate" }],
-  ["contracts/sql-rename-column", { ruleId: "column-renamed", classification: "unknown" }],
-  ["contracts/sql-rename-table", { ruleId: "table-renamed", classification: "unknown" }],
-]);
-
-/** sql-discovery.ts mesaj biçimi: "ALTER TABLE <table> <action> ...". */
-const SQL_TABLE_NAME_PATTERN = /^ALTER\s+TABLE\s+([A-Za-z_][\w$]*)/iu;
-/** "DROP COLUMN <name>" / "RENAME COLUMN <from> TO <to>" kolon adı yakalama. */
-const SQL_DROP_COLUMN_PATTERN = /DROP\s+(?:COLUMN\s+)?([A-Za-z_][\w$]*)/iu;
-const SQL_RENAME_COLUMN_PATTERN = /RENAME\s+(?:COLUMN\s+)?([A-Za-z_][\w$]*)\s+TO\s+([A-Za-z_][\w$]*)/iu;
 
 function evaluateEndpointRemoval(
   candidate: ContractCandidate,
@@ -267,42 +252,40 @@ export function checkContractCompatibility(
   const byMatchKey = new Map<string, ContractPairEvaluation>();
   for (const evaluation of evaluations) byMatchKey.set(evaluation.matchKey, evaluation);
 
+  // Findings are collected per host table first and each host evaluation is
+  // rebuilt ONCE (sort + max classification once), so thousands of ALTER TABLE
+  // statements on one table cost O(k log k), not O(k^2 log k).
+  const sqlFindingsByHost = new Map<string, ContractCompatibilityFinding[]>();
   for (const diagnostic of target.diagnostics) {
-    const rule = SQL_DIAGNOSTIC_RULES.get(diagnostic.code);
-    if (rule === undefined) continue;
-    const propertyMatch =
-      rule.ruleId === "column-dropped"
-        ? SQL_DROP_COLUMN_PATTERN.exec(diagnostic.message)
-        : SQL_RENAME_COLUMN_PATTERN.exec(diagnostic.message);
-    const property = propertyMatch?.[1];
-    const tableMatch = SQL_TABLE_NAME_PATTERN.exec(diagnostic.message);
-    const finding: ContractCompatibilityFinding = {
-      ruleId: rule.ruleId,
-      classification: rule.classification,
-      summary:
-        rule.ruleId === "column-dropped"
-          ? `${diagnostic.message} — dropping a DB column is a candidate impact for consumers`
-          : `${diagnostic.message} — renames are not classified; unknown (no fabricated verdict)`,
-      ...(property === undefined ? {} : { property }),
-      evidence: [lineSpan(diagnostic)],
-    };
-
-    const table = tableMatch?.[1];
-    const matchKey = table === undefined ? undefined : `sql SchemaContract table:${table}`;
-    const host = matchKey === undefined ? undefined : byMatchKey.get(matchKey);
-    if (host === undefined) {
+    const event = sqlDiagnosticEvent(diagnostic);
+    if (event === undefined) continue;
+    const finding = event.finding;
+    const matchKey = event.table === undefined ? undefined : `sql SchemaContract table:${event.table}`;
+    if (matchKey === undefined || !byMatchKey.has(matchKey)) {
       unattachedFindings.push(finding);
       continue;
     }
-    // Çifte bulgu barındıran değerlendirmeyi yeniden kur (readonly kayıtlar).
-    const merged: ContractPairEvaluation = {
-      ...host,
-      findings: [...host.findings, finding].sort(compareFindings),
-      classification: maxClassification([...host.findings, finding]),
-      changeKind: "modified",
-    };
-    byMatchKey.set(matchKey as string, merged);
+    const collected = sqlFindingsByHost.get(matchKey);
+    if (collected === undefined) sqlFindingsByHost.set(matchKey, [finding]);
+    else collected.push(finding);
   }
+  for (const [matchKey, collected] of sqlFindingsByHost) {
+    const host = byMatchKey.get(matchKey) as ContractPairEvaluation;
+    // Çifte bulgu barındıran değerlendirmeyi yeniden kur (readonly kayıtlar).
+    const findings = [...host.findings];
+    appendAll(findings, collected);
+    findings.sort(compareFindings);
+    byMatchKey.set(matchKey, {
+      ...host,
+      findings,
+      classification: maxClassification(findings),
+      changeKind: "modified",
+    });
+  }
+
+  // Gate 7b (a): producer/consumer of one channel on different version lines
+  // (target discovery; not tied to a single pair).
+  appendAll(unattachedFindings, eventVersionAlignmentFindings(targetSorted));
 
   const finalEvaluations = [...byMatchKey.values()].sort((a, b) =>
     compareStrings(a.matchKey, b.matchKey),

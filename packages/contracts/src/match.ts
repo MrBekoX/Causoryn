@@ -24,7 +24,8 @@ import type {
  *    heuristic (basis name-similarity). Diğer zayıf benzerlik kenar ÜRETMEZ.
  * 4. Kaynak türü sınırı: endpoint↔openapi, producer/consumer↔asyncapi,
  *    table↔sql dışı çiftler eşleşmez (json-schema/protobuf SchemaContract
- *    adayları bu çekirdekte kenar üretmez). TŞ §11'in "schema kimliği"
+ *    ve graphql Schema/ApiContract adayları — QUERY/MUTATION/SUBSCRIPTION
+ *    operasyonları dahil — bu çekirdekte kenar üretmez). TŞ §11'in "schema kimliği"
  *    verified tabanı D1'de henüz ÜRETİLMİYOR: schema-id tabanlı bağlama,
  *    ServiceAnchor'a schemaId alanının eklenmesiyle D2/D3 diliminde
  *    kapanacaktır (bkz. types.ts ServiceAnchor seam notu).
