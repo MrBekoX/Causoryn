@@ -117,12 +117,12 @@ When `rootDir` is provided, `discoverNugetReferenceDirs` (`src/nuget-discovery.t
 - `packageFolders` entries with more than `256` path components (`MAX_PACKAGE_FOLDER_COMPONENTS`) are ignored before probing with a warning.
 - At most `8` usable `packageFolders` entries are inspected per assets file (`MAX_NUGET_PACKAGE_FOLDERS`); remaining entries are skipped with a warning.
 
-## `fp3` `analyzerFingerprint` Ref-Pack Contract
+## `fp4` `analyzerFingerprint` Ref-Pack Contract
 
-Because loaded .NET / ASP.NET Core reference packs affect semantic resolution, `@causoryn/indexing` (`packages/indexing/src/fingerprint.ts`) encodes C# reference-pack state in the pipe-delimited `fp3` fingerprint:
+Because loaded .NET / ASP.NET Core reference packs affect semantic resolution, `@causoryn/indexing` (`packages/indexing/src/fingerprint.ts`) encodes C# reference-pack state in the pipe-delimited `fp4` fingerprint:
 
 ```text
-fp3|<ts-adapter>@<ver>|roslyn-worker@<ver>|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
+fp4|<ts-adapter>@<ver>|roslyn-worker@<ver>|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
 ```
 
 - **`refpack`:** Derived from worker healthy warnings (`reference pack loaded: <pack> <version> (<tfmDir>)`), recording only the leaf `<tfm>` directory name (never an absolute user path). Uses `fallback-corelib` when no ref pack is found, or `unavailable` when discovery metadata is absent.
