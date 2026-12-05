@@ -375,3 +375,54 @@ export type {
   UnownedReason,
 } from "./insights-ownership.js";
 export type { HistoryCommit, HistoryFileChange, InsightLimits } from "./insights-types.js";
+// WP9b graph insights: dead code, manifest vs usage, rename / safe-delete preview.
+export {
+  findDeadCode,
+  DEAD_CODE_LIMIT_CEILINGS,
+  DeadCodeOptionsSchema,
+} from "./insights-dead-code.js";
+export type {
+  DeadCodeCandidate,
+  DeadCodeExclusion,
+  DeadCodeLanguageCoverage,
+  DeadCodeOptions,
+  DeadCodeResult,
+  DeadCodeTruncation,
+  UnmatchedEntry,
+} from "./insights-dead-code.js";
+export {
+  analyzeDependencyUsage,
+  DEPENDENCY_LIMIT_CEILINGS,
+  DependencyOptionsSchema,
+} from "./insights-dependencies.js";
+export type {
+  DependencyEcosystemRow,
+  DependencyFinding,
+  DependencyFindingKind,
+  DependencyOptions,
+  DependencyUsageResult,
+} from "./insights-dependencies.js";
+export type { DependencyTruncation } from "./insights-dependency-types.js";
+export type { DependencySection } from "./insights-manifest-parse.js";
+export {
+  previewRename,
+  previewSafeDelete,
+  REFACTOR_LIMIT_CEILINGS,
+  RenameOptionsSchema,
+  SafeDeleteOptionsSchema,
+} from "./insights-refactor-preview.js";
+export type {
+  RefactorSite,
+  RefactorTarget,
+  RefactorTargetStatus,
+  RefactorTruncation,
+  RenameConflict,
+  RenameFileGroup,
+  RenameOptions,
+  RenamePreviewResult,
+  SafeDeleteImpactSummary,
+  SafeDeleteOptions,
+  SafeDeleteResult,
+  UnlocatedReference,
+} from "./insights-refactor-preview.js";
+export type { InsightConfidence, ManifestFile } from "./insights-graph-shared.js";
