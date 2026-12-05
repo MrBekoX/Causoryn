@@ -311,9 +311,25 @@ export async function assertPartialCloneSupported(
   );
 }
 
+/**
+ * Wording of a git process that was stopped before it finished (its time limit ran out,
+ * or a signal ended it). The code stays `compare/git-command-failed` so existing callers
+ * keep working; callers that must tell a stop from a bad ref or a missing repository
+ * look for this phrase in the message, the same way the byte-budget overflow is
+ * recognised by its `maxBuffer` text. The phrase is pinned by tests that drive a stopped
+ * process through the real launcher.
+ */
+const GIT_PROCESS_STOPPED_PHRASE = "was stopped before it finished";
+
 export function mapGitSpawnError(error: unknown, subcommand: string): GraphRepositoryError {
   if (error instanceof GraphRepositoryError) return error;
-  const candidate = error as { code?: unknown; stderr?: unknown; message?: unknown };
+  const candidate = error as {
+    code?: unknown;
+    stderr?: unknown;
+    message?: unknown;
+    killed?: unknown;
+    signal?: unknown;
+  };
   if (candidate.code === "ENOENT") {
     gitRuntimeCache.clear();
     return new GraphRepositoryError(
@@ -329,6 +345,17 @@ export function mapGitSpawnError(error: unknown, subcommand: string): GraphRepos
       "git refused to read the repository because it is owned by a different user (dubious ownership). " +
         "If you trust it, add it to safe.directory in your global or system git config " +
         "(git config --global --add safe.directory <path>) and retry.",
+    );
+  }
+  // execFile sets `killed` (and `signal`) when its `timeout` expires and it ends the child.
+  // A byte-budget overflow (`ERR_CHILD_PROCESS_STDIO_MAXBUFFER`) is a different failure.
+  const endedBySignal =
+    candidate.killed === true || (typeof candidate.signal === "string" && candidate.signal.length > 0);
+  if (endedBySignal && candidate.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+    return new GraphRepositoryError(
+      "compare/git-command-failed",
+      `git ${subcommand} failed: the git process ${GIT_PROCESS_STOPPED_PHRASE} ` +
+        `(it ran past its time limit or was ended by a signal)${stderr.length > 0 ? `: ${stderr}` : ""}`,
     );
   }
   const detail =
