@@ -2,7 +2,7 @@
 
 > **Dil / Language:** **Türkçe** | [English](en/language-analyzers.md) · [Dokümantasyon Merkezi](README.md)
 >
-> **Durum:** Causoryn 0.5.3'ü yansıtır (1.0 öncesi). İç analizör sürümleri `0.1.0` olarak kalır (bkz. §6).
+> **Durum:** Causoryn 0.5.3'ü ve döngüsel karmaşıklık metriğini (§7) yansıtır (1.0 öncesi). İç analizör sürümleri paket sürümünü değil çıkarım semantiğini izler (bkz. §6.2).
 >
 > **Kaynak modüller:** `packages/indexing/src/{index.ts,index-service.ts,job-manager.ts,inventory.ts,fingerprint.ts}`, `packages/workspace/src/ignore-matcher.ts`, `packages/mcp-server/src/{services.ts,workspace-ignore-discovery.ts}`, `packages/sidecar-ipc/src/index.ts`, `adapters/typescript/src/{analyzer.ts,tsconfig-loader.ts}`, `adapters/{csharp-roslyn,python,go,rust}/src/*`, `native/{roslyn-worker,python-worker,go-worker,rust-worker}`.
 
@@ -18,7 +18,7 @@ Polyglot indeksleme, analizörler arasında aynı kimliği paylaşan yolsuz (pat
 
 | Dil | `analyzerId` (`version`) | Çalışma modeli | `astParse` | `symbolResolution` | `frameworkLinkers` (rotalar ve testler) | Üretilen kenar türleri |
 |---|---|---|---|---|---|---|
-| **TypeScript / JavaScript** | `ts-adapter` (`0.1.0`) | Süreç içi TypeScript Compiler API `5.9.3` (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs`; `allowJs: true`, `checkJs: false`, `jsx: Preserve`) | `L1` | `L2` (`TypeChecker`; ESM + CommonJS; CHA) | `express+nextjs` + genel `<x>.<verb>` rotaları + BDD `Test` düğümleri / `TESTS` kenarları | `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `IMPLEMENTS`, `ROUTES_TO`, `TESTS` |
+| **TypeScript / JavaScript** | `ts-adapter` (`0.2.0`) | Süreç içi TypeScript Compiler API `5.9.3` (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs`; `allowJs: true`, `checkJs: false`, `jsx: Preserve`) | `L1` | `L2` (`TypeChecker`; ESM + CommonJS; CHA) | `express+nextjs` + genel `<x>.<verb>` rotaları + BDD `Test` düğümleri / `TESTS` kenarları | `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `IMPLEMENTS`, `ROUTES_TO`, `TESTS` |
 | **C# / .NET** | `roslyn-worker` (`0.1.0`) | Sidecar: `adapters/csharp-roslyn` ↔ `native/roslyn-worker` (`dotnet exec`) | `L1` | `L2` (Roslyn `SemanticModel`; CHA) | `aspnet-core-route-attributes (L3)` (controller `[Route]`/`[Http*]` + Minimal API `MapGet`/…) | `CONTAINS`, `CALLS`, `IMPORTS`, `INHERITS`, `IMPLEMENTS`, `ROUTES_TO`, `TESTS` (`importEdges: true`; `Test` düğümleri xUnit/NUnit/MSTest özniteliklerinden) |
 | **Python** | `python-worker` (`0.1.0`) | Sidecar: `adapters/python` ↔ `native/python-worker/worker.py` | `L1` | `L2` (sözcüksel/sınıf kapsamı; tür çıkarımı yok) | `decorator-route-pattern (L3)` (FastAPI/Starlette `@app.get`/… + Flask `@app.route`) | `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `ROUTES_TO`, `TESTS` (`importEdges: true`) |
 | **Go** | `go-worker` (`0.1.0`) | Sidecar: `adapters/go` ↔ `native/go-worker/cmd/worker` | `L1` | `heuristic-only (no semantic L2)` (`symbolResolution: false`, `go/types` yok) | `http-router-registration (L3)` (`net/http` `Handle`/`HandleFunc` + gin/echo/chi) | `CONTAINS`, `CALLS`, `ROUTES_TO`, `IMPORTS`, `INHERITS` (struct/interface gömme), `Test` düğümleri + `TESTS` (`importEdges: true`) |
@@ -51,6 +51,7 @@ Go etiketi `heuristic-only (no semantic L2)`, çalışma zamanının döndürdü
 - **Monorepo workspace'leri:** kök içindeki `package.json` manifest'leri (`name`, `exports`, `types`, `main`, `workspaces`; en fazla 256 manifest, tarama derinliği 4), `@scope/pkg` gibi workspace paket importlarının ve subpath export'larının bellek içi workspace kaynaklarına çözümlenmesini sağlar. Kökün dışına kaçan symlink'ler reddedilir. Kök `workspaces` dahil etme ve hariç tutma desenleri tekilleştirilir ve 256 ile sınırlanır (sınırın ötesinde uyarı), desen açılımı 256 manifest adayı bulunduğunda durur ve bir keşif koşusu en çok 2.048 farklı dizin listeler (bütçe bitince tek bir uyarı).
 - **Sınıf Hiyerarşisi Analizi (CHA):** `TypeChecker` ile çözümlenen `INHERITS` (`class A extends B`, `interface X extends Y`) ve `IMPLEMENTS` (`class A implements C`) kenarları; etki analizi ve `causoryn_preflight_change` bu kenarları izler.
 - **Artımlı yeniden kullanım:** artımlı koşumlar önceki `ts.Program`'ı `oldProgram` olarak geçirir ve bunu `file_facts` erken kesme (early cutoff) önbelleğiyle birleştirir (bkz. [Mimari Genel Bakış](architecture.md)).
+- **Döngüsel karmaşıklık:** gövdesi olan `Function`, `Method` ve `Test` node'ları `attributes.cyclomatic` taşır (tanım ve sayım kuralları [§7](#7-döngüsel-karmaşıklık-attributescyclomatic)). Sayım zaten ayrıştırılmış AST üzerinde, diğer tüm fazlardan sonra dosya başına bir kez çalışır; ikinci bir ayrıştırma yapmaz ve hiçbir kenarı değiştirmez. İç içe bir `Function`, `Method` veya `Test` node'u kendi karar noktalarını taşır ve kapsayan node bunları saymaz; iç içe geçen diğer her şey (callback'ler, değişkene bağlı arrow fonksiyonlar için `Handler` node'ları, accessor'lar, constructor'lar, yerel sınıflar) kapsayan node'a sayılır.
 - **Girdi sınırları:** her program kaynak dosyası (paketli `lib*.d.ts` dosyaları hariç) ayrıştırıcı, binder ve checker görmeden önce iteratif bir iç içelik denetiminden geçer. `MAX_SYNTAX_NESTING_DEPTH` (TypeScript'in özyinelemeli işlediği yapılardan 500 düzey: ikili operatörlerden yalnızca `&&`, `||`, `??`, bunların atama biçimleri ve destructuring atamaları sayılır; virgül, düz atama, üs, aritmetik, bitsel ve karşılaştırma zincirleri sayılmaz, bu yüzden tsc/Babel CommonJS çıktısının `exports.a = exports.b = … = void 0` başlığı normal analiz edilir; üye ve çağrı zincirleri ile diğer iç içelikler sayılmaya devam eder) değerinden derin iç içe bir dosya veya ayrıştırması yığını taşıran bir dosya programa boş bir modül olarak ulaşır ve yalnızca dosya düzeyinde, bir `ADAPTER_LIMIT` tanılamasıyla indekslenir (artımlı koşumlarda da); analiz edilen kaynakların dışındaki böyle bir bildirim dosyası yalnızca bir uyarı alır. Type checker oluşturulurken yine de hata fırlatılırsa koşu başarısız olmak yerine her kaynak bir `ADAPTER_INTERNAL` tanılamasıyla dosya düzeyinde indekslenir. 512 karakterden uzun qualified name'ler (`MAX_QUALIFIED_NAME_CHARS`; File node'ları hariç) 200 karakterlik bir baş ve `...<N chars, sha256 <16 hex>>` işaretine kısaltılır; daha kısa adlar ve dolayısıyla mevcut çıktılar değişmez. Dosyaların tamamını yürüyen analiz aşamaları (çağrılar ve route'lar, heritage cümleleri, Express tespiti ve route toplama, `describe` / `it` test çıkarımı) açık bir yığın kullanır; böylece uzun zincirler bir aşamayı da taşıramaz; çok uzun bir virgül veya atama zinciri içeren bir test dosyası, analiz edildiği iş parçacığının yığın boyutu ne olursa olsun `Test` node'larını korur.
 
 ### 2.2 Kökle Sınırlandırılmış `tsconfig.json` / `jsconfig.json` Yükleyicisi (`tsconfig-loader.ts`)
@@ -175,7 +176,7 @@ Dört sidecar adapter'ın tamamı sıfır bağımlılıklı `@causoryn/sidecar-i
 `packages/indexing/src/fingerprint.ts`, kalıcı snapshot'ların ve `file_facts` kayıtlarının araç zinciri veya referans paketi değişiklikleri arasında yeniden kullanılmaması için konumsal `fp4` parmak izini hesaplar:
 
 ```text
-fp4|ts-adapter@0.1.0|roslyn-worker@0.1.0|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
+fp4|ts-adapter@0.2.0|roslyn-worker@0.1.0|refpack=<pack>@<version>@<tfm>;...|refsrc=<source>|opts=<sha256-16>
    [|python-worker@0.1.0|pystate=<status>|pyopts=<sha256-16>]
    [|go-worker@0.1.0|gostate=<status>|goopts=<sha256-16>]
    [|rust-worker@0.1.0|ruststate=<status>|rustopts=<sha256-16>]
@@ -188,13 +189,47 @@ fp4|ts-adapter@0.1.0|roslyn-worker@0.1.0|refpack=<pack>@<version>@<tfm>;...|refs
 - **Incremental koşumlar:** incremental veya değişiklik olmayan bir koşum son snapshot'ı ya da `file_facts` kayıtlarını yeniden kullanmadan önce, kayıtlı parmak izini yazacağı parmak izi ile karşılaştırır; yalnızca worker'ların koşum sırasında ne yaptığına bağlı segmentler (`refpack=`, `refsrc=` ve `*state=` segmentleri) yok sayılır. Şema sürümü, analizör sürümleri ve seçenek karmaları aynı olan bir snapshot ucuz yolları korur (değişiklik yoksa yeniden kullanım, dosya başına early cutoff); başka her snapshot, güncel parmak izi altında tam bir koşumla değiştirilir.
 - **`fp3` (0.3.0) şema yükseltmesi:** 0.3.0'da gerçek TypeScript bildirim span'leri, ESM/CJS modül biçimi algılama ve İngilizce kanıt metinleri analizör çıktısını değiştirdiği için şema öneki `fp2`'den `fp3`'e yükseltildi; önceki derlemelerden kalan kalıcı snapshot'lar ve `file_facts` kayıtları yeniden kullanılmaz, ilk indeksleme tam (full) derleme olarak yapılır.
 
-### 6.2 İç Analizör Sürümleri Neden `0.1.0` Olarak Kalır?
+### 6.2 İç Analizör Sürümleri Çıkarım Semantiğini İzler
 
-Paket ve MCP sunucusu sürümleri sürümlemeyi izler (0.3.0), ancak `ts-adapter`, `roslyn-worker`, `python-worker`, `go-worker` ve `rust-worker` (ve `native/rust-worker/Cargo.toml`) `0.1.0`'da kalır:
+Paket ve MCP sunucusu sürümleri sürümlemeyi izler; analizör sürümleri (`ts-adapter`, `roslyn-worker`, `python-worker`, `go-worker`, `rust-worker` ve `native/rust-worker/Cargo.toml`) ise yalnızca bir analizörün ürettiği çıktı değiştiğinde değişir:
 
 1. `analyzerVersion` her kanıt kaydının (dolayısıyla kanıt kimliklerinin) ve `fp4` parmak izinin bir parçasıdır.
 2. Çıkarım semantiği ve NDJSON `protocolVersion: "1"` değişmemişken yalnızca paketlemeye ilişkin sürümlerde bunu artırmak, kalıcı her grafı geçersiz kılar ve kanıt hash'lerini gereksiz yere değiştirir.
-3. Bu nedenle iç analizör sürümleri, paket sürümünden bağımsız olarak çıkarım semantiğini izler.
+3. Bu nedenle iç analizör sürümleri, paket sürümünden bağımsız olarak çıkarım semantiğini izler. Döngüsel karmaşıklık metriği (§7) böyle bir değişikliktir: `ts-adapter`, `attributes.cyclomatic` eklemeye başlayınca `0.1.0`'dan `0.2.0`'a çıktı; metrik olmadan yazılmış hiçbir snapshot veya `file_facts` kaydı yeniden kullanılmaz ve bir sonraki indeks koşumu her TypeScript/JavaScript dosyasını yeniden analiz eder. Parmak izi şeması `fp4` olarak kalır: sürüm, onun bir segmentidir. Yetenek matrisindeki (§1) sürümler güncel olanlardır.
+
+---
+
+## 7. Döngüsel Karmaşıklık (`attributes.cyclomatic`)
+
+Her analizör aynı metriği, **gövdesi olan** ve ürettiği `Function`, `Method` ve `Test` node'larına ekler. `causoryn_insights` `complexity` modu bunları sıralar ([MCP Araç Sözleşmeleri](tool-contracts.md)); değer bir metriktir, kalite hükmü değildir.
+
+- **Değer:** `1 <= n <= 100000` aralığında bir JSON tam sayısı; `1 + D`, burada `D` o node'un kendi gövdesindeki karar noktası sayısıdır. Değer yalnızca kaynak metnin saf bir fonksiyonudur: aynı dosya her platformda aynı değeri verir. Başka hiçbir öznitelik eklenmez; mevcutlar (örneğin `sourceHash`) değişmez.
+- **Gövde yoksa anahtar yok:** soyut, interface, extern ve yalnızca bildirimden oluşan üyeler, overload imzaları ve varsayılan gövdesi olmayan trait metotları `cyclomatic` anahtarı taşımaz; değer asla `0` veya bir tahmin değildir. `causoryn_insights` bu node'ları (ve bu metriği saymayan bir dilin ya da metrikten önce yazılmış bir snapshot'ın node'larını) `totals.functionsWithoutMetric` içinde sayar ve sabit bir uyarı ekler.
+- **Birden çok gövdeli node:** tek bir birim oluşturan gövdeler (gövdeli overload'lar, accessor'lar, yeniden tanım, birden çok impl bloğundaki aynı adlı metotlar) `1 + D toplamı` verir, tavanla sınırlı. Node'u yalnızca adlandırma yüzünden paylaşan ilgisiz gövdeler kendi `1 + D` değerlerinin **en büyüğünü** verir; böylece hiçbir node kendi gövdelerinden herhangi birinden daha karmaşık görünmez. TypeScript/JavaScript: aynı kapsamda (kaynak dosya, blok, module bloğu, case clause, sınıf gövdesi veya object literal) bildirilen ve aynı nitelikli ada sahip gövdeler yeniden tanımdır ve toplanır (örneğin bir dosyadaki iki `function dup`, bir sınıftaki iki aynı adlı metot ya da bir object literal içindeki iki aynı adlı metot); farklı kapsamlardaki aynı ad (iki fonksiyondaki aynı adlı yerel fonksiyon ya da yerel sınıf, veya adaptörün sahipsiz adlandırdığı, iki ayrı object literal'deki aynı adlı metot) en büyüğünü alır; her `Test` gövdesi kendi başına bir birimdir, yani aynı başlıklı testler en büyüğünü alır.
+- **Tavan ve iş bütçesi:** değeri `100000`'i aşacak veya sayımı gövde başına sabit iş bütçesini aşacak (TypeScript/JavaScript: 2.000.000 gezilen sözdizimi node'u) bir gövde `100000` bildirir; tanı, çökme ve yeni hata kodu yoktur. Sayım analizörün mevcut ayrıştırmasını kullanır; bir dosyayı ikinci kez ayrıştırmaz.
+- **Parmak izi:** çıktısı metrikle genişleyen bir analizör sürüm dizesini yükseltti (§6.2); böylece metriksiz snapshot'lar yeniden kullanılmaz. `cyclomatic`, early cutoff'un kullandığı genel arayüz hash'inin dışındadır: yalnızca değeri değiştiren bir gövde düzenlemesi ona bağlı dosyaları geçersiz kılmaz. Grafik karşılaştırmaları (`causoryn_compare_architecture`, `causoryn_verify_change` grafik farkı) değişen veya yeni eklenen bir `cyclomatic` değerini node'un öznitelik değişikliği olarak bildirir.
+
+**Karar noktaları (her oluşum bir kez sayılır):**
+
+| Yapı | Sayım |
+|---|---|
+| `if` (her `if`, `else if` / `elif` dahil) | +1; yalın `else` bir şey eklemez |
+| koşullu ifade (`a ? b : c`, Python `x if c else y`) | +1 |
+| döngüler: `for`, `for-in` / `for-of` / `foreach`, `while`, `do … while`, Go `for` (her biçim), Rust `loop` / `while` / `while let` / `for` | her biri +1 |
+| Python comprehension / generator `for` yan tümcesi ve her comprehension `if` yan tümcesi | her biri +1 |
+| `case` / `switch` kolu / `match` kolu / Go `select` case'i; varsayılan kol hariç (`default`, yalnızca joker `_` kolu, `case _`) | her biri +1; `if` koruması olan bir kol koruma için +1 daha ekler |
+| `catch` / `except` yan tümcesi | her biri +1; `finally` bir şey eklemez |
+| kısa devre işleçleri `&&`, `||` (TS/JS, C#, Go, Rust) ve Python `and` / `or` | işleç başına +1 (Python `a and b and c` 3 değerli tek bir `BoolOp`'tur: +2) |
+| Rust `if let` / `let … else` | +1 |
+| C# `catch` üzerindeki `when` filtresi / desen `case … when` | +1 |
+
+**Sayılmayanlar:** `?.`, `??`, `??=`, `?:` (Elvis) işleci, Rust `?`, Go `defer` / `go`, `goto` ve etiketler, `break` / `continue` / `return`, `try` / `finally`, yalın `else`. Go `if err != nil` normal bir `if`'tir (+1).
+
+**İç içe gövdeler:** analizörün **kendi metrik node'u** olarak ürettiği iç içe bir fonksiyon, metot, lambda, closure, yerel fonksiyon veya sınıfın içindeki karar noktaları kapsayan node'a değil, o node'a aittir. Böyle bir node olmayan iç içe lambda veya closure içindeki karar noktaları kapsayan node'a sayılır. Tek bir node'da birleşen birden fazla bildirim (bir dosyada aynı qualified name: sloppy-mode yinelenen fonksiyonlar, bir overload kümesi) toplanır: `1 + toplam(D)`.
+
+| Dil | Metriği taşıyan node'lar | Kendi node'u olan iç içe yapılar | Dile özgü notlar |
+|---|---|---|---|
+| **TypeScript / JavaScript** | `Function` (fonksiyon bildirimleri, CommonJS `exports.x = function …`), `Method` (identifier adı olan sınıf, interface ve nesne-literal üyeleri ile fonksiyon tutan ve çağrılan bir sınıf özelliği), `Test` (bir `describe` / `it` / `test` çağrısının callback'i) | Identifier adı olan bir fonksiyon bildirimi veya metot, başka bir fonksiyonun içinde bile olsa, bulunduğu yerde kendi node'udur; bir `Test` callback'i kendi node'udur, bu yüzden testler arasındaki kod hiçbir node'a ait değildir | Callback'ler ve değişkene bağlı arrow fonksiyonlar (`Handler` node'ları metrik taşımaz) kapsayan node'a sayılır; accessor'lar, constructor'lar ve static blokları da öyle; tek başına bir `Handler` veya accessor sıralanmaz. Parametre varsayılanlarındaki ve decorator'lardaki karar noktaları gövdenin dışındadır, sayılmaz. Yalnızca `&&` ve `||` token'ları sayılır: `&&=` ve `||=` atama biçimleri sayılmaz. Tipler (koşullu tipler, type guard'lar) asla sayılmaz |
 
 ---
 
