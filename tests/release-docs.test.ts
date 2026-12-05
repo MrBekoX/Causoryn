@@ -207,12 +207,23 @@ describe("F8: docs/compatibility-matrix.md — host × sonuç matrisi", () => {
 });
 
 describe("NEGATİF: compatibility-matrix.md koşulmayan hostu geçmiş sayamaz", () => {
-  it("Antigravity satırı NOT RUN olarak işaretli; PASS iddiası YOK (TŞ §22 + kırmızı kural 5)", () => {
+  it("Antigravity satırı canlı oturum kanıtını taşır ve gerçekten koşulmayanı NOT RUN bırakır; PASS iddiası YOK (TŞ §22 + kırmızı kural 5)", () => {
     const text = readDoc("compatibility");
     const row = matrixRowFor(text, "Antigravity");
     expect(row).toBeTruthy();
+    // Canlı agy oturumları koşuldu (agy 1.5.16 ve 1.5.20); satır bunu kanıtla söylemeli.
+    expect(row).toContain("agy` 1.5.20");
+    expect(row).toContain("causoryn_find_symbols");
+    expect(row).toContain("causoryn_map_system");
+    expect(row).toContain("agy plugin uninstall");
+    // Gerçekten koşulmayanlar NOT RUN kalır: macOS ve depo kökü plugin'inin canlı kurulumu.
     expect(row).toMatch(/NOT RUN/i);
+    expect(row).toMatch(/macOS[^|]*NOT RUN|NOT RUN[^|]*macOS/);
     expect(row).not.toMatch(/PASS/i);
+    // Bayat ifadeler geri gelemez.
+    expect(row).not.toContain("canlı bir Antigravity oturumu oturum açmış bir hesap gerektirir, koşulmadı");
+    expect(row).not.toContain("`agy plugin install/list` ve host içi araç keşfi koşulmadı");
+    expect(row).not.toContain("agy` smoke hâlâ koşulmadı");
   });
 
   it("ZCode satırı gerçek GUI kurulumu iddia etmez (yalnızca manifest doğrulama — kırmızı kural 6)", () => {
@@ -934,8 +945,9 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     expect(row).toContain("`README.md`");
     expect(row).toContain("sahnelenmiş `scripts/mcp-server.mjs`");
     expect(row).toContain(
-      "doğrudan `stdio` el sıkışması (29 araç) `antigravity-plugin.test.ts` ile doğrulandı; `agy` CLI kurulum/smoke NOT RUN",
+      "doğrudan `stdio` el sıkışması (29 araç) `antigravity-plugin.test.ts` ile doğrulandı; 0.3.0'da aynı el sıkışması 11 core aracı listeler",
     );
+    expect(row).not.toContain("`agy` CLI kurulum/smoke NOT RUN");
     expect(row).not.toContain("TŞ §17.1'den birebir yazıldı ve statik testlerle denetlendi");
 
     const antigravityReadmePath = path.join(
@@ -1060,8 +1072,16 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
       expect(matrixRowFor(enCompat, host), `EN matriste ${host} eksik`).toBeTruthy();
     }
     const enAntigravityRow = matrixRowFor(enCompat, "Antigravity");
+    // Live agy sessions ran (1.5.16, 1.5.20); only what was truly not run stays NOT RUN.
+    expect(enAntigravityRow).toContain("agy` 1.5.20");
+    expect(enAntigravityRow).toContain("causoryn_find_symbols");
+    expect(enAntigravityRow).toContain("causoryn_map_system");
+    expect(enAntigravityRow).toContain("agy plugin uninstall");
     expect(enAntigravityRow).toMatch(/NOT RUN/i);
+    expect(enAntigravityRow).toMatch(/macOS[^|]*NOT RUN|NOT RUN[^|]*macOS/);
     expect(enAntigravityRow).not.toMatch(/PASS/i);
+    expect(enAntigravityRow).not.toContain("a live Antigravity session need a signed-in account and were not run");
+    expect(enAntigravityRow).not.toContain("`agy plugin install/list` and in-host tool discovery were not executed");
 
     // EN security-pass.md: güncel bundle sha256 ve CLONE_MAX_ATTEMPTS
     const enSec = readFileSync(path.join(REPO_ROOT, "docs", "en", "security-pass.md"), "utf8");
@@ -1424,5 +1444,424 @@ describe("root package.json _versionDecision", () => {
     for (const other of ["Major", "Minor", "Patch"].filter((kind) => kind !== bump)) {
       expect(decision).not.toContain(`${other} bump because`);
     }
+  });
+});
+
+/**
+ * Release/status sayfaları canlı host koşumlarının (0.4.0 – 0.5.3) gerçeğiyle
+ * senkron kalmalı: "agy NOT RUN", "canlı koşumlar 0.3.0 öncesi", `macos-15`,
+ * "iki Tarjan kopyası" gibi bayat satırlar geri gelemez; yeni doğru ifadeler
+ * (kanıt) iki dilde de sabitlenir. Hâlâ koşulmayan adımlar NOT RUN kalır.
+ */
+describe("Bayat sürüm/durum satırları 0.5.3 gerçeğiyle senkron (TR + EN)", () => {
+  const DOT_DOT = "." + ".";
+  const staleDocsRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), DOT_DOT);
+  function docText(rel: string): string {
+    return readFileSync(path.join(staleDocsRoot, ...rel.split("/")), "utf8");
+  }
+  function expectNone(text: string, stale: readonly string[], label: string): void {
+    for (const fragment of stale) {
+      expect(text, `${label} bayat ifade içeremez: ${fragment}`).not.toContain(fragment);
+    }
+  }
+  function expectAll(text: string, facts: readonly string[], label: string): void {
+    for (const fragment of facts) {
+      expect(text, `${label} şunu içermeli: ${fragment}`).toContain(fragment);
+    }
+  }
+
+  it("BACKLOG: kapı 1/2/3/6, geçmiş kaynakları, endpoint span'leri, host smoke ve Tarjan satırları güncel", () => {
+    const tr = docText("docs/BACKLOG.md");
+    expectNone(
+      tr,
+      [
+        "doğrulama makinesinde `agy` ikilisi yok",
+        "0.3.0 durumu",
+        "bilinen 0.3.0 sınırları",
+        "0.3.0'dan önce kaydedildi",
+        "0.3.0 öncesine ait",
+        "(tüm dillerde)",
+        "`guard.ts` ile `onboarding.ts` arasında",
+        "yalnızca protokol enum'larında listeler",
+        "hâlâ commit'lenmiş bir snapshot gerektirir",
+      ],
+      "docs/BACKLOG.md",
+    );
+    expectAll(
+      tr,
+      [
+        "1.5.20",
+        "`agy plugin uninstall`",
+        "ZCode CLI 0.17.1",
+        "macos-26",
+        "`architecture-projection-clustering.ts`",
+        "`onboarding-types.ts`",
+        "C# ve Python protokol enum'larında",
+        "Rust endpoint node'ları",
+      ],
+      "docs/BACKLOG.md",
+    );
+    const en = docText("docs/en/BACKLOG.md");
+    expectNone(
+      en,
+      [
+        "no `agy` binary on the verification machine",
+        "Status at 0.3.0",
+        "Known 0.3.0 boundaries",
+        "recorded before 0.3.0",
+        "predate 0.3.0",
+        "(all languages)",
+        "between `guard.ts` and `onboarding.ts`",
+        "only list the kinds in their protocol enums",
+        "still need a committed snapshot",
+      ],
+      "docs/en/BACKLOG.md",
+    );
+    expectAll(
+      en,
+      [
+        "1.5.20",
+        "`agy plugin uninstall`",
+        "ZCode CLI 0.17.1",
+        "macos-26",
+        "`architecture-projection-clustering.ts`",
+        "`onboarding-types.ts`",
+        "protocol enums of C# and Python",
+        "Rust endpoint nodes",
+      ],
+      "docs/en/BACKLOG.md",
+    );
+  });
+
+  it("implementation-status: 4-host satırı, kapı 1-3, Antigravity satırı ve Tarjan notu güncel", () => {
+    const tr = docText("docs/implementation-status.md");
+    expectNone(
+      tr,
+      [
+        "smoke'u (0.3.0 öncesi)",
+        "`agy` ikilisi bulunmadığı için tüm `agy` CLI adımları `NOT RUN` olarak kalır",
+        "**NOT RUN** (canlı Antigravity oturumu; `agy plugin validate --strict` koşuldu)",
+        "`agy plugin install/list` ve canlı oturum `NOT RUN` olarak raporlanır",
+        "[hâlâ açık — kapı 1]",
+        "ayrı ayrı bulunur",
+        "0.3.0 core profiliyle canlı host CLI yeniden koşumu yok",
+      ],
+      "docs/implementation-status.md",
+    );
+    expectAll(
+      tr,
+      ["1.5.20", "`agy plugin uninstall`", "`architecture-projection-clustering.ts`", "`onboarding-types.ts`"],
+      "docs/implementation-status.md",
+    );
+    const en = docText("docs/en/implementation-status.md");
+    expectNone(
+      en,
+      [
+        "smoke (before 0.3.0)",
+        "all `agy` CLI steps remain `NOT RUN` because no `agy` binary was available",
+        "**NOT RUN** (live Antigravity session; `agy plugin validate --strict` run)",
+        "`agy plugin install/list` and the live session are reported `NOT RUN`",
+        "[still open — gate 1]",
+        "exists separately in `guard.ts` and `onboarding.ts`",
+        "no live host CLI re-run with the 0.3.0 core profile",
+      ],
+      "docs/en/implementation-status.md",
+    );
+    expectAll(
+      en,
+      ["1.5.20", "`agy plugin uninstall`", "`architecture-projection-clustering.ts`", "`onboarding-types.ts`"],
+      "docs/en/implementation-status.md",
+    );
+  });
+
+  it("compatibility-matrix: durum, kanıt ve not satırları canlı 0.4.0 – 0.5.3 koşumlarını yansıtır", () => {
+    const tr = docText("docs/compatibility-matrix.md");
+    expectNone(
+      tr,
+      [
+        "Canlı host koşumları 0.3.0 öncesine aittir",
+        "hiçbir canlı host CLI koşumu tekrarlanmadı",
+        "Antigravity satırı `NOT RUN` kalmalıdır",
+        "Üç CLI host'undan ikisi",
+        "host kurulum kapsamı 2/3",
+      ],
+      "docs/compatibility-matrix.md",
+    );
+    expectAll(tr, ["0.5.2", "0.5.3", "macos-26"], "docs/compatibility-matrix.md");
+    const en = docText("docs/en/compatibility-matrix.md");
+    expectNone(
+      en,
+      [
+        "The live host runs predate 0.3.0",
+        "No live host CLI run has been repeated",
+        "the Antigravity row must stay `NOT RUN`",
+        "Two of the three CLI hosts",
+        "reported as 2/3",
+      ],
+      "docs/en/compatibility-matrix.md",
+    );
+    expectAll(en, ["0.5.2", "0.5.3", "macos-26"], "docs/en/compatibility-matrix.md");
+  });
+
+  it("hosts/antigravity.md: iç çelişki yok — canlı oturumlar kayıtlı, yalnızca koşulmayanlar NOT RUN", () => {
+    const tr = docText("docs/hosts/antigravity.md");
+    expectNone(
+      tr,
+      [
+        "Causoryn eklentisinin kendisi bir Antigravity oturumunda başlatılmadı",
+        "Canlı Antigravity oturumu (`NOT RUN`):",
+        "2–4. adımlar doküman örneğidir",
+        "kesin kaldırma alt komutu henüz doğrulanmadı",
+        "canlı Antigravity oturumu **`NOT RUN`** (bkz. bölüm 3)",
+        "**`NOT RUN` — canlı Antigravity oturumu**",
+        "`causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` çağrıları",
+      ],
+      "docs/hosts/antigravity.md",
+    );
+    expectAll(
+      tr,
+      [
+        "Access is denied",
+        "TaxCalculator.Apply",
+        "günlükte kayıtlı değil",
+        "`agy plugin list` için kayıt",
+        "bu doküman hazırlanırken çalıştırılmış değildir",
+      ],
+      "docs/hosts/antigravity.md",
+    );
+    expect(tr).toMatch(/macOS[^\n]*`NOT RUN`/);
+    const en = docText("docs/en/hosts/antigravity.md");
+    expectNone(
+      en,
+      [
+        "The Causoryn plugin itself was not started in an Antigravity session",
+        "Live Antigravity session (`NOT RUN`):",
+        "Steps 2–4 are documentation examples",
+        "exact `agy` uninstall subcommand is still unverified",
+        "a live Antigravity session that starts Causoryn is **`NOT RUN`** (see section 3)",
+        "**`NOT RUN` — live Antigravity session**",
+        "`causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` calls",
+      ],
+      "docs/en/hosts/antigravity.md",
+    );
+    expectAll(
+      en,
+      [
+        "Access is denied",
+        "TaxCalculator.Apply",
+        "not recorded in the log",
+        "a record for `agy plugin list`",
+      ],
+      "docs/en/hosts/antigravity.md",
+    );
+    expect(en).toMatch(/macOS[^\n]*`NOT RUN`/);
+  });
+
+  function lineStartingWith(text: string, prefix: string): string {
+    const line = text.split("\n").find((candidate) => candidate.startsWith(prefix));
+    expect(line, `satır bulunamadı: ${prefix}`).toBeDefined();
+    return line ?? "";
+  }
+
+  it("özet sayfalar koşulmayanı NOT RUN bırakır: BACKLOG kapı 1/2, implementation-status kapı 1–3, CHANGELOG kapı maddeleri (TR + EN)", () => {
+    const cases = [
+      { file: "docs/BACKLOG.md", gate1: "| 1 | **Antigravity", gate2: "| 2 | **ZCode", repoRoot: "depo kökü plugin'inin", gui: "masaüstü GUI", model: "model oturumu" },
+      { file: "docs/en/BACKLOG.md", gate1: "| 1 | **Antigravity", gate2: "| 2 | **ZCode", repoRoot: "repository-root plugin", gui: "desktop GUI", model: "model session" },
+    ] as const;
+    for (const c of cases) {
+      const text = docText(c.file);
+      const g1 = lineStartingWith(text, c.gate1);
+      expect(g1, c.file).toMatch(/\*\*NOT RUN:\*\*[^|]*macOS/);
+      expect(g1, c.file).toContain(c.repoRoot);
+      expect(g1, c.file).toContain("causoryn_preflight_change");
+      expect(g1, c.file).toContain("causoryn_verify_change");
+      const g2 = lineStartingWith(text, c.gate2);
+      expect(g2, c.file).toMatch(/\*\*NOT RUN:\*\*/);
+      expect(g2, c.file).toContain(c.gui);
+      expect(g2, c.file).toContain(c.model);
+    }
+    const statusFiles = [
+      { file: "docs/implementation-status.md", prefixes: ["1. **Antigravity", "2. **ZCode", "3. **Canlı macOS"] },
+      { file: "docs/en/implementation-status.md", prefixes: ["1. **Antigravity", "2. **ZCode", "3. **Live macOS"] },
+    ] as const;
+    for (const { file, prefixes } of statusFiles) {
+      const text = docText(file);
+      for (const prefix of prefixes) {
+        expect(lineStartingWith(text, prefix), `${file}: ${prefix}`).toContain("`NOT RUN`");
+      }
+    }
+    const changelog = docText("CHANGELOG.md");
+    expect(lineStartingWith(changelog, "- Antigravity live coverage")).toContain("`NOT RUN`");
+    expect(lineStartingWith(changelog, "- Live ZCode desktop GUI")).toContain("`NOT RUN`");
+    expect(lineStartingWith(changelog, "- Live macOS and Linux ARM64")).toContain("still open");
+  });
+
+  it("0.5.3 dal paketi agy koşusu ayrı yazılır (agy sürümü kayıtsız; get_agent_context / get_evidence); ZCode release zip'leri yerel zip, yalnızca 0.5.2 gerçek pazar yerinden; Linux/WSL yalnızca mod ölçümü", () => {
+    for (const file of [
+      "docs/BACKLOG.md",
+      "docs/compatibility-matrix.md",
+      "docs/implementation-status.md",
+    ]) {
+      const text = docText(file);
+      expectNone(text, ["yayımlanmış 0.5.2 ve 0.5.3 dal paketi"], file);
+      expectAll(text, ["`agy` sürümü kayıtlı değil", "`causoryn_get_agent_context` / `causoryn_get_evidence`"], file);
+    }
+    for (const file of [
+      "docs/en/BACKLOG.md",
+      "docs/en/compatibility-matrix.md",
+      "docs/en/implementation-status.md",
+    ]) {
+      const text = docText(file);
+      expectNone(text, ["published 0.5.2 and the 0.5.3 branch package"], file);
+      expectAll(text, ["`agy` version not recorded", "`causoryn_get_agent_context` / `causoryn_get_evidence`"], file);
+    }
+    const changelog = docText("CHANGELOG.md");
+    expectNone(changelog, ["`agy` 1.5.20 (2026-12-01 and 2026-12-04)"], "CHANGELOG.md");
+    expectAll(changelog, ["`agy` version not recorded"], "CHANGELOG.md");
+
+    const trStatus = docText("docs/implementation-status.md");
+    expectNone(trStatus, ["release zip'i ve yayımlanmış 0.5.2 plugin'i gerçek GitHub sürüm pazar yerinden kuruldu"], "docs/implementation-status.md");
+    expectAll(trStatus, ["yalnızca yayımlanmış 0.5.2 plugin'i gerçek GitHub sürüm pazar yerinden", "yerel zip olarak kuruldu"], "docs/implementation-status.md");
+    const enStatus = docText("docs/en/implementation-status.md");
+    expectNone(enStatus, ["the release zip and the published 0.5.2 plugin were installed from the real GitHub release marketplace"], "docs/en/implementation-status.md");
+    expectAll(enStatus, ["only the published 0.5.2 plugin was installed from the real GitHub release marketplace", "installed from a local zip"], "docs/en/implementation-status.md");
+
+    const trBacklog = docText("docs/BACKLOG.md");
+    expectNone(trBacklog, ["macOS, Linux ve ARM64'te canlı host koşumu yoktur"], "docs/BACKLOG.md");
+    expectAll(trBacklog, ["mod koruması ölçüldü"], "docs/BACKLOG.md");
+    const enBacklog = docText("docs/en/BACKLOG.md");
+    expectNone(enBacklog, ["no live host runs on macOS, Linux or ARM64"], "docs/en/BACKLOG.md");
+    expectAll(enBacklog, ["mode-preservation measurement"], "docs/en/BACKLOG.md");
+  });
+
+  it("architecture.md Antigravity satırı, fikstür README'si ve implementation-status 'Bölüm 1–3' cümlesi bayat değil (TR + EN)", () => {
+    expectNone(docText("docs/architecture.md"), ["`agy` CLI kurulum/smoke NOT RUN"], "docs/architecture.md");
+    expectAll(docText("docs/architecture.md"), ["`agy` 1.5.16 ve 1.5.20"], "docs/architecture.md");
+    expectNone(docText("docs/en/architecture.md"), ["`agy` CLI install/smoke NOT RUN"], "docs/en/architecture.md");
+    expectAll(docText("docs/en/architecture.md"), ["`agy` 1.5.16 and 1.5.20"], "docs/en/architecture.md");
+    const readme = docText("integrations/antigravity/causoryn/README.md");
+    expectNone(readme, ["live Antigravity session `NOT RUN`)", "and a live Antigravity session that starts it need a signed-in Antigravity account and were not run"], "fikstür README");
+    expectAll(readme, ["live sessions ran for the package directory", "**Live sessions (Windows, signed-in account):**", "`agy plugin list`"], "fikstür README");
+    expectNone(docText("docs/implementation-status.md"), ["Bölüm 1–3 0.3.0'ı anlatır."], "docs/implementation-status.md");
+    expectAll(docText("docs/implementation-status.md"), ["Bölüm 1–3 0.3.0 tabanlıdır"], "docs/implementation-status.md");
+    expectNone(docText("docs/en/implementation-status.md"), ["Sections 1–3 describe 0.3.0."], "docs/en/implementation-status.md");
+    expectAll(docText("docs/en/implementation-status.md"), ["Sections 1–3 are based on 0.3.0"], "docs/en/implementation-status.md");
+  });
+
+  it("Apple Silicon macos-26 bacağı main üzerinde 0.5.3 için doğrulandı (koşu 47453141998); canlı macOS/ARM64 host smoke NOT RUN kalır", () => {
+    const files = [
+      "docs/BACKLOG.md",
+      "docs/en/BACKLOG.md",
+      "docs/implementation-status.md",
+      "docs/en/implementation-status.md",
+      "docs/compatibility-matrix.md",
+      "docs/en/compatibility-matrix.md",
+      "CHANGELOG.md",
+    ];
+    for (const file of files) {
+      const text = docText(file);
+      expectNone(
+        text,
+        [
+          "runner alınamadığı için doğrulanamadı",
+          "could not be verified because no runner was acquired",
+          "could not be verified on `main`",
+          "ana dalda doğrulanmadı",
+          "is unverified on `main`",
+          "bacağını ana dalda doğrulamak",
+        ],
+        file,
+      );
+      expect(text, `${file} koşu kimliğini taşımalı`).toContain("47453141998");
+    }
+    for (const file of ["docs/BACKLOG.md", "docs/en/BACKLOG.md"]) {
+      expect(docText(file)).toMatch(/\| 3 \|[^\n]*macOS[^\n]*Partial/);
+    }
+  });
+
+  it("hosts/claude-code.md ve codex.md: 0.5.2 yayımlanmış paket ve 0.5.3 dal paketi koşumları kayıtlı", () => {
+    const rows: ReadonlyArray<{ readonly file: string; readonly version: string }> = [
+      { file: "docs/hosts/claude-code.md", version: "`2.1.336`" },
+      { file: "docs/en/hosts/claude-code.md", version: "`2.1.336`" },
+      { file: "docs/hosts/codex.md", version: "`codex-cli 0.173.0`" },
+      { file: "docs/en/hosts/codex.md", version: "`codex-cli 0.173.0`" },
+    ];
+    for (const { file, version } of rows) {
+      const text = docText(file);
+      const dec04 = text.split("\n").filter((line) => line.startsWith("| `2026-12-04` |"));
+      expect(dec04.length, `${file}: 2026-12-04 için iki satır (0.5.2 ve 0.5.3) olmalı`).toBe(2);
+      expect(dec04[0], file).toContain(version);
+      expect(dec04[0], file).toContain("0.5.2");
+      expect(dec04[1], file).toContain("0.5.3");
+      expect(dec04[1], file).toContain("Generated.cs");
+    }
+  });
+
+  it("project-overview.tr-en.md: başlık, sürüm çizgisi, bilinen sınırlar ve canlı host paragrafı 0.5.3 gerçeğiyle senkron (TR + EN)", () => {
+    const text = docText("docs/project-overview.tr-en.md");
+    expectNone(
+      text,
+      [
+        "(0.3.0, Pre-1.0)",
+        "Bilinen sınırlar (0.3.0): Antigravity `agy` CLI kurulum/smoke NOT RUN",
+        "Known limits (0.3.0): Antigravity `agy` CLI install/smoke NOT RUN",
+        "Canlı host CLI koşumları 0.3.0 öncesinde, 29 araçlık katalogla kaydedildi",
+        "The live host CLI runs were recorded before 0.3.0, against the 29-tool catalog",
+        "CLI host düzeyinde net durum 2/3 gerçek koşumdur",
+        "Net CLI host runs: **2/3 real runs, 1/3 open**",
+        "`agy` ikilisi doğrulama makinesinde yok",
+        "no `agy` binary on the verification machine",
+        "0.3.0 profil davranışı canlı host CLI'larıyla yeniden koşulmadı",
+        "has not been re-run on the live host CLIs",
+      ],
+      "docs/project-overview.tr-en.md",
+    );
+    expectAll(
+      text,
+      [
+        "Kapsamlı Proje Dokümanı (0.5.3, Pre-1.0)",
+        "Comprehensive Project Document (0.5.3, Pre-1.0)",
+        "**`0.5.3`**",
+        "1.5.20",
+        "ZCode CLI 0.17.1",
+        "Apple Silicon `macos-26`",
+        "47453141998",
+        "visualizer gerçek tarayıcı koşusu yok",
+        "no real-browser visualizer run",
+      ],
+      "docs/project-overview.tr-en.md",
+    );
+  });
+
+  it("hosts/zcode.md: gerçek release pazar yerinden kurulum (ZCode CLI 0.17.1, 0.5.2) kayıtlı; GUI + ve model oturumu NOT RUN kalır", () => {
+    const tr = docText("docs/hosts/zcode.md");
+    expectNone(tr, ["henüz hiçbir release bu varlıkları taşımıyor"], "docs/hosts/zcode.md");
+    expectAll(tr, ["ZCode CLI 0.17.1", "computeInvoiceTotal", "265", "yerel zip"], "docs/hosts/zcode.md");
+    expect(tr).toMatch(/\*\*\+\*\* iletişim kutusu[^\n]*`NOT RUN`/);
+    expect(tr).toMatch(/model oturumu[^\n]*`NOT RUN`/);
+    const en = docText("docs/en/hosts/zcode.md");
+    expectNone(en, ["no release has the assets yet"], "docs/en/hosts/zcode.md");
+    expectAll(en, ["computeInvoiceTotal", "265", "local zip"], "docs/en/hosts/zcode.md");
+    expect(en).toMatch(/\*\*\+\*\* dialog[^\n]*`NOT RUN`/);
+    expect(en).toMatch(/model session[^\n]*`NOT RUN`/);
+  });
+
+  it("CHANGELOG [Unreleased]: agy ve macOS CI kapı satırları güncel, belgeler bölümü canlı koşumları kaydeder", () => {
+    const text = docText("CHANGELOG.md");
+    const start = text.indexOf("## [Unreleased]");
+    const end = text.indexOf("## [0.5.3]");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const unreleased = text.slice(start, end);
+    expectNone(
+      unreleased,
+      ["`macos-15`", "the live session is still reported `NOT RUN`", "needs a signed-in Antigravity account"],
+      "CHANGELOG [Unreleased]",
+    );
+    expectAll(
+      unreleased,
+      ["`macos-26-intel`", "`macos-26`", "`agy` 1.5.20", "\n### Documentation\n", "0.4.0"],
+      "CHANGELOG [Unreleased]",
+    );
   });
 });

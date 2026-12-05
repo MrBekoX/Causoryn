@@ -10,7 +10,7 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Codex CLI runs (the `2026-11-30` row used a local build of 0.4.0 before its release; the earlier rows used builds **before 0.3.0**):
+Live Codex CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of 0.4.0 and 0.5.0 before their release, the first `2026-12-04` row the published 0.5.2 package and the second the 0.5.3 branch package; the earlier rows used builds **before 0.3.0**):
 
 | Date | Codex CLI | What was executed | Result |
 |---|---|---|---|
@@ -19,6 +19,8 @@ Live Codex CLI runs (the `2026-11-30` row used a local build of 0.4.0 before its
 | `2026-11-19` | `codex-cli 0.169.0` | `codex plugin marketplace add` (root `.agents/plugins/marketplace.json`), `codex mcp add` / `codex mcp list`, packaged `causoryn setup` | Marketplace accepted; registration listed |
 | `2026-11-30` | `codex-cli 0.172.0` | Plugin from a local build of the next release installed into the user's Codex profile (`codex plugin marketplace add` → `codex plugin add`), then `codex exec` in a sample project | Codex called `causoryn_find_symbols` and `causoryn_get_symbol_context` through the plugin-root launcher; the project was bound from the tool-call sandbox state and the answer named the right files. An older Option A `[mcp_servers.causoryn]` table shadowed the plugin server until it was removed (see section 7). Plugin removed afterwards |
 | `2026-12-01` | `codex-cli 0.172.0` | Plugin from a local build of 0.5.0 before its release installed into the user's Codex profile (`codex plugin marketplace add` → `codex plugin add`), then `codex exec` in a sample project | Codex called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` through the plugin-root launcher and answered with the right files; the data directory passed the Windows ACL check. Plugin and marketplace removed afterwards; `config.toml` byte-identical |
+| `2026-12-04` | `codex-cli 0.173.0` | Published `causoryn@0.5.2` package in the user's profile; model session in a sample project | Codex called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` and answered correctly. Restore: `config.toml` byte-identical |
+| `2026-12-04` | not recorded in the log | 0.5.3 branch package (before release), project with a C# sample; model session in the user's profile | Codex found `TaxCalculator.Apply` and its Roslyn-verified caller and reported the `Generated.cs` diagnostic. Restore: `config.toml` byte-identical to its backup |
 
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`, TOML patching), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake and manifest parity), and `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size).
 

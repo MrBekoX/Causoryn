@@ -113,7 +113,9 @@ Without a marketplace, `npx causoryn@0.5.3 setup --client zcode --yes` (section 
 | `https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json` (also `…/download/v0.3.2/…`) | Treated as a git repository: `System Git is required for plugin source …causoryn-zcode-marketplace.json.git` |
 | `https://github.com/MrBekoX/Causoryn` | Marketplace added; installing `causoryn` fails: `Plugin source is recognized but not supported in this runtime: npm` |
 
-Not measured: a ZCode install of a real release's zip with the correct `sha256` (no release has the assets yet; ZCode uses the same downloader as in the redirect case above), and the **+** dialog of the desktop GUI (`NOT RUN`).
+Install from a real release (2026-12-04, ZCode CLI 0.17.1, published 0.5.2): the plugin was installed from the real GitHub release marketplace; the 265 installed files were byte-identical to the npm package and the manifest-shaped server found `computeInvoiceTotal`. The release zip of a local 0.4.0 build (216 files), the zip of a local 0.5.0 build and a local zip of the 0.5.3 branch package (242 files, identical to the package) were installed earlier; with the 0.5.3 branch package the manifest-shaped server returned C# L2 and a diagnostic.
+
+Not measured: the **+** dialog of the desktop GUI (`NOT RUN`) and a tool call in a ZCode model session (model session `NOT RUN`).
 
 The packaged `packages/causoryn/.zcode-plugin/plugin.json` ships the skills (`"skills": "skills"`) and wires the server as:
 

@@ -2,7 +2,7 @@
 
 > **Language:** [Türkçe](../../hosts/antigravity.md) | **English** · [Documentation Hub](../README.md) · [Compatibility Matrix](../compatibility-matrix.md)
 
-> **Status:** reflects Causoryn 0.5.3 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). `agy plugin validate --strict` was run with `agy` 1.5.16 and the host's server launch behaviour was measured with a stub plugin (2026-11-30, Windows); a live Antigravity session that starts Causoryn is **`NOT RUN`** (see section 3).
+> **Status:** reflects Causoryn 0.5.3 (default `core` tool profile with 11 tools; one shared per-workspace `graph.sqlite` for all hosts). `agy plugin validate --strict` was run with `agy` 1.5.16 and the host's server launch behaviour was measured with a stub plugin (2026-11-30, Windows); live Antigravity sessions that start Causoryn ran on Windows with `agy` 1.5.16 and 1.5.20 (section 3); `agy` on macOS and a live install of the repository-root plugin are **`NOT RUN`**.
 
 > **Sources checked for this page:** `packages/causoryn/src/{setup.ts,doctor.ts}`, root `plugin.json` / `mcp_config.json` / `mcp.json` / `server.json`, `packages/causoryn/{plugin.json,mcp_config.json}`, `packages/causoryn/scripts/{causoryn-plugin,causoryn-plugin.cmd}`, `scripts/{causoryn-antigravity,causoryn-antigravity.cmd}`, `integrations/antigravity/causoryn/{plugin.json,mcp_config.json,README.md}`, `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts`, `tests/{host-manifest-launch-safety,antigravity-root-launcher}.test.ts`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`. Loader behaviour is taken from the Antigravity built-in plugin documentation (`agy-customizations/docs/plugins.md`, `plugin/SKILL.md`) and from measurements on `agy` 1.5.16 (section 3).
 
@@ -84,7 +84,7 @@ Two further root manifests serve other MCP clients: `mcp.json` (portable `mcpSer
 
 ## 3. Verification status — `agy` 1.5.16 measurements and the steps still `NOT RUN`
 
-**The `agy` CLI is installed on the verification host: `agy` 1.5.16 (Windows).** The launch measurements were made with a signed-in account, without a model call, using a stub plugin with several servers; each server recorded which `node` started it, in which directory and with which MCP roots. The Causoryn plugin itself was not started in an Antigravity session.
+**The `agy` CLI is installed on the verification host: `agy` 1.5.16 (Windows).** The launch measurements were made with a signed-in account, without a model call, using a stub plugin with several servers; each server recorded which `node` started it, in which directory and with which MCP roots. These measurements used a stub plugin; the live Antigravity sessions of the Causoryn plugin itself are recorded in the table below and in item 4 of the verification limits.
 
 | Measurement (agy 1.5.16, Windows) | Result |
 |---|---|
@@ -105,6 +105,15 @@ Two further root manifests serve other MCP clients: `mcp.json` (portable `mcpSer
 
 All three also show the informational note `plugin.json: no logo` (it does not fail strict validation).
 
+Live Antigravity sessions (Windows, the user's account, with model calls; the configuration was restored after every run):
+
+| Date | `agy` | Package | What ran | Result |
+|---|---|---|---|---|
+| `2026-11-30` | `1.5.16` | local build of the next release (package directory) | `agy plugin install`; `agy -p` in a sample project (one-run `--settings` permission) | Server `causoryn_causoryn` started through `scripts/causoryn-plugin` and the session root was bound; `causoryn_status`, `causoryn_find_symbols` and `causoryn_get_symbol_context` were called. Then `agy plugin uninstall`; the user configuration was unchanged by hash |
+| `2026-12-01` | `1.5.20` | local build of 0.5.0 | `agy -p` in a sample project | `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` answered correctly; the permission needed is `mcp(causoryn_causoryn/*)` |
+| `2026-12-04` | `1.5.20` | published `causoryn@0.5.2` | `agy -p` in a sample project | The same three tools were called and the answer was right. The first `agy plugin install` failed with "Access is denied", the second attempt succeeded. `mcp_config.json` was restored byte-identical to its backup |
+| `2026-12-04` | not recorded in the log | 0.5.3 branch package (before release), project with a C# sample | `agy -p` with `get_agent_context` and `get_evidence` added to the permission list | `TaxCalculator.Apply` and its Roslyn-verified caller were found and the `Generated.cs` diagnostic was reported; `mcp_config.json` was restored byte-identical to its backup |
+
 Rule applied: steps that were not executed are reported explicitly.
 
 **Verification boundary:**
@@ -112,7 +121,7 @@ Rule applied: steps that were not executed are reported explicitly.
 1. **Direct `stdio` protocol verification (automated, 0.3.0 code):** after `npm run build:bundle --workspace packages/mcp-server` stages `integrations/antigravity/causoryn/scripts/mcp-server.mjs` (plus `index-worker.mjs` and the vendored `better-sqlite3`), `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts` spawns a real child process in the plugin directory with the exact `command`, `args`, and `env` from `mcp_config.json` and checks: `initialize` → `serverInfo.name` `causoryn` and the current `SERVER_VERSION`; `tools/list` → exactly the 11 `core` tools; `causoryn_status` → `status: "ok"` with `data.authorized: false`; `causoryn_map_system` → `WORKSPACE_NOT_AUTHORIZED`; exactly four JSON-RPC 2.0 lines on `stdout`; the ready message on `stderr`; exit code `0`. The test is skipped when the bundle has not been staged.
 2. **Packaged `setup` / `doctor` / `--uninstall`:** verified in an isolated temporary `$HOME` (`packages/causoryn/test/setup-and-doctor.test.ts`, `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`). The real `~/.gemini` profile of the verification host was not modified.
 3. **Manifest shapes and launchers (automated):** `tests/host-manifest-launch-safety.test.ts` pins both Antigravity manifests to their exact shape; its end-to-end tests resolve the command as Antigravity does (joined to the plugin root, `PATHEXT`), start the staged package and bind the session directory from the roots `[agy start directory, session directory]` (the repository-root test uses a stub `npx` instead of the network). `packages/causoryn/test/plugin-root-launcher.test.ts` and `tests/antigravity-root-launcher.test.ts` run the launchers against the planted `node`/`npx` matrix.
-4. **Live Antigravity session (`NOT RUN`):** installing the Causoryn plugin with `agy plugin install`, `agy plugin list`, tool discovery in a session and representative tool calls need a signed-in user account and were not run. macOS was not measured.
+4. **Live Antigravity sessions:** recorded in the table above (Windows, `agy` 1.5.16 and 1.5.20). Still `NOT RUN`: `agy` on macOS, a live install of the repository-root plugin, a record for `agy plugin list`, and live `causoryn_preflight_change` / `causoryn_verify_change` calls.
 
 ## 4. Prerequisites for the monorepo fixture
 
@@ -198,7 +207,7 @@ Rule applied: steps that were not executed are reported explicitly.
 
 **Cross-host rule:** never copy `mcp.json` verbatim across hosts. Claude Code ([claude-code.md](claude-code.md)), Codex ([codex.md](codex.md)), and ZCode ([zcode.md](zcode.md)) each use their own configuration format and variable tokens.
 
-## 6. Installation steps — `validate` run, installation and session `NOT RUN`
+## 6. Installation steps — `validate`, installation, session and uninstall run live; `list` and the fixture installation `NOT RUN`
 
 ```bash
 # 0) Build the bundle and stage it into the fixture's scripts/ (deterministic;
@@ -208,19 +217,19 @@ npm run build:bundle --workspace packages/mcp-server
 # 1) Manifest validation — run with agy 1.5.16 without signing in (section 3): ✔ Validation passed
 agy plugin validate --strict ./integrations/antigravity/causoryn
 
-# 2) Installation — needs a signed-in account; NOT RUN
+# 2) Installation — needs a signed-in account; run live for the package directory (section 3); no record for this fixture directory: NOT RUN
 agy plugin install ./integrations/antigravity/causoryn
 
-# 3) Listing — NOT RUN
+# 3) Listing — no record: NOT RUN
 agy plugin list
 
-# 4) Tool discovery — NOT RUN through agy. The direct stdio spawn test verified
-#    the 11 core tools (CORE_TOOL_NAMES in packages/mcp-server/src/version.ts).
+# 4) Tool discovery — run live through `agy -p` (section 3). The direct stdio spawn test also
+#    verified the 11 core tools (CORE_TOOL_NAMES in packages/mcp-server/src/version.ts).
 ```
 
-Step 1 was run with the output in section 3. Steps 2–4 are documentation examples and were not executed while preparing this page; they will be run live with a signed-in account and recorded in the [Compatibility Matrix](../compatibility-matrix.md).
+Step 1 was run with the output in section 3. Steps 2 and 4 were run live for the package directory and are recorded in the table in section 3; there is no record that this page's fixture-directory example or step 3 (`agy plugin list`) was run (`NOT RUN`). The results are in the [Compatibility Matrix](../compatibility-matrix.md).
 
-**Cleanup protocol:** a live smoke run must leave no permanent change in the user's real configuration: install in an isolated test scope and **remove the plugin at the end of the smoke run**. The exact `agy` uninstall subcommand is still unverified (`NOT RUN`); it corresponds to `claude mcp remove` and `codex mcp remove` on the other hosts.
+**Cleanup protocol:** a live smoke run must leave no permanent change in the user's real configuration: install in an isolated test scope and **remove the plugin at the end of the smoke run**. The `agy` uninstall subcommand is `agy plugin uninstall`, verified in the 2026-11-30 live run (section 3); it corresponds to `claude mcp remove` and `codex mcp remove` on the other hosts.
 
 ## 7. Configuration: `CAUSORYN_CONFIG` (bare entrypoint)
 
@@ -270,13 +279,13 @@ CAUSORYN_CONFIG='{"allowRoots":["/path/to/your-project"],"storage":{"dataDbPath"
 
 | Integration | Model usage | MCP installation | Conformance tests | Status on the verification host |
 |---|---|---|---|---|
-| Antigravity | User-selected Antigravity model (Causoryn never selects or overrides models) | `npx causoryn@0.5.3 setup --client antigravity --yes`, or plugin: `plugin.json` + `mcp_config.json` (built-in loader; plugin-root launcher `scripts/causoryn-plugin` / `scripts/causoryn-antigravity`) | Direct `stdio` spawn (11 core tools), isolated `setup`/`doctor`, launcher matrices; `agy plugin validate --strict` (agy 1.5.16) run: the package and the fixture pass, the repository root fails because of the root `mcp.json` | **`NOT RUN` — live Antigravity session** (host launch behaviour measured with a stub plugin) |
+| Antigravity | User-selected Antigravity model (Causoryn never selects or overrides models) | `npx causoryn@0.5.3 setup --client antigravity --yes`, or plugin: `plugin.json` + `mcp_config.json` (built-in loader; plugin-root launcher `scripts/causoryn-plugin` / `scripts/causoryn-antigravity`) | Direct `stdio` spawn (11 core tools), isolated `setup`/`doctor`, launcher matrices; `agy plugin validate --strict` (agy 1.5.16) run: the package and the fixture pass, the repository root fails because of the root `mcp.json` | **Partial** — live sessions ran (`agy` 1.5.16 and 1.5.20, Windows); `agy` on macOS and a live install of the repository-root plugin are **`NOT RUN`** (host launch behaviour was also measured with a stub plugin) |
 
 Cross-host parity is defined at the MCP tool schema and contract level. Equivalent host UI or permission behaviour is not claimed, and Causoryn cannot force a host model to call a tool.
 
 ## 10. Open items (the live Antigravity leg stays open and is not marked Done)
 
-1. **Live Antigravity session — package directory done on Windows (2026-11-30, agy 1.5.16, local build of the next release, the user's account):** `agy plugin install` of the package directory, server `causoryn_causoryn` started through `scripts/causoryn-plugin`, `agy -p` in a sample project called `causoryn_status`, `causoryn_find_symbols` and `causoryn_get_symbol_context` (one-run `--settings` permission) with the session root bound, then `agy plugin uninstall` with the user config unchanged by hash. Still `NOT RUN`: the repository-root plugin live, the planted `node`/`npx` scenarios repeated with Causoryn itself (measured with a stub plugin), and representative `causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` calls.
+1. **Live Antigravity session — package directory done on Windows (2026-11-30, agy 1.5.16, local build of the next release, the user's account):** `agy plugin install` of the package directory, server `causoryn_causoryn` started through `scripts/causoryn-plugin`, `agy -p` in a sample project called `causoryn_status`, `causoryn_find_symbols` and `causoryn_get_symbol_context` (one-run `--settings` permission) with the session root bound, then `agy plugin uninstall` with the user config unchanged by hash. Later live sessions (section 3, table): with `agy` 1.5.20, a local 0.5.0 build (2026-12-01) and published 0.5.2 (2026-12-04) called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system`; the 0.5.3 branch package (2026-12-04) answered correctly in a project with a C# sample. Still `NOT RUN`: the repository-root plugin live, the planted `node`/`npx` scenarios repeated with Causoryn itself (measured with a stub plugin), and live `causoryn_preflight_change` / `causoryn_verify_change` calls.
 2. **macOS not measured:** Antigravity's command resolution, roots order and mode handling at install on macOS were not measured (Windows: agy 1.5.16; Linux mode handling: agy 1.5.20 on WSL).
 3. **Strict validation of the repository root:** the root `mcp.json` stays for other MCP clients, so `agy plugin validate --strict` fails for the repository root. Antigravity starts the server from `mcp_config.json` (agy's own warning: `mcp.json` "never loaded").
 4. **The development fixture uses a bare `node`** (section 5): a planted `node` can keep the fixture from starting; it is not run.

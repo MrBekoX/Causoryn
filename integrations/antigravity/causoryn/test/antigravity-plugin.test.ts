@@ -1043,7 +1043,7 @@ describe("docs/hosts/antigravity.md — dürüstlük beyanı ve manifest gerçek
     expect(docRaw).toContain("mcp.json: never loaded");
     expect(docRaw).toContain("ErrDot");
     expect(docRaw).toContain("-32000");
-    expect(docRaw).toMatch(/canlı Antigravity oturumu[^\n]*NOT RUN/);
+    expect(docRaw).toMatch(/Access is denied[\s\S]*macOS[^\n]*`NOT RUN`/); // canlı oturumlar koşuldu; yalnızca macOS vb. NOT RUN
   });
 
   it("TŞ §17.1 agy komutlarını doküman örneği olarak listeler ve koşulmadığını söyler", () => {

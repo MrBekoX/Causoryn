@@ -10,7 +10,7 @@ Causoryn, kod zekâsı (code intelligence) için yerel ve deterministik bir MCP 
 
 ## Doğrulama kaydı
 
-Canlı Claude Code CLI koşuları (`2026-11-30` satırı yayımlanmadan önce 0.4.0'ın yerel build'iyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
+Canlı Claude Code CLI koşuları (`2026-11-30` ve `2026-12-01` satırları yayımlanmadan önce 0.4.0 ve 0.5.0'ın yerel build'leriyle, ilk `2026-12-04` satırı yayımlanmış 0.5.2 paketiyle, ikincisi 0.5.3 dal paketiyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
 
 | Tarih | Claude Code | Ne çalıştırıldı | Sonuç |
 |---|---|---|---|
@@ -19,6 +19,8 @@ Canlı Claude Code CLI koşuları (`2026-11-30` satırı yayımlanmadan önce 0.
 | `2026-11-19` | `2.1.328` | Kök `.claude-plugin/marketplace.json` üzerinde `claude plugin validate --strict`; paketli `causoryn setup`; `claude mcp list` | Doğrulama geçti; `√ Connected` |
 | `2026-11-30` | `2.1.332` | Sonraki sürümün yerel build'inden plugin kullanıcının profiline kuruldu (`claude plugin marketplace add` → `claude plugin install`), `claude mcp list`, ardından örnek bir projede yalnızca plugin araçlarına izinle `claude -p` | `--project-dir` örnek projeye genişledi ve sunucu bağlandı; Claude Code `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı ve doğru dosyalarla cevap verdi. Sonra plugin ve marketplace kaldırıldı; ayarlar hash ile değişmedi |
 | `2026-12-01` | `2.1.333` | yayımlanmadan önce 0.5.0'ın (Windows ACL denetimi ve yalnızca sahibine açık veri dizinleri, F44 harf kuralları, npx tripwire) yerel build'inden plugin, yerel bir marketplace'ten kullanıcının profiline kuruldu; `claude mcp list`, ardından örnek bir projede yalnızca plugin araçlarına izin verilip kullanıcının kendi `causoryn` sunucusunun araçları engellenerek `claude -p` | Plugin sunucusu Windows ACL denetiminden sonra bağlandı; Claude Code `causoryn_find_symbols`, `causoryn_get_symbol_context` ve `causoryn_map_system` çağırdı ve doğru dosyalarla cevap verdi. Sonra plugin ve marketplace kaldırıldı; ayarlar hash ile değişmedi |
+| `2026-12-04` | `2.1.336` | yayımlanmış `causoryn@0.5.2` paketi kullanıcının profilinde; örnek bir projede model oturumu | Claude Code `causoryn_find_symbols`, `causoryn_get_symbol_context` ve `causoryn_map_system` çağırdı ve doğru cevap verdi. Geri yükleme: 11 ayar dosyası ve 6 eklenti klasörü (tüm host'ların toplamı) hash ile aynı |
+| `2026-12-04` | günlükte kayıtlı değil | 0.5.3 dal paketi (yayımdan önce), C# örnekli proje; kullanıcının profilinde model oturumu | Claude Code `TaxCalculator.Apply` ve Roslyn doğrulamalı çağıranını buldu ve `Generated.cs` tanısını raporladı. Geri yükleme: 11 ayar dosyası ve 6 eklenti klasörü özetle aynı |
 
 Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (izole geçici `$HOME`), `tests/open-source-distribution.test.ts` (paketlenmiş `.tgz` handshake'i), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` boyutu) ve `tests/hosts-docs.test.ts` (monorepo bundle varlığı ve manifest hash'i).
 

@@ -12,9 +12,9 @@ Before `1.0.0`, a breaking change bumps the minor version.
 
 `1.0.0` will not be declared until the open gates below are closed (see [`docs/en/implementation-status.md`](docs/en/implementation-status.md) and [`docs/en/BACKLOG.md`](docs/en/BACKLOG.md)):
 
-- Live Antigravity installation and session smoke run (needs a signed-in Antigravity account; `agy plugin validate --strict` and Antigravity's server launch behaviour were measured with agy 1.5.16 on Windows, the live session is still reported `NOT RUN`).
-- Live ZCode desktop GUI installation and `tools/list` smoke run (deferred so automated runs never modify user desktop profiles).
-- Live macOS and Linux ARM64 interactive host CLI/GUI smoke verification (the 3-OS GitHub Actions CI matrix runs on `ubuntu-latest`, `windows-latest`, and `macos-15`; live macOS/ARM64 host smoke is still open).
+- Antigravity live coverage: live sessions ran on Windows x64 with `agy` 1.5.16 (2026-11-30: `agy plugin install`, `agy -p` tool calls, `agy plugin uninstall`) and `agy` 1.5.20 (a local 0.5.0 build on 2026-12-01, published 0.5.2 on 2026-12-04; a 0.5.3 branch-package run on 2026-12-04, `agy` version not recorded, used `causoryn_get_agent_context` / `causoryn_get_evidence`), in addition to the `agy plugin validate --strict` and server-launch measurements; still `NOT RUN`: `agy` on macOS, a live install of the repository-root plugin, and live `causoryn_preflight_change` / `causoryn_verify_change` calls.
+- Live ZCode desktop GUI installation and `tools/list` smoke run (deferred so automated runs never modify user desktop profiles); ZCode CLI 0.17.1 has installed the plugin from the real GitHub release marketplace (published 0.5.2), but the desktop GUI and a ZCode model session are still `NOT RUN`.
+- Live macOS and Linux ARM64 interactive host CLI/GUI smoke verification (the 3-OS GitHub Actions CI matrix runs on `ubuntu-latest`, `windows-latest`, and `macos-26-intel`, plus Apple Silicon `macos-26` in the nightly and manually dispatched run, which was verified green on `main` for 0.5.3 (GitHub Actions run 47453141998, `Verify (macos-26)`, `macos-26-arm64` image, 2026-12-05); live host runs for Claude Code, Codex, Antigravity and ZCode CLI exist for Windows x64 only, so live macOS/ARM64 host smoke is still open).
 - MCP TypeScript SDK upgrade from v1.x (`^1.32.2`) to the stable v2 line.
 - Live architecture watcher MCP surface (per-file incremental indexing with `file_facts` early cutoff and TypeScript `oldProgram` reuse is implemented; exposing the in-process file watcher over MCP remains open).
 - `Test` node and `TESTS` edge extraction in the four sidecar languages (C#, Python, Go, Rust); today only TypeScript/JavaScript produces them, so `derive_test_plan` has no `direct` signal for the other languages.
@@ -24,6 +24,10 @@ Before `1.0.0`, a breaking change bumps the minor version.
 - Real-browser acceptance run of the offline visualizer (`apps/visualizer`); the `causoryn_export_documentation(format="html", view="interactive")` MCP surface has been available since `0.2.2`.
 - Bundle fidelity decision for the bare monorepo bundle's default lib (`.d.ts`) files (`packages/causoryn` already ships `dist/typescript-lib/lib*.d.ts` and reaches `state: "ready"`; the bare `packages/mcp-server/dist/` bundle does not include them).
 - Rate-limit/concurrency resource budget enforcement across concurrent MCP requests (currently out of scope; only the history tools' fresh commit analyses have their own byte, time and concurrency limits, see Changed). Already closed: the dedicated secret-scan gate (`scripts/secret-scan.mjs` over 13 directory roots + 13 root files) and `npm audit` with **0 vulnerabilities**.
+
+### Documentation
+
+- Release and status pages (`docs/BACKLOG.md`, `docs/implementation-status.md`, `docs/compatibility-matrix.md`, the Antigravity, Claude Code and Codex host guides, and their English twins) now reflect the live host runs of `0.4.0`–`0.5.3` on Windows x64 instead of the `0.3.0`-era "Antigravity `NOT RUN`" and "live runs predate 0.3.0" statements; the Antigravity host guide no longer contradicts itself; the CI matrix is stated as `macos-26-intel` plus nightly `macos-26`; endpoint-span, `Test`/`TESTS` enum and Tarjan-copy notes match the code. `tests/release-docs.test.ts` pins the new statements and still keeps what was not run (macOS `agy`, the repository-root plugin, the ZCode desktop GUI and model session, live macOS/Linux/ARM64 host smoke) as `NOT RUN`; the Apple Silicon `macos-26` CI leg is recorded as verified on `main` for 0.5.3.
 
 ## [0.5.3] - 2026-12-04
 

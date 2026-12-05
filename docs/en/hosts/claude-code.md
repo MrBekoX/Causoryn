@@ -10,7 +10,7 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Claude Code CLI runs (the `2026-11-30` row used a local build of 0.4.0 before its release; the earlier rows used builds **before 0.3.0**):
+Live Claude Code CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of 0.4.0 and 0.5.0 before their release, the first `2026-12-04` row the published 0.5.2 package and the second the 0.5.3 branch package; the earlier rows used builds **before 0.3.0**):
 
 | Date | Claude Code | What was executed | Result |
 |---|---|---|---|
@@ -19,6 +19,8 @@ Live Claude Code CLI runs (the `2026-11-30` row used a local build of 0.4.0 befo
 | `2026-11-19` | `2.1.328` | `claude plugin validate --strict` against the root `.claude-plugin/marketplace.json`; packaged `causoryn setup`; `claude mcp list` | Validation passed; `√ Connected` |
 | `2026-11-30` | `2.1.332` | Plugin from a local build of the next release installed into the user's profile (`claude plugin marketplace add` → `claude plugin install`), `claude mcp list`, then `claude -p` in a sample project with only the plugin's tools allowed | `--project-dir` expanded to the sample project and the server connected; Claude Code called `causoryn_find_symbols` and `causoryn_get_symbol_context` and answered with the right files. Plugin and marketplace removed afterwards; settings unchanged by hash |
 | `2026-12-01` | `2.1.333` | Plugin from a local build of 0.5.0 before its release (Windows ACL check and owner-only data directories, F44 case rules, npx tripwire) installed into the user's profile from a local marketplace, `claude mcp list`, then `claude -p` in a sample project with only the plugin's tools allowed and the user's own `causoryn` server's tools blocked | The plugin server connected after its Windows ACL check; Claude Code called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` and answered with the right files. Plugin and marketplace removed afterwards; settings unchanged by hash |
+| `2026-12-04` | `2.1.336` | Published `causoryn@0.5.2` package in the user's profile; model session in a sample project | Claude Code called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` and answered correctly. Restore: 11 settings files and 6 plugin folders (all hosts together) identical by hash |
+| `2026-12-04` | not recorded in the log | 0.5.3 branch package (before release), project with a C# sample; model session in the user's profile | Claude Code found `TaxCalculator.Apply` and its Roslyn-verified caller and reported the `Generated.cs` diagnostic. Restore: 11 settings files and 6 plugin folders identical by digest |
 
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size), and `tests/hosts-docs.test.ts` (monorepo bundle presence and manifest hash).
 
