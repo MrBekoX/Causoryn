@@ -287,7 +287,7 @@ public sealed class CapabilitiesOut
     [JsonPropertyName("callEdges")]
     public bool CallEdges { get; set; }
 
-    /** B1 diliminde C# using → IMPORTS kenarı üretilmez (açık beyan). */
+    /** Dosya → dosya IMPORTS kenarları üretilir (semantic model ile çözülmüş tip başvurusu; yalnız `using` kenar üretmez). */
     [JsonPropertyName("importEdges")]
     public bool ImportEdges { get; set; }
 

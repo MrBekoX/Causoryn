@@ -219,8 +219,7 @@ public static partial class WorkerAnalyzer
             switch (member)
             {
                 case MethodDeclarationSyntax method:
-                    RegisterMember(entry, method, ownerQualifiedName, ownerRecord, "Method",
-                        method.Identifier.ValueText, model, assembler, registry);
+                    RegisterMethod(entry, method, ownerQualifiedName, ownerRecord, model, assembler, registry);
                     break;
 
                 case ConstructorDeclarationSyntax ctor:
