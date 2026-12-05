@@ -2,7 +2,7 @@
 
 > **Dil / Language:** **Türkçe** | [English](../en/hosts/antigravity.md) · [Dokümantasyon Merkezi](../README.md) · [Uyumluluk Matrisi](../compatibility-matrix.md)
 
-> **Durum:** Causoryn 0.5.3'ü yansıtır (11 araçlı varsayılan `core` araç profili; tüm hostlar için workspace başına tek ortak `graph.sqlite`). `agy` 1.5.16 ile `agy plugin validate --strict` koşuldu ve host'un sunucu başlatma davranışı bir taklit eklentiyle ölçüldü (2026-11-30, Windows); Causoryn'i başlatan canlı Antigravity oturumu **`NOT RUN`** (bkz. bölüm 3).
+> **Durum:** Causoryn 0.5.3'ü yansıtır (11 araçlı varsayılan `core` araç profili; tüm hostlar için workspace başına tek ortak `graph.sqlite`). `agy` 1.5.16 ile `agy plugin validate --strict` koşuldu ve host'un sunucu başlatma davranışı bir taklit eklentiyle ölçüldü (2026-11-30, Windows); Causoryn'i başlatan canlı Antigravity oturumları Windows'ta `agy` 1.5.16 ve 1.5.20 ile koşuldu (bölüm 3); macOS'ta `agy` ve depo kökü plugin'inin canlı kurulumu **`NOT RUN`**.
 
 > **Bu sayfa için kontrol edilen kaynaklar:** `packages/causoryn/src/{setup.ts,doctor.ts}`, kök `plugin.json` / `mcp_config.json` / `mcp.json` / `server.json`, `packages/causoryn/{plugin.json,mcp_config.json}`, `packages/causoryn/scripts/{causoryn-plugin,causoryn-plugin.cmd}`, `scripts/{causoryn-antigravity,causoryn-antigravity.cmd}`, `integrations/antigravity/causoryn/{plugin.json,mcp_config.json,README.md}`, `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts`, `tests/{host-manifest-launch-safety,antigravity-root-launcher}.test.ts`, `packages/mcp-server/src/{stdio.ts,cli-stdio.ts,runtime-cli.ts,config.ts}`, `packages/mcp-server/scripts/build-bundle.mjs`. Yükleyici davranışı, Antigravity'nin yerleşik eklenti dokümantasyonundan (`agy-customizations/docs/plugins.md`, `plugin/SKILL.md`) ve `agy` 1.5.16 üzerindeki ölçümlerden (bölüm 3) alınmıştır.
 
@@ -84,7 +84,7 @@ Son kullanıcılar Antigravity'nin eklenti yükleyicisini depo köküne (`https:
 
 ## 3. Doğrulama durumu — `agy` 1.5.16 ölçümleri ve `NOT RUN` kalan adımlar
 
-**`agy` CLI doğrulama hostunda kurulu: `agy` 1.5.16 (Windows).** Başlatma ölçümleri oturum açmış bir hesapla, model çağrısı yapmadan, birkaç sunuculu bir taklit (stub) eklentiyle yapıldı; her sunucu hangi `node` ile, hangi dizinde ve hangi MCP kökleriyle başladığını kaydetti. Causoryn eklentisinin kendisi bir Antigravity oturumunda başlatılmadı.
+**`agy` CLI doğrulama hostunda kurulu: `agy` 1.5.16 (Windows).** Başlatma ölçümleri oturum açmış bir hesapla, model çağrısı yapmadan, birkaç sunuculu bir taklit (stub) eklentiyle yapıldı; her sunucu hangi `node` ile, hangi dizinde ve hangi MCP kökleriyle başladığını kaydetti. Bu ölçümler taklit eklentiyle yapıldı; Causoryn eklentisinin kendi canlı Antigravity oturumları aşağıdaki tabloda ve doğrulama sınırının 4. maddesinde kayıtlıdır.
 
 | Ölçüm (agy 1.5.16, Windows) | Sonuç |
 |---|---|
@@ -105,6 +105,15 @@ Son kullanıcılar Antigravity'nin eklenti yükleyicisini depo köküne (`https:
 
 Üçünde de bilgi notu olarak `plugin.json: no logo` görülür (strict doğrulamayı düşürmez).
 
+Canlı Antigravity oturumları (Windows, kullanıcının hesabı, model çağrısıyla; her koşudan sonra yapılandırma geri yüklendi):
+
+| Tarih | `agy` | Paket | Ne çalıştırıldı | Sonuç |
+|---|---|---|---|---|
+| `2026-11-30` | `1.5.16` | sonraki sürümün yerel build'i (paket dizini) | `agy plugin install`; örnek bir projede `agy -p` (tek koşuluk `--settings` izni) | `causoryn_causoryn` sunucusu `scripts/causoryn-plugin` üzerinden başladı, oturum kökü bağlandı; `causoryn_status`, `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağrıldı. Sonra `agy plugin uninstall`; kullanıcı yapılandırması hash ile değişmedi |
+| `2026-12-01` | `1.5.20` | 0.5.0'ın yerel build'i | örnek bir projede `agy -p` | `causoryn_find_symbols`, `causoryn_get_symbol_context` ve `causoryn_map_system` doğru cevap verdi; gereken izin `mcp(causoryn_causoryn/*)` |
+| `2026-12-04` | `1.5.20` | yayımlanmış `causoryn@0.5.2` | örnek bir projede `agy -p` | Aynı üç araç çağrıldı, cevap doğruydu. İlk `agy plugin install` "Access is denied" verdi, ikinci deneme geçti. `mcp_config.json` yedekle bayt bayt aynı geri yüklendi |
+| `2026-12-04` | günlükte kayıtlı değil | 0.5.3 dal paketi (yayımdan önce), C# örnekli proje | `agy -p`; izin listesine `get_agent_context` ve `get_evidence` eklenerek | `TaxCalculator.Apply` ve Roslyn doğrulamalı çağıranı bulundu, `Generated.cs` tanısı raporlandı; `mcp_config.json` yedekle bayt bayt aynı geri yüklendi |
+
 Uygulanan kural: çalıştırılmayan adımlar açıkça raporlanır. (Projenin iç teknik şartnamesindeki raporlama kuralına atıfla: TŞ §22 kuralı uygulanır — §22 "agy CLI yoksa çalıştırılmadı diye açıkça raporla".)
 
 **Doğrulama sınırı:**
@@ -112,7 +121,7 @@ Uygulanan kural: çalıştırılmayan adımlar açıkça raporlanır. (Projenin 
 1. **Doğrudan `stdio` protokol doğrulaması (otomatik, 0.3.0 kodu):** `npm run build:bundle --workspace packages/mcp-server`, `integrations/antigravity/causoryn/scripts/mcp-server.mjs` dosyasını (`index-worker.mjs` ve vendored `better-sqlite3` ile birlikte) sahneledikten sonra `integrations/antigravity/causoryn/test/antigravity-plugin.test.ts`, eklenti dizininde `mcp_config.json` içindeki birebir `command`, `args` ve `env` ile gerçek bir alt süreç başlatır ve şunları denetler: `initialize` → `serverInfo.name` `causoryn` ve güncel `SERVER_VERSION`; `tools/list` → tam olarak 11 `core` aracı; `causoryn_status` → `data.authorized: false` ile `status: "ok"`; `causoryn_map_system` → `WORKSPACE_NOT_AUTHORIZED`; `stdout` üzerinde tam olarak dört JSON-RPC 2.0 satırı; `stderr` üzerinde hazır mesajı; çıkış kodu `0`. Bundle sahnelenmemişse test atlanır.
 2. **Paketlenmiş `setup` / `doctor` / `--uninstall`:** izole bir geçici `$HOME` içinde doğrulandı (`packages/causoryn/test/setup-and-doctor.test.ts`, `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`). Doğrulama hostunun gerçek `~/.gemini` profili değiştirilmedi.
 3. **Manifest biçimleri ve başlatıcılar (otomatik):** `tests/host-manifest-launch-safety.test.ts` iki Antigravity manifestini sabit biçimlerine bağlar; uçtan uca testleri komutu Antigravity gibi çözer (eklenti köküne ekleme, `PATHEXT`), sahnelenmiş paketi başlatır ve `[agy başlangıç dizini, oturum dizini]` köklerinden oturum dizinini bağlar (depo kökü testi gerçek ağ yerine bir `npx` taklidi kullanır). `packages/causoryn/test/plugin-root-launcher.test.ts` ve `tests/antigravity-root-launcher.test.ts` başlatıcıları yerleştirilmiş `node`/`npx` matrisine karşı koşar.
-4. **Canlı Antigravity oturumu (`NOT RUN`):** Causoryn eklentisinin `agy plugin install` ile kurulması, `agy plugin list`, bir oturumda araç keşfi ve temsilî araç çağrıları oturum açmış bir kullanıcı hesabı gerektirir; çalıştırılmadı. macOS ölçülmedi.
+4. **Canlı Antigravity oturumları:** yukarıdaki tabloda kayıtlıdır (Windows, `agy` 1.5.16 ve 1.5.20). `NOT RUN` kalanlar: macOS'ta `agy`, depo kökü plugin'inin canlı kurulumu, `agy plugin list` için kayıt ve canlı `causoryn_preflight_change` / `causoryn_verify_change` çağrıları.
 
 ## 4. Monorepo fikstürü için ön koşullar
 
@@ -198,7 +207,7 @@ Uygulanan kural: çalıştırılmayan adımlar açıkça raporlanır. (Projenin 
 
 **Hostlar arası kural:** `mcp.json` dosyasını hostlar arasında asla birebir kopyalamayın. Claude Code ([claude-code.md](claude-code.md)), Codex ([codex.md](codex.md)) ve ZCode ([zcode.md](zcode.md)) her biri kendi konfigürasyon biçimini ve değişken token'larını kullanır.
 
-## 6. Kurulum adımları — `validate` koşuldu, kurulum ve oturum `NOT RUN`
+## 6. Kurulum adımları — `validate`, kurulum, oturum ve kaldırma canlı koşuldu; `list` ve fikstür kurulumu `NOT RUN`
 
 ```bash
 # 0) Bundle'ı derle ve fikstürün scripts/ dizinine sahnele (deterministik;
@@ -208,19 +217,19 @@ npm run build:bundle --workspace packages/mcp-server
 # 1) Manifest doğrulama — agy 1.5.16 ile oturum açmadan koşuldu (bölüm 3): ✔ Validation passed
 agy plugin validate --strict ./integrations/antigravity/causoryn
 
-# 2) Kurulum — oturum açmış bir hesap gerektirir; NOT RUN
+# 2) Kurulum — oturum açmış bir hesap gerektirir; paket dizini için canlı koşuldu (bölüm 3); bu fikstür dizini için kayıt yok: NOT RUN
 agy plugin install ./integrations/antigravity/causoryn
 
-# 3) Listeleme — NOT RUN
+# 3) Listeleme — kayıt yok: NOT RUN
 agy plugin list
 
-# 4) Araç keşfi — agy üzerinden NOT RUN. Doğrudan stdio spawn testi
-#    11 core aracını doğruladı (packages/mcp-server/src/version.ts içindeki CORE_TOOL_NAMES).
+# 4) Araç keşfi — agy üzerinden `agy -p` ile canlı koşuldu (bölüm 3). Doğrudan stdio spawn testi
+#    ayrıca 11 core aracını doğruladı (packages/mcp-server/src/version.ts içindeki CORE_TOOL_NAMES).
 ```
 
-1. adım bölüm 3'teki çıktıyla koşuldu. 2–4. adımlar doküman örneğidir, bu doküman hazırlanırken çalıştırılmış değildir; oturum açmış bir hesapla canlı olarak koşulacak ve sonuçları [Uyumluluk Matrisi](../compatibility-matrix.md)'ne işlenecektir.
+1. adım bölüm 3'teki çıktıyla koşuldu. 2. ve 4. adım paket dizini için canlı koşuldu ve bölüm 3'teki tabloda kayıtlıdır; bu sayfadaki fikstür dizini örneği ve 3. adım (`agy plugin list`) için çalıştırıldığına dair kayıt yoktur: bu doküman hazırlanırken çalıştırılmış değildir (`NOT RUN`). Sonuçlar [Uyumluluk Matrisi](../compatibility-matrix.md)'ndedir.
 
-**Temizlik protokolü:** canlı bir smoke koşusunda kullanıcının gerçek yapılandırmasına kalıcı değişiklik bırakılmaz: kurulum izole bir test kapsamında yapılır ve **smoke sonunda plugin kaldırılır**. `agy` için kesin kaldırma alt komutu henüz doğrulanmadı (`NOT RUN`); diğer hostlardaki karşılıkları `claude mcp remove` ve `codex mcp remove` komutlarıdır.
+**Temizlik protokolü:** canlı bir smoke koşusunda kullanıcının gerçek yapılandırmasına kalıcı değişiklik bırakılmaz: kurulum izole bir test kapsamında yapılır ve **smoke sonunda plugin kaldırılır**. `agy` için kaldırma alt komutu `agy plugin uninstall`'dır ve 2026-11-30 canlı koşusunda doğrulandı (bölüm 3); diğer hostlardaki karşılıkları `claude mcp remove` ve `codex mcp remove` komutlarıdır.
 
 ## 7. Konfigürasyon: `CAUSORYN_CONFIG` (çıplak giriş noktası)
 
@@ -270,13 +279,13 @@ CAUSORYN_CONFIG='{"allowRoots":["/path/to/your-project"],"storage":{"dataDbPath"
 
 | Entegrasyon | Model kullanımı | MCP kurulumu | Uyumluluk testleri | Doğrulama hostundaki durum |
 |---|---|---|---|---|
-| Antigravity | Kullanıcının seçtiği Antigravity modeli (Causoryn hiçbir zaman model seçmez veya geçersiz kılmaz) | `npx causoryn@0.5.3 setup --client antigravity --yes` veya eklenti: `plugin.json` + `mcp_config.json` (yerleşik yükleyici; eklenti kökü başlatıcısı `scripts/causoryn-plugin` / `scripts/causoryn-antigravity`) | Doğrudan `stdio` spawn (11 core aracı), izole `setup`/`doctor`, başlatıcı matrisleri; `agy plugin validate --strict` (agy 1.5.16) koşuldu: paket ve fikstür geçti, depo kökü kök `mcp.json` yüzünden başarısız | **`NOT RUN` — canlı Antigravity oturumu** (host başlatma davranışı bir taklit eklentiyle ölçüldü) |
+| Antigravity | Kullanıcının seçtiği Antigravity modeli (Causoryn hiçbir zaman model seçmez veya geçersiz kılmaz) | `npx causoryn@0.5.3 setup --client antigravity --yes` veya eklenti: `plugin.json` + `mcp_config.json` (yerleşik yükleyici; eklenti kökü başlatıcısı `scripts/causoryn-plugin` / `scripts/causoryn-antigravity`) | Doğrudan `stdio` spawn (11 core aracı), izole `setup`/`doctor`, başlatıcı matrisleri; `agy plugin validate --strict` (agy 1.5.16) koşuldu: paket ve fikstür geçti, depo kökü kök `mcp.json` yüzünden başarısız | **Partial** — canlı oturumlar koşuldu (`agy` 1.5.16 ve 1.5.20, Windows); macOS'ta `agy` ve depo kökü plugin'inin canlı kurulumu **`NOT RUN`** (host başlatma davranışı ayrıca bir taklit eklentiyle ölçüldü) |
 
 Hostlar arası parite, MCP tool şeması ve sözleşme düzeyinde tanımlanır; host UI/permission özdeşliği iddia edilmez ve Causoryn bir host modelini araç çağırmaya zorlayamaz.
 
 ## 10. Açık kalemler (canlı Antigravity ayağı açık kalır ve Done olarak işaretlenmez)
 
-1. **Canlı Antigravity oturumu — paket dizini Windows'ta yapıldı (2026-11-30, agy 1.5.16, sonraki sürümün yerel build'i, kullanıcının hesabı):** paket dizininden `agy plugin install`, `causoryn_causoryn` sunucusu `scripts/causoryn-plugin` üzerinden başladı, örnek bir projede `agy -p` `causoryn_status`, `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı (tek koşuluk `--settings` izni) ve oturum kökü bağlandı; ardından `agy plugin uninstall`, kullanıcı yapılandırması hash ile değişmedi. Hâlâ `NOT RUN`: depo kökü plugin'inin canlı kurulumu, yerleştirilmiş `node`/`npx` senaryolarının Causoryn'in kendisiyle tekrarı (stub plugin ile ölçüldü) ve temsilî `causoryn_map_system` / `causoryn_preflight_change` / `causoryn_verify_change` çağrıları.
+1. **Canlı Antigravity oturumu — paket dizini Windows'ta yapıldı (2026-11-30, agy 1.5.16, sonraki sürümün yerel build'i, kullanıcının hesabı):** paket dizininden `agy plugin install`, `causoryn_causoryn` sunucusu `scripts/causoryn-plugin` üzerinden başladı, örnek bir projede `agy -p` `causoryn_status`, `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı (tek koşuluk `--settings` izni) ve oturum kökü bağlandı; ardından `agy plugin uninstall`, kullanıcı yapılandırması hash ile değişmedi. Sonraki canlı oturumlar (bölüm 3, tablo): `agy` 1.5.20 ile 0.5.0 yerel build'i (2026-12-01) ve yayımlanmış 0.5.2 (2026-12-04) `causoryn_find_symbols`, `causoryn_get_symbol_context` ve `causoryn_map_system` çağırdı; 0.5.3 dal paketi (2026-12-04) C# örnekli projede doğru cevap verdi. Hâlâ `NOT RUN`: depo kökü plugin'inin canlı kurulumu, yerleştirilmiş `node`/`npx` senaryolarının Causoryn'in kendisiyle tekrarı (stub plugin ile ölçüldü) ve canlı `causoryn_preflight_change` / `causoryn_verify_change` çağrıları.
 2. **macOS ölçülmedi:** Antigravity'nin macOS'taki komut çözümlemesi, kök sırası ve kurulumdaki mod koruması ölçülmedi (Windows: agy 1.5.16; Linux mod koruması: WSL üzerinde agy 1.5.20).
 3. **Depo kökünün strict doğrulaması:** kök `mcp.json` diğer MCP istemcileri için yerinde kalır; `agy plugin validate --strict` depo kökü için bu yüzden başarısız olur. Antigravity sunucuyu `mcp_config.json`'dan başlatır (agy'nin kendi uyarısı: `mcp.json` "never loaded").
 4. **Geliştirme fikstürü çıplak `node` kullanır** (bölüm 5): yerleştirilmiş bir `node` fikstürün başlamasını engelleyebilir, çalıştırılmaz.
