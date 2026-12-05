@@ -83,6 +83,7 @@ function extractCjsExportStatement(
     qualifiedName: match.exportName,
     relativePath: entry.relativePath,
     language: entry.language,
+    bodyOwner: match.rhs,
   });
 
   const rhsName = ts.getNameOfDeclaration(match.rhs);
@@ -271,6 +272,7 @@ function extractTestDefinitions(
           qualifiedName: testPath(suitePath, testMatch.title),
           relativePath: entry.relativePath,
           language: entry.language,
+          bodyOwner: testMatch.callback,
         });
         addContains(
           fileNode,
@@ -345,6 +347,7 @@ export function extractDeclarations(
         qualifiedName,
         relativePath: entry.relativePath,
         language: entry.language,
+        bodyOwner: member,
       });
       registerWithSymbol(symbolOfDeclaration(member), memberRecord);
       addContains(
@@ -387,6 +390,7 @@ export function extractDeclarations(
         qualifiedName: name,
         relativePath: entry.relativePath,
         language: entry.language,
+        bodyOwner: statement,
       });
       registerWithSymbol(symbolOfDeclaration(statement), record);
       addContains(

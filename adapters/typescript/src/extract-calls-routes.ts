@@ -52,6 +52,7 @@ function cjsExportCallerRecord(
     relativePath: entry.relativePath,
     language: entry.language,
     location: declarationSpan(entry, parent.getSourceFile(), parent),
+    bodyOwner: node,
   });
 }
 
@@ -79,6 +80,7 @@ function callerRecordForFunctionLike(
       relativePath: entry.relativePath,
       language: entry.language,
       location: declarationSpan(entry, node.getSourceFile(), node),
+      bodyOwner: node,
     });
     const symbol = checker.getSymbolAtLocation(name);
     if (symbol !== undefined) registry.set(symbol, record);

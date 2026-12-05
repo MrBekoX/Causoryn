@@ -244,7 +244,7 @@ describe.skipIf(!workerReady)(
       const fp = run.snapshot.meta.analyzerFingerprint;
       expect(fp.startsWith(`${ANALYZER_FINGERPRINT_SCHEMA_VERSION}|`)).toBe(true);
       const segments = fp.split("|");
-      expect(segments).toContain("ts-adapter@0.1.0");
+      expect(segments).toContain("ts-adapter@0.2.0");
       expect(segments).toContain("roslyn-worker@0.1.0");
       // Ref-pack: worker healthy koştu → NETCore.App.Ref sürümü yüklü
       // (bu makinede packs dizini SDK ile gelir; ReferenceResolver.cs:144
@@ -609,7 +609,7 @@ describe("buildIndexedAdapters — beş adapter kaydı (get_capabilities yüzeyi
     const ts = indexedAdapters.find((a) => a.language === "typescript");
     expect(ts).toBeDefined();
     expect(ts?.analyzerId).toBe("ts-adapter");
-    expect(ts?.version).toBe("0.1.0");
+    expect(ts?.version).toBe("0.2.0");
     expect(ts?.source).toBe("adapters/typescript");
     expect(ts?.levels.frameworkLinkers).toBe("express+nextjs");
 
