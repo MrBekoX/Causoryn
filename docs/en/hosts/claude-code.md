@@ -135,7 +135,8 @@ The server starts with the `core` profile: 11 tools (`causoryn_status`, `causory
 |---|---|
 | `wiki` | the 7 `causoryn_wiki_*` tools |
 | `history` | `causoryn_compare_architecture`, `causoryn_architecture_timeline` |
-| `full` | all 29 legacy tools plus `causoryn_status`, `causoryn_trace`, `causoryn_contracts` (32 tools); superseded legacy tools carry a deprecation note |
+| `insights` | `causoryn_insights` (dead code, dependency usage, rename and delete previews) and `causoryn_git_insights` (churn, change coupling, CODEOWNERS ownership); the profile is the 11 core tools plus these 2 (13 tools) |
+| `full` | all 29 legacy tools plus `causoryn_status`, `causoryn_trace`, `causoryn_contracts` and the 2 insights tools (34 tools); superseded legacy tools carry a deprecation note |
 
 Profiles combine with commas (`wiki,history`). Precedence is `--tool-profile` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core`; every supplied value is validated and an unknown name stops the server at startup. In Claude Code:
 

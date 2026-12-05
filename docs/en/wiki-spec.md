@@ -51,7 +51,8 @@ Tool profiles are defined in `packages/mcp-server/src/version.ts` (`TOOL_PROFILE
 | `core` (default) | 11 | none |
 | `wiki` | 18 (11 core + 7 wiki) | all 7 |
 | `wiki,history` | 20 (11 core + 7 wiki + 2 history) | all 7 |
-| `full` | 32 (29 legacy names + `causoryn_status`, `causoryn_trace`, `causoryn_contracts`) | all 7 |
+| `insights` | 13 (11 core + 2 insights: `causoryn_insights`, `causoryn_git_insights`) | none |
+| `full` | 34 (29 legacy names + `causoryn_status`, `causoryn_trace`, `causoryn_contracts` + the 2 insights tools) | all 7 |
 
 Selection order: `--tool-profile <list>` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core`. Profiles combine with commas. In `full`, superseded legacy tools carry a deprecation note; the wiki tools are not deprecated and behave identically in `wiki` and `full`.
 

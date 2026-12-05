@@ -17,8 +17,9 @@
 | `core` *(default)* | the 11 consolidated tools listed below |
 | `wiki` | `core` + the 7 Living Wiki tools (18) |
 | `history` | `core` + the 2 architecture-history tools (13) |
+| `insights` | `core` + the 2 read-only analysis tools (13) |
 | `wiki,history` | `core` + both extensions (20) |
-| `full` | the 29 legacy tool names plus `causoryn_status`, `causoryn_trace` and `causoryn_contracts` (32), for backward compatibility |
+| `full` | the 29 legacy tool names plus `causoryn_status`, `causoryn_trace` and `causoryn_contracts` (32), and the 2 `insights` tools (34), for backward compatibility |
 
 Empty handlers are never advertised: every registered tool is implemented.
 
@@ -47,6 +48,10 @@ Empty handlers are never advertised: every registered tool is implemented.
 - **`history`** adds `causoryn_compare_architecture` (architecture diff between two Git refs,
   read through read-only Git) and `causoryn_architecture_timeline` (sampled architecture
   history over refs or a bounded range).
+- **`insights`** adds `causoryn_insights` (dead-code candidates, manifest-versus-usage,
+  rename and safe-delete previews; candidates with confidence labels, never proof) and
+  `causoryn_git_insights` (churn hotspots, change coupling and CODEOWNERS ownership from
+  read-only Git). Neither tool edits the workspace.
 - **`full`** keeps every legacy tool name from releases before 0.3.0. Legacy tools that a
   core tool replaces are marked deprecated in their description and response warnings; their
   data is unchanged:
@@ -73,7 +78,7 @@ tools and the seven `wiki` tools) are also part of `full`.
 `CAUSORYN_CONFIG.toolProfile` > `core`; unknown names stop the server at startup.
 
 - This fixture launches the bare bundle entrypoint, which reads **no command-line flags**. To
-  get the legacy names, add `"CAUSORYN_TOOL_PROFILE": "full"` (or `wiki`, `history`,
+  get the legacy names, add `"CAUSORYN_TOOL_PROFILE": "full"` (or `wiki`, `history`, `insights`,
   `wiki,history`) to the `env` block of `mcpServers.causoryn` in `.zcode-plugin/plugin.json`.
 - The packaged CLI entry written by `npx causoryn@0.5.3 setup --client zcode --yes` accepts
   the flag: run `npx causoryn@0.5.3 setup --client zcode --tool-profile full --yes`, or append
