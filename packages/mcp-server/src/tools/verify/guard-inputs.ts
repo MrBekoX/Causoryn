@@ -23,6 +23,7 @@ import {
   type BoundedTextReadResult,
 } from "@causoryn/workspace/io";
 
+import { throwIfCallCancelled } from "../../call-scope.js";
 import { createDefaultIndexingAdapters } from "../../composition/index.js";
 import { CausorynToolError } from "../../errors.js";
 import { graphErrorToToolError } from "../shared/graph-errors.js";
@@ -69,7 +70,14 @@ export async function projectWorkingTree(
     clock: deps.clock,
     limits: { maxFiles: deps.config.index.maxFiles },
   });
-  const run = await projectionService.runIndexAsync(canonicalRoot);
+  // Phase boundaries of the scratch index are the cancellation points: a call
+  // cancelled (or out of budget) stops here; the scratch repository is simply
+  // dropped, so nothing partial is kept.
+  const run = await projectionService.runIndexAsync(canonicalRoot, {
+    onProgress: () => {
+      throwIfCallCancelled();
+    },
+  });
   return { snapshot: run.snapshot, warnings: run.warnings };
 }
 

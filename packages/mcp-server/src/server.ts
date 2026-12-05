@@ -1,9 +1,13 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 
+import { isHistoryAnalysisTool, toolCallBudgetMs } from "./call-budgets.js";
+import { CallLimiter, DEFAULT_CALL_LIMITS } from "./call-limiter.js";
+import { CallCancelledError, runWithCallScope, throwIfCallCancelled } from "./call-scope.js";
 import type { CausorynContext } from "./context.js";
 import { buildEnvelope, errorEnvelope, type Envelope } from "./envelope.js";
 import { CausorynToolError } from "./errors.js";
+import { buildServerInstructions } from "./server-instructions.js";
 import { buildCoreDiscoveryRegistrations } from "./server-registrations-core.js";
 import { buildWorkflowExtensionRegistrations } from "./server-registrations-workflow.js";
 import {
@@ -39,11 +43,6 @@ const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
   "causoryn_get_capabilities",
   "causoryn_index_status",
   "causoryn_refresh_index",
-]);
-
-const HISTORY_ANALYSIS_TOOLS: ReadonlySet<string> = new Set([
-  "causoryn_compare_architecture",
-  "causoryn_architecture_timeline",
 ]);
 
 const TOOL_PROFILE_SET: ReadonlySet<string> = new Set<string>(TOOL_PROFILES);
@@ -182,8 +181,16 @@ export function createCausorynMcpServer(
 
   const server = new McpServer(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { capabilities: { tools: {} } },
+    {
+      capabilities: { tools: {} },
+      instructions: buildServerInstructions(activeToolNames, {
+        liveWatch: options.liveWatch === true,
+      }),
+    },
   );
+  const callLimits = options.callLimits ?? DEFAULT_CALL_LIMITS;
+  const indexWaitMs = options.indexWaitTimeoutMs ?? DEFAULT_SERVER_INDEX_WAIT_MS;
+  const limiter = new CallLimiter(callLimits, { logger: context.logger });
 
   for (const name of activeToolNames) {
     const registration = allRegistrations.get(name);
@@ -206,31 +213,33 @@ export function createCausorynMcpServer(
       async (args, extra) => {
         const requestId = String(extra.requestId);
         const progressToken = extra._meta?.progressToken;
-        const hookContext: BeforeToolCallContext = {
-          toolName: registration.name,
-          ...(progressToken === undefined ? {} : { progressToken }),
-          ...(extra._meta === undefined ? {} : { meta: extra._meta }),
-          signal: extra.signal,
-          sendProgress: async (update) => {
-            if (progressToken === undefined) return;
-            try {
-              await extra.sendNotification({
-                method: "notifications/progress",
-                params: {
-                  progressToken,
-                  progress: update.progress,
-                  ...(update.total === undefined ? {} : { total: update.total }),
-                  ...(update.message === undefined ? {} : { message: update.message }),
-                },
-              });
-            } catch {
-              // Best-effort notification: never crash tool invocation on transport close.
-            }
-          },
-        };
         let handlerStarted = false;
 
-        try {
+        // The whole call (queue wait, index wait, handler) runs under the server-wide
+        // limiter; `callSignal` aborts on client cancel, connection close or budget expiry.
+        const runCall = async (callSignal: AbortSignal): Promise<CallToolResult> => {
+          const hookContext: BeforeToolCallContext = {
+            toolName: registration.name,
+            ...(progressToken === undefined ? {} : { progressToken }),
+            ...(extra._meta === undefined ? {} : { meta: extra._meta }),
+            signal: callSignal,
+            sendProgress: async (update) => {
+              if (progressToken === undefined) return;
+              try {
+                await extra.sendNotification({
+                  method: "notifications/progress",
+                  params: {
+                    progressToken,
+                    progress: update.progress,
+                    ...(update.total === undefined ? {} : { total: update.total }),
+                    ...(update.message === undefined ? {} : { message: update.message }),
+                  },
+                });
+              } catch {
+                // Best-effort notification: never crash tool invocation on transport close.
+              }
+            },
+          };
           if (options.beforeToolCall !== undefined) {
             await options.beforeToolCall(registration.name, hookContext);
           } else if (
@@ -238,8 +247,8 @@ export function createCausorynMcpServer(
             context.waitForInitialIndex !== undefined
           ) {
             await context.waitForInitialIndex({
-              timeoutMs: options.indexWaitTimeoutMs ?? DEFAULT_SERVER_INDEX_WAIT_MS,
-              signal: extra.signal,
+              timeoutMs: indexWaitMs,
+              signal: callSignal,
               ...(progressToken === undefined
                 ? {}
                 : {
@@ -252,6 +261,8 @@ export function createCausorynMcpServer(
                   }),
             });
           }
+          // A call cancelled while it waited never reaches its handler.
+          throwIfCallCancelled(callSignal);
 
           const runHandler = async (): Promise<Envelope> => {
             handlerStarted = true;
@@ -286,9 +297,27 @@ export function createCausorynMcpServer(
           const envelope =
             pinning === undefined ? await runHandler() : await pinning.runPinned(runHandler);
           return envelopeResult(envelope);
+        };
+
+        try {
+          const budgetMs = toolCallBudgetMs(registration.name, callLimits, process.env, indexWaitMs);
+          return await limiter.run(
+            extra.signal,
+            (callSignal) => runWithCallScope(callSignal, () => runCall(callSignal)),
+            {
+              bypassQueue: NON_BLOCKING_BOOT_TOOLS.has(registration.name),
+              ...(budgetMs === undefined ? {} : { budgetMs }),
+            },
+          );
         } catch (error) {
+          if (error instanceof CallCancelledError) {
+            // The client cancelled (or the connection closed): the SDK drops the
+            // response of a cancelled request, so there is no envelope to build.
+            context.logger(`tool ${registration.name} cancelled`);
+            throw error;
+          }
           if (error instanceof CausorynToolError) {
-            const historyOutcome = handlerStarted && HISTORY_ANALYSIS_TOOLS.has(registration.name);
+            const historyOutcome = handlerStarted && isHistoryAnalysisTool(registration.name);
             if (
               error.code === "INDEX_NOT_READY" &&
               !registration.name.startsWith("causoryn_wiki_") &&

@@ -155,7 +155,7 @@ export async function verifyChangeTool(
   }
   if (contractsRequested && report.checks.contracts.status === "not_evaluated") {
     warnings.push(
-      "contracts check could not be evaluated on this tool surface without explicit before/after contract spec pairs; run causoryn_check_contracts or causoryn_detect_contract_drift separately (verdict is inconclusive)",
+      "contracts check could not be evaluated on this tool surface without explicit before/after contract spec pairs; run causoryn_contracts separately (verdict is inconclusive)",
     );
   }
 

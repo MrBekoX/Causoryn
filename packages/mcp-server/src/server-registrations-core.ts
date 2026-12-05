@@ -45,6 +45,11 @@ import {
   TraceExecutionDataSchema,
   traceExecution,
 } from "./tools/discover/index.js";
+import {
+  guardMapSystemParams,
+  guardStatusParams,
+  guardTraceParams,
+} from "./tools/shared/cross-mode-guards.js";
 import { requireAuthorizedWorkspace } from "./tools/shared/service-deps.js";
 import { AmbiguityDataSchema } from "./tools/shared/symbol-resolve.js";
 import {
@@ -57,6 +62,7 @@ import {
   WorkspaceSummaryDataSchema,
   workspaceSummary,
 } from "./tools/status/index.js";
+import { LiveWatchStatusSchema, liveWatchField } from "./tools/status/live-watch-schema.js";
 
 const StatusInspectDataSchema = z.strictObject({
   capabilities: CapabilitiesDataSchema,
@@ -65,6 +71,7 @@ const StatusInspectDataSchema = z.strictObject({
   retryAfterMs: z.number().int().positive().optional(),
   index: IndexStatusDataSchema,
   summary: WorkspaceSummaryDataSchema.nullable(),
+  liveWatch: LiveWatchStatusSchema.optional(),
 });
 
 const StatusToolDataSchema = z.union([StatusInspectDataSchema, RefreshIndexDataSchema]);
@@ -90,14 +97,13 @@ function runStatusTool(
     });
   }
 
-  const capEnvelope = getCapabilities(context, requestId, {
-    ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
-  });
-  const capData = capEnvelope.data as z.infer<typeof CapabilitiesDataSchema>;
-  const capabilities = {
-    ...capData,
-    tools: [...activeToolNames],
-  };
+  const capEnvelope = getCapabilities(
+    context,
+    requestId,
+    { ...(input.workspace === undefined ? {} : { workspace: input.workspace }) },
+    activeToolNames,
+  );
+  const capabilities = capEnvelope.data as z.infer<typeof CapabilitiesDataSchema>;
 
   const targetWorkspaceId = input.workspaceId ?? context.config.workspaceId;
   if (context.config.allowRoots.length === 0 && input.workspaceId === undefined) {
@@ -122,6 +128,7 @@ function runStatusTool(
           latestSnapshot: null,
         },
         summary: null,
+        ...liveWatchField(context),
       },
     });
   }
@@ -165,6 +172,7 @@ function runStatusTool(
         : {}),
       index: idxData,
       summary: summaryData,
+      ...liveWatchField(context),
     },
   });
 }
@@ -178,17 +186,19 @@ export function buildCoreDiscoveryRegistrations(
       name: "causoryn_status",
       title: "Workspace Status & Refresh",
       description:
-        "Inspect server capabilities, workspace summary, coverage tiers, and index job progress (action='inspect', default), or queue an incremental/full re-index job (action='refresh').",
+        "Inspect capabilities, workspace summary, coverage tiers, and index job progress (action='inspect', default), or queue a re-index job (action='refresh').",
       inputSchema: StatusToolInputSchema,
       outputSchema: envelopeOutputSchema(StatusToolDataSchema),
       annotations: WRITE_TOOL_ANNOTATIONS,
-      handler: (requestId, args) =>
-        runStatusTool(
+      handler: (requestId, args) => {
+        guardStatusParams(args as Record<string, unknown>);
+        return runStatusTool(
           context,
           requestId,
           args as z.infer<typeof StatusToolInputSchema>,
           options.activeToolNames,
-        ),
+        );
+      },
     },
     {
       name: "causoryn_get_capabilities",
@@ -199,7 +209,12 @@ export function buildCoreDiscoveryRegistrations(
       outputSchema: envelopeOutputSchema(CapabilitiesDataSchema),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
       handler: (requestId, args) =>
-        getCapabilities(context, requestId, args as z.infer<typeof GetCapabilitiesToolInputSchema>),
+        getCapabilities(
+          context,
+          requestId,
+          args as z.infer<typeof GetCapabilitiesToolInputSchema>,
+          options.activeToolNames,
+        ),
     },
     {
       name: "causoryn_workspace_summary",
@@ -238,11 +253,12 @@ export function buildCoreDiscoveryRegistrations(
       name: "causoryn_map_system",
       title: "Architecture Map",
       description:
-        "Return a paginated L0-L3 graph map, or set profile='onboarding' for entrypoints, central modules, learning order, and risk areas.",
+        "Return a paginated L0-L3 graph map, or profile='onboarding' for entrypoints, central modules, learning order, and risks.",
       inputSchema: MapSystemToolInputSchema,
       outputSchema: envelopeOutputSchema(MapSystemConsolidatedDataSchema),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
       handler: (requestId, args) => {
+        guardMapSystemParams(args as Record<string, unknown>);
         const parsed = args as z.infer<typeof MapSystemToolInputSchema>;
         if (parsed.profile === "onboarding") {
           let validatedLimits:
@@ -341,7 +357,7 @@ export function buildCoreDiscoveryRegistrations(
       name: "causoryn_find_symbols",
       title: "Find Symbols",
       description:
-        "Search qualified symbol names by exact, prefix, or substring match with optional kind filter and disambiguation candidates.",
+        "Search qualified symbol names by exact, prefix, or substring match, with optional kind filter and candidates.",
       inputSchema: FindSymbolsToolInputSchema,
       outputSchema: envelopeOutputSchema(AmbiguityDataSchema.or(FindSymbolsDataSchema)),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -352,7 +368,7 @@ export function buildCoreDiscoveryRegistrations(
       name: "causoryn_get_symbol_context",
       title: "Symbol Context",
       description:
-        "Return a symbol node, bounded neighbor edges filtered by edgeKinds, and supporting source-span evidence records.",
+        "Return a symbol node, bounded neighbor edges filtered by edgeKinds, and source-span evidence.",
       inputSchema: GetSymbolContextToolInputSchema,
       outputSchema: envelopeOutputSchema(AmbiguityDataSchema.or(GetSymbolContextDataSchema)),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -363,11 +379,12 @@ export function buildCoreDiscoveryRegistrations(
       name: "causoryn_trace",
       title: "Execution & Business Flow Trace",
       description:
-        "Trace deterministic call paths over CALLS/ROUTES_TO edges (mode='execution', default) or cross-component request/event/contract flows (mode='business-flow') with explicit per-edge resolution and evidence.",
+        "Trace call paths (mode='execution', default) or cross-component request/event/contract flows (mode='business-flow') with per-edge resolution and evidence.",
       inputSchema: TraceToolInputSchema,
       outputSchema: envelopeOutputSchema(TraceConsolidatedDataSchema),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
       handler: (requestId, args) => {
+        guardTraceParams(args as Record<string, unknown>);
         const parsed = args as z.infer<typeof TraceToolInputSchema>;
         const target = parsed.entrypoint ?? parsed.flowSeed;
         if (target === undefined) {
@@ -424,7 +441,7 @@ export function buildCoreDiscoveryRegistrations(
       name: "causoryn_get_agent_context",
       title: "Agent Context Search",
       description:
-        "Rank relevant symbols and files for a query using exact-symbol, graph-proximity, contract, freshness, and full-text search signals within tokenBudget.",
+        "Rank symbols and files using exact-symbol, graph-proximity, contract, freshness, and full-text signals within tokenBudget.",
       inputSchema: GetAgentContextToolInputSchema,
       outputSchema: envelopeOutputSchema(GetAgentContextDataSchema),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
