@@ -52,7 +52,7 @@ Every pull request must preserve Causoryn's core invariants:
 
 1. **No LLM dependencies (`ADR-002`):** Never add LLM API clients, embedding models, or agent framework dependencies (`openai`, `@anthropic-ai/sdk`, `langchain`, etc.). Causoryn is strictly local and deterministic.
 2. **Read-only workspace (`ADR-008`):** Never write to, format, or mutate files inside an analyzed workspace. Persistent state may only be written to explicitly authorized data/output paths outside every `allowRoots` directory.
-3. **Read-only Git & zero shell interpolation:** Git access uses read-only subcommands (`cat-file`, `ls-tree`, `rev-parse`) via `execFile`/`spawn` with `shell: false`. Never run `git checkout`, `git reset`, or `git clean`, and never interpolate user input into shell commands.
+3. **Read-only Git & zero shell interpolation:** Git access uses read-only subcommands (`cat-file`, `ls-tree`, `rev-parse`, and `log` in one validated form, see `packages/workspace/src/git/git-log-validation.ts`) via `execFile`/`spawn` with `shell: false`. Never run `git checkout`, `git reset`, or `git clean`, and never interpolate user input into shell commands.
 4. **Pure `stdout` MCP framing:** Write only JSON-RPC 2.0 MCP protocol traffic to `stdout`. All logs and diagnostics must go to `stderr`.
 5. **Honest coverage & zero stubs (`ADR-010`):** Never publish stub/empty MCP tools, never claim verified resolution without source-span evidence, and always degrade honestly to L0/L1 when an optional sidecar toolchain is unavailable.
 
