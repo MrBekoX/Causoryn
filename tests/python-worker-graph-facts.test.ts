@@ -12,7 +12,7 @@
  * Fixture project: tests/fixtures/python-graph-facts.
  */
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -62,12 +62,13 @@ if (!pythonAvailable) {
 }
 
 function collectFixture(dir: string, prefix: string, out: SourceFile[]): void {
-  for (const name of readdirSync(dir).sort()) {
-    const full = join(dir, name);
-    const relative = prefix.length === 0 ? name : `${prefix}/${name}`;
-    if (statSync(full).isDirectory()) {
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    const relative = prefix.length === 0 ? entry.name : `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
       collectFixture(full, relative, out);
-    } else if (name.endsWith(".py")) {
+    } else if (entry.isFile() && entry.name.endsWith(".py")) {
       out.push({ path: relative, content: readFileSync(full, "utf8") });
     }
   }
