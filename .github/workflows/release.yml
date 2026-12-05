@@ -137,6 +137,8 @@ jobs:
         run: node scripts/export-public-tree.mjs --verify-temp --ref HEAD
 
       - name: Run tests
+        env:
+          CAUSORYN_REQUIRE_BROWSER: "1"
         run: npm test
 
   build-and-pack:

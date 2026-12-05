@@ -3,9 +3,12 @@ import { createHash } from "node:crypto";
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -115,142 +118,169 @@ function runBuild(): void {
  * tamponu — tools/list yanıtı tek satırlık dev JSON'dur ve chunk
  * sınırında parçalanabilir).
  */
-function runBundleSession(
+async function runBundleSession(
   bundlePath: string,
   cwd: string,
   requestCount = 3,
 ): Promise<SpawnResult> {
+  const session = startBundleProcess(bundlePath, cwd, {
+    ...process.env,
+    CAUSORYN_CONFIG: JSON.stringify(CONFIG),
+  });
+  try {
+    await session.waitFor(
+      () => session.stderrLines.find((line) => line.includes(READY_MARKER)),
+      "ready marker",
+      30_000,
+    );
+    for (const message of initializeMessages("bundle-smoke-test")) session.send(message);
+    session.send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+    session.send({
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "causoryn_status", arguments: {} },
+    });
+    for (let id = 1; id <= requestCount; id += 1) {
+      await session.waitFor(() => session.responses.get(id), `id=${String(id)} response`, 30_000);
+    }
+    session.endInput();
+    const exitCode = await session.exited;
+    return {
+      exitCode,
+      stdoutLines: session.stdoutLines,
+      stderrLines: session.stderrLines,
+      responseOf: (id: number): JsonRpcMessage => {
+        const message = session.responses.get(id);
+        if (message === undefined) {
+          throw new Error(`id=${String(id)} yanıtı yok; stdout=${JSON.stringify(session.stdoutLines)}`);
+        }
+        return message;
+      },
+    };
+  } catch (error: unknown) {
+    session.kill();
+    throw error;
+  }
+}
+
+/** The two messages every MCP session starts with. */
+function initializeMessages(clientName: string): readonly unknown[] {
+  return [
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-11-25",
+        capabilities: {},
+        clientInfo: { name: clientName, version: "0.0.0" },
+      },
+    },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+  ];
+}
+
+/** A spawned bundle with line-buffered stdout/stderr (stdio-stdout.test.ts pattern: responses can be split at chunk boundaries). */
+interface BundleProcess {
+  readonly stdoutLines: string[];
+  readonly stderrLines: string[];
+  /** JSON-RPC responses by numeric id (non-JSON stdout lines are left to the caller's purity assertion). */
+  readonly responses: Map<number, JsonRpcMessage>;
+  readonly exited: Promise<number | null>;
+  send(message: unknown): void;
+  endInput(): void;
+  kill(): void;
+  /** Polls `probe` until it returns a value; rejects on timeout or when the process ended first. */
+  waitFor<T>(probe: () => T | undefined, label: string, timeoutMs: number): Promise<T>;
+}
+
+function startBundleProcess(bundlePath: string, cwd: string, env: NodeJS.ProcessEnv): BundleProcess {
   const child: ChildProcess = spawn(process.execPath, [bundlePath], {
     cwd,
-    env: { ...process.env, CAUSORYN_CONFIG: JSON.stringify(CONFIG) },
+    env,
     stdio: ["pipe", "pipe", "pipe"],
   });
-
   const stdoutLines: string[] = [];
   const stderrLines: string[] = [];
   const responses = new Map<number, JsonRpcMessage>();
-  const pending = new Map<number, (message: JsonRpcMessage) => void>();
-
-  const readyPromise = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error(`bundle hazır olmadı (30s). stderr=${JSON.stringify(stderrLines)}`)),
-      30_000,
-    );
-    child.stderr?.setEncoding("utf8");
-    child.stderr?.on("data", (chunk: string) => {
-      for (const line of chunk.split("\n")) {
-        const trimmed = line.trim();
-        if (trimmed.length === 0) continue;
-        stderrLines.push(trimmed);
-        if (trimmed.includes(READY_MARKER)) {
-          clearTimeout(timer);
-          resolve();
-        }
-      }
-    });
-    child.on("error", (error: Error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", () => {
-      clearTimeout(timer);
-      reject(new Error(`bundle başlamadan kapandı (exit). stderr=${JSON.stringify(stderrLines)}`));
+  let ended = false;
+  let spawnError: Error | undefined;
+  const exited = new Promise<number | null>((resolve) => {
+    child.on("close", (code) => {
+      ended = true;
+      resolve(code);
     });
   });
-
-  const exitPromise = new Promise<number | null>((resolve) => {
-    child.on("close", (code) => resolve(code));
+  child.on("error", (error: Error) => {
+    spawnError = error;
   });
 
-
-  child.stdout?.setEncoding("utf8");
-  let stdoutBuffer = "";
-  child.stdout?.on("data", (chunk: string) => {
-    stdoutBuffer += chunk;
-    let newlineIndex = stdoutBuffer.indexOf("\n");
-    while (newlineIndex >= 0) {
-      const line = stdoutBuffer.slice(0, newlineIndex);
-      stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
-      newlineIndex = stdoutBuffer.indexOf("\n");
-      const trimmed = line.trim();
-      if (trimmed.length === 0) continue;
-      stdoutLines.push(trimmed);
-      try {
-        const message = JSON.parse(trimmed) as JsonRpcMessage;
-        const id = typeof message.id === "number" ? message.id : undefined;
-        if (id !== undefined && pending.has(id)) {
-          pending.get(id)?.(message);
-          pending.delete(id);
-        }
-      } catch {
-        // saf olmayan satır: çağıran tarafın stdout saflık assert'i raporlar
+  const collect = (stream: NodeJS.ReadableStream | null, onLine: (line: string) => void): void => {
+    let buffer = "";
+    stream?.setEncoding("utf8");
+    stream?.on("data", (chunk: string) => {
+      buffer += chunk;
+      const parts = buffer.split("\n");
+      buffer = parts.pop() ?? "";
+      for (const part of parts) {
+        const line = part.trim();
+        if (line.length > 0) onLine(line);
       }
+    });
+  };
+  collect(child.stderr, (line) => stderrLines.push(line));
+  collect(child.stdout, (line) => {
+    stdoutLines.push(line);
+    try {
+      const message = JSON.parse(line) as JsonRpcMessage;
+      if (typeof message.id === "number") responses.set(message.id, message);
+    } catch {
+      // not JSON: the caller's stdout-purity assertion reports it
     }
   });
 
-  return readyPromise.then(() => {
-    const messages: readonly unknown[] = [
-      {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2025-11-25",
-          capabilities: {},
-          clientInfo: { name: "bundle-smoke-test", version: "0.0.0" },
-        },
-      },
-      { jsonrpc: "2.0", method: "notifications/initialized" },
-      { jsonrpc: "2.0", id: 2, method: "tools/list" },
-      {
-        jsonrpc: "2.0",
-        id: 3,
-        method: "tools/call",
-        params: { name: "causoryn_status", arguments: {} },
-      },
-    ];
-    // pending kaydı YALNIZCA aşağıdaki allResponses kurulumunda yapılır:
-    // buradaki id'lerin üzerine aynı senkron blokta resolver yazıldığı için
-    // önceki kayıt döngüsü ölü koddur (denetim bulgusu, 2026-11-09).
-    for (const message of messages) {
+  const waitFor = <T>(probe: () => T | undefined, label: string, timeoutMs: number): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const startedAt = Date.now();
+      const timer = setInterval(() => {
+        const value = probe();
+        if (value !== undefined) {
+          clearInterval(timer);
+          resolve(value);
+          return;
+        }
+        const failure =
+          spawnError !== undefined
+            ? spawnError.message
+            : ended
+              ? "process exited first"
+              : Date.now() - startedAt > timeoutMs
+                ? `not seen within ${String(timeoutMs)} ms`
+                : undefined;
+        if (failure !== undefined) {
+          clearInterval(timer);
+          reject(new Error(`${label}: ${failure}; stderr=${JSON.stringify(stderrLines)}`));
+        }
+      }, 50);
+    });
+
+  return {
+    stdoutLines,
+    stderrLines,
+    responses,
+    exited,
+    send: (message) => {
       child.stdin?.write(`${JSON.stringify(message)}\n`);
-    }
-
-    const allResponses = Promise.all(
-      Array.from({ length: requestCount }, (_v, i) => i + 1).map(async (id) => {
-        await new Promise<void>((resolve) => {
-          pending.set(id, (message) => {
-            responses.set(id, message);
-            resolve();
-          });
-        });
-        if (!responses.has(id)) {
-          throw new Error(`id=${id} yanıtı alınamadı`);
-        }
-      }),
-    );
-
-    return allResponses
-      .then(() => {
-        child.stdin?.end();
-        return exitPromise.then((exitCode) => ({
-          exitCode,
-          stdoutLines,
-          stderrLines,
-          responseOf: (id: number): JsonRpcMessage => {
-            const message = responses.get(id);
-            if (message === undefined) {
-              throw new Error(`id=${id} yanıtı yok; stdout=${JSON.stringify(stdoutLines)}`);
-            }
-            return message;
-          },
-        }));
-      })
-      .catch((error: unknown) => {
-        child.kill("SIGKILL");
-        throw error;
-      });
-  });
+    },
+    endInput: () => {
+      child.stdin?.end();
+    },
+    kill: () => {
+      child.kill("SIGKILL");
+    },
+    waitFor,
+  };
 }
 
 /** tmp altında temizlenen geçici dizin (kırmızı çizgi 2: workspace'e yazım yok). */
@@ -546,4 +576,158 @@ describe("F1 bundle — Antigravity eklenti sahnelemesi (integrations/antigravit
     expect(buildScriptSource).toContain("DÖRT çıktı");
     expect(buildScriptSource).toContain("integrations/antigravity/causoryn/scripts/");
   }, 60_000);
+});
+
+/* ------------------------------------------------------------------ */
+/* Gate 11 — bare bundle default-lib coverage                          */
+/* ------------------------------------------------------------------ */
+
+const TS_LIB_STAGED_DIR = path.join(DIST_DIR, "typescript-lib");
+const ANTIGRAVITY_TS_LIB_DIR = path.join(ANTIGRAVITY_SCRIPTS_DIR, "typescript-lib");
+const PINNED_TS_LIB_SOURCE_DIR = path.join(REPO_ROOT, "node_modules", "typescript", "lib");
+const TS_LIB_FILE_PATTERN = /^lib(\..+)?\.d\.ts$/;
+
+function listDefaultLibFiles(dir: string): string[] {
+  return readdirSync(dir)
+    .filter((name) => TS_LIB_FILE_PATTERN.test(name))
+    .sort();
+}
+
+interface IndexedStatus {
+  /** `state=` value of the server's own "index ready:" stderr line. */
+  readonly indexRunState: string;
+  /** `data.index.latestSnapshot.state` read back through causoryn_status. */
+  readonly snapshotState: string;
+  readonly coverageRatio: number;
+}
+
+/**
+ * Spawns a staged bundle outside the monorepo against a small TypeScript
+ * workspace whose only external type information is the TypeScript default
+ * library (Map, Array#map, ...), waits for the background index run to
+ * finish and reads the snapshot state back through causoryn_status.
+ */
+async function indexWorkspaceWithBundle(
+  cloneDir: string,
+  workspaceDir: string,
+): Promise<IndexedStatus> {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    CAUSORYN_CONFIG: JSON.stringify({
+      workspaceId: "default",
+      allowRoots: [workspaceDir],
+      results: { maxNodes: 250, maxSymbols: 100 },
+      autoIndex: true,
+    }),
+  };
+  // A developer override would mask a missing staged lib directory.
+  delete env["CAUSORYN_TS_LIB_DIR"];
+  const session = startBundleProcess(path.join(cloneDir, "mcp-server.mjs"), cloneDir, env);
+  try {
+    const indexRunState = await session.waitFor(
+      () => {
+        for (const line of session.stderrLines) {
+          const match = /index ready: .* state=(\w+)/.exec(line);
+          if (match?.[1] !== undefined) return match[1];
+        }
+        return undefined;
+      },
+      "index ready line",
+      90_000,
+    );
+    for (const message of initializeMessages("bundle-default-lib-test")) session.send(message);
+    session.send({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "causoryn_status", arguments: {} },
+    });
+    const statusMessage = await session.waitFor(
+      () => session.responses.get(2),
+      "causoryn_status response",
+      30_000,
+    );
+    const structured = (
+      statusMessage.result as {
+        structuredContent?: {
+          coverage?: { coverageRatio?: number };
+          data?: { index?: { latestSnapshot?: { state?: string } } };
+        };
+      }
+    ).structuredContent;
+    return {
+      indexRunState,
+      snapshotState: structured?.data?.index?.latestSnapshot?.state ?? "missing",
+      coverageRatio: structured?.coverage?.coverageRatio ?? -1,
+    };
+  } finally {
+    session.endInput();
+    session.kill();
+    await session.exited;
+  }
+}
+
+/** Clone-like layout outside the monorepo; `withDefaultLib` copies dist/typescript-lib too. */
+function stageBundleClone(withDefaultLib: boolean): { cloneDir: string; workspaceDir: string } {
+  const root = makeTempCloneDir("causoryn-bundle-lib-");
+  tempDirs.push(root);
+  const cloneDir = path.join(root, "clone");
+  const workspaceDir = path.join(root, "workspace");
+  mkdirSync(cloneDir, { recursive: true });
+  mkdirSync(path.join(workspaceDir, "src"), { recursive: true });
+  cpSync(BUNDLE_PATH, path.join(cloneDir, "mcp-server.mjs"));
+  cpSync(WORKER_BUNDLE_PATH, path.join(cloneDir, "index-worker.mjs"));
+  cpSync(path.join(DIST_DIR, "node_modules"), path.join(cloneDir, "node_modules"), {
+    recursive: true,
+  });
+  if (withDefaultLib) {
+    cpSync(TS_LIB_STAGED_DIR, path.join(cloneDir, "typescript-lib"), { recursive: true });
+  }
+  writeFileSync(path.join(workspaceDir, "package.json"), '{"name":"lib-fixture","version":"1.0.0"}\n');
+  writeFileSync(
+    path.join(workspaceDir, "src", "inventory.ts"),
+    [
+      "export function countDistinct(values: number[]): number {",
+      "  const seen = new Map<string, number>();",
+      "  for (const label of values.map(String)) seen.set(label, (seen.get(label) ?? 0) + 1);",
+      "  return seen.size + Object.keys({}).length;",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  return { cloneDir, workspaceDir };
+}
+
+describe("Gate 11 — bare bundle stages the TypeScript default lib", () => {
+  it("POZİTİF: dist/typescript-lib and the Antigravity copy hold exactly the pinned lib*.d.ts set, byte for byte", () => {
+    const expected = listDefaultLibFiles(PINNED_TS_LIB_SOURCE_DIR);
+    expect(expected).toContain("lib.es2022.full.d.ts");
+    for (const stagedDir of [TS_LIB_STAGED_DIR, ANTIGRAVITY_TS_LIB_DIR]) {
+      expect(existsSync(stagedDir), `${stagedDir} was not staged`).toBe(true);
+      expect(listDefaultLibFiles(stagedDir)).toEqual(expected);
+      // Nothing but lib*.d.ts is staged next to them.
+      expect(readdirSync(stagedDir).sort()).toEqual(expected);
+    }
+    for (const name of expected) {
+      expect(sha256(path.join(TS_LIB_STAGED_DIR, name))).toBe(
+        sha256(path.join(PINNED_TS_LIB_SOURCE_DIR, name)),
+      );
+      expect(sha256(path.join(ANTIGRAVITY_TS_LIB_DIR, name))).toBe(
+        sha256(path.join(TS_LIB_STAGED_DIR, name)),
+      );
+    }
+  }, 60_000);
+
+  it("POZİTİF: a bundle clone outside the monorepo reaches state=ready with full TypeScript coverage", async () => {
+    const { cloneDir, workspaceDir } = stageBundleClone(true);
+    const status = await indexWorkspaceWithBundle(cloneDir, workspaceDir);
+    expect(status).toEqual({ indexRunState: "ready", snapshotState: "ready", coverageRatio: 1 });
+  }, 150_000);
+
+  it("NEGATİF (control): the same clone without typescript-lib stays partial, so the ready assertion is meaningful", async () => {
+    const { cloneDir, workspaceDir } = stageBundleClone(false);
+    const status = await indexWorkspaceWithBundle(cloneDir, workspaceDir);
+    expect(status.snapshotState).toBe("partial");
+    expect(status.coverageRatio).toBeLessThan(1);
+  }, 150_000);
 });
