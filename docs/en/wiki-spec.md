@@ -382,7 +382,7 @@ Available only under `--tool-profile wiki`, `wiki,history` or `full` ([§2.1](#2
 
 ### 8.1 Shared behavior
 
-- **Annotations:** `causoryn_wiki_build` has `readOnlyHint: false` (it writes only to the wiki SQLite data root); the six read tools have `readOnlyHint: true`. All seven have `destructiveHint: false`, `openWorldHint: false`.
+- **Annotations:** `causoryn_wiki_build` has `readOnlyHint: false` (it writes only to the wiki SQLite data root); the six read tools have `readOnlyHint: true`. All seven have `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`.
 - **Input validation:** arguments that do not match the registered strict input schema (unknown fields, wrong enum values, `limit < 1`, `depth > 8`, more than 200 `refs`) are rejected before the handler runs; the call returns `isError: true` rather than a Causoryn envelope.
 - **Authorization first:** every tool checks the workspace (`workspaceId` defaults to the configured one) before anything else → `WORKSPACE_NOT_AUTHORIZED`.
 - **Envelope fields:** `envelope.snapshotId` is the served **`WikiSnapshot`** ID (core tools put a graph snapshot ID there). `envelope.coverage` is populated only by `causoryn_wiki_build` (from the source graph); read tools return `null`. `envelope.status` is `partial` when the served wiki is `partial` (for `causoryn_wiki_diff`, when either side is).
