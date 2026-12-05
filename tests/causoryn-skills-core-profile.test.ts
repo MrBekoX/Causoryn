@@ -73,6 +73,7 @@ const EXPECTED_HISTORY_TOOLS = [
 ] as const;
 
 const EXPECTED_WIKI_TOOLS = [
+  "causoryn_wiki_annotate",
   "causoryn_wiki_build",
   "causoryn_wiki_diff",
   "causoryn_wiki_get_links",
@@ -122,6 +123,8 @@ interface Violation {
 function providingProfiles(tool: string): readonly string[] | null {
   if (CORE.has(tool)) return null;
   if (HISTORY.has(tool)) return ["history", "full"];
+  // The notes/aliases writer is registered for the `wiki` profile only; the 32-tool `full` catalog does not carry it.
+  if (tool === "causoryn_wiki_annotate") return ["wiki"];
   if (WIKI.has(tool)) return ["wiki", "full"];
   if (LEGACY_FULL.has(tool)) return ["full"];
   return [];
