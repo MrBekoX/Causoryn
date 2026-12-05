@@ -90,6 +90,70 @@ describe("go.mod comment handling is linear", () => {
     expect(ms).toBeLessThan(BOUND_MS);
   });
 
+  const parseDeps = (body: string) =>
+    parseManifests([{ relativePath: "go.mod", content: goMod(body) }]).manifests[0]?.dependencies;
+  const expectFast = (body: string): void => {
+    const { ms } = timed(() => parseDeps(body));
+    expect(ms).toBeLessThan(BOUND_MS);
+  };
+
+  it("handles a // followed by 100000 spaces and no 'indirect'", () => {
+    expectFast(`require github.com/a/b v1.0.0 //${" ".repeat(HOSTILE)}`);
+    expectFast(`require github.com/a/b v1.0.0 //${" ".repeat(HOSTILE)}x`);
+    expectFast(`require github.com/a/b v1.0.0 //${"\t".repeat(HOSTILE)}indirec`);
+  });
+
+  it("handles many // openers each followed by long space runs", () => {
+    expectFast(`require github.com/a/b v1.0.0 ${`//${" ".repeat(100)}`.repeat(HOSTILE / 100)}x`);
+    expectFast(`require github.com/a/b v1.0.0 ${`// ${"/".repeat(10)}`.repeat(HOSTILE / 13)}`);
+    expectFast(`require github.com/a/b v1.0.0 ${"///".repeat(HOSTILE / 3)}`);
+  });
+
+  it("handles 100000 spaces or non-space characters inside a require or module line", () => {
+    expectFast(`require github.com/a/b${" ".repeat(HOSTILE)}v1.0.0`);
+    expectFast(`require github.com/a/b${" ".repeat(HOSTILE)}x`);
+    expectFast(`require ${"a".repeat(HOSTILE)}`);
+    expectFast(`require ${"a".repeat(HOSTILE)} v${"1".repeat(HOSTILE)}`);
+    expectFast(`require${" ".repeat(HOSTILE)}(x`);
+    expectFast(`module${" ".repeat(HOSTILE)}`);
+    expectFast(`module "${"a".repeat(HOSTILE)}`);
+    expectFast(`require (\n${" ".repeat(HOSTILE)}a${" ".repeat(HOSTILE)}v1\n)`);
+  });
+
+  it.each([
+    ["// indirect", "indirect"],
+    ["//indirect", "indirect"],
+    ["//   indirect", "indirect"],
+    ["//\tindirect", "indirect"],
+    ["// indirect", "indirect"],
+    ["// indirect trailing note", "indirect"],
+    ["// indirect;", "indirect"],
+    ["/// indirect", "indirect"],
+    ["//// indirect", "indirect"],
+    ["// foo // indirect", "indirect"],
+    ["// foo //indirect", "indirect"],
+    ["//// // indirect", "indirect"],
+    ["// indirectly", "dependencies"],
+    ["// indirect_x", "dependencies"],
+    ["// indirect9", "dependencies"],
+    ["// Indirect", "dependencies"],
+    ["// indirec", "dependencies"],
+    ["// not indirect", "dependencies"],
+    ["//", "dependencies"],
+    ["//   ", "dependencies"],
+    ["// x indirect", "dependencies"],
+  ])("require line with %j is %s", (comment, section) => {
+    expect(parseDeps(`require github.com/a/b v1.0.0 ${comment}`)).toEqual([
+      { name: "github.com/a/b", section, spec: "v1.0.0" },
+    ]);
+  });
+
+  it("treats an indirect marker at the very end of the line as a word boundary", () => {
+    expect(parseDeps("require (\n\tgithub.com/a/b v1.0.0 //indirect\n)")).toEqual([
+      { name: "github.com/a/b", section: "indirect", spec: "v1.0.0" },
+    ]);
+  });
+
   it("keeps reading requirements, comments and the indirect marker", () => {
     const content = goMod(
       [
