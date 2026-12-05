@@ -40,6 +40,34 @@ func resolveAndAddCallEdge(actx *analysisContext, fi *funcInfo, call *ast.CallEx
 		Evidence:   evidence,
 		Ambiguity:  target.ambiguity,
 	})
+	addTestsEdge(actx, fi, target, span)
+}
+
+// addTestsEdge — a Test that calls an in-workspace Function or Method also
+// TESTS it (TypeScript adapter convention). The edge keeps the resolution and
+// ambiguity of the CALLS edge: without go/types a heuristic call is a heuristic
+// TESTS edge. UnknownExternal targets and other Test nodes get no TESTS edge.
+func addTestsEdge(actx *analysisContext, fi *funcInfo, target *callTarget, span *Span) {
+	if !fi.isTest || (target.ref.Kind != "Function" && target.ref.Kind != "Method") {
+		return
+	}
+	actx.addEdge(Edge{
+		Kind:       EdgeTests,
+		From:       NodeRef{Kind: "Test", QualifiedName: fi.qname, RelativePath: fi.file.relativePath},
+		To:         target.ref,
+		Resolution: target.resolution,
+		Evidence: []Evidence{{
+			Kind:            EvidenceKindAstSpan,
+			Span:            span,
+			AnalyzerID:      AnalyzerID,
+			AnalyzerVersion: AnalyzerVersion,
+			Rationale: fmt.Sprintf(
+				"TESTS: call expression in test %s was resolved to %s with the resolution of its CALLS edge (%s).",
+				fi.qname, target.ref.QualifiedName, target.resolution,
+			),
+		}},
+		Ambiguity: target.ambiguity,
+	})
 }
 
 func formatCandidateLabels(candidates []*funcInfo) []string {
@@ -109,7 +137,7 @@ func classifyExpr(
 		}
 		if samePkg, ok := actx.pkgFuncs[fi.pkgKey][fun.Name]; ok && samePkg.recv == "" {
 			return &callTarget{
-				ref:        NodeRef{Kind: "Function", QualifiedName: samePkg.qname, RelativePath: samePkg.file.relativePath},
+				ref:        NodeRef{Kind: funcKind(samePkg), QualifiedName: samePkg.qname, RelativePath: samePkg.file.relativePath},
 				resolution: ResolutionVerified,
 				rationale: fmt.Sprintf(
 					"CALLS: %s → %s; resolved with go/ast to a function defined in package '%s' in the same directory (verified).",

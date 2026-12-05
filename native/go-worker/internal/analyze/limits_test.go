@@ -124,11 +124,22 @@ func TestCopiedSourceTextIsBounded(t *testing.T) {
 
 	// The nested callees a("..."), a("...")() and a("...")()(), the func literal
 	// and the chained selector are five distinct bounded UnknownExternal names.
+	// The long import path is also an UnknownExternal node now (its IMPORTS
+	// edge): it must be bounded too, and it is not one of the call texts.
 	truncated := map[string]bool{}
+	boundedImports := 0
 	for _, n := range res.Nodes {
-		if n.Kind == "UnknownExternal" && truncatedName.MatchString(n.QualifiedName) {
-			truncated[n.QualifiedName] = true
+		if n.Kind != "UnknownExternal" || !truncatedName.MatchString(n.QualifiedName) {
+			continue
 		}
+		if strings.HasPrefix(n.QualifiedName, "other.io/") {
+			boundedImports++
+			continue
+		}
+		truncated[n.QualifiedName] = true
+	}
+	if boundedImports != 1 {
+		t.Fatalf("expected the long import path as one bounded UnknownExternal node, got %d", boundedImports)
 	}
 	if len(truncated) != 5 {
 		t.Fatalf("expected 5 distinct truncated UnknownExternal names, got %d: %v", len(truncated), truncated)
