@@ -45,13 +45,14 @@ Detailed message schemas, limits, and resolution rules are documented in `native
 
 | Field | Value | Notes |
 |---|---|---|
-| `astParse` | `true` | Stdlib `ast` L1 declarations (`File`, `Function`, `Method`, `Class`, `Endpoint`) |
+| `astParse` | `true` | Stdlib `ast` L1 declarations (`File`, `Function`, `Method`, `Class`, `Test`, `Endpoint`) |
 | `symbolResolution` | `true` | L2 name binding: same-module calls `verified`; imported calls `heuristic` (with ambiguity handling); unresolved -> `UnknownExternal` + `unresolved`; no full type inference |
 | `containsEdges` / `callEdges` | `true` | `CONTAINS` + `CALLS`, every edge backed by `>= 1` evidence record |
-| `importEdges` | `false` | `IMPORTS` edges are not emitted; import tables drive `CALLS` resolution only |
+| graph facts | always | `Test` nodes + `TESTS` edges (pytest default discovery and `unittest.TestCase`) and `INHERITS` edges for class bases (in-workspace `verified`, external/builtin `heuristic`, otherwise `unresolved`); rules in `native/python-worker/PROTOCOL.md` ("Graph facts") |
+| `importEdges` | `true` | File-level `IMPORTS` edges: `verified` File -> File for modules found in the request, `heuristic` `UnknownExternal` for modules outside it, `unresolved` for missing workspace submodules and relative imports that find no file |
 | `routeDetection` | `"python-decorator-route-pattern"` | L3 FastAPI (`@app.get`/`@app.post`...) and Flask (`@app.route` + `methods`, default `GET`) -> `Endpoint` + verified `ROUTES_TO` |
 | `frameworkLinkers` | `false` | No separate JS-style framework linker layer |
 
 ## Unsupported Constructs
 
-Reported explicitly in `unsupportedConstructs`: monkey-patching, runtime DI, dynamic `importlib`/`__import__` imports, local-variable type inference, caller-less module-level calls, non-literal decorator paths, and function-local imports.
+Reported explicitly in `unsupportedConstructs`: monkey-patching, runtime DI, dynamic `importlib`/`__import__` imports, local-variable type inference, caller-less module-level calls, non-literal decorator paths, function-local imports, and `pytest.ini`/`pyproject.toml` discovery overrides (`python_files`, `python_classes`, `python_functions`).
