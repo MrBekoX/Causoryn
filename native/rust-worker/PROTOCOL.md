@@ -104,7 +104,7 @@ When the analysis completes:
   "id": "fixture-rust-1",
   "protocolVersion": "1",
   "status": "ready",
-  "worker": { "analyzerId": "rust-worker", "analyzerVersion": "0.1.0" },
+  "worker": { "analyzerId": "rust-worker", "analyzerVersion": "0.2.0" },
   "capabilities": {
     "astParse": true, "symbolResolution": true, "containsEdges": true,
     "callEdges": true, "importEdges": true,
@@ -187,7 +187,8 @@ When the analysis completes:
     example calling a closure or a returned function value).
   - Endpoint: `"METHOD PATH"` (for example `"GET /orders"`).
 - `attributes` — File: `sourceHash` (SHA-256 of the UTF-8 content, 64 hex); Endpoint: `method`
-  and `path` (with a leading `/`); other kinds: an empty object.
+  and `path` (with a leading `/`); Function, Method and Test with a body: `cyclomatic` (see
+  "Cyclomatic complexity" below); other kinds: an empty object.
 - Endpoint and UnknownExternal nodes carry no `relativePath`.
 
 ### Edge fields (domain GraphEdge equivalent — no IDs)
@@ -198,7 +199,7 @@ When the analysis completes:
   "from": { "kind": "Function", "qualifiedName": "crate::list_orders", "relativePath": "main.rs" },
   "to":   { "kind": "Method", "qualifiedName": "crate::services::OrdersService::list", "relativePath": "services.rs" },
   "resolution": "heuristic",
-  "evidence": [ { "kind": "semantic-symbol", "span": {...}, "analyzerId": "rust-worker", "analyzerVersion": "0.1.0", "rationale": "..." } ]
+  "evidence": [ { "kind": "semantic-symbol", "span": {...}, "analyzerId": "rust-worker", "analyzerVersion": "0.2.0", "rationale": "..." } ]
 }
 ```
 
@@ -219,7 +220,7 @@ When the analysis completes:
   "kind": "semantic-symbol",
   "span": { "relativePath": "main.rs", "startLine": 12, "endLine": 12, "sourceHash": "<sha256-hex>" },
   "analyzerId": "rust-worker",
-  "analyzerVersion": "0.1.0",
+  "analyzerVersion": "0.2.0",
   "rationale": "CALLS: ... (verified; syn AST, no semantic resolver)."
 }
 ```
@@ -264,6 +265,36 @@ with a string-literal path, or `#[route("…", method = …)]` / `method(…)` (
 patterns), produces an Endpoint node and a `verified` `ROUTES_TO` edge to the attributed `fn`
 (`route-attribute` evidence: the attribute is syntactically bound to the item). A path without a
 leading `/` gets one.
+
+### Cyclomatic complexity (`attributes.cyclomatic`)
+
+Every Function, Method and Test node whose declaration has a body carries `attributes.cyclomatic`:
+a JSON integer `1 + D` in `1..100000`, where `D` is the number of decision points inside that
+node's own body. A trait method without a default body carries **no** key — never `0`. The value is
+a pure function of the source text (same file, same value on every platform). It is counted inside
+the existing call-extraction walk (`CallVisitor`): no second walk, no second parse, and no recursion
+beyond the existing one, so the nesting guard of `nesting.rs` still bounds the stack.
+
+| Construct | Counts |
+|---|---|
+| `if` (each one; an `else if` is a nested `if`, an `if let` is an `if`, a plain `else` adds nothing) | +1 |
+| `let PAT = EXPR else { .. }` | +1 |
+| `while` (including `while let`), `loop`, `for` | +1 each |
+| each `match` arm except an arm whose pattern is exactly `_` (an or-pattern `A \| B` is one arm; an identifier catch-all such as `other =>` is an ordinary arm) | +1 |
+| an arm guard (`pat if cond =>`) | +1 more |
+| `&&`, `\|\|` | +1 per operator |
+
+Not counted: `?`, `break` / `continue` / `return`, plain `else`.
+
+Nested bodies: closures and `async` blocks are not nodes, so their decision points count toward the
+enclosing node. Nested `fn` / `impl` / `trait` / `mod` items inside a body are neither nodes nor walked
+(`nested-fn-items`), so their decision points are counted nowhere. Only the `assert*!` macros are parsed
+by the walk (their decision points count); every other macro body is opaque and counts nothing. A node
+that several bodies share (one method name in two impl blocks) is one node with a widened `span`; its
+value is `1 + D1 + D2`.
+
+Bounds: one linear pass per body (bodies never overlap); a larger value is capped at `100000` with no
+diagnostic and no extra error code.
 
 ### Graph facts: Test / TESTS, IMPLEMENTS / INHERITS, IMPORTS
 
