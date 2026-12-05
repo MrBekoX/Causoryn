@@ -180,22 +180,33 @@ describeInBrowser("real browser — interactive architecture portal", (executabl
       await page.clearText("#causoryn-search");
       await page.waitFor(`${NODE_STATES}.every((n) => !n.dimmed)`, "clearing the search again");
 
-      // Language filter, driven like a user does: focus the select and type ahead ("py" picks python).
+      // Language filter, driven like a user does: focus the select and type the start of the
+      // option's label (type-ahead). Typing is the one keyboard path every platform's Chrome
+      // handles the same on a closed <select>; arrow keys open the popup on macOS instead of
+      // changing the value. Each choice must fire a real `change` event.
+      await page.evaluate<unknown>(
+        `(() => { window.__langChanges = 0; document.getElementById("causoryn-lang-filter").addEventListener("change", () => { window.__langChanges += 1; }); })()`,
+      );
       const languageValue = (): Promise<string> =>
         page.evaluate(`document.getElementById("causoryn-lang-filter").value`);
+      const changeEvents = (): Promise<number> => page.evaluate(`window.__langChanges`);
+      const chooseLanguage = async (typed: string, expectedValue: string): Promise<void> => {
+        // Leaving the select ends its type-ahead session, so earlier letters never join this prefix.
+        await page.evaluate<unknown>(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`);
+        const before = await changeEvents();
+        await page.typeKeys("#causoryn-lang-filter", typed);
+        expect(await languageValue()).toBe(expectedValue);
+        expect(await changeEvents()).toBe(before + 1);
+      };
       expect(await languageValue()).toBe("");
-      await page.typeKeys("#causoryn-lang-filter", "py");
-      expect(await languageValue()).toBe("python");
+      await chooseLanguage("py", "python");
       await page.waitFor(`${NODE_STATES}.some((n) => n.dimmed)`, "the language filter to dim the other modules");
       const python = await nodeStates(page);
       expect(python.filter((n) => !n.dimmed).every((n) => n.language === "python")).toBe(true);
       expect(python.filter((n) => !n.dimmed).length).toBeGreaterThan(0);
       expect(python.filter((n) => n.dimmed).length).toBeGreaterThan(0);
-      // ... and back to "all languages" with the arrow key (options are ordered by file count, "all" first).
-      for (let step = 0; step < 3 && (await languageValue()) !== ""; step += 1) {
-        await page.pressKey("#causoryn-lang-filter", "ArrowUp");
-      }
-      expect(await languageValue()).toBe("");
+      // ... and back to "all languages" (the first option, labelled "All languages").
+      await chooseLanguage("All", "");
       await page.waitFor(`${NODE_STATES}.every((n) => !n.dimmed)`, "the language filter to be cleared");
 
       // Cycles only (real click): the modules that sit on the dependency cycle stay.

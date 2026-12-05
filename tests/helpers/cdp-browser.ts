@@ -87,7 +87,6 @@ const KEY_DETAILS = {
   Enter: { code: "Enter", keyCode: 13, text: "\r" },
   " ": { code: "Space", keyCode: 32, text: " " },
   Backspace: { code: "Backspace", keyCode: 8, text: "" },
-  ArrowUp: { code: "ArrowUp", keyCode: 38, text: "" },
 } as const;
 
 export type PressableKey = keyof typeof KEY_DETAILS;
@@ -220,20 +219,40 @@ class Page implements BrowserPage {
   }
 
   async click(selector: string): Promise<void> {
-    const point = await this.evaluate<{ x: number; y: number; hit: boolean } | null>(
+    // The centre of an element's bounding box is not always on the element: an SVG group
+    // whose text overflows its box has a box centre in the gap next to it, and fixed
+    // overlays can cover part of it. Like a user, pick a point of the box that really
+    // belongs to the element: the centre first, then points ordered by distance from it.
+    const probe = await this.evaluate<{ x: number; y: number } | { blockedBy: string } | null>(
       `(() => {
         const el = document.querySelector(${JSON.stringify(selector)});
         if (!el) return null;
         el.scrollIntoView({ block: "center", inline: "center" });
         const r = el.getBoundingClientRect();
-        const x = r.left + r.width / 2;
-        const y = r.top + r.height / 2;
-        const top = document.elementFromPoint(x, y);
-        return { x, y, hit: top !== null && (el === top || el.contains(top)) };
+        const fractions = [0.5, 0.35, 0.65, 0.2, 0.8, 0.08, 0.92];
+        const candidates = [];
+        for (const fx of fractions) for (const fy of fractions) candidates.push([fx, fy]);
+        candidates.sort((a, b) => Math.hypot(a[0] - 0.5, a[1] - 0.5) - Math.hypot(b[0] - 0.5, b[1] - 0.5));
+        const inView = (x, y) => x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight;
+        for (const [fx, fy] of candidates) {
+          const x = r.left + r.width * fx;
+          const y = r.top + r.height * fy;
+          if (!inView(x, y)) continue;
+          const top = document.elementFromPoint(x, y);
+          if (top !== null && (el === top || el.contains(top))) return { x, y };
+        }
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const at = inView(cx, cy) ? document.elementFromPoint(cx, cy) : null;
+        const describe = at === null ? "nothing (centre outside the viewport)" : at.tagName + (at.id ? "#" + at.id : "") + (at.getAttribute("class") ? "." + at.getAttribute("class") : "");
+        return { blockedBy: describe + "; box " + [r.left, r.top, r.width, r.height].map(Math.round).join(",") };
       })()`,
     );
-    if (point === null) throw new Error(`click: no element matches ${selector}`);
-    if (!point.hit) throw new Error(`click: ${selector} is covered by another element at its centre`);
+    if (probe === null) throw new Error(`click: no element matches ${selector}`);
+    if ("blockedBy" in probe) {
+      throw new Error(`click: no point of ${selector} is exposed; at its centre there is ${probe.blockedBy}`);
+    }
+    const point = probe;
     const base = { x: point.x, y: point.y, button: "left", clickCount: 1 };
     await this.command("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
     await this.command("Input.dispatchMouseEvent", { ...base, type: "mousePressed" });
