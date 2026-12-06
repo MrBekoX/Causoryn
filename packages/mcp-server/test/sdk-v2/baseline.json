@@ -1,0 +1,15 @@
+{
+  "sdk": "@modelcontextprotocol/sdk 1.32.2",
+  "baseCommit": "630deee",
+  "coreToolCount": 11,
+  "coreToolsListChars": 14986,
+  "exportToolEntryChars": 1785,
+  "exportToolDescriptionChars": 355,
+  "exportToolInputSchemaChars": 1174,
+  "instructionsChars": 1159,
+  "bundleBytes": {
+    "mcp-server.mjs": 14602710,
+    "index-worker.mjs": 12028966,
+    "distTotal": 47074366
+  }
+}
