@@ -12,7 +12,7 @@ import { CallCancelledError, runWithCallScope, throwIfCallCancelled } from "./ca
 import type { CausorynContext } from "./context.js";
 import { buildEnvelope, errorEnvelope, type Envelope } from "./envelope.js";
 import { CausorynToolError } from "./errors.js";
-import type { ConnectionInfo, CausorynServerRuntime } from "./runtime/server-runtime.js";
+import type { ConnectionInfo, CausorynServerRuntime } from "./runtime/runtime-types.js";
 import {
   activeIndexingJobOf,
   DEFAULT_INDEX_RETRY_AFTER_MS,

@@ -1,5 +1,5 @@
 import type { CallLimits } from "../call-limiter.js";
-import type { OutputSchemaProfile } from "../server.js";
+import type { OutputSchemaProfile } from "../server-types.js";
 import { tryParseToolProfile } from "../tool-profile.js";
 import type { ToolProfile } from "../version.js";
 import {

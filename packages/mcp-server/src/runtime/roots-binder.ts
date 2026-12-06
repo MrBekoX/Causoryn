@@ -21,7 +21,15 @@ import {
   inspectProjectRootSafety,
   type SafeProjectRootOptions,
 } from "./root-safety.js";
-import { attachLegacyRootsTransport } from "./roots-legacy-transport.js";
+import {
+  attachLegacyRootsTransport,
+  type LegacyRootsSource,
+  type RootsFetchResult,
+  type RootsWorkspaceBinder,
+} from "./roots-legacy-transport.js";
+
+// The binder shapes live next to the transport that consumes them, so the two modules do not import each other.
+export type { LegacyRootsSource, RootsFetchResult, RootsWorkspaceBinder };
 
 export interface CreateRootsBinderOptions {
   readonly allowCwd?: boolean;
@@ -48,43 +56,6 @@ export interface CreateRootsBinderOptions {
 
 /** Same options as `createRootsWorkspaceBinder`; the name the 2025-era wiring has always used. */
 export type AttachMcpRootsBinderOptions = CreateRootsBinderOptions;
-
-/** What a 2025-era connection answered when asked for its roots. */
-export type RootsFetchResult =
-  | { readonly kind: "not_ready" }
-  | { readonly kind: "unsupported" }
-  | { readonly kind: "failed"; readonly message: string }
-  | { readonly kind: "roots"; readonly roots: readonly ListedRoot[] };
-
-/** The 2025 era's way to ask the client for its roots (a server-to-client `roots/list` request). */
-export interface LegacyRootsSource {
-  fetchRoots(timeoutMs: number): Promise<RootsFetchResult>;
-}
-
-/**
- * The workspace binder, independent of the SDK: the transport-specific parts
- * (the 2025 handshake and notifications) live in `roots-legacy-transport.ts`,
- * the 2026-07-28 request goes through `beforeToolCall`'s `need_roots` outcome.
- */
-export interface RootsWorkspaceBinder {
-  readonly beforeToolCall: (
-    toolName: string,
-    hookContext?: BeforeToolCallContext,
-  ) => Promise<BeforeToolCallOutcome>;
-  readonly syncFromClientRoots: (force?: boolean) => Promise<void>;
-  /** Binds from a roots list (the 2025 `roots/list` result): the safe-root choice and rebinding. */
-  readonly applyListedRoots: (roots: readonly ListedRoot[]) => Promise<void>;
-  /** Binds from a tools/call `_meta` carrying the Codex sandbox state. */
-  readonly applyCodexSandboxState: (
-    meta: Readonly<Record<string, unknown>> | undefined,
-  ) => Promise<void>;
-  /** Attached by a 2025-era connection; `undefined` detaches. */
-  readonly useLegacyRootsSource: (source: LegacyRootsSource | undefined) => void;
-  /** Whether this binder follows the client's roots at all (false with an explicit root or without --allow-cwd). */
-  readonly followsClientRoots: boolean;
-  /** Whether every server instance must declare `experimental["codex/sandbox-state"]`. */
-  readonly declaresCodexSandboxState: boolean;
-}
 
 /** The 2025-era binder shape: the hook result is always `void` there. */
 export interface McpRootsWorkspaceBinder {
