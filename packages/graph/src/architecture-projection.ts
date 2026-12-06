@@ -1,8 +1,4 @@
-import type {
-  Evidence,
-  GraphNode,
-  SnapshotGraph,
-} from "@causoryn/domain";
+import { withoutDerivedLayer, type Evidence, type GraphNode, type SnapshotGraph } from "@causoryn/domain";
 
 import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
@@ -81,7 +77,7 @@ function assertNoDanglingEdges(snapshot: SnapshotGraph): void {
 }
 
 export function projectArchitecture(
-  snapshot: SnapshotGraph,
+  fullSnapshot: SnapshotGraph,
   rawOptions?: ArchitectureProjectionOptions,
 ): ArchitectureProjection {
   const parsedOpts = ArchitectureProjectionOptionsSchema.safeParse(rawOptions ?? {});
@@ -92,6 +88,9 @@ export function projectArchitecture(
       `Invalid architecture projection options: ${issue?.message ?? parsedOpts.error.message}`,
     );
   }
+  // The derived Package/Module layer is not part of this view: its nodes would become modules of
+  // their own and its edges would double the dependencies of the directories they fold.
+  const snapshot = withoutDerivedLayer(fullSnapshot);
   assertNoDanglingEdges(snapshot);
 
   const maxModules = parsedOpts.data.maxModules ?? ARCHITECTURE_DEFAULT_MAX_MODULES;

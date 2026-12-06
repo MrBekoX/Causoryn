@@ -1,7 +1,9 @@
-import type {
-  GraphEdge,
-  GraphNode,
-  SnapshotGraph,
+import {
+  isNameResolvableNode,
+  layerEdgeFilter,
+  type GraphEdge,
+  type GraphNode,
+  type SnapshotGraph,
 } from "@causoryn/domain";
 
 import { GraphRepositoryError } from "@causoryn/domain/ports";
@@ -119,10 +121,14 @@ export function traceBusinessFlow(
   //    kontrat kenarları (ters izleme havuzu); hepsi edge.id kanonik sırada.
   const nodeById = new Map<string, GraphNode>();
   for (const node of snapshot.nodes) nodeById.set(node.id, node);
+  // The derived Package/Module layer is walked only when the seed is one of its nodes (a direct
+  // lookup by id); a flow from any other seed must not wander into it through CONTAINS.
+  const skipsLayerEdge = layerEdgeFilter([flowSeed], nodeById);
   const outgoingByNode = new Map<string, GraphEdge[]>();
   const incomingContractByNode = new Map<string, GraphEdge[]>();
   for (const edge of snapshot.edges) {
     if (!allowedKinds.includes(edge.kind)) continue;
+    if (skipsLayerEdge(edge)) continue;
     if (!nodeById.has(edge.from) || !nodeById.has(edge.to)) continue; // savunma: dangling yok sayılır
     const out = outgoingByNode.get(edge.from);
     if (out === undefined) {
@@ -151,7 +157,9 @@ export function traceBusinessFlow(
   if (byId !== undefined) {
     seed = toNodeRef(byId);
   } else {
-    const byName = snapshot.nodes.filter((node) => node.qualifiedName === flowSeed);
+    const byName = snapshot.nodes.filter(
+      (node) => node.qualifiedName === flowSeed && isNameResolvableNode(node),
+    );
     if (byName.length === 1) {
       const node = byName[0] as GraphNode;
       seed = toNodeRef(node);

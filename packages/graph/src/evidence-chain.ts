@@ -1,4 +1,13 @@
-import type { Evidence, GraphNode, SnapshotGraph, SourceSpan } from "@causoryn/domain";
+import {
+  isDerivationEvidence,
+  isDerivedLayerNode,
+  isLayerEdge,
+  withoutDerivedLayer,
+  type Evidence,
+  type GraphNode,
+  type SnapshotGraph,
+  type SourceSpan,
+} from "@causoryn/domain";
 
 import { findViolations } from "./guard.js";
 import type { GuardFinding } from "./guard.js";
@@ -179,7 +188,8 @@ function chainRecordOf(
   contextRefs: readonly EvidenceChainContextRef[],
 ): EvidenceChainRecord {
   const missingFields: string[] = [];
-  if (evidence.span === undefined) missingFields.push("span");
+  // A derivation record (how a derived edge was folded) carries no span by design: it is complete.
+  if (evidence.span === undefined && !isDerivationEvidence(evidence)) missingFields.push("span");
   if (evidence.rationale.trim().length === 0) missingFields.push("rationale");
   missingFields.sort(compareStrings);
   return {
@@ -221,6 +231,28 @@ function evidenceRecordOf(
 }
 
 /**
+ * The snapshot a chain is read from. A direct lookup of one of the derived Package/Module layer's
+ * own nodes, edges or records sees the layer; any other target (a file, a symbol, an ordinary
+ * edge or record) reads the snapshot without it, so its evidence and context are the ones it had
+ * before the layer. A finding comes from the guard, which may have judged `scope: modules`.
+ */
+function chainScope(snapshot: SnapshotGraph, target: EvidenceChainTarget): SnapshotGraph {
+  const withoutLayer = withoutDerivedLayer(snapshot);
+  if (withoutLayer === snapshot || target.kind === "finding") return snapshot;
+  if (target.kind === "node") {
+    const node = snapshot.nodes.find((candidate) => candidate.id === target.id);
+    return node !== undefined && isDerivedLayerNode(node) ? snapshot : withoutLayer;
+  }
+  if (target.kind === "edge") {
+    const edge = snapshot.edges.find((candidate) => candidate.id === target.id);
+    if (edge === undefined) return withoutLayer;
+    const nodeById = new Map(snapshot.nodes.map((node) => [node.id, node] as const));
+    return isLayerEdge(edge, nodeById) ? snapshot : withoutLayer;
+  }
+  return withoutLayer.evidence.some((record) => record.id === target.id) ? withoutLayer : snapshot;
+}
+
+/**
  * Verilen hedef için kanıt zincirini üretir. Hedef kimliği snapshot'ta
  * yoksa `undefined` (servis katmanı EVIDENCE_NOT_FOUND verir); kimlik
  * bilinip kanıt çıkmıyorsa BOŞ zincir (`empty: true`) döner.
@@ -229,7 +261,8 @@ export function buildEvidenceChain(input: {
   readonly snapshot: SnapshotGraph;
   readonly target: EvidenceChainTarget;
 }): EvidenceChain | undefined {
-  const { snapshot, target } = input;
+  const { target } = input;
+  const snapshot = chainScope(input.snapshot, target);
   const context: BuildChainContext = {
     snapshot,
     evidenceById: new Map(snapshot.evidence.map((item) => [item.id, item])),

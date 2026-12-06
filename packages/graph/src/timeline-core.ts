@@ -2,6 +2,7 @@ import {
   canonicalJson,
   type GraphEdge,
   type GraphNode,
+  withoutDerivedLayer,
   type JsonValue,
   type SnapshotGraph,
 } from "@causoryn/domain";
@@ -74,7 +75,10 @@ function contentIdentityOf(
 /**
  * Blob üreticisi: yayınlanmış bir SnapshotGraph'tan CompareContentSet üretir.
  */
-export function serializeSnapshotContentSet(snapshot: SnapshotGraph): string {
+export function serializeSnapshotContentSet(fullSnapshot: SnapshotGraph): string {
+  // History and graph diff compare what the analyzers found; the derived Package/Module layer is
+  // not part of the content set.
+  const snapshot = withoutDerivedLayer(fullSnapshot);
   const nodesById = new Map<string, GraphNode>();
   for (const node of snapshot.nodes) {
     nodesById.set(node.id, node);
