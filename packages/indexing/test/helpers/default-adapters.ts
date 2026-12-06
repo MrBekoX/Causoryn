@@ -43,9 +43,52 @@ import {
   analyzeTypeScriptProgram,
 } from "@causoryn/adapter-typescript";
 import { contractIndexingPort } from "@causoryn/contracts";
-import type { IndexingAdaptersPort } from "@causoryn/domain/ports";
+import type {
+  IndexingAdaptersPort,
+  TreeSitterAdapterPort,
+  TreeSitterLanguage,
+} from "@causoryn/domain/ports";
 
 import { buildIndexedAdapters } from "../../src/index.js";
+
+/**
+ * Test double for the tree-sitter languages: the worker is reported as unavailable, so the
+ * pipelines never depend on a real parser run.
+ */
+function unavailableTreeSitterPort(language: TreeSitterLanguage): TreeSitterAdapterPort {
+  const analyzerId = `${language}-worker`;
+  return {
+    language,
+    analyzerId,
+    version: "0.1.0",
+    defaultRequestTimeoutMs: 30_000,
+    defaultResponseMaxChars: 64 * 1024 * 1024,
+    async analyzeWorkspace() {
+      return {
+        analyzerId,
+        analyzerVersion: "0.1.0",
+        workerAvailable: false,
+        state: "partial",
+        coverageRatio: 0,
+        capabilities: {
+          astParse: false,
+          symbolResolution: false,
+          containsEdges: false,
+          callEdges: false,
+          importEdges: false,
+          routeDetection: "worker-unavailable",
+          frameworkLinkers: false,
+        },
+        unsupportedConstructs: [],
+        warnings: [],
+        diagnostics: [],
+        nodes: [],
+        edges: [],
+        evidence: [],
+      };
+    },
+  };
+}
 
 /**
  * Composes the 5 concrete language adapters (devDependencies of `@causoryn/indexing`)
@@ -98,6 +141,9 @@ export function createTestIndexingAdapters(): IndexingAdaptersPort {
   return {
     indexedAdapters: buildIndexedAdapters(ports),
     ...ports,
+    java: unavailableTreeSitterPort("java"),
+    kotlin: unavailableTreeSitterPort("kotlin"),
+    php: unavailableTreeSitterPort("php"),
     contracts: contractIndexingPort,
   };
 }

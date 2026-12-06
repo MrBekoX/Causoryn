@@ -1,0 +1,16 @@
+{
+  "name": "@causoryn/adapter-jvm-php",
+  "version": "0.5.3",
+  "private": true,
+  "license": "MIT",
+  "description": "Java, Kotlin and PHP language adapters: one shared host-side runner over a tree-sitter WebAssembly worker, with an L0/L1 fallback.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@causoryn/domain": "0.5.3",
+    "@causoryn/sidecar-ipc": "0.5.3",
+    "web-tree-sitter": "0.27.2"
+  }
+}

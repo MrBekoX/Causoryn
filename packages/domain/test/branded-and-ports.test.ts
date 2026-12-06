@@ -41,7 +41,44 @@ import {
   type ExecutableResolver,
   type IndexingAdaptersPort,
   type IndexedAdapterInfo,
+  type TreeSitterAdapterPort,
+  type TreeSitterLanguage,
 } from "../src/ports/index.js";
+
+function unavailableTreeSitterPort(language: TreeSitterLanguage): TreeSitterAdapterPort {
+  const analyzerId = `${language}-worker`;
+  return {
+    language,
+    analyzerId,
+    version: "0.1.0",
+    defaultRequestTimeoutMs: 30_000,
+    defaultResponseMaxChars: 64 * 1024 * 1024,
+    async analyzeWorkspace() {
+      return {
+        analyzerId,
+        analyzerVersion: "0.1.0",
+        workerAvailable: false,
+        state: "partial",
+        coverageRatio: 0,
+        capabilities: {
+          astParse: false,
+          symbolResolution: false,
+          containsEdges: false,
+          callEdges: false,
+          importEdges: false,
+          routeDetection: "worker-unavailable",
+          frameworkLinkers: false,
+        },
+        unsupportedConstructs: [],
+        warnings: [],
+        diagnostics: [],
+        nodes: [],
+        edges: [],
+        evidence: [],
+      };
+    },
+  };
+}
 
 function expectDomainErrorCode(fn: () => unknown): string {
   try {
@@ -577,6 +614,9 @@ describe("Ring 0 port contracts", () => {
           };
         },
       },
+      java: unavailableTreeSitterPort("java"),
+      kotlin: unavailableTreeSitterPort("kotlin"),
+      php: unavailableTreeSitterPort("php"),
       contracts: {
         analyzerId: "contracts-index",
         version: "0.1.0",
