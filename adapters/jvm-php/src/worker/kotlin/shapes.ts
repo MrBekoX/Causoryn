@@ -8,7 +8,7 @@
  *   `data`, `sealed`, `enum`, `annotation`, `inner` are `class_modifier` tokens in `modifiers`;
  *   `expect` and `actual` are `platform_modifier` tokens. The name is the field `name`.
  * - `object_declaration` (field `name`), `companion_object` (optional field `name`), `object_literal`
- *   (anonymous object; delegation_specifiers and class_body, no name), `type_alias` (no node here).
+ *   (anonymous object; delegation_specifiers and class_body, no name), `type_alias` (its name is kept in `topLevelNames`).
  * - `function_declaration`: field `name`; a receiver type is a `user_type` or `nullable_type` child
  *   BEFORE the name; `function_body` (block or expression) is absent for abstract, interface and
  *   `expect` members. `secondary_constructor` has `constructor_delegation_call` (anonymous `this` or

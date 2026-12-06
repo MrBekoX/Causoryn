@@ -154,6 +154,8 @@ export class KotlinState {
   readonly routes: RouteDecl[] = [];
   readonly warnings: string[] = [];
   readonly references = new Set<string>();
+  /** Names declared at the top level that have no symbol of their own (properties, constants, type aliases). */
+  readonly topLevelNames = new Set<string>();
   readonly counter = new CyclomaticCounter(KOTLIN_DECISIONS);
   readonly frames: Frame[] = [];
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */

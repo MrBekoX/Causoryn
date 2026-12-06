@@ -17,7 +17,7 @@ import {
 } from "./declarations.js";
 import { readImport, readPackage } from "./imports.js";
 import { KotlinState } from "./state.js";
-import { dottedText, kidOfType, nameOf } from "./shapes.js";
+import { dottedText, kidOfType, kids, nameOf } from "./shapes.js";
 import { maySpec } from "./tests.js";
 
 /** Longest identifier kept as a referenced name. */
@@ -60,6 +60,19 @@ function enterLambda(state: KotlinState, cursor: TreeCursorLike, depth: number):
 function enterInitializer(state: KotlinState, depth: number): void {
   const type = state.top?.kind === "type" ? state.top.type : undefined;
   if (type !== undefined && maySpec(state, type)) state.push({ depth, kind: "suite", suite: [] });
+}
+
+/** The names a top-level property declaration introduces: one, or one per part of a destructuring. */
+function propertyNames(node: TreeNodeLike): string[] {
+  const names: string[] = [];
+  const single = kidOfType(node, ["variable_declaration"], 12);
+  const multi = single === undefined ? kidOfType(node, ["multi_variable_declaration"], 12) : undefined;
+  const parts = single !== undefined ? [single] : multi === undefined ? [] : kids(multi, 64).filter((part) => part.type === "variable_declaration");
+  for (const part of parts) {
+    const name = nameOf(kidOfType(part, ["identifier"], 4));
+    if (name !== undefined) names.push(name);
+  }
+  return names;
 }
 
 function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): boolean {
@@ -117,7 +130,15 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     case "lambda_literal":
       enterLambda(state, cursor, depth);
       return true;
+    case "type_alias": {
+      if (state.frames.length === 0) {
+        const name = nameOf(kidOfType(cursor.currentNode, ["identifier"], 4));
+        if (name !== undefined) state.topLevelNames.add(name);
+      }
+      return true;
+    }
     case "property_declaration":
+      if (state.frames.length === 0) for (const name of propertyNames(cursor.currentNode)) state.topLevelNames.add(name);
       declareProperty(state, cursor.currentNode);
       return true;
     case "variable_declaration":
@@ -166,6 +187,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
       return cyclomatic === undefined ? test : { ...test, cyclomatic };
     }),
     routes: state.routes,
+    topLevelNames: [...state.topLevelNames].sort(),
     referencedNames: [...state.references].filter((name) => name !== "").sort(),
     warnings,
   };

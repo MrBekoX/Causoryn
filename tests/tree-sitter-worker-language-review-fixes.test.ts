@@ -110,8 +110,9 @@ describe("Kotlin builder-shaped calls outside a spec", () => {
     expect(names(response, "Test")).toEqual([]);
     const calls = edgeLines(response, "CALLS");
     expect(calls).toContain("Method:p.Boot.Boot -> Method:p.Boot.expect [verified]");
-    expect(calls).toContain("Method:p.Boot.Boot -> Method:p.Boot.warm [verified]");
-    expect(calls).not.toContain("Method:p.Boot.warm -> Method:p.Boot.warm [verified]");
+    // `warm()` sits in a lambda, where a lambda receiver may bind the name: a member match is heuristic.
+    expect(calls).toContain("Method:p.Boot.Boot -> Method:p.Boot.warm [heuristic]");
+    expect(calls.some((line) => line.startsWith("Method:p.Boot.warm ->"))).toBe(false);
   });
 
   it("keeps them ordinary calls in a constructor lambda of a class whose supertype is not a spec", async () => {
@@ -127,9 +128,10 @@ describe("Kotlin builder-shaped calls outside a spec", () => {
       ].join("\n"),
     );
     expect(names(response, "Test")).toEqual([]);
+    // Both calls are inside the constructor lambda, so each member match is heuristic.
     expect(edgeLines(response, "CALLS")).toEqual([
-      "Method:p.Boot.Boot -> Method:p.Boot.expect [verified]",
-      "Method:p.Boot.Boot -> Method:p.Boot.warm [verified]",
+      "Method:p.Boot.Boot -> Method:p.Boot.expect [heuristic]",
+      "Method:p.Boot.Boot -> Method:p.Boot.warm [heuristic]",
     ]);
   });
 
@@ -202,5 +204,42 @@ describe("Java annotation argument depth", () => {
     const response = await analyzeJava(`${HEAD}  @GetMapping({"/a", "/b"})${TAIL}`, "C.java");
     expect(javaNames(response, "Endpoint").sort()).toEqual(["GET /a", "GET /b"]);
     expect(javaEdgeLines(response, "ROUTES_TO").sort()).toEqual(["GET /a -> w.C.f verified", "GET /b -> w.C.f verified"]);
+  });
+});
+
+describe("Kotlin imports of top-level properties, constants, type aliases and extensions", () => {
+  const UTIL = [
+    "package com.shop.util",
+    "",
+    "const val MAX = 3",
+    "typealias Money = Long",
+    "val Int.double get() = this * 2",
+    "fun String.toMoney(): Long = 0",
+    "",
+  ].join("\n");
+  const USER = [
+    "package com.shop",
+    "",
+    "import com.shop.util.MAX",
+    "import com.shop.util.Money",
+    "import com.shop.util.double",
+    "import com.shop.util.toMoney",
+    "import com.shop.util.nope",
+    "",
+    "fun use(): Long = 0",
+    "",
+  ].join("\n");
+
+  it("resolves all four to the declaring file and warns only for the name nobody declares", async () => {
+    const response = await kotlin.analyze([
+      { path: "src/main/kotlin/util/Util.kt", content: UTIL },
+      { path: "src/main/kotlin/shop/Use.kt", content: USER },
+    ]);
+    const imports = edgeLines(response, "IMPORTS");
+    expect(imports).toContain("File:src/main/kotlin/shop/Use.kt -> File:src/main/kotlin/util/Util.kt [verified]");
+    expect(imports.filter((line) => line.endsWith("[unresolved]"))).toEqual(["File:src/main/kotlin/shop/Use.kt -> UnknownExternal:com.shop.util.nope [unresolved]"]);
+    expect(response.warnings.filter((warning) => warning.includes("was not found"))).toEqual([
+      "src/main/kotlin/shop/Use.kt: import com.shop.util.nope was not found in the package com.shop.util of the request",
+    ]);
   });
 });
