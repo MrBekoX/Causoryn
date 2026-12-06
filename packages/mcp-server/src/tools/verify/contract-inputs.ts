@@ -4,10 +4,9 @@ import {
   type ContractDriftResult,
 } from "@causoryn/contracts";
 import type { SnapshotGraph } from "@causoryn/domain";
-import type { IndexDiagnostic } from "@causoryn/indexing";
+import { hasContractLayer, type IndexDiagnostic } from "@causoryn/indexing";
 import { VERIFY_CONTRACT_LIST_MAX, type VerifyContractSpecEntry } from "@causoryn/verification";
 
-import { hasContractLayer } from "../shared/contract-layer.js";
 import type { VerificationServiceDeps } from "../shared/service-deps.js";
 import { baseInventoryHashes, contractCoverageGaps } from "./contract-coverage.js";
 import {

@@ -11,7 +11,7 @@ import { changedSpecPaths, contractEdgeIndex } from "../src/tools/verify/contrac
 /**
  * The pure reads behind the contracts check of verify_change: which spec files changed between two
  * snapshots, and which edges become drift-engine candidates. (The "has a contract index" check is
- * shared with other tools and tested in contract-layer.test.ts.)
+ * read by `hasContractLayer` in @causoryn/indexing and tested there, in contract-layer-marker.test.ts.)
  */
 
 function snapshot(

@@ -10,7 +10,6 @@ import { describe, expect, it } from "vitest";
 import { nodeId } from "@causoryn/domain";
 
 import { createCausorynContext, createCausorynMcpServer } from "../src/index.js";
-import { hasContractIndex } from "../src/tools/preflight/contract-index.js";
 import { PreflightChangeDataSchema } from "../src/tools/preflight/index.js";
 import { REPO_ROOT, call, dataOf, useWikiHarness } from "./wiki-surface-harness.js";
 
@@ -186,31 +185,6 @@ describe("causoryn_preflight_change contractChecks over the indexed contract fix
 });
 
 describe("a base snapshot without a contract index", () => {
-  it("hasContractIndex reads the derive= segment of the analyzer fingerprint", () => {
-    expect(hasContractIndex("fp4|ts-adapter@0.1.0|derive=contracts2+modules1")).toBe(true);
-    expect(hasContractIndex("fp4|derive=contracts1+modules1")).toBe(true);
-    expect(hasContractIndex("fp4|ts-adapter@0.1.0|derive=modules1")).toBe(false);
-    expect(hasContractIndex("fp-faz-d-manual")).toBe(false);
-    expect(hasContractIndex("")).toBe(false);
-    // A token only counts inside the derive segment.
-    expect(hasContractIndex("fp4|contracts2|derive=modules1")).toBe(false);
-  });
-
-  it("hasContractIndex accepts only the numbered contracts<N> token of the last derive= segment", () => {
-    for (const fingerprint of [
-      "fp4|derive=contractsX+modules1",
-      "fp4|derive=contractsx1+modules1",
-      "fp4|derive=xcontracts1+modules1",
-      "fp4|derive=contracts+modules1",
-      "fp4|derive=contracts1x+modules1",
-      "fp4|derive=",
-      "fp4|derive=contracts1|derive=modules1",
-    ]) {
-      expect(hasContractIndex(fingerprint), fingerprint).toBe(false);
-    }
-    expect(hasContractIndex("fp4|derive=modules1|derive=contracts12+modules1")).toBe(true);
-  });
-
   it("reports that contractChecks cannot list links, instead of looking like 'no link'", async () => {
     const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "causoryn-preflight-legacy-")));
     const context = createCausorynContext(

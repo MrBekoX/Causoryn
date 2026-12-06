@@ -1,3 +1,4 @@
+import { hasContractLayer } from "@causoryn/indexing";
 import {
   buildPreflightManifest,
   deriveTestPlan as deriveTestPlanCore,
@@ -22,7 +23,6 @@ import {
   TestPlanDataSchema,
   testPlanIdOf,
 } from "./derive-test-plan.js";
-import { hasContractIndex } from "./contract-index.js";
 import { runPreflight } from "./errors.js";
 
 export const PreflightChangeInputSchema = z.strictObject({
@@ -150,7 +150,7 @@ export async function preflightChange(
   }
   // includeContracts=false: the core reports it. Otherwise the core derives the contract links of
   // the targets from the index; only the host knows whether the snapshot HAS a contract index.
-  if (input.includeContracts !== false && !hasContractIndex(read.snapshot.meta.analyzerFingerprint)) {
+  if (input.includeContracts !== false && !hasContractLayer(read.snapshot.meta.analyzerFingerprint)) {
     hostLimitations.push(
       "base snapshot has no contract index: it was indexed before the contract layer, so contractChecks cannot list contract links (re-index the workspace)",
     );
