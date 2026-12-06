@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import {
@@ -874,7 +875,7 @@ describe("Task 2.5 (MCP side) — Non-Blocking Warm/Cold Calls & notifications/p
 
     const progressUpdates: Array<{ progress: number; total?: number; message?: string }> = [];
     const pair = await connectClient(ctx, { indexWaitTimeoutMs: 120 });
-    pair.client.setNotificationHandler('notifications/progress', (notification) => {
+    pair.client.setNotificationHandler("notifications/progress", (notification) => {
       progressUpdates.push({
         progress: notification.params.progress,
         ...(notification.params.total === undefined ? {} : { total: notification.params.total }),
