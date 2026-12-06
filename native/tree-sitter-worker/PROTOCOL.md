@@ -52,7 +52,8 @@ stderr <- [tree-sitter-worker] ...                                     (logs, no
     { "path": "src/main/java/app/Orders.java", "content": "... source ..." }
   ],
   "skipPaths": ["src/main/java/app/Huge.java"],
-  "maxNodes": 250000
+  "maxNodes": 250000,
+  "deadlineMs": 24000
 }
 ```
 
@@ -67,12 +68,13 @@ stderr <- [tree-sitter-worker] ...                                     (logs, no
 | `files[].content` | string | Required. The full source text; it must be valid Unicode (a lone surrogate is rejected). |
 | `skipPaths` | array of strings | Optional. Request paths that get a `File` node and a `FILE_SKIPPED` diagnostic only; they are not parsed. Every entry must be one of the request's `files[].path` values. |
 | `maxNodes` | integer | Optional. The node budget of the response, `1..250000`; anything else is `INVALID_ARGUMENT`. Defaults to `MAX_RESPONSE_NODES`. |
+| `deadlineMs` | integer | Optional. The time the worker may spend on this request, in milliseconds, counted from the moment it receives the request line, `1..3600000`; anything else (zero, a negative or fractional number, a string, `null`) is `INVALID_ARGUMENT`. Absent means no deadline. See section 3.2. |
 
 An unknown field on the request or on a `files[]` entry is `INVALID_ARGUMENT` (strict schema).
 
 ### 3.1 Limits
 
-All limits are fixed in protocol v1. Except for the last two rows they are deterministic: the same input produces the same output.
+All limits are fixed in protocol v1. Except for the three time rows (the parse time budget, the request deadline and the request time) they are deterministic: the same input produces the same output. The time rows are described in section 3.2.
 
 | Limit | Value | Behavior on excess |
 |---|---|---|
@@ -86,8 +88,44 @@ All limits are fixed in protocol v1. Except for the last two rows they are deter
 | Outline items | 1,500,000 per request (symbols, supertypes, imports, tests, routes, call sites and referenced names of all files together) | Files are processed in path order. The outline of the file that crosses the budget is cut (declarations are kept first, references last) and gets one `ADAPTER_INTERNAL` diagnostic; later files get no items. This bounds memory; the status is `partial`. |
 | Tree walk depth | 10,000 nodes deep | Every walk uses an explicit cursor stack and never recurses. A deeper subtree is skipped; the file keeps the facts found so far and gets one `ADAPTER_INTERNAL` diagnostic. The status is `partial`. |
 | Parse tick budget | `10,000 + bytes / 16` progress callbacks per file | A tick is one call of the parser's progress callback. The callback returns `true` past the budget, which cancels the parse. The file keeps its `File` node and gets `PARSE_BUDGET_EXCEEDED`. Typical source needs about one tick per 184 bytes, so the budget is about 11 times the typical ratio. The number of ticks does not depend on the wall clock. The value may be tightened by future measurements, never loosened without a test. |
+| Parse time budget | `5,000 ms + bytes / 64` ms of wall-clock time per file (64 bytes per millisecond is 64 KiB per second) | The parse is cancelled at the next progress callback after the budget. The file keeps its `File` node and gets `PARSE_TIME_EXCEEDED`; the rest of the request is analyzed. The tick budget above is checked first. See section 3.2. |
+| Request deadline | `deadlineMs` of the request, from the receipt of the request line | Parsing and outlining stop after half of it, and the fact resolution after all of it. Files that were not finished get `REQUEST_DEADLINE_EXCEEDED`; the answer is `partial` and is sent before the host's kill. See section 3.2. |
 | Wasm linear memory | initial 512 pages (32 MiB), maximum 4,096 pages (256 MiB) | A memory abort is handled as described in section 6. |
-| Request time | `max(30 s, 20 s + totalSourceBytes / 64 KiB per second)` | Enforced by the host, which kills the process when the time is spent. A caller value equal to the port default (30 s) means "scale with the request" and uses this formula; any other caller value is used as given. This is infrastructure protection and is not part of the deterministic output. The result is an unavailable worker with an explicit warning. |
+| Request time | `max(30 s, 20 s + totalSourceBytes / 64 KiB per second)` | Enforced by the host, which kills the process when the time is spent. A caller value equal to the port default (30 s) means "scale with the request" and uses this formula; any other caller value is used as given. This is infrastructure protection and is not part of the deterministic output. The result is an unavailable worker with an explicit warning. The two time guards above exist so that this kill is not the normal way a slow request ends. |
+
+### 3.2 Time guards and determinism
+
+The output of the worker for an input is byte-identical across runs, with one exception: **the two wall-clock guards**. Every other limit counts things (bytes, nodes, ticks, depth) and never reads a clock. The tick budget stays the clock-free guard for the parse. A time guard can only change the output by firing, and when it fires, each file it touched carries a diagnostic with the code below, so a response without one of these two codes did not depend on the clock.
+
+**Parse time budget.** The progress callback also cancels the parse when the wall-clock time of the file's parse exceeds `5,000 ms + bytes / 64` ms (`bytes` is the UTF-8 size of the file). The pinned Kotlin grammar parses a file that is only top-level declarations with annotation arguments (`@A(1) class C0`, repeated) in time that grows with the square of the number of declarations: 4,000 of them (71 KB) take 9.9 s, 8,000 (143 KB) take about 30 s. It makes about one progress callback per 13 bytes, so the tick budget (`10,000 + bytes / 16`) never fires, while the time per callback grows. The time budget ends such a parse (8,000 declarations: after 7.2 s) and the file gets `PARSE_TIME_EXCEEDED`. The message names the budget, which depends only on the size (`the parse took longer than its time budget of 7232 ms and was cancelled`), never the time that was measured. The cancel point is a progress callback; the longest gap between two callbacks measured on that hostile shape is 75 ms.
+
+Margin against normal files, measured as the pure parse time of the worker's grammars on a quiet machine (five runs, generated sources and block-repeating sources, production V8 flags):
+
+| Language | Size | Parse time (median / slowest of 5) | Budget | Margin (median / slowest) |
+|---|---|---|---|---|
+| Java | 1 MB | 0.44-0.47 s / 0.50-0.60 s | 20.6 s | 44-47x / 34-41x |
+| Java | 2 MB | 0.74-0.89 s / 1.0 s | 36.1 s | 40-49x / 34-36x |
+| Kotlin | 1 MB | 0.60-0.74 s / 0.69-0.94 s | 20.6 s | 28-34x / 22-30x |
+| Kotlin | 2 MB | 1.26-1.28 s / 1.45-1.53 s | 36.1 s | 28-29x / 24-25x |
+| PHP | 1 MB | 0.39-0.61 s / 0.44-0.71 s | 20.6 s | 34-53x / 29-47x |
+| PHP | 2 MB | 0.67-1.0 s / 0.81-1.07 s | 36.1 s | 36-54x / 34-45x |
+
+The smallest margin is 22x, so a machine would have to be more than twenty times slower than the measuring machine for a normal file to hit the budget.
+
+**Request deadline.** The host sends `deadlineMs`: the request time minus a reserve for serializing and sending the response (the larger of 5 s and 20 % of the request time; the worker always keeps at least half of the request time; writing a 27 MB response took about 1.6 s). The worker counts it from the moment it receives the request line, so request validation and the start of the parser runtime are part of it. It is checked:
+
+- before every file, at every progress callback of a parse, and every 4,096 nodes of the syntax walk that extracts the outline (phase A, parse and outline);
+- before every file of the declaration, route, import and supertype stages, and at every call site (phase B, fact resolution; these loops are the only fact work that can run long).
+
+Phase A may use half of the deadline. The rest is for phase B, which was measured at 0.3 to 0.9 times the parse and outline time of the same files (fact resolution and response assembly, without serialization); without that split a deadline that cuts a parse would leave no time to resolve the files before it. When phase A reaches its half:
+
+1. the parse in progress is cancelled, or the outline walk in progress ends and its partial outline is discarded;
+2. that file and every later file get `REQUEST_DEADLINE_EXCEEDED` and only their `File` node, with no further parsing or fact work (a file in `skipPaths` still gets `FILE_SKIPPED`);
+3. phase B runs on the outlines of the files that were finished, so their declarations, calls, imports and supertypes are kept.
+
+If phase B itself reaches the deadline, the resolution stops where it is, the facts emitted so far are kept, and every file with facts of its own that was not already marked gets `REQUEST_DEADLINE_EXCEEDED` with the message that its facts may be incomplete. The response is `partial` and is written before the host's kill. Neither code sets `abortedPath`, so neither starts a restart.
+
+The deadline cannot interrupt the steps that have no checkpoint: building the index of declarations and the hierarchy (4-120 ms measured for 1-2 MB of source), sorting and serializing the response, and a single progress-callback interval of the parser. The host's reserve covers them.
 
 ## 4. Response — `status: "ready" | "partial"`
 
@@ -129,7 +167,7 @@ Shapes are the same as in `native/python-worker/PROTOCOL.md`, with these languag
 - **Resolution labels:** `verified` means the target is proven by the request; `heuristic` means name- or declared-type-based, with the ambiguity attached; `unresolved` means an `UnknownExternal` target and no invented symbol. No type inference and no overload resolution beyond arity is claimed.
 - **Names built from source text:** control characters are removed and Unicode format characters are rejected; a name longer than 200 characters is cut and suffixed with `...#<12 hex digits of its SHA-256>`.
 - **Comments and string contents never produce facts.**
-- **Determinism:** the same `files` produce the same response line byte for byte, independent of the order of `files`. Nodes, edges and evidence are sorted by canonical keys. No wall-clock value reaches the output.
+- **Determinism:** the same `files` produce the same response line byte for byte, independent of the order of `files`. Nodes, edges and evidence are sorted by canonical keys. No wall-clock value reaches the output: the two time guards of section 3.2 can decide which files are cut, and then the files they cut carry `PARSE_TIME_EXCEEDED` or `REQUEST_DEADLINE_EXCEEDED`; a response without those codes does not depend on the clock.
 
 ## 5. Diagnostics and error responses
 
@@ -140,6 +178,8 @@ A file-level problem is never an error response. The file keeps its `File` node,
 | Code | Meaning |
 |---|---|
 | `PARSE_BUDGET_EXCEEDED` | The parse tick budget was spent and the parse was cancelled. |
+| `PARSE_TIME_EXCEEDED` | The parse of the file took longer than its time budget (section 3.2) and was cancelled. |
+| `REQUEST_DEADLINE_EXCEEDED` | The request deadline was reached (section 3.2) before the file was analyzed, while it was being analyzed, or while the facts of the request were being resolved (then the message says the facts of the file may be incomplete). |
 | `PARSE_ABORTED` | The parser aborted (wasm memory exhausted) while parsing this file, or the file was not parsed because an earlier file aborted. |
 | `FILE_SKIPPED` | The file was listed in `skipPaths` and was not parsed. |
 | `ADAPTER_INTERNAL` | A walk hit the depth cap, or an unexpected failure was isolated to this file. |
@@ -155,7 +195,7 @@ Diagnostic shape: `{ "relativePath": string, "code": string, "message": string, 
 
 | Code | When |
 |---|---|
-| `INVALID_ARGUMENT` | Schema violation, unknown field, bad path (absolute, drive letter, `\`, `..`, duplicate), wrong or unregistered `language`, unknown `type` or `protocolVersion`, `maxNodes` out of range, malformed or too deeply nested JSON, invalid UTF-8, a lone surrogate, a `skipPaths` entry that is not a request path. |
+| `INVALID_ARGUMENT` | Schema violation, unknown field, bad path (absolute, drive letter, `\`, `..`, duplicate), wrong or unregistered `language`, unknown `type` or `protocolVersion`, `maxNodes` or `deadlineMs` out of range, malformed or too deeply nested JSON, invalid UTF-8, a lone surrogate, a `skipPaths` entry that is not a request path. |
 | `LIMIT_EXCEEDED` | More than 5,000 files, a file over 2,000,000 bytes, a request line or response line over its limit. |
 | `GRAMMAR_INTEGRITY_FAILED` | The SHA-256 of a grammar file or of the runtime wasm differs from the lock embedded in the worker at build time. It is reported before any parse and before the grammar is loaded. The language is then unavailable. |
 | `ADAPTER_INTERNAL` | Any other failure of a request. The message is fixed and names no install path. |
