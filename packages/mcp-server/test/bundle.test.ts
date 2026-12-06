@@ -396,6 +396,65 @@ describe("F1 bundle — gerçek spawn smoke testi (stdio, InMemoryTransport değ
     expect(result.stderrLines.some((line) => line.includes(READY_MARKER))).toBe(true);
     expect(result.exitCode).toBe(0);
   }, 120_000);
+
+  it("POZİTİF: ham server/discover probe'u 2026-07-28 dönemini seçer; discover + tools/list + tools/call, stdout yalnızca JSON-RPC", async () => {
+    const modernVersion = "2026-07-28";
+    const envelope = {
+      "io.modelcontextprotocol/protocolVersion": modernVersion,
+      "io.modelcontextprotocol/clientInfo": { name: "bundle-discover-probe", version: "0.0.0" },
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+    const session = startBundleProcess(BUNDLE_PATH, PKG_DIR, {
+      ...process.env,
+      CAUSORYN_CONFIG: JSON.stringify(CONFIG),
+    });
+    try {
+      await session.waitFor(
+        () => session.stderrLines.find((line) => line.includes(READY_MARKER)),
+        "ready marker",
+        30_000,
+      );
+      session.send({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: envelope } });
+      session.send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: envelope } });
+      session.send({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "causoryn_status", arguments: {}, _meta: envelope },
+      });
+      for (const id of [1, 2, 3]) {
+        await session.waitFor(() => session.responses.get(id), `id=${String(id)} response`, 30_000);
+      }
+      session.endInput();
+      expect(await session.exited).toBe(0);
+    } catch (error: unknown) {
+      session.kill();
+      throw error;
+    }
+
+    expect(session.stdoutLines.length).toBe(3);
+    for (const line of session.stdoutLines) {
+      expect((JSON.parse(line) as JsonRpcMessage).jsonrpc, `stdout line is not protocol: ${line}`).toBe("2.0");
+    }
+
+    const discovered = session.responses.get(1);
+    expect(discovered?.error).toBeUndefined();
+    const discoverResult = discovered?.result as { supportedVersions?: string[]; capabilities?: unknown };
+    expect(discoverResult.supportedVersions).toEqual([modernVersion]);
+    expect(discoverResult.capabilities).toMatchObject({ tools: {} });
+
+    const listResult = session.responses.get(2)?.result as { tools?: Array<{ name?: string }> };
+    expect(listResult.tools?.map((tool) => tool.name).sort()).toEqual([...CORE_TOOL_NAMES].sort());
+
+    const callResult = session.responses.get(3)?.result as {
+      structuredContent?: { status?: string; schemaVersion?: string };
+      isError?: boolean;
+    };
+    expect(callResult.isError).toBeFalsy();
+    expect(callResult.structuredContent?.schemaVersion).toBe("2.0");
+    expect(callResult.structuredContent?.status).toBe("ok");
+    expect(session.stderrLines.some((line) => line.includes(READY_MARKER))).toBe(true);
+  }, 120_000);
 });
 
 describe("F1 bundle — negatif durumlar", () => {

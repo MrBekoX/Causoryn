@@ -1,20 +1,24 @@
 /**
  * The shipped MCP server bundles carry the stdio transport only.
  *
- * `@modelcontextprotocol/sdk` also ships HTTP server transports (Streamable HTTP, SSE,
- * the Express app helper) built on hono, @hono/node-server, express, raw-body and cors.
- * Those packages sit in package-lock.json as SDK dependencies, and their advisories show
- * up in dependency alerts, but none of their code may reach a bundle that the npm
- * tarball or the Antigravity plugin ships: Causoryn is a local stdio server and never
- * listens on HTTP.
+ * The MCP SDK has HTTP adapters (`@modelcontextprotocol/express`, `/hono`, `/node`,
+ * `/fastify`) built on express, hono, @hono/node-server, raw-body and cors, and its
+ * `@modelcontextprotocol/server` package holds transport-neutral request handler code
+ * (`createMcpHandler`, `PerRequestHTTPServerTransport`) that only runs when a host
+ * wires it to a listener. None of the adapter packages and no `node:http`, `node:https`
+ * or `node:net` import may reach a bundle that the npm tarball or the Antigravity plugin
+ * ships: Causoryn is a local stdio server and never listens on a socket. The handler
+ * names inside the SDK are allowed, since they do not listen by themselves; the missing
+ * Node networking imports are the proof.
  *
  * Both bundle builds (packages/mcp-server/scripts/build-bundle.mjs and
  * packages/causoryn/scripts/build-package.mjs) run esbuild with `minify: false`, so
  * esbuild writes a `// <path>` comment before the code of every bundled module. The
  * bundled module set is read from those comments. Each bundle must also contain a
  * module it is known to need (sentinel), so a build that drops the comments fails here
- * instead of passing with an empty module list. A last case bundles the SDK's HTTP
- * transports with the installed esbuild and checks that the same reading flags them.
+ * instead of passing with an empty module list. A last case bundles synthetic stand-ins
+ * for the HTTP adapter packages with the installed esbuild and checks that the same
+ * reading flags them.
  *
  * The bundles are build outputs (dist/ is not committed). A bundle that is not built is
  * skipped; run `npm run build`, `npm run build:bundle --workspace packages/mcp-server`
@@ -23,14 +27,18 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { build, type Plugin } from "esbuild";
 import { describe, expect, it } from "vitest";
 
 const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const MCP_SERVER_DIR = path.join(REPO_ROOT, "packages", "mcp-server");
 
-/** Packages that exist only for the SDK's HTTP transports (and their own dependencies). */
+/** Packages that exist only for HTTP serving (the SDK adapters and the libraries they use). */
 const FORBIDDEN_PACKAGES = [
+  "@modelcontextprotocol/express",
+  "@modelcontextprotocol/hono",
+  "@modelcontextprotocol/node",
+  "@modelcontextprotocol/fastify",
   "hono",
   "@hono/node-server",
   "express",
@@ -40,14 +48,12 @@ const FORBIDDEN_PACKAGES = [
   "body-parser",
 ] as const;
 
-/** SDK server modules that implement or wire an HTTP transport. */
-const FORBIDDEN_SDK_SERVER_MODULE =
-  /@modelcontextprotocol\/sdk\/dist\/[^/]+\/server\/(?:streamableHttp|webStandardStreamableHttp|sse|sseKeepAlive|express|requestBody|middleware\/[^/]+|auth\/.+)\.js$/;
+/** A static import, dynamic import or require (also esbuild's `__require`) of a Node listener module. */
+const NODE_LISTENER_IMPORT =
+  /(?:\bfrom\s*|\bimport\s*\(\s*|require\s*\(\s*)["'](?:node:)?(?:http|https|http2|net)["']/;
 
-/** A static import, dynamic import or require (also esbuild's `__require`) of a Node HTTP module. */
-const NODE_HTTP_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|require\s*\(\s*)["'](?:node:)?(?:http|https|http2)["']/;
-
-const SDK_STDIO_SERVER = "node_modules/@modelcontextprotocol/sdk/dist/esm/server/stdio.js";
+/** The stdio entry of the SDK server package: a fixed name, while its other modules carry hashed names. */
+const SDK_STDIO_SERVER = "node_modules/@modelcontextprotocol/server/dist/stdio.mjs";
 
 interface ShippedBundle {
   readonly relPath: string;
@@ -87,11 +93,10 @@ interface TransportFindings {
 
 function findHttpTransport(bundleText: string): TransportFindings {
   const forbidden = new Set<string>(FORBIDDEN_PACKAGES);
-  const forbiddenModules = bundledModulePaths(bundleText).filter(
-    (modulePath) =>
-      packagesOf(modulePath).some((pkg) => forbidden.has(pkg)) || FORBIDDEN_SDK_SERVER_MODULE.test(modulePath),
+  const forbiddenModules = bundledModulePaths(bundleText).filter((modulePath) =>
+    packagesOf(modulePath).some((pkg) => forbidden.has(pkg)),
   );
-  const httpImports = bundleText.split(/\r?\n/).filter((line) => NODE_HTTP_IMPORT.test(line));
+  const httpImports = bundleText.split(/\r?\n/).filter((line) => NODE_LISTENER_IMPORT.test(line));
   return { forbiddenModules, httpImports };
 }
 
@@ -109,7 +114,35 @@ function readSettled(filePath: string): string {
   return previous;
 }
 
-describe("shipped MCP bundles contain no HTTP transport (hono, @hono/node-server, express, Streamable HTTP/SSE)", () => {
+/**
+ * Resolves each forbidden package to a synthetic module that imports every Node listener
+ * module the bundles must not carry. The adapter packages are not installed (that is the
+ * point), so the probe cannot import the real ones.
+ */
+function syntheticAdapterPlugin(): Plugin {
+  const names = [...FORBIDDEN_PACKAGES];
+  return {
+    name: "synthetic-http-adapters",
+    setup(pluginBuild) {
+      pluginBuild.onResolve({ filter: /^[@\w]/ }, (args) =>
+        names.includes(args.path as (typeof FORBIDDEN_PACKAGES)[number])
+          ? { path: `/virtual/node_modules/${args.path}/dist/index.mjs`, namespace: "adapter-probe" }
+          : undefined,
+      );
+      pluginBuild.onLoad({ filter: /.*/, namespace: "adapter-probe" }, () => ({
+        contents: [
+          'import http from "node:http";',
+          'import https from "node:https";',
+          'import net from "node:net";',
+          "export const listeners = [http, https, net];",
+        ].join("\n"),
+        loader: "js",
+      }));
+    },
+  };
+}
+
+describe("shipped MCP bundles contain no HTTP transport (SDK HTTP adapters, hono, express, node:http, node:https, node:net)", () => {
   for (const bundle of SHIPPED_BUNDLES) {
     const absPath = path.join(REPO_ROOT, ...bundle.relPath.split("/"));
     const built = existsSync(absPath);
@@ -127,19 +160,24 @@ describe("shipped MCP bundles contain no HTTP transport (hono, @hono/node-server
     );
   }
 
-  it("flags the SDK's HTTP transports when a bundle does include them (detector check with the installed esbuild)", async () => {
+  it("flags the SDK HTTP adapters and their libraries when a bundle does include them (detector check with the installed esbuild)", async () => {
     const result = await build({
       absWorkingDir: MCP_SERVER_DIR,
       stdin: {
         contents: [
-          'export { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";',
-          'export { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";',
-          'export { createMcpExpressApp } from "@modelcontextprotocol/sdk/server/express.js";',
+          'export * as express from "@modelcontextprotocol/express";',
+          'export * as hono from "@modelcontextprotocol/hono";',
+          'export * as nodeAdapter from "@modelcontextprotocol/node";',
+          'export * as honoLib from "hono";',
+          'export * as honoServer from "@hono/node-server";',
+          'export * as expressLib from "express";',
+          'export * as rawBody from "raw-body";',
         ].join("\n"),
         resolveDir: MCP_SERVER_DIR,
         sourcefile: "http-transport-probe.ts",
         loader: "ts",
       },
+      plugins: [syntheticAdapterPlugin()],
       bundle: true,
       platform: "node",
       format: "esm",
@@ -152,15 +190,22 @@ describe("shipped MCP bundles contain no HTTP transport (hono, @hono/node-server
     const text = result.outputFiles[0]?.text ?? "";
     const findings = findHttpTransport(text);
     const flaggedPackages = new Set(findings.forbiddenModules.flatMap(packagesOf));
-    for (const pkg of ["hono", "@hono/node-server", "express", "raw-body"]) {
+    for (const pkg of [
+      "@modelcontextprotocol/express",
+      "@modelcontextprotocol/hono",
+      "@modelcontextprotocol/node",
+      "hono",
+      "@hono/node-server",
+      "express",
+      "raw-body",
+    ]) {
       expect(flaggedPackages.has(pkg), `${pkg} must be flagged`).toBe(true);
     }
-    for (const sdkModule of ["server/streamableHttp.js", "server/sse.js", "server/express.js"]) {
-      expect(
-        findings.forbiddenModules.some((modulePath) => modulePath.endsWith(sdkModule)),
-        `${sdkModule} must be flagged`,
-      ).toBe(true);
+    const importedModules = new Set(
+      findings.httpImports.map((line) => /["'](?:node:)?(http|https|net)["']/.exec(line)?.[1]),
+    );
+    for (const nodeModule of ["http", "https", "net"]) {
+      expect(importedModules.has(nodeModule), `an import of node:${nodeModule} must be flagged`).toBe(true);
     }
-    expect(findings.httpImports.length).toBeGreaterThan(0);
   });
 });

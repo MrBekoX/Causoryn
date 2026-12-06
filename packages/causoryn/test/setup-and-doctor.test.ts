@@ -1500,7 +1500,7 @@ describe(
           "# Third-Party Notices",
           "Apache License",
           "Gary Court",
-          "Anthropic, PBC",
+          "Model Context Protocol",
           "Colin McDonnell",
           "Evgeny Poberezkin",
           "Joshua Wise",
