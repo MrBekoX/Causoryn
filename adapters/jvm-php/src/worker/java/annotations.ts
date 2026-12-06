@@ -24,6 +24,8 @@ const MAX_ANNOTATIONS = 64;
 const MAX_ARGUMENT_ENTRIES = 64;
 /** Longest string literal read as a path. */
 const MAX_LITERAL_SOURCE = 1_024;
+/** Deepest array initializer nesting that is read; a deeper one is dynamic (annotation values nest once at most). */
+const MAX_ARRAY_DEPTH = 1;
 
 const NO_ARGUMENTS: Readonly<Record<string, readonly AnnotationItem[]>> = {};
 const DYNAMIC: readonly AnnotationItem[] = [{ kind: "dynamic" }];
@@ -37,7 +39,7 @@ function stringItem(node: TreeNodeLike): AnnotationItem {
   return content.includes("\\") ? { kind: "dynamic" } : { kind: "string", value: content };
 }
 
-function itemsOf(node: TreeNodeLike): readonly AnnotationItem[] {
+function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
   switch (node.type) {
     case "string_literal":
       return [stringItem(node)];
@@ -48,12 +50,12 @@ function itemsOf(node: TreeNodeLike): readonly AnnotationItem[] {
       return text === undefined ? DYNAMIC : [{ kind: "name", value: text }];
     }
     case "element_value_array_initializer": {
-      if (node.childCount > MAX_ARGUMENT_ENTRIES * 2) return DYNAMIC;
+      if (depth > MAX_ARRAY_DEPTH || node.childCount > MAX_ARGUMENT_ENTRIES * 2) return DYNAMIC;
       const items: AnnotationItem[] = [];
       for (let index = 0; index < node.childCount; index += 1) {
         const child = node.child(index);
         if (child === null || !child.isNamed || child.type === "line_comment" || child.type === "block_comment") continue;
-        items.push(...itemsOf(child));
+        items.push(...itemsOf(child, depth + 1));
       }
       return items;
     }

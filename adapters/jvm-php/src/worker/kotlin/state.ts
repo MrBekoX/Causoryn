@@ -166,6 +166,8 @@ export class KotlinState {
   readonly consumed = new Set<string>();
   /** Companion name by the qualified name of its outer type. */
   readonly companions = new Map<string, string>();
+  /** Supertypes of the types of this file by simple name; `null` when two types share the name. */
+  readonly typeSupers = new Map<string, readonly string[] | null>();
 
   constructor(readonly file: SourceFile) {}
 

@@ -59,7 +59,7 @@ function enterLambda(state: KotlinState, cursor: TreeCursorLike, depth: number):
 /** An `init` block of a class that may be a spec holds builders; any other one is plain class code. */
 function enterInitializer(state: KotlinState, depth: number): void {
   const type = state.top?.kind === "type" ? state.top.type : undefined;
-  if (type !== undefined && maySpec(type)) state.push({ depth, kind: "suite", suite: [] });
+  if (type !== undefined && maySpec(state, type)) state.push({ depth, kind: "suite", suite: [] });
 }
 
 function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): boolean {

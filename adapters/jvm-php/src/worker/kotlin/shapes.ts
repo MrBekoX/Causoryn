@@ -17,7 +17,7 @@
  *   `parameter_modifiers` (`vararg`) before a parameter, and a default value is an expression
  *   sibling that FOLLOWS its parameter.
  * - `primary_constructor` > `class_parameters` > `class_parameter` (identifier, type, anonymous `val`
- *   or `var`).
+ *   or `var`; a default value is an anonymous `=` and an expression INSIDE the same node).
  * - Backtick names are kept in the identifier text; `unquote` strips them.
  *
  * Heritage: `delegation_specifiers` > `delegation_specifier` > `constructor_invocation` (class

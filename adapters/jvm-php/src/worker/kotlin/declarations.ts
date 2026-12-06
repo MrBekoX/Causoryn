@@ -12,7 +12,7 @@ import { annotationsOf } from "./annotations.js";
 import { readHeritage } from "./heritage.js";
 import { receiverRouteScope, recordSpringRoutes, springContext } from "./routes.js";
 import { declareVar, type KotlinState, type SymbolDraft, type TypeScope, type Vars } from "./state.js";
-import { annotationTest } from "./tests.js";
+import { annotationTest, maySpec } from "./tests.js";
 import { MAX_CHILDREN, hasToken, kidOfType, kids, looksLikeType, nameOf, spanOf, typeKid, typeNameOf } from "./shapes.js";
 
 /** Longest qualified name of an enclosing type that still gets nested declarations. */
@@ -53,7 +53,8 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
           entries.push({
             name,
             type: vararg ? undefined : typeNameOf(typeKid(part)),
-            hasDefault: false,
+            // A `class_parameter` holds its default inside the node; a function `parameter` is followed by it.
+            hasDefault: part.type === "class_parameter" && hasToken(part, "=", 24),
             vararg,
             property: hasToken(part, "val") || hasToken(part, "var"),
           });
@@ -188,7 +189,8 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     state.symbols.push(scope.ctor);
   }
   if (keyword === "companion" && outer !== undefined) state.companions.set(outer.qualified, name);
-  if (keyword === "class" && heritage.names.length > 0) registerSpecLambdas(state, node);
+  state.typeSupers.set(name, state.typeSupers.has(name) ? null : heritage.names);
+  if (maySpec(state, scope)) registerSpecLambdas(state, node);
   state.push({ depth, kind: "type", vars: scope.fields, type: scope, ...(scope.ctor === undefined ? {} : { body: scope.ctorName }) });
 }
 

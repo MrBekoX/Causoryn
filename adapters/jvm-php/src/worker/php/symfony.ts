@@ -36,10 +36,16 @@ function pathOf(state: PhpState, attribute: AttributeInfo): string | null {
   return value;
 }
 
-/** HTTP verbs of `methods: ['GET', 'POST']`; `ANY` when the argument is missing or not a list of literals. */
+/**
+ * HTTP verbs of `methods: ['GET', 'POST']` or of the single string form `methods: 'POST'` (the
+ * attribute takes `array|string`); `ANY` when the argument is missing or not made of literals.
+ */
 function verbsOf(attribute: AttributeInfo): string[] {
   const arg = attribute.args.find((candidate) => candidate.label === "methods");
-  if (arg === undefined || arg.value.type !== "array_creation_expression") return ["ANY"];
+  if (arg === undefined) return ["ANY"];
+  const single = literalString(arg.value);
+  if (single !== undefined) return single === "" ? ["ANY"] : [single.toUpperCase()];
+  if (arg.value.type !== "array_creation_expression") return ["ANY"];
   const verbs: string[] = [];
   const count = Math.min(arg.value.namedChildCount, MAX_VERBS);
   for (let index = 0; index < count; index += 1) {

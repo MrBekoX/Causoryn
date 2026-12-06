@@ -49,14 +49,21 @@ const SPEC_STYLES: readonly string[] = [
 const SPEC_BASE_NAMES: readonly string[] = [...SPEC_STYLES.map((style) => `${KOTEST_PACKAGE}.${style}`), ...SPEC_STYLES];
 const SPEC_STYLE_SET: ReadonlySet<string> = new Set(SPEC_STYLES);
 
-/** Builders that open a suite and builders that are tests. */
+/**
+ * Builders that open a suite and builders that are tests. BehaviorSpec declares each of `given`,
+ * `when`, `then`, `and` and `context` in a capitalised form as well (`Given`, `When`, `Then`, `And`,
+ * `Context`), so that `when` needs no backticks; both spellings, with their `x` variants, count.
+ */
 const CONTAINERS: ReadonlySet<string> = new Set([
   "describe", "context", "given", "when", "and", "feature",
   "xdescribe", "xcontext", "xgiven", "xwhen", "xand", "xfeature",
+  "Context", "Given", "When", "And",
+  "xContext", "xGiven", "xWhen", "xAnd",
 ]);
 const LEAVES: ReadonlySet<string> = new Set([
   "test", "it", "should", "then", "scenario", "expect",
   "xtest", "xit", "xshould", "xthen", "xscenario", "xexpect",
+  "Then", "xThen",
 ]);
 /** Infix words that open a suite in `WordSpec` (`"x" should { }`). */
 const INFIX_CONTAINERS: ReadonlySet<string> = new Set(["should", "When", "when"]);
@@ -113,9 +120,42 @@ export function annotationTest(
   return undefined;
 }
 
-/** True when a class may be a Kotest spec: it has a supertype that is a spec style or may lead to one. */
-export function maySpec(type: TypeScope): boolean {
-  return type.keyword === "class" && type.superNames.length > 0;
+/** Deepest chain of classes of one file followed while looking for a spec style. */
+const MAX_SPEC_HOPS = 8;
+
+/**
+ * Whether the supertypes `names` lead to a Kotest spec style: `yes` when one of them is named like a
+ * style, `no` when every one is a class of this file that does not lead to one, and `maybe` when one
+ * is declared elsewhere (another file or a library), which only the request-wide hierarchy can settle.
+ * A class of the file is only known once its declaration was walked; a later one counts as `maybe`.
+ */
+function reachesStyle(state: KotlinState, names: readonly string[], hops: number, seen: ReadonlySet<string>): "yes" | "maybe" | "no" {
+  let answer: "maybe" | "no" = "no";
+  for (const written of names) {
+    const simple = lastSegment(written);
+    if (SPEC_STYLE_SET.has(simple)) return "yes";
+    const local = state.typeSupers.get(simple);
+    if (local === undefined || local === null || hops >= MAX_SPEC_HOPS) {
+      answer = "maybe";
+      continue;
+    }
+    if (seen.has(simple)) continue;
+    const found = reachesStyle(state, local, hops + 1, new Set([...seen, simple]));
+    if (found === "yes") return "yes";
+    if (found === "maybe") answer = "maybe";
+  }
+  return answer;
+}
+
+/**
+ * True when a class may be a Kotest spec: it is a class with a supertype that is a spec style, or may
+ * lead to one. A class whose supertypes are all classes of this file that lead to no style is not one,
+ * so a builder-shaped call in its `init` block or constructor lambda stays an ordinary call. A class
+ * with a supertype of another file stays a candidate; the request-wide hierarchy accepts or drops its
+ * tests later.
+ */
+export function maySpec(state: KotlinState, type: TypeScope): boolean {
+  return type.keyword === "class" && type.superNames.length > 0 && reachesStyle(state, type.superNames, 0, new Set([type.name])) !== "no";
 }
 
 function specClassification(state: KotlinState, type: TypeScope): "verified" | "heuristic" {
