@@ -1,3 +1,4 @@
+import { preferCodeNodes } from "@causoryn/domain";
 import type {
   GraphEdge,
   GraphNode,
@@ -151,7 +152,8 @@ export function traceBusinessFlow(
   if (byId !== undefined) {
     seed = toNodeRef(byId);
   } else {
-    const byName = snapshot.nodes.filter((node) => node.qualifiedName === flowSeed);
+    // A contract node (an operationId, a message name) never competes with a code symbol of the same name.
+    const byName = preferCodeNodes(snapshot.nodes.filter((node) => node.qualifiedName === flowSeed));
     if (byName.length === 1) {
       const node = byName[0] as GraphNode;
       seed = toNodeRef(node);
