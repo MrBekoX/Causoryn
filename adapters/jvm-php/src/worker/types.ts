@@ -134,6 +134,15 @@ export interface CallSite {
   readonly text: string;
   readonly line: number;
   readonly endLine: number;
+  /**
+   * Set by the language support when the call sits where the names of the enclosing type may be bound
+   * by something the syntax does not show: `anonymous` inside an anonymous class body or an object
+   * expression (the anonymous object and its supertypes come first), `lambda` inside a lambda that may
+   * have a receiver. The resolver never proves a call without a receiver or on `this` against the
+   * enclosing named type there: `this` and `super` of an anonymous body are unresolved, and a member
+   * match of the enclosing type is `heuristic`.
+   */
+  readonly memberScope?: "anonymous" | "lambda";
 }
 
 /** A symbol that is a test. */
@@ -197,6 +206,11 @@ export interface OutlineFile {
   readonly callSites: CallSite[];
   readonly tests: TestDecl[];
   readonly routes: RouteDecl[];
+  /**
+   * Simple names of top-level declarations that have no node of their own (Kotlin properties, constants
+   * and type aliases). An import of one resolves to the file instead of being reported as missing.
+   */
+  readonly topLevelNames?: readonly string[];
   /** Distinct simple identifiers in type or expression positions (never comments or strings), sorted. */
   readonly referencedNames: string[];
   /** Language-level warnings, plain English, without the file path (the worker adds it). */

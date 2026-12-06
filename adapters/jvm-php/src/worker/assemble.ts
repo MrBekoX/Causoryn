@@ -17,7 +17,16 @@ export type { ResolverSettings } from "./common/symbols.js";
 
 /** The resolver settings a language support asks for. */
 export function settingsOf(support: LanguageSupport): ResolverSettings {
-  return { separator: support.separator, globalFunctionFallback: support.globalFunctionFallback ?? false };
+  // PHP binds a call without a receiver to a function only (a method needs `$this->`, `self::` or
+  // `static::`) and inherits `__construct`; Java and Kotlin bind such a call to the enclosing type
+  // first and do not inherit constructors.
+  const php = support.language === "php";
+  return {
+    separator: support.separator,
+    globalFunctionFallback: support.globalFunctionFallback ?? false,
+    bareCallsReachMembers: !php,
+    inheritedConstructors: php,
+  };
 }
 
 function fileRef(file: OutlineFile): NodeRef {
@@ -87,7 +96,7 @@ function emitDeclarations(index: SymbolIndex, builder: ResponseBuilder, accepted
 export function assembleFacts(outlines: readonly OutlineFile[], settings: ResolverSettings, builder: ResponseBuilder): void {
   const index = new SymbolIndex(outlines, settings);
   const hierarchy = new Hierarchy(index);
-  const accepted = acceptTests(index, hierarchy);
+  const accepted = acceptTests(index, hierarchy, () => builder.isStopped);
   index.registerTests(accepted);
 
   emitDeclarations(index, builder, accepted);

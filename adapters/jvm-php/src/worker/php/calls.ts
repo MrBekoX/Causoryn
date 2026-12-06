@@ -155,6 +155,11 @@ function enterScopedCall(state: PhpState, caller: string, cursor: TreeCursorLike
   if (scope.type === "relative_scope") {
     const word = scope.text.toLowerCase();
     if (state.anonymous === 0) receiver = word === "parent" ? { kind: "super" } : { kind: "self" };
+    // `parent::__construct(...)` runs the constructor of the nearest supertype: a constructor call, not a method call.
+    if (word === "parent" && state.anonymous === 0 && method.toLowerCase() === "__construct") {
+      push(state, caller, node, "construct", "parent", { receiver }, arity, text);
+      return;
+    }
   } else if (NAME_TYPES.has(scope.type)) {
     receiver = { kind: "type", typeName: writtenName(scope, state.namespace) };
   }

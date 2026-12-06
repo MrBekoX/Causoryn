@@ -61,8 +61,19 @@ export function boundOutline(outline: OutlineFile, allowance: number): BoundedOu
   const tests = take(outline.tests);
   const routes = take(outline.routes);
   const callSites = take(outline.callSites);
+  const topLevelNames = outline.topLevelNames === undefined ? undefined : take(outline.topLevelNames);
   const referencedNames = take(outline.referencedNames);
-  const trimmed = { ...outline, symbols, heritage, imports, tests, routes, callSites, referencedNames };
+  const trimmed = {
+    ...outline,
+    symbols,
+    heritage,
+    imports,
+    tests,
+    routes,
+    callSites,
+    ...(topLevelNames === undefined ? {} : { topLevelNames }),
+    referencedNames,
+  };
   return { outline: boundNames(trimmed), used: total - remaining, cut };
 }
 
@@ -116,6 +127,7 @@ function boundNames(outline: OutlineFile): OutlineFile {
             : { kind: "member" as const, typeName: bound(handler.typeName), member: bound(handler.member) },
       };
     }),
+    ...(outline.topLevelNames === undefined ? {} : { topLevelNames: outline.topLevelNames.map(bound) }),
     referencedNames: outline.referencedNames.map(bound),
     warnings: outline.warnings.map(boundWarning),
   };

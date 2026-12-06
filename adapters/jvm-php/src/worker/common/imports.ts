@@ -25,16 +25,21 @@ export function emitImportEdges(index: SymbolIndex, builder: ResponseBuilder): v
     if (builder.isTruncated || builder.isStopped) return;
     // An import statement written twice says nothing new; each distinct one is evaluated once.
     const seen = new Set<string>();
+    // The names the file refers to, built once and only when a wildcard import needs them.
+    let referenced: ReadonlySet<string> | undefined;
+    const referencedNames = (): ReadonlySet<string> => (referenced ??= new Set(file.referencedNames));
     for (const decl of file.imports) {
+      // A file may hold a very large number of imports: the deadline is asked for each of them.
+      if (builder.isTruncated || builder.isStopped) return;
       const key = [decl.form, decl.target, decl.member ?? "", decl.alias ?? "", decl.dynamic === true ? 1 : 0].join("\u0000");
       if (decl.dynamic !== true && seen.has(key)) continue;
       seen.add(key);
-      emitImport(index, builder, file, decl);
+      emitImport(index, builder, file, decl, referencedNames);
     }
   }
 }
 
-function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineFile, decl: ImportDecl): void {
+function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineFile, decl: ImportDecl, referencedNames: () => ReadonlySet<string>): void {
   const from = fileRef(file);
   const position = { file, startLine: decl.line, endLine: decl.line };
   const link = (target: OutlineFile, resolution: "verified" | "heuristic", detail: string, candidates?: string[]): void => {
@@ -75,6 +80,13 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
         return;
       }
       const owner = parentOf(index, decl.target);
+      // A top-level function (also an extension function), property, constant or type alias of a package
+      // of the request has no node under its plain name; the file that declares it is what is imported.
+      const declaring = owner === "" ? [] : index.filesDeclaringTopLevel(owner, index.lastSegment(decl.target));
+      if (declaring.length > 0) {
+        for (const target of declaring) link(target, "verified", "the imported name is declared in the request");
+        return;
+      }
       if (owner !== "" && index.hasNamespace(owner)) {
         builder.addFactWarning(`${file.path}: import ${boundedName(decl.target)} was not found in the package ${boundedName(owner)} of the request`);
         external(decl.target, "unresolved", "the package is part of the request but does not declare the name");
@@ -105,8 +117,9 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
         external(`${decl.target}${index.settings.separator}*`, "heuristic", "the imported package is not part of the request");
         return;
       }
-      const referenced = new Set(file.referencedNames);
+      const referenced = referencedNames();
       for (const candidate of inset) {
+        if (builder.isStopped) return;
         const names = candidate.symbols
           .filter((symbol) => symbol.parent === undefined && referenced.has(symbol.name))
           .map((symbol) => symbol.name);

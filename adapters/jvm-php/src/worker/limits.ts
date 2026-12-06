@@ -30,7 +30,11 @@ export const MAX_WALK_WORK = 20_000_000;
 
 /** Parse tick budget of a file: `TICK_BUDGET_BASE + bytes / TICK_BUDGET_BYTES_DIVISOR` progress callbacks. */
 export const TICK_BUDGET_BASE = 10_000;
-/** See `TICK_BUDGET_BASE`. A typical source needs one tick per 50 bytes; this allows one per 16. */
+/**
+ * See `TICK_BUDGET_BASE`. Realistic generated sources of 1 MB need one tick per 70-90 bytes, which is
+ * 16-20 % of the budget (the calibration test caps it at 34 %), so the budget is a margin of about
+ * 5 times; the worst adversarial shape measured uses 68 %. The budget allows one tick per 16 bytes.
+ */
 export const TICK_BUDGET_BYTES_DIVISOR = 16;
 
 /**

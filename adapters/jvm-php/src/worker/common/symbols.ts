@@ -16,6 +16,13 @@ export interface ResolverSettings {
   readonly separator: "." | "\\";
   /** True when an unknown function in a namespace is looked up in the global namespace (PHP). */
   readonly globalFunctionFallback: boolean;
+  /**
+   * False when a call without a receiver never reaches a method of the enclosing type or its
+   * supertypes (PHP needs `$this->`, `self::` or `static::`); the call is a function call. Absent means true.
+   */
+  readonly bareCallsReachMembers?: boolean;
+  /** True when a constructor is inherited by the subtypes (PHP `__construct`); Java and Kotlin constructors are not. Absent means false. */
+  readonly inheritedConstructors?: boolean;
 }
 
 /** A declaration together with the file it is in. */
@@ -52,9 +59,10 @@ export function entryKey(entry: SymbolEntry): string {
 }
 
 /**
- * What a call needs to know about the declarations it can reach: how many there are, and the first
- * `MAX_AMBIGUITY_CANDIDATES` of them in canonical (`entryKey`) order. Holding only these keeps the
- * work of one call site independent of the number of overloads of a name.
+ * What a call needs to know about the declarations it can reach: how many distinct nodes there are,
+ * and the first `MAX_AMBIGUITY_CANDIDATES` of them in canonical (`entryKey`) order. Overloads share
+ * one node, so they count once. Holding only these keeps the result of one call site small however
+ * many overloads a name has.
  */
 export interface Selection {
   readonly count: number;
@@ -65,18 +73,21 @@ export interface Selection {
 export const NO_SELECTION: Selection = { count: 0, first: [] };
 
 /**
- * Selects the canonical first declarations of `entries` in one pass and O(limit) memory beyond the
- * input: the result is the same as sorting all of them by `entryKey` (equal keys keep their order)
- * and slicing, without sorting them.
+ * Selects the canonical first declarations of `entries` in one pass: the result is the same as
+ * sorting the distinct nodes by `entryKey` and slicing, without sorting them. A node that appears
+ * more than once (overloads share one) is counted once and keeps its first entry.
  */
 export function selectFirst(entries: Iterable<SymbolEntry>, limit: number = MAX_AMBIGUITY_CANDIDATES): Selection {
   const keys: string[] = [];
   const first: SymbolEntry[] = [];
+  const seen = new Set<string>();
   let count = 0;
   for (const entry of entries) {
+    const key = entryKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
     count += 1;
     if (limit <= 0) continue;
-    const key = entryKey(entry);
     if (first.length === limit && key >= (keys[limit - 1] ?? "")) continue;
     let at = first.length;
     while (at > 0 && key < (keys[at - 1] ?? "")) at -= 1;
@@ -109,6 +120,8 @@ export class SymbolIndex {
   private readonly scopes = new Map<string, FileScope>();
   private readonly testKeys = new Set<string>();
   private readonly outlines = new Map<string, OutlineFile>();
+  /** Per namespace, the files that declare a top-level name; built on the first question about the namespace. */
+  private readonly topLevelByNamespace = new Map<string, Map<string, OutlineFile[]>>();
 
   constructor(
     files: readonly OutlineFile[],
@@ -214,6 +227,24 @@ export class SymbolIndex {
   /** Files whose namespace is exactly `namespace`. */
   filesOfNamespace(namespace: string): readonly OutlineFile[] {
     return this.namespaces.get(namespace) ?? [];
+  }
+
+  /**
+   * Files of `namespace` that declare a top-level name `name` without it being a node of that exact
+   * qualified name: an extension function (named by its receiver), a property, a constant or a type alias.
+   */
+  filesDeclaringTopLevel(namespace: string, name: string): readonly OutlineFile[] {
+    let table = this.topLevelByNamespace.get(namespace);
+    if (table === undefined) {
+      table = new Map();
+      for (const file of this.namespaces.get(namespace) ?? []) {
+        const names = new Set<string>(file.topLevelNames ?? []);
+        for (const symbol of file.symbols) if (symbol.parent === undefined) names.add(symbol.name);
+        for (const each of names) push(table, each, file);
+      }
+      this.topLevelByNamespace.set(namespace, table);
+    }
+    return table.get(name) ?? [];
   }
 
   /** True when some file declares `namespace` or a namespace below it. */

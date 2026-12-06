@@ -88,7 +88,9 @@ function renderReceiver(node: TreeNodeLike | null): string {
 }
 
 function pending(state: JavaState, body: BodyScope, site: Omit<CallSite, "receiver">, raw: RawReceiver): void {
-  state.calls.push({ site, raw, body });
+  // Inside an anonymous class body the call belongs to the enclosing method, but the names (and `this`)
+  // are first those of the anonymous object and its supertypes, which the request may not declare.
+  state.calls.push({ site: state.anonymousDepth > 0 ? { ...site, memberScope: "anonymous" } : site, raw, body });
 }
 
 /** Records the call under `cursor` when it is inside a method or constructor body. */
@@ -142,7 +144,7 @@ function typedOrUnknown(typeName: string | undefined): CallReceiver {
   return typeName === undefined ? { kind: "unknown" } : { kind: "typed", typeName };
 }
 
-function settle(raw: RawReceiver, body: BodyScope): CallReceiver {
+function settle(raw: RawReceiver, body: BodyScope, anonymous: boolean): CallReceiver {
   switch (raw.kind) {
     case "ready":
       return raw.receiver;
@@ -151,7 +153,8 @@ function settle(raw: RawReceiver, body: BodyScope): CallReceiver {
       return found.declared ? typedOrUnknown(found.typeName) : { kind: "type", typeName: raw.name };
     }
     case "thisField": {
-      // `this` is the innermost type; its inherited fields are not looked up.
+      // `this` is the innermost type; its inherited fields are not looked up. In an anonymous body it is the anonymous object.
+      if (anonymous) return { kind: "unknown" };
       const own = body.chain[0];
       return own?.fields.has(raw.name) === true ? typedOrUnknown(own.fields.get(raw.name)) : { kind: "unknown" };
     }
@@ -162,5 +165,5 @@ function settle(raw: RawReceiver, body: BodyScope): CallReceiver {
 
 /** The call sites of the file with their receivers settled. */
 export function settleCalls(calls: readonly PendingCall[]): CallSite[] {
-  return calls.map((call) => ({ ...call.site, receiver: settle(call.raw, call.body) }));
+  return calls.map((call) => ({ ...call.site, receiver: settle(call.raw, call.body, call.site.memberScope === "anonymous") }));
 }

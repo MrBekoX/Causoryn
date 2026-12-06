@@ -20,11 +20,21 @@ function stripLeading(name: string, separator: string): string {
   return name.startsWith(separator) ? name.slice(1) : name;
 }
 
-/** The declared tests whose base requirement (if any) holds. */
-export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy): AcceptedTest[] {
+/** How many tests are looked at between two questions to `shouldStop`. */
+const STOP_CHECK_INTERVAL = 256;
+
+/**
+ * The declared tests whose base requirement (if any) holds. `shouldStop` is asked for every file and
+ * every few hundred tests; once it says so the tests accepted so far are returned.
+ */
+export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop: () => boolean = () => false): AcceptedTest[] {
   const accepted: AcceptedTest[] = [];
+  let looked = 0;
   for (const file of index.files) {
+    if (shouldStop()) return accepted;
     for (const test of file.tests) {
+      looked += 1;
+      if (looked % STOP_CHECK_INTERVAL === 0 && shouldStop()) return accepted;
       const required = test.requiresBase;
       if (required !== undefined) {
         const owner = index.entryOf(file.path, required.owner);

@@ -180,8 +180,47 @@ export function handleCall(state: KotlinState, cursor: TreeCursorLike): void {
   emitSite(state, shape, extraLambdas);
 }
 
+type MemberScope = NonNullable<CallSite["memberScope"]>;
+
+/** The scope classification of a frame, remembered so that a call costs the same at any nesting depth. */
+const SCOPE_OF_FRAME = new WeakMap<Frame, MemberScope | undefined>();
+
+/** Frame kinds that a lambda opens (`kinds[frame.depth]` tells the lambda from a local function). */
+const LAMBDA_FRAMES: ReadonlySet<string> = new Set(["scope", "suite", "test"]);
+
+/**
+ * Where the names of the enclosing type may be bound by something the syntax does not show. An object
+ * expression is `anonymous`; any lambda is `lambda` (a trailing lambda such as `with(x) { }`, `apply`
+ * or `buildString` may have a receiver, and the syntax cannot tell). A member or a named type ends
+ * the search: its own names are the ones in force.
+ */
+function memberScopeOf(state: KotlinState, frame: Frame | undefined): MemberScope | undefined {
+  const open: Frame[] = [];
+  let inherited: MemberScope | undefined;
+  for (let current = frame; current !== undefined; current = current.parent) {
+    if (SCOPE_OF_FRAME.has(current)) {
+      inherited = SCOPE_OF_FRAME.get(current);
+      break;
+    }
+    if (current.kind === "member" || current.kind === "type") {
+      SCOPE_OF_FRAME.set(current, undefined);
+      break;
+    }
+    open.push(current);
+  }
+  for (let index = open.length - 1; index >= 0; index -= 1) {
+    const current = open[index];
+    if (current === undefined) continue;
+    if (current.kind === "anonymous") inherited = "anonymous";
+    else if (inherited !== "anonymous" && LAMBDA_FRAMES.has(current.kind) && state.kinds[current.depth] === "lambda_literal") inherited = "lambda";
+    SCOPE_OF_FRAME.set(current, inherited);
+  }
+  return inherited;
+}
+
 function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: RawReceiver): PendingCall {
-  return { site, raw, frame: state.top, type: state.currentType };
+  const memberScope = memberScopeOf(state, state.top);
+  return { site: memberScope === undefined ? site : { ...site, memberScope }, raw, frame: state.top, type: state.currentType };
 }
 
 function emitSite(state: KotlinState, shape: CallShape, extraLambdas: number): void {
@@ -277,6 +316,8 @@ export function settleReceiver(pending: PendingCall): CallReceiver {
       return looksLikeType(raw.name) ? { kind: "type", typeName: raw.name } : { kind: "unknown" };
     }
     case "thisField": {
+      // Inside an object expression `this` is the object, not the enclosing type.
+      if (pending.site.memberScope === "anonymous") return { kind: "unknown" };
       const field = lookupField(pending.type, raw.name, true);
       return field.found ? typed(field.type) : { kind: "unknown" };
     }

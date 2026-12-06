@@ -42,13 +42,17 @@ function unresolved(site: CallSite, detail: string): Target {
   return { kind: "external", name: site.text, resolution: "unresolved", detail };
 }
 
-function pickFunctions(entries: readonly SymbolEntry[], arity: number): Selection {
-  return selectFirst(entries.filter((entry) => entry.symbol.kind === "Function" && arityAccepts(entry.symbol, arity)));
-}
+const ANONYMOUS_REASON =
+  "the call is inside an anonymous class body or an object expression, whose own members and supertypes may bind the name instead of the enclosing type";
+const LAMBDA_REASON = "the call is inside a lambda, and a lambda receiver may bind the name instead of the enclosing type";
+const ANONYMOUS_THIS = "this or super inside an anonymous class body or an object expression is the anonymous object, which is not a declared type";
+const MISMATCH_REASON =
+  "the type declares constructors but none accepts this number of arguments; the call may reach a generated or inherited constructor";
 
 /** Resolves the call sites of every outline. */
 export class CallResolver {
-  private readonly staticMembers = new Map<string, Selection>();
+  /** Memo of the member and function selections, by question; it is cleared when it is full. */
+  private readonly selections = new Map<string, Selection>();
 
   constructor(
     private readonly index: SymbolIndex,
@@ -100,15 +104,31 @@ export class CallResolver {
     }));
   }
 
+  private remember(key: string, compute: () => Selection): Selection {
+    const known = this.selections.get(key);
+    if (known !== undefined) return known;
+    const found = compute();
+    if (this.selections.size >= MAX_STATIC_MEMBER_CACHE) this.selections.clear();
+    this.selections.set(key, found);
+    return found;
+  }
+
   /** Members of `owner` named `name` that a call with `arity` arguments can reach; asked once per distinct question. */
   private membersWithArity(owner: string, name: string, arity: number): Selection {
-    const key = JSON.stringify([owner, name, arity]);
-    const known = this.staticMembers.get(key);
-    if (known !== undefined) return known;
-    const found = selectFirst(this.index.membersOf(owner, name).filter((entry) => arityAccepts(entry.symbol, arity)));
-    if (this.staticMembers.size >= MAX_STATIC_MEMBER_CACHE) this.staticMembers.clear();
-    this.staticMembers.set(key, found);
-    return found;
+    return this.remember(JSON.stringify(["m", owner, name, arity]), () =>
+      selectFirst(this.index.membersOf(owner, name).filter((entry) => arityAccepts(entry.symbol, arity))),
+    );
+  }
+
+  /**
+   * Functions with the qualified name `qualifiedName` that a call with `arity` arguments can reach;
+   * asked once per distinct question, so many calls of a name that thousands of declarations share
+   * cost one scan between them.
+   */
+  private functionsNamed(qualifiedName: string, arity: number): Selection {
+    return this.remember(JSON.stringify(["f", qualifiedName, arity]), () =>
+      selectFirst(this.index.lookup(qualifiedName).filter((entry) => entry.symbol.kind === "Function" && arityAccepts(entry.symbol, arity))),
+    );
   }
 
   private resolve(caller: SymbolEntry, site: CallSite): Target {
@@ -118,6 +138,7 @@ export class CallResolver {
         return this.resolveUnqualified(caller, site);
       case "self":
       case "super":
+        if (site.memberScope === "anonymous") return unresolved(site, ANONYMOUS_THIS);
         return this.resolveOwn(caller, site, site.receiver.kind === "self");
       case "type":
         return this.resolveOnType(caller, site, site.receiver.typeName, "verified", "static call on a named type");
@@ -132,9 +153,15 @@ export class CallResolver {
     const owner = this.index.enclosingTypes(caller)[0];
     if (owner === undefined) return unresolved(site, "the call is not inside a type");
     const found = this.hierarchy.findMembers(owner, site.name, site.arity, includeSelf);
-    return found.count > 0
-      ? { kind: "inset", found, base: "verified", detail: includeSelf ? "member of the enclosing type or of its supertypes" : "member of a supertype" }
-      : unresolved(site, NOT_FOUND);
+    if (found.count === 0) return unresolved(site, NOT_FOUND);
+    const detail = includeSelf ? "member of the enclosing type or of its supertypes" : "member of a supertype";
+    return this.boundByScope(site, { kind: "inset", found, base: "verified", detail });
+  }
+
+  /** A member of the enclosing type found where something else may bind the name is not proven (only `heuristic`). */
+  private boundByScope(site: CallSite, target: Extract<Target, { kind: "inset" }>): Target {
+    if (site.memberScope === undefined) return target;
+    return { ...target, base: "heuristic", ambiguityReason: site.memberScope === "anonymous" ? ANONYMOUS_REASON : LAMBDA_REASON };
   }
 
   private resolveOnType(caller: SymbolEntry, site: CallSite, typeName: string, base: Resolution, detail: string): Target {
@@ -175,28 +202,42 @@ export class CallResolver {
       type = resolved.entry;
     }
     const constructors = this.hierarchy.findConstructors(type, site.arity);
-    if (constructors.count > 0) {
-      return { kind: "inset", found: constructors, base: "verified", detail: "constructor of the named type" };
+    const inherited = this.index.settings.inheritedConstructors === true;
+    if (constructors.matching.count > 0) {
+      return { kind: "inset", found: constructors.matching, base: "verified", detail: "constructor of the named type" };
     }
-    return { kind: "inset", found: selectFirst([type]), base: "verified", detail: "the named type has no declared constructor for this call" };
+    const typeOnly = selectFirst([type]);
+    if (constructors.declared) {
+      return { kind: "inset", found: typeOnly, base: "heuristic", detail: "the named type declares constructors, none matches the argument count", ambiguityReason: MISMATCH_REASON };
+    }
+    return {
+      kind: "inset",
+      found: typeOnly,
+      base: "verified",
+      detail: inherited
+        ? "the named type and its supertypes in the request declare no constructor"
+        : "the named type declares no constructor, so the call reaches its implicit constructor",
+    };
   }
 
   private resolveUnqualified(caller: SymbolEntry, site: CallSite): Target {
-    for (const [position, owner] of this.index.enclosingTypes(caller).entries()) {
-      const found = this.hierarchy.findMembers(owner, site.name, site.arity, true);
-      if (found.count > 0) {
-        return {
-          kind: "inset",
-          found,
-          base: "verified",
-          detail: position === 0 ? "member of the enclosing type or of its supertypes" : "member of an outer type",
-        };
+    if (this.index.settings.bareCallsReachMembers !== false) {
+      for (const [position, owner] of this.index.enclosingTypes(caller).entries()) {
+        const found = this.hierarchy.findMembers(owner, site.name, site.arity, true);
+        if (found.count > 0) {
+          return this.boundByScope(site, {
+            kind: "inset",
+            found,
+            base: "verified",
+            detail: position === 0 ? "member of the enclosing type or of its supertypes" : "member of an outer type",
+          });
+        }
       }
     }
     const scope = this.index.scopeOf(caller.file.path);
     let externalImport: Target | undefined;
     for (const decl of scope.explicit.get(site.name) ?? []) {
-      const found = pickFunctions(this.index.lookup(decl.target), site.arity);
+      const found = this.functionsNamed(decl.target, site.arity);
       if (found.count > 0) return { kind: "inset", found, base: "verified", detail: "imported function" };
       externalImport ??= { kind: "external", name: decl.target, resolution: "heuristic", detail: "the function is imported from outside the request" };
     }
@@ -206,10 +247,10 @@ export class CallResolver {
       externalImport ??= { kind: "external", name: `${decl.target}.${decl.member ?? site.name}`, resolution: "heuristic", detail: "the member is statically imported from outside the request" };
     }
     if (externalImport !== undefined) return externalImport;
-    const sameNamespace = pickFunctions(this.index.lookup(this.index.join(this.index.namespaceOf(caller), site.name)), site.arity);
+    const sameNamespace = this.functionsNamed(this.index.join(this.index.namespaceOf(caller), site.name), site.arity);
     if (sameNamespace.count > 0) return { kind: "inset", found: sameNamespace, base: "verified", detail: "function of the same namespace" };
     for (const decl of scope.wildcards) {
-      const found = pickFunctions(this.index.lookup(this.index.join(decl.target, site.name)), site.arity);
+      const found = this.functionsNamed(this.index.join(decl.target, site.name), site.arity);
       if (found.count > 0) return { kind: "inset", found, base: "verified", detail: "function of a wildcard import" };
     }
     for (const decl of scope.staticWildcards) {
@@ -217,7 +258,7 @@ export class CallResolver {
       if (found.count > 0) return { kind: "inset", found, base: "verified", detail: "member of a static wildcard import" };
     }
     if (this.index.settings.globalFunctionFallback) {
-      const global = pickFunctions(this.index.lookup(site.name), site.arity);
+      const global = this.functionsNamed(site.name, site.arity);
       if (global.count > 0) return { kind: "inset", found: global, base: "verified", detail: "function of the global namespace" };
     }
     return unresolved(site, NOT_FOUND);

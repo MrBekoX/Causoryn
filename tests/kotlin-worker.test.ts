@@ -328,7 +328,8 @@ describe("calls", () => {
   it("attributes calls inside lambdas to the enclosing function and counts a trailing lambda as an argument", async () => {
     const response = await analyzeShop("Calls.kt");
     const calls = edgeLines(response, "CALLS");
-    expect(calls).toContain("Method:com.shop.calls.Service.withLambda -> Method:com.shop.calls.Service.helper [verified]");
+    // Inside a lambda a receiver may bind `helper`, so the match on the enclosing type is only heuristic.
+    expect(calls).toContain("Method:com.shop.calls.Service.withLambda -> Method:com.shop.calls.Service.helper [heuristic]");
     expect(calls).toContain("Method:com.shop.calls.Service.withLambda -> UnknownExternal:items.forEach [unresolved]");
   });
 
@@ -386,7 +387,7 @@ describe("labelled lambdas and when", () => {
   it("finds calls inside labelled lambdas and labelled returns", async () => {
     const response = await analyzeShop("Lambdas.kt");
     const calls = edgeLines(response, "CALLS");
-    expect(calls).toContain("Method:com.shop.lambdas.Lambdas.labelled -> Method:com.shop.lambdas.Lambdas.helper [verified]");
+    expect(calls).toContain("Method:com.shop.lambdas.Lambdas.labelled -> Method:com.shop.lambdas.Lambdas.helper [heuristic]");
   });
 
   it("finds calls in the branches of when with and without a subject", async () => {

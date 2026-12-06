@@ -5,7 +5,7 @@
 import type { ResponseBuilder } from "../facts.js";
 import { MAX_HERITAGE_HOPS, MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import { boundedName } from "../names.js";
-import type { SymbolDecl } from "../types.js";
+import type { HeritageDecl, OutlineFile, SymbolDecl } from "../types.js";
 import { edgeFact, externalRef } from "./edge-fact.js";
 import { entryKey, NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
@@ -22,6 +22,16 @@ export function arityAccepts(symbol: SymbolDecl, callArity: number): boolean {
   return callArity >= minimum && (symbol.variadic === true || callArity <= symbol.arity);
 }
 
+/** The constructors a call can reach. */
+export interface ConstructorLookup {
+  /** True when the type (or, where constructors are inherited, the nearest supertype that has any) declares a constructor. */
+  readonly declared: boolean;
+  /** The declared constructors that accept the argument count. */
+  readonly matching: Selection;
+}
+
+const NO_CONSTRUCTORS: ConstructorLookup = { declared: false, matching: NO_SELECTION };
+
 /** Bound of the memo of member lookups; it is cleared when it is full. */
 const MAX_LOOKUP_CACHE = 100_000;
 
@@ -36,8 +46,25 @@ export class Hierarchy {
   private readonly direct = new Map<string, Supertypes>();
   private readonly reachable = new Map<string, SymbolEntry[][]>();
   private readonly lookups = new Map<string, Selection>();
+  private readonly constructorLookups = new Map<string, ConstructorLookup>();
+  /** Heritage declarations of a file grouped by owner, built once per file, so a lookup does not scan the whole list. */
+  private readonly heritageOfFile = new WeakMap<OutlineFile, Map<string, HeritageDecl[]>>();
 
   constructor(private readonly index: SymbolIndex) {}
+
+  private heritageOf(file: OutlineFile, owner: string): readonly HeritageDecl[] {
+    let byOwner = this.heritageOfFile.get(file);
+    if (byOwner === undefined) {
+      byOwner = new Map();
+      for (const decl of file.heritage) {
+        const list = byOwner.get(decl.owner);
+        if (list === undefined) byOwner.set(decl.owner, [decl]);
+        else list.push(decl);
+      }
+      this.heritageOfFile.set(file, byOwner);
+    }
+    return byOwner.get(owner) ?? [];
+  }
 
   /** The direct supertypes of `entry`, resolved in the scope of its file. */
   supertypesOf(entry: SymbolEntry): Supertypes {
@@ -47,8 +74,7 @@ export class Hierarchy {
     const inset: SymbolEntry[] = [];
     const external: { name: string; established: boolean }[] = [];
     let counted = 0;
-    for (const decl of entry.file.heritage) {
-      if (decl.owner !== entry.symbol.qualifiedName) continue;
+    for (const decl of this.heritageOf(entry.file, entry.symbol.qualifiedName)) {
       counted += 1;
       if (counted > MAX_HERITAGE_PER_OWNER) break;
       const resolved = this.index.resolveTypeName(entry, decl.target);
@@ -134,20 +160,45 @@ export class Hierarchy {
     });
   }
 
-  /** Constructors of `start` (or, when it has none, of its nearest supertype that has) for `callArity` arguments. */
-  findConstructors(start: SymbolEntry, callArity: number): Selection {
-    return this.memoized(JSON.stringify(["c", entryKey(start), callArity]), () => {
-      for (const level of this.levels(start, true)) {
-        const found: SymbolEntry[] = [];
-        for (const type of level) {
-          for (const member of this.index.allMembersOf(type.symbol.qualifiedName)) {
-            if (member.symbol.isConstructor === true && arityAccepts(member.symbol, callArity)) found.push(member);
-          }
-        }
-        if (found.length > 0) return selectFirst(found);
+  /**
+   * The constructors a `new T(...)` with `callArity` arguments can reach. Java and Kotlin constructors
+   * are not inherited, so only the constructors of `start` itself count; where they are inherited (PHP
+   * `__construct`) the nearest type of the supertype graph that declares any one wins, as in the language.
+   */
+  findConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
+    const key = JSON.stringify(["c", entryKey(start), callArity]);
+    const known = this.constructorLookups.get(key);
+    if (known !== undefined) return known;
+    const found = this.index.settings.inheritedConstructors === true ? this.inheritedConstructors(start, callArity) : this.ownConstructors(start, callArity);
+    if (this.constructorLookups.size >= MAX_LOOKUP_CACHE) this.constructorLookups.clear();
+    this.constructorLookups.set(key, found);
+    return found;
+  }
+
+  private constructorsOf(types: readonly SymbolEntry[]): SymbolEntry[] {
+    const all: SymbolEntry[] = [];
+    for (const type of types) {
+      for (const member of this.index.allMembersOf(type.symbol.qualifiedName)) {
+        if (member.symbol.isConstructor === true) all.push(member);
       }
-      return NO_SELECTION;
-    });
+    }
+    return all;
+  }
+
+  private ownConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
+    const declared = this.constructorsOf([start]);
+    if (declared.length === 0) return NO_CONSTRUCTORS;
+    return { declared: true, matching: selectFirst(declared.filter((member) => arityAccepts(member.symbol, callArity))) };
+  }
+
+  private inheritedConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
+    for (const level of this.levels(start, true)) {
+      const declared = this.constructorsOf(level);
+      if (declared.length > 0) {
+        return { declared: true, matching: selectFirst(declared.filter((member) => arityAccepts(member.symbol, callArity))) };
+      }
+    }
+    return NO_CONSTRUCTORS;
   }
 
   private memoized(key: string, compute: () => Selection): Selection {
