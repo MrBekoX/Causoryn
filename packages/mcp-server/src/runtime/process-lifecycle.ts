@@ -19,13 +19,82 @@ export function reportStdioError(error: Error): void {
   console.error(logLine`[causoryn] stdio transport error: ${error.message}`);
 }
 
-/** The stdio wire over the process streams (or over the given streams, for tests). */
+/** The per-request envelope key a 2026-07-28 message carries in `params._meta`. */
+const PROTOCOL_VERSION_META_KEY = "io.modelcontextprotocol/protocolVersion";
+
+/** Options of `createStdioWire`. */
+export interface StdioWireOptions {
+  readonly maxBufferSize?: number;
+  /** Where the one note about a dropped notification goes (stderr by default; stdout carries protocol frames only). */
+  readonly logger?: (line: string) => void;
+}
+
+interface InboundMessage {
+  readonly method?: unknown;
+  readonly params?: unknown;
+}
+
+function carriesEnvelopeClaim(message: InboundMessage): boolean {
+  const params = message.params;
+  if (params === null || typeof params !== "object") return false;
+  const meta = (params as { readonly _meta?: unknown })._meta;
+  return meta !== null && typeof meta === "object" && PROTOCOL_VERSION_META_KEY in meta;
+}
+
+/**
+ * The stdio wire over the process streams (or over the given streams, for tests).
+ *
+ * It drops one stray message before `serveStdio` sees it: a
+ * `notifications/roots/list_changed` that carries no per-request envelope claim and
+ * arrives before any `initialize` request. Some 2026-07-28 clients (Antigravity
+ * 1.5.25) send that 2025-era notification on a 2026-07-28 connection. In SDK 2.4.0,
+ * `serveStdio` classifies a claim-less message during the opening or probe phase
+ * (`classifyOpeningMessage`) as 2025-era, discards the 2026-07-28 instance and pins a
+ * 2025-era one, so `subscriptions/listen` fails and the workspace roots are never
+ * asked for. A real 2025-era connection always sends `initialize` first, so it is
+ * never filtered. If a later SDK stops classifying such a message as 2025-era, this
+ * filter does nothing it did not do before.
+ */
 export function createStdioWire(
   stdin?: Readable,
   stdout?: Writable,
-  options: { readonly maxBufferSize?: number } = {},
+  options: StdioWireOptions = {},
 ): StdioServerTransport {
-  return new StdioServerTransport(stdin, stdout, options);
+  const { logger, ...transportOptions } = options;
+  const wire = new StdioServerTransport(stdin, stdout, transportOptions);
+  const log = logger ?? ((line: string): void => console.error(line));
+  let handler: StdioServerTransport["onmessage"];
+  let sawInitialize = false;
+  let noted = false;
+  Object.defineProperty(wire, "onmessage", {
+    configurable: true,
+    enumerable: true,
+    get: () => handler,
+    set: (next: StdioServerTransport["onmessage"]) => {
+      handler =
+        next === undefined
+          ? undefined
+          : (message): void => {
+              const inbound = message as InboundMessage;
+              if (inbound.method === "initialize") sawInitialize = true;
+              if (
+                !sawInitialize &&
+                inbound.method === "notifications/roots/list_changed" &&
+                !carriesEnvelopeClaim(inbound)
+              ) {
+                if (!noted) {
+                  noted = true;
+                  log(
+                    "[causoryn] ignored a notifications/roots/list_changed that arrived before any initialize request on this connection",
+                  );
+                }
+                return;
+              }
+              next(message);
+            };
+    },
+  });
+  return wire;
 }
 
 /** Where `bindStdioLifecycle` listens for the end of the process. */
