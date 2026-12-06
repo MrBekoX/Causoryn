@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -17,12 +17,15 @@ import {
 
 /** The sources of every rename the module under test asked for (the real rename still runs). */
 const renamedSources = vi.hoisted((): string[] => []);
+/** Runs right after a real rename (a test uses it to play the race that follows a move). */
+const afterRename = vi.hoisted(() => ({ run: undefined as undefined | ((from: string, to: string) => void) }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const renameSync: typeof actual.renameSync = (from, to) => {
     renamedSources.push(String(from));
     actual.renameSync(from, to);
+    afterRename.run?.(String(from), String(to));
   };
   return { ...actual, default: { ...actual, renameSync }, renameSync };
 });
@@ -318,6 +321,41 @@ describe("build lock: a live lock is never moved by an out-of-date break", () =>
 
     expect(broke).toBe(true);
     expect(readdirSync(root)).toEqual([]);
+    // Positive control: the spy does see the rename of the lock this break performs, so the
+    // "no rename of the live lock" assertions above cannot pass only because the spy is blind.
+    expect(renamedSources).toContain(lockDir);
+  });
+
+  it("never deletes a live lock it moved by mistake, even when the path was taken meanwhile", () => {
+    const root = makeTempDir();
+    const lockDir = path.join(root, "raced.lock");
+    const stale = { pid: process.pid, token: "judged-stale" };
+    writeLock(lockDir, stale);
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(lockDir, old, old);
+    // The race: the judged owner released and a new build took the path before the move; the move
+    // takes that new lock, and yet another build takes the path right after.
+    afterRename.run = (from, to) => {
+      if (from !== lockDir) return;
+      afterRename.run = undefined;
+      writeFileSync(path.join(to, BUILD_LOCK_OWNER_FILE), JSON.stringify({ pid: process.pid, token: "fresh-live" }), "utf8");
+      mkdirSync(lockDir);
+      writeFileSync(path.join(lockDir, "taken"), "x", "utf8");
+    };
+    renamedSources.length = 0;
+
+    let broke: boolean;
+    try {
+      broke = breakStaleLock(lockDir, { reason: "owner held the lock for too long", owner: stale }, { staleMs: 1_000, ownerlessGraceMs: 60_000 });
+    } finally {
+      afterRename.run = undefined;
+    }
+
+    expect(broke).toBe(false);
+    const moved = readdirSync(root).filter((name) => name.startsWith("raced.lock.stale-"));
+    expect(moved).toHaveLength(1);
+    expect(readFileSync(path.join(root, moved[0] as string, BUILD_LOCK_OWNER_FILE), "utf8")).toContain("fresh-live");
+    expect(existsSync(path.join(lockDir, "taken"))).toBe(true);
   });
 
   it("does not let a second breaker of the same lock in while the first one works", () => {

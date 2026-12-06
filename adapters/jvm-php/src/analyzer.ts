@@ -129,6 +129,12 @@ function planSend(language: TreeSitterLanguage, entries: readonly SourceEntry[])
  * but it was never analyzed: its facts must not be cached as if it had been. A diagnostic without
  * a path keeps the whole language out of the per-file fact cache, so the next incremental run
  * analyzes the language again and reports the gap again.
+ *
+ * Cost: the language then has no cached facts, and an asynchronous incremental run that finds
+ * files of a language without cached facts does not run incrementally at all (it returns
+ * undefined and the index service takes the full pipeline). So while a withheld file exists, every
+ * asynchronous incremental run falls back to a full run of the whole workspace, other languages
+ * included. Renaming or removing the withheld file ends it.
  */
 function withheldDiagnostics(language: TreeSitterLanguage, count: number): AdapterDiagnostic[] {
   if (count === 0) return [];

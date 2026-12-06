@@ -19,10 +19,17 @@ import path from "node:path";
  *   resort: a lock whose owner record is missing or unreadable is stale after a short grace period, and
  *   a lock whose owner still lives is stale after `staleMs` (a hung build, or a pid that was reused).
  * - A stale lock is broken by renaming it to a unique name and then deleting that copy, so of several
- *   waiters only one wins the break. A live lock is never moved: a waiter takes a marker named after the
- *   stale owner's token (`mkdir`, exclusive), judges the lock again while it holds the marker, and moves
- *   the lock only when it is still the stale one, so an out-of-date judgement cannot vacate the path of a
- *   build that has taken it since.
+ *   waiters only one wins the break. A waiter takes a marker named after the stale owner's token
+ *   (`mkdir`, exclusive), judges the lock again while it holds the marker, and moves the lock only
+ *   when it is still the stale one, so an out-of-date judgement cannot vacate the path of a build
+ *   that has taken it since. A lock whose owner is dead is never moved wrongly: a dead owner cannot
+ *   release, and the marker shuts out every other breaker.
+ *   Residual (very rare): for a living owner judged stale (too long, or no owner record yet) the owner
+ *   can release, and a new build can take the path, in the few instructions between the second
+ *   judgement and the move. The move then takes that new lock. It is put back when the path is still
+ *   free; when yet another build took the path in that gap, the moved copy is left in place as a stray
+ *   `.stale-*` sibling (never deleted, because it belongs to a living build) and the two builds are
+ *   not serialized. A rename cannot be made conditional on the owner, so this window cannot be closed.
  * - The wait limit is longer than every stale limit, so a waiter always reaches the stale decision
  *   before it gives up.
  */
@@ -141,13 +148,14 @@ export function breakStaleLock(lockDir, judged, limits = {}) {
     if (moved === undefined) return false;
     if (!sameOwner(readOwner(moved), judged.owner)) {
       // Only a living owner that released and a new build that took the path inside the few
-      // instructions above can get here; put the lock back if the path is still free.
+      // instructions above can get here. The moved copy belongs to a living build: put it back,
+      // and when the path was taken meanwhile leave the copy where it is. It is never deleted.
       try {
         renameSync(moved, lockDir);
-        return false;
       } catch {
-        // The path was taken meanwhile; the moved copy is deleted below.
+        // Left in place on purpose (a stray `.stale-*` sibling), not deleted.
       }
+      return false;
     }
     rmSync(moved, { recursive: true, force: true });
     return true;

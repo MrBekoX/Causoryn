@@ -431,8 +431,11 @@ const TREE_SITTER_ARTIFACTS: readonly string[] = [
 /**
  * Whether `distDir` must be rebuilt before it is cloned: an artifact is missing, or the manifest
  * does not list the tree-sitter worker or one of its wasm files with the hash of the file on disk
- * (a dist built before the worker existed, or before the last worker change). The older artifacts
- * only need to exist: the clone check compares them with the manifest afterwards.
+ * (a dist built before the worker existed, or a worker or wasm file that was changed or half
+ * written after its manifest). This checks that the manifest and the files agree. It does NOT
+ * compare the dist with the sources: a dist built from older sources is self-consistent and counts
+ * as current, so rebuild it by hand after changing the worker. The older artifacts only need to
+ * exist: the clone check compares them with the manifest afterwards.
  */
 export function distNeedsBuild(distDir: string = DIST_DIR): boolean {
   const at = (relativeKey: string): string => path.join(distDir, ...relativeKey.split("/"));

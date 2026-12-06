@@ -1,5 +1,6 @@
 /**
- * The bundle client rebuilds `dist` when an artifact the clone needs is missing or stale. The
+ * The bundle client rebuilds `dist` when an artifact the clone needs is missing, or when the manifest
+ * and a worker or wasm file on disk no longer agree (it does not compare the dist with the sources). The
  * Java, Kotlin and PHP worker and its four wasm files are part of that set: a `dist` built before
  * they existed has the old artifacts, so the clone used to fail with ENOENT five times instead of
  * rebuilding. The checks run on small synthetic `dist` directories.
