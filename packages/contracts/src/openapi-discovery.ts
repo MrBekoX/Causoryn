@@ -5,6 +5,13 @@ import { isPlainObject, parseStructuredSpec } from "./parse-safety.js";
 import { compareStrings, sortUnique } from "./order.js";
 import { ProjectionBudget, textUnits, type ProjectionOptions } from "./projection-budget.js";
 import {
+  bodyContent,
+  compareStatusCodes,
+  readableResponse,
+  responseShapes,
+  type ResolvedSchemaRef,
+} from "./openapi-responses.js";
+import {
   EMPTY_SCHEMA_SHAPE,
   lastRefSegment,
   RefCache,
@@ -22,8 +29,10 @@ import type { ContractCandidate, ContractDiagnostic, DiscoveryOutput } from "./t
  * - Yalnızca `openapi: 3.x` kök alanı; 2.x (Swagger) → contracts/unsupported-spec.
  * - Her (path, method) çifti bir ApiContract adayıdır; `operationId` varsa
  *   qualifiedName odur, yoksa `"<METHOD> <route>"`.
- * - requestBody/response içerik anahtarlarından ALFABETİK ilki alınır
- *   (determinizm); `$ref` yerel "#/components/schemas/..." ise şema kimliği
+ * - requestBody ve response gövdesi için `application/json` (şeması varsa)
+ *   tercih edilir, yoksa içerik anahtarlarından ALFABETİK ilki alınır
+ *   (determinizm; bkz. openapi-responses.ts) ve seçilen medya türü adayda
+ *   taşınır; `$ref` yerel "#/components/schemas/..." ise şema kimliği
  *   son segment olarak taşınır ve şema gövdesi DOSYA İÇİNDE çözümlenerek
  *   required/properties kanıtı çıkarılır (D2/D3 breaking analizi malzemesi).
  * - parameters (path/query/header) alanları bu dilimde adaya taşınmaz.
@@ -39,12 +48,6 @@ const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch"
 
 type HttpMethod = (typeof HTTP_METHODS)[number];
 
-/** A `$ref` string resolved once per document: its schema id and its local target, if any. */
-interface ResolvedSchemaRef {
-  readonly id: string;
-  readonly target: Record<string, unknown> | undefined;
-}
-
 function resolveLocalComponentsSchema(
   ref: string,
   schemas: Record<string, unknown> | undefined,
@@ -59,40 +62,22 @@ function resolveLocalComponentsSchema(
   return isPlainObject(found) ? found : undefined;
 }
 
-/** content eşlemesinden alfabetik ilk anahtarın şemasını alır. */
-function firstContentSchema(
-  container: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  if (container === undefined) return undefined;
-  const content = container["content"];
-  if (!isPlainObject(content)) return undefined;
-  const keys = Object.keys(content).sort(compareStrings);
-  for (const key of keys) {
-    const entry = content[key];
-    if (isPlainObject(entry) && isPlainObject(entry["schema"])) {
-      return entry["schema"] as Record<string, unknown>;
-    }
-  }
-  return undefined;
-}
-
 function responseSchemaIds(
   op: Record<string, unknown>,
   refs: RefCache<ResolvedSchemaRef>,
+  componentResponses: Record<string, unknown> | undefined,
 ): string[] {
   const responses = op["responses"];
   if (!isPlainObject(responses)) return [];
-  const codes = Object.keys(responses).sort((a, b) => {
-    const na = Number(a);
-    const nb = Number(b);
-    if (Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
-    return compareStrings(a, b);
-  });
+  const codes = Object.keys(responses).sort(compareStatusCodes);
   const ids: string[] = [];
   for (const code of codes) {
-    const response = responses[code];
-    if (!isPlainObject(response)) continue;
-    const schema = firstContentSchema(response);
+    const raw = responses[code];
+    if (!isPlainObject(raw)) continue;
+    // A local `#/components/responses/<Name>` $ref is followed one level; an
+    // unreadable one contributes no id (the response shape reports it as unreadable).
+    const response = readableResponse(raw, componentResponses);
+    const schema = bodyContent(response)?.schema;
     if (schema === undefined) continue;
     const ref = schema["$ref"];
     if (typeof ref === "string") ids.push(refs.get(ref).id);
@@ -144,6 +129,10 @@ export function discoverOpenApiContracts(
     components !== undefined && isPlainObject(components["schemas"])
       ? (components["schemas"] as Record<string, unknown>)
       : undefined;
+  const componentResponses =
+    components !== undefined && isPlainObject(components["responses"])
+      ? (components["responses"] as Record<string, unknown>)
+      : undefined;
   const refs = new RefCache<ResolvedSchemaRef>(budget, (ref) => ({
     id: lastRefSegment(ref),
     target: resolveLocalComponentsSchema(ref, schemas),
@@ -184,9 +173,11 @@ export function discoverOpenApiContracts(
       const upperMethod = method.toUpperCase() as Uppercase<HttpMethod>;
       const qualifiedName = operationId ?? `${upperMethod} ${route}`;
 
-      const requestSchema = firstContentSchema(
+      const requestContent = bodyContent(
         isPlainObject(opRaw["requestBody"]) ? (opRaw["requestBody"] as Record<string, unknown>) : undefined,
       );
+      const requestSchema = requestContent?.schema;
+      const requestMediaType = requestContent?.mediaType;
       let requestSchemaId: string | undefined;
       const resolvedRefs: string[] = [];
       let certainty: ContractCandidate["certainty"] = "full";
@@ -220,14 +211,24 @@ export function discoverOpenApiContracts(
         }
       }
 
-      const responseIds = responseSchemaIds(opRaw, refs);
+      const responseIds = responseSchemaIds(opRaw, refs, componentResponses);
+      const responseBodies = responseShapes(opRaw, refs, shapes, budget, componentResponses);
       // Emitted representation is charged per candidate, even when the shape is
       // shared: elements plus text by length (name and qualifiedName both carry it).
       let emitUnits =
         1 +
         shape.emitUnits +
         responseIds.length +
-        textUnits(qualifiedName, qualifiedName, route, relativePath, requestSchemaId, ...resolvedRefs, ...opDiagnostics);
+        textUnits(
+          qualifiedName,
+          qualifiedName,
+          route,
+          relativePath,
+          requestSchemaId,
+          requestMediaType,
+          ...resolvedRefs,
+          ...opDiagnostics,
+        );
       for (const id of responseIds) emitUnits += textUnits(id);
       budget.charge(emitUnits);
       const contract: ContractCandidate = {
@@ -244,6 +245,7 @@ export function discoverOpenApiContracts(
         method: upperMethod,
         route,
         responseSchemaIds: responseIds,
+        ...(responseBodies.length === 0 ? {} : { responses: responseBodies }),
         properties: [...shape.properties],
         requiredPropertyNames: [...shape.required],
         resolvedRefs: sortUnique(resolvedRefs, compareStrings),
@@ -251,6 +253,7 @@ export function discoverOpenApiContracts(
         evidence: { relativePath, startLine: pathLine, endLine: pathLine },
         diagnostics: opDiagnostics,
         ...(requestSchemaId === undefined ? {} : { requestSchemaId }),
+        ...(requestMediaType === undefined ? {} : { requestMediaType }),
       };
       contracts.push(contract);
     }

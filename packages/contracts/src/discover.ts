@@ -4,6 +4,7 @@ import { readBoundedTextFile, WorkspaceAccessPolicy, type PolicyDecision } from 
 
 import { discoverAsyncApiContracts } from "./asyncapi-discovery.js";
 import { ContractDiscoveryError, type ContractErrorCode } from "./errors.js";
+import { discoverGraphqlContracts } from "./graphql-discovery.js";
 import { discoverJsonSchemaContracts } from "./json-schema-discovery.js";
 import { discoverOpenApiContracts } from "./openapi-discovery.js";
 import { discoverProtobufContracts } from "./protobuf-discovery.js";
@@ -16,7 +17,7 @@ import {
   describeSpecSyntaxError,
   isPlainObject,
 } from "./parse-safety.js";
-import { compareContractCandidates, compareDiagnostics, compareStrings } from "./order.js";
+import { appendAll, compareContractCandidates, compareDiagnostics, compareStrings } from "./order.js";
 import type {
   ContractCandidate,
   ContractDiagnostic,
@@ -32,7 +33,7 @@ import type {
  * - `discoverContractsFromTexts`: SAF çekirdek — fs/thread/saat okumaz.
  *   Uzantıya göre yönlendirir (.yaml/.yml → kök anahtar kokusuyla
  *   openapi/asyncapi/json-schema; .json → json-schema; .sql → sql;
- *   .proto → protobuf). Tanınmayan uzantı →
+ *   .proto → protobuf; .graphql/.graphqls/.gql → graphql SDL). Tanınmayan uzantı →
  *   contracts/unsupported-spec-content diagnostic'ı (sözleşme üretilmez).
  *   Parse/şema hataları FAIL-FAST fırlatılır (açık reddi; TŞ §11 disiplini).
  * - `readContractFiles`: tek fs dokunan katman. Her aday önce
@@ -172,6 +173,8 @@ export function discoverContractsFromTexts(
       output = discoverSqlContracts(workspaceId, file.relativePath, file.text);
     } else if (extension === ".proto") {
       output = discoverProtobufContracts(workspaceId, file.relativePath, file.text);
+    } else if (extension === ".graphql" || extension === ".graphqls" || extension === ".gql") {
+      output = discoverGraphqlContracts(workspaceId, file.relativePath, file.text);
     } else {
       diagnostics.push({
         relativePath: file.relativePath,
@@ -182,8 +185,8 @@ export function discoverContractsFromTexts(
       continue;
     }
 
-    contracts.push(...output.contracts);
-    diagnostics.push(...output.diagnostics);
+    appendAll(contracts, output.contracts);
+    appendAll(diagnostics, output.diagnostics);
   }
 
   return {

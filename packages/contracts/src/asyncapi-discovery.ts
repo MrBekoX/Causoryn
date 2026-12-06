@@ -36,6 +36,9 @@ import type { ContractCandidate, ContractDiagnostic, DiscoveryOutput } from "./t
 
 const CHANNEL_OPERATIONS = ["publish", "subscribe"] as const;
 
+/** `info.version` characters carried on a candidate (real versions are far shorter). */
+const MAX_CONTRACT_VERSION_CHARS = 128;
+
 type ChannelDirection = (typeof CHANNEL_OPERATIONS)[number];
 
 /** A `$ref` string resolved once per document. */
@@ -93,6 +96,16 @@ export function discoverAsyncApiContracts(
       "AsyncAPI document must have a 'channels' mapping",
     );
   }
+  // Event contract version (gate 7b): the document's `info.version` when it is a
+  // string (a YAML number such as `2` or `1.10` loses its spelling and is omitted).
+  // Clipped to MAX_CONTRACT_VERSION_CHARS so a hostile megabyte text is not copied
+  // onto every channel candidate.
+  const info = root["info"];
+  const infoVersion = isPlainObject(info) ? info["version"] : undefined;
+  const contractVersion =
+    typeof infoVersion === "string" && infoVersion.trim().length > 0
+      ? infoVersion.trim().slice(0, MAX_CONTRACT_VERSION_CHARS)
+      : undefined;
   const components = isPlainObject(root["components"])
     ? (root["components"] as Record<string, unknown>)
     : undefined;
@@ -187,7 +200,7 @@ export function discoverAsyncApiContracts(
       budget.charge(
         1 +
           shape.emitUnits +
-          textUnits(topic, qualifiedName, topic, relativePath, payloadSchemaId, ...resolvedRefs),
+          textUnits(topic, qualifiedName, topic, relativePath, payloadSchemaId, contractVersion, ...resolvedRefs),
       );
       contracts.push({
         contractId: nodeId({
@@ -210,6 +223,7 @@ export function discoverAsyncApiContracts(
         evidence: { relativePath, startLine: topicLine, endLine: topicLine },
         diagnostics: [],
         ...(payloadSchemaId === undefined ? {} : { payloadSchemaId }),
+        ...(contractVersion === undefined ? {} : { contractVersion }),
       });
     }
 
@@ -222,7 +236,7 @@ export function discoverAsyncApiContracts(
       });
       const noneName = `${topic}#none`;
       const noneNote = "asyncapi: direction (publish/subscribe) could not be determined by this parser";
-      budget.charge(1 + textUnits(topic, noneName, topic, relativePath, noneNote));
+      budget.charge(1 + textUnits(topic, noneName, topic, relativePath, noneNote, contractVersion));
       contracts.push({
         contractId: nodeId({
           workspaceId,
@@ -242,6 +256,7 @@ export function discoverAsyncApiContracts(
         certainty: "partial",
         evidence: { relativePath, startLine: topicLine, endLine: topicLine },
         diagnostics: [noneNote],
+        ...(contractVersion === undefined ? {} : { contractVersion }),
       });
     }
   }

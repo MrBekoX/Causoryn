@@ -1,5 +1,19 @@
+import {
+  ASSESSMENT_MARKER_RULES,
+  compareFindings,
+  maxClassification,
+  type ContractChangeKind,
+  type ContractCompatibilityClassification,
+  type ContractCompatibilityFinding,
+  type ContractCompatibilityReport,
+  type ContractPairEvaluation,
+} from "./compat-types.js";
+import { eventVersionPairFindings } from "./compat-event-version.js";
+import { diffGraphqlContract } from "./compat-graphql.js";
+import { diffProperties, REQUEST_PROFILE } from "./compat-properties.js";
+import { diffResponses } from "./compat-responses.js";
 import { ContractDiscoveryError } from "./errors.js";
-import { compareStrings, sortUnique } from "./order.js";
+import { appendAll, compareStrings, sortUnique } from "./order.js";
 import { isPlainObject } from "./parse-safety.js";
 import type {
   ContractCandidate,
@@ -8,82 +22,20 @@ import type {
   DiscoveryOutput,
 } from "./types.js";
 
-/** Uyumluluk sınıflaması — TŞ §11 sözlüğü + sprint-5 D2 gereği "unknown". */
-export type ContractCompatibilityClassification =
-  | "backward-safe"
-  | "risk"
-  | "breaking_candidate"
-  | "unknown";
-
-/** K-013(7) contractChanges gövdesiyle hizalı değişim türü. */
-export type ContractChangeKind = "added" | "removed" | "modified" | "unchanged";
-
-/** Tek kural değerlendirmesi: kural adı + sınıflama + gerekçe + kanıt. */
-export interface ContractCompatibilityFinding {
-  /** Belgeli kural kataloğundaki kimlik. */
-  readonly ruleId: string;
-  readonly classification: ContractCompatibilityClassification;
-  /** İnsan-okur gerekçe (deterministik metin; property-kapsamlı kurallarda alan adı içerir). */
-  readonly summary: string;
-  /** Property-kapsamlı kurallarda alan/kolon adı; diğer kurallarda yoktur. */
-  readonly property?: string;
-  /**
-   * Kanıt: ESKİ (base) satır referansları önce, YENİ (target) sonrası;
-   * tek taraflı kurallarda yalnızca ilgili taraf (TŞ §8 Evidence First).
-   */
-  readonly evidence: readonly ContractEvidenceSpan[];
-}
-
-/** Bir sözleşme kimliği (matchKey) için toplu değerlendirme. */
-export interface ContractPairEvaluation {
-  /**
-   * Kararlı eşleştirme anahtarı: endpoint'ler için "<METHOD> <route>";
-   * diğer adaylar için "<sourceKind> <nodeKind> <qualifiedName>".
-   * contractId bilinçli olarak KULLANILMAZ: aynı sözleşmenin farklı sürüm
-   * dosyaları ayrık kimlik alır (types.ts ContractCandidate sözleşmesi).
-   */
-  readonly matchKey: string;
-  readonly sourceKind: ContractCandidate["sourceKind"];
-  readonly nodeKind: ContractCandidate["nodeKind"];
-  readonly name: string;
-  readonly changeKind: ContractChangeKind;
-  readonly baseContractId?: string;
-  readonly targetContractId?: string;
-  readonly classification: ContractCompatibilityClassification;
-  /** Kural adı + kanıt taşıyan bulgular (deterministik sıralı). */
-  readonly findings: readonly ContractCompatibilityFinding[];
-}
-
-/** İki keşif çıktısı arasındaki tam uyumluluk raporu. */
-export interface ContractCompatibilityReport {
-  /** Tüm çift/bulgu değerlendirmelerinin en şiddetlisi; boş girdide "backward-safe" (boş gerçek: değerlendirilecek sözleşme yok). */
-  readonly classification: ContractCompatibilityClassification;
-  /** matchKey'e göre deterministik sıralı. */
-  readonly evaluations: readonly ContractPairEvaluation[];
-  /**
-   * Hiçbir çifte bağlanamayan hedef diagnostics bulguları (örn. adı
-   * eşleşmeyen tablo kolon değişimi); sessizce bırakılmaz.
-   */
-  readonly unattachedFindings: readonly ContractCompatibilityFinding[];
-}
-
-const CLASSIFICATION_SEVERITY: Readonly<
-  Record<ContractCompatibilityClassification, number>
-> = {
-  "backward-safe": 0,
-  unknown: 1,
-  risk: 2,
-  breaking_candidate: 3,
+// Public vocabulary lives in compat-types.ts (leaf); re-exported for existing importers.
+export { compareFindings, maxClassification };
+export type {
+  ContractChangeKind,
+  ContractCompatibilityClassification,
+  ContractCompatibilityFinding,
+  ContractCompatibilityReport,
+  ContractPairEvaluation,
 };
 
-/** changeKind'ı "modified" yapmayan değerlendirme-sınırı bulguları. */
-const ASSESSMENT_MARKER_RULES: ReadonlySet<string> = new Set([
-  "serializer-unknown",
-  "discovery-partial",
-  "no-change-detected",
-]);
-
 const SERIALIZER_UNKNOWN_MARKER = "serializer unknown";
+
+/** Suppressed rule evaluations named in one discovery-partial summary; the rest is only counted. */
+const MAX_LISTED_SUPPRESSED = 20;
 
 export function assertValidDiscoveryOutput(value: unknown, label: string): DiscoveryOutput {
   if (!isPlainObject(value) || !Array.isArray(value["contracts"]) || !Array.isArray(value["diagnostics"])) {
@@ -120,26 +72,6 @@ export function stableKey(candidate: ContractCandidate): string {
 
 export function isEndpointCandidate(candidate: ContractCandidate): boolean {
   return candidate.nodeKind === "ApiContract" && candidate.method !== undefined && candidate.route !== undefined;
-}
-
-export function maxClassification(
-  findings: readonly ContractCompatibilityFinding[],
-): ContractCompatibilityClassification {
-  let best: ContractCompatibilityClassification = "backward-safe";
-  for (const finding of findings) {
-    if (CLASSIFICATION_SEVERITY[finding.classification] > CLASSIFICATION_SEVERITY[best]) {
-      best = finding.classification;
-    }
-  }
-  return best;
-}
-
-export function compareFindings(a: ContractCompatibilityFinding, b: ContractCompatibilityFinding): number {
-  return (
-    compareStrings(a.ruleId, b.ruleId) ||
-    compareStrings(a.property ?? "", b.property ?? "") ||
-    compareStrings(a.summary, b.summary)
-  );
 }
 
 export function sortedMapKeys(map: ReadonlyMap<string, unknown>): string[] {
@@ -206,124 +138,56 @@ export function evaluateContractPair(
     });
   }
 
-  const baseProps = new Map<string, ContractCandidate["properties"][number]>();
-  for (const property of base.properties) baseProps.set(property.name, property);
-  const targetProps = new Map<string, ContractCandidate["properties"][number]>();
-  for (const property of target.properties) targetProps.set(property.name, property);
-
-  for (const name of sortUnique([...baseProps.keys(), ...targetProps.keys()], compareStrings)) {
-    const before = baseProps.get(name);
-    const after = targetProps.get(name);
-
-    if (before !== undefined && after !== undefined) {
-      if (before.required && !after.required) {
-        if (bothFull) {
-          findings.push({
-            ruleId: "required-property-relaxed",
-            classification: "backward-safe",
-            summary:
-              `property "${name}" exists in both versions; only its requiredness was relaxed ` +
-              "(required→optional) — existing senders remain valid",
-            property: name,
-            evidence: pairEvidence,
-          });
-        } else {
-          suppressed.push(`${name} (required-property-relaxed)`);
-        }
-      }
-      if (!before.required && after.required) {
-        if (baseFull) {
-          findings.push({
-            ruleId: "optional-property-made-required",
-            classification: "risk",
-            summary:
-              `property "${name}" was optional in base and is required in target ` +
-              "(nullable→required → risk; discovery tracks the required list, not nullability)",
-            property: name,
-            evidence: pairEvidence,
-          });
-        } else {
-          suppressed.push(`${name} (optional-property-made-required)`);
-        }
-      }
-      continue;
-    }
-
-    if (before !== undefined && after === undefined) {
-      if (bothFull) {
-        findings.push(
-          before.required
-            ? {
-                ruleId: "required-property-removed",
-                classification: "breaking_candidate",
-                summary:
-                  `required property "${name}" is missing in the target version ` +
-                  "(removing a required property → breaking_candidate)",
-                property: name,
+  // GraphQL has its own direction-aware rule set; every other format shares the
+  // request-side property rules plus the (OpenAPI) response-side rules.
+  // Request bodies read from different media types (e.g. JSON vs XML) are two
+  // different surfaces: no property comparison, reported as unknown instead.
+  const requestMediaTypesDiffer =
+    base.requestMediaType !== undefined &&
+    target.requestMediaType !== undefined &&
+    base.requestMediaType !== target.requestMediaType;
+  const structural =
+    base.sourceKind === "graphql"
+      ? [diffGraphqlContract(base, target, baseFull, bothFull, pairEvidence)]
+      : [
+          requestMediaTypesDiffer
+            ? { findings: [], suppressed: ["request body (request-media-type-comparison)"] }
+            : diffProperties(base.properties, target.properties, REQUEST_PROFILE, {
+                sourceKind: base.sourceKind,
+                baseFull,
+                bothFull,
                 evidence: pairEvidence,
-              }
-            : {
-                ruleId: "optional-property-removed",
-                classification: "risk",
-                summary:
-                  `optional property "${name}" is missing in the target version — the inverse of the ` +
-                  "optional-addition rule; flagged as risk (not counted as a breaking change)",
-                property: name,
-                evidence: pairEvidence,
-              },
-        );
-      } else {
-        suppressed.push(
-          before.required
-            ? `${name} (required-property-removed)`
-            : `${name} (optional-property-removed)`,
-        );
-      }
-      continue;
-    }
-
-    if (before === undefined && after !== undefined) {
-      if (baseFull) {
-        findings.push(
-          after.required
-            ? {
-                ruleId: "added-required-property",
-                classification: "risk",
-                summary:
-                  `NEW required property "${name}" in target — existing producers do not send it; ` +
-                  "flagged as risk (not counted as a breaking change)",
-                property: name,
-                evidence: pairEvidence,
-              }
-            : {
-                ruleId: "optional-property-added",
-                classification: "backward-safe",
-                summary:
-                  `new optional property "${name}" (rule: a new optional field → ` +
-                  "backward-safe)",
-                property: name,
-                evidence: pairEvidence,
-              },
-        );
-      } else {
-        suppressed.push(
-          after.required ? `${name} (added-required-property)` : `${name} (optional-property-added)`,
-        );
-      }
-    }
+              }),
+          diffResponses(base, target, pairEvidence),
+        ];
+  for (const part of structural) {
+    appendAll(findings, part.findings);
+    appendAll(suppressed, part.suppressed);
   }
 
   if (suppressed.length > 0) {
+    const listed = suppressed.slice(0, MAX_LISTED_SUPPRESSED).join(", ");
+    const omitted =
+      suppressed.length > MAX_LISTED_SUPPRESSED
+        ? `, … and ${String(suppressed.length - MAX_LISTED_SUPPRESSED)} more (${String(suppressed.length)} in total)`
+        : "";
     findings.push({
       ruleId: "discovery-partial",
       classification: "unknown",
       summary:
-        "these rule evaluations rely on a complete property list and were suppressed because " +
-        "a candidate has certainty=partial (no fabricated claim was produced): " +
-        suppressed.join(", "),
+        "these rule evaluations rely on a complete property list or a readable response body and were " +
+        "suppressed because a candidate has certainty=partial, a response body could not be read " +
+        "(unresolved reference, composition keywords, unfollowed response $ref) or the two sides read " +
+        "different media types (no fabricated claim was produced): " +
+        listed +
+        omitted,
       evidence: pairEvidence,
     });
   }
+
+  // Gate 7b (b): event version rules judge the structural findings above; they
+  // are added AFTER them so they never count as "a structural difference".
+  const versionFindings = eventVersionPairFindings(base, target, findings, pairEvidence);
 
   if (findings.length === 0) {
     findings.push({
@@ -333,6 +197,7 @@ export function evaluateContractPair(
       evidence: pairEvidence,
     });
   }
+  appendAll(findings, versionFindings);
 
   findings.sort(compareFindings);
 

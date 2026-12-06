@@ -3,7 +3,8 @@
  *
  * Keşif kaynakları: OpenAPI (path/method/request-response), AsyncAPI
  * (topic/payload), SQL migration (sadeleştirilmiş parser), JSON Schema
- * (yerel $ref) ve protobuf (sadeleştirilmiş proto3 parser).
+ * (yerel $ref), protobuf (sadeleştirilmiş proto3 parser) ve GraphQL SDL
+ * (elle yazılmış sınırlı lexer/parser; .graphql/.graphqls/.gql).
  * Her bulunan sözleşme → ApiContract/EventContract/SchemaContract node
  * adayı; produces/consumes kenar adayı D1 diliminde net route (openapi),
  * net topic kimliği (asyncapi) ve net isim (sql) eşleşmelerinde verified,
@@ -56,8 +57,10 @@ export type {
   ContractMatchBasis,
   ContractNodeKind,
   ContractProperty,
+  ContractResponseShape,
   ContractSourceKind,
   DiscoveryOutput,
+  GraphqlDefinitionKind,
   ServiceAnchor,
   ServiceAnchorKind,
 } from "./types.js";
@@ -69,6 +72,7 @@ export { discoverAsyncApiContracts } from "./asyncapi-discovery.js";
 export { discoverSqlContracts } from "./sql-discovery.js";
 export { discoverJsonSchemaContracts } from "./json-schema-discovery.js";
 export { discoverProtobufContracts } from "./protobuf-discovery.js";
+export { discoverGraphqlContracts } from "./graphql-discovery.js";
 
 export { scanServiceAnchors } from "./anchor-scan.js";
 export { matchContractEdges } from "./match.js";

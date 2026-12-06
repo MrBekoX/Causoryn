@@ -434,7 +434,7 @@ describe("detectContractDrift — unknown sınıflı değişiklikler (ayrı alan
     expect(drift.risks).toHaveLength(0);
   });
 
-  it("gerçek keşif: rename-only SQL hedefi → column-renamed unknown → unknowns dolar (gerçek diagnostic yolu)", () => {
+  it("gerçek keşif: rename-only SQL hedefi → column-renamed breaking_candidate → breakingCandidates dolar (gate 7c; eskiden unknown)", () => {
     const renameOnlySql =
       "-- v3: sadece rename tanima dilimi\nALTER TABLE orders RENAME COLUMN amount TO amount_minor;\n";
     const base = discoverSqlContracts("w_drift", "db/001_create_orders.sql", readFixture("db/001_create_orders.sql"));
@@ -446,14 +446,42 @@ describe("detectContractDrift — unknown sınıflı değişiklikler (ayrı alan
       targetEdges: [],
     });
 
+    expect(drift.breakingCandidates).toHaveLength(1);
+    const item = drift.breakingCandidates[0] as ContractDriftResult["breakingCandidates"][number];
+    expect(item.matchKey).toBe("sql SchemaContract table:orders");
+    const renamed = item.findings.find((finding) => finding.ruleId === "column-renamed");
+    expect(renamed?.classification).toBe("breaking_candidate");
+    expect(renamed?.property).toBe("amount");
+    expect(renamed?.summary).toContain('"amount_minor"');
+    // ALTER-only hedef partial olduğundan yapısal silme iddiası ÜRETİLMEZ
+    expect(item.findings.some((finding) => finding.ruleId === "required-property-removed")).toBe(false);
+    // TEK ALAN disiplini: aynı çift başka sınıflama alanında tekrar etmez
+    expect(drift.unknowns).toHaveLength(0);
+    expect(drift.risks).toHaveLength(0);
+  });
+
+  it("gerçek diagnostic yolu: hedef adı okunamayan rename → column-renamed unknown → unknowns dolar", () => {
+    const base = discoverSqlContracts("w_drift", "db/001_create_orders.sql", readFixture("db/001_create_orders.sql"));
+    const target = discoverSqlContracts(
+      "w_drift",
+      "db/003_rename_orders.sql",
+      "ALTER TABLE orders RENAME COLUMN amount TO amount_minor;\n",
+    );
+    // The statement parser always yields both names; strip the target from the
+    // diagnostic to model a rename whose target is not readable.
+    const unreadable = {
+      contracts: target.contracts,
+      diagnostics: target.diagnostics.map((diagnostic) => ({
+        ...diagnostic,
+        message: "ALTER TABLE orders RENAME COLUMN amount",
+      })),
+    };
+    const drift = detectContractDrift({ base, target: unreadable, baseEdges: [], targetEdges: [] });
+
     expect(drift.unknowns).toHaveLength(1);
     const item = drift.unknowns[0] as ContractDriftResult["unknowns"][number];
     expect(item.matchKey).toBe("sql SchemaContract table:orders");
-    const renamed = item.findings.find((finding) => finding.ruleId === "column-renamed");
-    expect(renamed?.classification).toBe("unknown");
-    expect(renamed?.property).toBe("amount");
-    // ALTER-only hedef partial olduğundan yapısal silme iddiası ÜRETİLMEZ
-    expect(item.findings.some((finding) => finding.ruleId === "required-property-removed")).toBe(false);
+    expect(item.findings.find((finding) => finding.ruleId === "column-renamed")?.classification).toBe("unknown");
     expect(drift.breakingCandidates).toHaveLength(0);
     expect(drift.risks).toHaveLength(0);
   });

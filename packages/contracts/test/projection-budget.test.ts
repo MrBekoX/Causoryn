@@ -149,9 +149,11 @@ describe("OpenAPI projection cost (CAU-04)", () => {
 
     // Work is really counted: at least one unit per route plus its properties.
     expect(full.used).toBeGreaterThan(ROUTES * PROPS);
-    // Linear: a constant cost per route (lookups, candidate, emitted properties
-    // and required names) plus a one-off schema expansion.
-    expect(full.used).toBeLessThanOrEqual(ROUTES * (8 + 2 * PROPS) + 1000);
+    // Linear: a constant cost per route (lookups, candidate, emitted request
+    // properties and required names) plus, since WP1 (gate 7a), the emitted
+    // response representation: one response entry and one unit per response
+    // property (PROPS) plus its lookups (4) — then a one-off schema expansion.
+    expect(full.used).toBeLessThanOrEqual(ROUTES * (8 + 2 * PROPS + 4 + PROPS) + 1000);
     // Doubling the routes at most doubles the work (no quadratic term).
     expect(full.used).toBeLessThanOrEqual(2 * half.used);
     expect(full.used).toBeLessThanOrEqual(full.limit);

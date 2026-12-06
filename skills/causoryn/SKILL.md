@@ -66,7 +66,7 @@ Before modifying shared symbols, endpoints, schemas, or modules:
 1. Call `causoryn_preflight_change` `{"intent": "<planned change>", "targetSymbols": ["<symbol>"]}` (use `targetFiles` for workspace-relative paths). Keep the returned `preflightId` for stage 5; `candidateOnly` is always `true`.
 2. For reverse-dependency impact paths only, call `causoryn_preflight_change` `{"include": ["impact"], "targetSymbols": ["<symbol>"]}`. `certainty` and edge `resolution` stay separate fields — never claim 100% impact certainty.
 3. For the candidate test plan of an existing preflight, call `causoryn_preflight_change` `{"include": ["test-plan"], "preflightId": "<preflightId>"}` (the full preflight in step 1 already embeds it as `testPlan`).
-4. If OpenAPI, AsyncAPI, JSON Schema, SQL, or Protobuf specs are involved, check compatibility with `causoryn_contracts` `{"action": "check", "contracts": [{"base": "<old spec path>", "target": "<new spec path>"}]}`.
+4. If OpenAPI, AsyncAPI, JSON Schema, SQL, Protobuf, or GraphQL SDL specs are involved, check compatibility with `causoryn_contracts` `{"action": "check", "contracts": [{"base": "<old spec path>", "target": "<new spec path>"}]}`.
 5. For revision drift with producer/consumer impact, call `causoryn_contracts` `{"action": "drift", "base": ["<old spec path>"], "target": ["<new spec path>"]}`.
 
 ### 4. Edit (Using Host Tools)
