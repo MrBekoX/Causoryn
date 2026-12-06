@@ -17,7 +17,7 @@ const FIXED_NOW = "2026-12-05T00:00:00.000Z";
 // Compile-time guard (checked by tsc, a no-op at run time): a pipeline cannot assemble an adapter
 // graph without the module layer collector, so no run can publish a layer-less snapshot under a
 // `derive=modules1` fingerprint.
-const layerIsRequired: undefined extends Parameters<typeof addAdapterGraph>[6] ? never : true = true;
+const layerIsRequired: undefined extends Parameters<typeof addAdapterGraph>[7] ? never : true = true;
 
 const EXPECTED_PACKAGES = [".", "tools/pkg"];
 const EXPECTED_MODULES = [".", "src/a", "src/b", "tools/pkg/lib"];

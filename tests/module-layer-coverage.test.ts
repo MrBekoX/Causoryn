@@ -72,7 +72,7 @@ interface Plan {
   readonly edges: ReadonlyArray<{ kind: EdgeKind; from: GraphNode; to: GraphNode; resolution: Resolution }>;
 }
 
-function plan(withLayer: boolean, withLocatedModule = false): Plan {
+function plan(withLayer: boolean, withLocatedModule = false, withContracts = false): Plan {
   const ws = makeNode("Workspace", WS, undefined, undefined);
   const x = makeNode("File", "src/a/x.ts", "src/a/x.ts", "typescript");
   const y = makeNode("File", "src/b/y.ts", "src/b/y.ts", "typescript");
@@ -107,8 +107,22 @@ function plan(withLayer: boolean, withLocatedModule = false): Plan {
         ],
       }
     : undefined;
-  const locatedNodes = located?.nodes ?? [];
-  const locatedEdges = located === undefined || located.nodes[0] === undefined ? [] : located.edges(located.nodes[0]);
+  // Contract nodes (the contract index) sit at their spec file, carry no language, and are linked
+  // to code by PRODUCES_CONTRACT / CONSUMES_CONTRACT: ordinary graph content, never the layer.
+  const apiContract = makeNode("ApiContract", "createOrder", "openapi.yaml", undefined, 6);
+  const sqlContract = makeNode("SchemaContract", "table:orders", "db/001.sql", undefined, 1);
+  const contractNodes = withContracts ? [apiContract, sqlContract] : [];
+  const contractEdges: Plan["edges"] = withContracts
+    ? [
+        { kind: "PRODUCES_CONTRACT", from: fx, to: apiContract, resolution: "verified" },
+        { kind: "CONSUMES_CONTRACT", from: fy, to: sqlContract, resolution: "heuristic" },
+      ]
+    : [];
+  const locatedNodes = [...(located?.nodes ?? []), ...contractNodes];
+  const locatedEdges = [
+    ...(located === undefined || located.nodes[0] === undefined ? [] : located.edges(located.nodes[0])),
+    ...contractEdges,
+  ];
   if (!withLayer) return { nodes: [...base, ...locatedNodes], edges: [...baseEdges, ...locatedEdges] };
 
   const pkg = makeNode("Package", ".", undefined, undefined);
@@ -134,7 +148,12 @@ function plan(withLayer: boolean, withLocatedModule = false): Plan {
   };
 }
 
-function publish(repo: GraphRepository, withLayer: boolean, withLocatedModule = false): SnapshotGraph {
+function publish(
+  repo: GraphRepository,
+  withLayer: boolean,
+  withLocatedModule = false,
+  withContracts = false,
+): SnapshotGraph {
   repo.registerWorkspace({ id: WS, rootPath: tempRoot, createdAt: T0 });
   const build = repo.beginBuild({
     workspaceId: WS,
@@ -143,7 +162,7 @@ function publish(repo: GraphRepository, withLayer: boolean, withLocatedModule = 
     analyzerFingerprint: "fp",
     createdAt: T0,
   });
-  const { nodes, edges } = plan(withLayer, withLocatedModule);
+  const { nodes, edges } = plan(withLayer, withLocatedModule, withContracts);
   for (const node of nodes) repo.addNode(build.buildId, node);
   const evidence: Evidence = {
     id: evidenceId({
@@ -326,4 +345,58 @@ describe("a Package/Module node with a source location is an ordinary node in al
       }
     });
   }
+});
+
+describe("contract nodes next to the layer are ordinary content in all three implementations", () => {
+  const pick = (c: ReturnType<typeof coverageOf>): unknown => ({
+    tier: c.tier,
+    resolvedEdges: c.resolvedEdges,
+    unresolvedEdges: c.unresolvedEdges,
+    totalEdges: c.totalEdges,
+    coverageRatio: c.coverageRatio,
+    byLanguage: c.byLanguage,
+  });
+
+  for (const withLayer of [false, true]) {
+    it(`contract edges count in the headline and the language bucket; the layer's do not (layer=${String(withLayer)})`, () => {
+      const sqlite = new SqliteGraphRepository(path.join(tempRoot, `contracts-${String(withLayer)}.sqlite`));
+      const memory = new InMemoryGraphRepository();
+      try {
+        const snapshot = publish(sqlite, withLayer, false, true);
+        publish(memory, withLayer, false, true);
+        const sqliteMeta = sqlite.getLatestWorkspaceSummaryMeta(WS);
+        const memoryMeta = memory.getLatestWorkspaceSummaryMeta(WS);
+        if (sqliteMeta === undefined || memoryMeta === undefined) throw new Error("summary meta missing");
+        expect(sqliteMeta).toEqual(memoryMeta);
+        expect(pick(coverageFromSummaryMeta(sqliteMeta))).toEqual(pick(coverageOf(snapshot)));
+        expect(pick(coverageFromSummaryMeta(memoryMeta))).toEqual(pick(coverageOf(snapshot)));
+        // The 10 code edges of the base graph plus the 2 contract edges; the layer's own edges
+        // (when present) are structure and stay out of the headline.
+        const headline = coverageOf(snapshot);
+        expect(headline.totalEdges).toBe(12);
+        expect(headline.unresolvedEdges).toBe(1);
+        // A contract node is no layer node and a contract edge is no layer edge.
+        expect(sqliteMeta.layerEdges?.total ?? 0).toBe(withLayer ? 1 + 3 + 4 + 2 : 0);
+        expect(memoryMeta.layerEdges?.total ?? 0).toBe(sqliteMeta.layerEdges?.total ?? 0);
+        // typescript bucket: base 3 verified + 1 heuristic, plus the contract edges (1 verified
+        // PRODUCES_CONTRACT, 1 heuristic CONSUMES_CONTRACT), attributed to the code end's language.
+        expect(headline.byLanguage?.["typescript"]).toMatchObject({
+          files: 3,
+          verifiedEdges: 4,
+          heuristicEdges: 2,
+          unresolvedEdges: 0,
+        });
+      } finally {
+        sqlite.close();
+      }
+    });
+  }
+
+  it("the headline and the buckets are the same with and without the layer", () => {
+    const view = (withLayer: boolean): unknown => {
+      const snapshot = publish(new InMemoryGraphRepository(), withLayer, false, true);
+      return pick(coverageOf(snapshot));
+    };
+    expect(view(true)).toEqual(view(false));
+  });
 });

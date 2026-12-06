@@ -1,4 +1,4 @@
-import type { EdgeKind, GraphEdge, GraphNode, Resolution } from "@causoryn/domain";
+import { isContractNodeKind, type EdgeKind, type GraphEdge, type GraphNode, type Resolution } from "@causoryn/domain";
 
 import { compareStrings, directoryOfPath, parentDirectory } from "./layer-paths.js";
 import type { PackageEcosystem, PackageManifest } from "./package-manifests.js";
@@ -19,6 +19,11 @@ import type { PackageEcosystem, PackageManifest } from "./package-manifests.js";
  * The collector is a streaming fold: it sees every node and edge once while the adapter graphs
  * are assembled, keeps O(files + distinct module pairs) state, and `derive` is a pure function of
  * that state, so the layer does not depend on the order adapters or files are visited in.
+ *
+ * Run order: language adapters, then the contract layer, and this layer LAST (it derives from the
+ * final graph). A contract is not code: a contract node is never a module member (only `File`
+ * nodes are), and no edge that touches one (PRODUCES_CONTRACT / CONSUMES_CONTRACT, or any other
+ * kind) is folded into a module dependency.
  */
 
 export interface ModuleLayerLimits {
@@ -182,6 +187,9 @@ export class ModuleLayerCollector {
 
   observeEdge(edge: GraphEdge, from: GraphNode, to: GraphNode): void {
     if (!this.enabled || !DEPENDENCY_EDGE_KINDS.has(edge.kind)) return;
+    // A contract node carries its spec file's path; an edge that touches one is a contract link,
+    // not a code dependency of the directory the spec file happens to sit in.
+    if (isContractNodeKind(from.kind) || isContractNodeKind(to.kind)) return;
     const fromPath = pathOf(from);
     const toPath = pathOf(to);
     if (fromPath === undefined || toPath === undefined) return;
