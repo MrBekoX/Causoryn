@@ -25,6 +25,9 @@ const DOCS = {
   claudeDoc: fileURLToPath(
     new URL("../docs/hosts/claude-code.md", import.meta.url),
   ),
+  claudeDocEn: fileURLToPath(
+    new URL("../docs/en/hosts/claude-code.md", import.meta.url),
+  ),
   codexDoc: fileURLToPath(
     new URL("../docs/hosts/codex.md", import.meta.url),
   ),
@@ -353,6 +356,34 @@ describe("docs/hosts/codex.md (F4)", () => {
       // The inline bootstrap is gone; the docs must not describe it.
       expect(text, doc).not.toContain("--eval");
       expect(text, doc).not.toContain("[causoryn-codex]");
+    }
+  });
+});
+
+/**
+ * Protocol negotiation escape hatches: the server answers both protocol eras;
+ * the Claude Code and Codex pages must name the switches a user needs when a
+ * host picks the wrong era, and must not claim an unverified Codex default.
+ */
+describe("protocol negotiation escape hatches (Claude Code and Codex pages, TR + EN)", () => {
+  it("Claude Code pages name MCP_PROTOCOL_NEGOTIATION=legacy, MCP_SDK_GENERATION=v1 and the 7-day probe skip", () => {
+    for (const doc of [DOCS.claudeDoc, DOCS.claudeDocEn]) {
+      expect(existsSync(doc), `${doc} must exist`).toBe(true);
+      const text = readFileSync(doc, "utf8");
+      expect(text, doc).toContain("MCP_PROTOCOL_NEGOTIATION=legacy");
+      expect(text, doc).toContain("MCP_SDK_GENERATION=v1");
+      expect(text, doc).toContain("MCP_PROTOCOL_NEGOTIATION=auto");
+      expect(text, doc).toMatch(/7 (days|gün)/);
+      expect(text, doc).toMatch(/4[.,]096/);
+    }
+  });
+
+  it("Codex pages carry the CODEX_MCP_PROTOCOL_VERSION=2026-07-28 opt-in note and no unverified default claim", () => {
+    for (const doc of [DOCS.codexDoc, DOCS.codexDocEn]) {
+      const text = readFileSync(doc, "utf8");
+      expect(text, doc).toContain("CODEX_MCP_PROTOCOL_VERSION=2026-07-28");
+      expect(text, doc).toMatch(/opt-in/i);
+      expect(text, doc).toMatch(/NOT RUN/);
     }
   });
 });

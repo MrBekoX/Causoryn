@@ -23,6 +23,8 @@ Live Codex CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of
 | `2026-12-04` | not recorded in the log | 0.5.3 branch package (before release), project with a C# sample; model session in the user's profile | Codex found `TaxCalculator.Apply` and its Roslyn-verified caller and reported the `Generated.cs` diagnostic. Restore: `config.toml` byte-identical to its backup |
 | `2026-12-06` | `codex-cli 0.173.0` | Integration branch build `4906b68` (before release; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`, bundle pin `2ba34308…`); plugin installed into the user's Codex profile from a local marketplace; model session in a sample Express + OpenAPI project: `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change`, an edit (`Order.total` from `number` to `string`), then `causoryn_verify_change` with `checks: ["contracts"]` and the `preflightId` | The plugin server listed 11 tools. `preflight_change` with `targetFiles: ["src/app.ts"]` gave 2 `contractChecks` (both `produces` / `verified`); with the symbol `getOrder` it gave 0 (the documented `app` receiver limit: the anchor attaches to the file). Verify gave `blocking_findings`: the contracts check was `evaluated` with 2 `response-property-type-changed` `breaking_candidate` drift records |
 
+> **NOT RUN:** the table above has no live run of the protocol-era change (a server that serves both eras); a row is added only after the run. See [section 8](#8-protocol-era).
+
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`, TOML patching), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake and manifest parity), and `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size).
 
 ## Choose an installation path
@@ -286,6 +288,14 @@ Every Causoryn entrypoint writes **only MCP JSON-RPC 2.0 frames** to `stdout`; a
 | The Codex plugin server stops with only `connection closed: initialize response` | The launcher could not start Node.js: `node` is not on `PATH` (the plugin launcher looks it up from the installed plugin). Install Node.js 24+ on `PATH`, or use Option A, which registers the absolute Node binary. |
 | Wiki or history tools are missing from `tools/list` | Default `core` profile. See section 3. |
 | The plugin is installed, but Codex still starts the old `causoryn` command | A `[mcp_servers.causoryn]` table written by Option A (`causoryn setup --client codex`) has the same server name and shadows the plugin's server (measured on Codex 0.172.0; `codex mcp list` shows only the table). Keep one of the two: remove the table (or run `npx causoryn@0.5.3 setup --client codex --uninstall --yes`) to use the plugin. |
+
+## 8. Protocol era
+
+Causoryn answers both MCP protocol eras from one stdio process (2025-era `initialize`, 2026-07-28 `server/discover`). Codex's 2026-07-28 stdio mode is an opt-in: it is switched on with `CODEX_MCP_PROTOCOL_VERSION=2026-07-28` in the environment that starts Codex. Which era a stable Codex release uses by default has not been verified, so this page states no default.
+
+Workspace binding does not depend on the era: Codex sends its sandbox state in the request `_meta["codex/sandbox-state"]`, and Causoryn binds the workspace from it without asking the client a question (pinned by tests on both eras).
+
+**Verification status.** NOT RUN: a live Codex session against this build, with or without `CODEX_MCP_PROTOCOL_VERSION=2026-07-28`. The verification record above has no row for it; a row is added only after the run.
 
 ## Related pages
 

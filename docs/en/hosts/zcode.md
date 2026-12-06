@@ -240,6 +240,14 @@ Across `causoryn.mjs mcp`, `plugin-mcp-launcher.mjs`, and the bare `mcp-server.m
 | Workspace tools return `WORKSPACE_NOT_AUTHORIZED` | `ZCODE_PROJECT_DIR` was refused (or the launcher ignored `--project-dir`; see the `[causoryn-launcher]` line on `stderr`) and no safe root came from `roots/list`, or the fixture has no `allowRoots`. Open the project folder itself in ZCode, or declare the root. |
 | Wiki or history tools are missing from `tools/list` | Default `core` profile. See section 3. |
 
+## 7. Protocol era
+
+Causoryn answers both MCP protocol eras from one stdio process (2025-era `initialize`, 2026-07-28 `server/discover`). Which era ZCode selects has not been verified, and this page documents no setting for choosing it.
+
+ZCode passes `${ZCODE_PROJECT_DIR}` as `--project-dir`, an explicit binding that does not rely on a roots request. On a 2026-07-28 connection without it, a client that declares the `roots` capability is asked once inside the first tool call that needs a workspace ([CLI and Configuration](../cli-and-configuration.md#34-dynamic-mcp-rootslist-binding)).
+
+**Verification status.** NOT RUN: the protocol behaviour of ZCode against this build, and the ZCode desktop GUI run that was already open.
+
 ## Related pages
 
 - [5-Minute Quickstart](../tutorial-5-minutes.md) · [CLI & Configuration](../cli-and-configuration.md) · [MCP Tool Contracts](../tool-contracts.md)

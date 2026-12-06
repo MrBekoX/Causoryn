@@ -240,6 +240,14 @@ Fikstür manifesti derlenmiş monorepo bundle'ını başlatır ve kullanıcı ko
 | Workspace araçları `WORKSPACE_NOT_AUTHORIZED` döndürüyor | `ZCODE_PROJECT_DIR` reddedildi (ya da başlatıcı `--project-dir` değerini yok saydı; `stderr` üzerindeki `[causoryn-launcher]` satırına bakın) ve `roots/list` üzerinden güvenli bir kök gelmedi ya da fikstürde `allowRoots` yok. Proje klasörünün kendisini ZCode'da açın veya kökü beyan edin. |
 | Wiki veya history araçları `tools/list` içinde yok | Varsayılan `core` profili. Bkz. bölüm 3. |
 
+## 7. Protokol dönemi
+
+Causoryn, tek bir stdio sürecinden her iki MCP protokol dönemine de yanıt verir (2025 dönemi `initialize`, 2026-07-28 `server/discover`). ZCode'un hangi dönemi seçtiği doğrulanmadı ve bu sayfa dönemi seçmek için bir ayar belgelemez.
+
+ZCode `${ZCODE_PROJECT_DIR}` değerini `--project-dir` olarak geçirir; bu, roots isteğine dayanmayan açık bir bağlamadır. Bu olmadan 2026-07-28 bağlantısında `roots` yeteneğini bildiren bir istemciye, workspace gerektiren ilk araç çağrısı içinde bir kez sorulur ([CLI ve Konfigürasyon](../cli-and-configuration.md#34-dinamik-mcp-rootslist-bağlama)).
+
+**Doğrulama durumu.** NOT RUN: ZCode'un bu build'e karşı protokol davranışı ve zaten açık olan ZCode masaüstü GUI koşusu.
+
 ## İlgili sayfalar
 
 - [5 Dakikada Başlangıç (İngilizce)](../en/tutorial-5-minutes.md) · [CLI ve Konfigürasyon](../cli-and-configuration.md) · [MCP Araç Sözleşmeleri](../tool-contracts.md)

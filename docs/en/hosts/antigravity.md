@@ -294,6 +294,14 @@ Cross-host parity is defined at the MCP tool schema and contract level. Equivale
 6. **The `[causoryn-antigravity]` refusal is not visible over JSON-RPC:** a missing or invalid `PLUGIN_DATA` gives only the `stderr` line and exit `2` (no `-32000` answer; no Node runs at that point); Antigravity sets `PLUGIN_DATA` for every plugin server (measured).
 7. **Optional plugin customizations:** `agents/`, `rules/`, `hooks.json` — not started.
 
+## 11. Protocol era
+
+Causoryn answers both MCP protocol eras from one stdio process (2025-era `initialize`, 2026-07-28 `server/discover`). Which era `agy` selects has not been verified, and this page documents no setting for choosing it.
+
+On a 2025-era connection the roots binding in section 2 is unchanged. On a 2026-07-28 connection the server cannot push a roots request and no `roots/list_changed` exists; if no workspace is bound and the client declares the `roots` capability, Causoryn asks once inside the first tool call that needs a workspace, and the answer goes through the same file-URI, root-safety and binding path ([CLI and Configuration](../cli-and-configuration.md#34-dynamic-mcp-rootslist-binding)).
+
+**Verification status.** NOT RUN: the protocol behaviour of `agy` against this build, including whether it answers an in-call roots request. The live sessions recorded above ran on the earlier build.
+
 ## Related files and guides
 
 - `integrations/antigravity/causoryn/plugin.json` — fixture plugin manifest (`$schema`-free for the built-in loader)

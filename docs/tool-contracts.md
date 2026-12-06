@@ -45,7 +45,7 @@ Her araç katı, 10 alanlı `EnvelopeSchema`'yı (`packages/mcp-server/src/envel
 9. `nextCursor` — `string | null` (opak sayfalama cursor'ı).
 10. `error` — `status` `ok` veya `partial` iken `null`; `status` `error` iken `{ code, message, retryable, userAction }`.
 
-Alan, politika ve yetkilendirme hataları MCP `isError: false` ile `envelope.error` içinde taşınır; asla protokol çökmesi değildir. Wire şemasını geçemeyen girdiler MCP SDK tarafından protokol düzeyinde `isError: true` ile reddedilir; şemayı geçip anlamsal kuralları ihlal eden girdiler bir `INVALID_ARGUMENT` envelope'u döner. `INTERNAL_ERROR`, her araçtaki beklenmeyen hatalar için genel kovadır: ham mesaj yalnızca `stderr`'e loglanır ve istemci `requestId`'yi içeren genel bir mesaj alır.
+Alan, politika ve yetkilendirme hataları MCP `isError: false` ile `envelope.error` içinde taşınır; asla protokol çökmesi değildir. Wire şemasını geçemeyen girdiler MCP SDK tarafından `isError: true` sonucuyla reddedilir (`structuredContent` olmadan); bilinmeyen bir araç adı ise `isError` sonucu değil, JSON-RPC protokol hatasıdır (`-32602`, geçersiz parametre; iki protokol döneminde de); şemayı geçip anlamsal kuralları ihlal eden girdiler bir `INVALID_ARGUMENT` envelope'u döner. `INTERNAL_ERROR`, her araçtaki beklenmeyen hatalar için genel kovadır: ham mesaj yalnızca `stderr`'e loglanır ve istemci `requestId`'yi içeren genel bir mesaj alır.
 
 `stdout` yalnızca MCP JSON-RPC çerçevelerini taşır; operasyonel loglar `[causoryn]` önekiyle `stderr`'e gider. Her araç `idempotentHint: true` ve `openWorldHint: false` içeren MCP `annotations` beyan eder ve `destructiveHint: false` taşır; tek istisna `causoryn_wiki_annotate`'tir (`destructiveHint: true`, çünkü notları yerinde değiştirir ve overlay satırlarını siler). `readOnlyHint` aşağıda araç başına listelenmiştir. `idempotentHint`, aynı argümanlarla yinelenen bir çağrının ek bir etki bırakmadığını söyler: salt-okunur araçlar için bu açıktır; Causoryn'e ait durum yazan araçlar için de geçerlidir, çünkü bir indeks yenilemesi bekleyen özdeş işe birleştirilir veya `reused` olur, history çağrıları aynı commit analizini önbellekten sunar, export aynı baytları yazar, wiki build yayımlanmış snapshot'ı yeniden üretir ve yinelenen bir `causoryn_wiki_annotate` çağrısı ek bir şey eklemez (özdeş bir ekleme değişmedi diye bildirilir; eski bir `expectedVersion` `WIKI_NOTE_CONFLICT` ile reddedilir).
 
@@ -333,7 +333,7 @@ Tipik hata kodları: `WORKSPACE_NOT_AUTHORIZED`, `INDEX_NOT_READY`, `INVALID_ARG
 - `SERVER_NAME = "causoryn"` — MCP `initialize` yanıtındaki `serverInfo.name`.
 - `SERVER_VERSION` — `package.json` ile senkron tutulur; son sürüm için `0.5.3`. `1.0.0` ilan edilmemiştir.
 - `SCHEMA_VERSION = "2.0"` — her araçta `envelope.schemaVersion`.
-- `protocol.revision` — `@modelcontextprotocol/sdk` (1.32.2) üzerinden yeniden dışa aktarılan `LATEST_PROTOCOL_VERSION`. Causoryn yalnızca bir stdio sunucusu çalıştırır.
+- `protocol.revision` — SDK'dan değil, Causoryn'in raporladığı sabit revizyon (`2025-11-25`). SDK sürümü değişse de envelope baytları değişmez ve değer iki protokol döneminde aynıdır; bağlantının hangi dönemde olduğunu söylemez. Causoryn yalnızca bir stdio sunucusu çalıştırır.
 
 ### 2. Dil adapter matrisi (`INDEXED_ADAPTERS`, `packages/indexing/src/index.ts`)
 

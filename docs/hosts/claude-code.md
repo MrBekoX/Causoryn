@@ -23,6 +23,8 @@ Canlı Claude Code CLI koşuları (`2026-11-30` ve `2026-12-01` satırları yay�
 | `2026-12-04` | günlükte kayıtlı değil | 0.5.3 dal paketi (yayımdan önce), C# örnekli proje; kullanıcının profilinde model oturumu | Claude Code `TaxCalculator.Apply` ve Roslyn doğrulamalı çağıranını buldu ve `Generated.cs` tanısını raporladı. Geri yükleme: 11 ayar dosyası ve 6 eklenti klasörü özetle aynı |
 | `2026-12-06` | `2.1.337` | entegrasyon dalı build'i `4906b68` (yayımdan önce; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`, bundle pin `2ba34308…`); plugin yerel marketplace'ten kullanıcının profiline kuruldu; Express + OpenAPI örnek projesinde model oturumu: `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change`, bir düzenleme (`Order.total` `number` iken `string`) ve `checks: ["contracts"]` ile `preflightId` kullanan `causoryn_verify_change`. Ayrıca plugin'in başlatıcısıyla `--mcp-config` üzerinden başlatılan bir `--tool-profile core,insights` sunucusunda `causoryn_insights` (`complexity`) ve `causoryn_git_insights` (`churn`) | Plugin sunucusu 11 araç listeledi. `targetFiles: ["src/app.ts"]` ile preflight 2 `contractChecks` verdi (ikisi `produces` / `verified`); `getOrder` sembolüyle 0 verdi (belgelenmiş `app` alıcı sınırı: çapa dosyaya bağlanır). Verify `blocking_findings` verdi: contracts denetimi `evaluated`, 2 `response-property-type-changed` `breaking_candidate` drift kaydı. `core,insights` sunucusu plugin yönetimli sunucu değildir ve 13 araç listeledi |
 
+> **NOT RUN:** yukarıdaki tabloda protokol dönemi geçişinin (her iki dönemi sunan sunucu) canlı koşusu yoktur; satır ancak koşudan sonra eklenir. Bkz. [bölüm 8](#8-protokol-dönemi-ve-kaçış-kapıları).
+
 Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (izole geçici `$HOME`), `tests/open-source-distribution.test.ts` (paketlenmiş `.tgz` handshake'i), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` boyutu) ve `tests/hosts-docs.test.ts` (monorepo bundle varlığı ve manifest hash'i).
 
 ## Kurulum yolunu seçin
@@ -277,6 +279,24 @@ Her Causoryn giriş noktası (`causoryn.mjs mcp`, `plugin-mcp-launcher.mjs` ve �
 | Workspace araçları `WORKSPACE_NOT_AUTHORIZED` döndürüyor | `--allow-cwd` başlangıç dizinini reddetti ve host kullanılabilir bir kök bildirmedi ya da çıplak bundle'da `allowRoots` yok. Bkz. bölüm 4 veya 5.1. |
 | Wiki veya history araçları `tools/list` içinde yok | Varsayılan `core` profili etkin. Bkz. bölüm 3. |
 | İlk çağrı `data.status: "indexing"` ile `status: "partial"` döndürüyor | İlk indeks hâlâ oluşturuluyor. `retryAfterMs` süresi sonunda yeniden deneyin ya da `causoryn_status` çağırın. |
+
+## 8. Protokol dönemi ve kaçış kapıları
+
+Causoryn, tek bir stdio sürecinden her iki MCP protokol dönemine de yanıt verir. 2025 dönemi bir istemci `initialize` ile açılır; 2026-07-28 revizyonunu konuşan bir istemci `server/discover` ile açılır. Araç adları, envelope (`schemaVersion: "2.0"`) ve her profilin araç yüzeyi iki dönemde de aynıdır (testlerle sabitlenmiştir). Core `tools/list` iki dönemde de 14.601 karakter ölçülür (bütçe 15.000); sunucu talimatı en çok 4.096 karakterle sınırlıdır, çünkü Claude Code sunucu talimatını ve baştan yüklenen araçların açıklamasını bu noktada keser.
+
+Claude Code'un v2 MCP istemci çalışma zamanı v2.1.274'ten itibaren varsayılandır (özellik bayrağı alan oturumlarda v2.1.232'den itibaren) ve stdio sunuculara varsayılan olarak 2026-07-28 revizyonunu destekleyip desteklemediklerini sorar. Bir oturum bir dönemde sorun çıkarırsa dönemi Claude Code'u başlatan ortamda seçin:
+
+| Ayar | Etki |
+|---|---|
+| `MCP_PROTOCOL_NEGOTIATION=legacy` | Yalnızca v2 çalışma zamanı (Claude Code v2.1.221 veya üstü). Claude Code hiçbir sunucuya 2026-07-28 revizyonunu sormaz; Causoryn 2025 dönemi el sıkışmasıyla sunulur. |
+| `MCP_SDK_GENERATION=v1` | Claude Code v2.1.218 veya üstü. MCP TypeScript SDK 1.x üzerine kurulu v1 istemci çalışma zamanını kullanır. |
+| `MCP_PROTOCOL_NEGOTIATION=auto` | Claude Code, bunu destekleyen sunucu türlerine sorar. Değişken ayarsızken Claude Code bir stdio sunucuya 7 gün boyunca sormayı atlayabilir (örneğin sunucu sorulduğunda çıktıysa); yükseltilmiş bir Causoryn'e daha erken sorulması için `auto` verin. |
+
+Claude Code, `MCP_PROTOCOL_NEGOTIATION` için başka her değeri yok sayar ve hata ayıklama günlüğüne uyarı yazar. Bu değişkenler Causoryn'e değil Claude Code'a aittir; davranış Claude Code'un MCP ve ortam değişkeni dokümanlarından alınmıştır (2026-12-06'da okundu).
+
+**2026-07-28 bağlantısında workspace kökleri.** Plugin ve `setup` girdileri `--allow-cwd` geçirir; güvenli bir çalışma dizini hiçbir roots isteği olmadan bağlanır. Bağlanmazsa ve istemci `roots` yeteneğini bildirirse Causoryn, workspace gerektiren ilk araç çağrısı içinde bir kez sorar (ayrıntı: [CLI ve Konfigürasyon](../cli-and-configuration.md#34-dinamik-mcp-rootslist-bağlama)). Claude Code'un 2026-07-28 bağlantısında `roots` bildirip bildirmediği doğrulanmadı.
+
+**Doğrulama durumu.** NOT RUN: bu build'e karşı varsayılan modda, `MCP_PROTOCOL_NEGOTIATION=legacy` ile ve `MCP_SDK_GENERATION=v1` ile canlı bir Claude Code oturumu. Yukarıdaki doğrulama kaydında bunun için satır yoktur; satır ancak koşudan sonra eklenir.
 
 ## İlgili sayfalar
 

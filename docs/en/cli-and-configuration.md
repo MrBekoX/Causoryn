@@ -254,7 +254,7 @@ Host plugin manifests (`.claude-plugin/plugin.json`, `.zcode-plugin/plugin.json`
 | Mode | How it starts | Root source | Initial index |
 |---|---|---|---|
 | **Bare** | `node dist/mcp-server.mjs` with no arguments (or `packages/mcp-server/src/stdio.ts`) | `CAUSORYN_CONFIG.allowRoots` only; without it, `allowRoots: []` and a `stderr` note, so workspace tools return `WORKSPACE_NOT_AUTHORIZED` | If `autoIndex` is on and a root is set: reuses the published snapshot from `storage.dataDbPath` when one exists, otherwise indexes **synchronously before** the server connects. |
-| **CLI activation** | Any `causoryn mcp ...` argument | `--root` / `CAUSORYN_CONFIG.allowRoots` > safe cwd with `--allow-cwd` > MCP `roots/list` with `--allow-cwd` > none | Deferred: started about 100 ms after MCP `initialized`, or on the first `causoryn_status` call, so `initialize` and `tools/list` return immediately. If the SQLite store already has a published snapshot, it is served at once and a background incremental refresh is queued. |
+| **CLI activation** | Any `causoryn mcp ...` argument | `--root` / `CAUSORYN_CONFIG.allowRoots` > safe cwd with `--allow-cwd` > MCP `roots/list` with `--allow-cwd` > none | Deferred: started about 100 ms after MCP `initialized` (a 2026-07-28 connection has no `initialized`: it starts when the connection opens), or on the first `causoryn_status` call, so `initialize` and `tools/list` return immediately. If the SQLite store already has a published snapshot, it is served at once and a background incremental refresh is queued. |
 
 Both modes resolve their startup settings through the same resolver (`resolveMcpServerSettings`): tool profile `--tool-profile` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core`, output schema profile `--output-schema` > `CAUSORYN_MCP_OUTPUT_SCHEMA_PROFILE` > `omit`, `CAUSORYN_INDEX_WAIT_MS`, the call limits ([§3.6](#36-call-limiter-and-cancellation)) and the live watcher ([§3.7](#37-opt-in-live-file-watcher---watch)). Bare mode takes no flags, so only the environment and `CAUSORYN_CONFIG` apply.
 
@@ -284,9 +284,16 @@ Before any filesystem call, `isUncOrDevicePath` (`packages/workspace/src/path-sa
 With `--allow-cwd` and no explicit roots, `attachMcpRootsWorkspaceBinder` manages the root:
 
 1. If the cwd is unsafe (typical for desktop IDEs that start servers in `$HOME`, `/` or a plugin folder), the server starts with `allowRoots: []` instead of failing.
-2. On `oninitialized`, before the first tool call, and on every `notifications/roots/list_changed`, it runs a single-flight `roots/list` request (5,000 ms timeout) if the client advertises the `roots` capability.
+2. On a 2025-era connection, on `oninitialized`, before the first tool call, and on every `notifications/roots/list_changed`, it runs a single-flight `roots/list` request (5,000 ms timeout) if the client advertises the `roots` capability.
 3. The `file://` URIs are checked in order with `inspectProjectRootSafety`; the first safe directory (with `--client antigravity` only the last listed root, the session directory: Antigravity lists `[<agy process directory>, <session directory>]` when the two differ, measured on agy 1.5.16 on Windows; when that root is unsafe the server stays unbound instead of falling back to agy's process directory) is bound atomically through `DynamicCausorynContext.rebind()` (provisioning its data directory when `--auto-data-dir` is on and closing the previous SQLite handles).
 4. If a later list contains no safe root, the server rebinds to `allowRoots: []`. A cwd that was bound at startup can also be replaced when the client sends `roots/list_changed`.
+
+**2026-07-28 connection.** In this era there is no `oninitialized` and no `notifications/roots/list_changed`, and the server cannot push a roots request to the client; the 2025-era path above stays exactly as it is for those connections. Instead:
+
+- If an explicit root (`--root`, `CAUSORYN_CONFIG.allowRoots`), a safe cwd (`--allow-cwd`) or Codex's `_meta["codex/sandbox-state"]` has bound the workspace, roots are never requested; `--root` never asks. Codex binds from its sandbox state without a question.
+- If the workspace is not bound and the client declares the `roots` capability, the server asks once, inside the first tool call that needs a workspace (an in-call input request); the client answers and repeats the call. The answer goes through the same file-URI, root-safety and binding path; the first binding is sticky, an answer of more than 64 entries is dropped, and an empty or unsafe answer is not asked again for the life of the process.
+- A client that does not declare `roots` is never asked (there is no `-32021`); it gets the existing fallback or the not-authorized envelope.
+- The roots capability (including Codex's experimental `sandbox-state` capability) is declared in both eras.
 
 ### 3.5 Ignore discovery & smart `bin/` handling
 

@@ -294,6 +294,14 @@ Hostlar arası parite, MCP tool şeması ve sözleşme düzeyinde tanımlanır; 
 6. **`[causoryn-antigravity]` reddi JSON-RPC ile görünmez:** eksik veya geçersiz bir `PLUGIN_DATA` yalnızca `stderr` satırı ve çıkış `2` verir (`-32000` yanıtı yok, o noktada Node çalışmaz); Antigravity `PLUGIN_DATA`'yı her eklenti sunucusu için ayarlar (ölçüldü).
 7. **İsteğe bağlı eklenti özelleştirmeleri:** `agents/`, `rules/`, `hooks.json` — başlanmadı.
 
+## 11. Protokol dönemi
+
+Causoryn, tek bir stdio sürecinden her iki MCP protokol dönemine de yanıt verir (2025 dönemi `initialize`, 2026-07-28 `server/discover`). `agy`'nin hangi dönemi seçtiği doğrulanmadı ve bu sayfa dönemi seçmek için bir ayar belgelemez.
+
+2025 dönemi bağlantıda 2. bölümdeki roots bağlaması değişmez. 2026-07-28 bağlantısında sunucu roots isteği itemez ve `roots/list_changed` yoktur; workspace bağlı değilse ve istemci `roots` yeteneğini bildirirse Causoryn, workspace gerektiren ilk araç çağrısı içinde bir kez sorar ve cevap aynı file-URI, kök güvenliği ve bağlama hattından geçer ([CLI ve Konfigürasyon](../cli-and-configuration.md#34-dinamik-mcp-rootslist-bağlama)).
+
+**Doğrulama durumu.** NOT RUN: `agy`'nin bu build'e karşı protokol davranışı, çağrı içi bir roots isteğini cevaplayıp cevaplamadığı dahil. Yukarıda kayıtlı canlı oturumlar önceki build ile koşuldu.
+
 ## İlgili dosyalar ve kılavuzlar
 
 - `integrations/antigravity/causoryn/plugin.json` — fikstür eklenti manifesti (yerleşik yükleyici için `$schema`'sız)
