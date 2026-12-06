@@ -38,7 +38,7 @@ function findHandler(
   const type = index.resolveTypeName(scope, handler.typeName);
   const label = `${boundedName(handler.typeName)}.${boundedName(handler.member)}`;
   if (type.kind === "external") return { problem: `the handler ${label} was not found in the request` };
-  const found = hierarchy.findMembers(type.entry, handler.member, -1, true)[0];
+  const found = hierarchy.findMembers(type.entry, handler.member, -1, true).first[0];
   return found === undefined ? { problem: `the handler ${label} was not found in the request` } : { entry: found };
 }
 

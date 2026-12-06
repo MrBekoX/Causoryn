@@ -4,6 +4,7 @@
  * which type a written name stands for. Everything is derived from outlines, in pure JavaScript.
  */
 import type { NodeKind, NodeRef } from "../facts.js";
+import { MAX_AMBIGUITY_CANDIDATES } from "../limits.js";
 import type { ImportDecl, OutlineFile, SymbolDecl, TestDecl } from "../types.js";
 
 /** Bound of the memo of bound type names; it is cleared when it is full. */
@@ -48,6 +49,45 @@ function compare(left: string, right: string): number {
 /** Key of a declaration: its file and qualified name. */
 export function entryKey(entry: SymbolEntry): string {
   return `${entry.file.path}\u0000${entry.symbol.qualifiedName}`;
+}
+
+/**
+ * What a call needs to know about the declarations it can reach: how many there are, and the first
+ * `MAX_AMBIGUITY_CANDIDATES` of them in canonical (`entryKey`) order. Holding only these keeps the
+ * work of one call site independent of the number of overloads of a name.
+ */
+export interface Selection {
+  readonly count: number;
+  readonly first: readonly SymbolEntry[];
+}
+
+/** The selection of no declaration. */
+export const NO_SELECTION: Selection = { count: 0, first: [] };
+
+/**
+ * Selects the canonical first declarations of `entries` in one pass and O(limit) memory beyond the
+ * input: the result is the same as sorting all of them by `entryKey` (equal keys keep their order)
+ * and slicing, without sorting them.
+ */
+export function selectFirst(entries: Iterable<SymbolEntry>, limit: number = MAX_AMBIGUITY_CANDIDATES): Selection {
+  const keys: string[] = [];
+  const first: SymbolEntry[] = [];
+  let count = 0;
+  for (const entry of entries) {
+    count += 1;
+    if (limit <= 0) continue;
+    const key = entryKey(entry);
+    if (first.length === limit && key >= (keys[limit - 1] ?? "")) continue;
+    let at = first.length;
+    while (at > 0 && key < (keys[at - 1] ?? "")) at -= 1;
+    first.splice(at, 0, entry);
+    keys.splice(at, 0, key);
+    if (first.length > limit) {
+      first.pop();
+      keys.pop();
+    }
+  }
+  return count === 0 ? NO_SELECTION : { count, first };
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {

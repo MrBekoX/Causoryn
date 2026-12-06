@@ -108,8 +108,11 @@ function describeEdge(edge: {
   return `${edge.kind} ${edge.from.kind}:${edge.from.qualifiedName} -> ${edge.to.kind}:${edge.to.qualifiedName} [${edge.resolution}]`;
 }
 
-function run(outlines: readonly OutlineFile[], settings: ResolverSettings = JAVA): Built {
-  const builder = newBuilder(settings === PHP ? { language: "php" } : {});
+function run(outlines: readonly OutlineFile[], settings: ResolverSettings = JAVA, maxResponseBytes?: number): Built {
+  const builder = newBuilder({
+    ...(settings === PHP ? { language: "php" as const } : {}),
+    ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
+  });
   assembleFacts(outlines, settings, builder);
   const response = builder.build("t", undefined);
   return { response, edges: response.edges.map(describeEdge), warnings: response.warnings };
@@ -957,4 +960,52 @@ describe("outline bounds", () => {
     expect(result.callSites[0]?.caller.length).toBeLessThan(600);
     expect(result.symbols[0]?.qualifiedName.length).toBeLessThan(600);
   });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("same-name overloads", () => {
+  /** One class whose `count` overloads of `go` all call `go` (every call reaches every overload). */
+  function overloadFile(count: number): OutlineFile {
+    const symbols: SymbolDecl[] = [symbol("Class", "p.A")];
+    const callSites: CallSite[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const qualifiedName = `p.A.go(${String(index).padStart(6, "0")})`;
+      symbols.push(symbol("Method", qualifiedName, { parent: "p.A", name: "go", arity: 0 }));
+      callSites.push(call(qualifiedName, "go"));
+    }
+    return outline("p/A.java", "p", { symbols, callSites });
+  }
+
+  function timedRun(count: number): { readonly ms: number; readonly built: Built } {
+    const outlines = [overloadFile(count)];
+    const started = performance.now();
+    // No byte budget: the response must not be cut short, or the run would stop early and hide the cost.
+    const built = run(outlines, JAVA, 4_000_000_000);
+    return { ms: performance.now() - started, built };
+  }
+
+  it("lists the first candidates in canonical order and caps the edges of one call", () => {
+    const { built } = timedRun(30);
+    const calls = built.response.edges.filter((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "p.A.go(000007)");
+    expect(calls.map((edge) => edge.to.qualifiedName)).toEqual(
+      Array.from({ length: 8 }, (_, index) => `p.A.go(${String(index).padStart(6, "0")})`),
+    );
+    expect(calls[0]?.resolution).toBe("heuristic");
+    expect(calls[0]?.ambiguity?.candidates).toEqual(calls.map((edge) => edge.to.qualifiedName));
+  });
+
+  it("resolves 20,000 self-calling overloads in time that grows linearly with their number", () => {
+    timedRun(500); // warm the JIT so the small run is not dominated by compilation
+    const small = timedRun(2_000);
+    const large = timedRun(20_000);
+    // Measured on the development machine: about 0.7 s for 2,000 overloads and 6.5 s for 20,000
+    // (ratio 9.5, 180,000 edges). Before the fix the same
+    // input took over 160 s. The absolute bound is nine times the measurement, for a slow CI
+    // machine, and still fails for any resolver that is quadratic in the overloads.
+    expect(large.ms).toBeLessThan(60_000);
+    // Ten times the overloads may cost at most thirty times the time (linear is ten, quadratic a hundred).
+    expect(large.ms / Math.max(small.ms, 50)).toBeLessThan(30);
+    expect(large.built.response.edges.length).toBeGreaterThan(20_000);
+  }, 240_000);
 });
