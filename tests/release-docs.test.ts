@@ -2296,8 +2296,32 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     expect(tr).toContain("kapsayan bir üyeyle eşleşen Kotlin `this.f()` ya da `super.f()` `heuristic` olur");
     expect(en).toContain("whichever class is declared first");
     expect(tr).toContain("hangi sınıf önce bildirilirse bildirilsin");
-    expect(en).toContain("A Kotlin type declared inside a function body is not prescanned and counts as a candidate");
-    expect(tr).toContain("ön taramaya girmez ve aday sayılır");
+    expect(en).toContain("A type nested in another type or declared inside a function body is not visible at the class and never stands in for a top-level type of that name");
+    expect(tr).toContain("Başka bir türün içine yerleştirilmiş ya da bir fonksiyon gövdesinde bildirilen tür sınıfın göreceği bir tür değildir ve aynı adlı üst düzey türün yerini asla almaz");
+    expect(en).not.toContain("is not prescanned and counts as a candidate");
+    expect(tr).not.toContain("ön taramaya girmez ve aday sayılır");
+    // The spec walk has a bound: a supertype graph over 512 types of the file is a candidate, as the builder rule says.
+    expect(en).toContain("when the supertype graph holds more than 512 types of the file");
+    expect(tr).toContain("üst tür grafiği dosyanın 512'den fazla türünü içeriyorsa");
+    expect(changelog).toContain("a supertype graph of more than 512 types of the file");
+    // An unknown supertype caps a call in every mode, and the incomplete request covers the files the worker did not finish.
+    const openChain = "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
+    for (const text of [en, tr, changelog]) expect(text).toContain(openChain);
+    expect(en).toContain("**Open supertype chains:**");
+    expect(tr).toContain("**Açık üst tür zincirleri:**");
+    expect(en).toContain("or when the worker itself ended a file it had received without its whole outline");
+    expect(tr).toContain("ya da worker aldığı bir dosyayı tam anahat (outline) üretmeden bıraktıysa");
+    // FILES_NOT_SENT belongs to withheld files, FILE_SKIPPED to files skipped after a restart; a withheld file turns every async incremental run into a full run.
+    expect(changelog).not.toContain("or the worker skipped files after a restart, every resolution");
+    for (const text of [en, tr, changelog]) expect(text).toContain("FILE_SKIPPED");
+    expect(en).toContain("a file skipped after a restart gets a per-file `FILE_SKIPPED` diagnostic");
+    expect(tr).toContain("Yeniden başlatmadan sonra atlanan dosya ise dosya başına bir `FILE_SKIPPED` tanılaması alır");
+    expect(changelog).toContain("a file skipped after a restart gets a per-file `FILE_SKIPPED` diagnostic");
+    expect(en).toContain("every asynchronous incremental run falls back to a full run of the whole workspace");
+    expect(tr).toContain("her asenkron artımlı koşu çalışma alanının tamamı için tam koşuya düşer");
+    expect(changelog).toContain("every asynchronous incremental run falls back to a full run of the whole workspace");
+    expect(en).toContain("renaming the file ends it");
+    expect(tr).toContain("dosyayı yeniden adlandırmak bunu bitirir");
     expect(en).not.toContain("or lies outside the file");
     expect(tr).not.toContain("dosya dışında bulunan bir sınıfta test okunur");
     expect(en).toContain("the PHP global-function fallback, wildcard functions and types");
