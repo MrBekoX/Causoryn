@@ -22,7 +22,7 @@ import { createTestIndexingAdapters } from "./helpers/default-adapters.js";
 /**
  * The derived layers (the contract layer, WP7b, and the Package/Module layer, WP7a) are built at
  * index time, so a snapshot written by a build without one of them must never be reused. They are
- * named in ONE sorted-token `derive=` segment (`derive=contracts2+modules1`, always last). The
+ * named in ONE sorted-token `derive=` segment (`derive=contracts2+modules2`, always last). The
  * schema version stays `fp4`: neither layer has been released yet, so no bump is needed.
  */
 
@@ -44,8 +44,8 @@ describe("analyzer fingerprint derive segment", () => {
     expect(fingerprint.startsWith("fp4|ts-adapter@0.1.0|")).toBe(true);
     const tokens = deriveTokens(fingerprint);
     expect(tokens).toContain("contracts2");
-    expect(tokens).toContain("modules1");
-    expect(tokens).toEqual(["contracts2", "modules1"]);
+    expect(tokens).toContain("modules2");
+    expect(tokens).toEqual(["contracts2", "modules2"]);
     expect([...tokens].sort()).toEqual(tokens);
     expect(fingerprint.split("|").at(-1)).toBe(`derive=${tokens.join("+")}`);
   });
@@ -54,7 +54,7 @@ describe("analyzer fingerprint derive segment", () => {
     const fingerprint = buildAnalyzerFingerprint({ typescript: null, csharp: null });
     expect(fingerprint.split("|")[0]).toBe("fp4");
     expect(deriveTokens(fingerprint)).toContain("contracts2");
-    expect(deriveTokens(fingerprint)).toContain("modules1");
+    expect(deriveTokens(fingerprint)).toContain("modules2");
   });
 
   it("is stable: the same input gives the same fingerprint", () => {
@@ -64,12 +64,12 @@ describe("analyzer fingerprint derive segment", () => {
 
 describe("derived-layers fingerprint segment", () => {
   it("lists the derived layers as one sorted, plus-joined segment", () => {
-    expect(DERIVED_LAYER_TOKENS).toContain("modules1");
+    expect(DERIVED_LAYER_TOKENS).toContain("modules2");
     expect(DERIVED_LAYER_TOKENS).toContain("contracts2");
     expect([...DERIVED_LAYER_TOKENS]).toEqual([...DERIVED_LAYER_TOKENS].sort());
     expect(derivedLayersSegment()).toBe(`derive=${[...DERIVED_LAYER_TOKENS].sort().join("+")}`);
-    expect(derivedLayersSegment()).toBe("derive=contracts2+modules1");
-    expect(derivedLayersSegment(["modules1", "contracts2"])).toBe("derive=contracts2+modules1");
+    expect(derivedLayersSegment()).toBe("derive=contracts2+modules2");
+    expect(derivedLayersSegment(["modules2", "contracts2"])).toBe("derive=contracts2+modules2");
   });
 
   it("is written by every fingerprint and does not bump the schema version", () => {
@@ -134,7 +134,7 @@ describe("isFingerprintCurrent compares the derive segment", () => {
   });
 
   it("rejects a snapshot written with only one of the two layers (a build that had just one of them)", () => {
-    for (const only of ["contracts2", "modules1"]) {
+    for (const only of ["contracts2", "modules2"]) {
       const partial = current.replace(/derive=.*$/u, `derive=${only}`);
       expect(isFingerprintCurrent(partial, current)).toBe(false);
       expect(isFingerprintCurrent(current, partial)).toBe(false);
@@ -228,7 +228,7 @@ describe("a snapshot written by the previous contract layer (contracts1) is re-i
       expect(upgraded.outcome).toBe("published");
       expect(upgraded.reused).not.toBe(true);
       expect(upgraded.snapshotId).not.toBe(earlier.snapshotId);
-      expect(deriveTokens(upgraded.snapshot.meta.analyzerFingerprint)).toEqual(["contracts2", "modules1"]);
+      expect(deriveTokens(upgraded.snapshot.meta.analyzerFingerprint)).toEqual(["contracts2", "modules2"]);
     } finally {
       workspace.dispose();
     }

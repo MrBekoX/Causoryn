@@ -131,6 +131,9 @@ function mermaidClassForModule(mod: ProjectedModule, cycleModIds: ReadonlySet<st
   if (mod.primaryLanguage === "python") return "pyMod";
   if (mod.primaryLanguage === "go") return "goMod";
   if (mod.primaryLanguage === "rust") return "rsMod";
+  if (mod.primaryLanguage === "java") return "javaMod";
+  if (mod.primaryLanguage === "kotlin") return "kotlinMod";
+  if (mod.primaryLanguage === "php") return "phpMod";
   return "otherMod";
 }
 
@@ -226,6 +229,9 @@ export function renderArchitectureMermaidFromPrepared(prepared: PreparedArchitec
   lines.push("  classDef pyMod fill:#ecfdf5,stroke:#10b981,stroke-width:1.5px,color:#065f46");
   lines.push("  classDef goMod fill:#ecfeff,stroke:#06b6d4,stroke-width:1.5px,color:#164e63");
   lines.push("  classDef rsMod fill:#fff7ed,stroke:#f97316,stroke-width:1.5px,color:#7c2d12");
+  lines.push("  classDef javaMod fill:#f0f9ff,stroke:#0ea5e9,stroke-width:1.5px,color:#0c4a6e");
+  lines.push("  classDef kotlinMod fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px,color:#701a75");
+  lines.push("  classDef phpMod fill:#eef2ff,stroke:#4f46e5,stroke-width:1.5px,color:#312e81");
   lines.push("  classDef testMod fill:#f8fafc,stroke:#94a3b8,stroke-dasharray:4 3,color:#334155");
   lines.push("  classDef cycleMod fill:#fef2f2,stroke:#ef4444,stroke-width:2px,color:#991b1b");
   lines.push("  classDef otherMod fill:#f8fafc,stroke:#64748b,stroke-width:1.5px,color:#1e293b");

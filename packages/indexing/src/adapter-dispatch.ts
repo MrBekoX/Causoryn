@@ -10,19 +10,19 @@ import type {
   IndexingAdaptersPort,
   PythonAdapterPortResult,
   RustAdapterPortResult,
+  TreeSitterAdapterPort,
+  TreeSitterAdapterPortResult,
 } from "@causoryn/domain/ports";
 
 import {
-  buildAnalyzerFingerprint,
-  extractRoslynRefPackContext,
-  isFingerprintCurrent,
   type GoIndexSettings,
+  type JavaIndexSettings,
+  type KotlinIndexSettings,
+  type PhpIndexSettings,
   type PythonIndexSettings,
   type RoslynAdapterSettings,
-  type RoslynDiscoveryStatus,
-  type RoslynRefPackContext,
   type RustIndexSettings,
-  type WorkerRunStatus,
+  type TreeSitterIndexSettings,
 } from "./fingerprint.js";
 import { countPathlessDiagnostic, partitionAdapterOutputByFile } from "./file-facts.js";
 import { appendAll, toDiagnostic } from "./graph-assembly.js";
@@ -44,6 +44,9 @@ export interface AdapterDispatchContext {
   readonly goSettings: GoIndexSettings;
   readonly rustSettings: RustIndexSettings;
   readonly hasExplicitRustWorkerDir: boolean;
+  readonly javaSettings: JavaIndexSettings;
+  readonly kotlinSettings: KotlinIndexSettings;
+  readonly phpSettings: PhpIndexSettings;
   readonly analyzeCSharpFn: AnalyzeCSharpFunction;
   /** Build files of an analyzed commit (history); undefined: the analyzers read the working tree. */
   readonly buildInputs?: readonly BuildInputFile[];
@@ -64,6 +67,12 @@ export function l0LanguageAnalyzerId(
       return adapters.go.analyzerId;
     case "rust":
       return adapters.rust.analyzerId;
+    case "java":
+      return adapters.java.analyzerId;
+    case "kotlin":
+      return adapters.kotlin.analyzerId;
+    case "php":
+      return adapters.php.analyzerId;
     default:
       return "causoryn-indexing";
   }
@@ -81,6 +90,12 @@ export function l0LanguageAnalyzerVersion(
       return adapters.go.version;
     case "rust":
       return adapters.rust.version;
+    case "java":
+      return adapters.java.version;
+    case "kotlin":
+      return adapters.kotlin.version;
+    case "php":
+      return adapters.php.version;
     default:
       return INDEXING_VERSION;
   }
@@ -187,6 +202,54 @@ export function runRustAdapter(
   });
 }
 
+/** Shared body of the Java, Kotlin and PHP runs: one tree-sitter worker port, one effective setting set. */
+function runTreeSitterAdapter(
+  port: TreeSitterAdapterPort,
+  settings: TreeSitterIndexSettings,
+  workspaceId: string,
+  canonicalRoot: string,
+  entries: readonly InventoryEntry[],
+): Promise<TreeSitterAdapterPortResult> {
+  return port.analyzeWorkspace({
+    workspaceId,
+    workspaceRoot: canonicalRoot,
+    files: entries.map((entry) => ({
+      path: entry.relativePath,
+      content: entry.content,
+    })),
+    options: {
+      ...(settings.workerPath.length > 0 ? { workerPath: settings.workerPath } : {}),
+      ...(settings.assetsDir.length > 0 ? { assetsDir: settings.assetsDir } : {}),
+      requestTimeoutMs: settings.requestTimeoutMs,
+      responseMaxChars: settings.responseMaxChars,
+    },
+  });
+}
+
+export function runJavaAdapter(
+  ctx: AdapterDispatchContext,
+  canonicalRoot: string,
+  entries: readonly InventoryEntry[],
+): Promise<TreeSitterAdapterPortResult> {
+  return runTreeSitterAdapter(ctx.adapters.java, ctx.javaSettings, ctx.workspaceId, canonicalRoot, entries);
+}
+
+export function runKotlinAdapter(
+  ctx: AdapterDispatchContext,
+  canonicalRoot: string,
+  entries: readonly InventoryEntry[],
+): Promise<TreeSitterAdapterPortResult> {
+  return runTreeSitterAdapter(ctx.adapters.kotlin, ctx.kotlinSettings, ctx.workspaceId, canonicalRoot, entries);
+}
+
+export function runPhpAdapter(
+  ctx: AdapterDispatchContext,
+  canonicalRoot: string,
+  entries: readonly InventoryEntry[],
+): Promise<TreeSitterAdapterPortResult> {
+  return runTreeSitterAdapter(ctx.adapters.php, ctx.phpSettings, ctx.workspaceId, canonicalRoot, entries);
+}
+
 export function collectSidecarDiagnostics(
   language: string,
   result: {
@@ -208,7 +271,7 @@ export function collectSidecarDiagnostics(
 }
 
 export interface SidecarLanguageSpec {
-  readonly lang: "csharp" | "python" | "go" | "rust";
+  readonly lang: "csharp" | "python" | "go" | "rust" | "java" | "kotlin" | "php";
   readonly entries: readonly InventoryEntry[];
   readonly analyzerId: string;
   readonly analyzerVersion: string;
@@ -257,167 +320,28 @@ export function buildAsyncSidecarSpecs(
       analyzerVersion: ctx.adapters.rust.version,
       runAdapter: (subset) => runRustAdapter(ctx, prepared.canonicalRoot, subset),
     },
+    {
+      lang: "java",
+      entries: prepared.javaEntries,
+      analyzerId: ctx.adapters.java.analyzerId,
+      analyzerVersion: ctx.adapters.java.version,
+      runAdapter: (subset) => runJavaAdapter(ctx, prepared.canonicalRoot, subset),
+    },
+    {
+      lang: "kotlin",
+      entries: prepared.kotlinEntries,
+      analyzerId: ctx.adapters.kotlin.analyzerId,
+      analyzerVersion: ctx.adapters.kotlin.version,
+      runAdapter: (subset) => runKotlinAdapter(ctx, prepared.canonicalRoot, subset),
+    },
+    {
+      lang: "php",
+      entries: prepared.phpEntries,
+      analyzerId: ctx.adapters.php.analyzerId,
+      analyzerVersion: ctx.adapters.php.version,
+      runAdapter: (subset) => runPhpAdapter(ctx, prepared.canonicalRoot, subset),
+    },
   ];
-}
-
-export function buildSyncRunFingerprint(
-  ctx: AdapterDispatchContext,
-  prepared: PreparedRun,
-): string {
-  return buildAnalyzerFingerprint({
-    typescript:
-      prepared.tsEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.typescript.analyzerId,
-            version: ctx.adapters.typescript.version,
-          }
-        : null,
-    csharp:
-      prepared.csEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.csharp.analyzerId,
-            version: ctx.adapters.csharp.version,
-            discovery: "sync-run-degraded",
-            refPacks: null,
-            settings: ctx.csharpSettings,
-          }
-        : null,
-    python:
-      prepared.pyEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.python.analyzerId,
-            version: ctx.adapters.python.version,
-            status: "sync-run-degraded",
-            settings: ctx.pythonSettings,
-          }
-        : null,
-    go:
-      prepared.goEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.go.analyzerId,
-            version: ctx.adapters.go.version,
-            status: "sync-run-degraded",
-            settings: ctx.goSettings,
-          }
-        : null,
-    rust:
-      prepared.rsEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.rust.analyzerId,
-            version: ctx.adapters.rust.version,
-            status: "sync-run-degraded",
-            settings: ctx.rustSettings,
-          }
-        : null,
-  });
-}
-
-export function buildAsyncRunFingerprint(
-  ctx: AdapterDispatchContext,
-  prepared: PreparedRun,
-  results: {
-    readonly csharpResult: CSharpAdapterPortResult | undefined;
-    readonly pythonResult: PythonAdapterPortResult | undefined;
-    readonly goResult: GoAdapterPortResult | undefined;
-    readonly rustResult: RustAdapterPortResult | undefined;
-  },
-): string {
-  // fp2 ref-pack keşfi: worker healthy koştuysa yanıt warnings'inden
-  // türetilir; healthy yanıtta keşif bilgisi yoksa nötr "discovery-unknown"
-  // etiketi kullanılır — worker'un VARLIĞI ile keşfin BİLİNMESİ aynı
-  // şey değildir (denetim bulgusu).
-  let discovery: RoslynDiscoveryStatus;
-  let refPacks: RoslynRefPackContext | null;
-  if (results.csharpResult === undefined || !results.csharpResult.workerAvailable) {
-    discovery = "worker-unavailable";
-    refPacks = null;
-  } else {
-    refPacks = extractRoslynRefPackContext(results.csharpResult.warnings);
-    discovery = refPacks === null ? "discovery-unknown" : "performed";
-  }
-
-  // M2: sidecar worker durumları — koşuma katılan her dilin GERÇEK
-  // worker durumu fingerprint'e yazılır (fp1 dersi: worker'ın koşup
-  // koşamadığı graph'ı değiştirir; fp bunu dürüstçe taşımalıdır).
-  const pythonStatus: WorkerRunStatus =
-    results.pythonResult === undefined
-      ? "ready"
-      : results.pythonResult.workerAvailable
-        ? "ready"
-        : "worker-unavailable";
-  const goStatus: WorkerRunStatus =
-    results.goResult === undefined
-      ? "ready"
-      : results.goResult.workerAvailable
-        ? "ready"
-        : "worker-unavailable";
-  const rustStatus: WorkerRunStatus =
-    results.rustResult === undefined
-      ? "ready"
-      : results.rustResult.workerAvailable
-        ? "ready"
-        : "worker-unavailable";
-
-  return buildAnalyzerFingerprint({
-    typescript:
-      prepared.tsEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.typescript.analyzerId,
-            version: ctx.adapters.typescript.version,
-          }
-        : null,
-    csharp:
-      prepared.csEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.csharp.analyzerId,
-            version: ctx.adapters.csharp.version,
-            discovery,
-            refPacks,
-            settings: ctx.csharpSettings,
-          }
-        : null,
-    python:
-      prepared.pyEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.python.analyzerId,
-            version: ctx.adapters.python.version,
-            status: pythonStatus,
-            settings: ctx.pythonSettings,
-          }
-        : null,
-    go:
-      prepared.goEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.go.analyzerId,
-            version: ctx.adapters.go.version,
-            status: goStatus,
-            settings: ctx.goSettings,
-          }
-        : null,
-    rust:
-      prepared.rsEntries.length > 0
-        ? {
-            analyzerId: ctx.adapters.rust.analyzerId,
-            version: ctx.adapters.rust.version,
-            status: rustStatus,
-            settings: ctx.rustSettings,
-          }
-        : null,
-  });
-}
-
-/**
- * True when a previously published `analyzerFingerprint` was written by the analyzer build and
- * settings this service would use for `prepared` (see `isFingerprintCurrent`). The no-change
- * and incremental paths reuse a snapshot or its `file_facts` only when this holds; otherwise
- * the whole workspace is analysed again by the full pipeline.
- */
-export function isPreviousFingerprintCurrent(
-  ctx: AdapterDispatchContext,
-  prepared: PreparedRun,
-  previousFingerprint: string,
-): boolean {
-  return isFingerprintCurrent(previousFingerprint, buildSyncRunFingerprint(ctx, prepared));
 }
 
 export function buildFullRunFileFactMaps(input: {
@@ -431,6 +355,9 @@ export function buildFullRunFileFactMaps(input: {
   readonly pythonResult: PythonAdapterPortResult | undefined;
   readonly goResult: GoAdapterPortResult | undefined;
   readonly rustResult: RustAdapterPortResult | undefined;
+  readonly javaResult: TreeSitterAdapterPortResult | undefined;
+  readonly kotlinResult: TreeSitterAdapterPortResult | undefined;
+  readonly phpResult: TreeSitterAdapterPortResult | undefined;
 }): Array<ReadonlyMap<string, FileFactRecord>> {
   const factMaps: Array<ReadonlyMap<string, FileFactRecord>> = [];
   if (input.prepared.tsEntries.length > 0) {
@@ -463,6 +390,9 @@ export function buildFullRunFileFactMaps(input: {
     { language: "python", entries: input.prepared.pyEntries, result: input.pythonResult },
     { language: "go", entries: input.prepared.goEntries, result: input.goResult },
     { language: "rust", entries: input.prepared.rsEntries, result: input.rustResult },
+    { language: "java", entries: input.prepared.javaEntries, result: input.javaResult },
+    { language: "kotlin", entries: input.prepared.kotlinEntries, result: input.kotlinResult },
+    { language: "php", entries: input.prepared.phpEntries, result: input.phpResult },
   ];
   for (const item of sidecarOutputs) {
     if (item.result !== undefined && item.result.workerAvailable) {

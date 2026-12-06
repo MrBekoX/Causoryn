@@ -145,7 +145,7 @@ export function runContractLayer(
 
   const hashByPath = new Map(input.entries.map((entry) => [entry.relativePath, entry.contentHash]));
   const sourceEntries = input.entries.filter((entry) =>
-    isLanguageSource(path.extname(entry.relativePath).toLowerCase()),
+    isLanguageSource(path.extname(entry.relativePath).toLowerCase(), entry.relativePath),
   );
   const raw = createRawLogger();
   let result: ContractIndexResult;

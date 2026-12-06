@@ -14,6 +14,9 @@ const L2_LANGUAGES: ReadonlySet<string> = new Set([
   "javascript",
   "csharp",
   "python",
+  "java",
+  "kotlin",
+  "php",
 ]);
 const L1_LANGUAGES: ReadonlySet<string> = new Set(["go", "rust"]);
 const ADAPTER_LANGUAGE_ORDER: ReadonlyMap<string, number> = new Map(

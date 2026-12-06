@@ -91,6 +91,21 @@ export interface RustIndexOptions {
   readonly cargoBuildTimeoutMs?: number;
 }
 
+/**
+ * Settings of a tree-sitter worker language (Java, Kotlin, PHP). Undefined fields fall back to the
+ * adapter's own resolution (bundled worker and grammar files); the effective values enter the
+ * fingerprint options hash.
+ */
+export interface TreeSitterIndexOptions {
+  readonly workerPath?: string;
+  readonly assetsDir?: string;
+  readonly requestTimeoutMs?: number;
+}
+
+export type JavaIndexOptions = TreeSitterIndexOptions;
+export type KotlinIndexOptions = TreeSitterIndexOptions;
+export type PhpIndexOptions = TreeSitterIndexOptions;
+
 export interface IndexServiceOptions {
   readonly workspaceId: string;
   readonly policy: WorkspaceAccessPolicy;
@@ -108,6 +123,12 @@ export interface IndexServiceOptions {
   readonly go?: GoIndexOptions;
   /** Rust (syn sidecar) adapter ayarları; tanımsızsa defaults (M2). */
   readonly rust?: RustIndexOptions;
+  /** Java (tree-sitter worker) adapter ayarları; tanımsızsa defaults. */
+  readonly java?: JavaIndexOptions;
+  /** Kotlin (tree-sitter worker) adapter ayarları; tanımsızsa defaults. */
+  readonly kotlin?: KotlinIndexOptions;
+  /** PHP (tree-sitter worker) adapter ayarları; tanımsızsa defaults. */
+  readonly php?: PhpIndexOptions;
   /**
    * Internal: overrides the bounds of the derived Package/Module layer (defaults:
    * `DEFAULT_MODULE_LAYER_LIMITS`). Not a tool input and not part of the analyzer fingerprint; it
@@ -361,6 +382,9 @@ export interface IndexWorkerServiceConfig {
   readonly python?: PythonIndexOptions;
   readonly go?: GoIndexOptions;
   readonly rust?: RustIndexOptions;
+  readonly java?: JavaIndexOptions;
+  readonly kotlin?: KotlinIndexOptions;
+  readonly php?: PhpIndexOptions;
   readonly tolerateConcurrentPublishRace: boolean;
   readonly hostLabel?: string;
   readonly leaseTtlMs: number;
@@ -434,7 +458,7 @@ export interface AdapterOutput {
   readonly evidence: readonly SnapshotEvidenceInput[];
 }
 
-/** prepareRun çıktısı (pipeline girdisi; M2 ile beş dil kümesi + TS/JS/package.json yapılandırmaları). */
+/** prepareRun çıktısı (pipeline girdisi; sekiz dil kümesi + TS/JS/package.json yapılandırmaları). */
 export interface PreparedRun {
   readonly canonicalRoot: string;
   readonly entries: InventoryEntry[];
@@ -446,6 +470,9 @@ export interface PreparedRun {
   readonly goEntries: InventoryEntry[];
   readonly goModEntries: InventoryEntry[];
   readonly rsEntries: InventoryEntry[];
+  readonly javaEntries: InventoryEntry[];
+  readonly kotlinEntries: InventoryEntry[];
+  readonly phpEntries: InventoryEntry[];
 }
 
 export interface ActiveBuildLeaseHandle {

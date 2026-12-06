@@ -138,12 +138,15 @@ export function createTestIndexingAdapters(): IndexingAdaptersPort {
       analyzeWorkspace: analyzeRustWorkspace,
     },
   };
-  return {
-    indexedAdapters: buildIndexedAdapters(ports),
-    ...ports,
+  const treeSitterPorts = {
     java: unavailableTreeSitterPort("java"),
     kotlin: unavailableTreeSitterPort("kotlin"),
     php: unavailableTreeSitterPort("php"),
+  };
+  return {
+    indexedAdapters: buildIndexedAdapters({ ...ports, ...treeSitterPorts }),
+    ...ports,
+    ...treeSitterPorts,
     contracts: contractIndexingPort,
   };
 }

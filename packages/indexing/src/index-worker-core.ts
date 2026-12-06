@@ -150,6 +150,9 @@ export async function runIndexWorkerTask(
       ...(payload.python === undefined ? {} : { python: payload.python }),
       ...(payload.go === undefined ? {} : { go: payload.go }),
       ...(payload.rust === undefined ? {} : { rust: payload.rust }),
+      ...(payload.java === undefined ? {} : { java: payload.java }),
+      ...(payload.kotlin === undefined ? {} : { kotlin: payload.kotlin }),
+      ...(payload.php === undefined ? {} : { php: payload.php }),
       ...(payload.tolerateConcurrentPublishRace === undefined
         ? {}
         : { tolerateConcurrentPublishRace: payload.tolerateConcurrentPublishRace }),

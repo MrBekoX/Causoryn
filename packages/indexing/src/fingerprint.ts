@@ -25,10 +25,13 @@
  *      [|python-worker@<sürüm>|pystate=<durum>|pyopts=<sha256-16>
  *       |go-worker@<sürüm>|gostate=<durum>|goopts=<sha256-16>
  *       |rust-worker@<sürüm>|ruststate=<durum>|rustopts=<sha256-16>]  (M2)
- *      |derive=<token>[+<token>...]   (derived layers, e.g. derive=contracts2+modules1; always last)
+ *      [|java-worker@<sürüm>|javastate=<durum>|javaopts=<sha256-16>
+ *       |kotlin-worker@<sürüm>|kotlinstate=<durum>|kotlinopts=<sha256-16>
+ *       |php-worker@<sürüm>|phpstate=<durum>|phpopts=<sha256-16>]  (tree-sitter languages)
+ *      |derive=<token>[+<token>...]   (derived layers, e.g. derive=contracts2+modules2; always last)
  *
  * - adapter segmentleri: koşuma katılan her dil adapter'ının id@versiyonu.
- * - M2 sidecar dil blokları (python/go/rust): ilgili dilin dosyası YOKSA
+ * - Sidecar dil blokları (python/go/rust, java/kotlin/php): ilgili dilin dosyası YOKSA
  *   blok HİÇ yazılmaz — mevcut TS+C# fingerprint'i bit-bit korunur.
  *   <lang>state: WorkerRunStatus (ready | worker-unavailable |
  *   sync-run-degraded) — worker'ın koşup koşamadığı dürüstçe taşınır
@@ -91,10 +94,12 @@ export const ANALYZER_FINGERPRINT_SCHEMA_VERSION = "fp4";
  *   `contracts2` also links the route registrations the language adapters resolved (`Endpoint` nodes
  *   with a `ROUTES_TO` handler: ASP.NET, Go, Rust, Python), so a snapshot written by `contracts1` has
  *   fewer producer edges and is re-indexed.
- * - `modules1`: the language-neutral Package/Module layer.
+ * - `modules2`: the language-neutral Package/Module layer. `modules1` read only the JavaScript,
+ *   Python, Go, Rust and .NET manifests; `modules2` also reads `pom.xml`, `build.gradle(.kts)`,
+ *   `settings.gradle(.kts)` and `composer.json`, so a snapshot written by `modules1` is re-indexed.
  * The schema version stays `fp4`: a layer token is bumped for a change of its output, not the schema.
  */
-export const DERIVED_LAYER_TOKENS: readonly string[] = ["contracts2", "modules1"];
+export const DERIVED_LAYER_TOKENS: readonly string[] = ["contracts2", "modules2"];
 
 /** The fingerprint segment of the derived layers: `derive=<token>+<token>`, tokens sorted. */
 export function derivedLayersSegment(tokens: readonly string[] = DERIVED_LAYER_TOKENS): string {
@@ -321,7 +326,23 @@ export interface RustIndexSettings {
 }
 
 /**
- * Sidecar worker tabanlı dillerin (python/go/rust; M2) koşum düzeyi
+ * IndexService'in tree-sitter worker dillerine (java/kotlin/php) GEÇTİĞİ etkin ayarlar (javaopts,
+ * kotlinopts, phpopts hash girdisi). workerPath ve assetsDir boş string = adapter'ın kendi
+ * keşfi (paketlenmiş worker ve grammar dosyaları).
+ */
+export interface TreeSitterIndexSettings {
+  readonly workerPath: string;
+  readonly assetsDir: string;
+  readonly requestTimeoutMs: number;
+  readonly responseMaxChars: number;
+}
+
+export type JavaIndexSettings = TreeSitterIndexSettings;
+export type KotlinIndexSettings = TreeSitterIndexSettings;
+export type PhpIndexSettings = TreeSitterIndexSettings;
+
+/**
+ * Sidecar worker tabanlı dillerin (python/go/rust; java/kotlin/php) koşum düzeyi
  * worker durumu — csharp refsrc etiketlerinin karşılığı:
  * - ready: worker healthy koştu, sembol katmanı üretildi.
  * - worker-unavailable: worker başlatılamadı/yanıt veremedi → L0/L1
@@ -354,6 +375,30 @@ export interface RustFingerprintContext {
   readonly settings: RustIndexSettings;
 }
 
+/** Java adapter fingerprint bağlamı. */
+export interface JavaFingerprintContext {
+  readonly analyzerId: string;
+  readonly version: string;
+  readonly status: WorkerRunStatus;
+  readonly settings: JavaIndexSettings;
+}
+
+/** Kotlin adapter fingerprint bağlamı. */
+export interface KotlinFingerprintContext {
+  readonly analyzerId: string;
+  readonly version: string;
+  readonly status: WorkerRunStatus;
+  readonly settings: KotlinIndexSettings;
+}
+
+/** PHP adapter fingerprint bağlamı. */
+export interface PhpFingerprintContext {
+  readonly analyzerId: string;
+  readonly version: string;
+  readonly status: WorkerRunStatus;
+  readonly settings: PhpIndexSettings;
+}
+
 export interface AnalyzerFingerprintInput {
   /** TS adapter segmenti; workspace'te TS yoksa null. */
   readonly typescript: { readonly analyzerId: string; readonly version: string } | null;
@@ -368,6 +413,12 @@ export interface AnalyzerFingerprintInput {
   readonly go?: GoFingerprintContext | null;
   /** Rust adapter segmenti; workspace'te .rs yoksa/tanımsızsa blok yazılmaz (M2). */
   readonly rust?: RustFingerprintContext | null;
+  /** Java adapter segmenti; workspace'te .java yoksa/tanımsızsa blok yazılmaz. */
+  readonly java?: JavaFingerprintContext | null;
+  /** Kotlin adapter segmenti; workspace'te .kt/.kts yoksa/tanımsızsa blok yazılmaz. */
+  readonly kotlin?: KotlinFingerprintContext | null;
+  /** PHP adapter segmenti; workspace'te .php yoksa/tanımsızsa blok yazılmaz. */
+  readonly php?: PhpFingerprintContext | null;
 }
 
 /** Ayarlar özeti: canonical JSON sha256 özetinin ilk 16 hex karakteri. */
@@ -408,8 +459,8 @@ function tfmDirName(tfmDir: string): string {
 /**
  * fp2 analyzerFingerprint üretir. Segment sırası sabittir: şema, TS, C#
  * (refpack, refsrc, opts), python (state, opts), go (state, opts), rust
- * (state, opts), derive. Hiç adapter koşmadıysa şema ve derive segmentleri kalır
- * ("fp4|derive=contracts2+modules1").
+ * (state, opts), java, kotlin, php (state, opts), derive. Hiç adapter koşmadıysa şema
+ * ve derive segmentleri kalır ("fp4|derive=contracts2+modules2").
  */
 export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): string {
   const segments: string[] = [ANALYZER_FINGERPRINT_SCHEMA_VERSION];
@@ -501,6 +552,45 @@ export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): strin
       })}`,
     );
   }
+  if (input.java ?? null) {
+    const java = input.java as JavaFingerprintContext;
+    segments.push(`${java.analyzerId}@${java.version}`);
+    segments.push(`javastate=${java.status}`);
+    segments.push(
+      `javaopts=${workerSettingsHash({
+        workerPath: java.settings.workerPath,
+        assetsDir: java.settings.assetsDir,
+        requestTimeoutMs: java.settings.requestTimeoutMs,
+        responseMaxChars: java.settings.responseMaxChars,
+      })}`,
+    );
+  }
+  if (input.kotlin ?? null) {
+    const kotlin = input.kotlin as KotlinFingerprintContext;
+    segments.push(`${kotlin.analyzerId}@${kotlin.version}`);
+    segments.push(`kotlinstate=${kotlin.status}`);
+    segments.push(
+      `kotlinopts=${workerSettingsHash({
+        workerPath: kotlin.settings.workerPath,
+        assetsDir: kotlin.settings.assetsDir,
+        requestTimeoutMs: kotlin.settings.requestTimeoutMs,
+        responseMaxChars: kotlin.settings.responseMaxChars,
+      })}`,
+    );
+  }
+  if (input.php ?? null) {
+    const php = input.php as PhpFingerprintContext;
+    segments.push(`${php.analyzerId}@${php.version}`);
+    segments.push(`phpstate=${php.status}`);
+    segments.push(
+      `phpopts=${workerSettingsHash({
+        workerPath: php.settings.workerPath,
+        assetsDir: php.settings.assetsDir,
+        requestTimeoutMs: php.settings.requestTimeoutMs,
+        responseMaxChars: php.settings.responseMaxChars,
+      })}`,
+    );
+  }
   // Last, and never ignored by `isFingerprintCurrent`: the derived layers (contract index, module
   // layer) are part of the snapshot's content, not of the workers' run state.
   segments.push(derivedLayersSegment());
@@ -514,6 +604,9 @@ const RUN_STATE_SEGMENT_PREFIXES: readonly string[] = [
   "pystate=",
   "gostate=",
   "ruststate=",
+  "javastate=",
+  "kotlinstate=",
+  "phpstate=",
 ];
 
 /**

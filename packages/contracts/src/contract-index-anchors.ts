@@ -60,11 +60,13 @@ const TEST_FILE_PATTERNS: readonly RegExp[] = [
 ];
 
 /**
- * JVM/.NET naming (`OrderTest.cs`, `OrderTests.java`, `Tests.kt`): matched against the ORIGINAL
- * case so the capital `T` is the word boundary; `Latest.cs`, `Contest.java` and `Protest.kt`
- * merely end in "test" and are production files.
+ * JVM/.NET/PHPUnit naming (`OrderTest.cs`, `OrderTests.java`, `Tests.kt`, `OrderTest.php`): matched
+ * against the ORIGINAL case so the capital `T` is the word boundary; `Latest.cs`, `Contest.java`,
+ * `Protest.kt` and `Latest.php` merely end in "test" and are production files. Only the extension
+ * is compared case-insensitively (the index analyzes `.PHP` files too).
  */
-const CAMEL_CASE_TEST_FILE = /Tests?\.(?:cs|java|kt)$/u;
+const CAMEL_CASE_TEST_FILE = /Tests?\.(?:cs|java|kt|php)$/u;
+const FILE_EXTENSION = /\.[^.]*$/u;
 
 const PYTHON_IMPORT_LINE = /^[ \t]*from[ \t]+[\w.]+[ \t]+import\b/iu;
 const SQL_STATEMENT_KEYWORD = /\b(?:select|insert|update|delete|merge)\b/iu;
@@ -77,7 +79,9 @@ export function isTestSourcePath(relativePath: string): boolean {
   if (segments.slice(0, -1).some((segment) => TEST_DIRECTORIES.has(segment))) return true;
   return (
     TEST_FILE_PATTERNS.some((pattern) => pattern.test(base)) ||
-    CAMEL_CASE_TEST_FILE.test(original[original.length - 1] ?? "")
+    CAMEL_CASE_TEST_FILE.test(
+      (original[original.length - 1] ?? "").replace(FILE_EXTENSION, (extension) => extension.toLowerCase()),
+    )
   );
 }
 

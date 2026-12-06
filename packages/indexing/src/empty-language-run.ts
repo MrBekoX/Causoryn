@@ -19,7 +19,7 @@ import { ModuleLayerCollector } from "./module-layer.js";
  */
 
 export const NO_ANALYZABLE_SOURCES_WARNING =
-  "the workspace contains no analyzable TypeScript/TSX/C#/Python/Go/Rust sources; coverage is zero (published as partial)";
+  "the workspace contains no analyzable TypeScript/TSX/C#/Python/Go/Rust/Java/Kotlin/PHP sources; coverage is zero (published as partial)";
 
 export interface EmptyLanguageRunInput {
   readonly publisher: BuildPublisher;
