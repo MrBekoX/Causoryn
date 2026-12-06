@@ -92,12 +92,25 @@ export {
   PREFLIGHT_MANIFEST_STORE_LIMIT,
   PreflightManifestStore,
 } from "./preflight-store.js";
-export { createCausorynMcpServer } from "./server.js";
+export {
+  buildCausorynMcpServer,
+  createCausorynMcpServer,
+  createCausorynServerFactory,
+  createServerRuntime,
+} from "./runtime/server-runtime.js";
+export type {
+  CausorynServerRuntime,
+  ConnectionInfo,
+  ResolvedToolSetup,
+} from "./runtime/server-runtime.js";
 export { CALL_LIMIT_MAXIMA, DEFAULT_CALL_LIMITS } from "./call-limiter.js";
 export type { CallLimits } from "./call-limiter.js";
 export type {
   BeforeToolCallContext,
+  BeforeToolCallOutcome,
+  ConnectionEra,
   CreateCausorynServerOptions,
+  ListedRoot,
   OutputSchemaProfile,
 } from "./server.js";
 export {

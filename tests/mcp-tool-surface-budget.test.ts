@@ -1043,7 +1043,7 @@ describe("Task 2.5 (MCP side) — Non-Blocking Warm/Cold Calls & notifications/p
       "utf8",
     );
     expect(cliStdioSrc).toMatch(
-      /if\s*\(\s*beforeToolCallHook\s*!==\s*undefined\s*\)\s*\{\s*await\s+beforeToolCallHook\s*\(\s*toolName\s*,\s*hookContext\s*\)\s*;\s*return\s*;\s*\}/,
+      /if\s*\(\s*beforeToolCallHook\s*!==\s*undefined\s*\)\s*\{\s*return\s+(?:await\s+)?beforeToolCallHook\s*\(\s*toolName\s*,\s*hookContext\s*\)\s*;\s*\}/,
     );
   });
 

@@ -1,44 +1,35 @@
-import { McpServer } from "@modelcontextprotocol/server";
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import {
+  CLIENT_CAPABILITIES_META_KEY,
+  inputRequired,
+  inputResponse,
+  type CallToolResult,
+  type InputRequiredResult,
+  type McpServer,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
 import { isHistoryAnalysisTool, toolCallBudgetMs } from "./call-budgets.js";
-import { CallLimiter, DEFAULT_CALL_LIMITS } from "./call-limiter.js";
 import { CallCancelledError, runWithCallScope, throwIfCallCancelled } from "./call-scope.js";
 import type { CausorynContext } from "./context.js";
 import { buildEnvelope, errorEnvelope, type Envelope } from "./envelope.js";
 import { CausorynToolError } from "./errors.js";
-import { buildServerInstructions } from "./server-instructions.js";
-import { buildCoreDiscoveryRegistrations } from "./server-registrations-core.js";
-import { buildInsightsRegistrations } from "./server-registrations-insights.js";
-import { buildWikiNotesRegistrations } from "./server-registrations-wiki-notes.js";
-import { buildWorkflowExtensionRegistrations } from "./server-registrations-workflow.js";
+import type { ConnectionInfo, CausorynServerRuntime } from "./runtime/server-runtime.js";
 import {
   activeIndexingJobOf,
   DEFAULT_INDEX_RETRY_AFTER_MS,
   type BeforeToolCallContext,
-  type CreateCausorynServerOptions,
-  type OutputSchemaProfile,
-  type ToolRegistration,
+  type ConnectionEra,
+  type ListedRoot,
 } from "./server-types.js";
-import {
-  CORE_TOOL_NAMES,
-  DEPRECATED_TOOL_REPLACEMENTS,
-  HISTORY_TOOL_NAMES,
-  INSIGHTS_TOOL_NAMES,
-  SERVER_NAME,
-  SERVER_VERSION,
-  TOOL_NAMES,
-  TOOL_PROFILES,
-  WIKI_TOOL_NAMES,
-  type ToolProfile,
-} from "./version.js";
+import { DEPRECATED_TOOL_REPLACEMENTS } from "./version.js";
 
 export type {
   BeforeToolCallContext,
+  BeforeToolCallOutcome,
+  ConnectionEra,
   CreateCausorynServerOptions,
+  ListedRoot,
   OutputSchemaProfile,
 } from "./server-types.js";
-
-const DEFAULT_SERVER_INDEX_WAIT_MS = 15_000;
 
 const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
   "causoryn_status",
@@ -47,44 +38,14 @@ const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
   "causoryn_refresh_index",
 ]);
 
-const TOOL_PROFILE_SET: ReadonlySet<string> = new Set<string>(TOOL_PROFILES);
+/** The key a roots request carries in `inputRequests` and a retried call in `inputResponses`. */
+const ROOTS_INPUT_KEY = "roots";
 
 function envelopeResult(envelope: Envelope): CallToolResult {
   return {
     content: [{ type: "text", text: JSON.stringify(envelope) }],
     structuredContent: envelope,
   };
-}
-
-function normalizeProfiles(
-  raw: ToolProfile | string | readonly ToolProfile[] | undefined,
-): readonly ToolProfile[] {
-  if (raw === undefined) {
-    return ["core"];
-  }
-  const tokens = Array.isArray(raw)
-    ? raw
-    : String(raw)
-        .split(",")
-        .map((part) => part.trim())
-        .filter((part) => part.length > 0);
-  if (tokens.length === 0) {
-    return ["core"];
-  }
-  const out: ToolProfile[] = [];
-  const seen = new Set<string>();
-  for (const token of tokens) {
-    if (!TOOL_PROFILE_SET.has(token)) {
-      throw new Error(
-        `Invalid toolProfile "${token}"; valid profiles: ${TOOL_PROFILES.join(", ")}`,
-      );
-    }
-    if (!seen.has(token)) {
-      seen.add(token);
-      out.push(token as ToolProfile);
-    }
-  }
-  return out;
 }
 
 interface ToolCallPinning {
@@ -112,99 +73,59 @@ function withAppendedWarning(envelope: Envelope, warning: string): Envelope {
   });
 }
 
-function resolveProfileToolNames(profiles: readonly ToolProfile[]): readonly string[] {
-  if (profiles.includes("full")) {
-    // Full profile registers all 29 legacy tools plus the 3 consolidated aliases (32 total),
-    // plus the 2 insights tools (34 with insights).
-    const fullSet = new Set<string>(TOOL_NAMES);
-    const out: string[] = [...TOOL_NAMES];
-    for (const name of [...CORE_TOOL_NAMES, ...INSIGHTS_TOOL_NAMES]) {
-      if (!fullSet.has(name)) {
-        fullSet.add(name);
-        out.push(name);
-      }
-    }
-    return out;
+/**
+ * Whether the client declared the roots capability. A 2026-07-28 client repeats
+ * its capabilities in every request's envelope; a 2025 client declared them once
+ * in the initialize handshake, which the connected server instance remembers.
+ */
+function clientDeclaresRoots(server: McpServer, ctx: ServerContext, era: ConnectionEra): boolean {
+  if (era === "legacy") {
+    return Boolean(server.server.getClientCapabilities()?.roots);
   }
-  const out: string[] = [...CORE_TOOL_NAMES];
-  const seen = new Set<string>(out);
-  const extensions: ReadonlyArray<readonly [ToolProfile, readonly string[]]> = [
-    ["wiki", WIKI_TOOL_NAMES],
-    ["history", HISTORY_TOOL_NAMES],
-    ["insights", INSIGHTS_TOOL_NAMES],
-  ];
-  for (const [profile, names] of extensions) {
-    if (!profiles.includes(profile)) continue;
-    for (const name of names) {
-      if (!seen.has(name)) {
-        seen.add(name);
-        out.push(name);
-      }
-    }
-  }
-  return out;
-}
-
-function buildAllRegistrations(
-  context: CausorynContext,
-  options: {
-    readonly isFullProfile: boolean;
-    readonly activeToolNames: readonly string[];
-  },
-): ReadonlyMap<string, ToolRegistration> {
-  const registrations: ToolRegistration[] = [
-    ...buildCoreDiscoveryRegistrations(context, { activeToolNames: options.activeToolNames }),
-    ...buildWorkflowExtensionRegistrations(context, { isFullProfile: options.isFullProfile }),
-    ...buildWikiNotesRegistrations(context),
-    ...buildInsightsRegistrations(context),
-  ];
-  const byName = new Map<string, ToolRegistration>();
-  for (const reg of registrations) {
-    byName.set(reg.name, reg);
-  }
-  return byName;
+  const envelope: Readonly<Record<string, unknown>> | undefined = ctx.mcpReq.envelope;
+  const declared = envelope?.[CLIENT_CAPABILITIES_META_KEY];
+  if (typeof declared !== "object" || declared === null) return false;
+  return Boolean((declared as { readonly roots?: unknown }).roots);
 }
 
 /**
- * Binds CausorynContext to an MCP McpServer using the selected tool profile
- * (defaults to `core` with 11 lean consolidated tools and `outputSchemaProfile: "omit"`).
+ * The roots a retried call carries, in the shape the hook receives. The entries
+ * are untrusted client data: only well-formed ones are passed on, and the hook's
+ * owner still validates each of them before it authorizes anything.
  */
-export function createCausorynMcpServer(
-  context: CausorynContext,
-  options: CreateCausorynServerOptions = {},
-): McpServer {
-  const outputSchemaProfile: OutputSchemaProfile = options.outputSchemaProfile ?? "omit";
-  const profiles = normalizeProfiles(options.toolProfile ?? context.config.toolProfile ?? "core");
-  const isFullProfile = profiles.includes("full");
-  const activeToolNames = resolveProfileToolNames(profiles);
-  const allRegistrations = buildAllRegistrations(context, {
-    isFullProfile,
-    activeToolNames,
-  });
+function rootsAnswerOf(ctx: ServerContext): BeforeToolCallContext["rootsAnswer"] {
+  const view = inputResponse(ctx.mcpReq.inputResponses, ROOTS_INPUT_KEY);
+  if (view.kind !== "roots") return undefined;
+  const roots: ListedRoot[] = [];
+  for (const entry of view.roots) {
+    if (typeof entry !== "object" || entry === null || typeof entry.uri !== "string") continue;
+    roots.push(typeof entry.name === "string" ? { uri: entry.uri, name: entry.name } : { uri: entry.uri });
+  }
+  return { roots };
+}
 
-  const server = new McpServer(
-    { name: SERVER_NAME, version: SERVER_VERSION },
-    {
-      capabilities: { tools: {} },
-      instructions: buildServerInstructions(activeToolNames, {
-        liveWatch: options.liveWatch === true,
-      }),
-    },
-  );
-  const callLimits = options.callLimits ?? DEFAULT_CALL_LIMITS;
-  const indexWaitMs = options.indexWaitTimeoutMs ?? DEFAULT_SERVER_INDEX_WAIT_MS;
-  const limiter = new CallLimiter(callLimits, { logger: context.logger });
+/**
+ * Registers the profile's tools on one server instance. Every instance gets its
+ * own handlers, but all of them close over the same runtime: the call limiter,
+ * the before-call hook and the context are shared by every connection.
+ */
+export function registerCausorynTools(
+  server: McpServer,
+  runtime: CausorynServerRuntime,
+  connection: ConnectionInfo,
+): void {
+  const { context, options, limiter, setup } = runtime;
+  const { outputSchemaProfile, indexWaitMs, callLimits } = setup;
 
-  for (const name of activeToolNames) {
-    const registration = allRegistrations.get(name);
+  for (const name of setup.activeToolNames) {
+    const registration = setup.registrations.get(name);
     if (registration === undefined) continue;
     const deprecatedReplacement = DEPRECATED_TOOL_REPLACEMENTS[registration.name];
     const effectiveDescription =
-      isFullProfile && deprecatedReplacement !== undefined
+      setup.isFullProfile && deprecatedReplacement !== undefined
         ? `${registration.description} (Deprecated: use ${deprecatedReplacement})`
         : registration.description;
 
-    /* @mcp-codemod-error Could not verify `inputSchema` is a schema object. Raw shapes are deprecated in v2 — pass a Standard Schema object (e.g. z.object({ … })); no change is needed if it already is one. */
     server.registerTool(
       registration.name,
       {
@@ -221,9 +142,13 @@ export function createCausorynMcpServer(
 
         // The whole call (queue wait, index wait, handler) runs under the server-wide
         // limiter; `callSignal` aborts on client cancel, connection close or budget expiry.
-        const runCall = async (callSignal: AbortSignal): Promise<CallToolResult> => {
+        const runCall = async (callSignal: AbortSignal): Promise<CallToolResult | InputRequiredResult> => {
+          const rootsAnswer = rootsAnswerOf(ctx);
           const hookContext: BeforeToolCallContext = {
             toolName: registration.name,
+            era: connection.era,
+            clientDeclaresRoots: clientDeclaresRoots(server, ctx, connection.era),
+            ...(rootsAnswer === undefined ? {} : { rootsAnswer }),
             ...(progressToken === undefined ? {} : { progressToken }),
             ...(ctx.mcpReq._meta === undefined ? {} : { meta: ctx.mcpReq._meta }),
             signal: callSignal,
@@ -245,7 +170,15 @@ export function createCausorynMcpServer(
             },
           };
           if (options.beforeToolCall !== undefined) {
-            await options.beforeToolCall(registration.name, hookContext);
+            const outcome = await options.beforeToolCall(registration.name, hookContext);
+            // The hook may ask for the client's roots once. A hook that asks again after
+            // it was answered is ignored, so a client cannot be kept in a retry loop.
+            if (outcome !== undefined && outcome.kind === "need_roots" && rootsAnswer === undefined) {
+              throwIfCallCancelled(callSignal);
+              return inputRequired({
+                inputRequests: { [ROOTS_INPUT_KEY]: inputRequired.listRoots() },
+              });
+            }
           } else if (
             !NON_BLOCKING_BOOT_TOOLS.has(registration.name) &&
             context.waitForInitialIndex !== undefined
@@ -377,5 +310,4 @@ export function createCausorynMcpServer(
       },
     );
   }
-  return server;
 }

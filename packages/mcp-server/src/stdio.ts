@@ -1,11 +1,12 @@
-import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createCausorynContext, type CausorynContext } from "./context.js";
+import { bindStdioLifecycle, reportStdioError } from "./runtime/process-lifecycle.js";
+import { createCausorynServerFactory, createServerRuntime } from "./runtime/server-runtime.js";
 import {
   parseMcpCliArgs,
   resolveMcpServerSettings,
   type McpServerSettings,
 } from "./runtime-cli.js";
-import { createCausorynMcpServer } from "./server.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
 /**
@@ -62,25 +63,23 @@ function main(): void {
     process.exit(2); // never döner; context akış aşağısında tanımlıdır
   }
 
-  const server = createCausorynMcpServer(context, {
+  const runtime = createServerRuntime(context, {
     outputSchemaProfile: settings.outputSchemaProfile,
     toolProfile: settings.toolProfile,
     indexWaitTimeoutMs: settings.indexWaitTimeoutMs,
     callLimits: settings.callLimits,
     liveWatch: settings.liveWatch,
   });
-  server
-    .connect(new StdioServerTransport())
-    .then(() => {
-      // Hazır logu: yalnızca stderr (stdout-safi testi bu satırı bekler).
-      context.logger(`causoryn mcp server ready (${SERVER_NAME}@${SERVER_VERSION})`);
-    })
-    .catch((error: unknown) => {
-      console.error(
-        `[causoryn] failed to start the stdio transport: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      process.exit(1);
-    });
+  // The factory serves both protocol eras; the 2025 handshake stays enabled.
+  const handle = serveStdio(createCausorynServerFactory(runtime), {
+    legacy: "serve",
+    onerror: reportStdioError,
+  });
+  bindStdioLifecycle(handle, () => {
+    context.close();
+  });
+  // Hazır logu: yalnızca stderr (stdout-safi testi bu satırı bekler).
+  context.logger(`causoryn mcp server ready (${SERVER_NAME}@${SERVER_VERSION})`);
 }
 
 main();
