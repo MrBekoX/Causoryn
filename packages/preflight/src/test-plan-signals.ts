@@ -5,6 +5,7 @@ import type {
   SnapshotGraph,
 } from "@causoryn/domain";
 
+import { cmp, filePathOf } from "./graph-order.js";
 import {
   MATCH_LEVEL_STRENGTH,
   type RawSignal,
@@ -14,10 +15,6 @@ import {
   type TestPlanSymbolRef,
   type TestPlanTruncatedBy,
 } from "./test-plan-types.js";
-
-export function cmp(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
 
 /** Güç sıralaması: verified en güçlü, unresolved en zayıf (TŞ §13). */
 const RESOLUTION_STRENGTH: Readonly<Record<Resolution, number>> = {
@@ -71,13 +68,6 @@ function changedFileBase(path: string): string {
 function lastSegment(qualifiedName: string): string {
   const idx = qualifiedName.lastIndexOf(".");
   return idx === -1 ? qualifiedName : qualifiedName.slice(idx + 1);
-}
-
-/** File node'unun yol karşılığı (TS adapter convention'ı önceliklidir). */
-export function filePathOf(node: GraphNode): string {
-  return node.qualifiedName.includes("/")
-    ? node.qualifiedName
-    : (node.location?.relativePath ?? node.qualifiedName);
 }
 
 function toEdgeRef(edge: GraphEdge): TestPlanEdgeRef {

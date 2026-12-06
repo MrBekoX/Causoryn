@@ -1,6 +1,7 @@
 import {
   buildPreflightManifest,
   deriveTestPlan as deriveTestPlanCore,
+  PREFLIGHT_MANIFEST_LIMITS,
   type PreflightManifest,
   type TestPlanResult,
 } from "@causoryn/preflight";
@@ -21,6 +22,7 @@ import {
   TestPlanDataSchema,
   testPlanIdOf,
 } from "./derive-test-plan.js";
+import { hasContractIndex } from "./contract-index.js";
 import { runPreflight } from "./errors.js";
 
 export const PreflightChangeInputSchema = z.strictObject({
@@ -69,6 +71,23 @@ const PreflightManifestDataSchema = z.strictObject({
       status: z.enum(["at_risk", "backward_safe", "unknown"]),
       classification: ContractClassificationSchema,
       summary: z.string().optional(),
+      relation: z.enum(["produces", "consumes", "defines"]).optional(),
+      contractName: z.string().optional(),
+      resolution: z.enum(["verified", "heuristic"]).optional(),
+      counterparts: z
+        .array(
+          z.strictObject({
+            nodeId: z.string(),
+            kind: z.string(),
+            qualifiedName: z.string(),
+            relativePath: z.string().optional(),
+            relation: z.enum(["produces", "consumes"]),
+            resolution: z.enum(["verified", "heuristic"]),
+          }),
+        )
+        .max(PREFLIGHT_MANIFEST_LIMITS.maxCounterparts)
+        .optional(),
+      counterpartsOmitted: z.number().int().positive().optional(),
     }),
   ),
   testPlanId: z.string().optional(),
@@ -129,13 +148,11 @@ export async function preflightChange(
       "test plan not derived (includeTestPlan=false); no testPlanId is attached to the manifest",
     );
   }
-  if (input.includeContracts === false) {
+  // includeContracts=false: the core reports it. Otherwise the core derives the contract links of
+  // the targets from the index; only the host knows whether the snapshot HAS a contract index.
+  if (input.includeContracts !== false && !hasContractIndex(read.snapshot.meta.analyzerFingerprint)) {
     hostLimitations.push(
-      "contract check not requested (includeContracts=false); contractChecks left empty",
-    );
-  } else {
-    hostLimitations.push(
-      "no contract check record derived: the preflight input has no contract version pair (contractChecks is empty; use causoryn_check_contracts or causoryn_detect_contract_drift to evaluate contracts)",
+      "base snapshot has no contract index: it was indexed before the contract layer, so contractChecks cannot list contract links (re-index the workspace)",
     );
   }
 
@@ -204,6 +221,9 @@ export async function preflightChange(
       contractChecks: manifest.contractChecks.map((check) => ({
         ...check,
         ...(check.summary === undefined ? {} : { summary: check.summary }),
+        ...(check.counterparts === undefined
+          ? {}
+          : { counterparts: check.counterparts.map((counterpart) => ({ ...counterpart })) }),
       })),
       ...(manifest.testPlanId === undefined ? {} : { testPlanId: manifest.testPlanId }),
       requiresDisambiguation: manifest.requiresDisambiguation,

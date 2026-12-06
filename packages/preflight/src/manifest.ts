@@ -1,12 +1,15 @@
+import { isNameResolvableNode, type GraphNode, type SnapshotGraph } from "@causoryn/domain";
 import {
-  canonicalJson,
-  isNameResolvableNode,
-  type GraphNode,
-  type SnapshotGraph,
-} from "@causoryn/domain";
-import { analyzeImpact, type ImpactAffectedNode } from "@causoryn/graph";
+  analyzeImpact,
+  resolveImpactLimits,
+  type ImpactAffectedNode,
+  type ImpactResult,
+} from "@causoryn/graph";
 
+import { pathsHoldingContracts, scanContracts } from "./contract-links.js";
 import { PreflightError } from "./errors.js";
+import { cmp, filePathOf } from "./graph-order.js";
+import { assembleContractChecks } from "./manifest-contracts.js";
 import { computePreflightManifestId } from "./manifest-serialization.js";
 import {
   PREFLIGHT_MANIFEST_DEFAULTS,
@@ -16,6 +19,8 @@ import {
   type PreflightContractCheck,
   type PreflightContractCheckInput,
   type PreflightContractClassification,
+  type PreflightContractCounterpart,
+  type PreflightContractRelation,
   type PreflightContractStatus,
   type PreflightDisambiguationCandidate,
   type PreflightDisambiguationEntry,
@@ -26,6 +31,7 @@ import {
   type PreflightManifestInput,
   type PreflightSourceRevision,
 } from "./manifest-types.js";
+import { requireNonBlankString } from "./manifest-validation.js";
 
 /**
  * causoryn_preflight_change manifest çekirdeği — sprint-5 D4.
@@ -44,6 +50,8 @@ export type {
   PreflightContractCheck,
   PreflightContractCheckInput,
   PreflightContractClassification,
+  PreflightContractCounterpart,
+  PreflightContractRelation,
   PreflightContractStatus,
   PreflightDisambiguationCandidate,
   PreflightDisambiguationEntry,
@@ -55,40 +63,28 @@ export type {
   PreflightSourceRevision,
 };
 
-const CLASSIFICATION_SET: ReadonlySet<string> = new Set([
-  "backward-safe",
-  "risk",
-  "breaking_candidate",
-  "unknown",
-]);
+/** The part of the impact analysis the manifest reads. */
+type ImpactView = Pick<
+  ImpactResult,
+  "targets" | "unresolvedTargets" | "affectedNodes" | "rationales"
+>;
 
-/** TŞ §10.3 status eşlemesi (deterministik; kaynak sınıflama korunur). */
-function statusOf(
-  classification: PreflightContractClassification,
-): PreflightContractStatus {
-  switch (classification) {
-    case "backward-safe":
-      return "backward_safe";
-    case "unknown":
-      return "unknown";
-    case "risk":
-    case "breaking_candidate":
-      return "at_risk";
-  }
-}
-
-function cmp(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function requireNonBlankString(field: string, value: unknown): string {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new PreflightError(
-      "preflight/invalid-input",
-      `${field} must not be empty or blank: ${String(value)}`,
-    );
-  }
-  return value;
+/**
+ * The impact view of a spec-only target: there is no code node to walk from, so no analysis runs.
+ * The input limits are still resolved by the rule `analyzeImpact` uses (one definition), so the
+ * same request is accepted, rejected or clamped whether or not its target is a spec. What the
+ * rationale says depends on what the manifest holds: the defined contracts are listed only when
+ * contract checks were requested.
+ */
+function specOnlyImpact(input: PreflightManifestInput): ImpactView {
+  const rationales: string[] = [];
+  resolveImpactLimits(input.impactLimits ?? {}, rationales);
+  rationales.push(
+    input.includeContracts === false
+      ? "the target files are contract specs without a code node: no impact analysis ran; contract check was not requested, so the contracts they define are not listed"
+      : "the target files are contract specs without a code node: no impact analysis ran; the contracts they define are listed in contractChecks (relation defines)",
+  );
+  return { targets: [], unresolvedTargets: [], affectedNodes: [], rationales };
 }
 
 function requireLimit(
@@ -111,13 +107,6 @@ function requireLimit(
     return ceiling;
   }
   return requested;
-}
-
-/** File node'unun yol karşılığı (test-plan.ts filePathOf konvansiyonu). */
-function filePathOf(node: GraphNode): string {
-  return node.qualifiedName.includes("/")
-    ? node.qualifiedName
-    : (node.location?.relativePath ?? node.qualifiedName);
 }
 
 /**
@@ -266,31 +255,36 @@ export function buildPreflightManifest(
     }
   }
   const matchedFileNodes: GraphNode[] = [];
+  const pathsWithoutFileNode: string[] = [];
   for (const authorized of authorizedPaths) {
     const node = fileNodeByPath.get(authorized);
-    if (node === undefined) {
-      limitations.push(
-        `changed file is not in the snapshot: "${authorized}" has no matching File node, so no candidates can be produced (nothing is guessed)`,
-      );
-    } else {
-      matchedFileNodes.push(node);
-    }
+    if (node === undefined) pathsWithoutFileNode.push(authorized);
+    else matchedFileNodes.push(node);
   }
   matchedFileNodes.sort((a, b) => cmp(a.id, b.id));
 
-  // 7) Etki analizi: packages/graph analyzeImpact YENİDEN KULLANILIR.
-  const impact = analyzeImpact(snapshot, {
-    targets: [...uniqueSymbols, ...matchedFileNodes.map((node) => node.id)],
-    ...(input.impactLimits?.maxDepth === undefined
-      ? {}
-      : { maxDepth: input.impactLimits.maxDepth }),
-    ...(input.impactLimits?.maxPaths === undefined
-      ? {}
-      : { maxPaths: input.impactLimits.maxPaths }),
-    ...(input.impactLimits?.maxNodes === undefined
-      ? {}
-      : { maxNodes: input.impactLimits.maxNodes }),
-  });
+  // 7) Etki analizi: packages/graph analyzeImpact YENİDEN KULLANILIR. İstisna: tek hedef,
+  //    kontrat içeren bir spec dosyasıdır (File node'u yok) → analiz edilecek kod düğümü yoktur;
+  //    spec'in tanımladığı kontratlar contractChecks'te `defines` olarak listelenir.
+  //    Karar includeContracts'tan bağımsızdır: aynı girdi bayrağa göre hata/başarı vermez.
+  const contractScan = scanContracts(snapshot);
+  const specPaths = pathsHoldingContracts(contractScan, authorizedPaths);
+  const impactTargets = [...uniqueSymbols, ...matchedFileNodes.map((node) => node.id)];
+  const specOnlyTarget = impactTargets.length === 0 && specPaths.size > 0;
+  const impact: ImpactView = specOnlyTarget
+    ? specOnlyImpact(input)
+    : analyzeImpact(snapshot, {
+        targets: impactTargets,
+        ...(input.impactLimits?.maxDepth === undefined
+          ? {}
+          : { maxDepth: input.impactLimits.maxDepth }),
+        ...(input.impactLimits?.maxPaths === undefined
+          ? {}
+          : { maxPaths: input.impactLimits.maxPaths }),
+        ...(input.impactLimits?.maxNodes === undefined
+          ? {}
+          : { maxNodes: input.impactLimits.maxNodes }),
+      });
 
   // 8) identifiedTargets: sembol kökleri (origin=symbol) + dosya kökleri (origin=file).
   const matchedFileIds = new Set(matchedFileNodes.map((node) => node.id));
@@ -341,52 +335,35 @@ export function buildPreflightManifest(
   }
   const requiresDisambiguation = candidateTargets.length > 0;
 
-  // 11) contractChecks: D2/D3 kayıtları → TŞ §10.3 status eşlemesi.
-  const contractChecks: PreflightContractCheck[] = [];
+  // 11) contractChecks: çağıranın kayıtları → TŞ §10.3 status eşlemesi + hedeflerin
+  //     kontrat bağlantıları (hükümsüz: classification/status hep "unknown").
+  let contractChecks: PreflightContractCheck[] = [];
   if (input.includeContracts === false) {
     limitations.push(
       "contract check not requested (includeContracts=false); contractChecks left empty",
     );
   } else {
-    const seenChecks = new Set<string>();
-    for (const check of input.contractChecks ?? []) {
-      const contractId = requireNonBlankString("contractChecks.contractId", check.contractId);
-      if (
-        typeof check.classification !== "string" ||
-        !CLASSIFICATION_SET.has(check.classification)
-      ) {
-        throw new PreflightError(
-          "preflight/invalid-input",
-          `contractChecks.classification is invalid (${contractId}): ${String(check.classification)}; expected one of: backward-safe|risk|breaking_candidate|unknown`,
-        );
-      }
-      const classification = check.classification as PreflightContractClassification;
-      if (typeof check.summary !== "undefined") {
-        requireNonBlankString(`contractChecks.summary (${contractId})`, check.summary);
-      }
-      const mapped: PreflightContractCheck = {
-        contractId,
-        status: statusOf(classification),
-        classification,
-        ...(check.summary === undefined ? {} : { summary: check.summary }),
-      };
-      const dedupeKey = canonicalJson([
-        mapped.contractId,
-        mapped.classification,
-        mapped.summary ?? null,
-      ]);
-      if (!seenChecks.has(dedupeKey)) {
-        seenChecks.add(dedupeKey);
-        contractChecks.push(mapped);
-      }
-    }
-    contractChecks.sort((a, b) => {
-      const idGap = cmp(a.contractId, b.contractId);
-      if (idGap !== 0) return idGap;
-      const classGap = cmp(a.classification, b.classification);
-      if (classGap !== 0) return classGap;
-      return cmp(a.summary ?? "", b.summary ?? "");
-    });
+    contractChecks = assembleContractChecks(
+      {
+        snapshot,
+        scan: contractScan,
+        targets: identifiedTargets,
+        authorizedPaths,
+        callerChecks: input.contractChecks,
+      },
+      limitations,
+    );
+  }
+
+  // A target file the snapshot has no File node for: honest limitation, unless the path is a spec
+  // whose contracts ARE listed (the target then DEFINES them). With contract check off nothing
+  // is listed for the path, so the note that names it stays.
+  const specPathsListed = input.includeContracts === false ? new Set<string>() : specPaths;
+  for (const missing of pathsWithoutFileNode) {
+    if (specPathsListed.has(missing)) continue;
+    limitations.push(
+      `changed file is not in the snapshot: "${missing}" has no matching File node, so no candidates can be produced (nothing is guessed)`,
+    );
   }
 
   // 12) testPlanId: D6 çıktısına referans — aynen taşınır.
