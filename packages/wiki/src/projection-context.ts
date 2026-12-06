@@ -43,6 +43,8 @@ export const CONTRACT_NODE_KINDS: readonly string[] = [
 /** component/symbol sayfaları için sabit üst sınır (WP4 / B12; kenar derecesine göre seçilir). */
 export const WIKI_COMPONENT_PAGE_LIMIT = 300;
 export const WIKI_SYMBOL_PAGE_LIMIT = 300;
+/** Module pages (the derived Package/Module layer); the modules with the most files are kept. */
+export const WIKI_MODULE_PAGE_LIMIT = 500;
 
 export const WIKI_CHILD_PAGE_SOURCES: readonly {
   readonly categoryKey: string;
@@ -50,8 +52,19 @@ export const WIKI_CHILD_PAGE_SOURCES: readonly {
   readonly pageKind: WikiPageKind;
   /** Verilirse en fazla bu kadar sayfa üretilir (derece sıralı, deterministik). */
   readonly maxPages?: number;
+  /**
+   * Which nodes survive `maxPages`: `degree` (default) keeps the most connected ones, `files`
+   * the ones that contain the most File nodes (modules). Ties break by name, then id.
+   */
+  readonly rankBy?: "degree" | "files";
 }[] = [
-  { categoryKey: "projects-modules", kinds: ["Module"], pageKind: "module" },
+  {
+    categoryKey: "projects-modules",
+    kinds: ["Module"],
+    pageKind: "module",
+    maxPages: WIKI_MODULE_PAGE_LIMIT,
+    rankBy: "files",
+  },
   {
     categoryKey: "projects-modules",
     kinds: ["Class", "Interface", "Type"],
