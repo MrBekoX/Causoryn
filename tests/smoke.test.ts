@@ -147,7 +147,7 @@ describe("TypeScript çözüm sözleşmesi", () => {
     expect(field(options, "sourceMap")).toBe(true);
   });
 
-  it("kök tsconfig.json solution olarak 17 projeye referans verir", () => {
+  it("kök tsconfig.json solution olarak 18 projeye referans verir", () => {
     const solution = readJson("tsconfig.json");
     const references = field(solution, "references") as Array<
       Record<string, unknown>
@@ -160,6 +160,7 @@ describe("TypeScript çözüm sözleşmesi", () => {
     // K-020 ile packages/sidecar-ipc ortak sidecar IPC çekirdeği çözüme eklendi.
     // K-021 ile packages/causoryn açık kaynak CLI/dağıtım paketi çözüme eklendi.
     // Wave 0 (ADR-014) ile packages/{contracts,preflight,verification} çözüme eklendi.
+    // adapters/jvm-php (Java, Kotlin ve PHP için yerleşik tree-sitter worker adaptörü) çözüme eklendi.
     expect(paths).toEqual([
       "packages/domain",
       "packages/sidecar-ipc",
@@ -178,6 +179,7 @@ describe("TypeScript çözüm sözleşmesi", () => {
       "adapters/rust",
       "adapters/python",
       "adapters/go",
+      "adapters/jvm-php",
     ]);
     for (const projectPath of paths) {
       expect(exists(`${projectPath}/tsconfig.json`)).toBe(true);

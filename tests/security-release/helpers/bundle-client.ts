@@ -32,6 +32,8 @@ export const BUNDLE_PATH = path.join(DIST_DIR, "mcp-server.mjs");
 export const LEGAL_PATH = path.join(DIST_DIR, "mcp-server.mjs.LEGAL.txt");
 export const INDEX_WORKER_PATH = path.join(DIST_DIR, "index-worker.mjs");
 export const DIST_NODE_MODULES = path.join(DIST_DIR, "node_modules");
+export const TREE_SITTER_WORKER_PATH = path.join(DIST_DIR, "tree-sitter-worker.mjs");
+export const TREE_SITTER_ASSETS_DIR = path.join(DIST_DIR, "tree-sitter");
 export const MANIFEST_PATH = path.join(DIST_DIR, "bundle-manifest.json");
 export const BUILD_SCRIPT = path.join(PKG_DIR, "scripts", "build-bundle.mjs");
 export const READY_MARKER = "causoryn mcp server ready";
@@ -140,10 +142,14 @@ export function cloneBundleTo(destDir: string): string {
       }
       // Yarım önceki denemenin artıkları üzerine değil temiz kopya.
       rmSync(path.join(destDir, "node_modules"), { recursive: true, force: true });
+      rmSync(path.join(destDir, "tree-sitter"), { recursive: true, force: true });
       copyFileSync(BUNDLE_PATH, target);
       copyFileSync(LEGAL_PATH, path.join(destDir, "mcp-server.mjs.LEGAL.txt"));
       copyFileSync(INDEX_WORKER_PATH, path.join(destDir, "index-worker.mjs"));
       cpSync(DIST_NODE_MODULES, path.join(destDir, "node_modules"), { recursive: true });
+      // Java, Kotlin ve PHP worker'ı: manifest bu beş dosyayı da listeler.
+      copyFileSync(TREE_SITTER_WORKER_PATH, path.join(destDir, "tree-sitter-worker.mjs"));
+      cpSync(TREE_SITTER_ASSETS_DIR, path.join(destDir, "tree-sitter"), { recursive: true });
       copyFileSync(MANIFEST_PATH, path.join(destDir, "bundle-manifest.json"));
       if (!cloneMatchesManifest(destDir)) {
         throw new Error(
