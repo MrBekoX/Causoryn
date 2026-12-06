@@ -2230,7 +2230,7 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     for (const token of [
       "a bare `f()` is a function call only",
       "Java and Kotlin constructors are not inherited",
-      "any member match inside a Kotlin lambda is `heuristic`",
+      "an unqualified call is at most `heuristic` whatever it reaches",
       "Java lambda bodies stay `verified`",
     ]) {
       expect(changelog, `CHANGELOG: ${token}`).toContain(token);
@@ -2277,6 +2277,32 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     for (const rel of ["docs/benchmarks.md", "docs/en/benchmarks.md"]) {
       expect(readFileSync(path.join(docRoot, rel), "utf8"), rel).not.toMatch(/at the release gate|sürüm kapısında paketlenmiş/);
     }
+  });
+
+  it("language-analyzers ve CHANGELOG: lambda/anonim kuralı, Kotlin kurucu sırası ve eksik istek kuralı koddaki gibidir (TR + EN)", () => {
+    const en = readFileSync(path.join(docRoot, "docs/en/language-analyzers.md"), "utf8");
+    const tr = readFileSync(path.join(docRoot, "docs/language-analyzers.md"), "utf8");
+    const changelog = readFileSync(DOC_PATHS.changelog, "utf8");
+    for (const text of [en, tr, changelog]) {
+      expect(text).not.toContain("any member match inside a Kotlin lambda");
+      expect(text).not.toContain("Kotlin lambdası içindeki her üye eşleşmesi");
+      expect(text).toContain("FILES_NOT_SENT");
+      expect(text).toContain("the request is incomplete; a closer declaration may be in a file that was not analyzed");
+      expect(text).toContain("incomplete");
+    }
+    expect(en).toContain("an unqualified call is at most `heuristic` whatever it reaches");
+    expect(tr).toContain("niteliksiz bir çağrı, nereye giderse gitsin");
+    expect(en).toContain("A Kotlin `this.f()` that matches an enclosing member in a lambda is `heuristic`");
+    expect(tr).toContain("kapsayan bir üyeyle eşleşen Kotlin `this.f()` `heuristic` olur");
+    expect(en).toContain("whichever class is declared first");
+    expect(tr).toContain("hangi sınıf önce bildirilirse bildirilsin");
+    expect(en).toContain("A Kotlin type declared inside a function body is not prescanned and counts as a candidate");
+    expect(tr).toContain("ön taramaya girmez ve aday sayılır");
+    expect(en).not.toContain("or lies outside the file");
+    expect(tr).not.toContain("dosya dışında bulunan bir sınıfta test okunur");
+    expect(en).toContain("the PHP global-function fallback, wildcard functions and types");
+    expect(tr).toContain("PHP global fonksiyon yedeği");
+    for (const text of [en, tr, changelog]) expect(text).not.toMatch(/68 ?%/);
   });
 
   it("fixture'lar: Java, Kotlin ve PHP örnek uygulamaları README ile birlikte repoda", () => {
