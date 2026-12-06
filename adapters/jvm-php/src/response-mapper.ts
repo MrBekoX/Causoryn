@@ -277,11 +277,17 @@ export function mapWorkerResponse(
   warnings: string[],
 ): MappedWorkerResponse | null {
   if (!isRecord(payload)) return null;
+  const status = payload["status"];
+  // The worker answers a request line over its size limit with an error that carries no id (the
+  // line was never parsed); that error is the real reason, so it is read before the id check.
+  if (status === "error" && payload["id"] === null) {
+    warnings.push(describeWorkerError(payload));
+    return null;
+  }
   if (payload["id"] !== context.expectedId) {
     warnings.push("worker response id did not match the request id");
     return null;
   }
-  const status = payload["status"];
   if (status === "error") {
     warnings.push(describeWorkerError(payload));
     return null;

@@ -307,3 +307,23 @@ describe("createTreeSitterAdapters", () => {
     expect(result.analyzerId).toBe("php-worker");
   });
 });
+
+describe("an oversized request line", () => {
+  it("is reported with the worker's code and message, not as a protocol violation", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await analyzeJavaWorkspace({
+      workspaceId: "ws",
+      files: files("java"),
+      options: {
+        workerPath: writeStubWorker(
+          `respond({ id: null, protocolVersion: "1", status: "error", error: { code: "LIMIT_EXCEEDED", message: "the request line is longer than 64000000 bytes" } });`,
+        ),
+      },
+    });
+    expect(result.workerAvailable).toBe(false);
+    expect(result.warnings[0]).toMatch(/rejected the request/);
+    expect(result.warnings.join("\n")).toContain("worker error LIMIT_EXCEEDED: the request line is longer than 64000000 bytes");
+    expect(result.warnings.join("\n")).not.toContain("violates the protocol");
+    expect(result.warnings.join("\n")).not.toContain("id did not match");
+  });
+});

@@ -197,6 +197,28 @@ describe("mapWorkerResponse", () => {
     expect(warnings[0]).toContain("worker error GRAMMAR_INTEGRITY_FAILED: asset x does not match the locked SHA-256");
   });
 
+  it("reports an error response with a null id (the worker's answer to an oversized request line) by its code and message", () => {
+    const warnings: string[] = [];
+    const mapped = mapWorkerResponse(
+      { id: null, protocolVersion: "1", status: "error", error: { code: "LIMIT_EXCEEDED", message: "the request line is longer than 64000000 bytes" } },
+      context(),
+      warnings,
+    );
+    expect(mapped).toBeNull();
+    expect(warnings).toEqual(["worker error LIMIT_EXCEEDED: the request line is longer than 64000000 bytes"]);
+  });
+
+  it("still reports an id mismatch for an error response that names another request, and for a null id on a non-error response", () => {
+    const other: string[] = [];
+    expect(
+      mapWorkerResponse({ id: "analyze:other", protocolVersion: "1", status: "error", error: { code: "LIMIT_EXCEEDED", message: "x" } }, context(), other),
+    ).toBeNull();
+    expect(other).toEqual(["worker response id did not match the request id"]);
+    const nullReady: string[] = [];
+    expect(mapWorkerResponse(response({ id: null }), context(), nullReady)).toBeNull();
+    expect(nullReady).toEqual(["worker response id did not match the request id"]);
+  });
+
   it("warns about a worker identity that differs from the adapter but still maps", () => {
     const warnings: string[] = [];
     const mapped = mapWorkerResponse(

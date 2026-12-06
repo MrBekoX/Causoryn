@@ -384,14 +384,11 @@ export class IndexService {
         );
       }
     }
-    if (
-      latestMeta !== undefined &&
-      !fingerprintStale &&
-      prepared.csEntries.length === 0 &&
-      prepared.pyEntries.length === 0 &&
-      prepared.goEntries.length === 0 &&
-      prepared.rsEntries.length === 0
-    ) {
+    // The TypeScript-only shortcut builds the snapshot from TypeScript facts alone, so it is taken
+    // only when no other language has a file (every language that is analyzed by a worker, now
+    // and later, is counted by countLanguageEntries); otherwise the full pipeline keeps their
+    // File nodes and cached facts.
+    if (latestMeta !== undefined && !fingerprintStale && totalLangFiles === prepared.tsEntries.length) {
       const incremental = tryRunSyncTsIncremental({
         publisher: this.publisher,
         moduleLayer: this.moduleLayer,

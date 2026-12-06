@@ -10,6 +10,9 @@
  * - A worker that aborts on a file (wasm memory) is restarted in a fresh process without that file
  *   (see `restart.ts`).
  * - A problem with one input path is a `DomainError` and never reaches the worker.
+ * - A file that breaks a per-file rule of the worker (path characters, path length, content size) is
+ *   not sent, because the worker would reject the whole request: it keeps its File node and gets
+ *   one warning, and the other files are analyzed (see `request-rules.ts`).
  *
  * Determinism: the input is sorted by path, the request id derives from the workspace id, no clock
  * is read, so the same input gives the same result.
@@ -19,10 +22,12 @@ import {
   sha256Hex,
   utf8Encode,
   type TreeSitterAdapterPort,
+  type SnapshotNodeInput,
   type TreeSitterAdapterPortResult,
   type TreeSitterLanguage,
 } from "@causoryn/domain";
 import { nodeSpanSources } from "./node-span.js";
+import { displayPath, fileRuleViolation } from "./request-rules.js";
 import { mapWorkerResponse, plainText, type MapContext } from "./response-mapper.js";
 import { runWithRestarts } from "./restart.js";
 import {
@@ -81,6 +86,53 @@ function prepareEntries(files: readonly { readonly path: string; readonly conten
   return entries.sort((a, b) => (a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0));
 }
 
+/** Most "was not sent" lines kept per run; the rest is counted. */
+const MAX_NOT_SENT_LINES = 20;
+
+interface SendPlan {
+  /** The files the worker accepts. */
+  readonly sendable: readonly SourceEntry[];
+  /** The files the worker would reject, with their File node input. */
+  readonly withheld: readonly SourceEntry[];
+  /** Plain-English warnings, bounded. */
+  readonly warnings: readonly string[];
+}
+
+/** Splits the entries into the files to send and the files the worker's per-file rules would reject. */
+function planSend(language: TreeSitterLanguage, entries: readonly SourceEntry[]): SendPlan {
+  const label = LANGUAGE_LABEL[language];
+  const sendable: SourceEntry[] = [];
+  const withheld: SourceEntry[] = [];
+  const warnings: string[] = [];
+  for (const entry of entries) {
+    const violation = fileRuleViolation(entry.relativePath, entry.content);
+    if (violation === undefined) {
+      sendable.push(entry);
+      continue;
+    }
+    withheld.push(entry);
+    if (warnings.length < MAX_NOT_SENT_LINES) {
+      warnings.push(`${displayPath(entry.relativePath)} was not sent to the ${label} worker: ${violation}`);
+    }
+  }
+  if (withheld.length > warnings.length) {
+    warnings.push(
+      `${String(withheld.length - warnings.length)} more files were not sent to the ${label} worker for the same kinds of reasons`,
+    );
+  }
+  return { sendable, withheld, warnings };
+}
+
+function fileNode(language: TreeSitterLanguage, entry: SourceEntry): SnapshotNodeInput {
+  return {
+    kind: "File",
+    qualifiedName: entry.relativePath,
+    language,
+    relativePath: entry.relativePath,
+    attributes: { sourceHash: entry.sourceHash },
+  };
+}
+
 function totalSourceBytes(entries: readonly SourceEntry[]): number {
   let total = 0;
   for (const entry of entries) total += Buffer.byteLength(entry.content, "utf8");
@@ -111,13 +163,7 @@ function fallbackResult(
     unsupportedConstructs: [],
     warnings,
     diagnostics: [],
-    nodes: entries.map((entry) => ({
-      kind: "File",
-      qualifiedName: entry.relativePath,
-      language,
-      relativePath: entry.relativePath,
-      attributes: { sourceHash: entry.sourceHash },
-    })),
+    nodes: entries.map((entry) => fileNode(language, entry)),
     edges: [],
     evidence: [],
   };
@@ -140,13 +186,24 @@ export async function analyzeTreeSitterWorkspace(
   if (input.workspaceId.trim().length === 0) {
     throw new DomainError("adapter/empty-workspace-id", "workspaceId must not be empty");
   }
-  const entries = prepareEntries(input.files);
+  const allEntries = prepareEntries(input.files);
+  const plan = planSend(language, allEntries);
+  const entries = plan.sendable;
   const options = input.options ?? {};
   const requestId = `analyze:${input.workspaceId}`;
 
+  if (entries.length === 0 && plan.withheld.length > 0) {
+    return fallbackResult(
+      language,
+      allEntries,
+      `no ${LANGUAGE_LABEL[language]} file could be sent to the worker`,
+      "",
+      plan.warnings,
+    );
+  }
   const located = locateWorker({ workerPath: options.workerPath, assetsDir: options.assetsDir });
   if ("detail" in located) {
-    return fallbackResult(language, entries, `${LANGUAGE_LABEL[language]} worker unavailable (${located.detail})`, "", []);
+    return fallbackResult(language, allEntries, `${LANGUAGE_LABEL[language]} worker unavailable (${located.detail})`, "", plan.warnings);
   }
 
   const timeoutMs = resolveRequestTimeoutMs(options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS, totalSourceBytes(entries));
@@ -187,21 +244,22 @@ export async function analyzeTreeSitterWorkspace(
         analyzerId: TREE_SITTER_ADAPTER_IDS[language],
         analyzerVersion: TREE_SITTER_ADAPTER_VERSION,
         workerAvailable: true,
-        state: mapped.state,
+        state: plan.withheld.length > 0 ? "partial" : mapped.state,
         coverageRatio: mapped.coverageRatio,
         capabilities: mapped.capabilities,
         unsupportedConstructs: mapped.unsupportedConstructs,
-        warnings: [...mapped.workerWarnings, ...restarted.notes, ...skipped],
+        warnings: [...mapped.workerWarnings, ...restarted.notes, ...skipped, ...plan.warnings],
         diagnostics: mapped.diagnostics,
-        nodes: mapped.nodes,
+        nodes: [...mapped.nodes, ...plan.withheld.map((entry) => fileNode(language, entry))],
         edges: mapped.edges,
         evidence: mapped.evidence,
       };
     }
   }
-  return fallbackResult(language, entries, fallbackReason(language, outcome, skipped), outcome.stderr, [
+  return fallbackResult(language, allEntries, fallbackReason(language, outcome, skipped), outcome.stderr, [
     ...restarted.notes,
     ...skipped,
+    ...plan.warnings,
   ]);
 }
 
