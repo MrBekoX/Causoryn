@@ -159,8 +159,15 @@ export type ContractEdgeKind = "PRODUCES_CONTRACT" | "CONSUMES_CONTRACT";
  * Eşleşme temeli: route (net rota), topic-id (net topic kimliği),
  * name-exact (ham isim birebir) → verified kalabilir; name-similarity
  * (case/separator normalize eşitliği) ASLA verified olamaz (TŞ §11).
+ * route-any-method: kayıt HTTP method'u taşımıyor (Go `Handle`, method "*"),
+ * yalnızca yol şekli eşit → en fazla heuristic, ASLA verified.
  */
-export type ContractMatchBasis = "route" | "topic-id" | "name-exact" | "name-similarity";
+export type ContractMatchBasis =
+  | "route"
+  | "topic-id"
+  | "name-exact"
+  | "name-similarity"
+  | "route-any-method";
 
 /**
  * Kenar adayı. `resolution` yalnızca verified|heuristic'tir: çözülemeyen

@@ -145,7 +145,13 @@ function assertDiscoveryOutput(value: unknown, label: string): void {
 /** Kenar alanlarının kabul edilen değer kümeleri (types.ts sözleşmeleri). */
 const EDGE_KINDS: ReadonlySet<string> = new Set(["PRODUCES_CONTRACT", "CONSUMES_CONTRACT"]);
 const EDGE_RESOLUTIONS: ReadonlySet<string> = new Set(["verified", "heuristic"]);
-const EDGE_MATCH_BASES: ReadonlySet<string> = new Set(["route", "topic-id", "name-exact", "name-similarity"]);
+const EDGE_MATCH_BASES: ReadonlySet<string> = new Set([
+  "route",
+  "topic-id",
+  "name-exact",
+  "name-similarity",
+  "route-any-method",
+]);
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
@@ -225,7 +231,7 @@ function assertEdges(value: readonly ContractEdgeCandidate[], label: string): re
     if (!EDGE_MATCH_BASES.has(edge["matchBasis"] as string)) {
       throw new ContractDiscoveryError(
         "contracts/invalid-input",
-        `${label} edge candidate failed validation (contracts/invalid-input): matchBasis must be route|topic-id|name-exact|name-similarity`,
+        `${label} edge candidate failed validation (contracts/invalid-input): matchBasis must be route|topic-id|name-exact|name-similarity|route-any-method`,
       );
     }
     assertEvidenceSpans(edge["evidence"], label);

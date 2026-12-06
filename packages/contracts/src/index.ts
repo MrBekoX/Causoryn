@@ -75,7 +75,7 @@ export { discoverProtobufContracts } from "./protobuf-discovery.js";
 export { discoverGraphqlContracts } from "./graphql-discovery.js";
 
 export { scanServiceAnchors } from "./anchor-scan.js";
-export { matchContractEdges } from "./match.js";
+export { MAX_ANCHOR_ROUTE_CHARS, matchContractEdges } from "./match.js";
 
 export {
   checkContractCompatibility,
@@ -106,3 +106,11 @@ export {
 // Index-time contract discovery (WP7b): the ContractIndexingPort implementation that the
 // composition root injects into the indexing pipeline.
 export { contractIndexingPort } from "./contract-index.js";
+
+// Adapter endpoint anchors: shared by the index-time layer and the drift tool, so a route
+// registration the adapters resolved is read, attached and labelled the same way in both.
+export { endpointAnchorsOf, remainingAnchorBudget } from "./contract-index-endpoints.js";
+export type { EndpointAnchors } from "./contract-index-endpoints.js";
+export { matchAnchorGroups } from "./contract-index-match.js";
+export type { GroupedMatch } from "./contract-index-match.js";
+export { DEFAULT_CONTRACT_INDEX_LIMITS } from "./contract-index-limits.js";

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { ContractIndexSourceFile, ContractIndexSymbol } from "@causoryn/domain/ports";
+import { symbolKey, type ContractIndexSourceFile, type ContractIndexSymbol } from "@causoryn/domain/ports";
 
-import { collectAttachedAnchors, symbolKey } from "../src/contract-index-anchors.js";
+import { collectAttachedAnchors } from "../src/contract-index-anchors.js";
 import { matchContractEdges, matchContractEdgesBounded } from "../src/match.js";
 import type { ServiceAnchor } from "../src/types.js";
 import { contract, rng, timed } from "./helpers/match-fixtures.js";

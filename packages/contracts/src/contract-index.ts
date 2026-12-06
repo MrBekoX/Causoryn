@@ -1,20 +1,17 @@
 import { Buffer } from "node:buffer";
 
 import type { NodeRef, SnapshotEdgeInput } from "@causoryn/domain";
-import type {
-  AdapterDiagnostic,
-  ContractIndexInput,
-  ContractIndexResult,
-  ContractIndexSpecFile,
-  ContractIndexLimits,
-  ContractIndexingPort,
+import {
+  symbolKey,
+  type AdapterDiagnostic,
+  type ContractIndexInput,
+  type ContractIndexResult,
+  type ContractIndexSpecFile,
+  type ContractIndexLimits,
+  type ContractIndexingPort,
 } from "@causoryn/domain/ports";
 
-import {
-  collectAttachedAnchors,
-  symbolKey,
-  type AttachedAnchors,
-} from "./contract-index-anchors.js";
+import { collectAttachedAnchors, type AttachedAnchors } from "./contract-index-anchors.js";
 import {
   compareAdapterDiagnostics,
   failureDiagnostic,
@@ -23,13 +20,15 @@ import {
   truncationDiagnostic,
   type TruncationPart,
 } from "./contract-index-diagnostics.js";
-import { toContractEdge, toContractNode, type IndexedEdge } from "./contract-index-graph.js";
+import { endpointAnchorsOf, remainingAnchorBudget, type EndpointAnchors } from "./contract-index-endpoints.js";
+import { toContractEdge, toContractNode } from "./contract-index-graph.js";
 import { resolveContractIndexLimits } from "./contract-index-limits.js";
+import { matchAnchorGroups } from "./contract-index-match.js";
+import { MAX_ANCHOR_ROUTE_CHARS } from "./match.js";
 import { MAX_QUALIFIED_NAME_CHARS, replaceControlCharacters } from "./contract-index-names.js";
 import { looksLikeContractSpec } from "./contract-spec-select.js";
 import { discoverContractsFromTexts } from "./discover.js";
-import { matchContractEdgesBounded } from "./match.js";
-import { compareContractCandidates, compareEdges, compareStrings } from "./order.js";
+import { compareContractCandidates, compareStrings } from "./order.js";
 import type { ContractCandidate } from "./types.js";
 
 /**
@@ -47,6 +46,14 @@ import type { ContractCandidate } from "./types.js";
  * topic identity or table name; case/separator similarity, direction conflicts and table names
  * on lines without a SQL statement keyword stay `heuristic`.
  *
+ * Producers come from two sources that share the matcher and the anchor cap: the line
+ * scanner over the source text, and the route registrations the language adapters resolved
+ * (`input.endpoints`: ASP.NET, Go, Rust, Python, TypeScript). The scanner fills the cap first;
+ * a registration it already read is not counted twice. A registration with no HTTP method (Go
+ * `Handle`) links only as `heuristic` (`route-any-method`), and so does a registration whose handler
+ * the adapter did not prove (a client call looks like one): `verified` needs a verified `ROUTES_TO`
+ * to a declared function, method or handler.
+ *
  * Boundary rules for spec-derived identity (review C7, SEC-3): a contract name is made printable
  * (control characters become U+FFFD) before it becomes a node identity or an edge endpoint, and a
  * name over {@link MAX_QUALIFIED_NAME_CHARS} is skipped with a note, never clipped.
@@ -56,6 +63,7 @@ const ANALYZER_ID = "contracts-index";
 const ANALYZER_VERSION = "0.1.0";
 
 const EMPTY_ANCHORS: AttachedAnchors = { strong: [], weak: [], anchorCount: 0, truncated: false };
+const NO_ENDPOINT_ANCHORS: EndpointAnchors = { anchors: [], unproven: [], truncated: false, skippedRoutes: 0 };
 
 /** Spec files that look like specs, deduplicated by path, in canonical (path) order. */
 function selectSpecFiles(files: readonly ContractIndexSpecFile[]): ContractIndexSpecFile[] {
@@ -170,16 +178,6 @@ function boundIdentities(
   return kept;
 }
 
-function edgeKey(edge: IndexedEdge): string {
-  return `${edge.edgeKind}|${edge.fromSymbol}|${edge.toContractId}`;
-}
-
-/** Verified edges first, then the canonical edge order (K-036: higher-value edges survive the cap). */
-function compareByValue(a: IndexedEdge, b: IndexedEdge): number {
-  const rank = (edge: IndexedEdge): number => (edge.resolution === "verified" ? 0 : 1);
-  return rank(a) - rank(b) || compareEdges(a, b);
-}
-
 function indexContracts(input: ContractIndexInput): ContractIndexResult {
   const limits = resolveContractIndexLimits(input.limits);
   const diagnostics: AdapterDiagnostic[] = [];
@@ -206,40 +204,44 @@ function indexContracts(input: ContractIndexInput): ContractIndexResult {
     contracts = contracts.slice(0, limits.maxContracts);
   }
 
-  // 3. Producer/consumer anchors of the source files, attached to the enclosing graph symbol.
-  //    Without a contract there is nothing to link to, so the sources are not scanned at all.
-  const anchors =
+  // 3. Producer/consumer anchors of the source files, attached to the enclosing graph symbol, plus
+  //    the route registrations the language adapters resolved, which fill what is left of
+  //    the anchor cap. Without a contract there is nothing to link to, so nothing is scanned.
+  const scannedAnchors =
     contracts.length === 0
       ? EMPTY_ANCHORS
       : collectAttachedAnchors(input.sourceFiles, input.symbols, limits.maxAnchors);
-  if (anchors.truncated) parts.push({ what: "anchors", cap: limits.maxAnchors });
+  const registrations =
+    contracts.length === 0 || input.endpoints === undefined || input.endpoints.length === 0
+      ? NO_ENDPOINT_ANCHORS
+      : endpointAnchorsOf(
+          input.endpoints,
+          input.symbols,
+          new Set(input.sourceFiles.map((file) => file.relativePath)),
+          scannedAnchors.strong,
+          remainingAnchorBudget(limits.maxAnchors, scannedAnchors.anchorCount),
+        );
+  const anchorCount = scannedAnchors.anchorCount + registrations.anchors.length + registrations.unproven.length;
+  if (scannedAnchors.truncated || registrations.truncated) parts.push({ what: "anchors", cap: limits.maxAnchors });
 
-  // 4. Edges: strong anchors keep the matcher's labels, weak ones are capped at heuristic. The
-  //    matcher is bucketed and has a candidate-pair budget, so a hostile fan-out is never
-  //    materialised (it is cut deterministically and reported).
-  const merged = new Map<string, IndexedEdge>();
-  const weakMatch = matchContractEdgesBounded(contracts, anchors.weak, limits.maxEdges);
-  for (const edge of weakMatch.edges) {
-    merged.set(edgeKey(edge), {
-      ...edge,
-      resolution: "heuristic",
-      matchBasis: "name-similarity",
-      weakAnchor: true,
-    });
-  }
-  const strongMatch = matchContractEdgesBounded(contracts, anchors.strong, limits.maxEdges);
-  for (const edge of strongMatch.edges) {
-    merged.set(edgeKey(edge), edge); // an edge with a real SQL statement replaces its weak twin
-  }
-  if (weakMatch.truncated || strongMatch.truncated) {
-    parts.push({ what: "edge candidate pairs", cap: Math.max(weakMatch.pairBudget, strongMatch.pairBudget) });
-  }
-  let edges = [...merged.values()].sort(compareByValue);
-  if (edges.length > limits.maxEdges) {
-    parts.push({ what: "edges", dropped: edges.length - limits.maxEdges, cap: limits.maxEdges });
-    edges = edges.slice(0, limits.maxEdges);
-  }
-  edges.sort(compareEdges);
+  // 4. Edges: strong anchors keep the matcher's labels; weak anchors and registrations without a
+  //    proven handler are capped at heuristic. The matcher is bucketed and has a candidate-pair
+  //    budget, so a hostile fan-out is never materialised (it is cut deterministically and reported).
+  const matched = matchAnchorGroups(
+    contracts,
+    {
+      strong: [...scannedAnchors.strong, ...registrations.anchors],
+      weak: scannedAnchors.weak,
+      unprovenEndpoints: registrations.unproven,
+    },
+    limits.maxEdges,
+  );
+  if (matched.pairTruncated) parts.push({ what: "edge candidate pairs", cap: matched.pairBudget });
+  if (matched.droppedEdges > 0) parts.push({ what: "edges", dropped: matched.droppedEdges, cap: limits.maxEdges });
+  // A route string over the limit never reaches the matcher: counted, fixed text.
+  const skippedRoutes = registrations.skippedRoutes + matched.skippedRoutes;
+  if (skippedRoutes > 0) parts.push({ what: "routes over the length limit", dropped: skippedRoutes, cap: MAX_ANCHOR_ROUTE_CHARS });
+  const edges = matched.edges;
 
   // 5. Snapshot inputs.
   const contractById = new Map(contracts.map((contract) => [contract.contractId, contract]));
@@ -270,7 +272,7 @@ function indexContracts(input: ContractIndexInput): ContractIndexResult {
       specFilesParsed: discovered.filesRead,
       contracts: nodes.length,
       edges: edgeInputs.length,
-      anchors: anchors.anchorCount,
+      anchors: anchorCount,
       truncated: parts.length > 0,
     },
   };

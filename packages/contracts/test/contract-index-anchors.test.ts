@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { isTestSourcePath } from "../src/contract-index-anchors.js";
+import { HANDLER_NODE_KINDS, type ContractIndexSymbol } from "@causoryn/domain/ports";
+
+import { groupSymbolsByFile, isTestSourcePath } from "../src/contract-index-anchors.js";
 import {
   ASYNC_ORDER_CREATED,
   OPENAPI_ORDERS,
@@ -215,5 +217,21 @@ describe("test-file detection needs a name boundary", () => {
   it("still links a publisher in Latest.cs", () => {
     expect(producerEdges("src/Latest.cs", 'bus.publish("order-created-v1");\n')).toHaveLength(1);
     expect(producerEdges("src/OrderTest.cs", 'bus.publish("order-created-v1");\n')).toHaveLength(0);
+  });
+});
+
+describe("attach points are the handler kinds of the domain", () => {
+  it("admits exactly HANDLER_NODE_KINDS as declarations, next to the file symbol", () => {
+    const symbol = (kind: ContractIndexSymbol["ref"]["kind"]): ContractIndexSymbol => ({
+      ref: { kind, qualifiedName: kind, relativePath: "src/a.ts" },
+      startLine: 1,
+      endLine: 5,
+    });
+    const kinds = ["File", "Function", "Method", "Handler", "Class", "Interface", "Endpoint"] as const;
+    const grouped = groupSymbolsByFile(kinds.map(symbol)).get("src/a.ts");
+    expect(grouped?.file?.ref.kind).toBe("File");
+    expect(grouped?.declarations.map((declaration) => declaration.ref.kind).sort()).toEqual(
+      [...HANDLER_NODE_KINDS].sort(),
+    );
   });
 });
