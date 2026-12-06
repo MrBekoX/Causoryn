@@ -142,7 +142,7 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
       for (const legacyName of TOOL_NAMES) {
         expect(listedNames.has(legacyName), `missing legacy tool ${legacyName}`).toBe(true);
       }
-      expect(tools).toHaveLength(32);
+      expect(tools).toHaveLength(34);
       // Sıra TŞ §10.2 katalog sırası + §16A.8 Wiki ekidir: index_status +
       // refresh_index sprint-2 B6 ile, get_symbol_context sprint-2 B5 ile,
       // trace_execution sprint-2 B4 ile, Faz C'nin 7 aracı sprint-3 C8 ile,
@@ -1750,11 +1750,11 @@ describe(
   "MCP server — yapısal annotations, dürüst açıklamalar ve çok-dil workspace_summary / coverageOf",
   { timeout: 30_000 },
   () => {
-    it("tools/list: 32 aracın tamamı yapısal annotations taşır (data root'a / izinli çıktıya yazabilen 6 araç readOnlyHint=false, 26 araç readOnlyHint=true)", async () => {
+    it("tools/list: 34 aracın tamamı yapısal annotations taşır (data root'a / izinli çıktıya yazabilen 6 araç readOnlyHint=false, 28 araç readOnlyHint=true)", async () => {
       const pair = await connectClient(makeContext({ autoIndex: false }));
       try {
         const { tools } = await pair.client.listTools();
-        expect(tools.length).toBe(32);
+        expect(tools.length).toBe(34);
         for (const tool of tools) {
           expect(tool.annotations, `${tool.name} annotations eksik`).toBeDefined();
           expect(tool.annotations?.destructiveHint, `${tool.name} destructiveHint`).toBe(false);
@@ -1779,7 +1779,7 @@ describe(
         const readOnlyTools = tools
           .filter((t) => t.annotations?.readOnlyHint === true)
           .map((t) => t.name);
-        expect(readOnlyTools.length).toBe(26);
+        expect(readOnlyTools.length).toBe(28);
       } finally {
         await pair.close();
       }

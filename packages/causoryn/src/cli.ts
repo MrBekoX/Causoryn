@@ -26,7 +26,7 @@ import {
 const SETUP_NO_HOST_EXIT_CODE = 1;
 
 const HELP_TEXT = `Usage:
-  causoryn mcp [--allow-cwd] [--root <path>] [--auto-data-dir] [--data-dir <path>] [--client <id>] [--tool-profile <core|full|wiki|history>] [--output-schema <omit|full>]
+  causoryn mcp [--allow-cwd] [--root <path>] [--auto-data-dir] [--data-dir <path>] [--client <id>] [--tool-profile <core|full|wiki|history|insights>] [--output-schema <omit|full>]
                [--max-concurrent-calls <n>] [--max-queued-calls <n>] [--queue-wait-ms <ms>] [--call-budget-ms <ms>] [--watch | --no-watch]
   causoryn setup [--client <antigravity|claude-code|codex|zcode>...] [--all] [--all-detected] [--tool-profile <list>] [--yes] [--dry-run] [--uninstall] [--skill | --no-skill] [--json]
   causoryn doctor [--client <antigravity|claude-code|codex|zcode>...] [--json]

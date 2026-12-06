@@ -30,7 +30,7 @@ AI coding agents frequently explore repositories with ad-hoc `grep` and partial 
 - **Zero-LLM static engine:** Analysis, symbol lookup, FTS5 BM25 code localization, blast-radius preflight, change verification, and documentation exports run locally with zero model calls, zero API keys, and zero embeddings ([No-LLM Architecture Policy](docs/en/adr/ADR-002-no-llm.md)).
 - **Evidence-backed resolution honesty:** Every graph edge carries `verified`, `heuristic`, or `unresolved` resolution; every `verified` edge cites verifiable file/line/SHA-256 provenance, and `coverage.byLanguage` reports per-language fidelity so one strong language never masks degradation in another.
 - **Read-only workspace guarantee:** Analyzed repositories are never modified. A single shared SQLite WAL index (`graph.sqlite`, the same for every host) with heartbeat single-writer leases (PID liveness on the same host), non-blocking `worker_threads` indexing, and per-file `file_facts` early-cutoff caching lives strictly outside your source tree; automatic setup isolates exports there too, while manual `output.allowedOutputDirs` governs explicit export destinations ([CLI & Configuration](docs/en/cli-and-configuration.md)).
-- **Lean agent surface (`--tool-profile`):** Defaults to **11 consolidated `core` tools** (`tools/list <= 15,000` chars) to reduce prompt overhead and tool confusion, while `--tool-profile wiki`, `--tool-profile history`, and `--tool-profile full` (all 29 legacy tools + 3 consolidated aliases) remain one flag away.
+- **Lean agent surface (`--tool-profile`):** Defaults to **11 consolidated `core` tools** (`tools/list <= 15,000` chars) to reduce prompt overhead and tool confusion, while `--tool-profile wiki`, `--tool-profile history`, `--tool-profile insights` (core + dead-code, dependency and Git churn/coupling/ownership insights, 13 tools), and `--tool-profile full` (all 29 legacy tools + 3 consolidated aliases + the 2 insights tools = 34) remain one flag away.
 - **Offline visual architecture portals:** Generate zero-JS layered SVG portals (`causoryn-architecture.html`), interactive pan/zoom/search/Evidence Inspector portals (`causoryn-architecture-interactive.html` protected by deterministic `script-src 'sha256-...'` CSP), subgraph Mermaid diagrams, Architecture Briefs, and fail-closed Host-LLM `annotations`.
 - **End-to-end change guard:** `Discover -> Preflight -> Edit -> Verify -> Explain` across 4 coding agent hosts, including trusted baseline-commit rule loading and honest `host_asserted` test-status reporting.
 
@@ -38,7 +38,7 @@ AI coding agents frequently explore repositories with ad-hoc `grep` and partial 
 flowchart LR
   WS["Your Repository<br/>(Strictly Read-Only)"] --> AN["Deterministic Zero-LLM Engine<br/>TS/JS · C#/Roslyn · Python · Go · Rust"]
   AN --> DB["External Data Root<br/>Shared graph.sqlite (WAL · Leases · file_facts · FTS5)"]
-  DB --> MCP["Causoryn MCP Server<br/>11 Core Tools (core|wiki|history|full) · 5 Skills"]
+  DB --> MCP["Causoryn MCP Server<br/>11 Core Tools (core|wiki|history|insights|full) · 5 Skills"]
   MCP <-->|"MCP evidence & optional annotations"| AGENT["Your Host Coding Agent<br/>Claude Code · Codex · Antigravity · ZCode"]
   MCP -->|"Fail-Closed Validation + Layout"| PORTAL["Offline Visual Portals<br/>Interactive (SHA-256 CSP) · Zero-JS SVG · Mermaid · Brief"]
 ```

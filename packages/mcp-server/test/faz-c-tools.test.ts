@@ -340,7 +340,7 @@ describe("Faz C MCP yüzeyi — katalog", { timeout: 30_000 }, () => {
       for (const legacyName of TOOL_NAMES) {
         expect(listedNames.has(legacyName), `missing legacy tool ${legacyName}`).toBe(true);
       }
-      expect(tools).toHaveLength(32);
+      expect(tools).toHaveLength(34);
       expect(TOOL_NAMES).toHaveLength(29);
       // Katalog sırası TŞ §10.2 PDF sırasını izler: trace_business_flow
       // trace_execution'dan sonra (sprint-5 D5), Faz D'nin diğer dört aracı

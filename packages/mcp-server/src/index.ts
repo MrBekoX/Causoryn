@@ -41,6 +41,7 @@ export {
   CORE_TOOL_NAMES,
   DEPRECATED_TOOL_REPLACEMENTS,
   HISTORY_TOOL_NAMES,
+  INSIGHTS_TOOL_NAMES,
   SCHEMA_VERSION,
   SERVER_NAME,
   SERVER_VERSION,
@@ -51,6 +52,7 @@ export {
 export type {
   CoreToolName,
   HistoryToolName,
+  InsightsToolName,
   ToolName,
   ToolProfile,
   WikiToolName,

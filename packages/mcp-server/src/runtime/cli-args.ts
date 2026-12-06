@@ -51,7 +51,8 @@ const KNOWN_FLAGS = new Set([
 
 /**
  * Parses a single or comma-separated tool profile string (e.g., "core", "full",
- * "wiki", "history", "wiki,history"). Throws McpCliUsageError on invalid
+ * "wiki", "history", "insights", "wiki,history"; any value of `TOOL_PROFILES`
+ * or a comma list of them). Throws McpCliUsageError on invalid
  * entries; `source` names the setting in the message (`--tool-profile`,
  * `CAUSORYN_TOOL_PROFILE` or `CAUSORYN_CONFIG.toolProfile`).
  */

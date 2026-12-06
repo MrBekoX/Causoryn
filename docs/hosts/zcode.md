@@ -158,7 +158,8 @@ Paketlenmiş `packages/causoryn/.zcode-plugin/plugin.json`, skill'leri taşır (
 |---|---|
 | `wiki` | 8 `causoryn_wiki_*` aracı (not ve alias yazan `causoryn_wiki_annotate` dahil) |
 | `history` | `causoryn_compare_architecture`, `causoryn_architecture_timeline` |
-| `full` | 29 legacy aracın tamamı ile `causoryn_status`, `causoryn_trace`, `causoryn_contracts` (32 araç); yerini yenisine bırakan legacy araçlar deprecation notu taşır |
+| `insights` | `causoryn_insights` (ölü kod, bağımlılık kullanımı, rename ve silme önizlemeleri) ve `causoryn_git_insights` (churn, değişim bağlaşımı, CODEOWNERS sahipliği); profil 11 core araç artı bu 2 araçtır (13 araç) |
+| `full` | 29 legacy aracın tamamı ile `causoryn_status`, `causoryn_trace`, `causoryn_contracts` ve 2 insights aracı (34 araç); yerini yenisine bırakan legacy araçlar deprecation notu taşır |
 
 Profiller virgülle birleştirilir (`wiki,history`). Öncelik `--tool-profile` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core` şeklindedir; verilen her değer doğrulanır ve bilinmeyen bir ad sunucuyu başlangıçta durdurur.
 

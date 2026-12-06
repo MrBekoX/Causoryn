@@ -59,7 +59,8 @@ describe("A8 capabilities list the active profile", () => {
     ["core", 11],
     ["wiki", 19],
     ["history", 13],
-    ["full", 32],
+    ["insights", 13],
+    ["full", 34],
   ])("causoryn_status capabilities.tools equals tools/list for profile %s", async (profile, count) => {
     const { client, close } = await connect(profile);
     try {
@@ -73,13 +74,13 @@ describe("A8 capabilities list the active profile", () => {
     }
   });
 
-  it("the legacy causoryn_get_capabilities (full) lists all 32 registered tools, not the static 29", async () => {
+  it("the legacy causoryn_get_capabilities (full) lists all 34 registered tools, not the static 29", async () => {
     const { client, close } = await connect("full");
     try {
       const listed = (await client.listTools()).tools.map((tool) => tool.name).sort();
       const caps = await envelopeOf(client, "causoryn_get_capabilities", {});
       const tools = (caps.data as { tools: string[] }).tools;
-      expect(tools).toHaveLength(32);
+      expect(tools).toHaveLength(34);
       expect([...tools].sort()).toEqual(listed);
     } finally {
       await close();

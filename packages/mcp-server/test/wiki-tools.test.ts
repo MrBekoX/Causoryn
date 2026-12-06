@@ -211,7 +211,7 @@ describe("Wiki araç katalogu", { timeout: 60_000 }, () => {
         expect(tool?.outputSchema).toBeDefined();
         expect((tool?.description ?? "").length).toBeGreaterThan(0);
       }
-      expect(names.length).toBe(32);
+      expect(names.length).toBe(34);
     } finally {
       await pair.close();
     }

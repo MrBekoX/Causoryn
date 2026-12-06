@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   CORE_TOOL_NAMES,
   HISTORY_TOOL_NAMES,
+  INSIGHTS_TOOL_NAMES,
   TOOL_NAMES,
   WIKI_TOOL_NAMES,
 } from "../packages/mcp-server/src/version.js";
@@ -40,6 +41,7 @@ const EXCLUDED = new Set([
   "server-instructions.ts",
   "server-registrations-core.ts",
   "server-registrations-workflow.ts",
+  "server-registrations-insights.ts",
 ]);
 
 /**
@@ -63,8 +65,17 @@ function listSources(dir: string): string[] {
   return out.sort();
 }
 
-function scopeOf(relativePosix: string): "core" | "wiki" | "history" {
+type Scope = "core" | "wiki" | "history" | "insights";
+
+function scopeOf(relativePosix: string): Scope {
   if (relativePosix.startsWith("tools/wiki/") || /(^|\/)wiki[^/]*\.ts$/.test(relativePosix)) return "wiki";
+  if (
+    relativePosix.startsWith("tools/insights/") ||
+    relativePosix.startsWith("tools/git-insights/") ||
+    relativePosix === "tools/shared/insights-errors.ts"
+  ) {
+    return "insights";
+  }
   if (
     relativePosix.startsWith("history/") ||
     relativePosix.startsWith("tools/history/") ||
@@ -75,10 +86,11 @@ function scopeOf(relativePosix: string): "core" | "wiki" | "history" {
   return "core";
 }
 
-function allowedNames(scope: "core" | "wiki" | "history"): ReadonlySet<string> {
+function allowedNames(scope: Scope): ReadonlySet<string> {
   const names: string[] = [...CORE_TOOL_NAMES];
   if (scope === "wiki") names.push(...WIKI_TOOL_NAMES);
   if (scope === "history") names.push(...HISTORY_TOOL_NAMES);
+  if (scope === "insights") names.push(...INSIGHTS_TOOL_NAMES);
   return new Set(names);
 }
 

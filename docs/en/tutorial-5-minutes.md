@@ -190,7 +190,10 @@ npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.3 mcp --root /path
 # Add Living Wiki (8 tools) and Git architecture history (2 tools) alongside core (21 tools total)
 npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.3 mcp --root /path/to/your-project --auto-data-dir --tool-profile wiki,history
 
-# Expose all 29 legacy tool names + 3 consolidated core aliases (32 tools total, backward compatible)
+# Add dead-code, dependency, rename/delete preview and Git churn/coupling/ownership insights (2 tools) alongside core (13 tools total)
+npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.3 mcp --root /path/to/your-project --auto-data-dir --tool-profile insights
+
+# Expose all 29 legacy tool names + 3 consolidated core aliases + the 2 insights tools (34 tools total, backward compatible)
 npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.3 mcp --root /path/to/your-project --auto-data-dir --tool-profile full
 
 # Or select via environment variable in any host MCP config
@@ -202,8 +205,9 @@ CAUSORYN_TOOL_PROFILE=wiki,history npx -y --ignore-scripts --prefix ~/.npx-causo
 | `core` *(default)* | 11 consolidated tools | Daily coding agent sessions (`tools/list <= 15,000` chars) |
 | `wiki` | 11 core + 8 Living Wiki tools (19) | Persistent SQLite + FTS5 project wiki navigation, diffs, notes and aliases |
 | `history` | 11 core + 2 Git architecture tools (13) | Cross-revision architecture comparisons and violation timelines |
+| `insights` | 11 core + 2 insights tools (13) | Dead-code and unused-dependency candidates, rename/delete previews, Git churn, change coupling and CODEOWNERS ownership |
 | `wiki,history` | 11 core + 8 wiki + 2 history (21) | Combined knowledge base and architecture evolution workflows |
-| `full` | All 29 legacy tools + 3 consolidated core tools (32) | Legacy prompts or scripts calling individual superseded tool names |
+| `full` | All 29 legacy tools + 3 consolidated core tools + 2 insights tools (34) | Legacy prompts or scripts calling individual superseded tool names |
 
 ---
 

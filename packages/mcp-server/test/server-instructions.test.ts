@@ -15,7 +15,7 @@ import { buildServerInstructions } from "../src/server-instructions.js";
  * `instructions` during initialize, and every tool carries `idempotentHint`.
  */
 
-const PROFILES = ["core", "wiki", "history", "wiki,history", "full"] as const;
+const PROFILES = ["core", "wiki", "history", "wiki,history", "insights", "wiki,history,insights", "full"] as const;
 const MAX_INSTRUCTIONS_CHARS = 4_096;
 const TARGET_INSTRUCTIONS_CHARS = 1_500;
 
@@ -90,6 +90,21 @@ describe("D15 server instructions", () => {
       "causoryn_architecture_timeline",
     ]);
     expect(history).toContain("causoryn_compare_architecture");
+  });
+
+  it("keeps the insights tools out of the instructions: the budget has no room, the tool descriptions carry the message", () => {
+    // `full` was at 1,490 of the 1,500-character target before the insights tools existed;
+    // their own descriptions and the `notice` in every result say "candidates, not proof".
+    const core = buildServerInstructions([...CORE_TOOL_NAMES]);
+    const insights = buildServerInstructions([...CORE_TOOL_NAMES, "causoryn_insights", "causoryn_git_insights"]);
+    expect(insights).toBe(core);
+    const full = buildServerInstructions([
+      ...TOOL_NAMES,
+      "causoryn_insights",
+      "causoryn_git_insights",
+      "causoryn_trace_execution",
+    ]);
+    expect(full.length).toBeLessThan(TARGET_INSTRUCTIONS_CHARS);
   });
 
   it("is a pure function of the active tool list (order of unrelated calls does not matter)", () => {

@@ -51,7 +51,8 @@ Araç profilleri `packages/mcp-server/src/version.ts` içinde tanımlanır (`TOO
 | `core` (varsayılan) | 11 | yok |
 | `wiki` | 19 (11 core + 8 wiki) | 8'inin tamamı |
 | `wiki,history` | 21 (11 core + 8 wiki + 2 history) | 8'inin tamamı |
-| `full` | 32 (29 legacy ad + `causoryn_status`, `causoryn_trace`, `causoryn_contracts`) | 7 (`causoryn_wiki_annotate` hariç hepsi) |
+| `insights` | 13 (11 core + 2 insights: `causoryn_insights`, `causoryn_git_insights`) | yok |
+| `full` | 34 (29 legacy ad + `causoryn_status`, `causoryn_trace`, `causoryn_contracts` + 2 insights aracı) | 7 (`causoryn_wiki_annotate` hariç hepsi) |
 
 Seçim sırası: `--tool-profile <list>` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core`. Profiller virgülle birleştirilir. `full` profilinde yerini yeni araçlara bırakmış legacy araçlar bir kullanımdan kaldırma (deprecation) notu taşır; listelediği yedi wiki aracı kullanımdan kaldırılmamıştır ve `wiki` ile `full` profillerinde aynı şekilde davranır. `causoryn_wiki_annotate` yalnızca wiki profilindedir: 29 legacy araç adından biri değildir, bu yüzden `full` kataloğu 32'de kalır ve `core` profili değişmez.
 

@@ -845,8 +845,8 @@ describe("createCausorynMcpServer — outputSchemaProfile ve beforeToolCall", { 
       const fullList = await fullClient.listTools();
       const omitList = await omitClient.listTools();
 
-      expect(fullList.tools.length).toBe(32);
-      expect(omitList.tools.length).toBe(32);
+      expect(fullList.tools.length).toBe(34);
+      expect(omitList.tools.length).toBe(34);
       for (const tool of fullList.tools) {
         expect(tool.outputSchema).toBeDefined();
       }

@@ -239,6 +239,32 @@ describe("causoryn setup --tool-profile", () => {
     ]);
   });
 
+  it("accepts the insights profile alone and in a combination, and writes it into the entry args", async () => {
+    for (const [given, written] of [
+      ["insights", "insights"],
+      ["core, insights", "core,insights"],
+      ["wiki,history,insights,insights", "wiki,history,insights"],
+    ] as const) {
+      const sb = createSandbox("write-insights");
+      const res = await runCliIn(sb, [
+        "setup",
+        "--client",
+        "claude-code",
+        "--no-skill",
+        "--yes",
+        "--tool-profile",
+        given,
+      ]);
+      expect(res.stderr, given).toBe("");
+      expect(res.exitCode, given).toBe(0);
+      expect(readEntry(sb, "claude-code").args, given).toEqual([
+        ...baseArgs(sb, "claude-code"),
+        "--tool-profile",
+        written,
+      ]);
+    }
+  });
+
   it("rejects an invalid, empty or missing --tool-profile value with exit code 2 and writes nothing", async () => {
     const sb = createSandbox("invalid");
     for (const argv of [
@@ -256,7 +282,7 @@ describe("causoryn setup --tool-profile", () => {
       expect(res.stderr).not.toMatch(/[çğıöşüÇĞİÖŞÜ]/);
     }
     const invalid = await runCliIn(sb, ["setup", "--all", "--yes", "--tool-profile", "bogus"]);
-    expect(invalid.stderr).toContain("core, full, wiki, history");
+    expect(invalid.stderr).toContain("core, full, wiki, history, insights");
     expect(readdirSync(sb.home)).toEqual([]);
 
     await expect(
@@ -601,6 +627,8 @@ describe("causoryn setup --tool-profile", () => {
     }
     expect(mcpUsage).toContain("--watch");
     expect(mcpUsage).toContain("--no-watch");
+    // The advertised profile set of `causoryn mcp` is exactly the server's TOOL_PROFILES.
+    expect(mcpUsage).toContain(`--tool-profile <${TOOL_PROFILES.join("|")}>`);
     // Setup keeps these arguments of an existing entry; the help says so.
     expect(res.stdout).toMatch(/--max-concurrent-calls|call-limit/i);
   });

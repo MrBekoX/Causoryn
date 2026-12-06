@@ -4,7 +4,7 @@
 
 # Causoryn
 
-**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It builds evidence-backed graphs for **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, and **Rust** strictly read-only, defaults to a lean **11-tool `core` profile** (with `--tool-profile wiki`, `history`, and backward-compatible `full` covering all 29 legacy tools), and ships **5 canonical agent skills**.
+**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It builds evidence-backed graphs for **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, and **Rust** strictly read-only, defaults to a lean **11-tool `core` profile** (with `--tool-profile wiki`, `history`, `insights`, and backward-compatible `full` covering all 29 legacy tools), and ships **5 canonical agent skills**.
 
 > **Pre-1.0 release status:** `0.5.3` is a **Pre-1.0** release (not `1.0.0`). The default tool surface is now the 11-tool `core` profile; pass `--tool-profile full` to keep the 29 legacy tool names.
 > Package architecture note: `causoryn` is a multi-file runtime package (`dist/mcp-server.mjs`
@@ -119,7 +119,7 @@ Full prompting recipes and `annotations` contract reference:
 
 By default (`--tool-profile core` or `CAUSORYN_TOOL_PROFILE=core`), Causoryn publishes a lean **11-tool core catalog** (`tools/list <= 15,000` characters) combining three consolidated dispatchers (**causoryn_status**, **causoryn_trace**, **causoryn_contracts**) with eight focused graph, preflight, verification, evidence, and export tools (`causoryn_map_system`, `causoryn_find_symbols`, `causoryn_get_symbol_context`, `causoryn_get_agent_context`, `causoryn_preflight_change`, `causoryn_verify_change`, `causoryn_get_evidence`, `causoryn_export_documentation`).
 
-Pass `--tool-profile wiki` (+8 Living Wiki tools, 19 in total), `--tool-profile history` (+2 Git history tools), `--tool-profile wiki,history`, or `--tool-profile full` (all 29 legacy tools below + the 3 consolidated core tools = 32 tools total).
+Pass `--tool-profile wiki` (+8 Living Wiki tools, 19 in total), `--tool-profile history` (+2 Git history tools), `--tool-profile insights` (+2 read-only analysis tools: dead-code, manifest-versus-usage and rename/delete previews, and Git churn, coupling and CODEOWNERS ownership; candidates with confidence labels, never proof), `--tool-profile wiki,history`, or `--tool-profile full` (all 29 legacy tools below + the 3 consolidated core tools + the 2 insights tools = 34 tools total).
 
 ### Complete Legacy & Extension Catalog (29 Tools — `TOOL_NAMES`)
 
