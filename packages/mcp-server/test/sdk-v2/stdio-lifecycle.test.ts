@@ -325,7 +325,7 @@ describe("the process ends cleanly and releases the data root", { timeout: 90_00
     expectDataRootReleased(project.dataDir);
   });
 
-  it.skipIf(process.platform === "win32")("closes the context and exits 0 on SIGTERM", async () => {
+  it.skipIf(process.platform === "win32")("closes the context on SIGTERM, then dies by that signal", async () => {
     const project = createProject();
     const session = startRaw(project);
     session.send(LEGACY_INITIALIZE);
@@ -339,7 +339,7 @@ describe("the process ends cleanly and releases the data root", { timeout: 90_00
       new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 5_000)),
     ]);
     expect(outcome, session.stderr()).not.toBe("timeout");
-    expect(outcome, session.stderr()).toMatchObject({ code: 0 });
+    expect(outcome, session.stderr()).toMatchObject({ code: null, signal: "SIGTERM" });
     expectDataRootReleased(project.dataDir);
   });
 });

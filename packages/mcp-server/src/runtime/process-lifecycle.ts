@@ -34,7 +34,7 @@ export interface StdioLifecycleOptions {
   readonly wire: StdioServerTransport;
   /** The stream whose end or close also closes the context (the process stdin by default). */
   readonly stdin?: Pick<Readable, "once">;
-  /** Close the context on SIGINT and SIGTERM and exit (on by default; the tests turn it off). */
+  /** Close the context on SIGINT and SIGTERM, then re-raise the signal (on by default; the tests turn it off). */
   readonly processSignals?: boolean;
 }
 
@@ -89,8 +89,9 @@ export function bindStdioLifecycle(
   if (options.processSignals !== false) {
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
       process.once(signal, () => {
+        // Re-raise once closed: the listener is gone, so the parent sees the same signal death as before.
         void closeHandleAndContext().finally(() => {
-          process.exit(0);
+          process.kill(process.pid, signal);
         });
       });
     }
