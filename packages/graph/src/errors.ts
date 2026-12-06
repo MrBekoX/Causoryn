@@ -8,7 +8,9 @@
  * (Architecture Guard policy/baseline doğrulama — guard-policy-schema.ts,
  * sabit tablolu kod listesi), `compare/` + `timeline/` (mimari diff — bkz.
  * compare.ts/timeline.ts INVALID_REVISION), `impact/`, `onboarding/`,
- * `agent-context/` ve `export/` (documentation export — bkz. export.ts
- * başlığı; MCP yüzeyinde EXPORT_NOT_ALLOWED) ön eklerini üretir.
+ * `agent-context/`, `insights/` (git geçmişi ve CODEOWNERS içgörüleri — bkz.
+ * insights-*.ts; henüz MCP yüzeyine bağlı değil) ve `export/` (documentation
+ * export — bkz. export.ts başlığı; MCP yüzeyinde EXPORT_NOT_ALLOWED) ön
+ * eklerini üretir.
  */
 export { GraphRepositoryError } from "@causoryn/domain/ports";
