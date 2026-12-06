@@ -292,7 +292,7 @@ Herhangi bir dosya sistemi çağrısından önce `isUncOrDevicePath` (`packages/
 
 Sunucu konfigürasyonunu CLI bayraklarından oluşturduğunda (`buildWorkspaceAutoConfig` + `workspace-ignore-discovery.ts`), birincil kökteki ignore desenlerini şu sırayla `extraIgnore` ile birleştirir:
 
-1. Kökteki `.gitignore` (en fazla 256 KB; `O_NOFOLLOW` ve bir `(dev, ino)` denetimiyle okunur, böylece sembolik bağlantılar izlenmez).
+1. Kökteki `.gitignore` (en fazla 256 KB; `O_NOFOLLOW` ve bir `(dev, ino)` denetimiyle okunur, böylece sembolik bağlantılar izlenmez; `O_NONBLOCK` ile de açılır, böylece araya sokulan bir FIFO okumayı bloke edemez; Linux'ta descriptor'ın kendi yolu da doğrulanmış yol olmalıdır, diğer platformlardaki sınır için bkz. [security-pass.md](security-pass.md)).
 2. `.git/info/exclude`; yalnızca `.git` gerçek bir dizinse (sembolik bağlantı değilse).
 3. Sınırlı bir taramayla bulunan iç içe `.gitignore` dosyaları: derinlik ≤ 6, en fazla 64 dosya ve 4.000 dizin; her desen kendi alt dizinine kapsamlanır; toplamda en fazla 1.000 keşfedilmiş desen. Negasyonlar ihtiyatlı ele alınır (negatiflenmiş bir dosyayı gizleyebilecek geniş dizin desenleri dışarıda bırakılır).
 

@@ -292,7 +292,7 @@ With `--allow-cwd` and no explicit roots, `attachMcpRootsWorkspaceBinder` manage
 
 When the server builds its configuration from CLI flags (`buildWorkspaceAutoConfig` + `workspace-ignore-discovery.ts`), it merges ignore patterns from the primary root into `extraIgnore`, in this order:
 
-1. The root `.gitignore` (at most 256 KB, read with `O_NOFOLLOW` and a `(dev, ino)` check, so symlinks are not followed).
+1. The root `.gitignore` (at most 256 KB, read with `O_NOFOLLOW` and a `(dev, ino)` check, so symlinks are not followed, and `O_NONBLOCK`, so a FIFO swapped in cannot block the read; on Linux the descriptor's own path must also be the verified path, see [security-pass.md](security-pass.md) for the limit elsewhere).
 2. `.git/info/exclude`, only if `.git` is a real directory (not a symlink).
 3. Nested `.gitignore` files found by a bounded walk: depth ≤ 6, at most 64 files and 4,000 directories; each pattern is scoped to its own subdirectory; at most 1,000 discovered patterns in total. Negations are handled conservatively (broad directory patterns that could hide a negated file are left out).
 
