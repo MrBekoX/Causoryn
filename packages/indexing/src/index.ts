@@ -34,6 +34,7 @@ export {
   ANALYZER_FINGERPRINT_SCHEMA_VERSION,
   buildAnalyzerFingerprint,
   extractRoslynRefPackContext,
+  hasContractLayer,
 } from "./fingerprint.js";
 export type {
   AnalyzerFingerprintInput,

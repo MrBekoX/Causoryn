@@ -32,6 +32,8 @@ const MAX_CODE_EVIDENCE_PER_EDGE = 5;
 export interface IndexedEdge extends ContractEdgeCandidate {
   /** true when the table anchor sat on a line without a SQL statement keyword (never verified). */
   readonly weakAnchor?: true;
+  /** true when the route registration has no handler an adapter proved (it may be a client call): never verified. */
+  readonly handlerNotProven?: true;
 }
 
 export function contractNodeRef(candidate: ContractCandidate): NodeRef {
@@ -111,6 +113,9 @@ function rationaleOf(edge: IndexedEdge): string {
   if (edge.weakAnchor === true) {
     return "The table name appears on a line without a SQL statement keyword (SELECT/INSERT/UPDATE/DELETE/MERGE); kept as a heuristic link.";
   }
+  if (edge.handlerNotProven === true) {
+    return "The route registration matches the spec operation, but its handler is not proven by the adapter (an external or unresolved target, or an inline handler); the registration may be a client call, so it is kept as a heuristic link.";
+  }
   switch (edge.matchBasis) {
     case "route":
       return "The code registers an HTTP route whose method and path shape equal the spec operation's.";
@@ -122,7 +127,26 @@ function rationaleOf(edge: IndexedEdge): string {
       return "The code accesses a table whose name equals the SQL contract's table name.";
     case "name-similarity":
       return "The names match only after case/separator normalisation; kept as a heuristic link.";
+    case "route-any-method":
+      return "The route registration carries no HTTP method; only its path shape equals the spec operation's, so it is kept as a heuristic link.";
   }
+}
+
+/**
+ * The evidence an edge keeps: the first {@link MAX_CODE_EVIDENCE_PER_EDGE} code
+ * spans in canonical order, then the contract's own spec span. One rule for the snapshot edge below
+ * and for `matchAnchorGroups`, so the drift tool never returns more than the index layer stores.
+ */
+export function cappedEvidence(
+  evidence: readonly ContractEvidenceSpan[],
+  contract: ContractCandidate,
+): ContractEvidenceSpan[] {
+  const specPath = contract.evidence.relativePath;
+  const codeSpans = evidence
+    .filter((span) => span.relativePath !== specPath)
+    .sort(compareEvidence)
+    .slice(0, MAX_CODE_EVIDENCE_PER_EDGE);
+  return [...codeSpans, contract.evidence];
 }
 
 export function toContractEdge(
@@ -132,13 +156,8 @@ export function toContractEdge(
   hashByPath: ReadonlyMap<string, string>,
   analyzer: { readonly id: string; readonly version: string },
 ): SnapshotEdgeInput {
-  const specPath = contract.evidence.relativePath;
-  const codeSpans = edge.evidence
-    .filter((span) => span.relativePath !== specPath)
-    .sort(compareEvidence)
-    .slice(0, MAX_CODE_EVIDENCE_PER_EDGE);
   const rationale = rationaleOf(edge);
-  const evidence: SnapshotEvidenceInput[] = [...codeSpans, contract.evidence].map((span) => ({
+  const evidence: SnapshotEvidenceInput[] = cappedEvidence(edge.evidence, contract).map((span) => ({
     kind: "contract-match",
     span: spanOf(span, hashByPath),
     analyzerId: analyzer.id,

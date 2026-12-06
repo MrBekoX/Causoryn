@@ -6,6 +6,7 @@ import {
   type ContractCandidate,
   type ServiceAnchor,
 } from "../src/index.js";
+import { matchContractEdgesBounded } from "../src/match.js";
 
 /* Saf eşleştirme çekirdeği: TŞ §11 kuralı — produces/consumes edge'i
  * YALNIZCA net isim/route/schema kimliği eşleşmesinde verified; isim
@@ -102,6 +103,79 @@ describe("matchContractEdges — route kuralı", () => {
       [endpointAnchor({ route: "/orders" })],
     );
     expect(edges).toHaveLength(0);
+  });
+});
+
+/* Bir kayıt HTTP method'u taşımıyorsa (Go http.HandleFunc → "*") yalnızca yol şekli
+ * eşitliği bilinir; bu en fazla heuristic bir bağdır, ASLA verified değil. */
+describe("matchContractEdges — method'suz kayıt kuralı (route-any-method)", () => {
+  it("heuristic: '*' kaydı yol şekli eşit her method'lu operasyona bağlanır, basis route-any-method", () => {
+    const post = openApiContract({ contractId: "node:post", method: "POST", route: "/orders/{orderId}" });
+    const get = openApiContract({ contractId: "node:get", method: "GET", route: "/orders/{orderId}", qualifiedName: "getOrder" });
+    const edges = matchContractEdges([post, get], [endpointAnchor({ method: "*", route: "/orders/:orderId" })]);
+    expect(edges.map((edge) => `${edge.toContractId}:${edge.resolution}:${edge.matchBasis}`).sort()).toEqual([
+      "node:get:heuristic:route-any-method",
+      "node:post:heuristic:route-any-method",
+    ]);
+  });
+
+  it("negatif: '*' kaydı yalnızca case farkıyla eşleşen yola bağlanmaz (iki belirsizlik üst üste binmez)", () => {
+    const edges = matchContractEdges([openApiContract({ route: "/ORDERS" })], [endpointAnchor({ method: "*", route: "/orders" })]);
+    expect(edges).toHaveLength(0);
+  });
+
+  it("negatif: '*' kaydı farklı yol veya segment sayısına bağlanmaz", () => {
+    const contract = openApiContract({ route: "/orders/{orderId}" });
+    expect(matchContractEdges([contract], [endpointAnchor({ method: "*", route: "/orders" })])).toHaveLength(0);
+    expect(matchContractEdges([contract], [endpointAnchor({ method: "*", route: "/billing/{x}" })])).toHaveLength(0);
+  });
+
+  it("pozitif: aynı (from,to) çiftinde net method eşleşmesi '*' ikizini yener (verified > heuristic)", () => {
+    const anchors = [
+      endpointAnchor({ method: "*" }),
+      endpointAnchor({ method: "POST", evidence: { relativePath: "src/services/orders-service.ts", startLine: 25, endLine: 25 } }),
+    ];
+    const edges = matchContractEdges([openApiContract()], anchors);
+    expect(edges).toHaveLength(1);
+    expect(edges[0]?.resolution).toBe("verified");
+    expect(edges[0]?.matchBasis).toBe("route");
+    // The verified edge's evidence leads, the '*' twin's code span follows.
+    expect(edges[0]?.evidence.map((span) => span.startLine)).toEqual([25, 6, 24]);
+  });
+
+  it("pozitif: sınırlı eşleştirici '*' kuralında sınırsız olanla birebir aynı çıktıyı verir", () => {
+    const contracts = [
+      openApiContract({ contractId: "node:a", route: "/orders/{orderId}" }),
+      openApiContract({ contractId: "node:b", method: "GET", route: "/orders/{orderId}", qualifiedName: "getOrder" }),
+      openApiContract({ contractId: "node:c", method: "GET", route: "/other" }),
+    ];
+    const anchors = [
+      endpointAnchor({ method: "*", route: "/orders/{id}" }),
+      endpointAnchor({ method: "GET", route: "/other" }),
+      endpointAnchor({ method: "*", route: "/nothing" }),
+    ];
+    const unbounded = matchContractEdges(contracts, anchors);
+    const bounded = matchContractEdgesBounded(contracts, anchors, 100);
+    expect(bounded.truncated).toBe(false);
+    expect(JSON.stringify(bounded.edges)).toBe(JSON.stringify(unbounded));
+    expect(unbounded).toHaveLength(3);
+  });
+
+  it("sınır: bir sözleşmeye yığılan '*' kayıtları aday çift bütçesinde kesilir, heuristic kenarlar maxEdges'e kadar", () => {
+    const anchors = Array.from({ length: 1000 }, (_, index) =>
+      endpointAnchor({ method: "*", symbol: `symbol-${String(index).padStart(4, "0")}` }),
+    );
+    const bounded = matchContractEdgesBounded([openApiContract()], anchors, 5);
+    expect(bounded.truncated).toBe(true);
+    expect(bounded.edges).toHaveLength(5);
+    expect(bounded.edges.every((edge) => edge.resolution === "heuristic")).toBe(true);
+    expect(bounded.edges.map((edge) => edge.fromSymbol)).toEqual([
+      "symbol-0000",
+      "symbol-0001",
+      "symbol-0002",
+      "symbol-0003",
+      "symbol-0004",
+    ]);
   });
 });
 
@@ -362,5 +436,56 @@ describe("scanServiceAnchors", () => {
     const a = JSON.stringify(scanServiceAnchors("x.ts", text, "x"));
     const b = JSON.stringify(scanServiceAnchors("x.ts", text, "x"));
     expect(a).toBe(b);
+  });
+});
+
+/* Adapters emit the route text as the framework writes it. A WHOLE segment in
+ * one of these shapes is a path parameter, like the spec's `{id}`: Flask/Rocket `<id>` and
+ * `<int:id>`, Next.js `[id]`, `[...slug]` and `[[...slug]]`, and `{*x}`. Anything else stays literal. */
+describe("matchContractEdges — route lehçeleri (parametre segmentleri)", () => {
+  const SPEC_ROUTE = "/items/{itemId}";
+  const link = (route: string, method = "POST"): string[] =>
+    matchContractEdges(
+      [openApiContract({ method: "POST", route: SPEC_ROUTE })],
+      [endpointAnchor({ method, route })],
+    ).map((edge) => `${edge.resolution}:${edge.matchBasis}`);
+
+  it.each(["/items/<id>", "/items/<int:item_id>", "/items/[id]", "/items/[...slug]", "/items/[[...slug]]", "/items/{*rest}"])(
+    "pozitif: %s parametre segmentidir; spec {itemId} ile aynı şekil (verified route)",
+    (route) => {
+      expect(link(route)).toEqual(["verified:route"]);
+    },
+  );
+
+  it("pozitif: spec tarafında da aynı lehçeler param sayılır (iki taraf param)", () => {
+    const contract = openApiContract({ method: "GET", route: "/items/<int:item_id>/parts/[partId]" });
+    const edges = matchContractEdges([contract], [endpointAnchor({ method: "GET", route: "/items/{a}/parts/:b" })]);
+    expect(edges.map((edge) => edge.resolution)).toEqual(["verified"]);
+  });
+
+  it("negatif: parantez yalnızca segmentin TAMAMINI sararsa param; ortada geçen literal kalır", () => {
+    expect(link("/items/a<id>")).toEqual([]);
+    expect(link("/items/<id>x")).toEqual([]);
+    expect(link("/items/[id]suffix")).toEqual([]);
+    expect(link("/items/pre[id]")).toEqual([]);
+    expect(link("/items/<id")).toEqual([]);
+  });
+
+  it("negatif: param segmenti literal bir spec segmentiyle eşleşmez", () => {
+    const contract = openApiContract({ method: "POST", route: "/items/latest" });
+    expect(matchContractEdges([contract], [endpointAnchor({ route: "/items/<id>" })])).toEqual([]);
+  });
+
+  it("negatif: segment sayısı farklıysa lehçe fark etmez ([...slug] tek segmenttir)", () => {
+    expect(link("/items/[...slug]/more")).toEqual([]);
+    expect(link("/items")).toEqual([]);
+  });
+
+  it("sınırlı eşleştirici lehçelerde sınırsızla birebir aynıdır", () => {
+    const contracts = [openApiContract({ contractId: "node:a", route: "/items/{itemId}" })];
+    const anchors = [endpointAnchor({ route: "/items/<id>" }), endpointAnchor({ route: "/items/[id]", symbol: "second" })];
+    const bounded = matchContractEdgesBounded(contracts, anchors, 100);
+    expect(JSON.stringify(bounded.edges)).toBe(JSON.stringify(matchContractEdges(contracts, anchors)));
+    expect(bounded.edges).toHaveLength(2);
   });
 });

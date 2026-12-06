@@ -1,9 +1,13 @@
 import {
+  DEFAULT_CONTRACT_INDEX_LIMITS,
   detectContractDrift,
   discoverContractsFromTexts,
-  matchContractEdges,
+  MAX_ANCHOR_ROUTE_CHARS,
+  matchAnchorGroups,
   readContractFiles,
+  remainingAnchorBudget,
   scanServiceAnchors,
+  type GroupedMatch,
   type ServiceAnchor,
 } from "@causoryn/contracts";
 import { z } from "zod";
@@ -24,6 +28,7 @@ import {
   ImpactedEdgeSchema,
   runContractsAsync,
 } from "./shared.js";
+import { snapshotEndpointAnchors } from "./snapshot-anchors.js";
 
 export const DetectContractDriftInputSchema = z.strictObject({
   workspaceId: z.string().min(1).optional(),
@@ -57,6 +62,10 @@ export const DetectContractDriftDataSchema = z.strictObject({
   }),
 });
 
+function isCut(match: GroupedMatch): boolean {
+  return match.pairTruncated || match.droppedEdges > 0;
+}
+
 function anchorSymbolOf(relativePath: string): string {
   const posix = relativePath.replace(/\\/g, "/");
   const base = posix.slice(posix.lastIndexOf("/") + 1);
@@ -89,9 +98,34 @@ export async function detectContractDriftTool(
         );
       }
     }
-    const baseEdges = matchContractEdges(base.contracts, anchors);
-    const targetEdges = matchContractEdges(target.contracts, anchors);
-    return { base, target, drift: detectContractDrift({ base, target, baseEdges, targetEdges }) };
+    // The route registrations the language adapters resolved into the snapshot join the
+    // regex anchors; a registration anchorFiles already covers is not added again. One whose handler no
+    // adapter proved (it may be a client call) is capped at heuristic, exactly as at index time.
+    const fromFiles = anchors.length;
+    const indexed = snapshotEndpointAnchors(
+      read.snapshot,
+      anchors,
+      remainingAnchorBudget(DEFAULT_CONTRACT_INDEX_LIMITS.maxAnchors, anchors.length),
+    );
+    const groups = { strong: [...anchors, ...indexed.anchors], unprovenEndpoints: indexed.unproven };
+    // Bounded like the index layer: a hostile snapshot (20,000 same-shape registrations) must not
+    // turn the matching into millions of edges.
+    const baseMatch = matchAnchorGroups(base.contracts, groups, DEFAULT_CONTRACT_INDEX_LIMITS.maxEdges);
+    const targetMatch = matchAnchorGroups(target.contracts, groups, DEFAULT_CONTRACT_INDEX_LIMITS.maxEdges);
+    return {
+      base,
+      target,
+      drift: detectContractDrift({ base, target, baseEdges: baseMatch.edges, targetEdges: targetMatch.edges }),
+      anchorSources: {
+        fromFiles,
+        indexed: indexed.anchors.length + indexed.unproven.length,
+        indexedTruncated: indexed.truncated,
+        matchingCut: isCut(baseMatch) || isCut(targetMatch),
+        // The anchors are matched on both sides, so the same ones are skipped on each; the operations
+        // differ per side, so the larger count of the two stands.
+        skippedRoutes: indexed.skippedRoutes + Math.max(baseMatch.skippedRoutes, targetMatch.skippedRoutes),
+      },
+    };
   });
 
   const drift = result.drift;
@@ -128,9 +162,35 @@ export async function detectContractDriftTool(
   }
 
   const warnings = staleWarningOf(read);
-  if (input.anchorFiles === undefined && contractChanges.length > 0) {
+  const { fromFiles, indexed, indexedTruncated, matchingCut, skippedRoutes } = result.anchorSources;
+  if (indexed > 0 || indexedTruncated) {
+    // The anchors are what the index saw: the working tree may have moved on (the specs are read now).
+    // With nothing kept and the list cut, the anchorFiles anchors alone filled the cap.
     warnings.push(
-      "anchorFiles not provided: consumer/producer anchors could not be scanned; the impact graph is empty and every change is listed in unconsumedChanges (unresolved consumers)",
+      `anchors: ${String(indexed)} indexed endpoint(s), ${String(fromFiles)} from anchorFiles` +
+        (indexedTruncated
+          ? `; the indexed list was cut at ${String(DEFAULT_CONTRACT_INDEX_LIMITS.maxAnchors)} anchors` +
+            (indexed === 0 ? ": anchorFiles already reached the cap" : "")
+          : "") +
+        (input.anchorFiles === undefined
+          ? "; publish/subscribe and table consumers are read only from anchorFiles"
+          : "") +
+        `; indexed anchors come from snapshot ${read.snapshot.meta.id} (indexed at ${read.snapshot.meta.createdAt}) and may predate edits in the working tree: run causoryn_status action: "refresh" to update them`,
+    );
+  }
+  if (skippedRoutes > 0) {
+    warnings.push(
+      `skipped ${String(skippedRoutes)} route(s) over the ${String(MAX_ANCHOR_ROUTE_CHARS)}-character limit (a registration from the snapshot or anchorFiles, or a contract's route); they are not matched`,
+    );
+  }
+  if (matchingCut) {
+    warnings.push(
+      `anchor matching was cut at ${String(DEFAULT_CONTRACT_INDEX_LIMITS.maxEdges)} edges per spec side; impactedEdges lists a deterministic part of the impact (too many registrations share the changed routes)`,
+    );
+  }
+  if (input.anchorFiles === undefined && contractChanges.length > 0 && impactedEdges.length === 0) {
+    warnings.push(
+      "anchorFiles not provided: consumer/producer anchors could not be scanned and no indexed route registration links to the changed contracts; the impact graph is empty and every change is listed in unconsumedChanges (unresolved consumers)",
     );
   }
 

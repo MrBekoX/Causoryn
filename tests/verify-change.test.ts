@@ -25,6 +25,8 @@ import {
   verifyChangeTool,
 } from "@causoryn/mcp-server";
 
+import { publishLayerlessSnapshot } from "./helpers/layerless-snapshot.js";
+
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
@@ -159,7 +161,7 @@ function buildMiniSnapshot(): SnapshotGraph {
 }
 
 describe("Task 1.6 — verify_change defaults, async projection, trusted git rules, host_asserted honesty", () => {
-  it("omits unevaluable 'contracts' from default checks so default verify_change does NOT degrade to inconclusive", async () => {
+  it("keeps 'contracts' out of the default checks (opt-in) and evaluates it when requested on a spec-less workspace", async () => {
     const root = makeTempDir("default-checks");
     writeTsFixture(root);
     // Rules committed at HEAD: the clean default path is the trusted-rules
@@ -203,7 +205,9 @@ describe("Task 1.6 — verify_change defaults, async projection, trusted git rul
       expect(data.rulesProvenance?.source).toBe("git-ref");
       expect(data.rulesProvenance?.commit).toBe(runGit(root, ["rev-parse", "HEAD"]));
 
-      // Explicitly requesting contracts still evaluates as not_evaluated -> inconclusive.
+      // Explicitly requesting contracts on a workspace without any contract spec evaluates (nothing
+      // changed, nothing to compare) and does not make the run inconclusive. It stays opt-in: the
+      // default set above did not include it.
       const withContracts = await verifyChangeTool(
         context,
         "req-verify-contracts",
@@ -213,9 +217,47 @@ describe("Task 1.6 — verify_change defaults, async projection, trusted git rul
         }),
       );
       const contractsData = VerifyChangeDataSchema.parse(withContracts.data);
-      expect(contractsData.checks.contracts.status).toBe("not_evaluated");
-      expect(contractsData.incompleteChecks).toEqual(["contracts"]);
-      expect(contractsData.verdict).toBe("inconclusive");
+      expect(contractsData.checks.contracts.status).toBe("evaluated");
+      expect(contractsData.checks.contracts.drift).toEqual([]);
+      expect(contractsData.checks.contracts.limitations.join("\n")).toMatch(/nothing was compared/);
+      expect(contractsData.incompleteChecks).toEqual([]);
+      expect(contractsData.verdict).toBe("no_findings");
+    } finally {
+      context.close();
+    }
+  }, 60_000);
+
+  it("keeps 'contracts' not_evaluated and inconclusive when the base snapshot has no contract index", async () => {
+    const root = makeTempDir("contracts-layerless-base");
+    writeTsFixture(root);
+    runGit(root, ["init", "-q"]);
+    runGit(root, ["add", "."]);
+    runGit(root, ["commit", "-q", "-m", "initial commit with architecture rules"]);
+    const context = createCausorynContext(
+      { workspaceId: "default", allowRoots: [root], autoIndex: true },
+      { clock: fixedClock },
+    );
+    try {
+      // A snapshot written before the contract layer existed: its fingerprint carries no contractsN token.
+      const layerlessId = publishLayerlessSnapshot(context.repository, {
+        rootPath: root,
+        createdAt: FIXED_NOW,
+      });
+
+      const envelope = await verifyChangeTool(
+        context,
+        "req-verify-layerless",
+        VerifyChangeInputSchema.parse({
+          baseSnapshot: layerlessId,
+          checks: ["architecture", "contracts", "graph-diff", "test-plan"],
+        }),
+      );
+      const data = VerifyChangeDataSchema.parse(envelope.data);
+      expect(data.checks.contracts.status).toBe("not_evaluated");
+      expect(data.incompleteChecks).toEqual(["contracts"]);
+      expect(data.verdict).toBe("inconclusive");
+      expect(data.verdictRationale[0]?.rule).toBe("missing-input");
+      expect(envelope.warnings.join("\n")).toMatch(/re-index/);
     } finally {
       context.close();
     }

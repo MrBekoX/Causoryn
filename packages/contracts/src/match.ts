@@ -16,6 +16,10 @@ import type {
  *    eşdeğer VE sabit segmentler birebir → verified PRODUCES (basis route).
  *    Param segmentleri ({x} / :y) çapraz eşleşir; literal case farkı →
  *    heuristic (basis name-similarity). Segman sayısı farklı → kenar yok.
+ *    method'u "*" olan kayıt (Go `Handle`/`HandleFunc`, HTTP fiili taşımaz) her
+ *    method'lu operasyonla yalnızca route ŞEKLİ eşitse bağlanır → heuristic (basis
+ *    route-any-method), ASLA verified; case farkı + method belirsizliği üst üste binmez
+ *    (kenar yok).
  * 2. asyncapi sözleşmesi × producer/consumer ankrajı: topic birebir →
  *    verified (basis topic-id); yön çelişkisi (consumer ↔ publish-only) →
  *    heuristic CONSUMES/PRODUCES. Farklı topic → kenar yok.
@@ -50,8 +54,14 @@ function routeSegments(route: string): string[] {
   return route.split("/").filter((segment) => segment.length > 0);
 }
 
+/**
+ * Path parameter segment. The spec writes `{id}`; the code writes the route as its framework does:
+ * `:id` (Express, gin), `{id:int}` / `{*rest}` (ASP.NET, Rocket), `<id>` / `<int:id>` (Flask, Rocket),
+ * `[id]` / `[...slug]` / `[[...slug]]` (Next.js). Only a WHOLE segment counts: `a<id>` or `[id]x` is a literal.
+ */
 function isParamSegment(segment: string): boolean {
-  return segment.startsWith("{") || segment.startsWith(":");
+  if (segment.startsWith("{") || segment.startsWith(":")) return true;
+  return (segment.startsWith("<") && segment.endsWith(">")) || (segment.startsWith("[") && segment.endsWith("]"));
 }
 
 /**
@@ -78,6 +88,9 @@ function routeShapeKey(route: string): string {
     .map((segment) => (isParamSegment(segment) ? "{}" : segment))
     .join("/");
 }
+
+/** The `method` of a route registration that names no HTTP verb (Go `Handle`/`HandleFunc`). */
+const ANY_METHOD = "*";
 
 function evidenceKey(span: ContractEvidenceSpan): string {
   return span.relativePath + ":" + String(span.startLine) + ":" + String(span.endLine);
@@ -113,6 +126,12 @@ function evaluatePair(contract: ContractCandidate, anchor: ServiceAnchor): Pendi
   if (contract.sourceKind === "openapi" && contract.method !== undefined && contract.route !== undefined) {
     if (anchor.anchorKind !== "endpoint") return undefined;
     if (anchor.method === undefined || anchor.route === undefined) return undefined;
+    if (anchor.method === ANY_METHOD) {
+      // The registration serves every method: only the path shape is known, so at most a heuristic link.
+      return routesShapeEqual(anchor.route, contract.route)
+        ? pendingOf("PRODUCES_CONTRACT", anchor, contract, "heuristic", "route-any-method")
+        : undefined;
+    }
     if (anchor.method.toUpperCase() !== contract.method.toUpperCase()) return undefined;
     // Denetim bulgusu: routeLiteralsExact'in kabul kümesi routesShapeEqual
     // ile birebir aynıdır (string eşitliği param-ness eşitliğini ima
@@ -264,6 +283,14 @@ class EdgeAccumulator {
   }
 }
 
+/**
+ * Longest route string either side of a pair may carry: an endpoint anchor's route and an OpenAPI
+ * operation's route. Every candidate pair splits or normalises both route strings in full, and the
+ * pair budget counts pairs, not their size, so one route of a megabyte would make each of its pairs
+ * cost milliseconds. Real routes are far shorter; a longer one is skipped (never matched) and counted.
+ */
+export const MAX_ANCHOR_ROUTE_CHARS = 2048;
+
 const EMPTY: readonly number[] = [];
 const KEY_SEPARATOR = "\u0000";
 
@@ -272,10 +299,14 @@ interface AnchorIndex {
   readonly endpointsByShape: Map<string, number[]>;
   /** METHOD + normalize rota → ankraj indeksleri. */
   readonly endpointsByNormalized: Map<string, number[]>;
+  /** Method'suz ("*") kayıtlar: rota şekli → ankraj indeksleri (yalnızca heuristic aday). */
+  readonly anyMethodByShape: Map<string, number[]>;
   /** topic → producer/consumer ankraj indeksleri. */
   readonly byTopic: Map<string, number[]>;
   readonly tablesByName: Map<string, number[]>;
   readonly tablesByNormalized: Map<string, number[]>;
+  /** Endpoint anchors left out of the index because their route is over {@link MAX_ANCHOR_ROUTE_CHARS}. */
+  skippedRoutes: number;
 }
 
 function addTo(map: Map<string, number[]>, key: string, index: number): void {
@@ -288,12 +319,18 @@ function buildAnchorIndex(anchors: readonly ServiceAnchor[]): AnchorIndex {
   const index: AnchorIndex = {
     endpointsByShape: new Map(),
     endpointsByNormalized: new Map(),
+    anyMethodByShape: new Map(),
     byTopic: new Map(),
     tablesByName: new Map(),
     tablesByNormalized: new Map(),
+    skippedRoutes: 0,
   };
   anchors.forEach((anchor, position) => {
-    if (anchor.anchorKind === "endpoint" && anchor.method !== undefined && anchor.route !== undefined) {
+    if (anchor.anchorKind === "endpoint" && anchor.route !== undefined && anchor.route.length > MAX_ANCHOR_ROUTE_CHARS) {
+      index.skippedRoutes += 1;
+    } else if (anchor.anchorKind === "endpoint" && anchor.method === ANY_METHOD && anchor.route !== undefined) {
+      addTo(index.anyMethodByShape, routeShapeKey(anchor.route), position);
+    } else if (anchor.anchorKind === "endpoint" && anchor.method !== undefined && anchor.route !== undefined) {
       const method = anchor.method.toUpperCase();
       addTo(index.endpointsByShape, method + KEY_SEPARATOR + routeShapeKey(anchor.route), position);
       addTo(index.endpointsByNormalized, method + KEY_SEPARATOR + normalizeName(anchor.route), position);
@@ -323,12 +360,21 @@ interface Buckets {
 
 const NO_BUCKETS: Buckets = { exact: EMPTY, similar: EMPTY, sameBucket: false };
 
+/** An OpenAPI operation whose route is over {@link MAX_ANCHOR_ROUTE_CHARS}: it matches nothing. */
+function hasOverlongRoute(contract: ContractCandidate): boolean {
+  return contract.sourceKind === "openapi" && contract.route !== undefined && contract.route.length > MAX_ANCHOR_ROUTE_CHARS;
+}
+
 function bucketsOf(contract: ContractCandidate, index: AnchorIndex): Buckets {
+  if (hasOverlongRoute(contract)) return NO_BUCKETS;
   if (contract.sourceKind === "openapi" && contract.method !== undefined && contract.route !== undefined) {
     const method = contract.method.toUpperCase();
     return {
       exact: index.endpointsByShape.get(method + KEY_SEPARATOR + routeShapeKey(contract.route)) ?? EMPTY,
-      similar: index.endpointsByNormalized.get(method + KEY_SEPARATOR + normalizeName(contract.route)) ?? EMPTY,
+      similar: mergeSorted(
+        index.endpointsByNormalized.get(method + KEY_SEPARATOR + normalizeName(contract.route)) ?? EMPTY,
+        index.anyMethodByShape.get(routeShapeKey(contract.route)) ?? EMPTY,
+      ),
       sameBucket: false,
     };
   }
@@ -407,6 +453,10 @@ export interface BoundedMatch {
   readonly truncated: boolean;
   /** The candidate-pair budget that applied (`maxEdges` x 10). */
   readonly pairBudget: number;
+  /** Endpoint anchors skipped because their route is over {@link MAX_ANCHOR_ROUTE_CHARS}. */
+  readonly skippedRoutes: number;
+  /** OpenAPI operations skipped for the same reason (they match no anchor). */
+  readonly skippedContractRoutes: number;
 }
 
 /** Candidate pairs examined per kept edge before the matcher gives up on the rest. */
@@ -426,6 +476,7 @@ export function matchContractEdgesBounded(
 ): BoundedMatch {
   const pairBudget = Math.max(1, maxEdges) * PAIRS_PER_EDGE;
   const index = buildAnchorIndex(anchors);
+  const skippedContractRoutes = contracts.filter(hasOverlongRoute).length;
   let estimate = 0;
   for (const contract of contracts) {
     const buckets = bucketsOf(contract, index);
@@ -433,7 +484,13 @@ export function matchContractEdgesBounded(
     if (estimate > pairBudget) break;
   }
   if (estimate <= pairBudget) {
-    return { edges: matchAll(contracts, anchors, Number.POSITIVE_INFINITY), truncated: false, pairBudget };
+    return {
+      edges: matchAll(contracts, anchors, Number.POSITIVE_INFINITY),
+      truncated: false,
+      pairBudget,
+      skippedRoutes: index.skippedRoutes,
+      skippedContractRoutes,
+    };
   }
 
   const accumulator = new EdgeAccumulator();
@@ -461,5 +518,5 @@ export function matchContractEdgesBounded(
   };
   phase("verified");
   if (!truncated) phase("heuristic");
-  return { edges: accumulator.result(), truncated, pairBudget };
+  return { edges: accumulator.result(), truncated, pairBudget, skippedRoutes: index.skippedRoutes, skippedContractRoutes };
 }

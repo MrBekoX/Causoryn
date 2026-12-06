@@ -229,6 +229,91 @@ export function discoverContractsFromTexts(
   };
 }
 
+/** Why one spec file could not be read; the error is exactly what `readContractFiles` throws for it. */
+type SpecReadRefusal = "missing" | "denied" | "too-large" | "unreadable";
+
+type SpecReadResult =
+  | { readonly status: "ok"; readonly file: ContractFileInput }
+  | { readonly status: "refused"; readonly refusal: SpecReadRefusal; readonly error: ContractDiscoveryError };
+
+function refused(refusal: SpecReadRefusal, error: ContractDiscoveryError): SpecReadResult {
+  return { status: "refused", refusal, error };
+}
+
+/**
+ * The one reader behind `readContractFiles` and `readContractFileOutcome`: policy decision, root
+ * confinement and the descriptor-bound bounded read for a single spec path. A refusal is returned,
+ * never thrown, so each caller decides what it means.
+ */
+async function readSpecFile(
+  root: string,
+  policy: WorkspaceAccessPolicy,
+  candidate: string,
+): Promise<SpecReadResult> {
+  const decision = policy.checkFile(root, candidate);
+  if (!decision.allowed) {
+    const overLimit = decision.code === "workspace/limit-exceeded";
+    return refused(
+      overLimit ? "too-large" : "denied",
+      new ContractDiscoveryError(
+        overLimit ? "contracts/limit-exceeded" : "contracts/file-not-authorized",
+        "Read-only spec access denied (" + candidate + "): " + decision.reason +
+          (decision.rule === undefined ? "" : " [rule: " + decision.rule + "]"),
+      ),
+    );
+  }
+
+  // (a) okuma öncesi resolve + kök sınırı doğrulaması
+  const target = path.resolve(decision.canonicalRoot, decision.relativePath);
+  if (target !== decision.canonicalRoot && !target.startsWith(decision.canonicalRoot + path.sep)) {
+    return refused(
+      "denied",
+      new ContractDiscoveryError("contracts/file-not-authorized", "Spec file resolved outside the root: " + candidate),
+    );
+  }
+
+  // (b)+(c) fd'ye bağlı okuma; policy kararı fd açıkken yeniden alınır.
+  const maxBytes = policy.config.maxFileBytes;
+  const post: { decision?: PolicyDecision } = {};
+  const read = await readBoundedTextFile(target, maxBytes, {
+    root: decision.canonicalRoot,
+    authorize: (opened) => {
+      const postDecision = policy.checkFile(root, candidate, opened.bytes);
+      post.decision = postDecision;
+      return postDecision.allowed && postDecision.relativePath === decision.relativePath;
+    },
+  });
+  if (read.status === "too-large") {
+    return refused(
+      "too-large",
+      new ContractDiscoveryError(
+        "contracts/limit-exceeded",
+        "Spec file exceeds the maxFileBytes limit (" + String(read.bytes) + " > " + String(maxBytes) +
+          " bytes): " + candidate,
+      ),
+    );
+  }
+  if (read.status === "rejected") {
+    const postDecision = post.decision;
+    const overLimit = postDecision?.allowed === false && postDecision.code === "workspace/limit-exceeded";
+    const refusal: SpecReadRefusal = overLimit
+      ? "too-large"
+      : read.reason === "not-found"
+        ? "missing"
+        : read.reason === "read-failed"
+          ? "unreadable"
+          : "denied";
+    return refused(
+      refusal,
+      new ContractDiscoveryError(
+        overLimit ? "contracts/limit-exceeded" : "contracts/file-not-authorized",
+        "Spec file could not be read through a verified descriptor (" + read.reason + "): " + candidate,
+      ),
+    );
+  }
+  return { status: "ok", file: { relativePath: decision.relativePath, text: read.text } };
+}
+
 export async function readContractFiles(
   root: string,
   policy: WorkspaceAccessPolicy,
@@ -238,53 +323,34 @@ export async function readContractFiles(
   const sorted = [...relativePaths].sort(compareStrings);
 
   for (const candidate of sorted) {
-    const decision = policy.checkFile(root, candidate);
-    if (!decision.allowed) {
-      throw new ContractDiscoveryError(
-        decision.code === "workspace/limit-exceeded"
-          ? "contracts/limit-exceeded"
-          : "contracts/file-not-authorized",
-        "Read-only spec access denied (" + candidate + "): " + decision.reason +
-          (decision.rule === undefined ? "" : " [rule: " + decision.rule + "]"),
-      );
-    }
-
-    // (a) okuma öncesi resolve + kök sınırı doğrulaması
-    const target = path.resolve(decision.canonicalRoot, decision.relativePath);
-    if (target !== decision.canonicalRoot && !target.startsWith(decision.canonicalRoot + path.sep)) {
-      throw new ContractDiscoveryError(
-        "contracts/file-not-authorized",
-        "Spec file resolved outside the root: " + candidate,
-      );
-    }
-
-    // (b)+(c) fd'ye bağlı okuma; policy kararı fd açıkken yeniden alınır.
-    const maxBytes = policy.config.maxFileBytes;
-    const post: { decision?: PolicyDecision } = {};
-    const read = await readBoundedTextFile(target, maxBytes, {
-      root: decision.canonicalRoot,
-      authorize: (opened) => {
-        const postDecision = policy.checkFile(root, candidate, opened.bytes);
-        post.decision = postDecision;
-        return postDecision.allowed && postDecision.relativePath === decision.relativePath;
-      },
-    });
-    if (read.status === "too-large") {
-      throw new ContractDiscoveryError(
-        "contracts/limit-exceeded",
-        "Spec file exceeds the maxFileBytes limit (" + String(read.bytes) + " > " + String(maxBytes) +
-          " bytes): " + candidate,
-      );
-    }
-    if (read.status === "rejected") {
-      const postDecision = post.decision;
-      const overLimit = postDecision?.allowed === false && postDecision.code === "workspace/limit-exceeded";
-      throw new ContractDiscoveryError(
-        overLimit ? "contracts/limit-exceeded" : "contracts/file-not-authorized",
-        "Spec file could not be read through a verified descriptor (" + read.reason + "): " + candidate,
-      );
-    }
-    files.push({ relativePath: decision.relativePath, text: read.text });
+    const result = await readSpecFile(root, policy, candidate);
+    if (result.status === "refused") throw result.error;
+    files.push(result.file);
   }
   return files;
+}
+
+/**
+ * What one spec read came to, for callers that must keep going when a file cannot be read (the
+ * contracts check of verify_change). `missing` is a path that does not exist (a deleted spec);
+ * `unavailable` is a refusal: the policy said no (`denied`), the file is over the byte limit
+ * (`too-large`) or it could not be read (`unreadable`). Same checks and same descriptor-bound read
+ * as `readContractFiles`; nothing about a refusal beyond its class is returned, so no path or parser
+ * text from the file can leak through it.
+ */
+export type ContractFileOutcome =
+  | { readonly status: "ok"; readonly file: ContractFileInput }
+  | { readonly status: "missing" }
+  | { readonly status: "unavailable"; readonly reason: "denied" | "too-large" | "unreadable" };
+
+export async function readContractFileOutcome(
+  root: string,
+  policy: WorkspaceAccessPolicy,
+  relativePath: string,
+): Promise<ContractFileOutcome> {
+  const result = await readSpecFile(root, policy, relativePath);
+  if (result.status === "ok") return result;
+  return result.refusal === "missing"
+    ? { status: "missing" }
+    : { status: "unavailable", reason: result.refusal };
 }

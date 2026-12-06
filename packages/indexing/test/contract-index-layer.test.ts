@@ -113,7 +113,7 @@ describe("index-time contract discovery — full runs", () => {
   it("records the contract layer in the analyzer fingerprint", async () => {
     const workspace = track(createContractWorkspace());
     const result = await createContractIndexService(workspace.root).runIndexAsync(workspace.root);
-    expect(result.snapshot.meta.analyzerFingerprint).toMatch(/\|derive=[a-z0-9+]*contracts1[a-z0-9+]*$/u);
+    expect(result.snapshot.meta.analyzerFingerprint).toMatch(/\|derive=[a-z0-9+]*contracts2[a-z0-9+]*$/u);
     expect(result.snapshot.meta.analyzerFingerprint.startsWith("fp4|")).toBe(true);
   });
 

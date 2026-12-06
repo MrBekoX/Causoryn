@@ -48,6 +48,8 @@ export type {
   PreflightContractCheck,
   PreflightContractCheckInput,
   PreflightContractClassification,
+  PreflightContractCounterpart,
+  PreflightContractRelation,
   PreflightContractStatus,
   PreflightDisambiguationCandidate,
   PreflightDisambiguationEntry,

@@ -1,7 +1,8 @@
 import path from "node:path";
 
-import type { SnapshotNodeInput } from "@causoryn/domain";
+import type { SnapshotEdgeInput, SnapshotNodeInput } from "@causoryn/domain";
 import {
+  ATTACH_POINT_NODE_KINDS,
   isContractSpecPath,
   type AdapterDiagnostic,
   type ContractIndexResult,
@@ -9,6 +10,7 @@ import {
   type ContractIndexingPort,
 } from "@causoryn/domain/ports";
 
+import { endpointsOf } from "./contract-endpoints.js";
 import { countPathlessDiagnostic } from "./file-facts.js";
 import type { AdapterOutput, IndexDiagnostic } from "./index-service-types.js";
 import type { InventoryEntry } from "./inventory.js";
@@ -33,7 +35,6 @@ const CONTRACT_LANGUAGE = "contracts";
 const MAX_STDERR_LINE = 500;
 /** Raw detail lines written to stderr per run; the rest is counted in one closing line. */
 const MAX_STDERR_LINES_PER_RUN = 50;
-const SYMBOL_KINDS: ReadonlySet<string> = new Set(["File", "Function", "Method", "Handler"]);
 
 export interface ContractLayerInput {
   readonly contracts: ContractIndexingPort;
@@ -41,6 +42,12 @@ export interface ContractLayerInput {
   readonly entries: readonly InventoryEntry[];
   /** Node lists of every language adapter of the run (the attach points of the anchors). */
   readonly nodeSets: readonly (readonly SnapshotNodeInput[])[];
+  /**
+   * Edge lists of every language adapter of the run: the `ROUTES_TO` edges that tell the contract
+   * layer where a route registration sits and which handler it reaches. Fresh or merged
+   * from the `file_facts` cache, exactly like `nodeSets`.
+   */
+  readonly edgeSets: readonly (readonly SnapshotEdgeInput[])[];
 }
 
 export interface ContractLayerSinks {
@@ -92,7 +99,7 @@ function symbolsOf(
   const symbols: ContractIndexSymbol[] = [];
   for (const nodes of nodeSets) {
     for (const node of nodes) {
-      if (!SYMBOL_KINDS.has(node.kind) || node.relativePath === undefined) continue;
+      if (!ATTACH_POINT_NODE_KINDS.has(node.kind) || node.relativePath === undefined) continue;
       const ref = { kind: node.kind, qualifiedName: node.qualifiedName, relativePath: node.relativePath };
       if (node.kind === "File") {
         symbols.push({ ref, startLine: 1, endLine: 1 });
@@ -156,6 +163,7 @@ export function runContractLayer(
         contentHash: entry.contentHash,
       })),
       symbols: symbolsOf(input.nodeSets, hashByPath),
+      endpoints: endpointsOf(input.nodeSets, input.edgeSets, hashByPath),
       logRaw: raw.log,
     });
     raw.flush();

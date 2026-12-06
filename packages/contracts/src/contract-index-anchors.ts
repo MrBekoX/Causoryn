@@ -1,4 +1,9 @@
-import type { ContractIndexSourceFile, ContractIndexSymbol } from "@causoryn/domain/ports";
+import {
+  HANDLER_NODE_KINDS,
+  symbolKey,
+  type ContractIndexSourceFile,
+  type ContractIndexSymbol,
+} from "@causoryn/domain/ports";
 
 import { scanServiceAnchors } from "./anchor-scan.js";
 import { maskComments } from "./contract-index-comments.js";
@@ -76,17 +81,12 @@ export function isTestSourcePath(relativePath: string): boolean {
   );
 }
 
-/** Stable key of an attach point; the matcher carries it through as `fromSymbol`. */
-export function symbolKey(ref: ContractIndexSymbol["ref"]): string {
-  return `${ref.kind}|${ref.qualifiedName}|${ref.relativePath ?? ""}`;
-}
-
-interface SymbolsOfFile {
+export interface SymbolsOfFile {
   readonly file?: ContractIndexSymbol;
   readonly declarations: readonly ContractIndexSymbol[];
 }
 
-function groupSymbolsByFile(symbols: readonly ContractIndexSymbol[]): Map<string, SymbolsOfFile> {
+export function groupSymbolsByFile(symbols: readonly ContractIndexSymbol[]): Map<string, SymbolsOfFile> {
   const files = new Map<string, { file?: ContractIndexSymbol; declarations: ContractIndexSymbol[] }>();
   for (const symbol of symbols) {
     const path = symbol.ref.relativePath;
@@ -101,11 +101,7 @@ function groupSymbolsByFile(symbols: readonly ContractIndexSymbol[]): Map<string
       if (entry.file === undefined || compareStrings(symbolKey(symbol.ref), symbolKey(entry.file.ref)) < 0) {
         entry.file = symbol;
       }
-    } else if (
-      symbol.ref.kind === "Function" ||
-      symbol.ref.kind === "Method" ||
-      symbol.ref.kind === "Handler"
-    ) {
+    } else if (HANDLER_NODE_KINDS.has(symbol.ref.kind)) {
       entry.declarations.push(symbol);
     }
   }
@@ -171,7 +167,7 @@ class InnermostHeap {
  * line (review R2-C2); a declaration that ended before the current line is dropped lazily when it
  * reaches the top of the heap. The result equals the exhaustive scan.
  */
-function attachPoints(entry: SymbolsOfFile, lines: readonly number[]): Map<number, ContractIndexSymbol | undefined> {
+export function attachPoints(entry: SymbolsOfFile, lines: readonly number[]): Map<number, ContractIndexSymbol | undefined> {
   const declarations: RankedDeclaration[] = [];
   for (const symbol of entry.declarations) {
     if (symbol.startLine > symbol.endLine) continue; // contains no line

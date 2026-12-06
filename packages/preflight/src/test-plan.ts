@@ -6,12 +6,11 @@ import {
 } from "@causoryn/domain";
 
 import { PreflightError } from "./errors.js";
+import { cmp, filePathOf } from "./graph-order.js";
 import {
-  cmp,
   collectCallSiteSignals,
   collectDirectSignals,
   collectNamingSignals,
-  filePathOf,
   mergeRawSignals,
 } from "./test-plan-signals.js";
 import {

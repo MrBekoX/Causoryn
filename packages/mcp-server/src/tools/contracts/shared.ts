@@ -69,7 +69,7 @@ export const ImpactedEdgeSchema = z.strictObject({
   fromSymbol: z.string(),
   toContractId: z.string(),
   resolution: z.enum(["verified", "heuristic"]),
-  matchBasis: z.enum(["route", "topic-id", "name-exact", "name-similarity"]),
+  matchBasis: z.enum(["route", "topic-id", "name-exact", "name-similarity", "route-any-method"]),
   evidence: z.array(ContractEvidenceSpanSchema),
 });
 

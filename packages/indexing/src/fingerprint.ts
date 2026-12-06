@@ -25,7 +25,7 @@
  *      [|python-worker@0.1.0|pystate=<durum>|pyopts=<sha256-16>
  *       |go-worker@0.1.0|gostate=<durum>|goopts=<sha256-16>
  *       |rust-worker@0.1.0|ruststate=<durum>|rustopts=<sha256-16>]  (M2)
- *      |derive=<token>[+<token>...]   (derived layers, e.g. derive=contracts1+modules1; always last)
+ *      |derive=<token>[+<token>...]   (derived layers, e.g. derive=contracts2+modules1; always last)
  *
  * - adapter segmentleri: koşuma katılan her dil adapter'ının id@versiyonu.
  * - M2 sidecar dil blokları (python/go/rust): ilgili dilin dosyası YOKSA
@@ -86,16 +86,52 @@ export const ANALYZER_FINGERPRINT_SCHEMA_VERSION = "fp4";
  * changing any adapter, so a snapshot or file fact written before a layer existed (or under
  * another version of it) is never reused. Add a token, and bump its number when its output
  * changes; the list is kept sorted, so the segment is stable.
- * - `contracts1`: contract nodes and PRODUCES_CONTRACT / CONSUMES_CONTRACT edges discovered from
- *   spec files at index time.
+ * - `contracts2`: contract nodes and PRODUCES_CONTRACT / CONSUMES_CONTRACT edges discovered from
+ *   spec files at index time. `contracts1` linked only what the line scanner reads (`router.get(...)`);
+ *   `contracts2` also links the route registrations the language adapters resolved (`Endpoint` nodes
+ *   with a `ROUTES_TO` handler: ASP.NET, Go, Rust, Python), so a snapshot written by `contracts1` has
+ *   fewer producer edges and is re-indexed.
  * - `modules1`: the language-neutral Package/Module layer.
- * The schema version stays `fp4`: neither layer has shipped yet.
+ * The schema version stays `fp4`: a layer token is bumped for a change of its output, not the schema.
  */
-export const DERIVED_LAYER_TOKENS: readonly string[] = ["contracts1", "modules1"];
+export const DERIVED_LAYER_TOKENS: readonly string[] = ["contracts2", "modules1"];
 
 /** The fingerprint segment of the derived layers: `derive=<token>+<token>`, tokens sorted. */
 export function derivedLayersSegment(tokens: readonly string[] = DERIVED_LAYER_TOKENS): string {
   return `derive=${[...tokens].sort().join("+")}`;
+}
+
+const DERIVE_PREFIX = "derive=";
+const CONTRACT_LAYER_TOKEN = /^contracts[0-9]+$/u;
+
+/**
+ * Whether a snapshot was built WITH the contract layer: the one reader of the marker that
+ * `derivedLayersSegment` writes. Every tool that must tell "this snapshot has no contract index"
+ * from "this snapshot has no contracts" calls this, so two tools cannot disagree about one snapshot.
+ *
+ * A snapshot indexed before the contract layer has no `contracts<N>` token: its graph holds no
+ * contract node and no contract edge, so an empty contract list says nothing about the code and
+ * must be reported as a limitation, not as "no contract link".
+ *
+ * It fails closed. Only the LAST `derive=` segment counts (the writer always puts it last), and
+ * only a numbered token (`contracts1`, `contracts2`, ...) matches; a look-alike (`contractsX`,
+ * `xcontracts1`, bare `contracts`), a token outside a derive segment or an earlier duplicate
+ * segment never makes a legacy snapshot look indexed. A wrong `false` only adds a limitation note;
+ * a wrong `true` would hide one.
+ *
+ * Pure string reading: the fingerprint is data of the snapshot, never executed or resolved.
+ */
+export function hasContractLayer(analyzerFingerprint: string): boolean {
+  const segments = analyzerFingerprint.split("|");
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index] as string;
+    if (!segment.startsWith(DERIVE_PREFIX)) continue;
+    return segment
+      .slice(DERIVE_PREFIX.length)
+      .split("+")
+      .some((token) => CONTRACT_LAYER_TOKEN.test(token));
+  }
+  return false;
 }
 
 /** Worker'ın yüklediği tek ref-pack kaydı (ReferenceResolver.cs:144). */
@@ -373,7 +409,7 @@ function tfmDirName(tfmDir: string): string {
  * fp2 analyzerFingerprint üretir. Segment sırası sabittir: şema, TS, C#
  * (refpack, refsrc, opts), python (state, opts), go (state, opts), rust
  * (state, opts), derive. Hiç adapter koşmadıysa şema ve derive segmentleri kalır
- * ("fp4|derive=contracts1+modules1").
+ * ("fp4|derive=contracts2+modules1").
  */
 export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): string {
   const segments: string[] = [ANALYZER_FINGERPRINT_SCHEMA_VERSION];

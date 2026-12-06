@@ -112,6 +112,7 @@ export function runSyncFullPipeline(
             workspaceId: dispatch.workspaceId,
             entries,
             nodeSets: [],
+            edgeSets: [],
           },
           { warnings, diagnostics, pathlessByLanguage },
         );
@@ -132,6 +133,8 @@ export function runSyncFullPipeline(
         let syncTsEdges: readonly SnapshotEdgeInput[] = [];
         /** Node lists of every language adapter of this run (attach points of the contract anchors). */
         const symbolNodeSets: Array<readonly SnapshotNodeInput[]> = [];
+        /** Edge lists of the same adapters (the `ROUTES_TO` registrations of the contract layer). */
+        const symbolEdgeSets: Array<readonly SnapshotEdgeInput[]> = [];
         if (tsEntries.length > 0) {
           const adapterResult = dispatch.adapters.typescript.analyzeProgram({
             workspaceId: dispatch.workspaceId,
@@ -149,6 +152,7 @@ export function runSyncFullPipeline(
           syncTsNodes = adapterResult.nodes;
           syncTsEdges = adapterResult.edges;
           symbolNodeSets.push(adapterResult.nodes);
+          symbolEdgeSets.push(adapterResult.edges);
           for (const diagnostic of adapterResult.diagnostics) {
             const converted: IndexDiagnostic = {
               relativePath: diagnostic.relativePath,
@@ -267,6 +271,7 @@ export function runSyncFullPipeline(
             workspaceId: dispatch.workspaceId,
             entries,
             nodeSets: symbolNodeSets,
+            edgeSets: symbolEdgeSets,
           },
           { warnings, diagnostics, pathlessByLanguage },
         );

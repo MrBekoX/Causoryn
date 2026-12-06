@@ -7,6 +7,7 @@ import {
 
 import type {
   PreflightContractCheck,
+  PreflightContractCounterpart,
   PreflightDisambiguationCandidate,
   PreflightDisambiguationEntry,
   PreflightIdentifiedTarget,
@@ -43,12 +44,36 @@ function candidateJsonValue(candidate: PreflightImpactCandidate): JsonValue {
   };
 }
 
+function counterpartJsonValue(counterpart: PreflightContractCounterpart): JsonValue {
+  return {
+    nodeId: counterpart.nodeId,
+    kind: counterpart.kind,
+    qualifiedName: counterpart.qualifiedName,
+    ...(counterpart.relativePath === undefined ? {} : { relativePath: counterpart.relativePath }),
+    relation: counterpart.relation,
+    resolution: counterpart.resolution,
+  };
+}
+
+/**
+ * The link fields are written only when present: a record without them (one a caller passes,
+ * or a manifest with no contract link) hashes exactly as before the feature.
+ */
 function contractCheckJsonValue(check: PreflightContractCheck): JsonValue {
   return {
     contractId: check.contractId,
     status: check.status,
     classification: check.classification,
     ...(check.summary === undefined ? {} : { summary: check.summary }),
+    ...(check.relation === undefined ? {} : { relation: check.relation }),
+    ...(check.contractName === undefined ? {} : { contractName: check.contractName }),
+    ...(check.resolution === undefined ? {} : { resolution: check.resolution }),
+    ...(check.counterparts === undefined
+      ? {}
+      : { counterparts: check.counterparts.map(counterpartJsonValue) }),
+    ...(check.counterpartsOmitted === undefined
+      ? {}
+      : { counterpartsOmitted: check.counterpartsOmitted }),
   };
 }
 

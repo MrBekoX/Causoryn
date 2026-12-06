@@ -972,11 +972,12 @@ describe("causoryn_preflight_change", { timeout: 60_000 }, () => {
         expect(data.sourceRevision).toBeUndefined();
         const limitations = data.limitations as string[];
         expect(limitations.some((note) => note.includes("sourceRevision"))).toBe(true);
-        // contractChecks bu dilimde türetilmez → dürüst limitation notu.
+        // The fixture holds no spec, so no contract link exists: contractChecks stays
+        // empty, and the old constant "no contract version pair" note is gone (the snapshot HAS a
+        // contract index, so the "no contract index" note is not there either).
         expect(data.contractChecks).toEqual([]);
-        expect(
-          limitations.some((note) => note.includes("contract check")),
-        ).toBe(true);
+        expect(limitations.some((note) => note.includes("contract check"))).toBe(false);
+        expect(limitations.some((note) => note.includes("no contract index"))).toBe(false);
       } finally {
         await pair.close();
       }

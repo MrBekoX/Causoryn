@@ -111,7 +111,8 @@ export interface TruncationPart {
     | "contracts"
     | "anchors"
     | "edge candidate pairs"
-    | "edges";
+    | "edges"
+    | "routes over the length limit";
   /** Items dropped; unset when the scan merely stopped at the cap and the rest was not counted. */
   readonly dropped?: number;
   readonly cap: number;
