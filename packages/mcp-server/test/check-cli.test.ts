@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -339,15 +339,15 @@ describe("causoryn check: contract drift", () => {
 
   it("never reads a contract path outside the workspace (exit 2)", () => {
     const root = workspace();
-    const outside = path.join(os.tmpdir(), "causoryn-outside-spec.yaml");
-    mkdirSync(path.dirname(outside), { recursive: true });
+    const outsideDir = mkdtempSync(path.join(os.tmpdir(), "causoryn-outside-"));
+    const outside = path.join(outsideDir, "spec.yaml");
     writeFileSync(outside, SPEC_V1);
     try {
       const run = runCheck(bundle, [root, "--base", "HEAD", "--contract", outside]);
       expect(run.status).toBe(2);
       expect(run.stdout).toBe("");
     } finally {
-      rmSync(outside, { force: true });
+      rmSync(outsideDir, { recursive: true, force: true });
     }
   }, LONG);
 });
