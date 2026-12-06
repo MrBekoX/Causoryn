@@ -1,8 +1,10 @@
-import type {
-  Evidence,
-  GraphEdge,
-  GraphNode,
-  SnapshotGraph,
+import {
+  isLayerEdge,
+  isStructuralContainment,
+  type Evidence,
+  type GraphEdge,
+  type GraphNode,
+  type SnapshotGraph,
 } from "@causoryn/domain";
 
 import type {
@@ -123,6 +125,8 @@ export function buildMemoryWorkspaceSummaryMeta(
   let verified = 0;
   let heuristic = 0;
   let unresolved = 0;
+  let layerEdgeTotal = 0;
+  let layerEdgeUnresolved = 0;
 
   for (const edge of snapshot.edges) {
     edgeKindCounts.set(edge.kind, (edgeKindCounts.get(edge.kind) ?? 0) + 1);
@@ -136,9 +140,16 @@ export function buildMemoryWorkspaceSummaryMeta(
 
     const fromNode = nodeById.get(edge.from);
     const toNode = nodeById.get(edge.to);
-    if (fromNode?.kind === "Workspace" && edge.kind === "CONTAINS") {
-      continue;
+    // An edge with a derived Package/Module endpoint is structure: counted above (the summary
+    // stays raw) but left out of the headline coverage figures, as `coverageOf` (mcp-server) and
+    // the SQL aggregation of storage-sqlite do.
+    if (isLayerEdge(edge, nodeById)) {
+      layerEdgeTotal += 1;
+      if (edge.resolution === "unresolved") layerEdgeUnresolved += 1;
     }
+    // Structural containment (Workspace, Package and Module -> child) says nothing about what an
+    // analyzer resolved, so it never counts towards a language bucket.
+    if (isStructuralContainment(edge, nodeById)) continue;
     const lang =
       typeof fromNode?.language === "string" && fromNode.language.length > 0
         ? fromNode.language
@@ -207,5 +218,6 @@ export function buildMemoryWorkspaceSummaryMeta(
       unresolved,
     },
     languageCoverage,
+    layerEdges: { total: layerEdgeTotal, unresolved: layerEdgeUnresolved },
   };
 }
