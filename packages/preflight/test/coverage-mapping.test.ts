@@ -6,6 +6,7 @@ import {
   buildPathIndex,
   createPathContext,
   createSnapshotFileIndex,
+  isUsableWorkspaceRoot,
   normalizeReportPath,
 } from "../src/coverage-paths.js";
 import { deriveTestPlan, parseCoverageReport } from "../src/index.js";
@@ -147,6 +148,61 @@ describe("normalizeReportPath", () => {
     expect(normalizeReportPath("C:/ws/foo.ts", drive)).toEqual({ kind: "ok", path: "foo.ts" });
     expect(() => createPathContext("C:ws", undefined)).toThrow(/absolute/);
     expect(() => createPathContext("\\\\srv", undefined)).toThrow(/absolute/);
+  });
+
+  it("maps a path under any spelling of the root, the primary root first", () => {
+    // macOS: the temp directory is /var/... and its real path /private/var/...
+    const posix = createPathContext("/private/var/w", undefined, ["/var/w"]);
+    expect(normalizeReportPath("/var/w/src/a.ts", posix)).toEqual({ kind: "ok", path: "src/a.ts" });
+    expect(normalizeReportPath("/private/var/w/src/a.ts", posix)).toEqual({ kind: "ok", path: "src/a.ts" });
+    expect(normalizeReportPath("/elsewhere/a.ts", posix)).toEqual({ kind: "outside" });
+    expect(normalizeReportPath("/var/other/a.ts", posix)).toEqual({ kind: "outside" });
+    // A relative path is unaffected by aliases.
+    expect(normalizeReportPath("src/a.ts", posix)).toEqual({ kind: "ok", path: "src/a.ts" });
+
+    // The primary root wins when both roots contain the path.
+    const nested = createPathContext("/ws/app", undefined, ["/ws"]);
+    expect(normalizeReportPath("/ws/app/src/a.ts", nested)).toEqual({ kind: "ok", path: "src/a.ts" });
+    expect(normalizeReportPath("/ws/lib/a.ts", nested)).toEqual({ kind: "ok", path: "lib/a.ts" });
+    // Aliases are tried in the order given.
+    const ordered = createPathContext("/real", undefined, ["/a/b", "/a"]);
+    expect(normalizeReportPath("/a/b/x.ts", ordered)).toEqual({ kind: "ok", path: "x.ts" });
+    expect(normalizeReportPath("/a/c/x.ts", ordered)).toEqual({ kind: "ok", path: "c/x.ts" });
+  });
+
+  it("keeps root kinds and drive/UNC case rules for aliases", () => {
+    const drive = createPathContext("C:\\Users\\Runner\\w", undefined, ["C:\\Users\\runneradmin\\w", "S:\\"]);
+    expect(normalizeReportPath("c:/users/runneradmin/W/src/a.ts", drive)).toEqual({ kind: "ok", path: "src/a.ts" });
+    expect(normalizeReportPath("S:\\src\\b.ts", drive)).toEqual({ kind: "ok", path: "src/b.ts" });
+    expect(normalizeReportPath("D:\\src\\b.ts", drive)).toEqual({ kind: "outside" });
+    // A POSIX root and a drive root never equal each other, aliases included.
+    expect(normalizeReportPath("/Users/runneradmin/w/src/a.ts", drive)).toEqual({ kind: "outside" });
+    const mixed = createPathContext("/repo", undefined, ["C:\\repo", "\\\\srv\\share\\repo"]);
+    expect(normalizeReportPath("C:/REPO/a.ts", mixed)).toEqual({ kind: "ok", path: "a.ts" });
+    expect(normalizeReportPath("//SRV/Share/repo/a.ts", mixed)).toEqual({ kind: "ok", path: "a.ts" });
+    expect(normalizeReportPath("/REPO/a.ts", mixed)).toEqual({ kind: "outside" });
+  });
+
+  it("validates workspaceRootAliases like workspaceRoot", () => {
+    for (const bad of ["", "relative/root", "C:ws", "\\\\srv", "/ok\u0000x", "/ok\nx"]) {
+      expect(() => createPathContext("/ws", undefined, [bad])).toThrow(/workspaceRootAliases/);
+    }
+    expect(() => createPathContext("/ws", undefined, [42 as unknown as string])).toThrow(/workspaceRootAliases/);
+    expect(() => createPathContext("/ws", undefined, "/x" as unknown as string[])).toThrow(/workspaceRootAliases/);
+    expect(() => createPathContext(undefined, undefined, ["/x"])).toThrow(/requires workspaceRoot/);
+    expect(() => createPathContext(undefined, undefined, [])).not.toThrow();
+    expect(() => createPathContext("/ws", undefined, [])).not.toThrow();
+  });
+
+  it("isUsableWorkspaceRoot accepts exactly what createPathContext accepts as a root or alias", () => {
+    for (const good of ["/ws", "C:\\ws", "c:/", "\\\\srv\\share\\ws", "/var/w"]) {
+      expect(isUsableWorkspaceRoot(good)).toBe(true);
+      expect(() => createPathContext(good, undefined, [good])).not.toThrow();
+    }
+    for (const bad of ["", "relative/root", "C:ws", "\\\\srv", "/ok\u0000x", "/ok\nx", "/ok\tx", 42, undefined, null]) {
+      expect(isUsableWorkspaceRoot(bad)).toBe(false);
+      expect(() => createPathContext("/ws", undefined, [bad as string])).toThrow(/workspaceRootAliases/);
+    }
   });
 
   it("rejects non-absolute workspace roots", () => {

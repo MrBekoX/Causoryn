@@ -438,6 +438,30 @@ describe("path normalisation", () => {
     expect(diagnostics).not.toContain("passwd");
   });
 
+  it("maps absolute paths under a workspaceRootAliases spelling and still ignores the rest", () => {
+    const text = [
+      "SF:/var/w/src/a.py",
+      "DA:1,1",
+      "end_of_record",
+      "SF:/private/var/w/src/b.py",
+      "DA:1,1",
+      "end_of_record",
+      "SF:/srv/other/c.py",
+      "DA:1,1",
+      "end_of_record",
+    ].join("\n");
+    const report = parseCoverageReport(text, "lcov", {
+      workspaceRoot: "/private/var/w",
+      workspaceRootAliases: ["/var/w"],
+    });
+    expect(report.files.map((f) => f.path)).toEqual(["src/a.py", "src/b.py"]);
+    expect(report.diagnostics.join("\n")).toContain("outside the workspace");
+    expect(() => parseCoverageReport(text, "lcov", { workspaceRootAliases: ["/var/w"] })).toThrow(PreflightError);
+    expect(() => parseCoverageReport(text, "lcov", { workspaceRoot: "/w", workspaceRootAliases: ["w"] })).toThrow(
+      /workspaceRootAliases/,
+    );
+  });
+
   it("normalises '.' and inner '..' lexically and rejects control characters", () => {
     const report = parseCoverageReport("SF:./src/./sub/../lib/x.py\nDA:1,1\nend_of_record\n", "lcov");
     expect(report.files.map((f) => f.path)).toEqual(["src/lib/x.py"]);

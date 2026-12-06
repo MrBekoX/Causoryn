@@ -5,6 +5,7 @@ import {
   COVERAGE_LIMITS,
   MAX_COVERAGE_REPORTS,
   PreflightError,
+  isUsableWorkspaceRoot,
   parseCoverageReport,
   type CoverageReport,
 } from "@causoryn/preflight";
@@ -87,7 +88,14 @@ const DEFAULT_LIMITS: CoverageInputLimits = {
 };
 
 export interface CoverageReaderDeps {
-  readonly policy: Pick<WorkspaceAccessPolicy, "checkFile">;
+  readonly policy: Pick<WorkspaceAccessPolicy, "checkFile" | "authorizeRoot">;
+  /**
+   * The server configuration. Each of its `allowRoots` (as the user wrote it) is another spelling
+   * a report may use for the canonical root, provided the policy's `authorizeRoot` resolves it to
+   * that same root. Required, so a wiring that forgets it is a type error, not a silent return to
+   * "only the canonical root maps".
+   */
+  readonly config: { readonly allowRoots: readonly string[] };
   /** The report parser; defaults to the library's. Tests inject a recording wrapper. */
   readonly parse?: typeof parseCoverageReport;
 }
@@ -122,6 +130,28 @@ function isWorkspaceRelative(candidate: string): boolean {
     !path.win32.isAbsolute(candidate) &&
     !/^[A-Za-z]:/.test(candidate)
   );
+}
+
+/**
+ * Other spellings of the canonical workspace root a report may name: every configured allow-root
+ * as the user wrote it (it can pass through a symlink, a junction or a subst drive), kept only when
+ * the policy resolves it to exactly `canonicalRoot`. The result is deduplicated and sorted, so the
+ * parse options are deterministic. Nothing else is ever added.
+ */
+function rootAliases(deps: CoverageReaderDeps, canonicalRoot: string): readonly string[] {
+  const aliases = new Set<string>();
+  for (const entry of deps.config.allowRoots) {
+    const lexical = path.resolve(entry);
+    // A spelling the parser would reject (e.g. a control character) must not fail the whole parse.
+    if (lexical === canonicalRoot || !isUsableWorkspaceRoot(lexical)) continue;
+    try {
+      const decision = deps.policy.authorizeRoot(lexical);
+      if (decision.allowed && decision.canonicalRoot === canonicalRoot) aliases.add(lexical);
+    } catch {
+      // An allow-root the policy cannot judge is not an alias; the others still count.
+    }
+  }
+  return [...aliases].sort();
 }
 
 function parseRequests(requests: readonly CoverageReportRequest[]): readonly CoverageReportRequest[] {
@@ -194,6 +224,7 @@ async function readReport(
 function parseReport(
   deps: CoverageReaderDeps,
   root: string,
+  aliases: readonly string[],
   text: string,
   request: CoverageReportRequest,
   index: number,
@@ -203,6 +234,7 @@ function parseReport(
   try {
     return parse(text, request.format ?? "auto", {
       workspaceRoot: root,
+      ...(aliases.length === 0 ? {} : { workspaceRootAliases: aliases }),
       limits: { maxInputChars: limits.reportBytes, maxLineEntries: limits.remainingEntries },
     });
   } catch (error) {
@@ -248,6 +280,7 @@ export async function loadCoverageReports(
   if (requests === undefined) return { reports: [], warnings: [] };
   const valid = parseRequests(requests);
   const caps = effectiveLimits(limits);
+  const aliases = rootAliases(deps, root);
   const reports: CoverageReport[] = [];
   let bytesUsed = 0;
   let entriesUsed = 0;
@@ -274,7 +307,7 @@ export async function loadCoverageReports(
         `coverage report #${String(index)} exceeds the per-report read limit of ${String(caps.reportBytes)} bytes`,
       );
     }
-    const report = parseReport(deps, root, read.text, request, index, {
+    const report = parseReport(deps, root, aliases, read.text, request, index, {
       reportBytes: caps.reportBytes,
       remainingEntries,
     });

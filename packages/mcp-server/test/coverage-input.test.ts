@@ -351,6 +351,7 @@ describe("loadCoverageReports - the remaining entry budget bounds every parse", 
     const outcomes: string[] = [];
     const deps: CoverageReaderDeps = {
       policy: context.policy,
+      config: context.config,
       parse: (...args: ParseArgs) => {
         limits.push(args[2]?.limits?.maxLineEntries ?? -1);
         try {
@@ -489,9 +490,10 @@ describe("loadCoverageReports - cancellation at phase boundaries", () => {
         controller.abort(new Error("host cancelled"));
         return context.policy.checkFile(...args);
       },
+      authorizeRoot: (...args: Parameters<typeof context.policy.authorizeRoot>) => context.policy.authorizeRoot(...args),
     };
     const work = runWithCallScope(controller.signal, () =>
-      loadCoverageReports({ policy }, canonicalRoot(context, root), [
+      loadCoverageReports({ policy, config: context.config }, canonicalRoot(context, root), [
         { path: "reports/one.info" },
         { path: "reports/two.info" },
       ]),
@@ -512,10 +514,13 @@ describe("loadCoverageReports - cancellation at phase boundaries", () => {
         touched = true;
         return context.policy.checkFile(...args);
       },
+      authorizeRoot: (...args: Parameters<typeof context.policy.authorizeRoot>) => context.policy.authorizeRoot(...args),
     };
     await expect(
       runWithCallScope(controller.signal, () =>
-        loadCoverageReports({ policy }, canonicalRoot(context, root), [{ path: "reports/one.info" }]),
+        loadCoverageReports({ policy, config: context.config }, canonicalRoot(context, root), [
+          { path: "reports/one.info" },
+        ]),
       ),
     ).rejects.toBeInstanceOf(CallCancelledError);
     expect(touched).toBe(false);

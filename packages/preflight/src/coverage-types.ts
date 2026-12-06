@@ -78,6 +78,15 @@ export interface ParseCoverageOptions {
    * workspace-relative; absolute paths outside it are ignored with a diagnostic.
    */
   readonly workspaceRoot?: string;
+  /**
+   * Other spellings of the same workspace root (a symlink, junction or subst drive the root was
+   * authorized through, or the resolved real path; a Windows 8.3 short name and its long name are not
+   * treated as the same spelling). Each is validated like
+   * `workspaceRoot` and requires it. An absolute report path is tried against `workspaceRoot`
+   * first, then against these in the order given; the first root that contains it wins. A path
+   * under none of them is still ignored with a diagnostic.
+   */
+  readonly workspaceRootAliases?: readonly string[];
   /** Prefixes stripped from report paths (e.g. a Go module path or a CI checkout directory). */
   readonly pathPrefixes?: readonly string[];
   /** Tighter limits than `COVERAGE_LIMITS` (larger values are capped). */

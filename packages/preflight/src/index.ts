@@ -24,6 +24,7 @@
  */
 export { PreflightError } from "./errors.js";
 export { detectCoverageFormat, parseCoverageReport } from "./coverage-report.js";
+export { isUsableWorkspaceRoot } from "./coverage-paths.js";
 export { COVERAGE_FORMATS, COVERAGE_LIMITS, COVERAGE_MAX_LINE } from "./coverage-types.js";
 export type {
   CoverageFile,
