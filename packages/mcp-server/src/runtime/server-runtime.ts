@@ -14,6 +14,8 @@ import type {
   OutputSchemaProfile,
   ToolRegistration,
 } from "../server-types.js";
+import { CODEX_SANDBOX_STATE_KEY, type RootsWorkspaceBinder } from "./roots-binder.js";
+import { attachLegacyRootsTransport } from "./roots-legacy-transport.js";
 import {
   CORE_TOOL_NAMES,
   HISTORY_TOOL_NAMES,
@@ -63,6 +65,13 @@ export interface CausorynServerRuntime {
   /** The server-wide call limiter: one per runtime, never one per instance. */
   readonly limiter: CallLimiter;
   readonly setup: ResolvedToolSetup;
+  /**
+   * The process-level workspace binder, when the workspace follows the client's
+   * roots or the Codex sandbox state. Its `beforeToolCall` is the options' hook;
+   * every instance of either era shares it, and a 2025-era instance also
+   * attaches its own handshake to it.
+   */
+  readonly rootsBinder: RootsWorkspaceBinder | undefined;
   /** Idempotent: starts the deferred first index when the options ask for it. */
   onConnectionReady(): void;
 }
@@ -159,6 +168,7 @@ function buildAllRegistrations(
 export function createServerRuntime(
   context: CausorynContext,
   options: CreateCausorynServerOptions = {},
+  extras: { readonly rootsBinder?: RootsWorkspaceBinder | undefined } = {},
 ): CausorynServerRuntime {
   const outputSchemaProfile: OutputSchemaProfile = options.outputSchemaProfile ?? "omit";
   const profiles = normalizeProfiles(options.toolProfile ?? context.config.toolProfile ?? "core");
@@ -181,6 +191,7 @@ export function createServerRuntime(
     options,
     limiter: new CallLimiter(callLimits, { logger: context.logger }),
     setup,
+    rootsBinder: extras.rootsBinder,
     // Idempotent because starting the deferred index is: a second start does nothing.
     onConnectionReady: (): void => {
       if (options.startDeferredIndexOnConnect === true) {
@@ -205,20 +216,36 @@ export function buildCausorynMcpServer(
   );
   registerCausorynTools(server, runtime, connection);
   if (connection.era === "legacy") {
-    if (runtime.options.startDeferredIndexOnConnect !== true) return server;
-    const previousOnInitialized = server.server.oninitialized;
-    server.server.oninitialized = (): void => {
-      previousOnInitialized?.();
-      // Defer the initial background indexing briefly so initialize + tools/list stay instant.
-      const bootTimer = setTimeout(() => {
-        runtime.onConnectionReady();
-      }, DEFERRED_INDEX_START_DELAY_MS);
-      bootTimer.unref();
-    };
+    if (runtime.options.startDeferredIndexOnConnect === true) {
+      const previousOnInitialized = server.server.oninitialized;
+      server.server.oninitialized = (): void => {
+        previousOnInitialized?.();
+        // Defer the initial background indexing briefly so initialize + tools/list stay instant.
+        const bootTimer = setTimeout(() => {
+          runtime.onConnectionReady();
+        }, DEFERRED_INDEX_START_DELAY_MS);
+        bootTimer.unref();
+      };
+    }
   } else {
     runtime.onConnectionReady();
   }
+  attachRootsBinder(server, runtime.rootsBinder, connection);
   return server;
+}
+
+/** The roots wiring every instance needs: the capability on both eras, the handshake on the 2025 era only. */
+function attachRootsBinder(
+  server: McpServer,
+  binder: RootsWorkspaceBinder | undefined,
+  connection: ConnectionInfo,
+): void {
+  if (binder === undefined) return;
+  if (binder.declaresCodexSandboxState) {
+    // Codex adds the sandbox state to tools/call `_meta` only for servers that declare it.
+    server.server.registerCapabilities({ experimental: { [CODEX_SANDBOX_STATE_KEY]: {} } });
+  }
+  if (connection.era === "legacy") attachLegacyRootsTransport(server, binder);
 }
 
 /** The factory `serveStdio` and `createMcpHandler` call for every connection (or request). */

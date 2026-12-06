@@ -1,13 +1,13 @@
-import type { McpServer, McpServerFactory } from "@modelcontextprotocol/server";
+import type { McpServerFactory } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { runCheckCommand } from "./check/check-main.js";
 import { createCausorynContext, type CausorynContext, type ContextOverrides } from "./context.js";
 import { logLine } from "./log-escape.js";
 import { reportNpxLaunchShell } from "./npx-shell-tripwire.js";
 import { bindStdioLifecycle, reportStdioError } from "./runtime/process-lifecycle.js";
+import { createRootsWorkspaceBinder, type RootsWorkspaceBinder } from "./runtime/roots-binder.js";
 import { createCausorynServerFactory, createServerRuntime } from "./runtime/server-runtime.js";
 import {
-  attachMcpRootsWorkspaceBinder,
   buildWorkspaceAutoConfig,
   createDynamicCausorynContext,
   inspectProjectRootSafety,
@@ -104,9 +104,6 @@ async function main(): Promise<void> {
   };
 
   let activeContext: CausorynContext;
-  let beforeToolCallHook:
-    | ((toolName: string, hookContext?: BeforeToolCallContext) => Promise<BeforeToolCallOutcome>)
-    | undefined;
   let needsDynamicBinder = false;
 
   try {
@@ -192,6 +189,36 @@ async function main(): Promise<void> {
     );
   }
 
+  // One binder for the process, built before the first connection: a 2025-era instance
+  // attaches its handshake to it, and a 2026-07-28 call reaches it through the hook.
+  let rootsBinder: RootsWorkspaceBinder | undefined;
+  if (needsDynamicBinder && "rebind" in activeContext) {
+    try {
+      rootsBinder = createRootsWorkspaceBinder(
+        activeContext as ReturnType<typeof createDynamicCausorynContext>,
+        {
+          allowCwd: cliArgs.allowCwd,
+          ...(cliArgs.bindCodexSandboxCwd === true ? { bindCodexSandboxCwd: true } : {}),
+          ...(cliArgs.allowCwd && activeContext.config.allowRoots.length === 0
+            ? { cwd: process.cwd() }
+            : {}),
+          autoDataDir: cliArgs.autoDataDir,
+          ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
+          ...(cliArgs.client !== undefined ? { client: cliArgs.client } : {}),
+          rawBaseConfig: parsed,
+          // Each roots or sandbox rebind builds a new context: it keeps the launch warnings.
+          contextOverrides,
+        },
+      );
+    } catch (error) {
+      return refuseStartup(
+        `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
+        `startup failed: ${describeStartupError(error)}`,
+      );
+    }
+  }
+  const beforeToolCallHook = rootsBinder?.beforeToolCall;
+
   const runtime = createServerRuntime(activeContext, {
     outputSchemaProfile,
     toolProfile,
@@ -231,36 +258,9 @@ async function main(): Promise<void> {
           },
         }
       : {}),
-  });
+  }, { rootsBinder });
 
-  /** The 2025-era roots wiring: it needs the instance's own handshake and notifications. */
-  const attachLegacyRootsBinder = (server: McpServer): void => {
-    if (!needsDynamicBinder || !("rebind" in activeContext)) return;
-    const binder = attachMcpRootsWorkspaceBinder(
-      server,
-      activeContext as ReturnType<typeof createDynamicCausorynContext>,
-      {
-        allowCwd: cliArgs.allowCwd,
-        ...(cliArgs.bindCodexSandboxCwd === true ? { bindCodexSandboxCwd: true } : {}),
-        ...(cliArgs.allowCwd && activeContext.config.allowRoots.length === 0
-          ? { cwd: process.cwd() }
-          : {}),
-        autoDataDir: cliArgs.autoDataDir,
-        ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
-        ...(cliArgs.client !== undefined ? { client: cliArgs.client } : {}),
-        rawBaseConfig: parsed,
-        // Each roots/list or sandbox rebind builds a new context: it keeps the launch warnings.
-        contextOverrides,
-      },
-    );
-    beforeToolCallHook = binder.beforeToolCall;
-  };
-  const buildServer = createCausorynServerFactory(runtime);
-  const factory: McpServerFactory = (connection) => {
-    const server = buildServer(connection);
-    if (connection.era === "legacy") attachLegacyRootsBinder(server);
-    return server;
-  };
+  const factory: McpServerFactory = createCausorynServerFactory(runtime);
 
   // The factory serves both protocol eras; the 2025 handshake stays enabled.
   const handle = serveStdio(factory, { legacy: "serve", onerror: reportStdioError });

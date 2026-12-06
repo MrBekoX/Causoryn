@@ -28,6 +28,13 @@ export type ClientEra = "legacy" | "auto" | "pin2026";
 
 export const MODERN_PROTOCOL_VERSION = "2026-07-28";
 
+/** What a test client may add to the default (capability-free) client: declared capabilities and request handlers. */
+export interface ClientSetup {
+  readonly capabilities?: NonNullable<ConstructorParameters<typeof Client>[1]>["capabilities"];
+  /** Runs after the capabilities are declared and before the client connects (register request handlers here). */
+  readonly configure?: (client: Client) => void;
+}
+
 export interface HarnessConnection {
   readonly client: Client;
   close(): Promise<void>;
@@ -45,6 +52,7 @@ export interface SpawnStdioOptions {
   readonly args: readonly string[];
   readonly env?: NodeJS.ProcessEnv;
   readonly era: ClientEra;
+  readonly client?: ClientSetup;
   /** Node options placed before the entry script, for example a TypeScript loader. */
   readonly execArgv?: readonly string[];
   readonly cwd?: string;
@@ -53,9 +61,13 @@ export interface SpawnStdioOptions {
 const CLIENT_INFO = { name: "era-harness-client", version: "0.0.0" } as const;
 const STDERR_CAP_BYTES = 1_048_576;
 
-export async function connectLegacy(server: McpServer): Promise<HarnessConnection> {
+export async function connectLegacy(
+  server: McpServer,
+  setup: ClientSetup = {},
+): Promise<HarnessConnection> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client(CLIENT_INFO);
+  const client = new Client(CLIENT_INFO, setup.capabilities === undefined ? {} : { capabilities: setup.capabilities });
+  setup.configure?.(client);
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   return {
@@ -69,14 +81,17 @@ export async function connectLegacy(server: McpServer): Promise<HarnessConnectio
 
 export async function connectModern(
   factory: (connection: { readonly era: ServerEra }) => McpServer,
+  setup: ClientSetup = {},
 ): Promise<HarnessConnection> {
   const handler = createMcpHandler(factory);
   const transport = new StreamableHTTPClientTransport(new URL("http://era-harness.invalid/mcp"), {
     fetch: (url, init) => handler.fetch(new Request(url, init)),
   });
   const client = new Client(CLIENT_INFO, {
+    ...(setup.capabilities === undefined ? {} : { capabilities: setup.capabilities }),
     versionNegotiation: { mode: { pin: MODERN_PROTOCOL_VERSION } },
   });
+  setup.configure?.(client);
   await client.connect(transport);
   return {
     client,
@@ -118,7 +133,12 @@ export async function spawnStdio(options: SpawnStdioOptions): Promise<StdioHarne
   transport.stderr?.on("data", (chunk: Buffer | string) => {
     if (stderrText.length < STDERR_CAP_BYTES) stderrText += chunk.toString();
   });
-  const client = new Client(CLIENT_INFO, { versionNegotiation: negotiationFor(options.era) });
+  const setup = options.client ?? {};
+  const client = new Client(CLIENT_INFO, {
+    ...(setup.capabilities === undefined ? {} : { capabilities: setup.capabilities }),
+    versionNegotiation: negotiationFor(options.era),
+  });
+  setup.configure?.(client);
   try {
     await client.connect(transport);
   } catch (error) {
