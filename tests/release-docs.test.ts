@@ -2247,6 +2247,38 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     }
   });
 
+  it("language-analyzers ve README: dosya kuralları ve yanıt sınırı kesmesi koddaki gibi anlatılır (TR + EN)", () => {
+    const en = readFileSync(path.join(docRoot, "docs/en/language-analyzers.md"), "utf8");
+    const tr = readFileSync(path.join(docRoot, "docs/language-analyzers.md"), "utf8");
+    const readme = readFileSync(path.join(docRoot, "adapters/jvm-php/README.md"), "utf8");
+    const changelog = readFileSync(DOC_PATHS.changelog, "utf8");
+    expect(en).not.toContain("keeps all declarations");
+    expect(tr).not.toContain("tüm bildirimleri korur");
+    expect(en).toContain("does not keep every declaration");
+    expect(tr).toContain("her bildirimi korumaz");
+    expect(en).toContain("withheld by the host");
+    expect(tr).toContain("host göndermez");
+    for (const text of [en, tr, readme, changelog]) {
+      expect(text, "backslash is normalized by the host and cannot be a reason").not.toMatch(/or a backslash|ters eğik çizgi/);
+    }
+    expect(en).toContain("at most 20 path lines plus one line");
+    expect(readme).toContain("at most 20 path lines plus one line");
+  });
+
+  it("CHANGELOG, ADR-002, tool-contracts: türetme belirteci, fast-check ve Kotlin JAX-RS iddiaları doğru (TR + EN)", () => {
+    const changelog = readFileSync(DOC_PATHS.changelog, "utf8");
+    expect(changelog).not.toContain("bit for bit");
+    expect(changelog).toContain("every index is rebuilt once");
+    for (const rel of ["docs/adr/ADR-002-no-llm.md", "docs/en/adr/ADR-002-no-llm.md"]) {
+      expect(readFileSync(path.join(docRoot, rel), "utf8"), rel).toContain("`fast-check`");
+    }
+    expect(readFileSync(path.join(docRoot, "docs/en/tool-contracts.md"), "utf8")).toContain("JAX-RS routes (Java only)");
+    expect(readFileSync(path.join(docRoot, "docs/tool-contracts.md"), "utf8")).toContain("JAX-RS rotaları (yalnızca Java)");
+    for (const rel of ["docs/benchmarks.md", "docs/en/benchmarks.md"]) {
+      expect(readFileSync(path.join(docRoot, rel), "utf8"), rel).not.toMatch(/at the release gate|sürüm kapısında paketlenmiş/);
+    }
+  });
+
   it("fixture'lar: Java, Kotlin ve PHP örnek uygulamaları README ile birlikte repoda", () => {
     for (const dir of ["fixture-java-app", "fixture-kotlin-app", "fixture-php-app"]) {
       expect(existsSync(path.join(docRoot, "examples", dir, "README.md")), dir).toBe(true);
