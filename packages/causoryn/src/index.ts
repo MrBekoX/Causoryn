@@ -3,6 +3,7 @@
  */
 
 export {
+  BUILT_IN_LANGUAGE_IDS,
   CANONICAL_SKILL_NAMES,
   CAUSORYN_PACKAGE_NAME,
   CAUSORYN_PACKAGE_VERSION,
@@ -13,6 +14,7 @@ export {
   SIDECAR_TOOLCHAIN_IDS,
   isHostClientId,
   pythonCommandCandidates,
+  type BuiltInLanguageId,
   type CanonicalSkillName,
   type CausorynCliErrorCode,
   type CliIo,
@@ -21,6 +23,7 @@ export {
   type CommandProcessorHive,
   type DirectoryOwnershipProbe,
   type DoctorAutoRunValue,
+  type DoctorBuiltInLanguageStatus,
   type DoctorDataDirAclCheck,
   type DoctorDataDirAclFinding,
   type DoctorHostStatus,
@@ -73,6 +76,8 @@ export {
   resolveEffectiveHomeDir,
   runSetup,
 } from "./setup.js";
+
+export { TREE_SITTER_ASSET_PINS } from "./doctor-tree-sitter.js";
 
 export {
   DOCTOR_PROBE_ENV_ALLOWLIST,

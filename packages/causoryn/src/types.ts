@@ -86,6 +86,11 @@ export type CanonicalSkillName = (typeof CANONICAL_SKILL_NAMES)[number];
 
 export type SidecarToolchainId = "dotnet" | "python" | "go" | "cargo";
 
+/** Languages analyzed by the bundled tree-sitter worker: built in, no toolchain required. */
+export type BuiltInLanguageId = "java" | "kotlin" | "php";
+
+export const BUILT_IN_LANGUAGE_IDS: readonly BuiltInLanguageId[] = ["java", "kotlin", "php"] as const;
+
 export const SIDECAR_TOOLCHAIN_IDS: readonly SidecarToolchainId[] = [
   "dotnet",
   "python",
@@ -309,6 +314,23 @@ export interface DoctorToolchainStatus {
   readonly detail: string;
 }
 
+/**
+ * A language whose analyzer ships inside the package (the tree-sitter worker with
+ * its runtime and grammar files), so it never needs a toolchain on the machine.
+ * `ok`: the worker bundle, the runtime wasm and this language's grammar file are
+ * present and unchanged. `warn`: one of them is missing or differs from its pinned
+ * value (the language then falls back to L0/L1 file-level analysis); makes the
+ * report `DEGRADED`. `problems` name files by file name only, never a path.
+ */
+export interface DoctorBuiltInLanguageStatus {
+  readonly id: BuiltInLanguageId;
+  readonly toolchainRequired: false;
+  readonly status: "ok" | "warn";
+  readonly mode: "built-in" | "l0-l1-fallback";
+  readonly problems: readonly string[];
+  readonly detail: string;
+}
+
 export interface DoctorHostStatus {
   readonly client: HostClientId;
   readonly detected: boolean;
@@ -467,6 +489,7 @@ export interface DoctorReport {
   readonly node: DoctorNodeCheck;
   readonly runtime: DoctorRuntimeCheck;
   readonly toolchains: Readonly<Record<SidecarToolchainId, DoctorToolchainStatus>>;
+  readonly builtInLanguages: Readonly<Record<BuiltInLanguageId, DoctorBuiltInLanguageStatus>>;
   readonly hosts: Readonly<Record<HostClientId, DoctorHostStatus>>;
   readonly legacyIndexFiles: DoctorLegacyIndexCheck;
   readonly ignoreDiscovery: DoctorIgnoreDiscoveryCheck;

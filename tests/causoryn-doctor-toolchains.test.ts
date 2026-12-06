@@ -23,6 +23,7 @@ import {
   type ToolchainProbeOutcome,
 } from "../packages/causoryn/src/index.js";
 import { defaultToolchainProbe } from "../packages/causoryn/src/doctor.js";
+import { writeTreeSitterAssets } from "../packages/causoryn/test/helpers/tree-sitter-assets.js";
 
 /**
  * Doctor sidecar-toolchain health: an installed toolchain that is below the
@@ -70,6 +71,7 @@ function createFakePkg(baseDir: string): string {
     mkdirSync(path.dirname(full), { recursive: true });
     writeFileSync(full, content, "utf8");
   }
+  writeTreeSitterAssets(pkgRoot);
   return pkgRoot;
 }
 

@@ -30,6 +30,7 @@ import {
   readCommandProcessorAutoRun,
 } from "../packages/causoryn/src/doctor.js";
 import { inspectWindowsAcls, inspectWindowsAclsTiered, windowsAclMethodNotice } from "@causoryn/workspace/security";
+import { writeTreeSitterAssets } from "../packages/causoryn/test/helpers/tree-sitter-assets.js";
 import { makeOwnerOnlyDirectory, readWindowsSddl } from "./helpers/windows-sddl.js";
 
 /**
@@ -121,6 +122,8 @@ function createFakePkg(baseDir: string): string {
     "dll",
     "utf8",
   );
+
+  writeTreeSitterAssets(pkgRoot);
 
   for (const skillName of CANONICAL_SKILL_NAMES) {
     const dir = path.join(pkgRoot, "skills", skillName);

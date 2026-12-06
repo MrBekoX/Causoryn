@@ -37,6 +37,7 @@ import {
   type ToolchainProbeFn,
 } from "../src/index.js";
 import { isLinuxMusl } from "../src/doctor.js";
+import { writeTreeSitterAssets } from "./helpers/tree-sitter-assets.js";
 
 const CAUSORYN_PKG_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -202,6 +203,8 @@ function createFakePackageRoot(
       );
     }
   }
+
+  writeTreeSitterAssets(pkgRoot);
 
   for (const skillName of CANONICAL_SKILL_NAMES) {
     const skillDir = path.join(pkgRoot, "skills", skillName);
