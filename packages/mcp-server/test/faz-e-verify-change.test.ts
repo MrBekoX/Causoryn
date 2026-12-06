@@ -9,6 +9,8 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { nodeId } from "@causoryn/domain";
 import { describe, expect, it } from "vitest";
 
+import { publishLayerlessSnapshot } from "../../../tests/helpers/layerless-snapshot.js";
+
 /**
  * Faz E MCP yüzeyi testleri — sprint-6 causoryn_verify_change (29. araç).
  *
@@ -629,14 +631,14 @@ describe("causoryn_verify_change negatif yollar", () => {
 /* ------------------------------------------------------------------ */
 
 describe("causoryn_verify_change partial yollar", () => {
-  it("PARTIAL: varsayılan checks ile contracts not_evaluated → verdict inconclusive + incompleteChecks", async () => {
+  it("contracts istenir, çalışma alanında kontrat spec'i yok → evaluated (karşılaştırılacak bir şey yok), inconclusive DEĞİL", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "causoryn-verify-part-"));
     try {
       const fixture = writeFixture(root);
       const pair = await connectClient(makeContext(fixture.root));
       try {
         const preflightResult = await callTool(pair.client, "causoryn_preflight_change", {
-          intent: "inconclusive senaryosu",
+          intent: "spec'siz çalışma alanı senaryosu",
           targetFiles: ["src/order-service.ts"],
         });
         const preflightId = preflightDataOf(preflightResult).preflightId as string;
@@ -646,10 +648,42 @@ describe("causoryn_verify_change partial yollar", () => {
           REPO_TS.replace("    return id;", '    return id ?? "";'),
         );
 
-        // checks açıkça contracts ister → contracts MCP yüzeyinden spec çifti olmadan
-        // üretilemez → not_evaluated → missing-input kuralı inconclusive verir.
         const result = await callTool(pair.client, "causoryn_verify_change", {
           preflightId,
+          checks: ["architecture", "contracts", "graph-diff", "test-plan"],
+        });
+        const envelope = expectEnvelope(result);
+        const data = VerifyChangeDataSchema.parse(envelope.data);
+        expect(data.checks.contracts.status).toBe("evaluated");
+        expect(data.checks.contracts.drift).toEqual([]);
+        expect(data.incompleteChecks).not.toContain("contracts");
+        expect(data.verdictRationale.map((rule) => rule.rule)).not.toContain("missing-input");
+        // Dürüstlük: karşılaştırma yapılmadığı sınırlılık olarak raporda yazılıdır.
+        expect(data.checks.contracts.limitations.join("\n")).toMatch(/nothing was compared/);
+      } finally {
+        await pair.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("PARTIAL: base snapshot'ta kontrat indeksi yok → contracts not_evaluated → verdict inconclusive + incompleteChecks", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "causoryn-verify-layerless-"));
+    try {
+      const fixture = writeFixture(root);
+      const pair = await connectClient(makeContext(fixture.root));
+      try {
+        // Kontrat katmanından önce yazılmış bir snapshot: parmak izinde contractsN belirteci yok.
+        const layerlessId = publishLayerlessSnapshot(pair.context.repository, {
+          rootPath: fixture.root,
+          createdAt: FIXED_NOW,
+        });
+
+        // Spec'ler karşılaştırılamaz (her spec "eklenmiş" görünürdü) → not_evaluated →
+        // missing-input kuralı inconclusive verir.
+        const result = await callTool(pair.client, "causoryn_verify_change", {
+          baseSnapshot: layerlessId,
           checks: ["architecture", "contracts", "graph-diff", "test-plan"],
         });
         const envelope = expectEnvelope(result);
@@ -662,6 +696,7 @@ describe("causoryn_verify_change partial yollar", () => {
         // "temiz" kararı yoktur (E2 kural zinciri).
         expect(String(data.verdictRationale[0]?.detail)).toContain("contracts");
         expect(data.unknowns.length).toBeGreaterThan(0);
+        expect((envelope.warnings as string[]).join("\n")).toMatch(/re-index/);
       } finally {
         await pair.close();
       }

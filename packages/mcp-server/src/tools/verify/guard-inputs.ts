@@ -10,14 +10,9 @@ import {
   type ArchitectureBaseline,
   type ArchitecturePolicy,
 } from "@causoryn/graph";
-import { IndexService, IndexingError } from "@causoryn/indexing";
+import { IndexService, IndexingError, type IndexDiagnostic } from "@causoryn/indexing";
 import { VerificationError, type VerifyRulesProvenance } from "@causoryn/verification";
-import {
-  assertValidGitRef,
-  readGitBlob,
-  resolveGitCommitRef,
-  WORKING_TREE_REF,
-} from "@causoryn/workspace/git";
+import { WORKING_TREE_REF } from "@causoryn/workspace/git";
 import {
   readOptionalBoundedTextFile,
   type BoundedTextReadResult,
@@ -30,6 +25,7 @@ import {
   indexingErrorToToolError,
   type VerificationServiceDeps,
 } from "../shared/service-deps.js";
+import { readTrustedGitBlob } from "./trusted-git.js";
 import { verificationErrorToToolError } from "./verify-schemas.js";
 
 const ARCHITECTURE_POLICY_BLOB_PATH = ".causoryn/architecture.rules.yaml";
@@ -56,10 +52,19 @@ export function runVerification<T>(work: () => T, requestId: string): T {
   }
 }
 
+export interface WorkingTreeProjection {
+  readonly snapshot: SnapshotGraph;
+  readonly warnings: readonly string[];
+  /** Structured diagnostics of the projection run (the contracts check reads its contract codes). */
+  readonly diagnostics: readonly IndexDiagnostic[];
+  /** Content hash of every inventory file of the projection, by workspace-relative path. */
+  readonly fileHashes: ReadonlyMap<string, string>;
+}
+
 export async function projectWorkingTree(
   deps: VerificationServiceDeps,
   canonicalRoot: string,
-): Promise<{ readonly snapshot: SnapshotGraph; readonly warnings: readonly string[] }> {
+): Promise<WorkingTreeProjection> {
   const scratch = new InMemoryGraphRepository();
   const projectionService = new IndexService({
     workspaceId: deps.config.workspaceId,
@@ -70,7 +75,14 @@ export async function projectWorkingTree(
     limits: { maxFiles: deps.config.index.maxFiles },
   });
   const run = await projectionService.runIndexAsync(canonicalRoot);
-  return { snapshot: run.snapshot, warnings: run.warnings };
+  return {
+    snapshot: run.snapshot,
+    warnings: run.warnings,
+    diagnostics: run.diagnostics,
+    fileHashes: new Map(
+      scratch.listFiles(deps.config.workspaceId).map((file) => [file.relativePath, file.contentHash]),
+    ),
+  };
 }
 
 function readGuardText(
@@ -80,60 +92,39 @@ function readGuardText(
   return readOptionalBoundedTextFile(absolutePath, maxBytes);
 }
 
-type TrustedGitBlobRead =
+type RulesBlobRead =
   | { readonly status: "ok"; readonly text: string }
   | { readonly status: "missing" }
   | { readonly status: "unreadable" };
 
+/** Architecture rules must fit in one file: a rules blob over the limit is an error, not a fallback. */
 async function tryReadTrustedGitBlob(
   canonicalRoot: string,
   ref: string,
   blobPath: string,
   maxBytes: number,
-): Promise<TrustedGitBlobRead> {
-  try {
-    const text = await readGitBlob(canonicalRoot, ref, blobPath, {
-      maxBufferBytes: maxBytes,
-    });
-    const bytes = Buffer.byteLength(text, "utf8");
-    if (bytes > maxBytes) {
-      throw new CausorynToolError(
-        "LIMIT_EXCEEDED",
-        `${blobPath} at git ref ${ref} exceeds config.maxFileBytes (${String(maxBytes)} bytes)`,
-      );
-    }
-    return { status: "ok", text };
-  } catch (error) {
-    if (error instanceof CausorynToolError) throw error;
-    if (error instanceof GraphRepositoryError) {
-      if (/maxBuffer/i.test(error.message)) {
-        throw new CausorynToolError(
-          "LIMIT_EXCEEDED",
-          `${blobPath} at git ref ${ref} exceeds config.maxFileBytes (${String(maxBytes)} bytes)`,
-        );
-      }
-      if (error.code === "compare/blob-not-found") {
-        return { status: "missing" };
-      }
-      if (
-        error.code === "compare/ref-not-found" ||
-        error.code === "compare/git-unavailable" ||
-        error.code === "compare/git-command-failed"
-      ) {
-        return { status: "unreadable" };
-      }
-    }
-    throw error;
+): Promise<RulesBlobRead> {
+  const read = await readTrustedGitBlob(canonicalRoot, ref, blobPath, maxBytes);
+  if (read.status === "too-large") {
+    throw new CausorynToolError(
+      "LIMIT_EXCEEDED",
+      `${blobPath} at git ref ${ref} exceeds config.maxFileBytes (${String(maxBytes)} bytes)`,
+    );
   }
+  return read;
 }
 
+/**
+ * Reads the architecture rules (and baseline) of the already resolved trusted commit; the commit is
+ * undefined when the default ref could not be resolved, which falls back to the working tree.
+ */
 export async function loadGuardInputs(
   deps: VerificationServiceDeps,
   canonicalRoot: string,
   architectureRequested: boolean,
   trustedBaseRef: string,
   refOrigin: NonNullable<VerifyRulesProvenance["refOrigin"]>,
-  explicitBaseRef: string | undefined,
+  trustedCommit: string | undefined,
 ): Promise<{
   readonly guardPolicy: ArchitecturePolicy | undefined;
   readonly guardBaseline: ArchitectureBaseline | undefined;
@@ -148,33 +139,6 @@ export async function loadGuardInputs(
       provenance: undefined,
     };
   }
-  let trustedCommit: string | undefined;
-  if (explicitBaseRef !== undefined) {
-    if (explicitBaseRef === WORKING_TREE_REF) {
-      throw new CausorynToolError(
-        "INVALID_ARGUMENT",
-        "baseRef must be a git commit, branch, or tag ref (working-tree cannot be used as a trusted base ref)",
-      );
-    }
-    assertValidGitRef(explicitBaseRef);
-    try {
-      trustedCommit = await resolveGitCommitRef(canonicalRoot, explicitBaseRef);
-    } catch (error) {
-      if (error instanceof GraphRepositoryError) {
-        throw graphErrorToToolError(error);
-      }
-      throw error;
-    }
-  } else if (trustedBaseRef !== WORKING_TREE_REF) {
-    try {
-      assertValidGitRef(trustedBaseRef);
-      trustedCommit = await resolveGitCommitRef(canonicalRoot, trustedBaseRef);
-    } catch (error) {
-      if (!(error instanceof GraphRepositoryError)) throw error;
-      trustedCommit = undefined;
-    }
-  }
-
   const maxBytes = deps.config.maxFileBytes;
   const consultedRef = trustedBaseRef === WORKING_TREE_REF ? undefined : trustedBaseRef;
 

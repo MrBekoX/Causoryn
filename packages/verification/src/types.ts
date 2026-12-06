@@ -73,8 +73,9 @@ export type VerifyVerdict =
  *     bölümü denetlenemedi).
  *   5. warning-finding   : baskılanmamış warning/info guard bulgusu →
  *     review_required.
- *   6. contract-risk     : risk/unknown sınıflı contract drift kaydı →
- *     review_required.
+ *   6. contract-risk     : risk/unknown sınıflı contract drift kaydı veya
+ *     `partial` contracts denetimi (sınıflanamayan değişen spec, kapsam
+ *     boşluğu) → review_required. `partial` için ayrı kural kimliği YOKTUR.
  *   7. api-surface       : API yüzeyi (endpoint/contract türleri) değişimi →
  *     review_required.
  *   8. clean-and-resolved: hiçbir sinyal yok + tüm istenen denetimler
@@ -198,6 +199,57 @@ export interface VerifyContractDriftEntry {
   readonly summary: string;
 }
 
+/** How a changed contract spec file differs between the base ref and the working tree. */
+export const VERIFY_CONTRACT_SPEC_CHANGES = ["added", "modified", "removed"] as const;
+export type VerifyContractSpecChange = (typeof VERIFY_CONTRACT_SPEC_CHANGES)[number];
+
+/**
+ * Why a changed spec file was not classified. Fixed codes only: the report never carries parser text.
+ * One const array: the type, the core's validation and the tool's output schema all derive from it.
+ * - `before-unavailable`: the base ref could not be read for this spec (no git, no commit, no blob, too large).
+ * - `after-unavailable`: the working-tree file was refused by the workspace policy, too large or unreadable.
+ * - `parse-failed`: one side is not a readable spec (syntax error, limit exceeded).
+ * - `over-cap`: beyond the per-run file count or byte budget (the file was not compared).
+ * - `unchanged-at-ref`: the snapshots say the spec changed, but the ref already holds the working-tree text,
+ *   so the state the change started from cannot be read (the change was committed after the base snapshot).
+ */
+export const VERIFY_CONTRACT_SPEC_REASONS = [
+  "before-unavailable",
+  "after-unavailable",
+  "parse-failed",
+  "over-cap",
+  "unchanged-at-ref",
+] as const;
+export type VerifyContractSpecReason = (typeof VERIFY_CONTRACT_SPEC_REASONS)[number];
+
+/** One changed contract spec file and whether the compatibility engine could classify it. */
+export interface VerifyContractSpecEntry {
+  readonly relativePath: string;
+  readonly change: VerifyContractSpecChange;
+  readonly classification: "classified" | "unclassified";
+  /** Required when `classification` is "unclassified", absent otherwise. */
+  readonly reason?: VerifyContractSpecReason;
+}
+
+/** An indexed PRODUCES_CONTRACT / CONSUMES_CONTRACT edge that starts in code the change touched. */
+export interface VerifyContractLink {
+  readonly contractId: string;
+  readonly contractName: string;
+  /** Spec file the contract is anchored on. */
+  readonly specPath: string;
+  readonly edgeKind: "PRODUCES_CONTRACT" | "CONSUMES_CONTRACT";
+  readonly from: {
+    readonly nodeId: string;
+    readonly kind: string;
+    readonly qualifiedName: string;
+    readonly relativePath?: string;
+  };
+  /** retained: in both snapshots; added: only in the working tree; lost: only in the base snapshot. */
+  readonly state: "retained" | "added" | "lost";
+  readonly resolution: "verified" | "heuristic";
+  readonly evidenceIds: readonly string[];
+}
+
 /** contracts denetimi sonucu (D2/D3 compatibility + drift kayıtları). */
 export interface ContractsCheckResult {
   readonly status: VerifyCheckStatus;
@@ -206,7 +258,30 @@ export interface ContractsCheckResult {
   readonly unconsumedChanges: readonly ContractChangeRecord[];
   readonly evidenceIds: readonly string[];
   readonly limitations: readonly string[];
+  /**
+   * Changed spec files (path order), at most {@link VERIFY_CONTRACT_LIST_MAX}; present only when the host
+   * supplied spec entries and at least one spec changed. Unclassified files take priority when the list is cut.
+   */
+  readonly specs?: readonly VerifyContractSpecEntry[];
+  /**
+   * Contract links of the changed code (lost, added, retained; at most {@link VERIFY_CONTRACT_LIST_MAX});
+   * present only when at least one link exists.
+   */
+  readonly links?: readonly VerifyContractLink[];
 }
+
+/** Longest `specs` and `links` list a contracts check result carries. */
+export const VERIFY_CONTRACT_LIST_MAX = 25;
+
+/**
+ * Longest list of drift records (and of unconsumed changes) a contracts check result carries, in
+ * `checks.contracts.drift` and in the report's `contractDrift` alike. The verdict is computed from the full
+ * list before it is cut; a limitation names the original count.
+ */
+export const VERIFY_CONTRACT_DRIFT_LIST_MAX = 100;
+
+/** Most "this contract lost its last producer" risk records one result lists (the verdict counts them all). */
+export const VERIFY_CONTRACT_PRODUCER_LOSS_MAX = 25;
 
 /** graph-diff denetimi sonucu (base ↔ working-tree projeksiyonu). */
 export interface GraphDiffCheckResult {
@@ -478,6 +553,18 @@ export interface VerifyChangeInput {
   readonly rulesProvenance?: VerifyRulesProvenance;
   /** D2/D3 drift sonucu (detectContractDrift çıktısı). */
   readonly contractDrift?: ContractDriftResult;
+  /**
+   * Changed contract spec files the host looked at (path-unique). With `contractDrift` it makes the contracts
+   * check report them; any `unclassified` entry makes the check `partial`.
+   */
+  readonly contractSpecs?: readonly VerifyContractSpecEntry[];
+  /** Fixed host statements for the contracts check limitations (ref and commit used, dirty-base note, cuts). */
+  readonly contractNotes?: readonly string[];
+  /**
+   * Reasons the host could not look at every changed spec (for example the contract index of the working tree
+   * hit its caps). Each entry is a limitation and makes the check `partial`.
+   */
+  readonly contractCoverageGaps?: readonly string[];
   /** Host test koşumu kaydı (kanıtsız → invalid-input). */
   readonly observedTestRun?: ObservedTestRun;
 }

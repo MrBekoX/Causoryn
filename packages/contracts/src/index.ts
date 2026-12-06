@@ -100,8 +100,10 @@ export type {
 
 export {
   discoverContractsFromTexts,
+  readContractFileOutcome,
   readContractFiles,
 } from "./discover.js";
+export type { ContractFileOutcome } from "./discover.js";
 
 // Index-time contract discovery (WP7b): the ContractIndexingPort implementation that the
 // composition root injects into the indexing pipeline.
@@ -114,3 +116,8 @@ export type { EndpointAnchors } from "./contract-index-endpoints.js";
 export { matchAnchorGroups } from "./contract-index-match.js";
 export type { GroupedMatch } from "./contract-index-match.js";
 export { DEFAULT_CONTRACT_INDEX_LIMITS } from "./contract-index-limits.js";
+
+// The index boundary's own rules, for callers that read spec text outside the index (verify_change): the
+// identity limits and the printable-name function, so one definition decides what a contract name may be.
+export { INDEX_TRUNCATED_CODE } from "./contract-index-diagnostics.js";
+export { MAX_QUALIFIED_NAME_CHARS, replaceControlCharacters } from "./contract-index-names.js";
