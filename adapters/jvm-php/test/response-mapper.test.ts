@@ -218,6 +218,18 @@ describe("mapWorkerResponse", () => {
     expect(mapped?.diagnostics).toEqual([{ relativePath: "src/A.java", code: "PARSE_BUDGET_EXCEEDED", message: "m", line: 0 }]);
   });
 
+  it("keeps the diagnostics of the two wall-clock guards and maps the response as partial, without an abort", () => {
+    const diagnostics = [
+      { relativePath: "src/A.java", code: "PARSE_TIME_EXCEEDED", message: "the parse took longer than its time budget", line: 0 },
+      { relativePath: "src/B.java", code: "REQUEST_DEADLINE_EXCEEDED", message: "the request deadline was reached", line: 0 },
+    ];
+    const warnings: string[] = [];
+    const mapped = mapWorkerResponse(response({ status: "partial", diagnostics }), context(), warnings);
+    expect(mapped?.state).toBe("partial");
+    expect(mapped?.diagnostics).toEqual(diagnostics);
+    expect(warnings).toEqual([]);
+  });
+
   it("uses a defensive capability set when the worker sends none", () => {
     const mapped = mapWorkerResponse(response({ capabilities: undefined }), context(), []);
     expect(mapped?.capabilities.astParse).toBe(false);

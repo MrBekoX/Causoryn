@@ -30,6 +30,7 @@ export type { RestartInput, RestartResult } from "./restart.js";
 export { locateWorker } from "./worker-locate.js";
 export type { LocateWorkerOptions, WorkerLocation } from "./worker-locate.js";
 export {
+  requestDeadlineMs,
   requestTimeoutMs,
   resolveRequestTimeoutMs,
   runTreeSitterWorker,

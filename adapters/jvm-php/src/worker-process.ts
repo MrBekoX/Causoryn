@@ -62,6 +62,28 @@ export function resolveRequestTimeoutMs(explicit: number | undefined, totalSourc
     : explicit;
 }
 
+/** Least time the host keeps for serializing and sending the response after the worker's deadline, in milliseconds. */
+const RESPONSE_RESERVE_FLOOR_MS = 5_000;
+/** Share of the request time the host keeps for the response when that is more than the floor. */
+const RESPONSE_RESERVE_SHARE = 0.2;
+/** Largest `deadlineMs` the worker accepts. */
+const MAX_WORKER_DEADLINE_MS = 3_600_000;
+
+/**
+ * The `deadlineMs` a request carries: the time the worker may spend, counted from the moment it
+ * receives the request. It is the request time minus a reserve for serializing and sending the
+ * response (the larger of 5 s and 20 % of the request time; writing a 27 MB response took about
+ * 1.6 s), but never less than half of the request time, so a short explicit timeout still lets the
+ * worker work. The result is an integer from 1 to the largest value the worker accepts. A time that
+ * is not a positive number counts as the request time floor.
+ */
+export function requestDeadlineMs(timeoutMs: number): number {
+  const timeout = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : REQUEST_TIME_FLOOR_MS;
+  const reserve = Math.max(RESPONSE_RESERVE_FLOOR_MS, Math.ceil(timeout * RESPONSE_RESERVE_SHARE));
+  const deadline = Math.max(Math.floor(timeout / 2), Math.floor(timeout) - reserve);
+  return Math.min(MAX_WORKER_DEADLINE_MS, Math.max(1, deadline));
+}
+
 /** The command and fixed arguments of one worker process. `workerPath` must be absolute. */
 export function workerCommandLine(
   language: TreeSitterLanguage,

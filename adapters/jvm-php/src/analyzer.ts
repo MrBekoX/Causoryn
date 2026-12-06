@@ -35,7 +35,7 @@ import {
   type AnalyzeTreeSitterWorkspaceInput,
 } from "./types.js";
 import { locateWorker } from "./worker-locate.js";
-import { resolveRequestTimeoutMs, runTreeSitterWorker, type WorkerRunOutcome } from "./worker-process.js";
+import { requestDeadlineMs, resolveRequestTimeoutMs, runTreeSitterWorker, type WorkerRunOutcome } from "./worker-process.js";
 
 interface SourceEntry {
   readonly relativePath: string;
@@ -161,6 +161,7 @@ export async function analyzeTreeSitterWorkspace(
         language,
         files: entries.map((entry) => ({ path: entry.relativePath, content: entry.content })),
         ...(skipPaths.length > 0 ? { skipPaths } : {}),
+        deadlineMs: requestDeadlineMs(timeoutMs),
       },
       requestTimeoutMs: timeoutMs,
       responseMaxChars: options.responseMaxChars ?? DEFAULT_RESPONSE_MAX_CHARS,

@@ -132,6 +132,31 @@ respond({
 });
 `;
 
+/**
+ * Answers `partial` for a request whose first path hit the parse time budget and whose last path
+ * hit the request deadline, and says in a warning which `deadlineMs` the request carried.
+ */
+export const TIME_GUARD_STUB = `
+const paths = req.files.map((file) => file.path).sort();
+respond({
+  id: req.id,
+  protocolVersion: "1",
+  status: "partial",
+  worker: { analyzerId: language + "-worker", analyzerVersion: "0.1.0" },
+  capabilities: { astParse: true, symbolResolution: true, containsEdges: true, callEdges: true, importEdges: true, routeDetection: "stub", frameworkLinkers: false },
+  coverageRatio: 1,
+  unsupportedConstructs: [],
+  warnings: ["deadlineMs " + String(req.deadlineMs)],
+  diagnostics: [
+    { relativePath: paths[0], code: "PARSE_TIME_EXCEEDED", message: "stub time budget", line: 0 },
+    { relativePath: paths[paths.length - 1], code: "REQUEST_DEADLINE_EXCEEDED", message: "stub deadline", line: 0 },
+  ],
+  nodes: fileNodes(req),
+  edges: [],
+  evidence: [],
+});
+`;
+
 /** Writes half a line and then waits forever (a hung worker). */
 export const HANG_STUB = `process.stdout.write('{"id":"x"'); setInterval(() => {}, 60000);`;
 

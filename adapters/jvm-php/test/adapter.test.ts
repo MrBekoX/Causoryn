@@ -22,6 +22,7 @@ import {
   ERROR_STUB,
   HANG_STUB,
   READY_STUB,
+  TIME_GUARD_STUB,
   makeTempDir,
   recordingSpawn,
   removeTempDirs,
@@ -204,6 +205,36 @@ respond({
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["FILE_SKIPPED"]);
     expect(result.warnings.join("\n")).toContain("src/Huge.java");
     expect(result.nodes.map((node) => node.qualifiedName)).toContain("src/Huge.java");
+  });
+
+  it("sends the request deadline (the request time minus the reserve) and does not restart for a time guard", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const recorder = recordingSpawn();
+    const result = await analyzeJavaWorkspace({
+      workspaceId: "ws",
+      files: files("java"),
+      options: { workerPath: writeStubWorker(TIME_GUARD_STUB), spawnProcess: recorder.spawnProcess, requestTimeoutMs: 12_000 },
+    });
+    expect(recorder.calls).toHaveLength(1);
+    expect(result.workerAvailable).toBe(true);
+    expect(result.state).toBe("partial");
+    expect(result.warnings).toContain("deadlineMs 7000");
+    expect(result.warnings.join("\n")).not.toMatch(/re-sent|restart/u);
+    expect(result.diagnostics).toEqual([
+      { relativePath: "src/A.java", code: "PARSE_TIME_EXCEEDED", message: "stub time budget", line: 0 },
+      { relativePath: "src/B.java", code: "REQUEST_DEADLINE_EXCEEDED", message: "stub deadline", line: 0 },
+    ]);
+    expect(result.nodes.map((node) => node.qualifiedName)).toEqual(["src/A.java", "src/B.java"]);
+  });
+
+  it("derives the request deadline from the size-scaled request time when no timeout is configured", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await analyzeKotlinWorkspace({
+      workspaceId: "ws",
+      files: files("kotlin"),
+      options: { workerPath: writeStubWorker(TIME_GUARD_STUB) },
+    });
+    expect(result.warnings).toContain("deadlineMs 24000");
   });
 
   it("gives up after 3 restarts and returns the partial result", async () => {
