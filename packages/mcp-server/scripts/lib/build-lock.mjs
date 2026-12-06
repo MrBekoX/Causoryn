@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants as osConstants } from "node:os";
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -19,8 +19,10 @@ import path from "node:path";
  *   resort: a lock whose owner record is missing or unreadable is stale after a short grace period, and
  *   a lock whose owner still lives is stale after `staleMs` (a hung build, or a pid that was reused).
  * - A stale lock is broken by renaming it to a unique name and then deleting that copy, so of several
- *   waiters only one wins the break. After the rename the owner record of the renamed copy is compared
- *   with the one that was judged stale; if it is a different, live build's lock, it is put back.
+ *   waiters only one wins the break. A live lock is never moved: a waiter takes a marker named after the
+ *   stale owner's token (`mkdir`, exclusive), judges the lock again while it holds the marker, and moves
+ *   the lock only when it is still the stale one, so an out-of-date judgement cannot vacate the path of a
+ *   build that has taken it since.
  * - The wait limit is longer than every stale limit, so a waiter always reaches the stale decision
  *   before it gives up.
  */
@@ -93,22 +95,65 @@ function judgeStale(lockDir, options) {
   return undefined;
 }
 
-/** Breaks a lock that was judged stale. Only one of several concurrent callers wins the rename. */
-function breakStale(lockDir, judged) {
-  const moved = moveAway(lockDir, "stale");
-  if (moved === undefined) return;
-  const present = readOwner(moved);
-  const sameLock = judged.owner === undefined ? present === undefined : present?.token === judged.owner.token;
-  if (!sameLock) {
-    // The lock was replaced by a living build between the judgement and the rename: give it back.
-    try {
-      renameSync(moved, lockDir);
-      return;
-    } catch {
-      // Someone already took the vacated path; the moved copy is still deleted below.
-    }
+function sameOwner(a, b) {
+  return a === undefined ? b === undefined : b !== undefined && a.token === b.token;
+}
+
+/**
+ * The marker that serializes the break of ONE stale lock instance. It is named after the judged
+ * owner token (hashed, so a garbled record cannot name a path), so a break of an older lock and a
+ * break of a newer lock never share a marker.
+ */
+function breakMarkerOf(lockDir, owner) {
+  const key = owner === undefined ? "ownerless" : createHash("sha256").update(owner.token).digest("hex").slice(0, 16);
+  return `${lockDir}.break-${key}`;
+}
+
+/**
+ * Breaks a lock that was judged stale and returns true when this call removed it.
+ *
+ * The judgement may be out of date: between the judgement and now, another waiter may have broken
+ * the lock and a living build may hold the path. Moving the lock away first and looking afterwards
+ * would vacate a live lock for a moment, and a third waiter could take the path in that gap. So
+ * the lock is never moved on an old judgement: one waiter takes the break marker of this very
+ * lock instance (an exclusive `mkdir`; the others wait), judges the lock again while it holds the
+ * marker, and moves the lock only when it is still the stale one. A dead owner cannot release, and
+ * every other breaker of this instance is shut out by the marker, so nobody else changes the path
+ * between the second judgement and the move.
+ *
+ * A marker left by a break that crashed is removed after the ownerless grace period.
+ */
+export function breakStaleLock(lockDir, judged, limits = {}) {
+  const staleMs = limits.staleMs ?? BUILD_LOCK_STALE_MS;
+  const ownerlessGraceMs = limits.ownerlessGraceMs ?? BUILD_LOCK_OWNERLESS_GRACE_MS;
+  const marker = breakMarkerOf(lockDir, judged.owner);
+  try {
+    mkdirSync(marker);
+  } catch (error) {
+    if (error?.code !== "EEXIST") throw error;
+    if ((ageMs(marker) ?? 0) > ownerlessGraceMs) rmSync(marker, { recursive: true, force: true });
+    return false;
   }
-  rmSync(moved, { recursive: true, force: true });
+  try {
+    const again = judgeStale(lockDir, { staleMs, ownerlessGraceMs });
+    if (again === undefined || !sameOwner(again.owner, judged.owner)) return false;
+    const moved = moveAway(lockDir, "stale");
+    if (moved === undefined) return false;
+    if (!sameOwner(readOwner(moved), judged.owner)) {
+      // Only a living owner that released and a new build that took the path inside the few
+      // instructions above can get here; put the lock back if the path is still free.
+      try {
+        renameSync(moved, lockDir);
+        return false;
+      } catch {
+        // The path was taken meanwhile; the moved copy is deleted below.
+      }
+    }
+    rmSync(moved, { recursive: true, force: true });
+    return true;
+  } finally {
+    rmSync(marker, { recursive: true, force: true });
+  }
 }
 
 function releaseIfOwner(lockDir, token) {
@@ -144,10 +189,7 @@ export async function acquireBuildLock(options) {
       if (error?.code !== "EEXIST") throw error;
     }
     const judged = judgeStale(lockDir, { staleMs, ownerlessGraceMs });
-    if (judged !== undefined) {
-      breakStale(lockDir, judged);
-      continue;
-    }
+    if (judged !== undefined && breakStaleLock(lockDir, judged, { staleMs, ownerlessGraceMs })) continue;
     if (Date.now() - startedAt > waitMs) {
       throw new Error(`another build holds ${lockDir} for too long`);
     }

@@ -3,15 +3,29 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { afterAll, describe, expect, it, vi } from "vitest";
 
 import {
   BUILD_LOCK_OWNER_FILE,
+  breakStaleLock,
   BUILD_LOCK_OWNERLESS_GRACE_MS,
   BUILD_LOCK_STALE_MS,
   BUILD_LOCK_WAIT_MS,
   isProcessAlive,
 } from "../scripts/lib/build-lock.mjs";
+
+/** The sources of every rename the module under test asked for (the real rename still runs). */
+const renamedSources = vi.hoisted((): string[] => []);
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const renameSync: typeof actual.renameSync = (from, to) => {
+    renamedSources.push(String(from));
+    actual.renameSync(from, to);
+  };
+  return { ...actual, default: { ...actual, renameSync }, renameSync };
+});
 
 /**
  * The single-writer lock of build-bundle.mjs: a lock left by a dead build does not make the next
@@ -271,4 +285,73 @@ describe("build lock: a signal releases it", () => {
     expect(result.code, result.stderr).toBe(0);
     expect(result.ms).toBeLessThan(15_000);
   }, 60_000);
+});
+
+describe("build lock: a live lock is never moved by an out-of-date break", () => {
+  it("leaves a live build's lock where it is when the judgement was about an older, dead lock", () => {
+    const root = makeTempDir();
+    const lockDir = path.join(root, "replaced.lock");
+    // W1 already broke the dead lock and took the path: the lock now belongs to a living build.
+    writeLock(lockDir, { pid: process.pid, token: "fresh-live" });
+    renamedSources.length = 0;
+
+    const broke = breakStaleLock(
+      lockDir,
+      { reason: "owner is dead", owner: { pid: deadPid(), token: "old-dead" } },
+      { staleMs: 60_000, ownerlessGraceMs: 60_000 },
+    );
+
+    // The live path is never vacated, not even for a moment: there was no rename of it at all.
+    expect(renamedSources.filter((source) => source === lockDir)).toEqual([]);
+    expect(broke).toBe(false);
+    expect(readFileSync(path.join(lockDir, BUILD_LOCK_OWNER_FILE), "utf8")).toContain("fresh-live");
+    expect(readdirSync(root)).toEqual(["replaced.lock"]);
+  });
+
+  it("still breaks the lock the judgement was about", () => {
+    const root = makeTempDir();
+    const lockDir = path.join(root, "dead.lock");
+    const dead = { pid: deadPid(), token: "dead-owner" };
+    writeLock(lockDir, dead);
+
+    const broke = breakStaleLock(lockDir, { reason: "owner is dead", owner: dead }, { staleMs: 60_000, ownerlessGraceMs: 60_000 });
+
+    expect(broke).toBe(true);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("does not let a second breaker of the same lock in while the first one works", () => {
+    const root = makeTempDir();
+    const lockDir = path.join(root, "contended-break.lock");
+    const dead = { pid: deadPid(), token: "dead-owner" };
+    writeLock(lockDir, dead);
+    // A break of this very lock is in progress: its marker is a young directory next to the lock.
+    const marker = `${lockDir}.break-${createHash("sha256").update(dead.token).digest("hex").slice(0, 16)}`;
+    mkdirSync(marker);
+    renamedSources.length = 0;
+
+    const broke = breakStaleLock(lockDir, { reason: "owner is dead", owner: dead }, { staleMs: 60_000, ownerlessGraceMs: 60_000 });
+
+    expect(broke).toBe(false);
+    expect(renamedSources.filter((source) => source === lockDir)).toEqual([]);
+    expect(existsSync(lockDir)).toBe(true);
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  it("removes the marker of a break that crashed once it is older than the grace period", async () => {
+    const root = makeTempDir();
+    const lockDir = path.join(root, "crashed-break.lock");
+    const dead = { pid: deadPid(), token: "dead-owner" };
+    writeLock(lockDir, dead);
+    const stand = `${lockDir}.break-${createHash("sha256").update(dead.token).digest("hex").slice(0, 16)}`;
+    mkdirSync(stand);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const limits = { staleMs: 60_000, ownerlessGraceMs: 100 };
+
+    // The first call only clears the leftover marker; the next one breaks the lock.
+    expect(breakStaleLock(lockDir, { reason: "owner is dead", owner: dead }, limits)).toBe(false);
+    expect(existsSync(stand)).toBe(false);
+    expect(breakStaleLock(lockDir, { reason: "owner is dead", owner: dead }, limits)).toBe(true);
+    expect(readdirSync(root)).toEqual([]);
+  });
 });

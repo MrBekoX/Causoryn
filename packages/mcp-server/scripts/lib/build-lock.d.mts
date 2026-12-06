@@ -27,3 +27,19 @@ export interface BuildLock {
 
 /** Takes the lock, waiting for a living holder and breaking a stale one. */
 export function acquireBuildLock(options: BuildLockOptions): Promise<BuildLock>;
+
+/** What `breakStaleLock` was told about the lock: why it is stale and the owner record that was judged. */
+export interface StaleJudgement {
+  readonly reason: string;
+  readonly owner: { readonly pid: number; readonly token: string } | undefined;
+}
+
+/**
+ * Breaks a lock that was judged stale. Returns true when this call removed it. A judgement that is
+ * out of date (the lock was replaced by a living build) leaves the lock where it is.
+ */
+export function breakStaleLock(
+  lockDir: string,
+  judged: StaleJudgement,
+  limits?: { readonly staleMs?: number; readonly ownerlessGraceMs?: number },
+): boolean;

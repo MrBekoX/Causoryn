@@ -132,14 +132,7 @@ export function cloneBundleTo(destDir: string): string {
   let lastError: unknown = undefined;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
-      if (
-        !existsSync(BUNDLE_PATH) ||
-        !existsSync(LEGAL_PATH) ||
-        !existsSync(INDEX_WORKER_PATH) ||
-        !existsSync(path.join(DIST_NODE_MODULES, "better-sqlite3", "package.json"))
-      ) {
-        runBuildSync();
-      }
+      if (distNeedsBuild()) runBuildSync();
       // Yarım önceki denemenin artıkları üzerine değil temiz kopya.
       rmSync(path.join(destDir, "node_modules"), { recursive: true, force: true });
       rmSync(path.join(destDir, "tree-sitter"), { recursive: true, force: true });
@@ -424,4 +417,43 @@ export function readBundleManifestFiles(): Record<string, string> {
   };
   if (manifest.files === undefined) throw new Error("bundle-manifest.json files alanı yok");
   return manifest.files;
+}
+
+/** The Java, Kotlin and PHP worker and the wasm files it loads, as the manifest keys them. */
+const TREE_SITTER_ARTIFACTS: readonly string[] = [
+  "tree-sitter-worker.mjs",
+  "tree-sitter/web-tree-sitter.wasm",
+  "tree-sitter/tree-sitter-java.wasm",
+  "tree-sitter/tree-sitter-kotlin.wasm",
+  "tree-sitter/tree-sitter-php.wasm",
+];
+
+/**
+ * Whether `distDir` must be rebuilt before it is cloned: an artifact is missing, or the manifest
+ * does not list the tree-sitter worker or one of its wasm files with the hash of the file on disk
+ * (a dist built before the worker existed, or before the last worker change). The older artifacts
+ * only need to exist: the clone check compares them with the manifest afterwards.
+ */
+export function distNeedsBuild(distDir: string = DIST_DIR): boolean {
+  const at = (relativeKey: string): string => path.join(distDir, ...relativeKey.split("/"));
+  const required = [
+    "mcp-server.mjs",
+    "mcp-server.mjs.LEGAL.txt",
+    "index-worker.mjs",
+    "node_modules/better-sqlite3/package.json",
+    "bundle-manifest.json",
+    ...TREE_SITTER_ARTIFACTS,
+  ];
+  if (required.some((relativeKey) => !existsSync(at(relativeKey)))) return true;
+  let files: Record<string, unknown>;
+  try {
+    files = (JSON.parse(readFileSync(at("bundle-manifest.json"), "utf8")) as { files?: Record<string, unknown> }).files ?? {};
+  } catch {
+    return true;
+  }
+  try {
+    return TREE_SITTER_ARTIFACTS.some((relativeKey) => files[relativeKey] !== sha256FileSync(at(relativeKey)));
+  } catch {
+    return true;
+  }
 }
