@@ -9,12 +9,15 @@ import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { analyzeTreeSitterWorkspace, requestTimeoutMs } from "../adapters/jvm-php/src/index.js";
 import { MAX_CYCLOMATIC } from "../adapters/jvm-php/src/worker/limits.js";
 import { classWith, functionWith, generatedProject } from "./fixtures/kotlin/generated.js";
 import { KotlinSession, attributesOf, edgeLines, names, type KotlinResponse } from "./fixtures/kotlin/session.js";
 import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
-import { requestLine, runWorkerProcess, type WorkerRun } from "./helpers/tree-sitter-worker-process.js";
+import { WORKER_DIST_DIR, requestLine, runWorkerProcess, type WorkerRun } from "./helpers/tree-sitter-worker-process.js";
 
+/** The V8 flags the host puts on the Kotlin process. */
+const KOTLIN_FLAGS = ["--liftoff-only", "--max-semi-space-size=4"];
 const PRELOAD = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "kotlin", "max-rss-preload.cjs");
 const session = new KotlinSession();
 afterAll(async () => {
@@ -42,7 +45,7 @@ function runProduction(files: readonly { path: string; content: string }[], time
     language: "kotlin",
     input: [requestLine("p", "kotlin", files)],
     timeoutMs,
-    v8Flags: measureMemory ? ["--liftoff-only", "--require", PRELOAD] : ["--liftoff-only"],
+    v8Flags: measureMemory ? [...KOTLIN_FLAGS, "--require", PRELOAD] : KOTLIN_FLAGS,
     ...(measureMemory ? { permission: false } : {}),
   });
 }
@@ -197,7 +200,7 @@ describe("production bundle", () => {
 });
 
 describe("1 MB generated golden through the production bundle", () => {
-  it("analyzes about 1 MB of Kotlin with --liftoff-only, the child under 450 MiB, and gives the same answer twice", async () => {
+  it("analyzes about 1 MB of Kotlin with the production V8 flags, the child under 300 MiB, and gives the same answer twice", async () => {
     const source = generatedProject(1_000_000);
     const bytes = Buffer.byteLength(source, "utf8");
     expect(bytes).toBeGreaterThanOrEqual(1_000_000);
@@ -225,8 +228,8 @@ describe("1 MB generated golden through the production bundle", () => {
     expect(response.status).toBe("ready");
     expect(response.diagnostics).toEqual([]);
     // The parse alone peaks at about 116 MiB; the rest is the 26 MB response and the young generation of the
-    // heap. Measured 384-398 MiB here; with --max-semi-space-size=8 the same run needs about 289 MiB.
-    expect(rssMiB).toBeLessThan(450);
+    // heap. Without --max-semi-space-size the same run peaks at 384-398 MiB; with --max-semi-space-size=4, at about 272 MiB.
+    expect(rssMiB).toBeLessThan(300);
     expect(wallMs).toBeLessThan(30_000);
     for (const kind of ["TESTS", "ROUTES_TO", "INHERITS", "IMPLEMENTS", "CALLS", "CONTAINS"]) {
       expect(edgeLines(response, kind).length, kind).toBeGreaterThan(0);
@@ -237,4 +240,60 @@ describe("1 MB generated golden through the production bundle", () => {
     const again = await runProduction([{ path: "Gen.kt", content: source }], 180_000);
     expect(again.stdoutLines).toEqual(run.stdoutLines);
   }, 300_000);
+});
+
+describe("top-level declarations with annotation arguments (a quadratic shape of the pinned grammar)", () => {
+  /** `count` declarations of the shape `@A(1) class C0`; the grammar parses them in time that grows with the square of `count`. */
+  const hostileSource = (count: number): string => Array.from({ length: count }, (_, index) => `@A(1) class C${String(index)}\n`).join("");
+  const NEIGHBOURS = [
+    { path: "src/Before.kt", content: "class Before {\n    fun a() {\n        b()\n    }\n\n    fun b() {\n    }\n}\n" },
+    { path: "src/After.kt", content: "class After {\n    fun ok() {\n    }\n}\n" },
+  ];
+
+  /** The request through the host adapter and the production bundle, the way the indexing service sends it. */
+  async function analyzeWithHostile(count: number): Promise<{
+    readonly wallMs: number;
+    readonly timeoutMs: number;
+    readonly result: Awaited<ReturnType<typeof analyzeTreeSitterWorkspace>>;
+  }> {
+    const files = [...NEIGHBOURS, { path: "src/Hostile.kt", content: hostileSource(count) }];
+    const bytes = files.reduce((sum, file) => sum + Buffer.byteLength(file.content, "utf8"), 0);
+    const started = performance.now();
+    const result = await analyzeTreeSitterWorkspace("kotlin", {
+      workspaceId: "hostile",
+      files,
+      options: { workerPath: path.join(WORKER_DIST_DIR, "worker.mjs") },
+    });
+    return { wallMs: performance.now() - started, timeoutMs: requestTimeoutMs(bytes), result };
+  }
+
+  const classNames = (result: Awaited<ReturnType<typeof analyzeTreeSitterWorkspace>>): string[] =>
+    result.nodes.filter((node) => node.kind === "Class").map((node) => node.qualifiedName);
+
+  it("analyzes 2,000 of them among normal files inside the request time, and the other files keep their facts", async () => {
+    const { wallMs, timeoutMs, result } = await analyzeWithHostile(2_000);
+    console.info(`kotlin limits: 2000 annotated top-level declarations among normal files in ${wallMs.toFixed(0)} ms (request time ${String(timeoutMs)} ms)`);
+    expect(result.workerAvailable, result.warnings.join("\n")).toBe(true);
+    expect(wallMs).toBeLessThan(timeoutMs);
+    const classes = classNames(result);
+    expect(classes).toEqual(expect.arrayContaining(["Before", "After", "C0", "C1999"]));
+    expect(result.edges.some((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "Before.a" && edge.to.qualifiedName === "Before.b")).toBe(true);
+  }, 120_000);
+
+  // KNOWN GAP, measured on the development machine (through the production bundle, with one file of
+  // this shape and two small ones): 4,000 declarations (71 KB) take 9.9 s, 6,000 (107 KB) take 20.3 s
+  // and 8,000 (143 KB) do not finish inside the 30 s request time, so the host kills the worker and
+  // every file of the request loses its facts. The parse tick budget does not see it: the parser
+  // makes about 0.65 progress callbacks per declaration (one per 13 bytes, linear), far below the
+  // budget of 10,000 + bytes / 16, while the time of each callback grows with the number of
+  // declarations. Nothing aborts the parse, so no restart skips the file. Run it with
+  // CAUSORYN_HOSTILE_KOTLIN=1; it states what must hold once the gap is closed and is expected to
+  // fail until then (vitest reports it as a failure the day it starts to pass).
+  const gap = process.env["CAUSORYN_HOSTILE_KOTLIN"] === "1" ? it.fails : it.skip;
+  gap("keeps the other files analyzed when 8,000 of them are in one file (known gap: the request time ends first)", async () => {
+    const { wallMs, timeoutMs, result } = await analyzeWithHostile(8_000);
+    console.info(`kotlin limits: 8000 annotated top-level declarations among normal files in ${wallMs.toFixed(0)} ms (request time ${String(timeoutMs)} ms)`);
+    expect(result.workerAvailable, result.warnings.join("\n")).toBe(true);
+    expect(classNames(result)).toEqual(expect.arrayContaining(["Before", "After"]));
+  }, 180_000);
 });

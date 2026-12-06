@@ -188,7 +188,7 @@ export const kotlinSupport: LanguageSupport = {
   language: "kotlin",
   analyzerId: "kotlin-worker",
   grammarFile: "tree-sitter-kotlin.wasm",
-  v8Flags: ["--liftoff-only"],
+  v8Flags: ["--liftoff-only", "--max-semi-space-size=4"],
   separator: ".",
   routeDetection: "kotlin-spring-annotation-and-ktor-dsl-routes",
   unsupportedConstructs: KOTLIN_UNSUPPORTED_CONSTRUCTS,

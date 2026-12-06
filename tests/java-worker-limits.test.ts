@@ -13,6 +13,8 @@ import { annotatedWithImports, classWith, generatedProject, methodWith } from ".
 import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
 import { analyzeOne, cyclomatic, edges, names, runProductionWorker } from "./fixtures/java/harness.js";
 
+/** The V8 flags the host puts on the Java process. */
+const JAVA_FLAGS = ["--max-semi-space-size=8"];
 const PRELOAD = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "java", "max-rss-preload.cjs");
 
 async function timed<T>(work: () => Promise<T>): Promise<{ readonly value: T; readonly ms: number }> {
@@ -115,7 +117,7 @@ describe("1 MB generated golden through the production bundle", () => {
     expect(bytes).toBeGreaterThanOrEqual(1_000_000);
     expect(bytes).toBeLessThan(1_100_000);
     const started = performance.now();
-    const run = await runProductionWorker([{ path: "Gen.java", content: source }], 120_000, { v8Flags: ["--require", PRELOAD], permission: false });
+    const run = await runProductionWorker([{ path: "Gen.java", content: source }], 120_000, { v8Flags: [...JAVA_FLAGS, "--require", PRELOAD], permission: false });
     const wallMs = performance.now() - started;
     expect(run.exitCode, run.stderr).toBe(0);
     expect(run.responses).toHaveLength(1);

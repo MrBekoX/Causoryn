@@ -74,7 +74,7 @@ export function parseOnlyLanguage(
     language,
     analyzerId: `${language}-worker`,
     grammarFile: `tree-sitter-${language}.wasm`,
-    v8Flags: language === "kotlin" ? ["--liftoff-only"] : [],
+    v8Flags: language === "kotlin" ? ["--liftoff-only", "--max-semi-space-size=4"] : ["--max-semi-space-size=8"],
     separator: language === "php" ? "\\" : ".",
     routeDetection: "none",
     unsupportedConstructs: ["everything (parse-only test support)"],

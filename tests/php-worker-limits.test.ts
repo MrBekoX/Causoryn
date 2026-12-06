@@ -154,6 +154,7 @@ function runGolden(requestJson: string): Promise<GoldenRun> {
   const bundle = path.join(WORKER_DIST_DIR, "worker.mjs");
   const driver = path.join(HERE, "fixtures", "php", "rss-driver.mjs");
   const args = [
+    "--max-semi-space-size=8",
     "--max-old-space-size=1024",
     "--permission",
     `--allow-fs-read=${WORKER_DIST_DIR}`,

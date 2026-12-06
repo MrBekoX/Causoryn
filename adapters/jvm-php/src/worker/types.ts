@@ -264,7 +264,7 @@ export interface LanguageSupport {
   readonly analyzerId: string;
   /** File name of the grammar inside the assets directory, for example `tree-sitter-java.wasm`. */
   readonly grammarFile: string;
-  /** V8 flags the host puts on the command line of this language's process (Kotlin: `--liftoff-only`). */
+  /** V8 flags the host puts on the command line of this language's process (every language caps the young generation with `--max-semi-space-size`; Kotlin also `--liftoff-only`). */
   readonly v8Flags: readonly string[];
   /** Separator between namespace segments: `.` for Java and Kotlin, `\` for PHP. */
   readonly separator: "." | "\\";

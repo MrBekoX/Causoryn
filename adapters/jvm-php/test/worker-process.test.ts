@@ -22,6 +22,7 @@ describe("workerCommandLine", () => {
     expect(workerCommandLine("java", workerPath)).toEqual({
       command: process.execPath,
       args: [
+        "--max-semi-space-size=8",
         "--max-old-space-size=1024",
         "--permission",
         `--allow-fs-read=${dir}`,
@@ -32,9 +33,10 @@ describe("workerCommandLine", () => {
     });
   });
 
-  it("gives only Kotlin the --liftoff-only flag, in front of the fixed arguments", () => {
+  it("gives only Kotlin the --liftoff-only flag and every language the young-generation cap, in front of the fixed arguments", () => {
     expect(workerCommandLine("kotlin", workerPath).args).toEqual([
       "--liftoff-only",
+      "--max-semi-space-size=4",
       "--max-old-space-size=1024",
       "--permission",
       `--allow-fs-read=${dir}`,
@@ -43,6 +45,7 @@ describe("workerCommandLine", () => {
       "kotlin",
     ]);
     expect(workerCommandLine("php", workerPath).args).toEqual([
+      "--max-semi-space-size=8",
       "--max-old-space-size=1024",
       "--permission",
       `--allow-fs-read=${dir}`,

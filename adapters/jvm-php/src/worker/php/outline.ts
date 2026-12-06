@@ -155,7 +155,7 @@ export const PHP_SUPPORT: LanguageSupport = {
   language: "php",
   analyzerId: "php-worker",
   grammarFile: "tree-sitter-php.wasm",
-  v8Flags: [],
+  v8Flags: ["--max-semi-space-size=8"],
   separator: "\\",
   globalFunctionFallback: true,
   routeDetection: "php-laravel-route-facade-and-symfony-route-attribute-pattern",

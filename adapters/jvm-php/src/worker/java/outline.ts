@@ -161,7 +161,7 @@ export const JAVA_SUPPORT: LanguageSupport = {
   language: "java",
   analyzerId: "java-worker",
   grammarFile: "tree-sitter-java.wasm",
-  v8Flags: [],
+  v8Flags: ["--max-semi-space-size=8"],
   separator: ".",
   routeDetection: "java-spring-and-jaxrs-annotation-routes",
   unsupportedConstructs: JAVA_UNSUPPORTED_CONSTRUCTS,

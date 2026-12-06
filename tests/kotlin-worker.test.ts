@@ -34,7 +34,7 @@ describe("kotlin support registration", () => {
     expect(kotlinSupport.language).toBe("kotlin");
     expect(kotlinSupport.analyzerId).toBe("kotlin-worker");
     expect(kotlinSupport.grammarFile).toBe("tree-sitter-kotlin.wasm");
-    expect(kotlinSupport.v8Flags).toEqual(["--liftoff-only"]);
+    expect(kotlinSupport.v8Flags).toEqual(["--liftoff-only", "--max-semi-space-size=4"]);
     expect(kotlinSupport.separator).toBe(".");
     expect(kotlinSupport.routeDetection).toContain("spring");
     expect(kotlinSupport.routeDetection).toContain("ktor");
@@ -613,7 +613,7 @@ describe("production bundle", () => {
     const run = await runWorkerProcess({
       bundle: "production",
       language: "kotlin",
-      v8Flags: ["--liftoff-only"],
+      v8Flags: ["--liftoff-only", "--max-semi-space-size=4"],
       input: [requestLine("p", "kotlin", [shopFile("Declarations.kt")])],
       timeoutMs: 60_000,
     });
