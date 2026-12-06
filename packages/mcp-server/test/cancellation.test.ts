@@ -2,9 +2,8 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { CallLimits } from "../src/call-limiter.js";
@@ -118,7 +117,7 @@ describe("D15 — a cancelled call stops and frees its slot", () => {
   it("client cancel aborts the call signal, the call never reaches its handler and the slot is reusable", async () => {
     const h = await connect(SAFE_LIMITS);
     const controller = new AbortController();
-    const first = h.client.callTool(FIND, undefined, { signal: controller.signal });
+    const first = h.client.callTool(FIND, { signal: controller.signal });
     first.catch(() => undefined);
     await h.entered.promise;
     expect(h.heldSignal()?.aborted).toBe(false);

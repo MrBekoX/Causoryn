@@ -1,6 +1,5 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-
+import { McpServer } from "@modelcontextprotocol/server";
+import type { CallToolResult } from "@modelcontextprotocol/server";
 import { isHistoryAnalysisTool, toolCallBudgetMs } from "./call-budgets.js";
 import { CallLimiter, DEFAULT_CALL_LIMITS } from "./call-limiter.js";
 import { CallCancelledError, runWithCallScope, throwIfCallCancelled } from "./call-scope.js";
@@ -205,6 +204,7 @@ export function createCausorynMcpServer(
         ? `${registration.description} (Deprecated: use ${deprecatedReplacement})`
         : registration.description;
 
+    /* @mcp-codemod-error Could not verify `inputSchema` is a schema object. Raw shapes are deprecated in v2 — pass a Standard Schema object (e.g. z.object({ … })); no change is needed if it already is one. */
     server.registerTool(
       registration.name,
       {
@@ -214,9 +214,9 @@ export function createCausorynMcpServer(
         ...(outputSchemaProfile === "full" ? { outputSchema: registration.outputSchema } : {}),
         annotations: registration.annotations,
       },
-      async (args, extra) => {
-        const requestId = String(extra.requestId);
-        const progressToken = extra._meta?.progressToken;
+      async (args, ctx) => {
+        const requestId = String(ctx.mcpReq.id);
+        const progressToken = ctx.mcpReq._meta?.progressToken;
         let handlerStarted = false;
 
         // The whole call (queue wait, index wait, handler) runs under the server-wide
@@ -225,12 +225,12 @@ export function createCausorynMcpServer(
           const hookContext: BeforeToolCallContext = {
             toolName: registration.name,
             ...(progressToken === undefined ? {} : { progressToken }),
-            ...(extra._meta === undefined ? {} : { meta: extra._meta }),
+            ...(ctx.mcpReq._meta === undefined ? {} : { meta: ctx.mcpReq._meta }),
             signal: callSignal,
             sendProgress: async (update) => {
               if (progressToken === undefined) return;
               try {
-                await extra.sendNotification({
+                await ctx.mcpReq.notify({
                   method: "notifications/progress",
                   params: {
                     progressToken,
@@ -306,7 +306,7 @@ export function createCausorynMcpServer(
         try {
           const budgetMs = toolCallBudgetMs(registration.name, callLimits, process.env, indexWaitMs);
           return await limiter.run(
-            extra.signal,
+            ctx.mcpReq.signal,
             (callSignal) => runWithCallScope(callSignal, () => runCall(callSignal)),
             {
               bypassQueue: NON_BLOCKING_BOOT_TOOLS.has(registration.name),

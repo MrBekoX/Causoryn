@@ -1,8 +1,5 @@
 import { fileURLToPath } from "node:url";
-
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { CausorynServerConfig } from "../config.js";
 import { createCausorynContext, type ContextOverrides } from "../context.js";
 import { logLine } from "../log-escape.js";
@@ -375,7 +372,7 @@ export function attachMcpRootsWorkspaceBinder(
       }
     };
 
-    server.server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
+    server.server.setNotificationHandler('notifications/roots/list_changed', async () => {
       await syncFromClientRoots(true);
     });
   }

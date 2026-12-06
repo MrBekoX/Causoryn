@@ -1,5 +1,4 @@
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { createCausorynContext, type CausorynContext } from "./context.js";
 import {
   parseMcpCliArgs,

@@ -1,4 +1,4 @@
-import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
+import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import { DEFAULT_INDEXED_ADAPTERS } from "../../composition/index.js";

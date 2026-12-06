@@ -2,13 +2,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import {
-  ProgressNotificationSchema,
-  type CallToolResult,
-} from "@modelcontextprotocol/sdk/types.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import {
   createEdge,
   evidenceId,
@@ -879,7 +874,7 @@ describe("Task 2.5 (MCP side) — Non-Blocking Warm/Cold Calls & notifications/p
 
     const progressUpdates: Array<{ progress: number; total?: number; message?: string }> = [];
     const pair = await connectClient(ctx, { indexWaitTimeoutMs: 120 });
-    pair.client.setNotificationHandler(ProgressNotificationSchema, (notification) => {
+    pair.client.setNotificationHandler('notifications/progress', (notification) => {
       progressUpdates.push({
         progress: notification.params.progress,
         ...(notification.params.total === undefined ? {} : { total: notification.params.total }),
@@ -896,7 +891,6 @@ describe("Task 2.5 (MCP side) — Non-Blocking Warm/Cold Calls & notifications/p
           arguments: { query: "OrdersService" },
           _meta: { progressToken: "tok-cold-1" },
         },
-        undefined,
         {
           onprogress: (p) => {
             progressUpdates.push({
@@ -1007,7 +1001,6 @@ describe("Task 2.5 (MCP side) — Non-Blocking Warm/Cold Calls & notifications/p
           arguments: { query: "OrdersService" },
           _meta: { progressToken: "tok-phase-1" },
         },
-        undefined,
         {
           onprogress: (p) => {
             progressUpdates.push({

@@ -2,10 +2,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { ListRootsRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -108,7 +106,7 @@ describe("attachMcpRootsWorkspaceBinder — roots/list and sandbox-state binding
       let advertised: readonly string[] = [];
       let listRootsCalls = 0;
       const client = new Client({ name: "both-flags-client", version: "0.0.0" }, { capabilities: { roots: { listChanged: true } } });
-      client.setRequestHandler(ListRootsRequestSchema, async () => {
+      client.setRequestHandler('roots/list', async () => {
         listRootsCalls += 1;
         return { roots: advertised.map((dir) => ({ uri: pathToFileURL(dir).href })) };
       });
