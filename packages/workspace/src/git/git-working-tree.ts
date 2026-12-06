@@ -150,7 +150,8 @@ export async function readWorkingTreeBlob(
   }
 
   try {
-    const openStat = await handle.stat();
+    // bigint stats: a 64-bit NTFS file ID does not survive a double.
+    const openStat = await handle.stat({ bigint: true });
     if (!openStat.isFile()) {
       throw new GraphRepositoryError(
         "compare/invalid-blob-path",
@@ -160,12 +161,12 @@ export async function readWorkingTreeBlob(
     if (openStat.size > maxBytes) {
       throw new GraphRepositoryError(
         "compare/blob-too-large",
-        `Working-tree file exceeds the size limit (${openStat.size} > ${maxBytes} bytes): ${blobPath}`,
+        `Working-tree file exceeds the size limit (${String(openStat.size)} > ${maxBytes} bytes): ${blobPath}`,
       );
     }
 
     const [postLstat, postReal] = await Promise.all([
-      lstat(resolved).catch(() => undefined),
+      lstat(resolved, { bigint: true }).catch(() => undefined),
       realpath(resolved).catch(() => undefined),
     ]);
     if (
@@ -174,8 +175,8 @@ export async function readWorkingTreeBlob(
       !postLstat.isFile() ||
       postReal === undefined ||
       !isStrictlyWithinRealRoot(realRoot, postReal) ||
-      (openStat.ino !== 0 &&
-        postLstat.ino !== 0 &&
+      (openStat.ino !== 0n &&
+        postLstat.ino !== 0n &&
         (postLstat.dev !== openStat.dev || postLstat.ino !== openStat.ino))
     ) {
       throw new GraphRepositoryError(

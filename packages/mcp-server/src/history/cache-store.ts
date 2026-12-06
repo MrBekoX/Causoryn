@@ -27,6 +27,7 @@ import {
   ownershipProblem,
   parseHistoryCacheEntry,
   readVerifiedCacheEntry,
+  toHistoryCacheStat,
   windowsTrustProblem,
   type DirIdentity,
   type HistoryCacheEntry,
@@ -83,8 +84,11 @@ export function openHistoryCache(
 ): HistoryCache | null {
   const dataDbPath = deps.config.storage.dataDbPath;
   if (dataDbPath === undefined) return null;
-  const fileSystemLstat = options.fileSystem?.lstat ?? ((target: string) => lstat(target));
-  const fileSystemFstat = options.fileSystem?.fstat ?? ((handle: FileHandle) => handle.stat());
+  // Identity needs exact 64-bit file IDs: bigint stats, never doubles.
+  const fileSystemLstat =
+    options.fileSystem?.lstat ?? (async (target: string) => toHistoryCacheStat(await lstat(target, { bigint: true })));
+  const fileSystemFstat =
+    options.fileSystem?.fstat ?? (async (handle: FileHandle) => toHistoryCacheStat(await handle.stat({ bigint: true })));
   const getuid = options.fileSystem?.getuid ?? defaultGetuid;
   const platform = options.fileSystem?.platform ?? process.platform;
   const privateProfileDirs = options.fileSystem?.privateProfileDirs ?? defaultPrivateProfileDirs;

@@ -25,6 +25,10 @@ Before `1.0.0`, a breaking change bumps the minor version.
 - Bundle fidelity decision for the bare monorepo bundle's default lib (`.d.ts`) files (`packages/causoryn` already ships `dist/typescript-lib/lib*.d.ts` and reaches `state: "ready"`; the bare `packages/mcp-server/dist/` bundle does not include them).
 - Rate-limit/concurrency resource budget enforcement across concurrent MCP requests (currently out of scope; only the history tools' fresh commit analyses have their own byte, time and concurrency limits, see Changed). Already closed: the dedicated secret-scan gate (`scripts/secret-scan.mjs` over 13 directory roots + 13 root files) and `npm audit` with **0 vulnerabilities**.
 
+### Fixed
+
+- **A swapped directory or file could pass the identity check on Windows:** the history cache bound its cache directory to a `(dev, ino)` pair read as JavaScript numbers. An NTFS file ID is 64 bits and does not survive a double above 2^53, so two adjacent IDs could compare equal and a directory replaced by a fresh one after its trust check was written to (the intermittent `history-cache-trust` swap test on `windows-latest`). File identity is now read with `{ bigint: true }` and compared as a bigint wherever a swapped directory or file is detected: the history cache directory and its entries, the safe file reader, the working-tree blob reader, the source revision reader, the CLI file reader, and the C#, Rust and TypeScript adapter file readers; the "filesystem reports no inode" escape is kept (`0n`). Eight new test files mock `node:fs` so that the bigint IDs differ only below double precision; their swap cases failed before this change.
+
 ## [0.5.3] - 2026-12-04
 
 ### Release Decision

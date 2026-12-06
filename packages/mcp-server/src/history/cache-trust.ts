@@ -1,4 +1,4 @@
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, type BigIntStats } from "node:fs";
 import { open, realpath, type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -39,14 +39,18 @@ export interface HistoryCacheEntry {
   readonly contentSet: CompareContentSet;
 }
 
-/** What the cache needs to know about a file system entry (a subset of fs.Stats). */
+/**
+ * What the cache needs to know about a file system entry (a subset of
+ * fs.Stats). The identity (`dev`, `ino`) is a bigint: a 64-bit NTFS file ID
+ * does not survive a double, so adjacent IDs would compare equal.
+ */
 export interface HistoryCacheStat {
   readonly uid: number;
   readonly mode: number;
   readonly size: number;
   readonly mtimeMs: number;
-  readonly dev: number;
-  readonly ino: number;
+  readonly dev: bigint;
+  readonly ino: bigint;
   isFile(): boolean;
   isDirectory(): boolean;
   isSymbolicLink(): boolean;
@@ -54,8 +58,23 @@ export interface HistoryCacheStat {
 
 /** Device and inode of the cache directory as its trust check saw it. */
 export interface DirIdentity {
-  readonly dev: number;
-  readonly ino: number;
+  readonly dev: bigint;
+  readonly ino: bigint;
+}
+
+/** The cache's view of a bigint stat: exact identity, the other fields as numbers. */
+export function toHistoryCacheStat(stat: BigIntStats): HistoryCacheStat {
+  return {
+    uid: Number(stat.uid),
+    mode: Number(stat.mode),
+    size: Number(stat.size),
+    mtimeMs: Number(stat.mtimeNs) / 1e6,
+    dev: stat.dev,
+    ino: stat.ino,
+    isFile: () => stat.isFile(),
+    isDirectory: () => stat.isDirectory(),
+    isSymbolicLink: () => stat.isSymbolicLink(),
+  };
 }
 
 /** File system view of the cache (injectable, e.g. to emulate POSIX owners on Windows). */

@@ -123,7 +123,8 @@ export function readSafeRegularFileText(
   encoding: BufferEncoding = "utf8",
 ): string | null {
   try {
-    const st = lstatSync(filePath);
+    // bigint stats: a 64-bit NTFS file ID does not survive a double.
+    const st = lstatSync(filePath, { bigint: true });
     if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {
       return null;
     }
@@ -134,11 +135,11 @@ export function readSafeRegularFileText(
 
     const fd = openSync(filePath, OPEN_READ_NOFOLLOW_FLAGS);
     try {
-      const fdStat = fstatSync(fd);
+      const fdStat = fstatSync(fd, { bigint: true });
       if (!fdStat.isFile() || fdStat.size > maxBytes) {
         return null;
       }
-      if (st.ino !== 0 && (fdStat.dev !== st.dev || fdStat.ino !== st.ino)) {
+      if (st.ino !== 0n && (fdStat.dev !== st.dev || fdStat.ino !== st.ino)) {
         return null;
       }
       const buf = Buffer.allocUnsafe(maxBytes + 1);

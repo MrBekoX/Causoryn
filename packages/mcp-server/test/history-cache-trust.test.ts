@@ -17,7 +17,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Stats } from "node:fs";
+import type { BigIntStats } from "node:fs";
 
 import {
   openHistoryCache,
@@ -25,6 +25,7 @@ import {
   type HistoryCacheFileSystem,
   type HistoryCacheStat,
 } from "../src/history-commit-analysis.js";
+import { toHistoryCacheStat } from "../src/history/cache-trust.js";
 import type { ServiceDeps } from "../src/services.js";
 
 /**
@@ -127,25 +128,20 @@ function posixView(
   overrides: Map<string, StatOverride>,
   openedOverrides: Map<string, StatOverride> = new Map(),
 ): HistoryCacheFileSystem {
-  const view = (real: Stats, override: StatOverride | undefined): HistoryCacheStat => {
+  const view = (real: BigIntStats, override: StatOverride | undefined): HistoryCacheStat => {
     const typeBits = real.isDirectory() ? 0o040000 : real.isSymbolicLink() ? 0o120000 : 0o100000;
     const perm = override?.perm ?? (real.isDirectory() ? 0o700 : 0o600);
     return {
-      isFile: () => real.isFile(),
-      isDirectory: () => real.isDirectory(),
-      isSymbolicLink: () => real.isSymbolicLink(),
+      ...toHistoryCacheStat(real),
       uid: override?.uid ?? SERVER_UID,
       mode: typeBits | perm,
-      size: real.size,
-      mtimeMs: real.mtimeMs,
-      dev: real.dev,
-      ino: real.ino,
     };
   };
   return {
     getuid: () => SERVER_UID,
-    lstat: async (target) => view(await lstat(target), overrides.get(target)),
-    fstat: async (handle, target) => view(await handle.stat(), openedOverrides.get(target) ?? overrides.get(target)),
+    lstat: async (target) => view(await lstat(target, { bigint: true }), overrides.get(target)),
+    fstat: async (handle, target) =>
+      view(await handle.stat({ bigint: true }), openedOverrides.get(target) ?? overrides.get(target)),
   };
 }
 
@@ -414,7 +410,7 @@ describe("history cache trust checks (CAU-07)", () => {
       quota,
       fileSystem: {
         lstat: async (target) => {
-          const stat = await lstat(target);
+          const stat = toHistoryCacheStat(await lstat(target, { bigint: true }));
           // Both entries are listed from the real directory; then it becomes a link.
           if (path.dirname(target) === fixture.historyDir && target.endsWith(".json")) {
             entryStats += 1;
