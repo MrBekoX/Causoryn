@@ -16,6 +16,7 @@ import {
   MAX_RESPONSE_BYTES,
   PROTOCOL_VERSION,
 } from "./limits.js";
+import type { DeadlineView } from "./deadline.js";
 import type { SourceSpan, TreeSitterLanguage } from "./types.js";
 
 /** Node kinds the worker emits (a subset of the catalog of the snapshot contract). */
@@ -135,6 +136,8 @@ export interface BuilderOptions {
   readonly routeDetection: string;
   readonly unsupportedConstructs: readonly string[];
   readonly maxResponseBytes?: number;
+  /** The request deadline; once it is spent the resolvers stop emitting (see `isStopped`). */
+  readonly deadline?: DeadlineView;
 }
 
 function compare(left: string, right: string): number {
@@ -212,6 +215,7 @@ export class ResponseBuilder {
   private exceeded = false;
   private warningsSuppressed = false;
   private factWarnings = 0;
+  private stopSeen = false;
 
   constructor(private readonly options: BuilderOptions) {
     this.analyzerVersion = options.analyzerVersion ?? ANALYZER_VERSION;
@@ -344,6 +348,22 @@ export class ResponseBuilder {
   /** True when a record did not fit the byte budget. */
   get isTruncated(): boolean {
     return this.exceeded;
+  }
+
+  /**
+   * True once the request deadline is spent: the resolvers check it per file and per call and stop,
+   * so the facts emitted so far are kept and the rest is not computed. Unlike the byte budget this
+   * depends on the clock; the caller announces it with a diagnostic per affected file.
+   */
+  get isStopped(): boolean {
+    if (this.options.deadline?.expired !== true) return false;
+    this.stopSeen = true;
+    return true;
+  }
+
+  /** True when a resolver stopped because of the deadline (no clock read). */
+  get wasStopped(): boolean {
+    return this.stopSeen;
   }
 
   /** Assembles the response in canonical order. `maxNodes` cuts the sorted nodes. */

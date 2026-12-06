@@ -6,6 +6,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeRequest } from "./analyze.js";
+import { RequestDeadline, monotonicClock, type Clock } from "./deadline.js";
 import { IntegrityError, type EmbeddedLock } from "./integrity.js";
 import { LANGUAGES } from "./languages.js";
 import {
@@ -43,6 +44,8 @@ export interface WorkerOptions {
   readonly assetsDir?: string;
   /** Lock to verify against; defaults to the lock embedded in the bundle. */
   readonly lock?: EmbeddedLock;
+  /** Time source of the two wall-clock guards; defaults to the monotonic clock. */
+  readonly clock?: Clock;
 }
 
 /** One unit read from stdin. */
@@ -127,6 +130,7 @@ export async function runWorker(
   }
 
   const limits = options.limits ?? DEFAULT_LIMITS;
+  const clock = options.clock ?? monotonicClock;
   const support = (options.languages ?? LANGUAGES)[language];
   const assetsDir = options.assetsDir ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "tree-sitter");
   let broken = false;
@@ -151,6 +155,7 @@ export async function runWorker(
         support: active,
         limits,
         log,
+        clock,
         ...(options.hooks === undefined ? {} : { hooks: options.hooks }),
         ...(options.lock === undefined ? {} : { lock: options.lock }),
       });
@@ -167,6 +172,8 @@ export async function runWorker(
 
   const answer = async (bytes: Buffer): Promise<string> => {
     let id: string | number | null = null;
+    // The request deadline counts from here: validation and the start of the runtime are part of it.
+    const receivedAt = clock();
     try {
       const request = validateRequest(parseRequestLine(bytes), language, support !== undefined);
       id = request.id;
@@ -181,6 +188,7 @@ export async function runWorker(
         limits,
         analyzerVersion: ANALYZER_VERSION,
         maxResponseBytes: limits.maxResponseBytes,
+        deadline: new RequestDeadline(request.deadlineMs, clock, receivedAt),
         log,
       });
       const line = `${JSON.stringify(response)}\n`;

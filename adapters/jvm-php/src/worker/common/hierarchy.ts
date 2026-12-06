@@ -163,7 +163,7 @@ export class Hierarchy {
 /** INHERITS and IMPLEMENTS edges of every class, interface and trait of the request. */
 export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder): void {
   for (const file of index.files) {
-    if (builder.isTruncated) return;
+    if (builder.isTruncated || builder.isStopped) return;
     const counts = new Map<string, number>();
     const truncated = new Set<string>();
     for (const decl of file.heritage) {

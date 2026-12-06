@@ -2,14 +2,16 @@
  * The WebAssembly parser runtime of the worker. `web-tree-sitter` and one grammar are started from
  * bytes that `integrity.ts` has already hashed against the embedded lock: no URL, no path chosen by
  * the analyzed workspace and no network. A parse is bounded by a tick budget (progress callbacks,
- * not the clock) and by a bounded wasm linear memory.
+ * not the clock), by a time budget per file and by the deadline of the request (both read the
+ * clock), and by a bounded wasm linear memory.
  *
  * A wasm memory abort poisons the module: the next parse fails and so does a second `Parser.init`.
  * The runtime remembers that and refuses to parse again; the host starts a fresh process.
  */
 import { Language, Parser, type Tree } from "web-tree-sitter";
+import { monotonicClock, type Clock, type DeadlineView } from "./deadline.js";
 import { loadVerifiedAssets, embeddedLock, type EmbeddedLock } from "./integrity.js";
-import { tickBudget, type WorkerLimits } from "./limits.js";
+import { perFileParseBudgetMs, tickBudget, type WorkerLimits } from "./limits.js";
 import type { LanguageSupport } from "./types.js";
 
 /** The part of the WebAssembly API the worker uses (the project libs carry no WebAssembly types). */
@@ -30,6 +32,8 @@ export interface WorkerHooks {
 export type ParseOutcome =
   | { readonly kind: "tree"; readonly tree: Tree }
   | { readonly kind: "budget"; readonly ticks: number; readonly offset: number; readonly budget: number }
+  | { readonly kind: "time"; readonly budgetMs: number }
+  | { readonly kind: "deadline" }
   | { readonly kind: "aborted" }
   | { readonly kind: "failed" };
 
@@ -53,6 +57,8 @@ export interface RuntimeStart {
   readonly hooks?: WorkerHooks | undefined;
   /** The lock to verify against; defaults to the lock embedded in the bundle. */
   readonly lock?: EmbeddedLock | undefined;
+  /** Time source of the parse time budget; defaults to the monotonic clock. */
+  readonly clock?: Clock | undefined;
 }
 
 /** A started parser for one language. */
@@ -62,6 +68,7 @@ export class ParserRuntime {
   private constructor(
     private readonly parser: Parser,
     private readonly limits: WorkerLimits,
+    private readonly clock: Clock,
   ) {}
 
   /**
@@ -86,7 +93,7 @@ export class ParserRuntime {
     const language = await Language.load(new Uint8Array(grammar));
     const parser = new Parser();
     parser.setLanguage(language);
-    return new ParserRuntime(parser, start.limits);
+    return new ParserRuntime(parser, start.limits, start.clock ?? monotonicClock);
   }
 
   /** True once a wasm abort happened; no further parse is attempted. */
@@ -96,24 +103,35 @@ export class ParserRuntime {
 
   /**
    * Parses `source`. The caller owns the returned tree and must `delete()` it in a `finally`.
-   * `bytes` is the UTF-8 size of the source (it sets the tick budget).
+   * `bytes` is the UTF-8 size of the source (it sets the tick budget and the time budget). The parse
+   * is cancelled when, checked at every progress callback and in this order, the ticks are spent (the
+   * clock-free guard), the time budget of the file is spent, or the parse share of the request's
+   * deadline is spent.
    */
-  parse(source: string, bytes: number): ParseOutcome {
+  parse(source: string, bytes: number, deadline?: DeadlineView): ParseOutcome {
     if (this.poisoned) return { kind: "aborted" };
     const budget = tickBudget(bytes, this.limits);
+    const budgetMs = perFileParseBudgetMs(bytes, this.limits);
+    const startedAt = this.clock();
     let ticks = 0;
     let offset = 0;
+    const guard: { cancelled: "ticks" | "time" | "deadline" | undefined } = { cancelled: undefined };
     try {
       const tree = this.parser.parse(source, null, {
         progressCallback: (state) => {
           ticks += 1;
           offset = state.currentOffset;
-          return ticks > budget;
+          if (ticks > budget) guard.cancelled = "ticks";
+          else if (this.clock() - startedAt > budgetMs) guard.cancelled = "time";
+          else if (deadline?.parseExpired === true) guard.cancelled = "deadline";
+          return guard.cancelled !== undefined;
         },
       });
       if (tree === null) {
         // Cancelled by the callback: start the next parse from the beginning.
         this.parser.reset();
+        if (guard.cancelled === "time") return { kind: "time", budgetMs };
+        if (guard.cancelled === "deadline") return { kind: "deadline" };
         return { kind: "budget", ticks, offset, budget };
       }
       return { kind: "tree", tree };

@@ -102,6 +102,17 @@ describe("valid requests", () => {
     expect(response.diagnostics.at(-1)?.code).toBe("RESPONSE_TRUNCATED");
   });
 
+  it.each([1, 60_000, 3_600_000])("accepts a deadlineMs of %i and answers the same bytes as without one when the time is not spent", async (deadlineMs) => {
+    const plain = await runTest("java", [requestLine("d", "java", [JAVA_FILE])]);
+    const limited = await runTest("java", [requestLine("d", "java", [JAVA_FILE], { deadlineMs: 3_600_000 })]);
+    expect(limited.responses[0]).toMatchObject({ id: "d", status: "ready" });
+    expect(limited.stdoutLines).toEqual(plain.stdoutLines);
+    // Any value in the range is a valid request; only the first one can end the work early (covered in the deadline suite).
+    const run = await runTest("java", [requestLine("e", "java", [JAVA_FILE], { deadlineMs })]);
+    expect(run.responses[0]).toMatchObject({ id: "e" });
+    expect((run.responses[0] as { status: string }).status).not.toBe("error");
+  });
+
   it("marks skipPaths files with FILE_SKIPPED and parses the others", async () => {
     const files = [JAVA_FILE, { path: "src/Big.java", content: "class Big {}\n" }];
     const run = await runTest("java", [requestLine("s", "java", files, { skipPaths: ["src/Big.java"] })]);
@@ -129,6 +140,13 @@ describe("request validation", () => {
     ["maxNodes of zero", { maxNodes: 0 }, "INVALID_ARGUMENT"],
     ["maxNodes above the limit", { maxNodes: 250_001 }, "INVALID_ARGUMENT"],
     ["a non-integer maxNodes", { maxNodes: 1.5 }, "INVALID_ARGUMENT"],
+    ["a deadlineMs of zero", { deadlineMs: 0 }, "INVALID_ARGUMENT"],
+    ["a negative deadlineMs", { deadlineMs: -1 }, "INVALID_ARGUMENT"],
+    ["a non-integer deadlineMs", { deadlineMs: 1.5 }, "INVALID_ARGUMENT"],
+    ["a deadlineMs above the limit", { deadlineMs: 3_600_001 }, "INVALID_ARGUMENT"],
+    ["a string deadlineMs", { deadlineMs: "1000" }, "INVALID_ARGUMENT"],
+    ["a null deadlineMs", { deadlineMs: null }, "INVALID_ARGUMENT"],
+    ["a boolean deadlineMs", { deadlineMs: true }, "INVALID_ARGUMENT"],
     ["an empty files array", { files: [] }, "INVALID_ARGUMENT"],
     ["an unknown file field", { files: [{ path: "a.java", content: "", more: 1 }] }, "INVALID_ARGUMENT"],
     ["a missing file content", { files: [{ path: "a.java" }] }, "INVALID_ARGUMENT"],

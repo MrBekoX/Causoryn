@@ -76,11 +76,23 @@ const limits: WorkerLimits = {
   ...(options.tickBytesDivisor === undefined ? {} : { tickBytesDivisor: options.tickBytesDivisor }),
   ...(options.maxRequestLineBytes === undefined ? {} : { maxRequestLineBytes: options.maxRequestLineBytes }),
   ...(options.maxResponseBytes === undefined ? {} : { maxResponseBytes: options.maxResponseBytes }),
+  ...(options.parseTimeBaseMs === undefined ? {} : { parseTimeBaseMs: options.parseTimeBaseMs }),
+  ...(options.parseBytesPerMs === undefined ? {} : { parseBytesPerMs: options.parseBytesPerMs }),
 };
+
+/** A clock that moves by a fixed step on every read, so the order of the reads decides every time guard. */
+function steppedClock(stepMs: number): () => number {
+  let now = 0;
+  return () => {
+    now += stepMs;
+    return now;
+  };
+}
 
 process.exitCode = await runWorker(rest, process.stdin, process.stdout, process.stderr, {
   limits,
   languages: registryOf(options.languages),
+  ...(options.clockStepMs === undefined ? {} : { clock: steppedClock(options.clockStepMs) }),
   ...(options.observe === true
     ? {
         hooks: {

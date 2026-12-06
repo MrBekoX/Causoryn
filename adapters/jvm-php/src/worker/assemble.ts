@@ -48,6 +48,7 @@ function emitDeclarations(index: SymbolIndex, builder: ResponseBuilder, accepted
     builder.addFileNode(file.path, file.hash);
   }
   for (const file of index.files) {
+    if (builder.isStopped) return;
     for (const symbol of file.symbols) {
       const key = `${file.path}\u0000${symbol.qualifiedName}`;
       const entry = index.entryOf(file.path, symbol.qualifiedName);
@@ -93,12 +94,13 @@ export function assembleFacts(outlines: readonly OutlineFile[], settings: Resolv
   for (const file of index.files) {
     for (const warning of file.warnings) builder.addWarning(`${file.path}: ${warning}`);
   }
+  if (builder.isStopped) return;
   emitRoutes(index, hierarchy, builder);
   const testEdges = new TestsEdgeEmitter(index, builder, accepted);
   new CallResolver(index, hierarchy).resolveEach((call) => {
     builder.addEdge(call.fact);
     testEdges.visit(call);
-    return !builder.isTruncated;
+    return !builder.isTruncated && !builder.isStopped;
   });
   emitImportEdges(index, builder);
   emitHeritageEdges(index, builder);

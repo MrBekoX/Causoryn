@@ -45,6 +45,7 @@ function findHandler(
 /** Emits Endpoint nodes and ROUTES_TO edges for every route of the request. */
 export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: ResponseBuilder): void {
   for (const file of index.files) {
+    if (builder.isStopped) return;
     for (const route of file.routes) {
       const { name, path } = endpointName(route);
       builder.addNode({

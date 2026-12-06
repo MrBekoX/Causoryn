@@ -33,6 +33,26 @@ export const TICK_BUDGET_BASE = 10_000;
 /** See `TICK_BUDGET_BASE`. A typical source needs one tick per 50 bytes; this allows one per 16. */
 export const TICK_BUDGET_BYTES_DIVISOR = 16;
 
+/**
+ * Parse time budget of a file: `PARSE_TIME_BASE_MS + bytes / PARSE_TIME_BYTES_PER_MS` milliseconds of
+ * wall-clock time. It is the second parse guard next to the tick budget: a grammar can need a time
+ * per progress callback that grows with the input, which the tick budget cannot see. Typical parses
+ * take 0.4-1.3 s for 1-2 MB, so the budget is at least 22 times the slowest typical time at 1 MB and 2 MB.
+ */
+export const PARSE_TIME_BASE_MS = 5_000;
+/** See `PARSE_TIME_BASE_MS`: 64 bytes per millisecond is 64 KiB per second, the speed the request time assumes. */
+export const PARSE_TIME_BYTES_PER_MS = 64;
+
+/** Smallest and largest `deadlineMs` a request may carry. */
+export const MIN_DEADLINE_MS = 1;
+export const MAX_DEADLINE_MS = 3_600_000;
+/**
+ * Share of a request's deadline in which files may still be parsed and outlined. The rest is for the
+ * pure-JavaScript resolution of the finished files (measured at 0.3 to 0.9 times the parse and outline
+ * time of the same files), so a file that is cut by the deadline never starves the files before it.
+ */
+export const PARSE_SHARE_OF_DEADLINE = 0.5;
+
 /** Initial wasm linear memory in 64 KiB pages (32 MiB). */
 export const WASM_INITIAL_PAGES = 512;
 /** Largest wasm linear memory in 64 KiB pages (256 MiB). */
@@ -68,6 +88,8 @@ export interface WorkerLimits {
   readonly wasmMaxPages: number;
   readonly tickBase: number;
   readonly tickBytesDivisor: number;
+  readonly parseTimeBaseMs: number;
+  readonly parseBytesPerMs: number;
   readonly maxWalkDepth: number;
   readonly maxWalkWork: number;
 }
@@ -80,6 +102,8 @@ export const DEFAULT_LIMITS: WorkerLimits = {
   wasmMaxPages: WASM_MAX_PAGES,
   tickBase: TICK_BUDGET_BASE,
   tickBytesDivisor: TICK_BUDGET_BYTES_DIVISOR,
+  parseTimeBaseMs: PARSE_TIME_BASE_MS,
+  parseBytesPerMs: PARSE_TIME_BYTES_PER_MS,
   maxWalkDepth: MAX_WALK_DEPTH,
   maxWalkWork: MAX_WALK_WORK,
 };
@@ -87,4 +111,9 @@ export const DEFAULT_LIMITS: WorkerLimits = {
 /** Number of progress callbacks a parse of `bytes` UTF-8 bytes may use. */
 export function tickBudget(bytes: number, limits: WorkerLimits = DEFAULT_LIMITS): number {
   return limits.tickBase + Math.floor(bytes / limits.tickBytesDivisor);
+}
+
+/** Milliseconds of wall-clock time the parse of a file of `bytes` UTF-8 bytes may take. */
+export function perFileParseBudgetMs(bytes: number, limits: WorkerLimits = DEFAULT_LIMITS): number {
+  return limits.parseTimeBaseMs + Math.floor(bytes / limits.parseBytesPerMs);
 }

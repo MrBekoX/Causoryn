@@ -3,8 +3,16 @@
  * outline, phase B (assemble.ts) resolves the outlines into facts. File-level problems become
  * diagnostics, never error responses. Files are processed in path order, so the response does not
  * depend on the order they were sent in.
+ *
+ * Two guards read the clock: the parse time budget of a file (`PARSE_TIME_EXCEEDED`) and the
+ * deadline of the request (`REQUEST_DEADLINE_EXCEEDED`). Phase A may use the parse share of the
+ * deadline; a file that is not finished by then keeps its File node and nothing else, and so do all
+ * later files. Phase B may use the rest; when it is cut, the facts emitted so far are kept and every
+ * file whose facts may now be incomplete says so. Without a firing guard the response does not depend
+ * on the clock.
  */
 import { assembleFacts, settingsOf } from "./assemble.js";
+import { NO_DEADLINE, type DeadlineView } from "./deadline.js";
 import type { BuiltResponse } from "./facts.js";
 import { ResponseBuilder } from "./facts.js";
 import { MAX_OUTLINE_ITEMS, type WorkerLimits } from "./limits.js";
@@ -122,6 +130,8 @@ export interface AnalyzeContext {
   readonly maxResponseBytes: number;
   /** Items of all outlines of the request that are kept (see boundOutline); defaults to the protocol limit. */
   readonly maxOutlineItems?: number;
+  /** The request deadline; defaults to none. */
+  readonly deadline?: DeadlineView;
   readonly log: (message: string) => void;
 }
 
@@ -142,16 +152,31 @@ function emptyOutline(file: SourceFile, language: LanguageSupport["language"]): 
   };
 }
 
+/** A file that the request deadline kept from being analyzed: its File node is all the response has of it. */
+function addUnfinishedDiagnostic(builder: ResponseBuilder, relativePath: string): void {
+  builder.addDiagnostic({
+    relativePath,
+    code: "REQUEST_DEADLINE_EXCEEDED",
+    message: "the request deadline was reached before this file was analyzed; only its File node was emitted",
+    line: 0,
+  });
+}
+
+/** The outline of a file, or why there is none. */
+interface OutlineResult {
+  readonly outline?: OutlineFile;
+  readonly aborted?: boolean;
+  readonly used?: number;
+  /** True when the request deadline ended this file's analysis. */
+  readonly deadline?: boolean;
+}
+
 /** Parses one file and extracts its outline, or reports why not. */
-function outlineFile(
-  context: AnalyzeContext,
-  builder: ResponseBuilder,
-  file: SourceFile,
-  allowance: number,
-): { readonly outline?: OutlineFile; readonly aborted?: boolean; readonly used?: number } {
+function outlineFile(context: AnalyzeContext, builder: ResponseBuilder, file: SourceFile, allowance: number): OutlineResult {
   const { runtime, support, limits } = context;
+  const deadline = context.deadline ?? NO_DEADLINE;
   const bytes = Buffer.byteLength(file.content, "utf8");
-  const outcome = runtime.parse(file.content, bytes);
+  const outcome = runtime.parse(file.content, bytes, deadline);
   if (outcome.kind === "aborted") {
     builder.addDiagnostic({
       relativePath: file.path,
@@ -170,12 +195,25 @@ function outlineFile(
     });
     return {};
   }
+  if (outcome.kind === "time") {
+    builder.addDiagnostic({
+      relativePath: file.path,
+      code: "PARSE_TIME_EXCEEDED",
+      message: `the parse took longer than its time budget of ${outcome.budgetMs} ms and was cancelled`,
+      line: 0,
+    });
+    return {};
+  }
+  if (outcome.kind === "deadline") {
+    addUnfinishedDiagnostic(builder, file.path);
+    return { deadline: true };
+  }
   if (outcome.kind === "failed") {
     builder.addDiagnostic({ relativePath: file.path, code: "ADAPTER_INTERNAL", message: "the parser failed on this file", line: 0 });
     return {};
   }
   const tree = outcome.tree;
-  const walkLimits = newWalkLimits(limits.maxWalkDepth, limits.maxWalkWork);
+  const walkLimits = newWalkLimits(limits.maxWalkDepth, limits.maxWalkWork, () => deadline.parseExpired);
   let outline: OutlineFile | undefined;
   try {
     const cursor = tree.walk();
@@ -198,6 +236,11 @@ function outlineFile(
     } catch {
       // A module that aborted cannot free anything; the process is replaced by the host.
     }
+  }
+  if (walkLimits.outcome.stopped) {
+    // The outline is incomplete; facts from half a file would mislead, so the file keeps its File node only.
+    addUnfinishedDiagnostic(builder, file.path);
+    return { deadline: true };
   }
   if (walkLimits.outcome.depthExceeded) {
     builder.addDiagnostic({
@@ -228,6 +271,14 @@ function outlineFile(
   return { outline: bounded.outline, used: bounded.used };
 }
 
+/** True when the outline holds anything the fact resolution turns into nodes or edges. */
+function hasFacts(outline: OutlineFile): boolean {
+  return (
+    outline.symbols.length + outline.tests.length + outline.routes.length + outline.callSites.length + outline.imports.length + outline.heritage.length >
+    0
+  );
+}
+
 /** Analyzes a validated request and returns the response (never throws for file-level problems). */
 export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext): BuiltResponse {
   const { support } = context;
@@ -238,8 +289,11 @@ export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext)
     routeDetection: support.routeDetection,
     unsupportedConstructs: support.unsupportedConstructs,
     maxResponseBytes: context.maxResponseBytes,
+    ...(context.deadline === undefined ? {} : { deadline: context.deadline }),
   });
+  const deadline = context.deadline ?? NO_DEADLINE;
   const outlines: OutlineFile[] = [];
+  const unfinished = new Set<string>();
   let abortedPath: string | undefined;
   let allowance = context.maxOutlineItems ?? MAX_OUTLINE_ITEMS;
   for (const file of request.files) {
@@ -253,11 +307,29 @@ export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext)
       });
       continue;
     }
+    if (deadline.parseExpired) {
+      addUnfinishedDiagnostic(builder, file.path);
+      unfinished.add(file.path);
+      outlines.push(emptyOutline(file, support.language));
+      continue;
+    }
     const result = outlineFile(context, builder, file, allowance);
+    if (result.deadline === true) unfinished.add(file.path);
     allowance -= result.used ?? 0;
     if (result.aborted === true && abortedPath === undefined) abortedPath = file.path;
     outlines.push(result.outline ?? emptyOutline(file, support.language));
   }
   assembleFacts(outlines, settingsOf(support), builder);
+  if (builder.wasStopped) {
+    for (const outline of outlines) {
+      if (unfinished.has(outline.path) || !hasFacts(outline)) continue;
+      builder.addDiagnostic({
+        relativePath: outline.path,
+        code: "REQUEST_DEADLINE_EXCEEDED",
+        message: "the request deadline was reached while the facts of the request were being resolved; the facts of this file may be incomplete",
+        line: 0,
+      });
+    }
+  }
   return builder.build(request.id, request.maxNodes, abortedPath);
 }

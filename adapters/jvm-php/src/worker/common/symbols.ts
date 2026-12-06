@@ -295,7 +295,7 @@ export class SymbolIndex {
    */
   resolveTypeName(from: SymbolEntry, written: string): TypeResolution {
     // The answer depends on the file, the enclosing declaration chain, the namespace and the name only.
-    const key = `${from.file.path} ${from.symbol.parent ?? ""} ${from.symbol.namespace ?? ""} ${written}`;
+    const key = `${from.file.path}\u0000${from.symbol.parent ?? ""}\u0000${from.symbol.namespace ?? ""}\u0000${written}`;
     const known = this.typeNames.get(key);
     if (known !== undefined) return known;
     const resolved = this.bindTypeName(from, written);

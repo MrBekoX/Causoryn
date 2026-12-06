@@ -5,9 +5,11 @@
  */
 import { createHash } from "node:crypto";
 import {
+  MAX_DEADLINE_MS,
   MAX_FILE_CONTENT_BYTES,
   MAX_FILE_COUNT,
   MAX_RESPONSE_NODES,
+  MIN_DEADLINE_MS,
   PROTOCOL_VERSION,
 } from "./limits.js";
 import type { SourceFile, TreeSitterLanguage } from "./types.js";
@@ -33,9 +35,11 @@ export interface AnalyzeRequest {
   readonly files: readonly SourceFile[];
   readonly skipPaths: ReadonlySet<string>;
   readonly maxNodes: number;
+  /** Time allowance in milliseconds from the receipt of the request; absent when the host set none. */
+  readonly deadlineMs?: number;
 }
 
-const REQUEST_KEYS = new Set(["id", "type", "protocolVersion", "language", "files", "skipPaths", "maxNodes"]);
+const REQUEST_KEYS = new Set(["id", "type", "protocolVersion", "language", "files", "skipPaths", "maxNodes", "deadlineMs"]);
 const FILE_KEYS = new Set(["path", "content"]);
 /** In Unicode mode only an unpaired surrogate is a `Surrogate` code point. */
 const LONE_SURROGATE_PATTERN = /\p{Surrogate}/u;
@@ -123,6 +127,16 @@ function validateFiles(value: unknown, id: string | number | null): SourceFile[]
   return files.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
 }
 
+/** The `deadlineMs` of a request: absent, or an integer from `MIN_DEADLINE_MS` to `MAX_DEADLINE_MS` (null is not absent). */
+function validateDeadline(value: Record<string, unknown>, id: string | number): number | undefined {
+  if (!("deadlineMs" in value)) return undefined;
+  const deadlineMs = value["deadlineMs"];
+  if (typeof deadlineMs !== "number" || !Number.isInteger(deadlineMs) || deadlineMs < MIN_DEADLINE_MS || deadlineMs > MAX_DEADLINE_MS) {
+    throw new RequestError("INVALID_ARGUMENT", `deadlineMs must be an integer from ${MIN_DEADLINE_MS} to ${MAX_DEADLINE_MS}`, id);
+  }
+  return deadlineMs;
+}
+
 /**
  * Validates a parsed request line. `processLanguage` is the `--language` of the process;
  * `registered` tells whether this build has a language support for it.
@@ -148,6 +162,7 @@ export function validateRequest(value: unknown, processLanguage: TreeSitterLangu
   if (typeof maxNodes !== "number" || !Number.isInteger(maxNodes) || maxNodes < 1 || maxNodes > MAX_RESPONSE_NODES) {
     throw new RequestError("INVALID_ARGUMENT", `maxNodes must be an integer from 1 to ${MAX_RESPONSE_NODES}`, echo);
   }
+  const deadlineMs = validateDeadline(value, echo);
   const files = validateFiles(value["files"], echo);
   const known = new Set(files.map((file) => file.path));
   const skip = value["skipPaths"] ?? [];
@@ -157,5 +172,5 @@ export function validateRequest(value: unknown, processLanguage: TreeSitterLangu
       throw new RequestError("INVALID_ARGUMENT", "every skipPaths entry must be a path of the request", echo);
     }
   }
-  return { id: echo, files, skipPaths: new Set(skip as string[]), maxNodes };
+  return { id: echo, files, skipPaths: new Set(skip as string[]), maxNodes, ...(deadlineMs === undefined ? {} : { deadlineMs }) };
 }

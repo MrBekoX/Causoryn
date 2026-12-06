@@ -33,6 +33,11 @@ export interface TestEntryOptions {
   readonly tickBytesDivisor?: number;
   readonly maxRequestLineBytes?: number;
   readonly maxResponseBytes?: number;
+  /** Parse time budget of a file: `parseTimeBaseMs + bytes / parseBytesPerMs` milliseconds. */
+  readonly parseTimeBaseMs?: number;
+  readonly parseBytesPerMs?: number;
+  /** Replaces the clock with one that advances by this many milliseconds on every read (a deterministic wall clock). */
+  readonly clockStepMs?: number;
   /** Print `Language.load` and `fetch` observations to stderr. */
   readonly observe?: boolean;
   /** Run the permission probes (read outside, write, spawn) before serving requests. */

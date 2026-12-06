@@ -12,17 +12,21 @@ export type EnterVisitor = (cursor: TreeCursorLike, depth: number) => boolean;
 /** Called when the walk leaves a node whose enter visitor ran (also for a skipped subtree). */
 export type LeaveVisitor = (cursor: TreeCursorLike, depth: number) => void;
 
+/** `shouldStop` is asked once per 4,096 visited nodes (whenever the count's low twelve bits are zero). */
+const STOP_CHECK_MASK = 0xfff;
+
 /** A fresh, empty outcome. */
 export function newWalkOutcome(): WalkOutcome {
-  return { visited: 0, depthExceeded: false, workExceeded: false };
+  return { visited: 0, depthExceeded: false, workExceeded: false, stopped: false };
 }
 
 /** Limits for the walks of one file; the production caps unless overridden. */
 export function newWalkLimits(
   maxDepth: number = DEFAULT_LIMITS.maxWalkDepth,
   maxWork: number = DEFAULT_LIMITS.maxWalkWork,
+  shouldStop?: () => boolean,
 ): WalkLimits {
-  return { maxDepth, maxWork, outcome: newWalkOutcome() };
+  return { maxDepth, maxWork, ...(shouldStop === undefined ? {} : { shouldStop }), outcome: newWalkOutcome() };
 }
 
 /**
@@ -37,11 +41,16 @@ export function walkPreOrder(
   leave?: LeaveVisitor,
 ): void {
   const outcome = limits.outcome;
+  if (outcome.stopped) return;
   let depth = 0;
   for (;;) {
     outcome.visited += 1;
     if (outcome.visited > limits.maxWork) {
       outcome.workExceeded = true;
+      return;
+    }
+    if ((outcome.visited & STOP_CHECK_MASK) === 0 && limits.shouldStop?.() === true) {
+      outcome.stopped = true;
       return;
     }
     let descended = false;

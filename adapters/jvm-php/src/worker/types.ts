@@ -246,6 +246,8 @@ export interface WalkOutcome {
   depthExceeded: boolean;
   /** True when the work budget stopped a walk. */
   workExceeded: boolean;
+  /** True when `shouldStop` ended a walk (the request deadline); the outline is then incomplete. */
+  stopped: boolean;
 }
 
 /** Bounds of every walk over one file. A language support passes the same object to each walk it starts. */
@@ -254,6 +256,8 @@ export interface WalkLimits {
   readonly maxDepth: number;
   /** Most nodes all walks of the file may visit; a walk stops when the budget is spent. */
   readonly maxWork: number;
+  /** Asked every few thousand visited nodes; a walk that is told to stop ends and every later walk ends at once. */
+  readonly shouldStop?: () => boolean;
   readonly outcome: WalkOutcome;
 }
 
