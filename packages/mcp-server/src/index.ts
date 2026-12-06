@@ -21,7 +21,9 @@
  * - stdout carries only MCP protocol traffic; all logs go to stderr.
  * - This package contains no parser or analysis details; it consumes the
  *   workspace, indexing and graph application services.
- * - Envelope error codes are a fixed list (see errors.ts).
+ * - Envelope error codes are a fixed list (see errors.ts): the base contract
+ *   list plus three project extensions, INVALID_ARGUMENT, EVIDENCE_NOT_FOUND
+ *   and SYMBOL_NOT_FOUND.
  */
 export {
   CORE_TOOL_NAMES,

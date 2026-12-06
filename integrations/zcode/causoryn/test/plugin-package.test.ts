@@ -105,6 +105,11 @@ if (BUNDLE_SKIP) {
 
 const MCP_SERVER_SRC_DIR = path.join(REPO_ROOT, "packages", "mcp-server", "src");
 const SERVER_TS = readFileSync(path.join(MCP_SERVER_SRC_DIR, "server.ts"), "utf8");
+// The profile-size comments live with the per-connection runtime that resolves the profile.
+const SERVER_DOC_TS = [
+  SERVER_TS,
+  readFileSync(path.join(MCP_SERVER_SRC_DIR, "runtime", "server-runtime.ts"), "utf8"),
+].join("\n");
 const SERVER_REGISTRATION_SOURCES = [
   SERVER_TS,
   readFileSync(path.join(MCP_SERVER_SRC_DIR, "server-registrations-core.ts"), "utf8"),
@@ -1029,7 +1034,7 @@ describe("mcp-server katalog desenkron korumaları (sprint-2 takım denetimi)", 
     const expectedFull = String(FULL_CATALOG_FROM_SOURCE.length);
 
     // The legacy phrase and its count guard stay exactly as before (29 legacy + 3 aliases = 32).
-    const serverFullDoc = SERVER_TS.match(
+    const serverFullDoc = SERVER_DOC_TS.match(
       /all (\d+) legacy tools plus the \d+ consolidated aliases \((\d+) total\)/,
     );
     expect(serverFullDoc, "server.ts full-profile yorumu bulunamadı").not.toBeNull();
@@ -1040,7 +1045,7 @@ describe("mcp-server katalog desenkron korumaları (sprint-2 takım denetimi)", 
       expectedCatalog,
     );
     // The insights tools on top of that catalog are pinned by their own phrase.
-    const serverInsightsDoc = SERVER_TS.match(
+    const serverInsightsDoc = SERVER_DOC_TS.match(
       /plus the (\d+) insights tools \((\d+) with insights\)/,
     );
     expect(serverInsightsDoc, "server.ts full-profile insights yorumu bulunamadı").not.toBeNull();
@@ -1051,18 +1056,21 @@ describe("mcp-server katalog desenkron korumaları (sprint-2 takım denetimi)", 
       expectedFull,
     );
 
-    const serverCoreDoc = SERVER_TS.match(/with (\d+) lean consolidated tools/);
+    const serverCoreDoc = SERVER_DOC_TS.match(/with (\d+) lean consolidated tools/);
     expect(serverCoreDoc, "createCausorynMcpServer core profil docstring sayısı bulunamadı").not.toBeNull();
     expect(serverCoreDoc?.[1], "createCausorynMcpServer core araç sayısı katalogla desenkron").toBe(
       expectedCore,
     );
 
-    const indexDoc = INDEX_TS.match(/tam olarak (\d+) gerçek araç/);
-    expect(indexDoc, "index.ts docstring araç sayısı bulunamadı").not.toBeNull();
-    expect(
-      indexDoc?.[1],
-      "index.ts 'tam olarak N gerçek araç' katalogla desenkron",
-    ).toBe(expectedLegacy);
+    // The package header no longer states a tool count (the catalog is resolved
+    // from the tool profile), so it must stay free of a hard-coded count that
+    // could go stale, and it must keep pointing at the profile as the source.
+    expect(INDEX_TS, "index.ts header must not hard-code a tool count").not.toMatch(
+      /\b\d+ (?:real|legacy|lean) tools?\b/,
+    );
+    expect(INDEX_TS, "index.ts header must name the profile-resolved catalog").toContain(
+      "resolved from the tool profile",
+    );
   });
 
   it("LINK: packages/mcp-server package.json description states the default core profile size and the legacy catalog size from version.ts (stale package doc guard)", () => {
