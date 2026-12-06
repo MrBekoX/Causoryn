@@ -1,0 +1,145 @@
+/**
+ * Size and shape limits of the Java analyzer: the complexity cap, hostile shapes that must stay
+ * linear (very wide classes, bodies, argument lists, import lists), a body at the edge of the work
+ * budget, and the 1 MB generated golden run through the built production bundle with its time and
+ * peak child memory measured and printed.
+ */
+import { performance } from "node:perf_hooks";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { MAX_CYCLOMATIC } from "../adapters/jvm-php/src/worker/limits.js";
+import { annotatedWithImports, classWith, generatedProject, methodWith } from "./fixtures/java/generated.js";
+import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
+import { analyzeOne, cyclomatic, edges, names, runProductionWorker } from "./fixtures/java/harness.js";
+
+const PRELOAD = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "java", "max-rss-preload.cjs");
+
+async function timed<T>(work: () => Promise<T>): Promise<{ readonly value: T; readonly ms: number }> {
+  const started = performance.now();
+  const value = await work();
+  return { value, ms: performance.now() - started };
+}
+
+describe("complexity cap and work budget", () => {
+  it("caps the cyclomatic value at 100000 for a body with more decisions", async () => {
+    const source = methodWith(120_000, "if(a){}");
+    expect(Buffer.byteLength(source, "utf8")).toBeLessThan(2_000_000);
+    const { value, ms } = await timed(() => analyzeOne(source));
+    expect(cyclomatic(value, "Method", "Big.f")).toBe(MAX_CYCLOMATIC);
+    expect(value.status).toBe("ready");
+    console.info(`java limits: 120000 decisions in one body -> cyclomatic ${String(MAX_CYCLOMATIC)} in ${ms.toFixed(0)} ms`);
+  }, 60_000);
+
+  it("counts exactly below the cap", async () => {
+    const response = await analyzeOne(methodWith(99_998, "if(a){}"));
+    expect(cyclomatic(response, "Method", "Big.f")).toBe(99_999);
+  }, 60_000);
+
+  it("keeps the count of a very large body and does not report the cap for it", async () => {
+    // Unary expression statements are the shape with the most visited nodes per byte. A file of about
+    // 1 MB visits 1.7 million nodes, below the budget of 4 million. A file near the 2 MB request cap
+    // is not usable here: the parser itself reaches its 64 MiB memory limit first (PARSE_ABORTED), so
+    // the work budget is a second guard that only a smaller parser limit could reach.
+    const source = methodWith(330_000, "-a;", "void f(int a)");
+    expect(Buffer.byteLength(source, "utf8")).toBeLessThan(1_100_000);
+    const { value, ms } = await timed(() => analyzeOne(source));
+    expect(value.status).toBe("ready");
+    expect(cyclomatic(value, "Method", "Big.f")).toBe(1);
+    console.info(`java limits: ${String(Buffer.byteLength(source, "utf8"))} bytes in one body -> cyclomatic 1 in ${ms.toFixed(0)} ms`);
+  }, 120_000);
+
+  it("adds the counts of overloads and caps the sum", async () => {
+    const source = `class Two {\n void f(boolean a) {${"if(a){}".repeat(60_000)}}\n void f(boolean a, int b) {${"if(a){}".repeat(60_000)}}\n}\n`;
+    const response = await analyzeOne(source);
+    expect(cyclomatic(response, "Method", "Two.f")).toBe(MAX_CYCLOMATIC);
+  }, 60_000);
+});
+
+describe("hostile shapes stay linear", () => {
+  // Each shape is generated at 10x two sizes; the larger run may take at most 25x the smaller one plus a constant.
+  const SHAPES: readonly (readonly [string, (count: number) => string])[] = [
+    ["members of one class", (count) => classWith(count, (index) => `  int field${String(index)};`)],
+    ["methods of one class", (count) => classWith(count, (index) => `  void m${String(index)}(int a) { m${String((index + 1) % count)}(a); }`)],
+    ["overloads of one method name", (count) => classWith(count, (index) => `  void same(${"int a,".repeat(index % 8)}int z) { same(1); }`)],
+    ["statements in one body", (count) => methodWith(count, "g();")],
+    ["arguments of one call", (count) => `class Big { void f() { g(${"1,".repeat(count)}1); } }\n`],
+    ["imports", (count) => `package p;\n${Array.from({ length: count }, (_, index) => `import a.b.T${String(index)};`).join("\n")}\nclass Big {}\n`],
+    ["enum constants", (count) => `enum E { ${Array.from({ length: count }, (_, index) => `C${String(index)}`).join(", ")} }\n`],
+    ["nested types in a chain", (count) => `${Array.from({ length: count }, (_, index) => `class N${String(index)} {`).join("")}${"}".repeat(count)}\n`],
+    ["annotations on one method", (count) => `class Big { ${"@A ".repeat(count)} void f() {} }\n`],
+    ["parameters of one method", (count) => `class Big { void f(${Array.from({ length: count }, (_, index) => `int p${String(index)}`).join(", ")}) { g(p0); } }\n`],
+    ["locals in one body", (count) => methodWith(count, "int x = 1; x.y();")],
+    [
+      "annotated methods next to many imports",
+      (count) => annotatedWithImports(count),
+    ],
+    ["interfaces in one list", (count) => `class Big implements ${Array.from({ length: count }, (_, index) => `I${String(index)}`).join(", ")} {}\n`],
+  ];
+
+  for (const [label, make] of SHAPES) {
+    it(`analyzes ${label} in about linear time`, async () => {
+      const small = make(2_000);
+      const large = make(20_000);
+      const first = await timed(() => analyzeOne(small));
+      const second = await timed(() => analyzeOne(large));
+      expect(["ready", "partial"]).toContain(second.value.status);
+      expect(second.ms, `${label}: 2,000 took ${first.ms.toFixed(0)} ms, 20,000 took ${second.ms.toFixed(0)} ms`).toBeLessThan(25 * Math.max(first.ms, 40) + 3_000);
+    }, 120_000);
+  }
+
+});
+
+describe("production bundle", () => {
+  it("ends 100,000 levels of nesting with one diagnostic per file and keeps the other files", async () => {
+    for (const shape of NESTING_SHAPES) {
+      const files = [
+        { path: "Deep.java", content: nestedSource("java", shape, 100_000) },
+        { path: "After.java", content: "class After { void ok() {} }\n" },
+      ];
+      const run = await runProductionWorker(files, 120_000);
+      expect(run.exitCode, `${shape}: ${run.stderr}`).toBe(0);
+      const response = run.responses[0] as unknown as Awaited<ReturnType<typeof analyzeOne>>;
+      expect(names(response, "File"), shape).toEqual(["After.java", "Deep.java"]);
+      expect(response.diagnostics.filter((entry) => entry.relativePath === "Deep.java"), shape).toHaveLength(1);
+      expect(response.status, shape).toBe("partial");
+      expect(names(response, "Class"), shape).toContain("After");
+    }
+  }, 240_000);
+});
+
+describe("1 MB generated golden through the production bundle", () => {
+  it("analyzes about 1 MB of Java in under 6 s with the child under 450 MiB", async () => {
+    const source = generatedProject(1_000_000);
+    const bytes = Buffer.byteLength(source, "utf8");
+    expect(bytes).toBeGreaterThanOrEqual(1_000_000);
+    expect(bytes).toBeLessThan(1_100_000);
+    const started = performance.now();
+    const run = await runProductionWorker([{ path: "Gen.java", content: source }], 120_000, { v8Flags: ["--require", PRELOAD], permission: false });
+    const wallMs = performance.now() - started;
+    expect(run.exitCode, run.stderr).toBe(0);
+    expect(run.responses).toHaveLength(1);
+    const response = run.responses[0] as unknown as Awaited<ReturnType<typeof analyzeOne>>;
+    const maxRssKiB = Number(/test: maxrss (\d+)/u.exec(run.stderr)?.[1]);
+    expect(Number.isFinite(maxRssKiB), run.stderr).toBe(true);
+    const rssMiB = maxRssKiB / 1024;
+    const responseMs = run.responseTimesMs[0] ?? wallMs;
+
+    const nodeCounts: Record<string, number> = {};
+    for (const entry of response.nodes) nodeCounts[entry.kind] = (nodeCounts[entry.kind] ?? 0) + 1;
+    const edgeCounts: Record<string, number> = {};
+    for (const entry of response.edges) edgeCounts[entry.kind] = (edgeCounts[entry.kind] ?? 0) + 1;
+    console.info(
+      `java golden: ${String(bytes)} bytes, response in ${responseMs.toFixed(0)} ms (process ${wallMs.toFixed(0)} ms), peak child RSS ${rssMiB.toFixed(1)} MiB, ` +
+        `status ${response.status}, nodes ${JSON.stringify(nodeCounts)}, edges ${JSON.stringify(edgeCounts)}, diagnostics ${String(response.diagnostics.length)}`,
+    );
+
+    expect(response.status).toBe("ready");
+    expect(response.diagnostics).toEqual([]);
+    expect(wallMs).toBeLessThan(6_000);
+    expect(rssMiB).toBeLessThan(450);
+    expect(edges(response, "TESTS").length).toBeGreaterThan(0);
+    expect(edges(response, "ROUTES_TO").length).toBeGreaterThan(0);
+    expect(edges(response, "INHERITS").length).toBeGreaterThan(0);
+  }, 180_000);
+});

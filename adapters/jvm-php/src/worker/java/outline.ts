@@ -1,0 +1,169 @@
+/**
+ * The Java language support: one iterative walk over the syntax tree that collects declarations,
+ * imports, supertypes, call sites, tests, routes and cyclomatic complexity, and the facts that need
+ * the whole file are settled when the walk is over. Comments and string contents are never entered,
+ * so a text block that contains `@Test` or a commented-out route produces no fact.
+ */
+import { walkPreOrder } from "../walk.js";
+import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
+import { enterCall, settleCalls } from "./calls.js";
+import {
+  enterAnonymousBody,
+  enterBinding,
+  enterMember,
+  enterType,
+  enterVariables,
+  isTypeDeclaration,
+  MAX_OVERLOADS,
+} from "./declarations.js";
+import { readImport, readPackage } from "./imports.js";
+import { buildRoutes } from "./routes.js";
+import { JavaState } from "./state.js";
+import { buildTests } from "./tests.js";
+
+/** Most over-the-bound overload names that are named in warnings. */
+const MAX_REPORTED_CAPS = 20;
+/** Longest identifier kept as a referenced name. */
+const MAX_REFERENCE_CHARS = 128;
+
+const MEMBER_NODES: ReadonlySet<string> = new Set([
+  "method_declaration",
+  "constructor_declaration",
+  "compact_constructor_declaration",
+]);
+const VARIABLE_NODES: ReadonlySet<string> = new Set(["field_declaration", "constant_declaration", "local_variable_declaration"]);
+const BINDING_NODES: ReadonlySet<string> = new Set([
+  "formal_parameter",
+  "spread_parameter",
+  "catch_formal_parameter",
+  "instanceof_expression",
+  "enhanced_for_statement",
+  "resource",
+]);
+const CALL_NODES: ReadonlySet<string> = new Set(["method_invocation", "object_creation_expression", "explicit_constructor_invocation"]);
+
+function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boolean {
+  const type = cursor.nodeType;
+  state.kinds[depth] = type;
+  state.counter.visit(type, cursor);
+  switch (type) {
+    case "line_comment":
+    case "block_comment":
+    case "string_literal":
+    case "module_declaration":
+      return false;
+    case "package_declaration": {
+      const namespace = readPackage(cursor);
+      if (namespace !== undefined && state.namespace === "") state.namespace = namespace;
+      return false;
+    }
+    case "import_declaration": {
+      const decl = readImport(cursor);
+      if (decl !== undefined) state.imports.push(decl);
+      return false;
+    }
+    case "marker_annotation":
+    case "annotation": {
+      // The annotation itself was read with its declaration; only its type name is a reference.
+      const name = cursor.currentNode.childForFieldName("name")?.text;
+      if (name !== undefined && name.length <= MAX_REFERENCE_CHARS) state.references.add(name.slice(name.lastIndexOf(".") + 1));
+      return false;
+    }
+    case "identifier":
+    case "type_identifier": {
+      // A name that is being declared (or called) is not a reference to a type.
+      if (cursor.currentFieldName !== "name") {
+        const text = cursor.nodeText;
+        if (text.length <= MAX_REFERENCE_CHARS) state.references.add(text);
+      }
+      return true;
+    }
+    case "class_body":
+      if (state.kinds[depth - 1] === "object_creation_expression" || state.kinds[depth - 1] === "enum_constant") {
+        enterAnonymousBody(state, depth);
+      }
+      return true;
+    default:
+      break;
+  }
+  if (isTypeDeclaration(type)) enterType(state, cursor, depth);
+  else if (MEMBER_NODES.has(type)) enterMember(state, cursor, depth);
+  else if (VARIABLE_NODES.has(type)) enterVariables(state, cursor);
+  else if (BINDING_NODES.has(type)) enterBinding(state, cursor, depth);
+  else if (CALL_NODES.has(type)) enterCall(state, cursor);
+  return true;
+}
+
+function leaveNode(state: JavaState, depth: number): void {
+  const action = state.leaveAt[depth];
+  if (action === undefined) return;
+  state.leaveAt[depth] = undefined;
+  action();
+}
+
+/** The outline of one parsed Java file. */
+export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): OutlineFile {
+  const state = new JavaState();
+  const damaged = root.currentNode.hasError;
+  walkPreOrder(
+    root,
+    limits,
+    (cursor, depth) => enterNode(state, cursor, depth),
+    (_cursor, depth) => leaveNode(state, depth),
+  );
+  // A walk cut by a budget leaves scopes open; closing them keeps the counted bodies.
+  for (let depth = state.leaveAt.length - 1; depth >= 0; depth -= 1) leaveNode(state, depth);
+
+  const tests = buildTests(state.members, state.imports, state.counter);
+  const { routes, warnings: routeWarnings } = buildRoutes(state.members, state.imports);
+  const warnings = [
+    ...(damaged ? ["the file has syntax errors; declarations and calls in the damaged region may be missing"] : []),
+    ...routeWarnings,
+    ...state.cappedOverloads.slice(0, MAX_REPORTED_CAPS).map(
+      (name) => `${name} has more than ${String(MAX_OVERLOADS)} overloads; the overloads after the first ${String(MAX_OVERLOADS)} were not analyzed`,
+    ),
+  ];
+  return {
+    path: file.path,
+    language: "java",
+    hash: file.hash,
+    namespace: state.namespace,
+    symbols: state.symbols.map(({ symbol, bodyKey }) => {
+      const cyclomatic = bodyKey === undefined ? undefined : state.counter.valueOf(bodyKey);
+      return cyclomatic === undefined ? symbol : { ...symbol, cyclomatic };
+    }),
+    imports: state.imports,
+    heritage: state.heritage,
+    callSites: settleCalls(state.calls),
+    tests,
+    routes,
+    referencedNames: [...state.references].sort(),
+    warnings,
+  };
+}
+
+/** Everything that is not modelled; the list is part of the claimed capability level. */
+export const JAVA_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
+  "reflection-and-dynamic-dispatch",
+  "annotation-processors-and-generated-sources (Lombok, MapStruct, Dagger)",
+  "overload-resolution-beyond-argument-count",
+  "local-variable-type-inference (var, lambda parameter types, generic return types)",
+  "calls-outside-method-and-constructor-bodies (field initializers, initializer blocks, enum constant arguments)",
+  "junit3-naming-convention-tests (extends TestCase)",
+  "route-paths-built-from-constants-or-expressions",
+  "spring-functional-endpoints (RouterFunction)",
+  "composed-route-annotations (meta-annotations)",
+  "jaxrs-sub-resource-locators",
+];
+
+/** The Java language support of the tree-sitter worker. */
+export const JAVA_SUPPORT: LanguageSupport = {
+  language: "java",
+  analyzerId: "java-worker",
+  grammarFile: "tree-sitter-java.wasm",
+  v8Flags: [],
+  separator: ".",
+  routeDetection: "java-spring-and-jaxrs-annotation-routes",
+  unsupportedConstructs: JAVA_UNSUPPORTED_CONSTRUCTS,
+  outline: outlineJava,
+};

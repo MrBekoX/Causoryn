@@ -1,0 +1,111 @@
+/**
+ * What the Java walk collects. The walk is one pass over the syntax tree; everything that needs the
+ * whole file (imports, fields declared after their use, test and route evidence) is settled when the
+ * walk is over, from the records kept here.
+ */
+import { CyclomaticCounter } from "../common/complexity.js";
+import type { CallReceiver, CallSite, HeritageDecl, ImportDecl, SymbolDecl } from "../types.js";
+import { JAVA_DECISIONS } from "./complexity.js";
+import type { RouteAnnotation } from "./spring-routes.js";
+
+/** A named type being walked. */
+export interface TypeScope {
+  readonly qualifiedName: string;
+  readonly name: string;
+  readonly annotations: readonly RouteAnnotation[];
+  /** This type and its enclosing types, innermost first. */
+  readonly chain: readonly TypeScope[];
+  /** Fields by name; `undefined` is a field without a class type (primitive, array, `var`). */
+  readonly fields: Map<string, string | undefined>;
+}
+
+/** A method or constructor body being walked: the variables a receiver may name. */
+export interface BodyScope {
+  readonly caller: string;
+  readonly chain: readonly TypeScope[];
+  /** Parameters and locals by name; `undefined` is a variable without a class type or with two different types. */
+  readonly variables: Map<string, string | undefined>;
+}
+
+/** What stands in front of a call, before variables and fields are looked up. */
+export type RawReceiver =
+  | { readonly kind: "ready"; readonly receiver: CallReceiver }
+  /** A plain name: a variable, a field, or a type. */
+  | { readonly kind: "variable"; readonly name: string }
+  /** `this.name`. */
+  | { readonly kind: "thisField"; readonly name: string }
+  /** `root.a.b`: a qualified type name, unless `root` is a variable. */
+  | { readonly kind: "qualified"; readonly root: string; readonly text: string };
+
+/** A call whose receiver is settled when the whole file is known. */
+export interface PendingCall {
+  readonly site: Omit<CallSite, "receiver">;
+  readonly raw: RawReceiver;
+  readonly body: BodyScope;
+}
+
+/** A declared method or constructor with what test and route detection need. */
+export interface MemberRecord {
+  readonly symbol: SymbolDecl;
+  /** Counter key of the body; absent for a member without a body. */
+  readonly bodyKey: string | undefined;
+  readonly owner: TypeScope;
+  readonly isMethod: boolean;
+  readonly annotations: readonly RouteAnnotation[];
+}
+
+/** A declared symbol and the counter key of its body. */
+export interface SymbolRecord {
+  readonly symbol: SymbolDecl;
+  readonly bodyKey: string | undefined;
+}
+
+/** Records a variable; two different types for one name make the name untyped. */
+export function declareVariable(map: Map<string, string | undefined>, name: string, typeName: string | undefined): void {
+  if (map.has(name) && map.get(name) !== typeName) map.set(name, undefined);
+  else map.set(name, typeName);
+}
+
+/** The state of one file's walk. */
+export class JavaState {
+  namespace = "";
+  readonly symbols: SymbolRecord[] = [];
+  readonly members: MemberRecord[] = [];
+  readonly imports: ImportDecl[] = [];
+  readonly heritage: HeritageDecl[] = [];
+  readonly calls: PendingCall[] = [];
+  readonly references = new Set<string>();
+  readonly counter = new CyclomaticCounter(JAVA_DECISIONS);
+  /** Members seen per qualified name, to bound the overloads of one name. */
+  readonly overloads = new Map<string, number>();
+  /** Qualified names that went over the overload bound. */
+  readonly cappedOverloads: string[] = [];
+  /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
+  readonly kinds: string[] = [];
+  /** Work to do when the walk leaves the node at a depth. */
+  readonly leaveAt: (undefined | (() => void))[] = [];
+  readonly typeStack: TypeScope[] = [];
+  readonly bodyStack: BodyScope[] = [];
+  /** Greater than zero inside an anonymous class body: its members are not declarations. */
+  anonymousDepth = 0;
+  private bodies = 0;
+
+  get currentType(): TypeScope | undefined {
+    return this.typeStack[this.typeStack.length - 1];
+  }
+
+  get currentBody(): BodyScope | undefined {
+    return this.bodyStack[this.bodyStack.length - 1];
+  }
+
+  /** A fresh counter key for a body. */
+  nextBodyKey(): string {
+    this.bodies += 1;
+    return `body-${this.bodies}`;
+  }
+
+  /** Remembers work for when the walk leaves the node at `depth`. */
+  onLeave(depth: number, action: () => void): void {
+    this.leaveAt[depth] = action;
+  }
+}

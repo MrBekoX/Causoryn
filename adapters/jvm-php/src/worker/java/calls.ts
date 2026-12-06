@@ -1,0 +1,166 @@
+/**
+ * Call sites: method invocations, `new T(...)`, and `this(...)` / `super(...)`. A method reference is
+ * not a call, and a lambda body belongs to the method that holds it. The receiver of a call is
+ * classified while walking and settled when the whole file is known, because a field may be declared
+ * after the method that uses it.
+ *
+ * A receiver counts as typed only when a parameter, local or field with an explicit class type is
+ * named; `var` and every other expression give an untyped receiver (no type inference is claimed).
+ */
+import type { CallReceiver, CallSite, TreeCursorLike, TreeNodeLike } from "../types.js";
+import type { BodyScope, JavaState, PendingCall, RawReceiver } from "./state.js";
+import { argumentCount, compactText, typeNameOf } from "./syntax.js";
+
+const NONE: RawReceiver = { kind: "ready", receiver: { kind: "none" } };
+const SELF: RawReceiver = { kind: "ready", receiver: { kind: "self" } };
+const SUPER: RawReceiver = { kind: "ready", receiver: { kind: "super" } };
+const UNKNOWN: RawReceiver = { kind: "ready", receiver: { kind: "unknown" } };
+
+/** Most links of a receiver chain that are followed (`a.b.c.d`). */
+const MAX_CHAIN = 32;
+/** Most links of a chain that are written into the callee text. */
+const MAX_TEXT_LINKS = 6;
+
+/** The names of a `field_access` chain, root first, and the node the chain starts at. */
+function fieldChain(node: TreeNodeLike): { readonly root: TreeNodeLike | null; readonly fields: string[] } {
+  const fields: string[] = [];
+  let current: TreeNodeLike | null = node;
+  for (let step = 0; current !== null && current.type === "field_access" && step < MAX_CHAIN; step += 1) {
+    const field: TreeNodeLike | null = current.childForFieldName("field");
+    const text = field === null ? undefined : compactText(field);
+    if (text === undefined) return { root: null, fields };
+    fields.push(text);
+    current = current.childForFieldName("object");
+  }
+  return { root: current, fields: fields.reverse() };
+}
+
+function classifyReceiver(node: TreeNodeLike | null): RawReceiver {
+  if (node === null) return NONE;
+  switch (node.type) {
+    case "this":
+      return SELF;
+    case "super":
+      return SUPER;
+    case "identifier": {
+      const name = compactText(node);
+      return name === undefined ? UNKNOWN : { kind: "variable", name };
+    }
+    case "field_access": {
+      const { root, fields } = fieldChain(node);
+      if (root === null || fields.length === 0) return UNKNOWN;
+      if (root.type === "this") {
+        const [only] = fields;
+        return fields.length === 1 && only !== undefined ? { kind: "thisField", name: only } : UNKNOWN;
+      }
+      const rootName = root.type === "identifier" ? compactText(root) : undefined;
+      return rootName === undefined ? UNKNOWN : { kind: "qualified", root: rootName, text: [rootName, ...fields].join(".") };
+    }
+    default:
+      return UNKNOWN;
+  }
+}
+
+/** The callee written out for names and rationales: `repo.save`, `this.repo.save`, `foo().bar`. */
+function renderReceiver(node: TreeNodeLike | null): string {
+  const parts: string[] = [];
+  let current: TreeNodeLike | null = node;
+  for (let step = 0; step < MAX_TEXT_LINKS; step += 1) {
+    if (current === null) return parts.reverse().join(".");
+    if (current.type === "identifier" || current.type === "this" || current.type === "super") {
+      parts.push(compactText(current) ?? "...");
+      return parts.reverse().join(".");
+    }
+    if (current.type === "field_access") {
+      const field: TreeNodeLike | null = current.childForFieldName("field");
+      parts.push(field === null ? "..." : (compactText(field) ?? "..."));
+      current = current.childForFieldName("object");
+    } else if (current.type === "method_invocation") {
+      const name: TreeNodeLike | null = current.childForFieldName("name");
+      parts.push(`${name === null ? "..." : (compactText(name) ?? "...")}()`);
+      current = current.childForFieldName("object");
+    } else {
+      break;
+    }
+  }
+  parts.push("...");
+  return parts.reverse().join(".");
+}
+
+function pending(state: JavaState, body: BodyScope, site: Omit<CallSite, "receiver">, raw: RawReceiver): void {
+  state.calls.push({ site, raw, body });
+}
+
+/** Records the call under `cursor` when it is inside a method or constructor body. */
+export function enterCall(state: JavaState, cursor: TreeCursorLike): void {
+  const body = state.currentBody;
+  if (body === undefined) return;
+  const node = cursor.currentNode;
+  const line = node.startPosition.row + 1;
+  const endLine = node.endPosition.row + 1;
+  switch (cursor.nodeType) {
+    case "method_invocation": {
+      const nameNode = node.childForFieldName("name");
+      const name = nameNode === null ? undefined : compactText(nameNode);
+      if (name === undefined) return;
+      const object = node.childForFieldName("object");
+      const text = object === null ? name : `${renderReceiver(object)}.${name}`;
+      pending(state, body, { caller: body.caller, form: "call", name, arity: argumentCount(cursor), text, line, endLine }, classifyReceiver(object));
+      return;
+    }
+    case "object_creation_expression": {
+      const name = typeNameOf(node.childForFieldName("type"));
+      if (name === undefined) return;
+      pending(state, body, { caller: body.caller, form: "construct", name, arity: argumentCount(cursor), text: name, line, endLine }, NONE);
+      return;
+    }
+    default: {
+      // explicit_constructor_invocation: `this(...)` or `super(...)`.
+      const keyword = node.childForFieldName("constructor")?.type;
+      if (keyword !== "this" && keyword !== "super") return;
+      const raw = keyword === "this" ? SELF : SUPER;
+      pending(state, body, { caller: body.caller, form: "construct", name: keyword, arity: argumentCount(cursor), text: keyword, line, endLine }, raw);
+    }
+  }
+}
+
+/** What a variable name stands for in a body: its class type, no type, or nothing declared. */
+function lookupVariable(body: BodyScope, name: string): { readonly declared: boolean; readonly typeName?: string } {
+  if (body.variables.has(name)) {
+    const typeName = body.variables.get(name);
+    return typeName === undefined ? { declared: true } : { declared: true, typeName };
+  }
+  for (const scope of body.chain) {
+    if (!scope.fields.has(name)) continue;
+    const typeName = scope.fields.get(name);
+    return typeName === undefined ? { declared: true } : { declared: true, typeName };
+  }
+  return { declared: false };
+}
+
+function typedOrUnknown(typeName: string | undefined): CallReceiver {
+  return typeName === undefined ? { kind: "unknown" } : { kind: "typed", typeName };
+}
+
+function settle(raw: RawReceiver, body: BodyScope): CallReceiver {
+  switch (raw.kind) {
+    case "ready":
+      return raw.receiver;
+    case "variable": {
+      const found = lookupVariable(body, raw.name);
+      return found.declared ? typedOrUnknown(found.typeName) : { kind: "type", typeName: raw.name };
+    }
+    case "thisField": {
+      // `this` is the innermost type; its inherited fields are not looked up.
+      const own = body.chain[0];
+      return own?.fields.has(raw.name) === true ? typedOrUnknown(own.fields.get(raw.name)) : { kind: "unknown" };
+    }
+    case "qualified":
+      return lookupVariable(body, raw.root).declared ? { kind: "unknown" } : { kind: "type", typeName: raw.text };
+  }
+}
+
+/** The call sites of the file with their receivers settled. */
+export function settleCalls(calls: readonly PendingCall[]): CallSite[] {
+  return calls.map((call) => ({ ...call.site, receiver: settle(call.raw, call.body) }));
+}

@@ -1,0 +1,244 @@
+/**
+ * Spring MVC and WebFlux route annotations, mapped to routes. The module is language neutral: it
+ * works over annotation data (names and literal argument values) and the imports of a file, never
+ * over syntax-tree nodes, so the Java and the Kotlin analyzers share one implementation. A language
+ * support turns its annotations into `RouteAnnotation` values and calls `springTypeContext` once per
+ * type and `springMemberRoutes` once per member.
+ *
+ * Only literal paths are modelled. A path that is a constant or an expression produces no route and
+ * a warning. The framework is `verified` only when the annotations are imported from
+ * `org.springframework`; with simple names alone the routes are `heuristic`.
+ */
+import type { ImportDecl, RouteDecl, SourceSpan } from "../types.js";
+
+/** One value inside an annotation argument. */
+export type AnnotationItem =
+  /** A string literal without escapes or interpolation. */
+  | { readonly kind: "string"; readonly value: string }
+  /** A name or qualified name (`GET`, `RequestMethod.GET`). */
+  | { readonly kind: "name"; readonly value: string }
+  /** Anything else: a constant, a concatenation, a call. */
+  | { readonly kind: "dynamic" };
+
+/** An annotation with the arguments a route needs. */
+export interface RouteAnnotation {
+  /** The name as written (`GetMapping` or `org.springframework.web.bind.annotation.GetMapping`). */
+  readonly name: string;
+  /** Argument values by name; the single unnamed argument is stored under `value`. An array gives several items. */
+  readonly arguments: Readonly<Record<string, readonly AnnotationItem[]>>;
+  readonly line: number;
+  readonly endLine: number;
+}
+
+/** What is known about the controller type that holds the routes. */
+export interface SpringTypeContext {
+  readonly imports: readonly ImportDecl[];
+  /** Class-level path prefixes; `[""]` when the type has no class-level mapping. */
+  readonly prefixes: readonly string[];
+  /** True when the class-level annotations are imported from Spring. */
+  readonly verified: boolean;
+  /** Set when a class-level path is not a literal: no member route can be computed. */
+  readonly blocked: boolean;
+}
+
+/** Routes of one member and the warnings the member produced. */
+export interface SpringMemberRoutes {
+  readonly routes: RouteDecl[];
+  readonly warnings: string[];
+}
+
+const WEB: FrameworkPackages = { prefixes: ["org.springframework."], packages: ["org.springframework.web.bind.annotation"] };
+const STEREOTYPE: FrameworkPackages = { prefixes: ["org.springframework."], packages: ["org.springframework.stereotype"] };
+/** Most routes one member may produce (path prefixes times paths times verbs). */
+const MAX_ROUTES_PER_MEMBER = 64;
+
+const VERB_BY_ANNOTATION: Readonly<Record<string, string>> = {
+  GetMapping: "GET",
+  PostMapping: "POST",
+  PutMapping: "PUT",
+  DeleteMapping: "DELETE",
+  PatchMapping: "PATCH",
+};
+const HTTP_VERBS: ReadonlySet<string> = new Set(["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE"]);
+
+/** The simple name of a written name. */
+function simpleName(written: string): string {
+  return written.slice(written.lastIndexOf(".") + 1);
+}
+
+/** How well the imports of a file prove that an annotation name is the annotation of a framework. */
+export type AnnotationEvidence =
+  /** An import, a wildcard import of its package, or a qualified name proves it. */
+  | "verified"
+  /** Nothing proves or disproves it; only the simple name is known. */
+  | "heuristic"
+  /** The name is imported from, or qualified with, another package: it is not the framework's annotation. */
+  | "foreign";
+
+/** Where the annotations of a framework live: package names, and the prefixes an import of the framework starts with. */
+export interface FrameworkPackages {
+  readonly prefixes: readonly string[];
+  readonly packages: readonly string[];
+}
+
+/** The imports of a file by the name they introduce, built once per list of imports. */
+export interface ImportIndex {
+  /** Single-type imports by local name; the first import of a name wins. */
+  readonly explicit: ReadonlyMap<string, string>;
+  /** Packages that are imported with a wildcard. */
+  readonly wildcards: ReadonlySet<string>;
+}
+
+const INDEXES = new WeakMap<readonly ImportDecl[], ImportIndex>();
+
+/** The index of `imports`; a file with thousands of imports and annotated members stays linear. */
+export function importIndex(imports: readonly ImportDecl[]): ImportIndex {
+  const known = INDEXES.get(imports);
+  if (known !== undefined) return known;
+  const explicit = new Map<string, string>();
+  const wildcards = new Set<string>();
+  for (const decl of imports) {
+    if (decl.form === "type") {
+      const local = decl.alias ?? simpleName(decl.target);
+      if (!explicit.has(local)) explicit.set(local, decl.target);
+    } else if (decl.form === "wildcard") {
+      wildcards.add(decl.target);
+    }
+  }
+  const index: ImportIndex = { explicit, wildcards };
+  INDEXES.set(imports, index);
+  return index;
+}
+
+/**
+ * Evidence that the annotation written as `written` belongs to the framework. An explicit import of
+ * the name decides; otherwise a wildcard import of one of the framework's packages proves it.
+ */
+export function annotationEvidence(
+  imports: readonly ImportDecl[],
+  written: string,
+  framework: FrameworkPackages,
+): AnnotationEvidence {
+  if (written.includes(".")) {
+    const owner = written.slice(0, written.lastIndexOf("."));
+    return framework.packages.includes(owner) ? "verified" : "foreign";
+  }
+  const index = importIndex(imports);
+  const target = index.explicit.get(written);
+  if (target !== undefined) return framework.prefixes.some((prefix) => target.startsWith(prefix)) ? "verified" : "foreign";
+  return framework.packages.some((name) => index.wildcards.has(name)) ? "verified" : "heuristic";
+}
+
+/** Joins path pieces with single slashes, a leading slash and no trailing slash (except for the root). */
+export function joinRoutePaths(...pieces: readonly string[]): string {
+  const joined = `/${pieces.join("/")}`.replace(/\/{2,}/gu, "/");
+  return joined.length > 1 && joined.endsWith("/") ? joined.slice(0, -1) : joined;
+}
+
+/** The string items of an argument, and whether anything in it is not a literal. */
+export function literalPaths(items: readonly AnnotationItem[] | undefined): { readonly paths: string[]; readonly dynamic: boolean } {
+  const paths: string[] = [];
+  let dynamic = false;
+  for (const item of items ?? []) {
+    if (item.kind === "string") paths.push(item.value);
+    else dynamic = true;
+  }
+  return { paths, dynamic };
+}
+
+/** The argument holding the paths of a mapping annotation (`value` and `path` are aliases). */
+export function pathArgument(annotation: RouteAnnotation): readonly AnnotationItem[] | undefined {
+  return annotation.arguments["value"] ?? annotation.arguments["path"];
+}
+
+/**
+ * Looks at the annotations of a type. A type is a Spring controller when it carries `@RestController`,
+ * `@Controller` or a class-level `@RequestMapping` (an annotation imported from another framework does
+ * not count). The class-level `@RequestMapping` gives the path prefixes.
+ */
+export function springTypeContext(
+  imports: readonly ImportDecl[],
+  annotations: readonly RouteAnnotation[],
+): SpringTypeContext | undefined {
+  let marked = false;
+  let verified = true;
+  let prefixes: string[] = [""];
+  let blocked = false;
+  for (const annotation of annotations) {
+    const simple = simpleName(annotation.name);
+    const isStereotype = simple === "Controller";
+    if (simple !== "RestController" && !isStereotype && simple !== "RequestMapping") continue;
+    const evidence = annotationEvidence(imports, annotation.name, isStereotype ? STEREOTYPE : WEB);
+    if (evidence === "foreign") continue;
+    marked = true;
+    if (evidence === "heuristic") verified = false;
+    if (simple !== "RequestMapping") continue;
+    const { paths, dynamic } = literalPaths(pathArgument(annotation));
+    if (dynamic) blocked = true;
+    if (paths.length > 0) prefixes = paths;
+  }
+  return marked ? { imports, prefixes, verified, blocked } : undefined;
+}
+
+function verbsOf(annotation: RouteAnnotation): { readonly verbs: string[]; readonly dynamic: boolean } {
+  const named = VERB_BY_ANNOTATION[simpleName(annotation.name)];
+  if (named !== undefined) return { verbs: [named], dynamic: false };
+  const verbs: string[] = [];
+  let dynamic = false;
+  for (const item of annotation.arguments["method"] ?? []) {
+    const verb = item.kind === "name" ? simpleName(item.value).toUpperCase() : "";
+    if (HTTP_VERBS.has(verb)) verbs.push(verb);
+    else dynamic = true;
+  }
+  return { verbs: verbs.length === 0 && !dynamic ? ["ANY"] : verbs, dynamic };
+}
+
+/**
+ * Routes of one member (a method or function) with its annotations. `handler` is the qualified name
+ * of the member; `span` is used when an annotation has no position of its own.
+ */
+export function springMemberRoutes(
+  context: SpringTypeContext,
+  annotations: readonly RouteAnnotation[],
+  handler: string,
+  span: SourceSpan,
+): SpringMemberRoutes {
+  const routes: RouteDecl[] = [];
+  const warnings: string[] = [];
+  for (const annotation of annotations) {
+    const simple = simpleName(annotation.name);
+    if (simple !== "RequestMapping" && VERB_BY_ANNOTATION[simple] === undefined) continue;
+    const evidence = annotationEvidence(context.imports, annotation.name, WEB);
+    if (evidence === "foreign") continue;
+    if (context.blocked) {
+      warnings.push(`the class-level path of ${handler} is not a string literal, so its routes were not emitted`);
+      continue;
+    }
+    const { paths, dynamic } = literalPaths(pathArgument(annotation));
+    if (dynamic) warnings.push(`a route path of ${handler} is not a string literal, so that route was not emitted`);
+    const { verbs, dynamic: dynamicVerb } = verbsOf(annotation);
+    if (dynamicVerb) warnings.push(`a request method of ${handler} is not a known HTTP method name, so that method was not emitted`);
+    const memberPaths = paths.length === 0 && !dynamic ? [""] : paths;
+    const classification = context.verified && evidence === "verified" ? "verified" : "heuristic";
+    for (const prefix of context.prefixes) {
+      for (const memberPath of memberPaths) {
+        for (const verb of verbs) {
+          if (routes.length >= MAX_ROUTES_PER_MEMBER) {
+            warnings.push(`more than ${MAX_ROUTES_PER_MEMBER} routes were declared for ${handler}; the rest were not emitted`);
+            return { routes, warnings };
+          }
+          routes.push({
+            verb,
+            path: joinRoutePaths(prefix, memberPath),
+            handler: { kind: "symbol", qualifiedName: handler },
+            framework: "spring",
+            classification,
+            line: annotation.line || span.startLine,
+            endLine: annotation.endLine || span.endLine,
+          });
+        }
+      }
+    }
+  }
+  return { routes, warnings };
+}
