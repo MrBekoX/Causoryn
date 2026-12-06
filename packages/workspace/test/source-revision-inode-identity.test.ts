@@ -67,7 +67,7 @@ afterEach(() => {
 
 /** A repository whose `.git/HEAD` holds a detached commit SHA. */
 function makeRepository(): { readonly root: string; readonly head: string } {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "causoryn-srcrev-ino-")));
+  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "causoryn-srcrev-ino-")));
   dirs.push(root);
   mkdirSync(path.join(root, ".git"));
   const head = path.join(root, ".git", "HEAD");
