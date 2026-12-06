@@ -215,6 +215,7 @@ export async function tryRunIncrementalPipelineAsync(input: {
       workspaceId: publisher.workspaceId,
       entries: prepared.entries,
       nodeSets: adapterOutputs.map((output) => output.nodes),
+      edgeSets: adapterOutputs.map((output) => output.edges),
     },
     { warnings, diagnostics, pathlessByLanguage },
   );

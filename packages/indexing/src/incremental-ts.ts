@@ -286,6 +286,7 @@ export function tryRunSyncTsIncremental(input: {
       workspaceId: publisher.workspaceId,
       entries: prepared.entries,
       nodeSets: [tsOutcome.output.nodes],
+      edgeSets: [tsOutcome.output.edges],
     },
     { warnings, diagnostics, pathlessByLanguage },
   );

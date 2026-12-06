@@ -165,6 +165,13 @@ export async function runAsyncFullPipeline(
         goResult?.nodes ?? [],
         rustResult?.nodes ?? [],
       ],
+      edgeSets: [
+        tsEdges,
+        csharpResult?.edges ?? [],
+        pythonResult?.edges ?? [],
+        goResult?.edges ?? [],
+        rustResult?.edges ?? [],
+      ],
     },
     { warnings, diagnostics, pathlessByLanguage },
   );
