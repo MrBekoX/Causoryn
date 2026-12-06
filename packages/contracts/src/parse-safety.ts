@@ -269,30 +269,36 @@ function syntaxErrorCode(relativePath: string): "contracts/spec-json-invalid" | 
 }
 
 /**
- * Spec metnini güvenlik katmanlarından geçirip çözümler. Söz dizimi hatası
- * → contracts/spec-json-invalid (.json) / contracts/spec-yaml-invalid
- * (diğer); kök eşleme değilse → contracts/spec-invalid.
- * `options.budget` (optional) meters the lineOf lookups (CAU-04).
+ * A spec text that already passed the prechecks, the YAML parse and the conversion. The discovery
+ * sniff does all three to decide which reader a file belongs to; handing the result on lets the
+ * reader skip a second identical parse of the same text (WP7b review R2-SEC-2).
  */
-export function parseStructuredSpec(
-  relativePath: string,
-  text: string,
-  options: ProjectionOptions = {},
-): ParsedSpec {
-  if (typeof relativePath !== "string" || relativePath.trim().length === 0) {
-    throw new ContractDiscoveryError("contracts/invalid-input", "relativePath must not be empty");
-  }
-  if (typeof text !== "string") {
-    throw new ContractDiscoveryError("contracts/invalid-input", "text must be a string");
-  }
-  assertSpecTextPrechecks(text);
+export interface PreparedSpecDocument {
+  /** The exact text that was parsed; a reader only reuses the result for this very text. */
+  readonly text: string;
+  /** The parsed document without syntax errors. */
+  readonly document: Document.Parsed;
+  /** `convertSpecDocument(document)`. */
+  readonly root: unknown;
+}
 
-  let document: Document.Parsed;
-  let root: unknown;
+/** Options of the spec readers: the projection budget plus an optional already-parsed document. */
+export interface StructuredSpecOptions extends ProjectionOptions {
+  readonly prepared?: PreparedSpecDocument;
+}
+
+/**
+ * The prechecks, the YAML/JSON parse and the conversion of one spec text, failing with the codes
+ * and messages every reader reports: a syntax error is `contracts/spec-json-invalid` for `.json`
+ * and `contracts/spec-yaml-invalid` otherwise, an alias bomb `contracts/limit-exceeded`. Discovery
+ * calls it once per file and hands the result to the reader (`StructuredSpecOptions.prepared`).
+ */
+export function prepareSpecDocument(relativePath: string, text: string): PreparedSpecDocument {
+  assertSpecTextPrechecks(text);
   try {
     // Same document and errors as yaml's parseDocument(text), with a linear
     // duplicate-key check (CAU-04; see yaml-document.ts).
-    document = parseYamlDocument(text);
+    const document = parseYamlDocument(text);
     if (document.errors.length > 0) {
       const first = document.errors[0];
       throw new ContractDiscoveryError(
@@ -303,17 +309,43 @@ export function parseStructuredSpec(
     // toJS() alias'ları genişletir; kütüphane alias bombası sınırını
     // ReferenceError ile aşar — ContractDiscoveryError'a çevrilir. F24: its
     // work is bounded first (contracts/limit-exceeded).
-    root = convertSpecDocument(document);
+    return { text, document, root: convertSpecDocument(document) };
   } catch (error) {
     if (error instanceof ContractDiscoveryError) throw error;
     const message = error instanceof Error ? error.message : String(error);
     throw new ContractDiscoveryError(
-      message.includes("alias")
-        ? "contracts/limit-exceeded"
-        : syntaxErrorCode(relativePath),
+      message.includes("alias") ? "contracts/limit-exceeded" : syntaxErrorCode(relativePath),
       `Spec could not be parsed: ${describeSpecParserFailure(error)}`,
     );
   }
+}
+
+/**
+ * Spec metnini güvenlik katmanlarından geçirip çözümler. Söz dizimi hatası
+ * → contracts/spec-json-invalid (.json) / contracts/spec-yaml-invalid
+ * (diğer); kök eşleme değilse → contracts/spec-invalid.
+ * `options.budget` (optional) meters the lineOf lookups (CAU-04).
+ * `options.prepared` (optional) is the result of an earlier `prepareSpecDocument` (or the
+ * discovery sniff) of the SAME text; it replaces the prechecks, parse and conversion (the quota
+ * and root checks below still run).
+ */
+export function parseStructuredSpec(
+  relativePath: string,
+  text: string,
+  options: StructuredSpecOptions = {},
+): ParsedSpec {
+  if (typeof relativePath !== "string" || relativePath.trim().length === 0) {
+    throw new ContractDiscoveryError("contracts/invalid-input", "relativePath must not be empty");
+  }
+  if (typeof text !== "string") {
+    throw new ContractDiscoveryError("contracts/invalid-input", "text must be a string");
+  }
+
+  const prepared =
+    options.prepared !== undefined && options.prepared.text === text
+      ? options.prepared
+      : prepareSpecDocument(relativePath, text);
+  const { document, root } = prepared;
   checkStructureQuotas(root);
 
   if (!isPlainObject(root)) {
