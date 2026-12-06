@@ -70,6 +70,54 @@ export interface ContractIndexSymbol {
   readonly endLine: number;
 }
 
+/**
+ * A route registration a language adapter resolved: an `Endpoint` node with its HTTP
+ * `method` and `route`, and the `ROUTES_TO` handler when the adapter proved one. The contract layer
+ * links the handler (or, without one, the symbol enclosing the registration site) to the spec
+ * operation of the same route, with the labels of the request-time matcher.
+ *
+ * Only a registration with a proven `handler` can produce a `verified` edge. Any other one (an
+ * external or unresolved target, a heuristic link, an inline handler with no `ROUTES_TO` at all) is
+ * capped at `heuristic`: an adapter reads `axios.post("/api/orders", payload)` and `http.Post` calls as
+ * registrations too, and a client call is not the producer of the operation it calls.
+ *
+ * A handler is proven when the link is `verified` and names a declared `Function` / `Method` /
+ * `Handler` of a file, and, for the TypeScript adapter only, when a framework linker identified the
+ * registration (its `Endpoint` carries a `framework` attribute: Express, Next.js). The adapter's
+ * generic route phase takes any receiver, so `$.get("/api/orders", renderOrders)` links to the declared
+ * function `renderOrders` without proving anything. The other adapters register routes through
+ * attributes, decorators or framework calls, where the link is enough.
+ *
+ * RESIDUAL (decided, no behaviour change): a scanner match on a `router|app` receiver stays
+ * `verified` even when the adapter has no proven handler for that line, because the scanner's
+ * anchor on the same line replaces the adapter registration; demoting it would turn the
+ * inline-handler routes TypeScript workspaces already had as verified into heuristic ones.
+ * `registrationsOf` (same folder) builds these values from adapter nodes and edges.
+ */
+export interface ContractIndexEndpoint {
+  /** HTTP verb as the adapter reports it, or `"*"` when the registration carries none (Go `Handle`). */
+  readonly method: string;
+  /** The route text of the registration (`Endpoint` attribute `path`), compared by path shape. */
+  readonly route: string;
+  /**
+   * The handler of a verified `ROUTES_TO` edge: a `Function` / `Method` / `Handler` node. Left out
+   * when the adapter found none or only a heuristic or external one; the anchor then attaches to the
+   * symbol that encloses `span` and its edges stay `heuristic` (the handler is not proven).
+   */
+  readonly handler?: NodeRef;
+  /**
+   * The registration site: the first evidence span of the `ROUTES_TO` edge (`route-attribute`, or
+   * `route-registration` for Go). An `Endpoint` with no `ROUTES_TO` edge (an inline handler) uses its
+   * own location instead, when it describes the inventory content. Go declares none and a Rust
+   * endpoint is virtual, but both have edges whose evidence names the site.
+   */
+  readonly span: {
+    readonly relativePath: string;
+    readonly startLine: number;
+    readonly endLine: number;
+  };
+}
+
 /** Hard caps of one run; anything beyond them is dropped deterministically and reported. */
 export interface ContractIndexLimits {
   /** Spec files parsed (after the content sniff), in path order. */
@@ -96,6 +144,12 @@ export interface ContractIndexInput {
   readonly specFiles: readonly ContractIndexSpecFile[];
   readonly sourceFiles: readonly ContractIndexSourceFile[];
   readonly symbols: readonly ContractIndexSymbol[];
+  /**
+   * Route registrations the language adapters resolved. They count against
+   * `limits.maxAnchors` together with the anchors the line scanner finds; a registration the scanner
+   * already found on the same line is not counted twice. Optional: without it only the scanner runs.
+   */
+  readonly endpoints?: readonly ContractIndexEndpoint[];
   /** Overrides of the default caps (tests and embedders); unset fields keep the defaults. */
   readonly limits?: Partial<ContractIndexLimits>;
   /**
