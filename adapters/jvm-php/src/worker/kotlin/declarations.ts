@@ -1,0 +1,292 @@
+/**
+ * Declarations: classes, interfaces, objects and companions, functions and constructors, and the
+ * variables whose declared type a call receiver may use (properties, parameters, locals).
+ *
+ * Type aliases, properties, enum entries and anonymous objects are not nodes. A local function and a
+ * lambda are scopes of the enclosing function: their calls belong to it. A class gets one constructor
+ * symbol (`Type.Type`) when it has a primary constructor or property initializers; secondary
+ * constructors merge into the same symbol, as overloads do.
+ */
+import type { SymbolDecl, SourceSpan, TreeNodeLike } from "../types.js";
+import { annotationsOf } from "./annotations.js";
+import { readHeritage } from "./heritage.js";
+import { receiverRouteScope, recordSpringRoutes, springContext } from "./routes.js";
+import { declareVar, type KotlinState, type SymbolDraft, type TypeScope, type Vars } from "./state.js";
+import { annotationTest } from "./tests.js";
+import { MAX_CHILDREN, hasToken, kidOfType, kids, looksLikeType, nameOf, spanOf, typeKid, typeNameOf } from "./shapes.js";
+
+/** Longest qualified name of an enclosing type that still gets nested declarations. */
+const MAX_NESTED_NAME_CHARS = 1_024;
+/** Most parameters read from one list. */
+const MAX_PARAMETERS = 512;
+
+/** One parameter of a function or constructor. */
+interface ParameterInfo {
+  readonly name: string;
+  readonly type: string | undefined;
+  readonly hasDefault: boolean;
+  readonly vararg: boolean;
+  /** A constructor parameter declared with `val` or `var`. */
+  readonly property: boolean;
+}
+
+/** The parameters of a function or a primary constructor. */
+export interface ParameterList {
+  readonly entries: readonly ParameterInfo[];
+  readonly arity: number;
+  readonly minArity: number;
+  readonly variadic: boolean;
+}
+
+/** Reads the flat parameter list of `function_value_parameters` or `class_parameters`. */
+export function readParameters(list: TreeNodeLike | undefined): ParameterList {
+  const entries: ParameterInfo[] = [];
+  if (list !== undefined) {
+    let pendingVararg = false;
+    for (const part of kids(list, MAX_PARAMETERS * 2)) {
+      if (part.type === "parameter" || part.type === "class_parameter") {
+        const name = nameOf(kidOfType(part, ["identifier"], 8));
+        const modifiers = kidOfType(part, ["parameter_modifiers", "modifiers"], 8);
+        const vararg = pendingVararg || (modifiers !== undefined && modifiers.endIndex - modifiers.startIndex < 64 && modifiers.text.includes("vararg"));
+        pendingVararg = false;
+        if (name !== undefined && entries.length < MAX_PARAMETERS) {
+          entries.push({
+            name,
+            type: vararg ? undefined : typeNameOf(typeKid(part)),
+            hasDefault: false,
+            vararg,
+            property: hasToken(part, "val") || hasToken(part, "var"),
+          });
+        }
+      } else if (part.type === "parameter_modifiers") {
+        pendingVararg = part.endIndex - part.startIndex < 64 && part.text.includes("vararg");
+      } else if (part.isNamed && entries.length > 0) {
+        // An expression after a parameter is its default value.
+        const last = entries[entries.length - 1];
+        if (last !== undefined) entries[entries.length - 1] = { ...last, hasDefault: true };
+      }
+    }
+  }
+  const variadic = entries.some((entry) => entry.vararg);
+  return {
+    entries,
+    arity: entries.length,
+    minArity: entries.filter((entry) => !entry.hasDefault && !entry.vararg).length,
+    variadic,
+  };
+}
+
+function parametersAsVars(parameters: ParameterList): Vars {
+  const vars: Vars = new Map();
+  for (const entry of parameters.entries) declareVar(vars, entry.name, entry.type);
+  return vars;
+}
+
+function qualify(namespace: string, name: string): string {
+  return namespace === "" ? name : `${namespace}.${name}`;
+}
+
+/** Fields of a constructor body: a primary constructor parameter declared with `val` or `var`. */
+function propertyFields(parameters: ParameterList): Vars {
+  const fields: Vars = new Map();
+  for (const entry of parameters.entries) {
+    if (entry.property) declareVar(fields, entry.name, entry.type);
+  }
+  return fields;
+}
+
+/** Registers the lambda arguments of a spec supertype (`FunSpec({ ... })`) as suite bodies. */
+function registerSpecLambdas(state: KotlinState, declaration: TreeNodeLike): void {
+  const list = kidOfType(declaration, ["delegation_specifiers"], 12);
+  if (list === undefined) return;
+  for (const specifier of kids(list, 64)) {
+    const invocation = kidOfType(specifier, ["constructor_invocation"], 4);
+    const args = invocation === undefined ? undefined : kidOfType(invocation, ["value_arguments"], 4);
+    if (args === undefined) continue;
+    for (const argument of kids(args, 16)) {
+      const value = argument.type === "value_argument" ? kids(argument, 4).find((part) => part.isNamed) : undefined;
+      if (value?.type === "lambda_literal") state.pendingLambdas.set(value.startIndex, { kind: "suite", suite: [] });
+    }
+  }
+}
+
+function constructorSymbol(
+  scope: TypeScope,
+  parameters: ParameterList,
+  span: SourceSpan,
+  qualifiedName: string,
+): SymbolDraft {
+  const decl: SymbolDecl = {
+    kind: "Method",
+    qualifiedName,
+    name: scope.name,
+    parent: scope.qualified,
+    span,
+    arity: parameters.arity,
+    minArity: parameters.minArity,
+    isConstructor: true,
+    ...(parameters.variadic ? { variadic: true } : {}),
+  };
+  return { decl, body: qualifiedName };
+}
+
+/** Enters a class, interface, object or companion: declares it, its supertypes and its constructor. */
+export function enterType(state: KotlinState, node: TreeNodeLike, depth: number): void {
+  const declared = nameOf(node.childForFieldName("name"));
+  const name = declared ?? (node.type === "companion_object" ? "Companion" : undefined);
+  if (name === undefined) {
+    state.push({ depth, kind: "anonymous" });
+    return;
+  }
+  const outer = state.currentType;
+  if (outer !== undefined && outer.qualified.length > MAX_NESTED_NAME_CHARS) {
+    // A chain of nested types this deep only makes names that are cut anyway.
+    const warning = "types nested deeper than their qualified names can be kept were skipped";
+    state.warn(warning);
+    state.push({ depth, kind: "anonymous" });
+    return;
+  }
+  const qualified = outer === undefined ? qualify(state.namespace, name) : `${outer.qualified}.${name}`;
+  const isInterface = node.type === "class_declaration" && hasToken(node, "interface");
+  const keyword = node.type === "companion_object" ? "companion" : node.type === "object_declaration" ? "object" : isInterface ? "interface" : "class";
+  const heritage = readHeritage(node, qualified, isInterface);
+  state.heritage.push(...heritage.decls);
+
+  const primary = kidOfType(node, ["primary_constructor"], 12);
+  const parameters = readParameters(primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4));
+  const body = kidOfType(node, ["class_body", "enum_class_body"], 16);
+  const members = body === undefined ? [] : kids(body, MAX_CHILDREN);
+  const hasSecondary = members.some((member) => member.type === "secondary_constructor");
+  const hasProperty = members.some((member) => member.type === "property_declaration");
+  const hasConstructor = keyword === "class" && (primary !== undefined || (!hasSecondary && hasProperty));
+  const span = spanOf(node);
+  const scope: TypeScope = {
+    qualified,
+    name,
+    keyword,
+    span,
+    fields: propertyFields(parameters),
+    outer,
+    superNames: heritage.names,
+    secondaryOnly: hasSecondary && primary === undefined,
+    spring: springContext(state.imports, annotationsOf(node)),
+    ctorName: `${qualified}.${name}`,
+    ctor: undefined,
+  };
+  state.symbols.push({
+    decl: {
+      kind: isInterface ? "Interface" : "Class",
+      qualifiedName: qualified,
+      name,
+      ...(outer === undefined ? {} : { parent: outer.qualified }),
+      span,
+    },
+    body: undefined,
+  });
+  if (hasConstructor) {
+    scope.ctor = constructorSymbol(scope, parameters, primary === undefined ? span : spanOf(primary), scope.ctorName);
+    state.symbols.push(scope.ctor);
+  }
+  if (keyword === "companion" && outer !== undefined) state.companions.set(outer.qualified, name);
+  if (keyword === "class" && heritage.names.length > 0) registerSpecLambdas(state, node);
+  state.push({ depth, kind: "type", vars: scope.fields, type: scope, ...(scope.ctor === undefined ? {} : { body: scope.ctorName }) });
+}
+
+/** The receiver type of an extension function: a type written before the function name. */
+function receiverOf(node: TreeNodeLike, nameNode: TreeNodeLike): string | undefined {
+  for (const part of kids(node, 24)) {
+    if (part.startIndex >= nameNode.startIndex) return undefined;
+    if (part.type === "user_type" || part.type === "nullable_type") return typeNameOf(part);
+  }
+  return undefined;
+}
+
+/** Enters a function: a top-level function, a member, or (inside another body) a local scope. */
+export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: number): void {
+  const nameNode = node.childForFieldName("name");
+  const name = nameOf(nameNode);
+  const parameters = readParameters(kidOfType(node, ["function_value_parameters"], 64));
+  const vars = parametersAsVars(parameters);
+  const top = state.top;
+  const owner = top?.kind === "type" ? top.type : undefined;
+  const topLevel = state.frames.length === 0;
+  if (name === undefined || nameNode === null || (owner === undefined && !topLevel)) {
+    state.push({ depth, kind: "scope", vars });
+    return;
+  }
+  const receiver = owner === undefined ? receiverOf(node, nameNode) : undefined;
+  const qualified =
+    owner !== undefined ? `${owner.qualified}.${name}` : qualify(state.namespace, receiver === undefined ? name : `${receiver}.${name}`);
+  const span = spanOf(node);
+  const hasBody = kidOfType(node, ["function_body"], 64) !== undefined;
+  state.symbols.push({
+    decl: {
+      kind: owner !== undefined || receiver !== undefined ? "Method" : "Function",
+      qualifiedName: qualified,
+      name,
+      ...(owner === undefined ? {} : { parent: owner.qualified }),
+      span,
+      arity: parameters.arity,
+      minArity: parameters.minArity,
+      ...(parameters.variadic ? { variadic: true } : {}),
+    },
+    body: hasBody ? qualified : undefined,
+  });
+  if (owner !== undefined) {
+    const annotations = annotationsOf(node);
+    if (annotations.length > 0) {
+      const test = annotationTest(state, owner, annotations, { qualified, name, span });
+      if (test !== undefined) state.tests.push(test);
+      recordSpringRoutes(state, owner, annotations, qualified, span);
+    }
+  }
+  const route = receiverRouteScope(state, receiver);
+  state.push({
+    depth,
+    kind: "member",
+    vars,
+    caller: qualified,
+    ...(route === undefined ? {} : { route }),
+    ...(hasBody ? { body: qualified } : {}),
+  });
+}
+
+/** Enters a secondary constructor; it merges into the constructor symbol of its class. */
+export function enterSecondaryConstructor(state: KotlinState, node: TreeNodeLike, depth: number): void {
+  const parameters = readParameters(kidOfType(node, ["function_value_parameters"], 64));
+  const vars = parametersAsVars(parameters);
+  const owner = state.top?.kind === "type" ? state.top.type : undefined;
+  if (owner === undefined) {
+    state.push({ depth, kind: "scope", vars });
+    return;
+  }
+  const draft = constructorSymbol(owner, parameters, spanOf(node), owner.ctorName);
+  state.symbols.push(draft);
+  owner.ctor ??= draft;
+  state.push({ depth, kind: "member", vars, caller: owner.ctorName, body: owner.ctorName });
+}
+
+/** The class named by a constructor call `Type(...)` that initializes a property or local variable. */
+function constructedType(declaration: TreeNodeLike): string | undefined {
+  for (const part of kids(declaration, 12)) {
+    if (part.type !== "call_expression") continue;
+    const callee = part.child(0);
+    if (callee?.type === "identifier" && looksLikeType(callee.text)) return nameOf(callee);
+  }
+  return undefined;
+}
+
+/** Declares the variable of a `property_declaration` (explicit type, or the constructor that initializes it). */
+export function declareProperty(state: KotlinState, node: TreeNodeLike): void {
+  const variable = kidOfType(node, ["variable_declaration"], 12);
+  declareVariable(state, variable, node);
+}
+
+/** Declares a variable written alone (a lambda parameter, a loop variable): only its explicit type is known. */
+export function declareVariable(state: KotlinState, variable: TreeNodeLike | undefined, owner: TreeNodeLike | undefined): void {
+  if (variable === undefined || state.frames.length === 0) return;
+  const name = nameOf(kidOfType(variable, ["identifier"], 4));
+  if (name === undefined) return;
+  const explicit = typeNameOf(typeKid(variable));
+  state.declare(name, explicit ?? (owner === undefined ? undefined : constructedType(owner)));
+}

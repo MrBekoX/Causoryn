@@ -1,0 +1,240 @@
+/**
+ * Size and shape limits of the Kotlin analyzer: the complexity cap, hostile shapes that must stay
+ * linear (very wide classes, bodies, argument lists, import lists, 100,000 siblings and a 100,000
+ * long call chain), a body at the edge of the work budget, and the 1 MB generated golden run through
+ * the built production bundle with `--liftoff-only`, with its time and peak child memory measured
+ * and printed.
+ */
+import { performance } from "node:perf_hooks";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, describe, expect, it } from "vitest";
+import { MAX_CYCLOMATIC } from "../adapters/jvm-php/src/worker/limits.js";
+import { classWith, functionWith, generatedProject } from "./fixtures/kotlin/generated.js";
+import { KotlinSession, attributesOf, edgeLines, names, type KotlinResponse } from "./fixtures/kotlin/session.js";
+import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
+import { requestLine, runWorkerProcess, type WorkerRun } from "./helpers/tree-sitter-worker-process.js";
+
+const PRELOAD = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "kotlin", "max-rss-preload.cjs");
+const session = new KotlinSession();
+afterAll(async () => {
+  await session.close();
+});
+
+function analyzeOne(content: string, name = "App.kt"): Promise<KotlinResponse> {
+  return session.analyze([{ path: name, content }]);
+}
+
+function cyclomatic(response: KotlinResponse, qualifiedName: string): unknown {
+  return attributesOf(response, "Method", qualifiedName)?.["cyclomatic"];
+}
+
+async function timed<T>(work: () => Promise<T>): Promise<{ readonly value: T; readonly ms: number }> {
+  const started = performance.now();
+  const value = await work();
+  return { value, ms: performance.now() - started };
+}
+
+/** The production worker with the Kotlin process flags, optionally with the peak-memory preload. */
+function runProduction(files: readonly { path: string; content: string }[], timeoutMs: number, measureMemory = false): Promise<WorkerRun> {
+  return runWorkerProcess({
+    bundle: "production",
+    language: "kotlin",
+    input: [requestLine("p", "kotlin", files)],
+    timeoutMs,
+    v8Flags: measureMemory ? ["--liftoff-only", "--require", PRELOAD] : ["--liftoff-only"],
+    ...(measureMemory ? { permission: false } : {}),
+  });
+}
+
+describe("complexity cap and work budget", () => {
+  it("caps the cyclomatic value at 100000 for a body with more decisions", async () => {
+    const source = functionWith(120_000, "if(b){};");
+    expect(Buffer.byteLength(source, "utf8")).toBeLessThan(2_000_000);
+    const { value, ms } = await timed(() => analyzeOne(source));
+    expect(cyclomatic(value, "Big.f")).toBe(MAX_CYCLOMATIC);
+    expect(value.status).toBe("ready");
+    console.info(`kotlin limits: 120000 decisions in one body -> cyclomatic ${String(MAX_CYCLOMATIC)} in ${ms.toFixed(0)} ms`);
+  }, 60_000);
+
+  it("counts exactly below the cap", async () => {
+    const response = await analyzeOne(functionWith(99_998, "if(b){};"));
+    expect(cyclomatic(response, "Big.f")).toBe(99_999);
+  }, 60_000);
+
+  it("keeps the count of a very large body and does not report the cap for it", async () => {
+    // Unary expression statements are the shape with the most visited nodes per byte; 250,000 of
+    // them (750 KB) are the largest such body this grammar parses within the parser memory limit.
+    const source = functionWith(250_000, "-b;");
+    expect(Buffer.byteLength(source, "utf8")).toBeLessThan(800_000);
+    const fresh = new KotlinSession();
+    try {
+      const { value, ms } = await timed(() => fresh.analyze([{ path: "App.kt", content: source }]));
+      expect(value.status).toBe("ready");
+      expect(cyclomatic(value, "Big.f")).toBe(1);
+      console.info(`kotlin limits: ${String(Buffer.byteLength(source, "utf8"))} bytes in one body -> cyclomatic 1 in ${ms.toFixed(0)} ms`);
+    } finally {
+      await fresh.close();
+    }
+  }, 120_000);
+
+  it("reports a body the parser cannot hold as one PARSE_ABORTED diagnostic instead of a wrong count", async () => {
+    // A file of 1 MB of unary statements reaches the memory limit of the parser itself; the work
+    // budget of a body is a second guard that only a smaller parser limit could reach. The aborted
+    // parser cannot be reused, so this runs in a session of its own.
+    const fresh = new KotlinSession();
+    try {
+      const value = await fresh.analyze([{ path: "App.kt", content: functionWith(330_000, "-b;") }]);
+      expect(value.status).toBe("partial");
+      expect(value.diagnostics.map((entry) => entry.code)).toEqual(["PARSE_ABORTED"]);
+      expect(cyclomatic(value, "Big.f")).toBeUndefined();
+    } finally {
+      await fresh.close();
+    }
+  }, 120_000);
+
+  it("adds the counts of overloads and caps the sum", async () => {
+    const half = "if(b){};".repeat(60_000);
+    const source = `class Two {\n    fun f(b: Boolean) {${half}}\n\n    fun f(b: Boolean, c: Int) {${half}}\n}\n`;
+    const response = await analyzeOne(source);
+    expect(cyclomatic(response, "Two.f")).toBe(MAX_CYCLOMATIC);
+  }, 60_000);
+});
+
+describe("hostile shapes stay linear", () => {
+  // Each shape is generated at two sizes; the larger run (10x) may take at most 25x the smaller one plus a constant.
+  const list = (count: number, piece: (index: number) => string, separator = ", "): string =>
+    Array.from({ length: count }, (_, index) => piece(index)).join(separator);
+  const SHAPES: readonly (readonly [string, (count: number) => string])[] = [
+    ["members of one class", (count) => classWith(count, (index) => `    val field${String(index)}: Int = 0`)],
+    ["methods of one class", (count) => classWith(count, (index) => `    fun m${String(index)}(a: Int) { m${String((index + 1) % count)}(a) }`)],
+    ["overloads of one function name", (count) => classWith(count, (index) => `    fun same(${"a: Int, ".repeat(index % 8)}z: Int) { }`)],
+    ["statements in one body", (count) => functionWith(count, "        g()\n")],
+    ["arguments of one call", (count) => `class Big {\n    fun f() {\n        g(${"1, ".repeat(count)}1)\n    }\n}\n`],
+    ["imports", (count) => `package p\n\n${list(count, (index) => `import a.b.T${String(index)}`, "\n")}\n\nclass Big\n`],
+    ["enum entries", (count) => `enum class E {\n${list(count, (index) => `    C${String(index)}`, ",\n")}\n}\n`],
+    ["nested types in a chain", (count) => `${list(count, (index) => `class N${String(index)} {`, "\n")}\n${"}\n".repeat(count)}`],
+    ["annotations on one function", (count) => `class Big {\n    ${"@A ".repeat(count)}fun f() {\n    }\n}\n`],
+    ["parameters of one function", (count) => `class Big {\n    fun f(${list(count, (index) => `p${String(index)}: Int`)}) {\n        g(p0)\n    }\n}\n`],
+    ["locals in one body", (count) => functionWith(count, "        val x = Foo()\n        x.y()\n")],
+    ["supertypes in one list", (count) => `class Big : ${list(count, (index) => `I${String(index)}`)} {\n}\n`],
+    ["when entries in one body", (count) => `class Big {\n    fun f(a: Int) {\n        when (a) {\n${list(count, (index) => `            ${String(index)} -> g()`, "\n")}\n        }\n    }\n}\n`],
+    ["lambdas in one body", (count) => functionWith(count, "        run { g() }\n")],
+    ["string templates in one body", (count) => functionWith(count, '        val s = "a ${g()} b"\n')],
+  ];
+
+  for (const [label, make] of SHAPES) {
+    it(`analyzes ${label} in about linear time`, async () => {
+      const small = make(2_000);
+      const large = make(20_000);
+      const first = await timed(() => analyzeOne(small));
+      const second = await timed(() => analyzeOne(large));
+      expect(["ready", "partial"]).toContain(second.value.status);
+      expect(second.ms, `${label}: 2,000 took ${first.ms.toFixed(0)} ms, 20,000 took ${second.ms.toFixed(0)} ms`).toBeLessThan(25 * Math.max(first.ms, 40) + 3_000);
+    }, 120_000);
+  }
+
+  it("resolves calls to 2,000 overloads of one name in bounded time", async () => {
+    // Every call has many candidates, so the cost is calls x candidates inside the shared call resolver;
+    // the size is kept where that product stays small. The outline itself is linear (see the shapes above).
+    const source = classWith(2_000, (index) => `    fun same(${"a: Int, ".repeat(index % 8)}z: Int) { same(1) }`);
+    const { value, ms } = await timed(() => analyzeOne(source));
+    expect(["ready", "partial"]).toContain(value.status);
+    console.info(`kotlin limits: 2000 self-calling overloads in ${ms.toFixed(0)} ms`);
+    expect(ms).toBeLessThan(15_000);
+  }, 60_000);
+
+  it("keeps 20,000 calls at the bottom of 1,500 nested lambdas cheap", async () => {
+    const source = `class Big {\n    fun f() {\n${"run {\n".repeat(1_500)}${"g()\n".repeat(20_000)}${"}\n".repeat(1_500)}    }\n}\n`;
+    const { value, ms } = await timed(() => analyzeOne(source));
+    expect(["ready", "partial"]).toContain(value.status);
+    expect(edgeLines(value, "CALLS").some((line) => line.startsWith("Method:Big.f -> UnknownExternal:g"))).toBe(true);
+    console.info(`kotlin limits: 20000 calls in 1500 nested lambdas in ${ms.toFixed(0)} ms`);
+    expect(ms).toBeLessThan(10_000);
+  }, 60_000);
+
+  it("stops a chain of nested route blocks before the composed path grows without bound", async () => {
+    const segment = '"/' + "a".repeat(40) + '"';
+    const depth = 100;
+    const source =
+      "import io.ktor.server.routing.route\nimport io.ktor.server.routing.get\nimport io.ktor.server.routing.routing\n\nfun m() {\n    routing {\n" +
+      `route(${segment}) {\n`.repeat(depth) +
+      'get("/x") {\n}\n' +
+      "}\n".repeat(depth) +
+      "    }\n}\n";
+    const response = await analyzeOne(source);
+    expect(names(response, "Endpoint")).toEqual([]);
+    expect(response.warnings.some((warning) => warning.includes("too long"))).toBe(true);
+  }, 60_000);
+
+  it("analyzes 100,000 sibling statements and a 100,000 long call chain in bounded time", async () => {
+    const siblings = await timed(() => analyzeOne(functionWith(100_000, "        g()\n")));
+    expect(["ready", "partial"]).toContain(siblings.value.status);
+    const chain = await timed(() => analyzeOne(`class Big {\n    fun f() {\n        a${".m()".repeat(100_000)}\n    }\n}\n`));
+    expect(["ready", "partial"]).toContain(chain.value.status);
+    console.info(`kotlin limits: 100000 siblings in ${siblings.ms.toFixed(0)} ms, 100000 call chain in ${chain.ms.toFixed(0)} ms`);
+    expect(siblings.ms).toBeLessThan(20_000);
+    expect(chain.ms).toBeLessThan(20_000);
+  }, 120_000);
+});
+
+describe("production bundle", () => {
+  it("ends 100,000 levels of nesting with one diagnostic per file and keeps the other files", async () => {
+    for (const shape of NESTING_SHAPES) {
+      const files = [
+        { path: "Deep.kt", content: nestedSource("kotlin", shape, 100_000) },
+        { path: "After.kt", content: "class After {\n    fun ok() {\n    }\n}\n" },
+      ];
+      const run = await runProduction(files, 120_000);
+      expect(run.exitCode, `${shape}: ${run.stderr}`).toBe(0);
+      const response = run.responses[0] as unknown as KotlinResponse;
+      expect(names(response, "File"), shape).toEqual(["After.kt", "Deep.kt"]);
+      expect(response.diagnostics.filter((entry) => entry.relativePath === "Deep.kt"), shape).toHaveLength(1);
+      expect(response.status, shape).toBe("partial");
+      expect(names(response, "Class"), shape).toContain("After");
+    }
+  }, 240_000);
+});
+
+describe("1 MB generated golden through the production bundle", () => {
+  it("analyzes about 1 MB of Kotlin with --liftoff-only, the child under 450 MiB, and gives the same answer twice", async () => {
+    const source = generatedProject(1_000_000);
+    const bytes = Buffer.byteLength(source, "utf8");
+    expect(bytes).toBeGreaterThanOrEqual(1_000_000);
+    expect(bytes).toBeLessThan(1_100_000);
+    const started = performance.now();
+    const run = await runProduction([{ path: "Gen.kt", content: source }], 180_000, true);
+    const wallMs = performance.now() - started;
+    expect(run.exitCode, run.stderr).toBe(0);
+    expect(run.responses).toHaveLength(1);
+    const response = run.responses[0] as unknown as KotlinResponse;
+    const maxRssKiB = Number(/test: maxrss (\d+)/u.exec(run.stderr)?.[1]);
+    expect(Number.isFinite(maxRssKiB), run.stderr).toBe(true);
+    const rssMiB = maxRssKiB / 1024;
+    const responseMs = run.responseTimesMs[0] ?? wallMs;
+
+    const nodeCounts: Record<string, number> = {};
+    for (const entry of response.nodes) nodeCounts[entry.kind] = (nodeCounts[entry.kind] ?? 0) + 1;
+    const edgeCounts: Record<string, number> = {};
+    for (const entry of response.edges) edgeCounts[entry.kind] = (edgeCounts[entry.kind] ?? 0) + 1;
+    console.info(
+      `kotlin golden: ${String(bytes)} bytes, response in ${responseMs.toFixed(0)} ms (process ${wallMs.toFixed(0)} ms), peak child RSS ${rssMiB.toFixed(1)} MiB, ` +
+        `status ${response.status}, nodes ${JSON.stringify(nodeCounts)}, edges ${JSON.stringify(edgeCounts)}, diagnostics ${String(response.diagnostics.length)}`,
+    );
+
+    expect(response.status).toBe("ready");
+    expect(response.diagnostics).toEqual([]);
+    // The parse alone peaks at about 116 MiB; the rest is the 26 MB response and the young generation of the
+    // heap. Measured 384-398 MiB here; with --max-semi-space-size=8 the same run needs about 289 MiB.
+    expect(rssMiB).toBeLessThan(450);
+    expect(wallMs).toBeLessThan(30_000);
+    for (const kind of ["TESTS", "ROUTES_TO", "INHERITS", "IMPLEMENTS", "CALLS", "CONTAINS"]) {
+      expect(edgeLines(response, kind).length, kind).toBeGreaterThan(0);
+    }
+    expect(names(response, "Test").some((name) => name.includes("Spec0.adds"))).toBe(true);
+    expect(names(response, "Endpoint")).toContain("GET /k/0");
+
+    const again = await runProduction([{ path: "Gen.kt", content: source }], 180_000);
+    expect(again.stdoutLines).toEqual(run.stdoutLines);
+  }, 300_000);
+});

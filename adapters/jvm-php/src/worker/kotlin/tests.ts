@@ -1,0 +1,219 @@
+/**
+ * Tests. A method with a JUnit, TestNG or kotlin.test annotation is a test that replaces the method;
+ * the annotation is `verified` when an import (or a qualified name) proves it and `heuristic` when
+ * only the simple name is known. A Kotest spec class (`StringSpec`, `FunSpec`, `DescribeSpec`,
+ * `BehaviorSpec`, ...) declares its tests as string-keyed builders inside its constructor lambda or
+ * an `init` block; the contexts (`describe`, `context`, `given`, `when`) form the suite path and a
+ * test is named `Suite > name`. A builder only counts when the class reaches a spec supertype, which
+ * the shared resolvers check through the request.
+ */
+import type { TestDecl, TreeNodeLike } from "../types.js";
+import type { AnnotationInfo } from "./annotations.js";
+import { literalText } from "./annotations.js";
+import { explicitImport, importedFrom, isQualified, lastSegment } from "./imports.js";
+import type { KotlinState, PendingLambda, TypeScope } from "./state.js";
+import { endLine, kidOfType, kids, startLine } from "./shapes.js";
+
+interface KnownAnnotation {
+  readonly fqn: string;
+  readonly framework: string;
+}
+
+const KNOWN_ANNOTATIONS: readonly KnownAnnotation[] = [
+  { fqn: "org.junit.jupiter.api.Test", framework: "junit5" },
+  { fqn: "org.junit.jupiter.api.RepeatedTest", framework: "junit5" },
+  { fqn: "org.junit.jupiter.api.TestFactory", framework: "junit5" },
+  { fqn: "org.junit.jupiter.api.TestTemplate", framework: "junit5" },
+  { fqn: "org.junit.jupiter.params.ParameterizedTest", framework: "junit5" },
+  { fqn: "org.junit.Test", framework: "junit4" },
+  { fqn: "org.testng.annotations.Test", framework: "testng" },
+  { fqn: "kotlin.test.Test", framework: "kotlin-test" },
+];
+
+const SIMPLE_NAMES: ReadonlySet<string> = new Set(["Test", "ParameterizedTest", "RepeatedTest", "TestFactory", "TestTemplate"]);
+
+/** Kotest spec styles and the package that declares them. */
+const KOTEST_PACKAGE = "io.kotest.core.spec.style";
+const SPEC_STYLES: readonly string[] = [
+  "StringSpec",
+  "FunSpec",
+  "DescribeSpec",
+  "BehaviorSpec",
+  "ShouldSpec",
+  "FreeSpec",
+  "WordSpec",
+  "FeatureSpec",
+  "ExpectSpec",
+  "AnnotationSpec",
+];
+const SPEC_BASE_NAMES: readonly string[] = [...SPEC_STYLES.map((style) => `${KOTEST_PACKAGE}.${style}`), ...SPEC_STYLES];
+const SPEC_STYLE_SET: ReadonlySet<string> = new Set(SPEC_STYLES);
+
+/** Builders that open a suite and builders that are tests. */
+const CONTAINERS: ReadonlySet<string> = new Set([
+  "describe", "context", "given", "when", "and", "feature",
+  "xdescribe", "xcontext", "xgiven", "xwhen", "xand", "xfeature",
+]);
+const LEAVES: ReadonlySet<string> = new Set([
+  "test", "it", "should", "then", "scenario", "expect",
+  "xtest", "xit", "xshould", "xthen", "xscenario", "xexpect",
+]);
+/** Infix words that open a suite in `WordSpec` (`"x" should { }`). */
+const INFIX_CONTAINERS: ReadonlySet<string> = new Set(["should", "When", "when"]);
+
+/** The framework and evidence of a test annotation, or `undefined` when it is not one. */
+export function classifyAnnotation(
+  state: KotlinState,
+  type: TypeScope,
+  annotation: AnnotationInfo,
+): { readonly framework: string; readonly classification: "verified" | "heuristic"; readonly spec: boolean } | undefined {
+  const written = annotation.name;
+  const known = (fqn: string): KnownAnnotation | undefined => KNOWN_ANNOTATIONS.find((item) => item.fqn === fqn);
+  if (isQualified(written)) {
+    const found = known(written);
+    return found === undefined ? undefined : { framework: found.framework, classification: "verified", spec: false };
+  }
+  const explicit = explicitImport(state.imports, written);
+  if (explicit !== undefined) {
+    const found = known(explicit.target);
+    return found === undefined ? undefined : { framework: found.framework, classification: "verified", spec: false };
+  }
+  const wildcard = KNOWN_ANNOTATIONS.filter(
+    (item) => lastSegment(item.fqn) === written && state.imports.some((decl) => decl.form === "wildcard" && item.fqn === `${decl.target}.${written}`),
+  );
+  if (wildcard[0] !== undefined) return { framework: wildcard[0].framework, classification: "verified", spec: false };
+  if (written === "Test" && type.superNames.some((name) => lastSegment(name) === "AnnotationSpec")) {
+    const proven = type.superNames.some((name) => name === `${KOTEST_PACKAGE}.AnnotationSpec`) || importedFrom(state.imports, "AnnotationSpec", [KOTEST_PACKAGE]);
+    return { framework: "kotest", classification: proven ? "verified" : "heuristic", spec: true };
+  }
+  return SIMPLE_NAMES.has(written) ? { framework: "junit5", classification: "heuristic", spec: false } : undefined;
+}
+
+/** The test a function is, from its annotations; the function must be a member of `type`. */
+export function annotationTest(
+  state: KotlinState,
+  type: TypeScope,
+  annotations: readonly AnnotationInfo[],
+  fn: { readonly qualified: string; readonly name: string; readonly span: { readonly startLine: number; readonly endLine: number } },
+): TestDecl | undefined {
+  for (const annotation of annotations) {
+    const found = classifyAnnotation(state, type, annotation);
+    if (found === undefined) continue;
+    return {
+      qualifiedName: fn.qualified,
+      name: fn.name,
+      parent: type.qualified,
+      span: fn.span,
+      framework: found.framework,
+      classification: found.classification,
+      replaces: true,
+      ...(found.spec ? { requiresBase: { owner: type.qualified, baseNames: SPEC_BASE_NAMES } } : {}),
+    };
+  }
+  return undefined;
+}
+
+/** True when a class may be a Kotest spec: it has a supertype that is a spec style or may lead to one. */
+export function maySpec(type: TypeScope): boolean {
+  return type.keyword === "class" && type.superNames.length > 0;
+}
+
+function specClassification(state: KotlinState, type: TypeScope): "verified" | "heuristic" {
+  for (const name of type.superNames) {
+    if (name.startsWith(`${KOTEST_PACKAGE}.`) && SPEC_STYLE_SET.has(lastSegment(name))) return "verified";
+    if (SPEC_STYLE_SET.has(name) && importedFrom(state.imports, name, [KOTEST_PACKAGE])) return "verified";
+  }
+  return "heuristic";
+}
+
+/** A builder call found in a spec: its label and whether it opens a suite or is a test. */
+export interface Builder {
+  readonly label: string;
+  readonly container: boolean;
+}
+
+function stringOf(node: TreeNodeLike | undefined): string | undefined {
+  return node === undefined || node.type !== "string_literal" ? undefined : literalText(node);
+}
+
+/** Builder name and label of `name("label")` from the inner call of a trailing-lambda call. */
+export function builderFromInner(inner: TreeNodeLike): Builder | undefined {
+  const parts = kids(inner, 6);
+  const callee = parts[0];
+  const args = parts.find((part) => part.type === "value_arguments");
+  if (callee === undefined || args === undefined) return undefined;
+  const first = kids(args, 4).find((part) => part.type === "value_argument");
+  const label = stringOf(first === undefined ? undefined : kids(first, 4).find((part) => part.isNamed));
+  if (label === undefined) return undefined;
+  if (callee.type === "identifier") {
+    const name = callee.text.replace(/^`|`$/gu, "");
+    if (CONTAINERS.has(name)) return { label, container: true };
+    if (LEAVES.has(name)) return { label, container: false };
+    return undefined;
+  }
+  // `"name".config(...) { }` keeps the string as the test name.
+  if (callee.type === "navigation_expression") {
+    const receiver = kids(callee, 4)[0];
+    const member = kids(callee, 4).filter((part) => part.type === "identifier").pop();
+    const text = stringOf(receiver);
+    if (text !== undefined && member?.text === "config") return { label: text, container: false };
+  }
+  return undefined;
+}
+
+/** The label of a string-keyed builder written `"name" { }`. */
+export function builderFromString(callee: TreeNodeLike): Builder | undefined {
+  const label = stringOf(callee);
+  return label === undefined ? undefined : { label, container: false };
+}
+
+/** Builder of the infix forms: FreeSpec `"x" - { }` (binary) and WordSpec `"x" should { }` (infix). */
+export function builderFromInfix(node: TreeNodeLike): { readonly builder: Builder; readonly lambda: TreeNodeLike } | undefined {
+  const parts = kids(node, 8).filter((part) => part.isNamed);
+  if (node.type === "binary_expression") {
+    const left = parts[0];
+    const right = parts[1];
+    if (node.childForFieldName("operator")?.type !== "-" || right?.type !== "lambda_literal") return undefined;
+    const label = stringOf(left);
+    return label === undefined ? undefined : { builder: { label, container: true }, lambda: right };
+  }
+  const [left, word, lambda] = parts;
+  if (left === undefined || word?.type !== "identifier" || lambda?.type !== "lambda_literal" || !INFIX_CONTAINERS.has(word.text)) return undefined;
+  const label = stringOf(left);
+  return label === undefined ? undefined : { builder: { label: `${label} ${word.text.toLowerCase()}`, container: true }, lambda };
+}
+
+/**
+ * Records a builder as a suite or a test and registers the lambda that becomes its frame. `lambda` is
+ * the `lambda_literal` of the builder.
+ */
+export function recordBuilder(state: KotlinState, builder: Builder, lambda: TreeNodeLike, callNode: TreeNodeLike): boolean {
+  const suite = state.suite;
+  const type = state.currentType;
+  if (suite === undefined || type === undefined) return false;
+  const path = [...suite, builder.label];
+  if (builder.container) {
+    const pending: PendingLambda = { kind: "suite", suite: path };
+    state.pendingLambdas.set(lambda.startIndex, pending);
+    return true;
+  }
+  const display = path.join(" > ");
+  const qualified = `${type.qualified}.${display}`;
+  state.tests.push({
+    qualifiedName: qualified,
+    name: display,
+    parent: type.qualified,
+    span: { startLine: startLine(callNode), endLine: Math.max(startLine(callNode), endLine(callNode)) },
+    framework: "kotest",
+    classification: specClassification(state, type),
+    replaces: false,
+    requiresBase: { owner: type.qualified, baseNames: SPEC_BASE_NAMES },
+  });
+  state.pendingLambdas.set(lambda.startIndex, { kind: "test", caller: qualified, suite: path, body: qualified });
+  return true;
+}
+
+/** The `lambda_literal` inside an `annotated_lambda` (or the node itself when it is one). */
+export function lambdaOf(node: TreeNodeLike): TreeNodeLike | undefined {
+  return node.type === "lambda_literal" ? node : kidOfType(node, ["lambda_literal"], 4);
+}

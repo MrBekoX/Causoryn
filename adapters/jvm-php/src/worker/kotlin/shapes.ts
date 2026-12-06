@@ -1,0 +1,148 @@
+/**
+ * Syntax-tree shapes of tree-sitter-kotlin 1.1.0 that the Kotlin analyzer relies on. Each shape was
+ * confirmed by parsing small samples with the installed runtime and the pinned grammar.
+ *
+ * Declarations
+ * - `class_declaration` covers classes, interfaces and enum classes. The keyword is an anonymous
+ *   child (`class` or `interface`); `fun interface` has `fun` and `interface` anonymous children.
+ *   `data`, `sealed`, `enum`, `annotation`, `inner` are `class_modifier` tokens in `modifiers`;
+ *   `expect` and `actual` are `platform_modifier` tokens. The name is the field `name`.
+ * - `object_declaration` (field `name`), `companion_object` (optional field `name`), `object_literal`
+ *   (anonymous object; delegation_specifiers and class_body, no name), `type_alias` (no node here).
+ * - `function_declaration`: field `name`; a receiver type is a `user_type` or `nullable_type` child
+ *   BEFORE the name; `function_body` (block or expression) is absent for abstract, interface and
+ *   `expect` members. `secondary_constructor` has `constructor_delegation_call` (anonymous `this` or
+ *   `super` plus `value_arguments`).
+ * - `function_value_parameters` is flat: `parameter` (identifier, type) children, optional
+ *   `parameter_modifiers` (`vararg`) before a parameter, and a default value is an expression
+ *   sibling that FOLLOWS its parameter.
+ * - `primary_constructor` > `class_parameters` > `class_parameter` (identifier, type, anonymous `val`
+ *   or `var`).
+ * - Backtick names are kept in the identifier text; `unquote` strips them.
+ *
+ * Heritage: `delegation_specifiers` > `delegation_specifier` > `constructor_invocation` (class
+ * supertype with arguments), a bare `user_type` (class or interface), or `explicit_delegation`
+ * (`Foo by expr`: user_type and the delegate expression).
+ *
+ * Imports: `import` > `qualified_identifier` (identifier children), an anonymous `*` for a wildcard,
+ * and a direct `identifier` child after the anonymous `as` for an alias. `package_header` >
+ * `qualified_identifier`.
+ *
+ * Calls: `call_expression` children are [callee, type_arguments?, value_arguments?, annotated_lambda*].
+ * The callee is an `identifier`, or a `navigation_expression` (receiver expression, then the member
+ * identifier; `?.` and `.` are anonymous). A trailing lambda on a call that already has arguments
+ * makes an OUTER `call_expression` whose first child is the inner `call_expression`. Kotest's string
+ * builder `"name" { }` is a `call_expression` whose callee is a `string_literal`. `this_expression`
+ * and `super_expression` (optionally labelled) are the implicit receivers. `x!!` is a
+ * `unary_expression` (field `argument`). A generic constructor call such as `Foo<Int>(3)` can be
+ * parsed as comparisons by this grammar; `emptyList<Int>()` is a regular call with `type_arguments`.
+ *
+ * Strings: `string_literal` and `multiline_string_literal` hold `string_content` (never facts) and
+ * `interpolation` nodes; the expression inside an interpolation is code and is walked.
+ *
+ * Complexity: `if_expression` (an else-if is a nested one), `when_entry` (the field `condition` is
+ * absent for `else`), `for_statement`, `while_statement`, `do_while_statement`, `catch_block`, and
+ * `binary_expression` whose field `operator` is `&&` or `||`.
+ *
+ * Annotations: `modifiers` > `annotation` > `user_type` (no arguments) or `constructor_invocation`
+ * (`user_type` and `value_arguments`); `value_argument` is [identifier name, expression] when named.
+ * Array arguments are `collection_literal`.
+ *
+ * Known grammar limit: a class body written on one line that is followed by another declaration can
+ * make the parser produce an ERROR subtree. Such a file is analyzed from the parts that parsed and
+ * gets a warning.
+ */
+import { boundedName } from "../names.js";
+import type { TreeNodeLike } from "../types.js";
+
+/** Most children of one node that are inspected by index (`child(i)` is linear in `i`). */
+export const MAX_CHILDREN = 512;
+
+const COMMENT_TYPES: ReadonlySet<string> = new Set(["line_comment", "block_comment"]);
+
+/** The non-comment children of `node`, at most `limit` of them inspected. */
+export function kids(node: TreeNodeLike, limit: number = MAX_CHILDREN): TreeNodeLike[] {
+  const out: TreeNodeLike[] = [];
+  const count = Math.min(node.childCount, limit);
+  for (let index = 0; index < count; index += 1) {
+    const child = node.child(index);
+    if (child !== null && !COMMENT_TYPES.has(child.type)) out.push(child);
+  }
+  return out;
+}
+
+/** The first child of one of the given types. */
+export function kidOfType(node: TreeNodeLike, types: readonly string[], limit: number = 16): TreeNodeLike | undefined {
+  const count = Math.min(node.childCount, limit);
+  for (let index = 0; index < count; index += 1) {
+    const child = node.child(index);
+    if (child !== null && types.includes(child.type)) return child;
+  }
+  return undefined;
+}
+
+/** True when `node` has a direct child with the given type (named or anonymous). */
+export function hasToken(node: TreeNodeLike, token: string, limit: number = 16): boolean {
+  return kidOfType(node, [token], limit) !== undefined;
+}
+
+/** An identifier text without the backticks of a quoted name. */
+export function unquote(text: string): string {
+  return text.length >= 2 && text.startsWith("`") && text.endsWith("`") ? text.slice(1, -1) : text;
+}
+
+/** The declared or written name of an identifier node: unquoted and bounded. */
+export function nameOf(node: TreeNodeLike | null | undefined): string | undefined {
+  return node === null || node === undefined ? undefined : boundedName(unquote(node.text));
+}
+
+/** Joins the identifier children of a `qualified_identifier` or `user_type` with dots. */
+export function dottedText(node: TreeNodeLike): string | undefined {
+  const parts: string[] = [];
+  for (const child of kids(node, 64)) {
+    if (child.type === "identifier") parts.push(unquote(child.text));
+  }
+  return parts.length === 0 ? undefined : parts.join(".");
+}
+
+const TYPE_WRAPPERS: readonly string[] = ["user_type", "nullable_type", "parenthesized_type", "non_nullable_type"];
+
+/** The class type a type node names, as written without type arguments, or undefined (function types, `dynamic`). */
+export function typeNameOf(node: TreeNodeLike | null | undefined): string | undefined {
+  let current: TreeNodeLike | null | undefined = node;
+  for (let hops = 0; current !== null && current !== undefined && hops < 8; hops += 1) {
+    if (current.type === "user_type") return dottedText(current);
+    if (current.type === "nullable_type" || current.type === "parenthesized_type" || current.type === "non_nullable_type") {
+      current = kidOfType(current, TYPE_WRAPPERS);
+      continue;
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+/** The first child that is a type node. */
+export function typeKid(node: TreeNodeLike): TreeNodeLike | undefined {
+  return kidOfType(node, TYPE_WRAPPERS, 24);
+}
+
+/** True for a name that looks like a type (starts with an upper-case letter). */
+export function looksLikeType(name: string): boolean {
+  return /^\p{Lu}/u.test(unquote(name));
+}
+
+/** 1-based first line of a node. */
+export function startLine(node: TreeNodeLike): number {
+  return node.startPosition.row + 1;
+}
+
+/** 1-based last line of a node. */
+export function endLine(node: TreeNodeLike): number {
+  return node.endPosition.row + 1;
+}
+
+/** A line range that never ends before it starts. */
+export function spanOf(node: TreeNodeLike): { readonly startLine: number; readonly endLine: number } {
+  const first = startLine(node);
+  return { startLine: first, endLine: Math.max(first, endLine(node)) };
+}

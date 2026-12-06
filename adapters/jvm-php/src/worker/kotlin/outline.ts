@@ -1,0 +1,196 @@
+/**
+ * The Kotlin language support: one iterative walk over the syntax tree that collects declarations,
+ * imports, supertypes, call sites, tests, routes and cyclomatic complexity; the facts that need the
+ * whole file are settled when the walk is over. Comments and string contents are never entered as
+ * code (an interpolation inside a string is code and is walked), so a raw string that contains
+ * `@Test` or a commented-out route produces no fact.
+ */
+import { walkPreOrder } from "../walk.js";
+import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, TreeNodeLike, WalkLimits } from "../types.js";
+import { handleCall, handleDelegationCall, settleCalls } from "./calls.js";
+import {
+  declareProperty,
+  declareVariable,
+  enterFunction,
+  enterSecondaryConstructor,
+  enterType,
+} from "./declarations.js";
+import { readImport, readPackage } from "./imports.js";
+import { KotlinState } from "./state.js";
+import { dottedText, kidOfType, nameOf } from "./shapes.js";
+import { maySpec } from "./tests.js";
+
+/** Longest identifier kept as a referenced name. */
+const MAX_REFERENCE_CHARS = 128;
+
+function annotationName(node: TreeNodeLike): string | undefined {
+  const invocation = kidOfType(node, ["constructor_invocation"], 4);
+  const typeNode = kidOfType(invocation ?? node, ["user_type"], 4);
+  return typeNode === undefined ? undefined : dottedText(typeNode);
+}
+
+/** Opens the frame of a lambda: a test or suite body, a route block, or a plain scope. */
+function enterLambda(state: KotlinState, cursor: TreeCursorLike, depth: number): void {
+  const pending = state.pendingLambdas.get(cursor.startIndex);
+  if (pending === undefined) {
+    state.push({ depth, kind: "scope" });
+    return;
+  }
+  state.pendingLambdas.delete(cursor.startIndex);
+  switch (pending.kind) {
+    case "suite":
+      state.push({ depth, kind: "suite", suite: pending.suite ?? [] });
+      return;
+    case "test":
+      state.push({
+        depth,
+        kind: "test",
+        ...(pending.caller === undefined ? {} : { caller: pending.caller }),
+        suite: pending.suite ?? [],
+        ...(pending.body === undefined ? {} : { body: pending.body }),
+      });
+      return;
+    case "route":
+      state.push({ depth, kind: "scope", ...(pending.route === undefined ? {} : { route: pending.route }) });
+      return;
+  }
+}
+
+/** An `init` block of a class that may be a spec holds builders; any other one is plain class code. */
+function enterInitializer(state: KotlinState, depth: number): void {
+  const type = state.top?.kind === "type" ? state.top.type : undefined;
+  if (type !== undefined && maySpec(type)) state.push({ depth, kind: "suite", suite: [] });
+}
+
+function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): boolean {
+  const type = cursor.nodeType;
+  state.kinds[depth] = type;
+  state.counter.visit(type, cursor);
+  switch (type) {
+    case "line_comment":
+    case "block_comment":
+      return false;
+    case "package_header": {
+      const namespace = readPackage(cursor.currentNode);
+      if (namespace !== "" && state.namespace === "") state.namespace = namespace;
+      return false;
+    }
+    case "import": {
+      const decl = readImport(cursor.currentNode);
+      if (decl !== undefined) state.imports.push(decl);
+      return false;
+    }
+    case "annotation": {
+      // The annotation was read with its declaration; only its type name is a reference.
+      const name = annotationName(cursor.currentNode);
+      if (name !== undefined && name.length <= MAX_REFERENCE_CHARS) state.references.add(name.slice(name.lastIndexOf(".") + 1));
+      return false;
+    }
+    case "identifier": {
+      const field = cursor.currentFieldName;
+      if (field !== "name" && field !== "label" && cursor.endIndex - cursor.startIndex <= MAX_REFERENCE_CHARS) {
+        state.references.add(nameOf(cursor.currentNode) ?? "");
+      }
+      return true;
+    }
+    case "class_declaration":
+    case "object_declaration":
+    case "companion_object":
+      enterType(state, cursor.currentNode, depth);
+      return true;
+    case "object_literal":
+      state.push({ depth, kind: "anonymous" });
+      return true;
+    case "function_declaration":
+      enterFunction(state, cursor.currentNode, depth);
+      return true;
+    case "secondary_constructor":
+      enterSecondaryConstructor(state, cursor.currentNode, depth);
+      return true;
+    case "getter":
+    case "setter":
+      state.push({ depth, kind: "suppressed" });
+      return true;
+    case "anonymous_initializer":
+      enterInitializer(state, depth);
+      return true;
+    case "lambda_literal":
+      enterLambda(state, cursor, depth);
+      return true;
+    case "property_declaration":
+      declareProperty(state, cursor.currentNode);
+      return true;
+    case "variable_declaration":
+      if (state.kinds[depth - 1] !== "property_declaration") declareVariable(state, cursor.currentNode, undefined);
+      return true;
+    case "call_expression":
+      handleCall(state, cursor);
+      return true;
+    case "constructor_delegation_call":
+      handleDelegationCall(state, cursor.currentNode);
+      return true;
+    default:
+      return true;
+  }
+}
+
+/** The outline of one parsed Kotlin file. */
+export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): OutlineFile {
+  const state = new KotlinState(file);
+  const damaged = root.currentNode.hasError;
+  walkPreOrder(
+    root,
+    limits,
+    (cursor, depth) => enterNode(state, cursor, depth),
+    (_cursor, depth) => state.popAt(depth),
+  );
+  state.closeAll();
+  const warnings = [
+    ...(damaged ? ["the file has syntax errors; declarations and calls in the damaged region may be missing"] : []),
+    ...state.warnings,
+  ];
+  return {
+    path: file.path,
+    language: "kotlin",
+    hash: file.hash,
+    namespace: state.namespace,
+    symbols: state.symbols.map(({ decl, body }) => {
+      const cyclomatic = body === undefined ? undefined : state.counter.valueOf(body);
+      return cyclomatic === undefined ? decl : { ...decl, cyclomatic };
+    }),
+    imports: state.imports,
+    heritage: state.heritage,
+    callSites: settleCalls(state),
+    tests: state.tests.map((test) => {
+      const cyclomatic = state.counter.valueOf(test.qualifiedName);
+      return cyclomatic === undefined ? test : { ...test, cyclomatic };
+    }),
+    routes: state.routes,
+    referencedNames: [...state.references].filter((name) => name !== "").sort(),
+    warnings,
+  };
+}
+
+/** What is not modelled; the list is part of the claimed capability level. */
+export const KOTLIN_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
+  "kotlin-type-inference",
+  "extension-receiver-resolution",
+  "expect-actual-declarations",
+  "inline-anonymous-route-handlers",
+  "annotation-processors-and-generated-sources",
+  "reflection-and-dynamic-dispatch",
+  "calls-in-property-accessors-and-object-initializers",
+  "companion-member-calls-across-files",
+];
+
+/** The Kotlin language support of the tree-sitter worker. */
+export const kotlinSupport: LanguageSupport = {
+  language: "kotlin",
+  analyzerId: "kotlin-worker",
+  grammarFile: "tree-sitter-kotlin.wasm",
+  v8Flags: ["--liftoff-only"],
+  separator: ".",
+  routeDetection: "kotlin-spring-annotation-and-ktor-dsl-routes",
+  unsupportedConstructs: KOTLIN_UNSUPPORTED_CONSTRUCTS,
+  outline: outlineKotlin,
+};

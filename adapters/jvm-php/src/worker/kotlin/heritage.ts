@@ -1,0 +1,52 @@
+/**
+ * Supertypes of a class-like declaration, from its `delegation_specifiers`. A constructor call
+ * (`Base(args)`) names the superclass: INHERITS. A bare type is a class or an interface and is left
+ * to the target (`AUTO`) unless the owner is an interface, whose supertypes are always interfaces
+ * (INHERITS). `Foo by expr` is a delegation, not proof of the relation: IMPLEMENTS, heuristic.
+ */
+import type { HeritageDecl, TreeNodeLike } from "../types.js";
+import { kids, kidOfType, startLine, typeNameOf } from "./shapes.js";
+
+/** Most supertypes read from one declaration. */
+const MAX_SUPERTYPES = 256;
+
+/** What `readHeritage` found. */
+export interface Heritage {
+  readonly decls: HeritageDecl[];
+  /** Supertype names as written, in order. */
+  readonly names: string[];
+}
+
+function specifierTarget(specifier: TreeNodeLike, owner: string, ownerIsInterface: boolean): { readonly name: string; readonly decl: HeritageDecl } | undefined {
+  const line = startLine(specifier);
+  const invocation = kidOfType(specifier, ["constructor_invocation"], 4);
+  if (invocation !== undefined) {
+    const name = typeNameOf(kidOfType(invocation, ["user_type"], 4));
+    return name === undefined ? undefined : { name, decl: { owner, edge: "INHERITS", target: name, line } };
+  }
+  const delegation = kidOfType(specifier, ["explicit_delegation"], 4);
+  if (delegation !== undefined) {
+    const name = typeNameOf(kidOfType(delegation, ["user_type", "nullable_type"], 4));
+    return name === undefined ? undefined : { name, decl: { owner, edge: "IMPLEMENTS", target: name, heuristic: true, line } };
+  }
+  const name = typeNameOf(kidOfType(specifier, ["user_type", "nullable_type"], 4));
+  if (name === undefined) return undefined;
+  return { name, decl: { owner, edge: ownerIsInterface ? "INHERITS" : "AUTO", target: name, line } };
+}
+
+/** The supertypes declared by the `delegation_specifiers` of `declaration` (a class, object or companion node). */
+export function readHeritage(declaration: TreeNodeLike, owner: string, ownerIsInterface: boolean): Heritage {
+  const list = kidOfType(declaration, ["delegation_specifiers"], 12);
+  const decls: HeritageDecl[] = [];
+  const names: string[] = [];
+  if (list === undefined) return { decls, names };
+  for (const specifier of kids(list, MAX_SUPERTYPES * 2)) {
+    if (specifier.type !== "delegation_specifier") continue;
+    const found = specifierTarget(specifier, owner, ownerIsInterface);
+    if (found === undefined) continue;
+    decls.push(found.decl);
+    names.push(found.name);
+    if (decls.length >= MAX_SUPERTYPES) break;
+  }
+  return { decls, names };
+}

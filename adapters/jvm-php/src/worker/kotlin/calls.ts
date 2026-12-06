@@ -1,0 +1,325 @@
+/**
+ * Call sites. A `call_expression` has the callee first and then optional type arguments, value
+ * arguments and trailing lambdas; a trailing lambda after arguments makes an outer `call_expression`
+ * whose first child is the inner call. The receiver of a call is read as written and settled when the
+ * whole file is known: a variable or field with a declared type gives a typed receiver, an upper-case
+ * name a type, anything else an unknown receiver. No type is inferred.
+ */
+import { boundedName } from "../names.js";
+import type { CallReceiver, CallSite, TreeCursorLike, TreeNodeLike } from "../types.js";
+import { builderFromInner, builderFromString, lambdaOf, recordBuilder, type Builder } from "./tests.js";
+import { handleRouteCall, type RouteCallShape } from "./routes.js";
+import type { Frame, KotlinState, PendingCall, RawReceiver, TypeScope } from "./state.js";
+import { endLine, kidOfType, kids, looksLikeType, nameOf, startLine, unquote } from "./shapes.js";
+
+/** Longest callee text that is read from the tree; longer callees are named by their last member. */
+const MAX_CALLEE_SOURCE = 400;
+/** Most identifiers of a dotted receiver chain that are read. */
+const MAX_CHAIN = 8;
+/** Most arguments that are counted; more make the count unknown. */
+const MAX_COUNTED_ARGUMENTS = 512;
+
+/** The parts of a call expression. */
+interface CallShape {
+  readonly node: TreeNodeLike;
+  /** The callee: an identifier, a navigation expression, a string literal or something else. */
+  readonly head: TreeNodeLike;
+  readonly args: TreeNodeLike | undefined;
+  readonly lambdas: TreeNodeLike[];
+  /** The inner call when this node only attaches trailing lambdas to it. */
+  readonly inner: TreeNodeLike | undefined;
+}
+
+function callShape(node: TreeNodeLike): CallShape | undefined {
+  const parts = kids(node, 12);
+  const first = parts[0];
+  if (first === undefined) return undefined;
+  const args = parts.find((part) => part.type === "value_arguments");
+  const lambdas = parts.filter((part) => part.type === "annotated_lambda");
+  if (first.type !== "call_expression") return { node, head: first, args, lambdas, inner: undefined };
+  // `f(1) { }` and `f(1)(2)`: only the first form is a trailing lambda of the inner call.
+  if (args !== undefined || lambdas.length === 0) return undefined;
+  const innerParts = kids(first, 6);
+  const innerHead = innerParts[0];
+  if (innerHead === undefined) return undefined;
+  return { node, head: innerHead, args: innerParts.find((part) => part.type === "value_arguments"), lambdas, inner: first };
+}
+
+function keyOf(node: TreeNodeLike): string {
+  return `${node.startIndex}:${node.endIndex}`;
+}
+
+/** The identifiers of `a.b.c` (at most `MAX_CHAIN`), or `undefined` when the chain has other parts. */
+function chainOf(node: TreeNodeLike): string[] | undefined {
+  const parts: string[] = [];
+  let current: TreeNodeLike | undefined = node;
+  for (let hops = 0; current !== undefined && hops <= MAX_CHAIN; hops += 1) {
+    if (current.type === "identifier") {
+      parts.push(unquote(current.text));
+      return parts.reverse();
+    }
+    if (current.type !== "navigation_expression") return undefined;
+    const children = kids(current, 4);
+    const last = children[children.length - 1];
+    if (last?.type !== "identifier") return undefined;
+    parts.push(unquote(last.text));
+    current = children[0];
+  }
+  return undefined;
+}
+
+function rawReceiver(expression: TreeNodeLike | undefined): RawReceiver {
+  const unknown: RawReceiver = { kind: "ready", receiver: { kind: "unknown" } };
+  if (expression === undefined) return unknown;
+  switch (expression.type) {
+    case "this_expression":
+      return { kind: "ready", receiver: { kind: "self" } };
+    case "super_expression":
+      return { kind: "ready", receiver: { kind: "super" } };
+    case "identifier":
+      return { kind: "variable", name: unquote(expression.text) };
+    case "call_expression": {
+      // `Type(...).member()` and `Outer.Type(...).member()`: the receiver is an instance of the constructed type.
+      const callee = expression.child(0);
+      const chain = callee === null ? undefined : chainOf(callee);
+      const last = chain?.[chain.length - 1];
+      return chain !== undefined && last !== undefined && looksLikeType(last)
+        ? { kind: "ready", receiver: { kind: "typed", typeName: boundedName(chain.join(".")) } }
+        : unknown;
+    }
+    case "unary_expression": {
+      const argument = expression.childForFieldName("argument");
+      return argument?.type === "identifier" && expression.childForFieldName("operator")?.type === "!!"
+        ? { kind: "variable", name: unquote(argument.text) }
+        : unknown;
+    }
+    case "navigation_expression": {
+      const children = kids(expression, 4);
+      const last = children[children.length - 1];
+      if (children[0]?.type === "this_expression" && last?.type === "identifier") return { kind: "thisField", name: unquote(last.text) };
+      const chain = chainOf(expression);
+      return chain === undefined || chain[0] === undefined ? unknown : { kind: "qualified", root: chain[0], text: chain.join(".") };
+    }
+    default:
+      return unknown;
+  }
+}
+
+function countArguments(args: TreeNodeLike | undefined, lambdas: number): number {
+  if (args === undefined) return lambdas;
+  if (args.childCount > MAX_COUNTED_ARGUMENTS) return -1;
+  let count = 0;
+  for (const part of kids(args, MAX_COUNTED_ARGUMENTS)) {
+    if (part.type !== "value_argument") continue;
+    if (kidOfType(part, ["spread_expression"], 4) !== undefined) return -1;
+    count += 1;
+  }
+  return count + lambdas;
+}
+
+/** Receivers that are literals: a call on one never resolves to a declaration of the request. */
+const LITERAL_RECEIVERS: ReadonlySet<string> = new Set([
+  "string_literal",
+  "multiline_string_literal",
+  "number_literal",
+  "boolean_literal",
+  "character_literal",
+  "collection_literal",
+]);
+
+/** The callee as written: the dotted chain when it is one, otherwise only the member name. */
+function calleeText(head: TreeNodeLike, name: string): string {
+  const chain = head.endIndex - head.startIndex <= MAX_CALLEE_SOURCE ? chainOf(head) : undefined;
+  return boundedName(chain === undefined ? `...${name}` : chain.join("."));
+}
+
+function builderOf(state: KotlinState, shape: CallShape): { readonly builder: Builder; readonly lambda: TreeNodeLike } | undefined {
+  if (state.suite === undefined) return undefined;
+  const last = shape.lambdas[shape.lambdas.length - 1];
+  const lambda = last === undefined ? undefined : lambdaOf(last);
+  if (lambda === undefined) return undefined;
+  const builder = shape.inner !== undefined ? builderFromInner(shape.inner) : shape.head.type === "string_literal" ? builderFromString(shape.head) : undefined;
+  return builder === undefined ? undefined : { builder, lambda };
+}
+
+/** Handles a `call_expression` node: builders and routes are consumed, every other call becomes a call site. */
+export function handleCall(state: KotlinState, cursor: TreeCursorLike): void {
+  const node = cursor.currentNode;
+  const nodeKey = keyOf(node);
+  const extraLambdas = state.trailing.get(nodeKey) ?? 0;
+  state.trailing.delete(nodeKey);
+  const shape = callShape(node);
+  if (shape === undefined) return;
+  const innerKey = shape.inner === undefined ? undefined : keyOf(shape.inner);
+  if (innerKey !== undefined) {
+    const found = builderOf(state, shape);
+    if (found !== undefined && recordBuilder(state, found.builder, found.lambda, node)) {
+      state.consumed.add(innerKey);
+      return;
+    }
+    const last = shape.lambdas[shape.lambdas.length - 1];
+    const routeShape: RouteCallShape = {
+      node,
+      head: shape.head,
+      args: shape.args,
+      lambda: last === undefined ? undefined : lambdaOf(last),
+      lambdaCount: shape.lambdas.length,
+    };
+    if (handleRouteCall(state, routeShape)) {
+      state.consumed.add(innerKey);
+      return;
+    }
+    state.trailing.set(innerKey, shape.lambdas.length);
+    return;
+  }
+  if (state.consumed.delete(nodeKey)) return;
+  const found = builderOf(state, shape);
+  if (found !== undefined && recordBuilder(state, found.builder, found.lambda, node)) return;
+  const last = shape.lambdas[shape.lambdas.length - 1];
+  if (handleRouteCall(state, { node, head: shape.head, args: shape.args, lambda: last === undefined ? undefined : lambdaOf(last), lambdaCount: shape.lambdas.length })) return;
+  emitSite(state, shape, extraLambdas);
+}
+
+function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: RawReceiver): PendingCall {
+  return { site, raw, frame: state.top, type: state.currentType };
+}
+
+function emitSite(state: KotlinState, shape: CallShape, extraLambdas: number): void {
+  const caller = state.caller();
+  if (caller === undefined) return;
+  const { head, node } = shape;
+  const arity = countArguments(shape.args, shape.lambdas.length + extraLambdas);
+  const span = { line: startLine(node), endLine: Math.max(startLine(node), endLine(shape.args ?? head)) };
+  if (head.type === "identifier") {
+    const name = nameOf(head) ?? head.text;
+    const form = looksLikeType(name) ? "construct" : "call";
+    state.calls.push(pendingCall(state, { caller, form, name, arity, text: name, ...span }, { kind: "ready", receiver: { kind: "none" } }));
+    return;
+  }
+  if (head.type !== "navigation_expression") return;
+  const parts = kids(head, 4);
+  const member = parts[parts.length - 1];
+  if (member?.type !== "identifier") return;
+  const name = nameOf(member) ?? member.text;
+  if (parts[0] !== undefined && LITERAL_RECEIVERS.has(parts[0].type)) return;
+  const text = calleeText(head, name);
+  if (looksLikeType(name)) {
+    const chain = chainOf(head);
+    if (chain !== undefined) {
+      state.calls.push(pendingCall(state, { caller, form: "construct", name: chain.join("."), arity, text, ...span }, { kind: "ready", receiver: { kind: "none" } }));
+      return;
+    }
+  }
+  state.calls.push(pendingCall(state, { caller, form: "call", name, arity, text, ...span }, rawReceiver(parts[0])));
+}
+
+/** `this(...)` and `super(...)` of a secondary constructor. */
+export function handleDelegationCall(state: KotlinState, node: TreeNodeLike): void {
+  const caller = state.caller();
+  const keyword = kids(node, 4).find((part) => !part.isNamed && (part.type === "this" || part.type === "super"));
+  if (caller === undefined || keyword === undefined) return;
+  const args = kidOfType(node, ["value_arguments"], 4);
+  const receiver: CallReceiver = { kind: keyword.type === "this" ? "self" : "super" };
+  state.calls.push(
+    pendingCall(
+      state,
+      { caller, form: "construct", name: keyword.type, arity: countArguments(args, 0), text: `${keyword.type}(...)`, line: startLine(node), endLine: Math.max(startLine(node), endLine(node)) },
+      { kind: "ready", receiver },
+    ),
+  );
+}
+
+/** Most enclosing scopes and types searched for a variable; deeper declarations are not found. */
+const MAX_SCOPE_HOPS = 256;
+const MAX_TYPE_HOPS = 32;
+
+interface Found {
+  readonly found: boolean;
+  readonly type: string | undefined;
+}
+
+const NOT_FOUND: Found = { found: false, type: undefined };
+
+/** A variable or parameter, looked up from the innermost scope outward. */
+function lookup(frame: Frame | undefined, name: string): Found {
+  let current = frame;
+  for (let hops = 0; current !== undefined && hops < MAX_SCOPE_HOPS; hops += 1) {
+    const vars = current.vars;
+    if (vars?.has(name) === true) return { found: true, type: vars.get(name) };
+    current = current.parent;
+  }
+  return NOT_FOUND;
+}
+
+/** A field of the enclosing type or of the types around it (`innermostOnly` for `this.name`). */
+function lookupField(type: TypeScope | undefined, name: string, innermostOnly = false): Found {
+  let current = type;
+  for (let hops = 0; current !== undefined && hops < MAX_TYPE_HOPS; hops += 1) {
+    if (current.fields.has(name)) return { found: true, type: current.fields.get(name) };
+    if (innermostOnly) break;
+    current = current.outer;
+  }
+  return NOT_FOUND;
+}
+
+/** Settles a pending receiver now that every variable and field of the file is known. */
+export function settleReceiver(pending: PendingCall): CallReceiver {
+  const raw = pending.raw;
+  const typed = (type: string | undefined): CallReceiver => (type === undefined ? { kind: "unknown" } : { kind: "typed", typeName: type });
+  switch (raw.kind) {
+    case "ready":
+      return raw.receiver;
+    case "variable": {
+      const local = lookup(pending.frame, raw.name);
+      if (local.found) return typed(local.type);
+      const field = lookupField(pending.type, raw.name);
+      if (field.found) return typed(field.type);
+      return looksLikeType(raw.name) ? { kind: "type", typeName: raw.name } : { kind: "unknown" };
+    }
+    case "thisField": {
+      const field = lookupField(pending.type, raw.name, true);
+      return field.found ? typed(field.type) : { kind: "unknown" };
+    }
+    case "qualified": {
+      if (lookup(pending.frame, raw.root).found || lookupField(pending.type, raw.root).found) return { kind: "unknown" };
+      const last = raw.text.slice(raw.text.lastIndexOf(".") + 1);
+      return looksLikeType(last) ? { kind: "type", typeName: raw.text } : { kind: "unknown" };
+    }
+  }
+}
+
+/** The companion of the type a receiver names, when the file declares both: `Holder.make()` calls `Holder.Companion.make`. */
+function throughCompanion(state: KotlinState, pending: PendingCall, typeName: string): string {
+  const lookupCompanion = (qualified: string): string | undefined => {
+    const companion = state.companions.get(qualified);
+    return companion === undefined ? undefined : `${typeName}.${companion}`;
+  };
+  let type = pending.type;
+  for (let hops = 0; type !== undefined && hops < MAX_TYPE_HOPS; hops += 1) {
+    const found = lookupCompanion(`${type.qualified}.${typeName}`);
+    if (found !== undefined) return found;
+    type = type.outer;
+  }
+  return lookupCompanion(state.namespace === "" ? typeName : `${state.namespace}.${typeName}`) ?? typeName;
+}
+
+/**
+ * Settles every pending call once the whole file is known: receivers get their declared types, a
+ * type receiver goes through the companion declared in the same file, and an upper-case call that
+ * names a function of this file (and no type of this file) is a call, not a constructor.
+ */
+export function settleCalls(state: KotlinState): CallSite[] {
+  const functions = new Set<string>();
+  const types = new Set<string>();
+  for (const { decl } of state.symbols) {
+    if (decl.kind === "Function") functions.add(decl.name);
+    else if (decl.kind === "Class" || decl.kind === "Interface") types.add(decl.name);
+  }
+  return state.calls.map((pending) => {
+    let receiver = settleReceiver(pending);
+    if (receiver.kind === "type") receiver = { kind: "type", typeName: throughCompanion(state, pending, receiver.typeName) };
+    const site = pending.site;
+    const isFunction = site.form === "construct" && receiver.kind === "none" && functions.has(site.name) && !types.has(site.name);
+    return { ...site, ...(isFunction ? { form: "call" as const } : {}), receiver };
+  });
+}

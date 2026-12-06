@@ -1,0 +1,273 @@
+/**
+ * What the Kotlin walk collects. The walk is one pass over the syntax tree; everything that needs
+ * the whole file (property types declared after their use, companion members, constructor versus
+ * function calls) is settled when the walk is over, from the records kept here.
+ *
+ * Every frame stores the context it inherits (who owns the calls, the enclosing type, the suite path,
+ * the route prefix) when it is opened, so reading the context costs the same at any nesting depth and
+ * a call site keeps one frame reference instead of a copy of the scope chain.
+ */
+import { CyclomaticCounter } from "../common/complexity.js";
+import type { SpringTypeContext } from "../java/spring-routes.js";
+import type {
+  CallReceiver,
+  CallSite,
+  HeritageDecl,
+  ImportDecl,
+  RouteDecl,
+  SourceFile,
+  SymbolDecl,
+  TestDecl,
+} from "../types.js";
+import { KOTLIN_DECISIONS } from "./complexity.js";
+
+/** Variables of one scope by name; `undefined` is a variable without a class type (or with two types). */
+export type Vars = Map<string, string | undefined>;
+
+/** A symbol under construction: its cyclomatic value is read from the counter when the walk ends. */
+export interface SymbolDraft {
+  readonly decl: SymbolDecl;
+  /** Counter body of the symbol; absent for a member without a body. */
+  readonly body: string | undefined;
+}
+
+/** A class-like declaration being walked. */
+export interface TypeScope {
+  readonly qualified: string;
+  readonly name: string;
+  readonly keyword: "class" | "interface" | "object" | "companion";
+  readonly span: { readonly startLine: number; readonly endLine: number };
+  /** Fields and constructor parameters by name. */
+  readonly fields: Vars;
+  /** The type this one is declared in. */
+  readonly outer: TypeScope | undefined;
+  /** Supertypes as written (generic arguments removed). */
+  readonly superNames: readonly string[];
+  /** True when the class has secondary constructors but no primary one. */
+  readonly secondaryOnly: boolean;
+  /** Spring controller context; absent for other types. */
+  readonly spring: SpringTypeContext | undefined;
+  /** Qualified name of the constructor symbol (types with the `class` keyword). */
+  readonly ctorName: string;
+  ctor: SymbolDraft | undefined;
+}
+
+/** Route registration context of a Ktor block. */
+export interface RouteScope {
+  readonly prefix: string;
+  /** True inside a `route` block that was skipped: nothing below it can be given a path. */
+  readonly blocked: boolean;
+  readonly classification: "verified" | "heuristic";
+}
+
+export type FrameKind = "type" | "member" | "scope" | "anonymous" | "suppressed" | "suite" | "test";
+
+/** Who owns the calls made in a frame. */
+type Owner =
+  | { readonly kind: "none" }
+  | { readonly kind: "symbol"; readonly name: string }
+  /** Class-level code: the (possibly implicit) constructor of the type. */
+  | { readonly kind: "type"; readonly type: TypeScope };
+
+const NO_OWNER: Owner = { kind: "none" };
+/** Most warnings kept for one file (the response keeps fewer). */
+const MAX_WARNINGS = 256;
+
+/** One level of the lexical context: a type, a body, a lambda, a test builder. */
+export interface Frame {
+  readonly parent: Frame | undefined;
+  /** Walk depth of the node that opened the frame. */
+  readonly depth: number;
+  readonly kind: FrameKind;
+  /** Variables declared in this frame (created on the first declaration); a type frame holds its fields. */
+  vars: Vars | undefined;
+  /** The type of a `type` frame. */
+  readonly type: TypeScope | undefined;
+  readonly owner: Owner;
+  /** The nearest enclosing type, this frame's own type included. */
+  readonly enclosingType: TypeScope | undefined;
+  /** Suite path of the nearest Kotest suite or test; `undefined` outside a spec body. */
+  readonly suite: readonly string[] | undefined;
+  readonly route: RouteScope | undefined;
+  /** True when the frame entered a body of the complexity counter. */
+  readonly bodyOwned: boolean;
+}
+
+/** What `push` needs to open a frame. */
+export interface FrameSpec {
+  readonly depth: number;
+  readonly kind: FrameKind;
+  readonly vars?: Vars;
+  readonly type?: TypeScope;
+  /** Qualified name of the symbol that owns the calls of this frame (`member` and `test`). */
+  readonly caller?: string;
+  readonly suite?: readonly string[];
+  readonly route?: RouteScope;
+  /** Complexity counter body this frame enters. */
+  readonly body?: string;
+}
+
+/** What stands in front of a call, before variables and fields are looked up. */
+export type RawReceiver =
+  | { readonly kind: "ready"; readonly receiver: CallReceiver }
+  /** A plain name: a variable, a field, or a type. */
+  | { readonly kind: "variable"; readonly name: string }
+  /** `this.name`. */
+  | { readonly kind: "thisField"; readonly name: string }
+  /** `root.a.b`: a qualified type name, unless `root` is a variable. */
+  | { readonly kind: "qualified"; readonly root: string; readonly text: string };
+
+/** A call whose receiver is settled when the whole file is known. */
+export interface PendingCall {
+  readonly site: Omit<CallSite, "receiver">;
+  readonly raw: RawReceiver;
+  /** The innermost frame at the call; variables are looked up along its parents. */
+  readonly frame: Frame | undefined;
+  /** The innermost enclosing type at the call. */
+  readonly type: TypeScope | undefined;
+}
+
+/** A lambda that becomes a frame when the walk reaches it. */
+export interface PendingLambda {
+  readonly kind: "suite" | "test" | "route";
+  readonly caller?: string;
+  readonly suite?: readonly string[];
+  readonly route?: RouteScope;
+  /** Complexity counter body of a test lambda. */
+  readonly body?: string;
+}
+
+/** Records a variable; two different types for one name make the name untyped. */
+export function declareVar(vars: Vars, name: string, typeName: string | undefined): void {
+  if (vars.has(name) && vars.get(name) !== typeName) vars.set(name, undefined);
+  else vars.set(name, typeName);
+}
+
+/** The state of one file's walk. */
+export class KotlinState {
+  namespace = "";
+  readonly symbols: SymbolDraft[] = [];
+  readonly imports: ImportDecl[] = [];
+  readonly heritage: HeritageDecl[] = [];
+  readonly calls: PendingCall[] = [];
+  readonly tests: TestDecl[] = [];
+  readonly routes: RouteDecl[] = [];
+  readonly warnings: string[] = [];
+  readonly references = new Set<string>();
+  readonly counter = new CyclomaticCounter(KOTLIN_DECISIONS);
+  readonly frames: Frame[] = [];
+  /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
+  readonly kinds: string[] = [];
+  /** Lambdas that open a frame, by the start offset of the `lambda_literal`. */
+  readonly pendingLambdas = new Map<number, PendingLambda>();
+  /** Inner `call_expression`s that a trailing lambda belongs to, by `start:end`, with the lambda count. */
+  readonly trailing = new Map<string, number>();
+  /** Inner calls that are the head of a recognized builder (test or route): no call site for them. */
+  readonly consumed = new Set<string>();
+  /** Companion name by the qualified name of its outer type. */
+  readonly companions = new Map<string, string>();
+
+  constructor(readonly file: SourceFile) {}
+
+  get top(): Frame | undefined {
+    return this.frames[this.frames.length - 1];
+  }
+
+  /** Adds a warning unless the file already produced a very large number of them. */
+  warn(text: string): void {
+    if (this.warnings.length < MAX_WARNINGS && !this.warnings.includes(text)) this.warnings.push(text);
+  }
+
+  /** The innermost type scope. */
+  get currentType(): TypeScope | undefined {
+    return this.top?.enclosingType;
+  }
+
+  /** The suite path of the spec body the walk is in, or `undefined` outside one. */
+  get suite(): readonly string[] | undefined {
+    return this.top?.suite;
+  }
+
+  /** The Ktor route scope in force. */
+  routeScope(): RouteScope | undefined {
+    return this.top?.route;
+  }
+
+  /**
+   * The symbol that owns calls made here: the innermost function, constructor or test; the
+   * constructor of the enclosing class for class-level code; nothing inside accessors.
+   */
+  caller(): string | undefined {
+    const owner = this.top?.owner ?? NO_OWNER;
+    if (owner.kind === "symbol") return owner.name;
+    return owner.kind === "type" ? this.ensureConstructor(owner.type) : undefined;
+  }
+
+  /** Creates the implicit constructor of a class when class-level code needs an owner for its calls. */
+  private ensureConstructor(type: TypeScope): string | undefined {
+    if (type.ctor !== undefined) return type.ctorName;
+    if (type.keyword !== "class" || type.secondaryOnly) return undefined;
+    type.ctor = {
+      decl: {
+        kind: "Method",
+        qualifiedName: type.ctorName,
+        name: type.name,
+        parent: type.qualified,
+        span: type.span,
+        isConstructor: true,
+      },
+      body: type.ctorName,
+    };
+    this.symbols.push(type.ctor);
+    return type.ctorName;
+  }
+
+  /** Opens a frame; a frame with a complexity body enters it. */
+  push(spec: FrameSpec): void {
+    const parent = this.top;
+    const stops = spec.kind === "member" || spec.kind === "type" || spec.kind === "suppressed";
+    let owner: Owner = parent?.owner ?? NO_OWNER;
+    if (spec.kind === "suppressed") owner = NO_OWNER;
+    else if ((spec.kind === "member" || spec.kind === "test") && spec.caller !== undefined) owner = { kind: "symbol", name: spec.caller };
+    else if (spec.kind === "type" && spec.type !== undefined) owner = { kind: "type", type: spec.type };
+    const suite = spec.kind === "suite" || spec.kind === "test" ? (spec.suite ?? []) : stops ? undefined : parent?.suite;
+    if (spec.body !== undefined) this.counter.enter(spec.body);
+    this.frames.push({
+      parent,
+      depth: spec.depth,
+      kind: spec.kind,
+      vars: spec.vars,
+      type: spec.type,
+      owner,
+      enclosingType: spec.kind === "type" ? spec.type : parent?.enclosingType,
+      suite,
+      route: spec.route ?? (stops ? undefined : parent?.route),
+      bodyOwned: spec.body !== undefined,
+    });
+  }
+
+  /** Closes the frames that were opened at `depth`. */
+  popAt(depth: number): void {
+    for (;;) {
+      const frame = this.frames[this.frames.length - 1];
+      if (frame === undefined || frame.depth !== depth) return;
+      this.frames.pop();
+      if (frame.bodyOwned) this.counter.exit();
+    }
+  }
+
+  /** Closes every open frame (a walk cut by a budget leaves some open), keeping the counted bodies. */
+  closeAll(): void {
+    for (let frame = this.frames.pop(); frame !== undefined; frame = this.frames.pop()) {
+      if (frame.bodyOwned) this.counter.exit();
+    }
+  }
+
+  /** Declares a variable in the innermost frame. */
+  declare(name: string, typeName: string | undefined): void {
+    const frame = this.top;
+    if (frame === undefined) return;
+    frame.vars ??= new Map();
+    declareVar(frame.vars, name, typeName);
+  }
+}
