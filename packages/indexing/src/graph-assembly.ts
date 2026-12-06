@@ -2,6 +2,7 @@ import {
   canonicalJson,
   createEdge,
   evidenceId,
+  isContractNodeKind,
   nodeId,
   type Evidence,
   type GraphEdge,
@@ -258,7 +259,8 @@ export function addAdapterGraph(
 
 /**
  * Depo SymbolSearchStore destekliyorsa yayımlanan snapshot'ın hem sembol
- * hem `File` düğümlerini (yalnızca `Workspace` ve `UnknownExternal` hariç)
+ * hem `File` düğümlerini (`Workspace`, `UnknownExternal` ve sözleşme düğümleri hariç —
+ * sözleşmeler WP7b'de graf üzerinden tür ile okunur, sembol aramasına girmez)
  * `relativePath` bilgisiyle birlikte `symbol_fts` tablosuna yazar (LocAgent FTS5).
  */
 export function indexPublishedSymbols(
@@ -268,7 +270,11 @@ export function indexPublishedSymbols(
   if (!isSymbolSearchStore(repository)) return;
   const symbolEntries: SymbolIndexEntry[] = [];
   for (const node of snapshot.nodes) {
-    if (node.kind === "Workspace" || node.kind === "UnknownExternal") {
+    if (
+      node.kind === "Workspace" ||
+      node.kind === "UnknownExternal" ||
+      isContractNodeKind(node.kind)
+    ) {
       continue;
     }
     symbolEntries.push({

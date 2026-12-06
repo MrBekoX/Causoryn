@@ -42,6 +42,7 @@ import {
   TS_ADAPTER_VERSION,
   analyzeTypeScriptProgram,
 } from "@causoryn/adapter-typescript";
+import { contractIndexingPort } from "@causoryn/contracts";
 import type {
   IndexedAdapterInfo,
   IndexingAdaptersPort,
@@ -169,6 +170,8 @@ export function createDefaultIndexingAdapters(): IndexingAdaptersPort {
       defaultWorkerDir,
       analyzeWorkspace: analyzeRustWorkspace,
     },
+    // Index-time contract discovery (WP7b): spec files become contract nodes and edges.
+    contracts: contractIndexingPort,
   };
 }
 

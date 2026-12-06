@@ -79,6 +79,16 @@ import {
  */
 export const ANALYZER_FINGERPRINT_SCHEMA_VERSION = "fp4";
 
+/**
+ * Index-time derived layers that shape the published graph without being a language adapter,
+ * named in the trailing `derive=` fingerprint segment as `+`-joined, sorted tokens. A layer that
+ * is added or whose output changes gets a new token (or a bumped number), so a snapshot and the
+ * file facts written without it are replaced instead of reused. `contracts1`: contract nodes and
+ * PRODUCES_CONTRACT / CONSUMES_CONTRACT edges discovered from spec files at index time (WP7b).
+ * The schema version stays `fp4`: it has not shipped yet.
+ */
+export const DERIVED_LAYER_TOKENS: readonly string[] = ["contracts1"];
+
 /** Worker'ın yüklediği tek ref-pack kaydı (ReferenceResolver.cs:144). */
 export interface RoslynRefPackEntry {
   readonly pack: string;
@@ -446,6 +456,9 @@ export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): strin
       })}`,
     );
   }
+  // Always last: the derived layers that run after the language adapters. isFingerprintCurrent
+  // compares it (it is not a run-state segment).
+  segments.push(`derive=${[...DERIVED_LAYER_TOKENS].sort().join("+")}`);
   return segments.join("|");
 }
 

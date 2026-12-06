@@ -7,6 +7,7 @@ import {
   type AdapterDispatchContext,
 } from "./adapter-dispatch.js";
 import type { BuildPublisher } from "./build-publisher.js";
+import { runContractLayer } from "./contract-layer.js";
 import { mergeFileFactOutputs, partitionAdapterOutputByFile } from "./file-facts.js";
 import { addAdapterGraph } from "./graph-assembly.js";
 import { runIncrementalTsLanguage } from "./incremental-ts.js";
@@ -202,6 +203,19 @@ export async function tryRunIncrementalPipelineAsync(input: {
       message: `Processed ${spec.lang} files`,
     });
   }
+
+  // 3) Index-time contract discovery (WP7b). Derived data: it is recomputed from the inventory and
+  // the merged adapter nodes on every build, so it is never part of the per-file fact cache.
+  const contractOutput = runContractLayer(
+    {
+      contracts: dispatch.adapters.contracts,
+      workspaceId: publisher.workspaceId,
+      entries: prepared.entries,
+      nodeSets: adapterOutputs.map((output) => output.nodes),
+    },
+    { warnings, diagnostics, pathlessByLanguage },
+  );
+  if (contractOutput !== undefined) adapterOutputs.push(contractOutput);
 
   const contentHashByPath = new Map<string, string>(
     prepared.entries.map((entry) => [entry.relativePath, entry.contentHash]),
