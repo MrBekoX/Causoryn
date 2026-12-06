@@ -1,0 +1,263 @@
+/**
+ * One analysis request: phase A parses every file with the language runtime and extracts its
+ * outline, phase B (assemble.ts) resolves the outlines into facts. File-level problems become
+ * diagnostics, never error responses. Files are processed in path order, so the response does not
+ * depend on the order they were sent in.
+ */
+import { assembleFacts, settingsOf } from "./assemble.js";
+import type { BuiltResponse } from "./facts.js";
+import { ResponseBuilder } from "./facts.js";
+import { MAX_OUTLINE_ITEMS, type WorkerLimits } from "./limits.js";
+import { boundedName, boundedQualifiedName } from "./names.js";
+import type { ParserRuntime } from "./runtime.js";
+import type { LanguageSupport, OutlineFile, SourceFile } from "./types.js";
+import { newWalkLimits } from "./walk.js";
+import type { AnalyzeRequest } from "./validate.js";
+
+const bound = (text: string): string => boundedQualifiedName(text);
+/** Short free text (framework, verb) and warnings are bounded like names, with their own limits. */
+const boundLabel = (text: string): string => boundedName(text, 64);
+const boundWarning = (text: string): string => boundedName(text, 1_000);
+const boundOptional = (text: string | undefined): string | undefined => (text === undefined ? undefined : bound(text));
+const spread = <K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> =>
+  value === undefined ? {} : ({ [key]: value } as Record<K, string>);
+
+/** An outline whose names are bounded and whose size is within the request allowance. */
+export interface BoundedOutline {
+  readonly outline: OutlineFile;
+  /** Items kept (all arrays together). */
+  readonly used: number;
+  /** True when items were dropped to stay within the allowance. */
+  readonly cut: boolean;
+}
+
+/**
+ * Keeps at most `allowance` items of an outline, in the order of their value for the graph
+ * (declarations first, references last), and bounds every name. Names in an outline come from
+ * source text: whatever a language support did, every name that reaches the graph is bounded here,
+ * consistently across all fields, so lookups still match.
+ */
+export function boundOutline(outline: OutlineFile, allowance: number): BoundedOutline {
+  const total = Math.max(0, allowance);
+  let remaining = total;
+  let cut = false;
+  const take = <T>(items: readonly T[]): T[] => {
+    const kept = items.slice(0, remaining);
+    if (kept.length < items.length) cut = true;
+    remaining -= kept.length;
+    return kept;
+  };
+  const symbols = take(outline.symbols);
+  const heritage = take(outline.heritage);
+  const imports = take(outline.imports);
+  const tests = take(outline.tests);
+  const routes = take(outline.routes);
+  const callSites = take(outline.callSites);
+  const referencedNames = take(outline.referencedNames);
+  const trimmed = { ...outline, symbols, heritage, imports, tests, routes, callSites, referencedNames };
+  return { outline: boundNames(trimmed), used: total - remaining, cut };
+}
+
+function boundNames(outline: OutlineFile): OutlineFile {
+  return {
+    ...outline,
+    namespace: bound(outline.namespace),
+    symbols: outline.symbols.map((symbol) => ({
+      ...symbol,
+      qualifiedName: bound(symbol.qualifiedName),
+      name: bound(symbol.name),
+      ...spread("parent", boundOptional(symbol.parent)),
+      ...spread("namespace", boundOptional(symbol.namespace)),
+    })),
+    imports: outline.imports.map((decl) => ({
+      ...decl,
+      target: bound(decl.target),
+      ...spread("member", boundOptional(decl.member)),
+      ...spread("alias", boundOptional(decl.alias)),
+    })),
+    heritage: outline.heritage.map((decl) => ({ ...decl, owner: bound(decl.owner), target: bound(decl.target) })),
+    callSites: outline.callSites.map((site) => ({
+      ...site,
+      caller: bound(site.caller),
+      name: bound(site.name),
+      text: bound(site.text),
+      receiver:
+        site.receiver.kind === "type" || site.receiver.kind === "typed"
+          ? { kind: site.receiver.kind, typeName: bound(site.receiver.typeName) }
+          : site.receiver,
+    })),
+    tests: outline.tests.map((test) => ({
+      ...test,
+      qualifiedName: bound(test.qualifiedName),
+      name: bound(test.name),
+      framework: boundLabel(test.framework),
+      ...spread("parent", boundOptional(test.parent)),
+      ...(test.requiresBase === undefined
+        ? {}
+        : { requiresBase: { owner: bound(test.requiresBase.owner), baseNames: test.requiresBase.baseNames.map(bound) } }),
+    })),
+    routes: outline.routes.map((route) => {
+      const { handler, ...unbound } = route;
+      const rest = { ...unbound, verb: boundLabel(route.verb), framework: boundLabel(route.framework) };
+      if (handler === undefined) return rest;
+      return {
+        ...rest,
+        handler:
+          handler.kind === "symbol"
+            ? { kind: "symbol" as const, qualifiedName: bound(handler.qualifiedName) }
+            : { kind: "member" as const, typeName: bound(handler.typeName), member: bound(handler.member) },
+      };
+    }),
+    referencedNames: outline.referencedNames.map(bound),
+    warnings: outline.warnings.map(boundWarning),
+  };
+}
+
+/** Everything one analysis needs. */
+export interface AnalyzeContext {
+  readonly support: LanguageSupport;
+  readonly runtime: ParserRuntime;
+  readonly limits: WorkerLimits;
+  readonly analyzerVersion: string;
+  readonly maxResponseBytes: number;
+  /** Items of all outlines of the request that are kept (see boundOutline); defaults to the protocol limit. */
+  readonly maxOutlineItems?: number;
+  readonly log: (message: string) => void;
+}
+
+function emptyOutline(file: SourceFile, language: LanguageSupport["language"]): OutlineFile {
+  return {
+    path: file.path,
+    language,
+    hash: file.hash,
+    namespace: "",
+    symbols: [],
+    imports: [],
+    heritage: [],
+    callSites: [],
+    tests: [],
+    routes: [],
+    referencedNames: [],
+    warnings: [],
+  };
+}
+
+/** Parses one file and extracts its outline, or reports why not. */
+function outlineFile(
+  context: AnalyzeContext,
+  builder: ResponseBuilder,
+  file: SourceFile,
+  allowance: number,
+): { readonly outline?: OutlineFile; readonly aborted?: boolean; readonly used?: number } {
+  const { runtime, support, limits } = context;
+  const bytes = Buffer.byteLength(file.content, "utf8");
+  const outcome = runtime.parse(file.content, bytes);
+  if (outcome.kind === "aborted") {
+    builder.addDiagnostic({
+      relativePath: file.path,
+      code: "PARSE_ABORTED",
+      message: "the parser ran out of memory while parsing this file, or an earlier file did; the file was not analyzed",
+      line: 0,
+    });
+    return { aborted: true };
+  }
+  if (outcome.kind === "budget") {
+    builder.addDiagnostic({
+      relativePath: file.path,
+      code: "PARSE_BUDGET_EXCEEDED",
+      message: `the parse was cancelled at byte offset ${outcome.offset} after ${outcome.ticks} progress callbacks (budget ${outcome.budget})`,
+      line: 0,
+    });
+    return {};
+  }
+  if (outcome.kind === "failed") {
+    builder.addDiagnostic({ relativePath: file.path, code: "ADAPTER_INTERNAL", message: "the parser failed on this file", line: 0 });
+    return {};
+  }
+  const tree = outcome.tree;
+  const walkLimits = newWalkLimits(limits.maxWalkDepth, limits.maxWalkWork);
+  let outline: OutlineFile | undefined;
+  try {
+    const cursor = tree.walk();
+    try {
+      outline = support.outline(cursor, file, walkLimits);
+    } finally {
+      cursor.delete();
+    }
+  } catch (error) {
+    context.log(`outline extraction failed (${error instanceof Error ? error.name : "unknown error"})`);
+    builder.addDiagnostic({
+      relativePath: file.path,
+      code: "ADAPTER_INTERNAL",
+      message: "the outline of this file could not be extracted",
+      line: 0,
+    });
+  } finally {
+    try {
+      tree.delete();
+    } catch {
+      // A module that aborted cannot free anything; the process is replaced by the host.
+    }
+  }
+  if (walkLimits.outcome.depthExceeded) {
+    builder.addDiagnostic({
+      relativePath: file.path,
+      code: "ADAPTER_INTERNAL",
+      message: `the syntax tree is deeper than ${walkLimits.maxDepth} levels; the deeper subtrees were skipped`,
+      line: 0,
+    });
+  }
+  if (walkLimits.outcome.workExceeded) {
+    builder.addDiagnostic({
+      relativePath: file.path,
+      code: "ADAPTER_INTERNAL",
+      message: `the walk budget of ${walkLimits.maxWork} nodes was spent; the rest of the file was skipped`,
+      line: 0,
+    });
+  }
+  if (outline === undefined) return {};
+  const bounded = boundOutline(outline, allowance);
+  if (bounded.cut) {
+    builder.addDiagnostic({
+      relativePath: file.path,
+      code: "ADAPTER_INTERNAL",
+      message: "the outline of this file was cut: the request's budget of analyzed declarations, imports and calls was spent",
+      line: 0,
+    });
+  }
+  return { outline: bounded.outline, used: bounded.used };
+}
+
+/** Analyzes a validated request and returns the response (never throws for file-level problems). */
+export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext): BuiltResponse {
+  const { support } = context;
+  const builder = new ResponseBuilder({
+    language: support.language,
+    analyzerId: support.analyzerId,
+    analyzerVersion: context.analyzerVersion,
+    routeDetection: support.routeDetection,
+    unsupportedConstructs: support.unsupportedConstructs,
+    maxResponseBytes: context.maxResponseBytes,
+  });
+  const outlines: OutlineFile[] = [];
+  let abortedPath: string | undefined;
+  let allowance = context.maxOutlineItems ?? MAX_OUTLINE_ITEMS;
+  for (const file of request.files) {
+    builder.addFileNode(file.path, file.hash);
+    if (request.skipPaths.has(file.path)) {
+      builder.addDiagnostic({
+        relativePath: file.path,
+        code: "FILE_SKIPPED",
+        message: "the file was listed in skipPaths and was not parsed",
+        line: 0,
+      });
+      continue;
+    }
+    const result = outlineFile(context, builder, file, allowance);
+    allowance -= result.used ?? 0;
+    if (result.aborted === true && abortedPath === undefined) abortedPath = file.path;
+    outlines.push(result.outline ?? emptyOutline(file, support.language));
+  }
+  assembleFacts(outlines, settingsOf(support), builder);
+  return builder.build(request.id, request.maxNodes, abortedPath);
+}

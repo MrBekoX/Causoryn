@@ -1,0 +1,283 @@
+/**
+ * Shapes shared by the worker core and the three language supports.
+ *
+ * A language support turns one parsed file into an `OutlineFile` (phase A, needs the parser). The
+ * language-neutral resolvers in `common/` then turn all outlines of a request into graph facts
+ * (phase B, pure JavaScript). The outline therefore carries everything a resolver needs and nothing
+ * that points back into the parse tree.
+ *
+ * Conventions for every field below:
+ * - Lines are 1-based and inclusive.
+ * - A qualified name is the name the node gets in the graph: types use `<namespace><separator><Outer.Inner>`
+ *   and members append `.<name>`. Declarations with the same qualified name in the same file merge.
+ * - Names that were written in the source ("as written") are passed on without resolution; the
+ *   resolvers bind them through the imports and the namespace of the file.
+ */
+
+/** The three languages this worker can host. */
+export type TreeSitterLanguage = "java" | "kotlin" | "php";
+
+/** One source file of a request. */
+export interface SourceFile {
+  /** Workspace-relative POSIX path. */
+  readonly path: string;
+  /** Full source text (valid Unicode). */
+  readonly content: string;
+  /** SHA-256 (64 hex digits) of the UTF-8 content. */
+  readonly hash: string;
+}
+
+/** A 1-based, inclusive line range. */
+export interface SourceSpan {
+  readonly startLine: number;
+  readonly endLine: number;
+}
+
+/** Graph kind of a declared symbol. A `Test` is a symbol that a `TestDecl` turned into a test. */
+export type SymbolKind = "Class" | "Interface" | "Function" | "Method";
+
+/** A declaration that becomes a graph node (Class, Interface, Function or Method). */
+export interface SymbolDecl {
+  /** Graph kind. Traits and enums are mapped by the language support (see the parity table). */
+  readonly kind: SymbolKind;
+  /** Graph qualified name, for example `com.shop.Order.total` or `App\Http\OrderController.show`. */
+  readonly qualifiedName: string;
+  /** Simple name (the last segment, without owner or namespace). */
+  readonly name: string;
+  /** Qualified name of the enclosing type; absent when the File contains the symbol directly. */
+  readonly parent?: string;
+  /** Declaration lines (modifiers and annotations included at the language's choice). */
+  readonly span: SourceSpan;
+  /** Largest accepted argument count (parameter count); absent when it is not known. */
+  readonly arity?: number;
+  /** Smallest accepted argument count (parameters without a default); defaults to `arity`. */
+  readonly minArity?: number;
+  /** True when the last parameter takes any number of arguments (varargs, `...$rest`). */
+  readonly variadic?: boolean;
+  /** True for constructors; `new Type(...)` resolves to one of them. */
+  readonly isConstructor?: boolean;
+  /** Cyclomatic complexity (`1 + decision points`); absent for symbols without a body. */
+  readonly cyclomatic?: number;
+  /** Overrides the namespace of the file for scope resolution (bracketed PHP namespaces). */
+  readonly namespace?: string;
+}
+
+/** How an import was written. */
+export type ImportForm =
+  /** A single type, function or constant: `import a.b.C`, `use A\B\C`, `use function A\f`. */
+  | "type"
+  /** All names of a namespace or package: `import a.b.*`. `target` is the namespace without `*`. */
+  | "wildcard"
+  /** Java `import static a.b.C.m` and `import static a.b.C.*`; `target` is the type, `member` the name or `*`. */
+  | "static"
+  /** PHP `require` or `include` of a file; `target` is the literal path. */
+  | "file";
+
+/** One import statement (group imports are expanded into one entry per name). */
+export interface ImportDecl {
+  readonly form: ImportForm;
+  /** Fully qualified name or path as written, without a leading separator and without the alias. */
+  readonly target: string;
+  /** Imported member for `static` imports (`*` for all); unused otherwise. */
+  readonly member?: string;
+  /** Local name given by `as`; absent when the last segment of `target` is the local name. */
+  readonly alias?: string;
+  /** True for a `file` import whose path is not a string literal. */
+  readonly dynamic?: boolean;
+  /** Source line of the statement. */
+  readonly line: number;
+}
+
+/** A `extends`, `implements` or trait-use clause. */
+export interface HeritageDecl {
+  /** Qualified name of the declaring class, interface or trait. */
+  readonly owner: string;
+  /**
+   * `INHERITS` or `IMPLEMENTS` when the syntax decides. `AUTO` when only the target decides (Kotlin
+   * bare supertype): an in-set interface is `IMPLEMENTS`, anything else is `INHERITS` and heuristic.
+   */
+  readonly edge: "INHERITS" | "IMPLEMENTS" | "AUTO";
+  /** Supertype as written, generic arguments removed. */
+  readonly target: string;
+  /** True when the language support knows the clause is only a guess (Kotlin `: Foo by x`). */
+  readonly heuristic?: boolean;
+  readonly line: number;
+}
+
+/** What stands in front of the method name of a call. */
+export type CallReceiver =
+  /** `foo()`: no receiver. */
+  | { readonly kind: "none" }
+  /** `this.foo()`, `$this->foo()`, `self::foo()`, `static::foo()`. */
+  | { readonly kind: "self" }
+  /** `super.foo()`, `parent::foo()`. */
+  | { readonly kind: "super" }
+  /** `TypeName.foo()` or `Type::foo()`: the receiver is a type name as written. */
+  | { readonly kind: "type"; readonly typeName: string }
+  /** A variable, field or parameter with an explicitly declared type, as written. */
+  | { readonly kind: "typed"; readonly typeName: string }
+  /** Anything else (untyped variable, call result, expression). */
+  | { readonly kind: "unknown" };
+
+/** One call expression inside a body. */
+export interface CallSite {
+  /** Qualified name of the Function, Method or Test whose body holds the call. */
+  readonly caller: string;
+  /** `call` for method and function calls, `construct` for `new T(...)`, `this(...)`, `super(...)`. */
+  readonly form: "call" | "construct";
+  /** Simple method or function name; for `construct` with a `none` receiver, the type as written. */
+  readonly name: string;
+  readonly receiver: CallReceiver;
+  /** Number of arguments; `-1` when it cannot be counted (spread). */
+  readonly arity: number;
+  /** The callee as written (`repo.save`, `$this->log`); names unresolved targets and rationales. */
+  readonly text: string;
+  readonly line: number;
+  readonly endLine: number;
+}
+
+/** A symbol that is a test. */
+export interface TestDecl {
+  /** Qualified name. For `replaces` tests it equals the qualified name of the method it replaces. */
+  readonly qualifiedName: string;
+  /** Display name of the test. */
+  readonly name: string;
+  /** Qualified name of the node that CONTAINS the test; absent for the File. */
+  readonly parent?: string;
+  readonly span: SourceSpan;
+  /** `junit5`, `junit4`, `testng`, `kotest`, `phpunit`, ... */
+  readonly framework: string;
+  /** `verified` when the framework evidence is proven, `heuristic` when it rests on a simple name. */
+  readonly classification: "verified" | "heuristic";
+  /** True when the test node replaces the Function or Method with the same qualified name. */
+  readonly replaces: boolean;
+  readonly cyclomatic?: number;
+  /**
+   * The test counts only when `owner` reaches one of `baseNames` through its supertypes. Supertypes are
+   * followed through the request for at most 16 hops. The check also accepts an external supertype
+   * whose resolved name equals one of `baseNames`.
+   */
+  readonly requiresBase?: { readonly owner: string; readonly baseNames: readonly string[] };
+}
+
+/** The handler a route points to. */
+export type RouteHandler =
+  /** A symbol declared in the same file (annotation on the handler). */
+  | { readonly kind: "symbol"; readonly qualifiedName: string }
+  /** `[Controller::class, 'method']`: a method of a type named as written in this file. */
+  | { readonly kind: "member"; readonly typeName: string; readonly member: string };
+
+/** One route registration. */
+export interface RouteDecl {
+  /** Upper-case HTTP verb (`GET`, `POST`, ..., or `ANY`). */
+  readonly verb: string;
+  /** Literal path; a leading `/` is added when missing. */
+  readonly path: string;
+  /** Absent for inline anonymous handlers (closures, lambdas): the endpoint is kept without ROUTES_TO. */
+  readonly handler?: RouteHandler;
+  /** `spring`, `jaxrs`, `laravel`, `symfony`, `ktor`, ... */
+  readonly framework: string;
+  /** `verified` only with import evidence of the framework; `heuristic` when it rests on a simple name. */
+  readonly classification: "verified" | "heuristic";
+  readonly line: number;
+  readonly endLine: number;
+}
+
+/** Everything the resolvers need to know about one parsed file. */
+export interface OutlineFile {
+  readonly path: string;
+  readonly language: TreeSitterLanguage;
+  /** SHA-256 (64 hex digits) of the UTF-8 content. */
+  readonly hash: string;
+  /** Package or namespace of the file; empty when there is none. */
+  readonly namespace: string;
+  readonly symbols: SymbolDecl[];
+  readonly imports: ImportDecl[];
+  readonly heritage: HeritageDecl[];
+  readonly callSites: CallSite[];
+  readonly tests: TestDecl[];
+  readonly routes: RouteDecl[];
+  /** Distinct simple identifiers in type or expression positions (never comments or strings), sorted. */
+  readonly referencedNames: string[];
+  /** Language-level warnings, plain English, without the file path (the worker adds it). */
+  readonly warnings: string[];
+}
+
+/** The part of a tree-sitter node a language support may use. `web-tree-sitter`'s `Node` satisfies it. */
+export interface TreeNodeLike {
+  readonly type: string;
+  readonly text: string;
+  readonly isNamed: boolean;
+  readonly hasError: boolean;
+  readonly startIndex: number;
+  readonly endIndex: number;
+  readonly startPosition: { readonly row: number; readonly column: number };
+  readonly endPosition: { readonly row: number; readonly column: number };
+  readonly childCount: number;
+  readonly namedChildCount: number;
+  child(index: number): TreeNodeLike | null;
+  namedChild(index: number): TreeNodeLike | null;
+  childForFieldName(fieldName: string): TreeNodeLike | null;
+}
+
+/** The part of a tree-sitter cursor the worker uses. `web-tree-sitter`'s `TreeCursor` satisfies it. */
+export interface TreeCursorLike {
+  readonly nodeType: string;
+  readonly nodeIsNamed: boolean;
+  readonly nodeIsMissing: boolean;
+  readonly currentFieldName: string | null;
+  readonly currentDepth: number;
+  readonly startIndex: number;
+  readonly endIndex: number;
+  readonly startPosition: { readonly row: number; readonly column: number };
+  readonly endPosition: { readonly row: number; readonly column: number };
+  readonly nodeText: string;
+  readonly currentNode: TreeNodeLike;
+  gotoFirstChild(): boolean;
+  gotoNextSibling(): boolean;
+  gotoParent(): boolean;
+}
+
+/** What a walk reports back; the worker turns it into per-file diagnostics. */
+export interface WalkOutcome {
+  /** Nodes visited so far (all walks of the file together). */
+  visited: number;
+  /** True when a subtree below the depth cap was skipped. */
+  depthExceeded: boolean;
+  /** True when the work budget stopped a walk. */
+  workExceeded: boolean;
+}
+
+/** Bounds of every walk over one file. A language support passes the same object to each walk it starts. */
+export interface WalkLimits {
+  /** Deepest node depth that is entered; deeper subtrees are skipped. */
+  readonly maxDepth: number;
+  /** Most nodes all walks of the file may visit; a walk stops when the budget is spent. */
+  readonly maxWork: number;
+  readonly outcome: WalkOutcome;
+}
+
+/** Support for one language: the grammar, the V8 flags of its process and the outline extraction. */
+export interface LanguageSupport {
+  readonly language: TreeSitterLanguage;
+  /** Evidence analyzer id and `worker.analyzerId`: `java-worker`, `kotlin-worker` or `php-worker`. */
+  readonly analyzerId: string;
+  /** File name of the grammar inside the assets directory, for example `tree-sitter-java.wasm`. */
+  readonly grammarFile: string;
+  /** V8 flags the host puts on the command line of this language's process (Kotlin: `--liftoff-only`). */
+  readonly v8Flags: readonly string[];
+  /** Separator between namespace segments: `.` for Java and Kotlin, `\` for PHP. */
+  readonly separator: "." | "\\";
+  /** True when a call to an unknown function in a namespace falls back to the global namespace (PHP). */
+  readonly globalFunctionFallback?: boolean;
+  /** `capabilities.routeDetection` of the response. */
+  readonly routeDetection: string;
+  /** `unsupportedConstructs` of the response; never guessed, pinned by tests. */
+  readonly unsupportedConstructs: readonly string[];
+  /**
+   * Extracts the outline of one parsed file with iterative walks (never recursion, never
+   * `node.children` on deep trees). `root` is a cursor on the root node. Every walk goes through
+   * `walkPreOrder` with `limits`, so the depth cap and the work budget apply.
+   */
+  outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): OutlineFile;
+}

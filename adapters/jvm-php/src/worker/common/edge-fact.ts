@@ -1,0 +1,49 @@
+/**
+ * Small builders the resolvers share: an `ast-span` edge fact for a source position, and the
+ * rationale text of an edge. Names that come from source text pass through `boundedName`.
+ */
+import type { Ambiguity, EdgeFact, EdgeKind, NodeRef, Resolution } from "../facts.js";
+import { boundedName } from "../names.js";
+import type { OutlineFile } from "../types.js";
+
+/** Where an edge is justified in the source. */
+export interface SourcePosition {
+  readonly file: OutlineFile;
+  readonly startLine: number;
+  readonly endLine: number;
+}
+
+/** `KIND: from -> to (resolution; detail).` with both names bounded. */
+export function rationaleOf(kind: EdgeKind, from: NodeRef, to: NodeRef, resolution: Resolution, detail: string): string {
+  return `${kind}: ${boundedName(from.qualifiedName)} -> ${boundedName(to.qualifiedName)} (${resolution}; ${detail}).`;
+}
+
+/** An edge fact whose evidence is the source span `position`. */
+export function edgeFact(
+  kind: EdgeKind,
+  from: NodeRef,
+  to: NodeRef,
+  resolution: Resolution,
+  position: SourcePosition,
+  detail: string,
+  options: { readonly ambiguity?: Ambiguity; readonly evidenceKind?: "ast-span" | "route-attribute" } = {},
+): EdgeFact {
+  return {
+    kind,
+    from,
+    to,
+    resolution,
+    evidenceKind: options.evidenceKind ?? "ast-span",
+    path: position.file.path,
+    sourceHash: position.file.hash,
+    startLine: position.startLine,
+    endLine: Math.max(position.startLine, position.endLine),
+    rationale: rationaleOf(kind, from, to, resolution, detail),
+    ...(options.ambiguity === undefined ? {} : { ambiguity: options.ambiguity }),
+  };
+}
+
+/** The UnknownExternal node a name outside the request is given. */
+export function externalRef(name: string): NodeRef {
+  return { kind: "UnknownExternal", qualifiedName: boundedName(name) };
+}

@@ -24,6 +24,7 @@ The host starts the worker as a child process. The command and arguments are fix
 | Permission model | `--permission` with read access to the worker directory only. Writing files, spawning processes, worker threads and native addons are denied (`ERR_ACCESS_DENIED`) while parsing keeps working. The permission model is a seat belt, not a sandbox: it does not cover the network on Node 24. The worker imports no network module. |
 | Environment | Allowlisted by the host (no secrets; `PATH` only as needed to start the runtime). |
 | Working directory | The worker directory. |
+| Assets directory | `<worker directory>/tree-sitter/`, a fixed name next to the worker bundle. It holds the runtime wasm (`web-tree-sitter.wasm`) and the grammar files (`tree-sitter-java.wasm`, `tree-sitter-kotlin.wasm`, `tree-sitter-php.wasm`). The worker finds it from the location of its own bundle (`import.meta.url`), never from an argument, an environment variable or the analyzed workspace, so the permission grant above (read access to the worker directory) covers it in a development tree and in an installed package alike. The build (`scripts/build-tree-sitter-worker.mjs`) copies the verified files there. |
 | Spawn | `shell: false`; arguments are passed as an array. |
 
 The worker reads no environment variable and no flag for its limits; the constants in section 3 are fixed. A test-only entry point may pass a smaller wasm memory limit to the same code path.
@@ -62,7 +63,7 @@ stderr <- [tree-sitter-worker] ...                                     (logs, no
 | `protocolVersion` | string | Optional. When present it must be `"1"`. |
 | `language` | string | Required. `"java"`, `"kotlin"` or `"php"`. It must equal the `--language` argument of the process, otherwise `INVALID_ARGUMENT`. A language that has no registered support in the worker is also answered with `INVALID_ARGUMENT`. |
 | `files` | array | Required, at least one entry. The in-memory source bag. |
-| `files[].path` | string | Required. Workspace-relative POSIX path. Absolute paths, drive letters, `\`, and empty, `.` or `..` segments are rejected. A path may appear only once. |
+| `files[].path` | string | Required. Workspace-relative POSIX path of at most 4,096 bytes. Absolute paths, drive letters, control or Unicode format characters, `\`, and empty, `.` or `..` segments are rejected. A path may appear only once. |
 | `files[].content` | string | Required. The full source text; it must be valid Unicode (a lone surrogate is rejected). |
 | `skipPaths` | array of strings | Optional. Request paths that get a `File` node and a `FILE_SKIPPED` diagnostic only; they are not parsed. Every entry must be one of the request's `files[].path` values. |
 | `maxNodes` | integer | Optional. The node budget of the response, `1..250000`; anything else is `INVALID_ARGUMENT`. Defaults to `MAX_RESPONSE_NODES`. |
@@ -82,6 +83,7 @@ All limits are fixed in protocol v1. Except for the last two rows they are deter
 | `MAX_RESPONSE_BYTES` | 40,000,000 bytes per response | Nodes, edges, evidence and warnings are charged at their serialized size. When the budget is spent nothing else is accepted (except one `File` node per file), and a `RESPONSE_TRUNCATED` diagnostic is added. |
 | `MAX_RESPONSE_LINE_BYTES` | 60,000,000 bytes per response line | A `LIMIT_EXCEEDED` line that echoes the request `id` replaces the response. |
 | Emission order | declarations, then `CALLS` and `TESTS`, then `IMPORTS`, `INHERITS` and `IMPLEMENTS` | Under a node or byte budget the later groups are cut first. The truncation diagnostic is last. |
+| Outline items | 1,500,000 per request (symbols, supertypes, imports, tests, routes, call sites and referenced names of all files together) | Files are processed in path order. The outline of the file that crosses the budget is cut (declarations are kept first, references last) and gets one `ADAPTER_INTERNAL` diagnostic; later files get no items. This bounds memory; the status is `partial`. |
 | Tree walk depth | 10,000 nodes deep | Every walk uses an explicit cursor stack and never recurses. A deeper subtree is skipped; the file keeps the facts found so far and gets one `ADAPTER_INTERNAL` diagnostic. The status is `partial`. |
 | Parse tick budget | `10,000 + bytes / 16` progress callbacks per file | A tick is one call of the parser's progress callback. The callback returns `true` past the budget, which cancels the parse. The file keeps its `File` node and gets `PARSE_BUDGET_EXCEEDED`. Typical source needs about one tick per 184 bytes, so the budget is about 11 times the typical ratio. The number of ticks does not depend on the wall clock. The value may be tightened by future measurements, never loosened without a test. |
 | Wasm linear memory | initial 512 pages (32 MiB), maximum 4,096 pages (256 MiB) | A memory abort is handled as described in section 6. |
@@ -175,6 +177,7 @@ With the 2,000,000-byte file cap and the 256 MiB wasm limit the measured data sa
 
 - `native/tree-sitter-worker/grammars.lock.json` pins, for the runtime and for each grammar, the version, the source URL, the SHA-256, the byte size and the licence. The three grammars are vendored under `native/tree-sitter-worker/grammars/`.
 - At build time the lock is embedded in the worker bundle. At run time the worker hashes each grammar file (and the runtime wasm) and compares it with the embedded lock before loading it.
+- Missing or unreadable asset files are an integrity failure too: the worker answers `GRAMMAR_INTEGRITY_FAILED`, and its message names the file, never an install path.
 - Grammar and runtime files are loaded from bytes only (`Parser.init({ wasmBinary })` and `Language.load(Uint8Array)`). Nothing is loaded from a URL or from a path chosen by the analyzed workspace, and the worker makes no network call.
 - The runtime accepts grammars whose language ABI is in the window 13 to 15. The vendored grammars are ABI 14 (Java, Kotlin) and 15 (PHP).
 - Grammar files are untrusted downloaded data until their hash matches the lock: they are executed only by the WebAssembly engine.

@@ -1,0 +1,105 @@
+/**
+ * Phase B of an analysis: turns the outlines of all files of a request into graph facts, in pure
+ * JavaScript, with no parser. The emission order is the response budget priority: declarations and
+ * CONTAINS, routes, CALLS and TESTS, then IMPORTS, INHERITS and IMPLEMENTS.
+ */
+import { edgeFact } from "./common/edge-fact.js";
+import { Hierarchy, emitHeritageEdges } from "./common/hierarchy.js";
+import { emitImportEdges } from "./common/imports.js";
+import { CallResolver } from "./common/resolve-calls.js";
+import { emitRoutes } from "./common/routes.js";
+import { SymbolIndex, type ResolverSettings, type SymbolEntry } from "./common/symbols.js";
+import { TestsEdgeEmitter, acceptTests, type AcceptedTest } from "./common/tests.js";
+import type { NodeRef, ResponseBuilder } from "./facts.js";
+import type { LanguageSupport, OutlineFile } from "./types.js";
+
+export type { ResolverSettings } from "./common/symbols.js";
+
+/** The resolver settings a language support asks for. */
+export function settingsOf(support: LanguageSupport): ResolverSettings {
+  return { separator: support.separator, globalFunctionFallback: support.globalFunctionFallback ?? false };
+}
+
+function fileRef(file: OutlineFile): NodeRef {
+  return { kind: "File", qualifiedName: file.path, relativePath: file.path };
+}
+
+function emitDeclarations(index: SymbolIndex, builder: ResponseBuilder, accepted: readonly AcceptedTest[]): void {
+  const testByKey = new Map<string, AcceptedTest>();
+  for (const item of accepted) testByKey.set(`${item.file.path}\u0000${item.test.qualifiedName}`, item);
+  const cyclomaticOf = new Map<string, number>();
+  for (const file of index.files) {
+    for (const symbol of file.symbols) {
+      if (symbol.cyclomatic !== undefined && !cyclomaticOf.has(`${file.path}\u0000${symbol.qualifiedName}`)) {
+        cyclomaticOf.set(`${file.path}\u0000${symbol.qualifiedName}`, symbol.cyclomatic);
+      }
+    }
+  }
+
+  const contain = (file: OutlineFile, parent: string | undefined, entry: SymbolEntry, span: { startLine: number; endLine: number }): void => {
+    const owner = parent === undefined ? undefined : index.entryOf(file.path, parent);
+    const from = owner === undefined ? fileRef(file) : index.refOf(owner);
+    builder.addEdge(
+      edgeFact("CONTAINS", from, index.refOf(entry), "verified", { file, ...span }, "declaration inside its container"),
+    );
+  };
+
+  for (const file of index.files) {
+    builder.addFileNode(file.path, file.hash);
+  }
+  for (const file of index.files) {
+    for (const symbol of file.symbols) {
+      const key = `${file.path}\u0000${symbol.qualifiedName}`;
+      const entry = index.entryOf(file.path, symbol.qualifiedName);
+      if (entry === undefined) continue;
+      if (testByKey.has(key)) continue;
+      builder.addNode({
+        kind: symbol.kind,
+        qualifiedName: symbol.qualifiedName,
+        relativePath: file.path,
+        span: symbol.span,
+        attributes: symbol.cyclomatic === undefined ? {} : { cyclomatic: symbol.cyclomatic },
+      });
+      contain(file, symbol.parent, entry, symbol.span);
+    }
+    for (const { file: owner, test } of accepted) {
+      if (owner !== file) continue;
+      const entry = index.entryOf(file.path, test.qualifiedName);
+      if (entry === undefined) continue;
+      const cyclomatic = test.cyclomatic ?? cyclomaticOf.get(`${file.path}\u0000${test.qualifiedName}`);
+      builder.addNode({
+        kind: "Test",
+        qualifiedName: test.qualifiedName,
+        relativePath: file.path,
+        span: test.span,
+        attributes: { framework: test.framework, ...(cyclomatic === undefined ? {} : { cyclomatic }) },
+      });
+      contain(file, test.parent, entry, test.span);
+    }
+  }
+}
+
+/**
+ * Emits every fact of the request into `builder`. The outlines may arrive in any order: they are
+ * processed in path order, so the result does not depend on it.
+ */
+export function assembleFacts(outlines: readonly OutlineFile[], settings: ResolverSettings, builder: ResponseBuilder): void {
+  const index = new SymbolIndex(outlines, settings);
+  const hierarchy = new Hierarchy(index);
+  const accepted = acceptTests(index, hierarchy);
+  index.registerTests(accepted);
+
+  emitDeclarations(index, builder, accepted);
+  for (const file of index.files) {
+    for (const warning of file.warnings) builder.addWarning(`${file.path}: ${warning}`);
+  }
+  emitRoutes(index, hierarchy, builder);
+  const testEdges = new TestsEdgeEmitter(index, builder, accepted);
+  new CallResolver(index, hierarchy).resolveEach((call) => {
+    builder.addEdge(call.fact);
+    testEdges.visit(call);
+    return !builder.isTruncated;
+  });
+  emitImportEdges(index, builder);
+  emitHeritageEdges(index, builder);
+}

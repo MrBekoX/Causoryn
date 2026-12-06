@@ -1,0 +1,303 @@
+/**
+ * The symbol index of one request and the name scoping rules that are the same in every language:
+ * which declarations exist, which names a file can see through its imports and its namespace, and
+ * which type a written name stands for. Everything is derived from outlines, in pure JavaScript.
+ */
+import type { NodeKind, NodeRef } from "../facts.js";
+import type { ImportDecl, OutlineFile, SymbolDecl, TestDecl } from "../types.js";
+
+/** Bound of the memo of bound type names; it is cleared when it is full. */
+const MAX_TYPE_NAME_CACHE = 200_000;
+
+/** Language settings the resolvers need. */
+export interface ResolverSettings {
+  /** Separator between namespace segments. */
+  readonly separator: "." | "\\";
+  /** True when an unknown function in a namespace is looked up in the global namespace (PHP). */
+  readonly globalFunctionFallback: boolean;
+}
+
+/** A declaration together with the file it is in. */
+export interface SymbolEntry {
+  readonly symbol: SymbolDecl;
+  readonly file: OutlineFile;
+}
+
+/** What a type name written in a file stands for. */
+export type TypeResolution =
+  /** A type declared in the request; `others` lists more declarations with the same qualified name. */
+  | { readonly kind: "inset"; readonly entry: SymbolEntry; readonly others: readonly SymbolEntry[] }
+  /** A type outside the request. `established` is true when an import names it. */
+  | { readonly kind: "external"; readonly name: string; readonly established: boolean };
+
+/** The imports of one file, grouped by how a name is looked up. */
+interface FileScope {
+  /** Local name -> explicit imports (single-type, function, constant). */
+  readonly explicit: Map<string, ImportDecl[]>;
+  readonly wildcards: ImportDecl[];
+  /** Imported static member name -> imports (`import static a.b.C.m`). */
+  readonly staticMembers: Map<string, ImportDecl[]>;
+  /** `import static a.b.C.*` and `import a.b.C.*` of a type. */
+  readonly staticWildcards: ImportDecl[];
+}
+
+function compare(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/** Key of a declaration: its file and qualified name. */
+export function entryKey(entry: SymbolEntry): string {
+  return `${entry.file.path}\u0000${entry.symbol.qualifiedName}`;
+}
+
+function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const list = map.get(key);
+  if (list === undefined) map.set(key, [value]);
+  else list.push(value);
+}
+
+/** The index over all outlines of a request. */
+export class SymbolIndex {
+  readonly files: readonly OutlineFile[];
+  private readonly byQualifiedName = new Map<string, SymbolEntry[]>();
+  private readonly membersByOwner = new Map<string, Map<string, SymbolEntry[]>>();
+  private readonly byFile = new Map<string, Map<string, SymbolEntry>>();
+  private readonly namespaces = new Map<string, OutlineFile[]>();
+  /** Every namespace of a file and each of its parents, so `hasNamespace` is one lookup. */
+  private readonly namespacePrefixes = new Set<string>();
+  private readonly typeNames = new Map<string, TypeResolution>();
+  private readonly scopes = new Map<string, FileScope>();
+  private readonly testKeys = new Set<string>();
+  private readonly outlines = new Map<string, OutlineFile>();
+
+  constructor(
+    files: readonly OutlineFile[],
+    readonly settings: ResolverSettings,
+  ) {
+    this.files = [...files].sort((left, right) => compare(left.path, right.path));
+    for (const file of this.files) {
+      this.outlines.set(file.path, file);
+      push(this.namespaces, file.namespace, file);
+      this.addNamespacePrefixes(file.namespace);
+      for (const symbol of file.symbols) this.addEntry({ symbol, file });
+    }
+  }
+
+  private addNamespacePrefixes(namespace: string): void {
+    let current = namespace;
+    while (current !== "" && !this.namespacePrefixes.has(current)) {
+      this.namespacePrefixes.add(current);
+      const cut = current.lastIndexOf(this.settings.separator);
+      current = cut < 0 ? "" : current.slice(0, cut);
+    }
+  }
+
+  private addEntry(entry: SymbolEntry): void {
+    const { symbol, file } = entry;
+    push(this.byQualifiedName, symbol.qualifiedName, entry);
+    let local = this.byFile.get(file.path);
+    if (local === undefined) {
+      local = new Map();
+      this.byFile.set(file.path, local);
+    }
+    if (!local.has(symbol.qualifiedName)) local.set(symbol.qualifiedName, entry);
+    if (symbol.parent !== undefined) {
+      let members = this.membersByOwner.get(symbol.parent);
+      if (members === undefined) {
+        members = new Map();
+        this.membersByOwner.set(symbol.parent, members);
+      }
+      push(members, symbol.name, entry);
+    }
+  }
+
+  /**
+   * Records which declarations are tests: a replacing test turns the declaration with its qualified
+   * name into a Test; any other test adds a new declaration.
+   */
+  registerTests(accepted: readonly { readonly file: OutlineFile; readonly test: TestDecl }[]): void {
+    for (const { file, test } of accepted) {
+      const key = `${file.path}\u0000${test.qualifiedName}`;
+      this.testKeys.add(key);
+      if (test.replaces && this.byFile.get(file.path)?.has(test.qualifiedName) === true) continue;
+      const symbol: SymbolDecl = {
+        kind: "Method",
+        qualifiedName: test.qualifiedName,
+        name: test.name,
+        ...(test.parent === undefined ? {} : { parent: test.parent }),
+        span: test.span,
+      };
+      this.addEntry({ symbol, file });
+    }
+  }
+
+  /** Graph kind of a declaration (a test is a `Test`). */
+  kindOf(entry: SymbolEntry): NodeKind {
+    return this.testKeys.has(entryKey(entry)) ? "Test" : entry.symbol.kind;
+  }
+
+  /** True for a declaration that is a test. */
+  isTest(entry: SymbolEntry): boolean {
+    return this.testKeys.has(entryKey(entry));
+  }
+
+  /** Reference to the node of a declaration. */
+  refOf(entry: SymbolEntry): NodeRef {
+    return { kind: this.kindOf(entry), qualifiedName: entry.symbol.qualifiedName, relativePath: entry.file.path };
+  }
+
+  /** Declarations with a qualified name, in path order. */
+  lookup(qualifiedName: string): readonly SymbolEntry[] {
+    return this.byQualifiedName.get(qualifiedName) ?? [];
+  }
+
+  /** Types (classes and interfaces) with a qualified name. */
+  lookupTypes(qualifiedName: string): SymbolEntry[] {
+    return this.lookup(qualifiedName).filter((entry) => entry.symbol.kind === "Class" || entry.symbol.kind === "Interface");
+  }
+
+  /** The declaration of a qualified name inside one file. */
+  entryOf(path: string, qualifiedName: string): SymbolEntry | undefined {
+    return this.byFile.get(path)?.get(qualifiedName);
+  }
+
+  /** Members named `name` that are declared in the type with qualified name `owner`. */
+  membersOf(owner: string, name: string): readonly SymbolEntry[] {
+    return this.membersByOwner.get(owner)?.get(name) ?? [];
+  }
+
+  /** Every member declared in the type with qualified name `owner`. */
+  allMembersOf(owner: string): readonly SymbolEntry[] {
+    return [...(this.membersByOwner.get(owner)?.values() ?? [])].flat();
+  }
+
+  /** Files whose namespace is exactly `namespace`. */
+  filesOfNamespace(namespace: string): readonly OutlineFile[] {
+    return this.namespaces.get(namespace) ?? [];
+  }
+
+  /** True when some file declares `namespace` or a namespace below it. */
+  hasNamespace(namespace: string): boolean {
+    return this.namespacePrefixes.has(namespace);
+  }
+
+  outlineOf(path: string): OutlineFile | undefined {
+    return this.outlines.get(path);
+  }
+
+  /** Types that enclose a declaration, innermost first. */
+  enclosingTypes(entry: SymbolEntry): SymbolEntry[] {
+    const chain: SymbolEntry[] = [];
+    const seen = new Set<string>();
+    let parent = entry.symbol.parent;
+    while (parent !== undefined && !seen.has(parent)) {
+      seen.add(parent);
+      const found = this.entryOf(entry.file.path, parent);
+      if (found === undefined) break;
+      if (found.symbol.kind === "Class" || found.symbol.kind === "Interface") chain.push(found);
+      parent = found.symbol.parent;
+    }
+    return chain;
+  }
+
+  /** Namespace that names written in the scope of a declaration are relative to. */
+  namespaceOf(entry: SymbolEntry): string {
+    let current: SymbolEntry = entry;
+    const seen = new Set<string>();
+    for (;;) {
+      if (current.symbol.namespace !== undefined) return current.symbol.namespace;
+      const parent = current.symbol.parent;
+      if (parent === undefined || seen.has(parent)) return entry.file.namespace;
+      seen.add(parent);
+      const next = this.entryOf(entry.file.path, parent);
+      if (next === undefined) return entry.file.namespace;
+      current = next;
+    }
+  }
+
+  scopeOf(path: string): FileScope {
+    const cached = this.scopes.get(path);
+    if (cached !== undefined) return cached;
+    const scope: FileScope = { explicit: new Map(), wildcards: [], staticMembers: new Map(), staticWildcards: [] };
+    for (const decl of this.outlines.get(path)?.imports ?? []) {
+      if (decl.form === "wildcard") scope.wildcards.push(decl);
+      else if (decl.form === "static") {
+        if (decl.member === "*") scope.staticWildcards.push(decl);
+        else if (decl.member !== undefined) push(scope.staticMembers, decl.alias ?? decl.member, decl);
+      } else if (decl.form === "type") {
+        push(scope.explicit, decl.alias ?? this.lastSegment(decl.target), decl);
+      }
+    }
+    this.scopes.set(path, scope);
+    return scope;
+  }
+
+  /** Last segment of a qualified path. */
+  lastSegment(target: string): string {
+    return target.slice(target.lastIndexOf(this.settings.separator) + 1);
+  }
+
+  /** Joins a namespace and a name with the separator of the language. */
+  join(namespace: string, name: string): string {
+    return namespace === "" ? name : `${namespace}${this.settings.separator}${name}`;
+  }
+
+  private typeAt(qualifiedName: string): TypeResolution | undefined {
+    const found = this.lookupTypes(qualifiedName);
+    const first = found[0];
+    return first === undefined ? undefined : { kind: "inset", entry: first, others: found.slice(1) };
+  }
+
+  /**
+   * Binds a type name written inside the declaration `from`. Order: nested types of the enclosing
+   * types, explicit imports, the namespace of the declaration, wildcard imports, and (for languages
+   * whose separator is a dot) the written name as a qualified name.
+   */
+  resolveTypeName(from: SymbolEntry, written: string): TypeResolution {
+    // The answer depends on the file, the enclosing declaration chain, the namespace and the name only.
+    const key = `${from.file.path} ${from.symbol.parent ?? ""} ${from.symbol.namespace ?? ""} ${written}`;
+    const known = this.typeNames.get(key);
+    if (known !== undefined) return known;
+    const resolved = this.bindTypeName(from, written);
+    if (this.typeNames.size >= MAX_TYPE_NAME_CACHE) this.typeNames.clear();
+    this.typeNames.set(key, resolved);
+    return resolved;
+  }
+
+  private bindTypeName(from: SymbolEntry, written: string): TypeResolution {
+    const separator = this.settings.separator;
+    const name = written.trim();
+    if (name.startsWith(separator)) {
+      const absolute = name.slice(1);
+      return this.typeAt(absolute) ?? { kind: "external", name: absolute, established: false };
+    }
+    const head = name.split(separator, 1)[0] ?? name;
+    const tail = name.slice(head.length);
+    for (const outer of this.enclosingTypes(from)) {
+      const nested = this.typeAt(`${outer.symbol.qualifiedName}.${name}`);
+      if (nested !== undefined) return nested;
+    }
+    const scope = this.scopeOf(from.file.path);
+    let external: TypeResolution | undefined;
+    for (const decl of scope.explicit.get(head) ?? []) {
+      const resolved = this.typeAt(`${decl.target}${tail}`);
+      if (resolved !== undefined) return resolved;
+      external ??= { kind: "external", name: `${decl.target}${tail}`, established: true };
+    }
+    const sameNamespace = this.typeAt(this.join(this.namespaceOf(from), name));
+    if (sameNamespace !== undefined) return sameNamespace;
+    for (const decl of scope.wildcards) {
+      const resolved = this.typeAt(`${decl.target}${separator}${name}`);
+      if (resolved !== undefined) return resolved;
+    }
+    for (const decl of scope.staticWildcards) {
+      const resolved = this.typeAt(`${decl.target}.${name}`);
+      if (resolved !== undefined) return resolved;
+    }
+    if (separator === ".") {
+      const qualified = this.typeAt(name);
+      if (qualified !== undefined) return qualified;
+    }
+    return external ?? { kind: "external", name, established: false };
+  }
+}
