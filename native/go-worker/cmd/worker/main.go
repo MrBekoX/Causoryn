@@ -74,13 +74,15 @@ type capabilitiesOut struct {
 
 func defaultCapabilities() capabilitiesOut {
 	// Dürüstlük beyanı: go/types semantik çözümleme bu dilimde YOK —
-	// package adı ve benzersiz metot adı kuralları heuristic'tir.
+	// package adı ve benzersiz metot adı kuralları heuristic'tir. IMPORTS
+	// kenarları dosya düzeyindedir (go.mod yol eşleşmesi verified, std-lib ve
+	// dış modüller heuristic).
 	return capabilitiesOut{
 		ASTParse:         true,
 		SymbolResolution: false,
 		ContainsEdges:    true,
 		CallEdges:        true,
-		ImportEdges:      false,
+		ImportEdges:      true,
 		RouteDetection:   analyze.RouteDetectionCapability,
 		FrameworkLinkers: false,
 	}

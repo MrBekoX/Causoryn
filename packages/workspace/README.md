@@ -16,5 +16,5 @@ Workspace gateway and single-source OS/I/O boundary enforcing trusted-root autho
 - `src/output-policy.ts`, `src/policy-config.ts`, `src/policy-error.ts` — Independent `OutputAccessPolicy` atomic export publishing and policy schemas.
 - `src/exec/` — Hardened absolute executable resolution and untrusted-root `PATH` filtering (`@causoryn/workspace/exec`).
 - `src/security/` — Windows data-directory DACL/SDDL evaluation and tiered fallback inspection (`@causoryn/workspace/security`).
-- `src/git/` — Hardened read-only Git execution (`cat-file`, `ls-tree`, constrained `rev-parse`) and `GitReader` port adapter (`@causoryn/workspace/git`).
+- `src/git/` — Hardened read-only Git execution (`cat-file`, `ls-tree`, constrained `rev-parse`, and `log` in one validated form: `git-log-validation.ts`) and `GitReader` port adapter (`@causoryn/workspace/git`).
 - `src/io/` — `SourceRevisionReader`, `WikiArtifactWriter`, and bounded optional file-read adapters (`@causoryn/workspace/io`).

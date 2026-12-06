@@ -18,8 +18,13 @@ export interface ConfinedFsStat {
   readonly kind: ConfinedFsEntryKind;
   /** Size in bytes (meaningful for regular files). */
   readonly size: number;
-  readonly dev?: number;
-  readonly ino?: number;
+  /**
+   * Device and inode, as bigint: a 64-bit NTFS file ID does not survive a
+   * number, so adjacent IDs would compare equal. Absent when the probe has no
+   * file identity; an inode of `0n` means the file system reports none.
+   */
+  readonly dev?: bigint;
+  readonly ino?: bigint;
 }
 
 export type ConfinedReadResult =
@@ -110,13 +115,14 @@ export function isSafePathSegment(segment: string, windowsStyle: boolean): boole
 /* Node.js implementation                                              */
 /* ------------------------------------------------------------------ */
 
+/** A bigint stat (`{ bigint: true }`): the identity must be exact. */
 interface NodeStatLike {
   isSymbolicLink(): boolean;
   isFile(): boolean;
   isDirectory(): boolean;
-  readonly size: number;
-  readonly dev?: number;
-  readonly ino?: number;
+  readonly size: bigint;
+  readonly dev: bigint;
+  readonly ino: bigint;
 }
 
 interface NodeFsLike {
@@ -125,12 +131,15 @@ interface NodeFsLike {
     readonly O_NOFOLLOW?: number;
     readonly O_NONBLOCK?: number;
   };
-  lstatSync(path: string, options?: { readonly throwIfNoEntry?: boolean }): NodeStatLike | undefined;
+  lstatSync(
+    path: string,
+    options: { readonly bigint: true; readonly throwIfNoEntry?: boolean },
+  ): NodeStatLike | undefined;
   readlinkSync(path: string): string;
   readdirSync(path: string): string[];
   realpathSync: { native(path: string): string };
   openSync(path: string, flags: number): number;
-  fstatSync(fd: number): NodeStatLike;
+  fstatSync(fd: number, options: { readonly bigint: true }): NodeStatLike;
   readSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null): number;
   closeSync(fd: number): void;
 }
@@ -176,9 +185,9 @@ function toConfinedStat(stat: NodeStatLike): ConfinedFsStat {
         : "other";
   return {
     kind,
-    size: stat.size,
-    ...(stat.dev === undefined ? {} : { dev: stat.dev }),
-    ...(stat.ino === undefined ? {} : { ino: stat.ino }),
+    size: Number(stat.size),
+    dev: stat.dev,
+    ino: stat.ino,
   };
 }
 
@@ -230,7 +239,7 @@ export function createNodeConfinedFsProbe(): ConfinedFsProbe | undefined {
     lstat(path: string): ConfinedFsStat | undefined {
       if (path.includes("\0") || isUncDeviceOrNtPath(path)) return undefined;
       try {
-        const stat = fs.lstatSync(path, { throwIfNoEntry: false });
+        const stat = fs.lstatSync(path, { bigint: true, throwIfNoEntry: false });
         return stat === undefined ? undefined : toConfinedStat(stat);
       } catch {
         return undefined;
@@ -268,17 +277,18 @@ export function createNodeConfinedFsProbe(): ConfinedFsProbe | undefined {
         return { status: "unreadable" };
       }
       try {
-        const stat = fs.fstatSync(fd);
+        const stat = fs.fstatSync(fd, { bigint: true });
         if (!stat.isFile()) return { status: "unreadable" };
-        if (stat.size > maxBytes) return { status: "too-large" };
+        const size = Number(stat.size);
+        if (size > maxBytes) return { status: "too-large" };
         if (
           expected.ino !== undefined &&
-          expected.ino !== 0 &&
+          expected.ino !== 0n &&
           (stat.ino !== expected.ino || stat.dev !== expected.dev)
         ) {
           return { status: "unreadable" };
         }
-        const buffer = new Uint8Array(stat.size + 1);
+        const buffer = new Uint8Array(size + 1);
         let total = 0;
         while (total < buffer.length) {
           const read = fs.readSync(fd, buffer, total, buffer.length - total, null);
@@ -286,7 +296,7 @@ export function createNodeConfinedFsProbe(): ConfinedFsProbe | undefined {
           total += read;
         }
         // More bytes than fstat reported: the file grew while it was read.
-        if (total > stat.size) return { status: "unreadable" };
+        if (total > size) return { status: "unreadable" };
         const bytes = buffer.subarray(0, total);
         return { status: "ok", text: decodeTypeScriptSourceBytes(bytes), bytes: total };
       } catch {

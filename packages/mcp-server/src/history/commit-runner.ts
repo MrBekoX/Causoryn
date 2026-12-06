@@ -1,13 +1,16 @@
 import { GraphRepositoryError } from "@causoryn/domain/ports";
 import type { CompareContentSet } from "@causoryn/graph";
 import {
+  buildInputNotesOf,
   IndexingError,
   InventoryAnalysisWorkerError,
   runInventoryAnalysisInWorker,
 } from "@causoryn/indexing";
 
+import { abortReasonToError, currentCallSignal, throwIfCallCancelled } from "../call-scope.js";
 import { resolveDefaultWorkerEntryPath } from "../composition/index.js";
 import type { ServiceDeps } from "../tools/shared/service-deps.js";
+import { readCommitBuildInputs } from "./commit-build-inputs.js";
 import { collectCommitInventory } from "./commit-inventory.js";
 import {
   COMMIT_SHA_PATTERN,
@@ -93,6 +96,17 @@ export async function analyzeCommitContentSet(
   }
   const maxFiles = deps.config.index.maxFiles;
   const inventory = await collectCommitInventory(deps, canonicalRoot, commitSha, maxFiles, meter);
+  // A call cancelled (or out of budget) while its inventory was read starts no worker.
+  throwIfCallCancelled();
+  meter.checkDeadline();
+  // The build files the analyzers read (project files, package.json) come from the commit too.
+  const buildInputs = await readCommitBuildInputs({
+    canonicalRoot,
+    commitSha,
+    candidates: inventory.buildInputPaths,
+    inventory: inventory.entries,
+    meter,
+  });
   meter.checkDeadline();
   const fileCount = inventory.entries.length;
   const heapMb = meter.workerHeapMb;
@@ -103,6 +117,14 @@ export async function analyzeCommitContentSet(
   const timer = setTimeout(() => {
     stop(meter.expiredError());
   }, Math.min(MAX_TIMER_MS, Math.ceil(meter.remainingMs())));
+  // The tool call's own cancellation (client cancel, closed connection, call
+  // budget) stops the worker the same way the analysis deadline does; the run
+  // then rejects with the call's reason and the caller rethrows it.
+  const callSignal = currentCallSignal();
+  const onCallAbort = (): void => {
+    if (!controller.signal.aborted) controller.abort(abortReasonToError(callSignal?.reason));
+  };
+  callSignal?.addEventListener("abort", onCallAbort, { once: true });
   deps.logger(
     `history: analyzing commit ${commitSha} in a worker thread (${String(fileCount)} file(s), heap limit ${String(heapMb)} MiB)`,
   );
@@ -125,6 +147,7 @@ export async function analyzeCommitContentSet(
         policyConfig: deps.policy.config,
         limits: { maxFiles },
         entries: inventory.entries,
+        buildInputs: buildInputs.files,
         fixedClockIso: deps.clock(),
       },
       {
@@ -151,6 +174,7 @@ export async function analyzeCommitContentSet(
     throw error;
   } finally {
     clearTimeout(timer);
+    callSignal?.removeEventListener("abort", onCallAbort);
     if (!threadReleased) {
       const bound = setTimeout(() => {
         deps.logger(
@@ -166,6 +190,7 @@ export async function analyzeCommitContentSet(
   }
   const contentSet = JSON.parse(result.contentSetJson) as CompareContentSet;
   const degradedWorkers = degradedWorkersOf(result.analyzerFingerprint);
+  const buildInputNotes = buildInputNotesOf([...buildInputs.notes, ...result.buildInputNotes]);
   deps.logger(
     `history: commit ${commitSha} analyzed from git objects: ${String(fileCount)} file(s), state ${result.state}, ${String(result.warningCount)} warning(s)${degradedWorkers.length === 0 ? "" : `, worker(s) that could not run: ${degradedWorkers.join(", ")}`}`,
   );
@@ -175,6 +200,7 @@ export async function analyzeCommitContentSet(
     fileCount,
     skippedFiles: inventory.skippedFiles,
     degradedWorkers,
+    buildInputNotes,
   };
 }
 

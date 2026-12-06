@@ -44,6 +44,11 @@ export {
   NO_FINDINGS_DISCLAIMER,
   UNTRUSTED_RULES_TRUST_WARNING,
   VERIFY_CHECK_NAMES,
+  VERIFY_CONTRACT_DRIFT_LIST_MAX,
+  VERIFY_CONTRACT_LIST_MAX,
+  VERIFY_CONTRACT_PRODUCER_LOSS_MAX,
+  VERIFY_CONTRACT_SPEC_CHANGES,
+  VERIFY_CONTRACT_SPEC_REASONS,
   VERIFY_VERDICT_RULES,
 } from "./types.js";
 export type {
@@ -55,6 +60,10 @@ export type {
   VerifyCheckName,
   VerifyCheckStatus,
   VerifyContractDriftEntry,
+  VerifyContractLink,
+  VerifyContractSpecChange,
+  VerifyContractSpecEntry,
+  VerifyContractSpecReason,
   VerifyFileAuthorizationDecision,
   VerifyFileAuthorizer,
   VerifyRulesProvenance,

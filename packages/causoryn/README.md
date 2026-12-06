@@ -4,7 +4,7 @@
 
 # Causoryn
 
-**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It builds evidence-backed graphs for **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, and **Rust** strictly read-only, defaults to a lean **11-tool `core` profile** (with `--tool-profile wiki`, `history`, and backward-compatible `full` covering all 29 legacy tools), and ships **5 canonical agent skills**.
+**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It builds evidence-backed graphs for **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, and **Rust** strictly read-only, defaults to a lean **11-tool `core` profile** (with `--tool-profile wiki`, `history`, `insights`, and backward-compatible `full` covering all 29 legacy tools), and ships **5 canonical agent skills**.
 
 > **Pre-1.0 release status:** `0.5.3` is a **Pre-1.0** release (not `1.0.0`). The default tool surface is now the 11-tool `core` profile; pass `--tool-profile full` to keep the 29 legacy tool names.
 > Package architecture note: `causoryn` is a multi-file runtime package (`dist/mcp-server.mjs`
@@ -93,6 +93,32 @@ With no detected host and no `--client`/`--all`, `setup` writes nothing and exit
 
 ---
 
+## CI Mode: `causoryn check` (SARIF, no MCP host)
+
+`causoryn check` runs Causoryn's deterministic checks without an MCP host, so a CI job can fail a pull request and feed GitHub code scanning. It uses no LLM, no network and no data database: the index is built in memory, the workspace is only read, and git is called read-only.
+
+```bash
+# CI gate: architecture rules read from the target branch, explicit --checks (strict), SARIF 2.1.0 written to a file you name
+npx causoryn@latest check . --base origin/main --checks architecture --format sarif --output causoryn.sarif
+
+# Plain text on stdout, fail on warnings too
+npx causoryn@latest check . --fail-on warning
+
+# Contract drift for one OpenAPI file against the base ref, plus optional dead-code and dependency notes
+npx causoryn@latest check . --base origin/main --contract api/openapi.yaml --insights dead-code,dependencies
+```
+
+- **Rules cannot be weakened by the change under test:** with `--base <ref>` the architecture rules and baseline are read from that ref and never fall back to the working tree. Without `--base` they come from `HEAD`, which a pull request controls, and the working tree is only a flagged fallback; a `rules-source` notification names where the rules came from.
+- **Strict mode is the CI gate:** an explicit `--checks` list makes the run exit `2` when a requested check cannot run, the rules come from the working tree, a contract file yields no contract, tracked source files were skipped as too large, link/special or unreadable, tracked paths collide by case or Unicode form, or (with `--base`) a file an ignore rule covers was added or modified since that ref. Ignored files that are unchanged since `--base`, such as a committed `vendor/`, do not count; without `--base` strict mode cannot tell changed from unchanged ignored files, so they only warn. Without `--checks` those cases are only notifications, so the default mode can pass although a check was not evaluated.
+- **The analysed set is the committed set, not decided by the change:** when the workspace is a git root with a readable `HEAD`, the working-tree content of the files tracked at `HEAD` is analysed (untracked files are only counted, `untracked-files-not-analysed`); the working tree's `.gitignore` and `.git/info/exclude` are never read; tracked source files that were not analysed are counted by reason (`tracked-files-not-analysed`).
+- **Exit codes:** `0` = no finding at or above `--fail-on` (default `error`), `1` = findings, `2` = usage or runtime error (no report; one error line on `stderr`). The summary and the exit code are computed from all findings even when the written list is capped.
+- **Formats:** `--format sarif|text|json` (default `text`); the report goes to `stdout` unless you name a file with `--output`. Output is byte-deterministic: stable ordering, no timestamps, workspace-relative paths only (`%SRCROOT%`).
+- **Not included:** graph diff and the test plan (use `causoryn_verify_change` in an MCP host for those); contract consumers are not scanned.
+
+Every flag, rule id, notification and a GitHub Actions `upload-sarif` workflow are documented in [CLI & Configuration, section 1.5](https://github.com/MrBekoX/Causoryn/blob/main/docs/en/cli-and-configuration.md).
+
+---
+
 ## Example Prompts: Deterministic vs. Annotated
 
 - **Deterministic / Pure Structural (no `annotations`):**
@@ -119,7 +145,7 @@ Full prompting recipes and `annotations` contract reference:
 
 By default (`--tool-profile core` or `CAUSORYN_TOOL_PROFILE=core`), Causoryn publishes a lean **11-tool core catalog** (`tools/list <= 15,000` characters) combining three consolidated dispatchers (**causoryn_status**, **causoryn_trace**, **causoryn_contracts**) with eight focused graph, preflight, verification, evidence, and export tools (`causoryn_map_system`, `causoryn_find_symbols`, `causoryn_get_symbol_context`, `causoryn_get_agent_context`, `causoryn_preflight_change`, `causoryn_verify_change`, `causoryn_get_evidence`, `causoryn_export_documentation`).
 
-Pass `--tool-profile wiki` (+7 Living Wiki tools), `--tool-profile history` (+2 Git history tools), `--tool-profile wiki,history`, or `--tool-profile full` (all 29 legacy tools below + the 3 consolidated core tools = 32 tools total).
+Pass `--tool-profile wiki` (+8 Living Wiki tools, 19 in total), `--tool-profile history` (+2 Git history tools), `--tool-profile insights` (+2 read-only analysis tools: dead-code, manifest-versus-usage and rename/delete previews, and Git churn, coupling and CODEOWNERS ownership; candidates with confidence labels, never proof), `--tool-profile wiki,history`, or `--tool-profile full` (all 29 legacy tools below + the 3 consolidated core tools + the 2 insights tools = 34 tools total).
 
 ### Complete Legacy & Extension Catalog (29 Tools — `TOOL_NAMES`)
 
@@ -141,25 +167,27 @@ Every tool listed below is genuinely implemented and registered by the compiled 
 14. `causoryn_generate_onboarding` — Structural onboarding guide (entrypoints, high-centrality modules, SCC learning order; consolidated into `causoryn_map_system` `profile: "onboarding"` in `core`).
 15. `causoryn_export_documentation` — Atomic visual architecture portal & documentation export (`json`, `markdown`, `mermaid`, `html`, `snapshot`; `view: architecture | interactive | full`, optional fail-closed Host-LLM `annotations`) to `output.allowedOutputDirs`.
 16. `causoryn_preflight_change` — Candidate-only pre-change impact, contract, and test-plan manifest (`candidateOnly: true`).
-17. `causoryn_check_contracts` — Static compatibility classification across OpenAPI, AsyncAPI, JSON Schema, SQL, and Protobuf pairs *(consolidated into **causoryn_contracts** `action: "check"` in `core`)*.
+17. `causoryn_check_contracts` — Static compatibility classification across OpenAPI, AsyncAPI, JSON Schema, SQL, Protobuf, and GraphQL SDL pairs *(consolidated into **causoryn_contracts** `action: "check"` in `core`)*.
 18. `causoryn_detect_contract_drift` — Revision-to-revision contract drift and producer/consumer anchor impact detection *(consolidated into **causoryn_contracts** `action: "drift"` in `core`)*.
 19. `causoryn_verify_change` — Deterministic post-change verification across `architecture`, `graph-diff`, `test-plan`, and optional `contracts`, loading Git rules from trusted `baseRef` and labeling host-reported tests as `host_asserted`.
 20. `causoryn_derive_test_plan` — Content-addressed (`testplan:<sha256>`) candidate test plan (accepts `changeSet` or `preflightId`) without executing tests *(consolidated into `causoryn_preflight_change` in `core`)*.
 21. `causoryn_get_evidence` — Source file, line span, hash, and analyzer provenance lookup for nodes, edges, and findings.
 22. `causoryn_architecture_timeline` — Sampled multi-revision architectural evolution over read-only git history (`history` profile).
-23. `causoryn_wiki_build` — Projects the published graph snapshot into a deterministic Living Wiki SQLite snapshot (`wiki.dataDbPath`, `wiki` profile).
+23. `causoryn_wiki_build` — Projects the published graph snapshot into a deterministic Living Wiki SQLite snapshot (`wiki.dataDbPath`, `wiki` profile); full or narrow incremental, retains the newest 20 snapshots, records rename aliases.
 24. `causoryn_wiki_get_tree` — Paginated 12-category Living Wiki taxonomy tree with freshness and coverage metadata (`wiki` profile).
-25. `causoryn_wiki_get_page` — Section-paginated Living Wiki page reader with `evidenceRefs` and `sourceRefs` (`wiki` profile).
-26. `causoryn_wiki_search` — Escaped multi-field FTS5 search over Living Wiki pages (`wiki` profile).
+25. `causoryn_wiki_get_page` — Section-paginated Living Wiki page reader with `evidenceRefs` and `sourceRefs`, plus the escaped notes/aliases overlay (`wiki` profile).
+26. `causoryn_wiki_search` — Escaped multi-field FTS5 search over Living Wiki pages with `kinds`, `scope`, `language`, `revision`, and `resolution` filters (`wiki` profile).
 27. `causoryn_wiki_get_links` — Outgoing links, reverse-indexed backlinks, and `brokenLinkDiagnostics` (`wiki` profile).
-28. `causoryn_wiki_get_versions` — Read-only git/snapshot version availability for Living Wiki pages (`wiki` profile).
-29. `causoryn_wiki_diff` — Structural diff (`changedSections`, `coverageDelta`, `contractChanges`) between two Living Wiki snapshots (`wiki` profile).
+28. `causoryn_wiki_get_versions` — Version history over the retained Living Wiki snapshots (newest 20) with per-page content hashes (`wiki` profile).
+29. `causoryn_wiki_diff` — Structural diff (`changedSections`, `coverageDelta`, `contractChanges`) between any two retained Living Wiki snapshots; a pruned or unknown snapshot is `WIKI_REVISION_NOT_AVAILABLE` (`wiki` profile).
+
+Wiki-profile-only addition (not part of the 29 legacy tools and not in `--tool-profile full`): `causoryn_wiki_annotate` — the only Living Wiki tool that writes notes: AI-proposal notes (every note is labelled `AI PROPOSAL` and stored as `verified: false`; `userApproved` is a confirmation flag, not proof of the user's consent) and page aliases in the overlay layer of the data root only (optimistic concurrency, `WIKI_NOTE_CONFLICT`; `list_orphans` lists notes whose page is gone); the workspace stays read-only and notes are never exported or generated into pages. `causoryn_export_documentation` accepts `view: "wiki"` to write the latest wiki as an offline static site (`html` or `markdown`) through the output-directory policy.
 
 ---
 
 ## Envelope Error Codes (`CAUSORYN_TOOL_ERROR_CODES` & Reserved Catalog)
 
-Active envelope error codes exported in `CAUSORYN_TOOL_ERROR_CODES` (15 codes):
+Active envelope error codes exported in `CAUSORYN_TOOL_ERROR_CODES` (17 codes):
 - `WORKSPACE_NOT_AUTHORIZED`
 - `PATH_DENIED`
 - `INDEX_NOT_READY`
@@ -172,17 +200,17 @@ Active envelope error codes exported in `CAUSORYN_TOOL_ERROR_CODES` (15 codes):
 - `INVALID_REVISION`
 - `EXPORT_NOT_ALLOWED`
 - `WIKI_PAGE_NOT_FOUND`
+- `WIKI_REVISION_NOT_AVAILABLE`
+- `WIKI_NOTE_CONFLICT`
 - `CONTRACT_PARSE_FAILED`
 - `UNSUPPORTED_LANGUAGE`
 - `INTERNAL_ERROR`
 
-Reserved catalog identifiers not emitted as envelope errors in `0.5.3` (6 codes; 21 total identifiers):
+Reserved catalog identifiers not emitted as envelope errors in `0.5.3` (4 codes; 21 total identifiers):
 - `UNRESOLVED_FLOW`
 - `STALE_PREFLIGHT`
 - `CANCELLED`
-- `WIKI_REVISION_NOT_AVAILABLE`
 - `WIKI_BROKEN_LINK`
-- `WIKI_NOTE_CONFLICT`
 
 ---
 
@@ -206,11 +234,12 @@ Reserved catalog identifiers not emitted as envelope errors in `0.5.3` (6 codes;
 
 ## Agent Map
 
-- **Purpose:** Publishable CLI (`causoryn mcp|setup|doctor`), multi-host setup/diagnostics engine, and self-contained npm/plugin distribution wrapper (`"dependencies": {}`).
+- **Purpose:** Publishable CLI (`causoryn mcp|check|setup|doctor`), multi-host setup/diagnostics engine, and self-contained npm/plugin distribution wrapper (`"dependencies": {}`).
 - **Onion Ring:** `Ring 3` — Delivery & Multi-Host Distribution
 - **Public Entrypoints:** `src/index.ts` (bundled to `dist/index.js` with `dist/index.d.ts`), CLI launcher `scripts/causoryn.cmd` / `scripts/causoryn.mjs`, plugin launcher `scripts/plugin-mcp-launcher.mjs`
 - **Key Modules:**
-  - `src/cli.ts`, `src/index.ts`, `src/types.ts` — CLI dispatch (`mcp`, `setup`, `doctor`) and public API barrel.
+  - `src/cli.ts`, `src/index.ts`, `src/types.ts` — CLI dispatch (`mcp`, `setup`, `doctor`; `check` is handed by `scripts/causoryn.mjs` to `dist/mcp-server.mjs` like `mcp`, its code lives in `packages/mcp-server/src/check/`: `check-args.ts`, `check-types.ts`, `check-errors.ts`, `check-runner.ts`, `check-stages.ts`, `tracked-files.ts`, `findings-order.ts`, `findings-cap.ts`, `manifest-reader.ts`, `sanitize.ts`, `path-guard.ts`, `output-writer.ts` and the report writers) and public API barrel. `causoryn mcp` also accepts `--max-concurrent-calls`, `--max-queued-calls`, `--queue-wait-ms`, `--call-budget-ms` and `--watch` / `--no-watch` (documented in `docs/cli-and-configuration.md` §3.6–§3.7); re-running `causoryn setup` keeps these flags of an existing entry (`src/setup-configs.ts`).
+  - `src/setup-selection.ts` — Host-selection rules of `causoryn setup`: `--client`, `--all` and `--all-detected` are mutually exclusive and `--skill` cannot be combined with `--no-skill`; contradictory flags fail with `cli/invalid-arguments` (exit `2`) before anything is written.
   - `src/setup.ts`, `src/setup-{configs,codex-config,zcode-config,io,paths,skills}.ts`, `src/toml-{lexer,patch,values}.ts`, `src/owned-keys.ts`, `src/skill-ownership.ts` — Idempotent 4-host config patching (JSON + surgical TOML), backup preservation, and skill installation.
   - `src/doctor.ts`, `src/doctor-{hosts,runtime,toolchains,windows-checks,workspace-checks}.ts`, `src/diagnostics.ts` — Read-only installation, runtime, ACL, and toolchain health checks.
   - `src/runtime-stage.ts`, `src/fs-guard.ts`, `scripts/build-package.mjs`, `scripts/verify-package-ready.mjs` — Persistent runtime staging, package assembly (`dist/mcp-server.mjs`, `dist/index-worker.mjs`, vendored `better-sqlite3`, `dist/typescript-lib/`, 4 `native/` workers, 5 `skills/`), and fail-closed `prepack` verification.

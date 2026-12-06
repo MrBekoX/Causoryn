@@ -330,7 +330,7 @@ describe("Faz D katalog büyümesi", { timeout: 60_000 }, () => {
     const pair = await connectClient(makeContext());
     try {
       const { tools } = await pair.client.listTools();
-      expect(tools).toHaveLength(32);
+      expect(tools).toHaveLength(34);
       for (const name of [
         "causoryn_check_contracts",
         "causoryn_detect_contract_drift",
@@ -448,7 +448,7 @@ describe("Faz D sözleşme araçları — dizi girdisi bütçe tavanları", { ti
 /* ------------------------------------------------------------------ */
 
 describe("causoryn_check_contracts", { timeout: 60_000 }, () => {
-  it("pozitif (backward-safe): openapi v1↔v2 çiftinde required→optional gevşemesi + opsiyonel ekleme + yeni rota backward-safe sınıflanır", async () => {
+  it("openapi v1↔v2 çiftinde istek gevşemesi + opsiyonel ekleme + yeni rota backward-safe kalır; yanıt şemasındaki currency silinmesi (WP1) breaking_candidate olur", async () => {
     const pair = await connectClient(makeContext(CONTRACT_FIXTURE));
     try {
       const result = await callTool(pair.client, "causoryn_check_contracts", {
@@ -465,12 +465,15 @@ describe("causoryn_check_contracts", { timeout: 60_000 }, () => {
       expect(evaluation.name).toBe("orders-public-api");
       expect(evaluation.baseFile).toBe("openapi.yaml");
       expect(evaluation.targetFile).toBe("openapi-v2.yaml");
-      // Keşif sadakati (compatibility.ts belgeli sınır): ApiContract adayı
-      // yalnızca İSTEK şeması property'lerini taşır. v2 isteğinde zorunlu
+      // WP1 (yanıt şeması kayması): ApiContract adayı artık yanıt gövdesi
+      // şemasının üst düzey property'lerini de taşır. v2 isteğinde zorunlu
       // currency isteğe iner (required-property-relaxed), opsiyonel note
-      // eklenir, GET /orders rotası eklenir → üçü backward-safe; yanıt
-      // şeması (Order.currency) drift'i bu çiftin yüzeyinde GÖRÜNMEZ.
-      expect(evaluation.classification).toBe("backward-safe");
+      // eklenir, GET /orders rotası eklenir → bunlar hâlâ backward-safe.
+      // Ancak fixture'ın belgelenmiş yanıt-kırılma malzemesi (v2'de
+      // Order.currency yanıt şemasından kaldırılır) artık görünür:
+      // response-property-removed → breaking_candidate. Eski beklenti
+      // (backward-safe) yanıt tarafını HİÇ görmeyen eski keşfin sınırıydı.
+      expect(evaluation.classification).toBe("breaking_candidate");
       const evaluations = evaluation.evaluations as Array<Record<string, unknown>>;
       expect(evaluations.length).toBeGreaterThan(0);
       const findings = evaluations.flatMap(
@@ -479,6 +482,10 @@ describe("causoryn_check_contracts", { timeout: 60_000 }, () => {
       const relaxed = findings.find((finding) => finding.ruleId === "required-property-relaxed");
       expect(relaxed?.classification).toBe("backward-safe");
       expect(relaxed?.property).toBe("currency");
+      const responseRemoved = findings.find(
+        (finding) => finding.ruleId === "response-property-removed" && finding.property === "currency",
+      );
+      expect(responseRemoved?.classification).toBe("breaking_candidate");
       expect(
         findings.some(
           (finding) =>
@@ -493,7 +500,12 @@ describe("causoryn_check_contracts", { timeout: 60_000 }, () => {
       const summary = data.summary as Record<string, unknown>;
       expect(Number(summary.pairCount)).toBe(1);
       const byClassification = summary.byClassification as Record<string, unknown> | undefined;
-      expect(Number(byClassification?.backwardSafe)).toBe(3);
+      // Değerlendirme başına sayım: Order şemasını yanıtında kullanan iki
+      // operasyon (GET /orders/{orderId}, POST /orders) artık breaking_candidate
+      // (önceden üç değerlendirmenin hepsi backward-safe'ti); yeni GET /orders
+      // rotası backward-safe kalır.
+      expect(Number(byClassification?.breakingCandidate)).toBe(2);
+      expect(Number(byClassification?.backwardSafe)).toBe(1);
     } finally {
       await pair.close();
     }
@@ -561,7 +573,7 @@ describe("causoryn_check_contracts", { timeout: 60_000 }, () => {
     }
   });
 
-  it("negatif (breaking candidate): SQL 001↔002 çiftinde column-dropped breaking_candidate; RENAME unknown ayrı bulgudur", async () => {
+  it("negatif (breaking candidate): SQL 001↔002 çiftinde column-dropped ve column-renamed (eski → yeni ad bilinir) breaking_candidate; RENAME artık ayrı bir unknown bulgu değildir (WP1)", async () => {
     const pair = await connectClient(makeContext(CONTRACT_FIXTURE));
     try {
       const result = await callTool(pair.client, "causoryn_check_contracts", {
@@ -581,10 +593,14 @@ describe("causoryn_check_contracts", { timeout: 60_000 }, () => {
             finding.ruleId === "column-dropped" && finding.classification === "breaking_candidate",
         ),
       ).toBe(true);
-      // TŞ §11: rename sınıflama SAYMAZ → unknown ayrı bulgu (uydurma karar yok).
-      expect(
-        findings.some((finding) => finding.ruleId === "column-renamed" && finding.classification === "unknown"),
-      ).toBe(true);
+      // WP1 (gate 7c): hedef ad okunabilir olduğu için (amount → amount_minor)
+      // rename eski adı kullanan okuyucu/yazıcıları kırar → breaking_candidate.
+      // Eski beklenti (unknown) yalnızca "rename sınıflama sayılmaz" kararıydı;
+      // unknown artık sadece hedef ad belirlenemediğinde kalır.
+      const renamed = findings.find((finding) => finding.ruleId === "column-renamed");
+      expect(renamed?.classification).toBe("breaking_candidate");
+      expect(renamed?.property).toBe("amount");
+      expect(String(renamed?.summary)).toContain("amount_minor");
     } finally {
       await pair.close();
     }
@@ -675,16 +691,17 @@ describe("causoryn_detect_contract_drift", { timeout: 60_000 }, () => {
       expect(String(changes[0]?.summary)).toContain("column-dropped");
 
       // Sınıflama alanları AYRIDIR: aggregate breaking_candidate olan çift
-      // YALNIZCA breakingCandidates'te görünür; aynı çiftin unknown bulgusu
-      // (column-renamed, TŞ §11 "rename sınıflama saymaz") bulgu düzeyinde
-      // taşınır — risks/unknowns alanlarına TEKRAR ETMEZ (alan ayrımı).
+      // YALNIZCA breakingCandidates'te görünür; risks/unknowns alanlarına
+      // TEKRAR ETMEZ (alan ayrımı). WP1 (gate 7c): column-renamed artık
+      // hedef adı (amount → amount_minor) okunabildiği için breaking_candidate
+      // bulgusudur (eskiden bulgu düzeyinde unknown taşınırdı).
       const breaking = data.breakingCandidates as Array<Record<string, unknown>>;
       expect(breaking).toHaveLength(1);
       const findings = breaking[0]?.findings as Array<Record<string, unknown>>;
       const dropped = findings.find((finding) => finding.ruleId === "column-dropped");
       expect(dropped?.classification).toBe("breaking_candidate");
       const renamed = findings.find((finding) => finding.ruleId === "column-renamed");
-      expect(renamed?.classification).toBe("unknown");
+      expect(renamed?.classification).toBe("breaking_candidate");
       // Aggregate unknown, ayrı alana kopyalanmaz.
       expect(data.unknowns).toEqual([]);
       expect(data.risks).toEqual([]);
@@ -761,7 +778,7 @@ describe("causoryn_detect_contract_drift", { timeout: 60_000 }, () => {
     }
   });
 
-  it("unknown: openapi v1↔v2 drift'i backward-safe contractChanges üretir (anchorFiles endpoint PRODUCES kenarıyla); boş base şema düzeyinde reddedilir", async () => {
+  it("unknown: openapi v1↔v2 drift'i contractChanges üretir (anchorFiles endpoint PRODUCES kenarıyla); yanıt şemasındaki currency silinmesi (WP1) breakingCandidates'e girer; boş base şema düzeyinde reddedilir", async () => {
     const pair = await connectClient(makeContext(CONTRACT_FIXTURE));
     try {
       const result = await callTool(pair.client, "causoryn_detect_contract_drift", {
@@ -770,14 +787,26 @@ describe("causoryn_detect_contract_drift", { timeout: 60_000 }, () => {
         anchorFiles: ["src/services/orders-service.ts"],
       });
       const data = expectEnvelope(result).data as Record<string, unknown>;
-      // Keşif sadakati: ApiContract adayı yalnızca istek property'lerini
-      // taşır → v1↔v2 çifti backward-safe değişimler taşır (required→optional
-      // gevşeme + opsiyonel ekleme + yeni rota); breaking/unknown YOK.
+      // WP1 (yanıt şeması kayması): ApiContract adayı artık yanıt gövdesi
+      // property'lerini de taşır. v1↔v2 çifti backward-safe değişimler
+      // (istek gevşemesi + opsiyonel ekleme + yeni rota) YANINDA fixture'ın
+      // belgelenmiş yanıt-kırılmasını görür: Order.currency yanıttan
+      // kaldırılır → POST /orders breaking_candidate. unknown bulgusu YOK.
       const changes = data.contractChanges as Array<Record<string, unknown>>;
       expect(changes.length).toBeGreaterThan(0);
-      expect(data.breakingCandidates).toEqual([]);
+      const breaking = data.breakingCandidates as Array<Record<string, unknown>>;
+      // Order şemasını yanıtında kullanan İKİ operasyon da kırılır (paylaşılan
+      // $ref yanıt şeması): GET /orders/{orderId} ve POST /orders.
+      expect(breaking.map((entry) => entry.matchKey)).toEqual(["GET /orders/{orderId}", "POST /orders"]);
+      for (const entry of breaking) {
+        const breakingFindings = entry.findings as Array<Record<string, unknown>>;
+        const responseRemoved = breakingFindings.find(
+          (finding) => finding.ruleId === "response-property-removed" && finding.property === "currency",
+        );
+        expect(responseRemoved?.classification).toBe("breaking_candidate");
+      }
       expect(data.unknowns).toEqual([]);
-      // Sınıflama alanı boşken contractChanges kayıtları YİNE DE taşınır
+      // contractChanges kayıtları sınıflandırmadan bağımsız taşınır
       // (backward-safe değişiklikler K-013(7) akışının parçasıdır).
       const impacted = data.impactedEdges as Array<Record<string, unknown>>;
       expect(impacted.length).toBeGreaterThan(0);
@@ -796,11 +825,12 @@ describe("causoryn_detect_contract_drift", { timeout: 60_000 }, () => {
     }
   });
 
-  it("unknown (araç yüzeyi): rename-only SQL hedefi unknown sınıflı drift üretir (çekirdek senaryosu yüzeye taşınır)", async () => {
+  it("araç yüzeyi: rename-only SQL hedefi breaking_candidate drift üretir (WP1 gate 7c; eskiden unknown)", async () => {
     // Fixture salt-okunurdur (ADR-008): rename hedefi os.tmpdir() altındaki
-    // geçici workspace'e kurulur ve test sonunda silinir. Sprint-5 çıkış
-    // kriteri olan 'unknown' ayağını GERÇEK unknown sınıflamasıyla çalıştırır.
-    const root = mkdtempSync(path.join(os.tmpdir(), "causoryn-fazd-drift-unknown-"));
+    // geçici workspace'e kurulur ve test sonunda silinir. WP1 öncesi bu çift
+    // 'unknown' sınıflanırdı ("rename sınıflama saymaz"); hedef ad okunabildiği
+    // için rename artık eski adı kullanan herkesi kırar → breaking_candidate.
+    const root = mkdtempSync(path.join(os.tmpdir(), "causoryn-fazd-drift-rename-"));
     try {
       mkdirSync(path.join(root, "db"), { recursive: true });
       writeFileSync(
@@ -821,11 +851,54 @@ describe("causoryn_detect_contract_drift", { timeout: 60_000 }, () => {
           }),
         );
         const data = envelope.data as Record<string, unknown>;
+        const breaking = data.breakingCandidates as Array<Record<string, unknown>>;
+        expect(breaking).toHaveLength(1);
+        expect(breaking[0]?.matchKey).toBe("sql SchemaContract table:orders");
+        const findings = breaking[0]?.findings as Array<Record<string, unknown>>;
+        const renamed = findings.find((finding) => finding.ruleId === "column-renamed");
+        expect(renamed?.classification).toBe("breaking_candidate");
+        expect(String(renamed?.summary)).toContain("amount_minor");
+        // TEK ALAN disiplini: aynı çift başka sınıflama alanında tekrar etmez.
+        expect(data.unknowns).toEqual([]);
+        expect(data.risks).toEqual([]);
+      } finally {
+        await pair.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("unknown (araç yüzeyi): kanıtlanamayan SQL tip değişimi (TIMESTAMP → DATETIME) unknown sınıflı drift üretir (Sprint-5 'unknown' ayağı, WP1 property-type-changed ile)", async () => {
+    // Rename artık breaking_candidate olduğundan 'unknown' ayağı gerçek bir
+    // unknown ile çalıştırılır: zaman tipi semantiği (zone/hassasiyet)
+    // diyalekte bağlıdır → property-type-changed, kanıtsız karar yok.
+    const root = mkdtempSync(path.join(os.tmpdir(), "causoryn-fazd-drift-unknown-"));
+    try {
+      mkdirSync(path.join(root, "db"), { recursive: true });
+      const base = readFileSync(path.join(CONTRACT_FIXTURE, "db", "001_create_orders.sql"), "utf8");
+      writeFileSync(path.join(root, "db", "001_create_orders.sql"), base, "utf8");
+      writeFileSync(
+        path.join(root, "db", "003_retype_orders.sql"),
+        base.replace("created_at TIMESTAMP NOT NULL", "created_at DATETIME NOT NULL"),
+        "utf8",
+      );
+      const pair = await connectClient(makeContext(root));
+      try {
+        const envelope = expectEnvelope(
+          await callTool(pair.client, "causoryn_detect_contract_drift", {
+            base: ["db/001_create_orders.sql"],
+            target: ["db/003_retype_orders.sql"],
+          }),
+        );
+        const data = envelope.data as Record<string, unknown>;
         const unknowns = data.unknowns as Array<Record<string, unknown>>;
         expect(unknowns).toHaveLength(1);
         expect(unknowns[0]?.matchKey).toBe("sql SchemaContract table:orders");
         const findings = unknowns[0]?.findings as Array<Record<string, unknown>>;
-        expect(findings.some((finding) => finding.ruleId === "column-renamed")).toBe(true);
+        const retyped = findings.find((finding) => finding.ruleId === "property-type-changed");
+        expect(retyped?.classification).toBe("unknown");
+        expect(retyped?.property).toBe("created_at");
         // TEK ALAN disiplini: aynı çift başka sınıflama alanında tekrar etmez.
         expect(data.breakingCandidates).toEqual([]);
         expect(data.risks).toEqual([]);
@@ -899,11 +972,12 @@ describe("causoryn_preflight_change", { timeout: 60_000 }, () => {
         expect(data.sourceRevision).toBeUndefined();
         const limitations = data.limitations as string[];
         expect(limitations.some((note) => note.includes("sourceRevision"))).toBe(true);
-        // contractChecks bu dilimde türetilmez → dürüst limitation notu.
+        // The fixture holds no spec, so no contract link exists: contractChecks stays
+        // empty, and the old constant "no contract version pair" note is gone (the snapshot HAS a
+        // contract index, so the "no contract index" note is not there either).
         expect(data.contractChecks).toEqual([]);
-        expect(
-          limitations.some((note) => note.includes("contract check")),
-        ).toBe(true);
+        expect(limitations.some((note) => note.includes("contract check"))).toBe(false);
+        expect(limitations.some((note) => note.includes("no contract index"))).toBe(false);
       } finally {
         await pair.close();
       }
@@ -1198,7 +1272,7 @@ describe("causoryn_trace_business_flow", { timeout: 60_000 }, () => {
 /* ------------------------------------------------------------------ */
 
 describe("causoryn_derive_test_plan", { timeout: 60_000 }, () => {
-  it("pozitif: TESTS kenarlı değişen sembol doğrudan direct aday üretir; çalıştırma iddiası taşımaz", () => {
+  it("pozitif: TESTS kenarlı değişen sembol doğrudan direct aday üretir; çalıştırma iddiası taşımaz", async () => {
     const context = makeContext(ORDERS_FIXTURE, { autoIndex: false });
     try {
       const changed: ManualNodeSpec = {
@@ -1217,7 +1291,7 @@ describe("causoryn_derive_test_plan", { timeout: 60_000 }, () => {
         [changed, test],
         [{ kind: "TESTS", from: test, to: changed, resolution: "verified" }],
       );
-      const envelope = deriveTestPlan(context, "req-tp-direct", {
+      const envelope = await deriveTestPlan(context, "req-tp-direct", {
         changeSet: { changedSymbols: ["OrdersService.create"] },
       });
       expect(envelope.status).toBe("ok");
@@ -1282,13 +1356,13 @@ describe("causoryn_derive_test_plan", { timeout: 60_000 }, () => {
     }
   });
 
-  it("unknown: çözülemeyen değişen sembol unresolvedSymbols'da raporlanır (uydurma aday yok); determinizm: aynı girdi aynı planId", () => {
+  it("unknown: çözülemeyen değişen sembol unresolvedSymbols'da raporlanır (uydurma aday yok); determinizm: aynı girdi aynı planId", async () => {
     const args = { changeSet: { changedSymbols: ["NoSuch.Changed.Symbol"] } };
     const first = makeContext();
-    const envelopeOne = deriveTestPlan(first, "req-tp-unknown-1", args);
+    const envelopeOne = await deriveTestPlan(first, "req-tp-unknown-1", args);
     first.close();
     const second = makeContext();
-    const envelopeTwo = deriveTestPlan(second, "req-tp-unknown-2", args);
+    const envelopeTwo = await deriveTestPlan(second, "req-tp-unknown-2", args);
     second.close();
     for (const envelope of [envelopeOne, envelopeTwo]) {
       expect(envelope.status).toBe("ok");

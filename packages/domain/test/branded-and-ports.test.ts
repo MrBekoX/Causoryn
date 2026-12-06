@@ -28,6 +28,7 @@ import {
   buildSymbolFtsDocument,
   buildSafeFts5OrQuery,
   tokenizeSymbolText,
+  isContractSpecPath,
   type CanonicalRootPath,
   type RelativePath,
   type SnapshotId,
@@ -329,6 +330,36 @@ describe("GraphRepositoryError and pure graph helpers", () => {
   });
 });
 
+describe("contract spec path rule (index relevance)", () => {
+  it("accepts spec extensions in any case and POSIX/Windows separators, and rejects lock files and code", () => {
+    for (const accepted of [
+      "openapi.yaml",
+      "api/Spec.YML",
+      "db\\001_init.sql",
+      "schemas/order.schema.json",
+      "contracts/order.proto",
+      "api/schema.graphql",
+      "api/schema.graphqls",
+      "api/queries.gql",
+    ]) {
+      expect(isContractSpecPath(accepted), accepted).toBe(true);
+    }
+    for (const rejected of [
+      "package-lock.json",
+      "apps/web/package-lock.json",
+      "npm-shrinkwrap.json",
+      "pnpm-lock.yaml",
+      "composer.lock",
+      "src/app.ts",
+      "README.md",
+      ".json",
+      "Makefile",
+    ]) {
+      expect(isContractSpecPath(rejected), rejected).toBe(false);
+    }
+  });
+});
+
 describe("Ring 0 port contracts", () => {
   it("allows pure implementations of GitReader, SourceRevisionReader, WikiArtifactWriter, ExecutableResolver, and IndexingAdaptersPort", async () => {
     const gitReader: GitReader = {
@@ -546,10 +577,29 @@ describe("Ring 0 port contracts", () => {
           };
         },
       },
+      contracts: {
+        analyzerId: "contracts-index",
+        version: "0.1.0",
+        indexContracts() {
+          return {
+            analyzerId: "contracts-index",
+            analyzerVersion: "0.1.0",
+            nodes: [],
+            edges: [],
+            diagnostics: [],
+            notes: [],
+            stats: { specFilesParsed: 0, contracts: 0, edges: 0, anchors: 0, truncated: false },
+          };
+        },
+      },
     };
 
     expect(adapters.indexedAdapters).toHaveLength(1);
     expect(adapters.typescript.analyzeProgram({ workspaceId: "ws-1", rootDir: "/repo", sources: [] }).nodes).toHaveLength(1);
+    expect(
+      adapters.contracts.indexContracts({ workspaceId: "ws-1", specFiles: [], sourceFiles: [], symbols: [] }).stats
+        .truncated,
+    ).toBe(false);
 
     // Ensure GraphRepository and SymbolSearchStore types are exported and usable
     const _repoTypeCheck: GraphRepository | null = null;

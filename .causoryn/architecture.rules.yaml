@@ -808,6 +808,14 @@ rules:
     severity: error
     description: "mcp-server ignore subdirectory modules must not import language adapters directly; wire via src/composition/**."
 
+  - id: mcp-server-check-dir-no-adapters
+    type: forbidden-dependency
+    from: "packages/mcp-server/src/check/**"
+    to: "adapters/**"
+    edgeKinds: [IMPORTS]
+    severity: error
+    description: "mcp-server check (CI mode) subdirectory modules must not import language adapters directly; wire via src/composition/**."
+
   # ---------------------------------------------------------------------------
   # Wave-1 Onion rules (enforced with zero baseline suppressions)
   # ---------------------------------------------------------------------------

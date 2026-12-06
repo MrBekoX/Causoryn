@@ -23,7 +23,7 @@ const AnalyzerID = "go-worker"
 
 // AnalyzerVersion — csproj <Version> karşılığı; Evidence.analyzerVersion'a
 // yazılır ve yanıttaki worker.analyzerVersion ile senkrondur.
-const AnalyzerVersion = "0.1.0"
+const AnalyzerVersion = "0.2.0"
 
 // Protokol sürümü (PROTOCOL.md v1).
 const ProtocolVersion = "1"
@@ -78,6 +78,12 @@ const (
 	// of nested long callees costs about depth × length; past it every
 	// further long text gets the digest of its file and byte range.
 	MaxHashedBytesPerFile = 4_000_000
+	// MaxImportTargetFiles — one import links at most this many non-test files
+	// of the imported package directory (sorted by path). The omitted count is
+	// stated on each edge's evidence rationale; no result-wide warning is
+	// raised, so a large package never turns a result partial. Kept small so
+	// import fan-out cannot starve the response budget of CALLS edges.
+	MaxImportTargetFiles = 8
 	// MaxResponseBytes — serialized bytes of the nodes, edges, evidence and
 	// warnings of one response. Once spent, nothing more is admitted and the
 	// response gets a RESPONSE_TRUNCATED diagnostic (status partial). It stays
@@ -170,11 +176,18 @@ const RouteDetectionCapability = "go-http-handlefunc-and-gin-echo-chi-registrati
 //   - builtin-function-calls: len/make/append... çağrıları CALLS üretmez.
 //   - closure-call-attribution: func literal içindeki çağrılar kapsayan
 //     adlı fonksiyona Yazılır (AST yaklaşımı, belgelenmiştir).
+//   - interface-satisfaction: bir tipin arayüzü karşılaması (IMPLEMENTS)
+//     go/types gerektirir; yalnızca gömme (INHERITS) üretilir.
+//   - build-constraints: //go:build satırları ve GOOS/GOARCH dosya adı
+//     son ekleri değerlendirilmez; IMPORTS hedefi ve Test tespiti tüm
+//     dosyaları sayar.
 var UnsupportedConstructs = []string{
 	"semantic-type-resolution",
 	"inline-anonymous-route-handlers",
 	"builtin-function-calls",
 	"closure-call-attribution",
+	"interface-satisfaction",
+	"build-constraints",
 }
 
 // goBuiltins — CALLS üretmeyen Go öntanımlı fonksiyonları (go/types olmadan
@@ -331,11 +344,14 @@ const (
 	ResolutionUnresolved = "unresolved"
 )
 
-// Edge kind sabitleri (worker yalnızca bu üçünü üretir).
+// Edge kind sabitleri (domain EDGE_KINDS kümesinin worker'ın ürettiği alt kümesi).
 const (
 	EdgeContains = "CONTAINS"
 	EdgeCalls    = "CALLS"
 	EdgeRoutesTo = "ROUTES_TO"
+	EdgeImports  = "IMPORTS"
+	EdgeInherits = "INHERITS"
+	EdgeTests    = "TESTS"
 )
 
 // Evidence kind sabitleri. route-registration, Go route kayıt çağrı kalıbı

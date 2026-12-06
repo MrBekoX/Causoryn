@@ -6,6 +6,7 @@ import {
   lstatSync,
   openSync,
   opendirSync,
+  readlinkSync,
   readSync,
   realpathSync,
   type Dir,
@@ -17,8 +18,20 @@ import type { DiscoveryBudget } from "./budget.js";
 
 const IS_WIN = process.platform === "win32";
 
+/**
+ * O_NOFOLLOW refuses a final-component symlink, O_NONBLOCK keeps open(2) on a
+ * FIFO swapped in after the lstat from waiting for a writer, O_NOCTTY keeps a
+ * terminal from becoming the controlling tty. All three are POSIX-only
+ * (undefined on Windows).
+ */
 const OPEN_READ_NOFOLLOW_FLAGS =
-  fsConstants.O_RDONLY | (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0);
+  fsConstants.O_RDONLY |
+  (typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0) |
+  (typeof fsConstants.O_NONBLOCK === "number" ? fsConstants.O_NONBLOCK : 0) |
+  (typeof fsConstants.O_NOCTTY === "number" ? fsConstants.O_NOCTTY : 0);
+
+/** Linux procfs directory of this process's open descriptors. */
+const PROC_SELF_FD = "/proc/self/fd";
 
 export interface WalkQueueItem {
   readonly absDir: string;
@@ -111,10 +124,40 @@ export function isRegularNonSymlinkFile(targetPath: string): boolean {
 }
 
 /**
+ * Linux only: whether the opened descriptor is somewhere other than the
+ * canonical path that was just verified. The kernel's own path of the
+ * descriptor (readlink of `/proc/self/fd/<fd>`) cannot be spoofed by a
+ * directory that is toggled between a link and a real directory around the
+ * realpath call, which defeats every path-based check (lstat and open then both
+ * see the outside file, realpath the inside one). A readlink failure while
+ * procfs is mounted counts as a mismatch, and a file deleted after the open
+ * reads back with a suffix, so it mismatches too. Without a descriptor path
+ * (macOS, Windows) or without procfs the path-based checks decide alone.
+ */
+function descriptorIsElsewhere(fd: number, expectedPath: string): boolean {
+  if (process.platform !== "linux") return false;
+  try {
+    return readlinkSync(`${PROC_SELF_FD}/${String(fd)}`) !== expectedPath;
+  } catch {
+    return isRegularNonSymlinkDirectory(PROC_SELF_FD);
+  }
+}
+
+/**
  * Reads a single regular (non-symlink) file contained strictly inside
  * `canonicalRoot` using `O_NOFOLLOW` and `(dev, ino)` verification, bounded
  * to `maxBytes`. Returns `null` without throwing when any check fails.
  * `encoding`: `latin1` keeps one character per byte (for git config).
+ *
+ * The size bound is enforced on the descriptor: the read stops at
+ * `maxBytes + 1` bytes whatever the earlier lstat said. Node has no
+ * openat/O_RESOLVE_BENEATH, so open(2) itself still resolves whatever the path
+ * names at that instant. On Linux with procfs the descriptor's own path is
+ * compared with the verified canonical path, so a file outside the root is
+ * never returned even to an attacker who toggles a directory between a link and
+ * a real directory. Elsewhere the path-based checks reject a swap that
+ * persists across the open (a final component or a directory replaced), but not
+ * a toggle timed to win every check.
  */
 export function readSafeRegularFileText(
   filePath: string,
@@ -123,7 +166,8 @@ export function readSafeRegularFileText(
   encoding: BufferEncoding = "utf8",
 ): string | null {
   try {
-    const st = lstatSync(filePath);
+    // bigint stats: a 64-bit NTFS file ID does not survive a double.
+    const st = lstatSync(filePath, { bigint: true });
     if (st.isSymbolicLink() || !st.isFile() || st.size > maxBytes) {
       return null;
     }
@@ -134,11 +178,14 @@ export function readSafeRegularFileText(
 
     const fd = openSync(filePath, OPEN_READ_NOFOLLOW_FLAGS);
     try {
-      const fdStat = fstatSync(fd);
+      const fdStat = fstatSync(fd, { bigint: true });
       if (!fdStat.isFile() || fdStat.size > maxBytes) {
         return null;
       }
-      if (st.ino !== 0 && (fdStat.dev !== st.dev || fdStat.ino !== st.ino)) {
+      if (st.ino !== 0n && (fdStat.dev !== st.dev || fdStat.ino !== st.ino)) {
+        return null;
+      }
+      if (descriptorIsElsewhere(fd, realFile)) {
         return null;
       }
       const buf = Buffer.allocUnsafe(maxBytes + 1);

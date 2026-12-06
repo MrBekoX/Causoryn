@@ -25,8 +25,8 @@ import type {
 /** TŞ §8 Evidence.analyzerId karşılığı — worker sabitiyle aynı. */
 export const PYTHON_WORKER_ADAPTER_ID = "python-worker";
 
-/** Adapter sürümü; worker ANALYZER_VERSION (0.1.0) ile senkron tutulur. */
-export const PYTHON_WORKER_ADAPTER_VERSION = "0.1.0";
+/** Adapter sürümü; worker ANALYZER_VERSION (0.2.0) ile senkron tutulur. */
+export const PYTHON_WORKER_ADAPTER_VERSION = "0.2.0";
 
 /** Tek analyze isteği için varsayılan üst sınır (TŞ §9 resource budget). */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;

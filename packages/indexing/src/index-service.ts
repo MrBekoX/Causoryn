@@ -1,7 +1,11 @@
 import type { GraphRepository, IndexingAdaptersPort } from "@causoryn/domain/ports";
 import type { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
-import type { AdapterDispatchContext } from "./adapter-dispatch.js";
+import {
+  isPreviousFingerprintCurrent,
+  type AdapterDispatchContext,
+} from "./adapter-dispatch.js";
+import type { BuildInputFile } from "./build-inputs.js";
 import { BuildLeaseCoordinator } from "./build-lease.js";
 import {
   DEFAULT_BUILD_LEASE_HEARTBEAT_MS,
@@ -37,6 +41,7 @@ import {
   type RustIndexOptions,
 } from "./index-service-types.js";
 import { collectInventory, collectInventoryAsync } from "./inventory.js";
+import type { ModuleLayerSettings } from "./module-layer.js";
 import {
   analyzeInventoryChanges,
   buildNoOpResult,
@@ -117,6 +122,10 @@ export class IndexService {
   private readonly hostLabel: string | undefined;
   /** Injected inventory of the async pipeline (undefined: walk the root on disk). */
   private readonly inventorySource: InventorySource | undefined;
+  /** Internal override of the module layer's bounds (see `IndexServiceOptions`). */
+  private readonly moduleLayer: ModuleLayerSettings;
+  /** Build files of an analyzed commit (undefined: the analyzers read the working tree). */
+  private readonly buildInputs: readonly BuildInputFile[] | undefined;
 
   constructor(options: IndexServiceOptions) {
     this.workspaceId = options.workspaceId;
@@ -133,6 +142,14 @@ export class IndexService {
     this.rawGoOptions = options.go;
     this.rawRustOptions = options.rust;
     this.inventorySource = options.inventorySource;
+    this.moduleLayer = { limits: options.moduleLayerLimits, enabled: options.moduleLayer !== false };
+    this.buildInputs = options.buildInputs;
+    if (this.buildInputs !== undefined && this.inventorySource === undefined) {
+      throw new IndexingError(
+        "indexing/internal",
+        "buildInputs describe the build files of an injected inventory (a commit analysis); they need an inventorySource",
+      );
+    }
 
     const leaseTtlMs =
       options.leaseTtlMs !== undefined &&
@@ -188,6 +205,7 @@ export class IndexService {
       rustSettings: resolvedAdapters.rustSettings,
       hasExplicitRustWorkerDir: resolvedAdapters.hasExplicitRustWorkerDir,
       analyzeCSharpFn: resolvedAdapters.analyzeCSharpFn,
+      ...(this.buildInputs === undefined ? {} : { buildInputs: this.buildInputs }),
     };
 
     this.leaseCoordinator = new BuildLeaseCoordinator({
@@ -204,6 +222,8 @@ export class IndexService {
       peerPollIntervalMs,
       leaseStaleCeilingMs,
       onLeaseEvent: options.onLeaseEvent,
+      isFingerprintCurrent: (fingerprint, prepared) =>
+        isPreviousFingerprintCurrent(this.dispatch, prepared, fingerprint),
       onSequenceObserved: (sequence) => {
         this.publisher.advanceRunCountTo(sequence);
       },
@@ -276,7 +296,11 @@ export class IndexService {
   runIndex(rootPath: string): IndexRunResult {
     const prepared = this.prepareRun(rootPath);
     return runSyncFullPipeline(
-      { dispatch: this.dispatch, publisher: this.publisher },
+      {
+        dispatch: this.dispatch,
+        publisher: this.publisher,
+        moduleLayer: this.moduleLayer,
+      },
       prepared,
     );
   }
@@ -311,7 +335,11 @@ export class IndexService {
     }
     try {
       return await runAsyncFullPipeline(
-        { dispatch: this.dispatch, publisher: this.publisher },
+        {
+          dispatch: this.dispatch,
+          publisher: this.publisher,
+          moduleLayer: this.moduleLayer,
+        },
         prepared,
         options,
         claim.lease,
@@ -330,7 +358,10 @@ export class IndexService {
     const change = analyzeInventoryChanges(this.repository, this.workspaceId, prepared.entries);
     const totalLangFiles = countLanguageEntries(prepared);
     const latestMeta = readLatestPublishedMeta(this.repository, this.workspaceId);
-    if (!change && latestMeta !== undefined) {
+    // A snapshot written by another analyzer build is neither "current" nor a source of
+    // reusable file_facts: it falls through to the full pipeline.
+    const fingerprintStale = this.isFingerprintStale(prepared, latestMeta);
+    if (!change && latestMeta !== undefined && !fingerprintStale) {
       const latest = this.repository.getLatestPublished(this.workspaceId);
       if (
         latest !== undefined &&
@@ -352,6 +383,7 @@ export class IndexService {
     }
     if (
       latestMeta !== undefined &&
+      !fingerprintStale &&
       prepared.csEntries.length === 0 &&
       prepared.pyEntries.length === 0 &&
       prepared.goEntries.length === 0 &&
@@ -359,6 +391,7 @@ export class IndexService {
     ) {
       const incremental = tryRunSyncTsIncremental({
         publisher: this.publisher,
+        moduleLayer: this.moduleLayer,
         adapters: this.adapters,
         prepared,
         prevMeta: latestMeta,
@@ -368,7 +401,11 @@ export class IndexService {
       }
     }
     return runSyncFullPipeline(
-      { dispatch: this.dispatch, publisher: this.publisher },
+      {
+        dispatch: this.dispatch,
+        publisher: this.publisher,
+        moduleLayer: this.moduleLayer,
+      },
       prepared,
     );
   }
@@ -402,7 +439,10 @@ export class IndexService {
     const degradedSyncSnapshot =
       latestMeta !== undefined &&
       latestMeta.analyzerFingerprint.includes("sync-run-degraded");
-    if (!change && !degradedSyncSnapshot && latestMeta !== undefined) {
+    // Another analyzer build wrote the latest snapshot: no "unchanged" shortcut, no reuse of
+    // its file_facts; the full pipeline analyses every file again under the current fingerprint.
+    const fingerprintStale = this.isFingerprintStale(prepared, latestMeta);
+    if (!change && !degradedSyncSnapshot && !fingerprintStale && latestMeta !== undefined) {
       const latest = this.repository.getLatestPublished(this.workspaceId);
       if (
         latest !== undefined &&
@@ -437,10 +477,16 @@ export class IndexService {
       return claim.result;
     }
     try {
-      if (latestMeta !== undefined && !degradedSyncSnapshot) {
+      if (
+        latestMeta !== undefined &&
+        !degradedSyncSnapshot &&
+        !fingerprintStale &&
+        this.buildInputs === undefined
+      ) {
         const incremental = await tryRunIncrementalPipelineAsync({
           dispatch: this.dispatch,
           publisher: this.publisher,
+          moduleLayer: this.moduleLayer,
           prepared,
           prevMeta: latestMeta,
           options,
@@ -451,7 +497,11 @@ export class IndexService {
         }
       }
       return await runAsyncFullPipeline(
-        { dispatch: this.dispatch, publisher: this.publisher },
+        {
+          dispatch: this.dispatch,
+          publisher: this.publisher,
+          moduleLayer: this.moduleLayer,
+        },
         prepared,
         options,
         claim.lease,
@@ -459,6 +509,17 @@ export class IndexService {
     } finally {
       claim.lease?.release();
     }
+  }
+
+  /** True when the latest published snapshot was written by another analyzer build or settings. */
+  private isFingerprintStale(
+    prepared: PreparedRun,
+    latestMeta: { readonly analyzerFingerprint: string } | undefined,
+  ): boolean {
+    return (
+      latestMeta !== undefined &&
+      !isPreviousFingerprintCurrent(this.dispatch, prepared, latestMeta.analyzerFingerprint)
+    );
   }
 
   /** Ortak hazırlık: yetki + workspace kaydı + senkron tam envanter (Discover). */

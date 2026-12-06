@@ -1,6 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
-import { createCausorynContext, type CausorynContext } from "./context.js";
+import { runCheckCommand } from "./check/check-main.js";
+import { createCausorynContext, type CausorynContext, type ContextOverrides } from "./context.js";
 import { logLine } from "./log-escape.js";
 import { reportNpxLaunchShell } from "./npx-shell-tripwire.js";
 import {
@@ -92,7 +93,13 @@ async function main(): Promise<void> {
       `configuration error: ${describeStartupError(error)}`,
     );
   }
-  const { outputSchemaProfile, toolProfile, indexWaitTimeoutMs } = settings;
+  const { outputSchemaProfile, toolProfile, indexWaitTimeoutMs, callLimits, liveWatch } = settings;
+  // Every context this process creates (also after a roots rebind) carries the launch
+  // warnings and the opt-in live watcher.
+  const contextOverrides: ContextOverrides = {
+    ...launchOverrides,
+    ...(liveWatch ? { liveWatch: true } : {}),
+  };
 
   let activeContext: CausorynContext;
   let beforeToolCallHook:
@@ -102,7 +109,7 @@ async function main(): Promise<void> {
 
   try {
     if (!cliArgs.hasCliActivation) {
-      activeContext = createCausorynContext(parsed, launchOverrides);
+      activeContext = createCausorynContext(parsed, contextOverrides);
     } else {
       const explicitRoots = cliArgs.roots.length > 0 || hasNonEmptyAllowRoots(parsed);
       if (explicitRoots) {
@@ -124,7 +131,7 @@ async function main(): Promise<void> {
           createCausorynContext(config, {
             deferAutoIndex: true,
             ...(cliArgs.client === undefined ? {} : { hostLabel: cliArgs.client }),
-            ...launchOverrides,
+            ...contextOverrides,
           }),
         );
       } else if (cliArgs.allowCwd || cliArgs.bindCodexSandboxCwd === true) {
@@ -147,7 +154,7 @@ async function main(): Promise<void> {
             createCausorynContext(config, {
               deferAutoIndex: true,
               ...(cliArgs.client === undefined ? {} : { hostLabel: cliArgs.client }),
-              ...launchOverrides,
+              ...contextOverrides,
             }),
           );
           activeContext.logger(
@@ -160,7 +167,7 @@ async function main(): Promise<void> {
             rawBaseConfig: parsed,
           });
           activeContext = createDynamicCausorynContext(
-            createCausorynContext(fallbackConfig, { deferAutoIndex: true, ...launchOverrides }),
+            createCausorynContext(fallbackConfig, { deferAutoIndex: true, ...contextOverrides }),
           );
         }
         needsDynamicBinder = true;
@@ -173,7 +180,7 @@ async function main(): Promise<void> {
           autoDataDir: false,
           rawBaseConfig: parsed,
         });
-        activeContext = createCausorynContext(config, launchOverrides);
+        activeContext = createCausorynContext(config, contextOverrides);
       }
     }
   } catch (error) {
@@ -187,6 +194,8 @@ async function main(): Promise<void> {
     outputSchemaProfile,
     toolProfile,
     indexWaitTimeoutMs,
+    callLimits,
+    liveWatch,
     ...(cliArgs.hasCliActivation
       ? {
           beforeToolCall: async (
@@ -235,7 +244,7 @@ async function main(): Promise<void> {
         ...(cliArgs.client !== undefined ? { client: cliArgs.client } : {}),
         rawBaseConfig: parsed,
         // Each roots/list or sandbox rebind builds a new context: it keeps the launch warnings.
-        contextOverrides: launchOverrides,
+        contextOverrides,
       },
     );
     beforeToolCallHook = binder.beforeToolCall;
@@ -273,9 +282,53 @@ async function main(): Promise<void> {
     });
 }
 
-main().catch((error: unknown) => {
-  void refuseStartup(
-    `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
-    `startup failed: ${describeStartupError(error)}`,
+/**
+ * `causoryn check ...`: the CI mode. It shares this bundle with `causoryn mcp` but never
+ * starts an MCP server; stdout carries only the report and the exit code is 0, 1 or 2.
+ */
+function startCheck(): void {
+  // A stdout that cannot be written (a closed pipe, a full disk) is reported by the write
+  // callback and, a tick later, as an 'error' event. The permanent listener keeps that event
+  // from ending the process with a stack trace; the failure still reaches the caller, which
+  // turns it into exit code 2 and one error line. A stderr that is gone has no one to tell.
+  let stdoutFailure: Error | undefined;
+  process.stdout.on("error", (error: Error) => {
+    stdoutFailure ??= error;
+  });
+  process.stderr.on("error", () => undefined);
+  runCheckCommand(process.argv.slice(3), {
+    cwd: process.cwd(),
+    env: process.env,
+    stdout: (text) =>
+      new Promise<void>((resolve, reject) => {
+        process.stdout.write(text, (error?: Error | null) => {
+          const failure = error ?? stdoutFailure;
+          if (failure === undefined || failure === null) resolve();
+          else reject(failure);
+        });
+      }),
+    stderr: (text) => {
+      process.stderr.write(text);
+    },
+    version: SERVER_VERSION,
+  }).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error: unknown) => {
+      console.error(`[causoryn] error: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 2;
+    },
   );
-});
+}
+
+if (process.argv[2] === "check") {
+  startCheck();
+} else {
+  main().catch((error: unknown) => {
+    void refuseStartup(
+      `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
+      `startup failed: ${describeStartupError(error)}`,
+    );
+  });
+}

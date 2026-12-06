@@ -358,6 +358,45 @@ describe("IndexJobManager — refresh_index iş yönetimi (sprint-2 B6)", () => 
   }, 30_000);
 });
 
+describe("IndexJobManager — onJobSettled", () => {
+  function managerWith(onJobSettled: (record: { jobId: string; status: string }) => void): IndexJobManager {
+    const policy = WorkspaceAccessPolicy.create({ allowRoots: [FIXTURE_ROOT] });
+    const indexService = new IndexService({
+      workspaceId: "default",
+      policy,
+      repository: new InMemoryGraphRepository(),
+      adapters: TEST_INDEXING_ADAPTERS,
+      clock: () => FIXED_NOW,
+      limits: { maxFiles: 50_000 },
+    });
+    return new IndexJobManager({ indexService, policy, clock: () => FIXED_NOW, onJobSettled });
+  }
+
+  it("reports every job once, with its terminal record, after the record is final", async () => {
+    const seen: Array<{ jobId: string; status: string }> = [];
+    const holder: { manager?: IndexJobManager } = {};
+    holder.manager = managerWith((record) => {
+      // The record is already terminal and readable through status() when the listener runs.
+      expect(holder.manager?.status(record.jobId)?.status).toBe(record.status);
+      seen.push({ jobId: record.jobId, status: record.status });
+    });
+    const job = holder.manager.refreshIndex(FIXTURE_ROOT, { mode: "full" });
+    await holder.manager.waitForJob(job.jobId);
+    expect(seen).toEqual([{ jobId: job.jobId, status: "done" }]);
+    holder.manager.close();
+  }, 30_000);
+
+  it("a throwing listener never fails the job or the manager", async () => {
+    const manager = managerWith(() => {
+      throw new Error("listener bug");
+    });
+    const job = manager.refreshIndex(FIXTURE_ROOT, { mode: "full" });
+    const final = await manager.waitForJob(job.jobId);
+    expect(final.status).toBe("done");
+    manager.close();
+  }, 30_000);
+});
+
 describe("IndexJobManager — refresh coalescing and pending queue bound", () => {
   it("coalesces an identical pending refresh into the queued job and reports the merge", async () => {
     const harness = makeHarness();

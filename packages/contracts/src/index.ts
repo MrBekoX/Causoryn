@@ -3,7 +3,8 @@
  *
  * Keşif kaynakları: OpenAPI (path/method/request-response), AsyncAPI
  * (topic/payload), SQL migration (sadeleştirilmiş parser), JSON Schema
- * (yerel $ref) ve protobuf (sadeleştirilmiş proto3 parser).
+ * (yerel $ref), protobuf (sadeleştirilmiş proto3 parser) ve GraphQL SDL
+ * (elle yazılmış sınırlı lexer/parser; .graphql/.graphqls/.gql).
  * Her bulunan sözleşme → ApiContract/EventContract/SchemaContract node
  * adayı; produces/consumes kenar adayı D1 diliminde net route (openapi),
  * net topic kimliği (asyncapi) ve net isim (sql) eşleşmelerinde verified,
@@ -56,8 +57,10 @@ export type {
   ContractMatchBasis,
   ContractNodeKind,
   ContractProperty,
+  ContractResponseShape,
   ContractSourceKind,
   DiscoveryOutput,
+  GraphqlDefinitionKind,
   ServiceAnchor,
   ServiceAnchorKind,
 } from "./types.js";
@@ -69,9 +72,10 @@ export { discoverAsyncApiContracts } from "./asyncapi-discovery.js";
 export { discoverSqlContracts } from "./sql-discovery.js";
 export { discoverJsonSchemaContracts } from "./json-schema-discovery.js";
 export { discoverProtobufContracts } from "./protobuf-discovery.js";
+export { discoverGraphqlContracts } from "./graphql-discovery.js";
 
 export { scanServiceAnchors } from "./anchor-scan.js";
-export { matchContractEdges } from "./match.js";
+export { MAX_ANCHOR_ROUTE_CHARS, matchContractEdges } from "./match.js";
 
 export {
   checkContractCompatibility,
@@ -96,5 +100,24 @@ export type {
 
 export {
   discoverContractsFromTexts,
+  readContractFileOutcome,
   readContractFiles,
 } from "./discover.js";
+export type { ContractFileOutcome } from "./discover.js";
+
+// Index-time contract discovery (WP7b): the ContractIndexingPort implementation that the
+// composition root injects into the indexing pipeline.
+export { contractIndexingPort } from "./contract-index.js";
+
+// Adapter endpoint anchors: shared by the index-time layer and the drift tool, so a route
+// registration the adapters resolved is read, attached and labelled the same way in both.
+export { endpointAnchorsOf, remainingAnchorBudget } from "./contract-index-endpoints.js";
+export type { EndpointAnchors } from "./contract-index-endpoints.js";
+export { matchAnchorGroups } from "./contract-index-match.js";
+export type { GroupedMatch } from "./contract-index-match.js";
+export { DEFAULT_CONTRACT_INDEX_LIMITS } from "./contract-index-limits.js";
+
+// The index boundary's own rules, for callers that read spec text outside the index (verify_change): the
+// identity limits and the printable-name function, so one definition decides what a contract name may be.
+export { INDEX_TRUNCATED_CODE } from "./contract-index-diagnostics.js";
+export { MAX_QUALIFIED_NAME_CHARS, replaceControlCharacters } from "./contract-index-names.js";

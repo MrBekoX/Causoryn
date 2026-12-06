@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { constants as fsConstants, type Stats } from "node:fs";
+import { constants as fsConstants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -97,7 +97,7 @@ function isStrictlyInside(candidate: string, base: string): boolean {
 }
 
 type ComponentCheck =
-  | { readonly status: "ok"; readonly final: Stats }
+  | { readonly status: "ok"; readonly final: BigIntStats }
   | { readonly status: "missing" }
   | { readonly status: "link" }
   | { readonly status: "outside" };
@@ -114,10 +114,12 @@ async function checkComponentsBelowRoot(realRoot: string, target: string): Promi
     .split(/[\\/]+/)
     .filter((part) => part.length > 0);
   let current = realRoot;
-  let final: Stats | undefined;
+  let final: BigIntStats | undefined;
   for (const part of parts) {
     current = path.join(current, part);
-    final = await lstat(current).catch(() => undefined);
+    // bigint stats: the identity of the last component is compared with the
+    // opened handle's, and a 64-bit NTFS file ID does not survive a double.
+    final = await lstat(current, { bigint: true }).catch(() => undefined);
     if (final === undefined) return { status: "missing" };
     if (final.isSymbolicLink()) return { status: "link" };
   }
@@ -205,11 +207,11 @@ async function readTextWithinQuota(
   const handle = await open(filePath, openFlags).catch(() => undefined);
   if (handle === undefined) return undefined;
   try {
-    const fileStat = await handle.stat().catch(() => undefined);
+    const fileStat = await handle.stat({ bigint: true }).catch(() => undefined);
     if (fileStat === undefined || !fileStat.isFile()) return undefined;
     if (
-      fileStat.ino !== 0 &&
-      check.final.ino !== 0 &&
+      fileStat.ino !== 0n &&
+      check.final.ino !== 0n &&
       (fileStat.dev !== check.final.dev || fileStat.ino !== check.final.ino)
     ) {
       return undefined; // replaced between the check and the open

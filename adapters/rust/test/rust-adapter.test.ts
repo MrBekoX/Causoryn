@@ -127,7 +127,7 @@ describe.skipIf(!cargoAvailable)("adapters/rust (M1)", () => {
     expect(positive?.capabilities.symbolResolution).toBe(true);
     expect(positive?.capabilities.containsEdges).toBe(true);
     expect(positive?.capabilities.callEdges).toBe(true);
-    expect(positive?.capabilities.importEdges).toBe(false);
+    expect(positive?.capabilities.importEdges).toBe(true);
     expect(positive?.capabilities.frameworkLinkers).toBe(false);
     expect(positive?.capabilities.routeDetection).toBe(
       "rust-attribute-macro-route-pattern",
@@ -194,7 +194,7 @@ describe.skipIf(!cargoAvailable)("adapters/rust (M1)", () => {
       workspaceId: "adapter-rust-m1-snapshot",
       revision: { id: "rev-rust-m1", sequence: 0 },
       configHash: "adapter-rust-m1-config",
-      analyzerFingerprint: `rust-worker@${positive?.analyzerVersion ?? "0.1.0"}`,
+      analyzerFingerprint: `rust-worker@${positive?.analyzerVersion ?? "0.2.0"}`,
       state: positive?.state === "partial" ? "partial" : "ready",
       createdAt: "2026-11-15T00:00:00.000Z",
       nodes: positive?.nodes ?? [],

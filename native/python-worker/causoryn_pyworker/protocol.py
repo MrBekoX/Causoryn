@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 
 PROTOCOL_VERSION = "1"
 ANALYZER_ID = "python-worker"
-ANALYZER_VERSION = "0.1.0"
+ANALYZER_VERSION = "0.2.0"
 
 # Resource limits — fixed budgets aligned with roslyn-worker Protocol.cs; not request-configurable.
 MAX_REQUEST_LINE_BYTES = 64 * 1024 * 1024
@@ -52,6 +52,15 @@ MAX_QUALIFIED_NAME_CHARS = 512
 # Upper bound for the distinct entries of a route decorator's methods list;
 # each entry becomes one Endpoint carrying the route path.
 MAX_ROUTE_METHODS = 16
+
+# Per-request cap for the warnings of unresolved IMPORTS/INHERITS facts (the
+# edges themselves are not capped, only their warning texts).
+MAX_FACT_WARNINGS = 200
+
+# A dotted base-class or import chain longer than this is not resolved (it is
+# reported unresolved by its rendered text): real chains are a handful of
+# segments, and the cap keeps prefix lookups linear.
+MAX_DOTTED_PARTS = 32
 
 # Response size budget: UTF-8 bytes of the serialized nodes, edges, evidence
 # (counted twice: in its edge and in the top-level list) and warnings. Once it
@@ -105,6 +114,8 @@ UNSUPPORTED_CONSTRUCTS = [
     "module-level-calls (no caller)",
     "decorator-arg-non-literal-path",
     "function-level-imports (module-level import table only)",
+    "pytest-configuration-overrides (python_files / python_classes / python_functions "
+    "of pytest.ini or pyproject.toml are not read)",
 ]
 
 

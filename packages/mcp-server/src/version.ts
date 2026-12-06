@@ -12,7 +12,7 @@ export const SERVER_VERSION = "0.5.3";
 export const SCHEMA_VERSION = "2.0";
 
 /** Supported MCP tool profiles selectable via --tool-profile or CAUSORYN_TOOL_PROFILE. */
-export const TOOL_PROFILES = ["core", "full", "wiki", "history"] as const;
+export const TOOL_PROFILES = ["core", "full", "wiki", "history", "insights"] as const;
 
 export type ToolProfile = (typeof TOOL_PROFILES)[number];
 
@@ -44,6 +44,9 @@ export const WIKI_TOOL_NAMES = [
   "causoryn_wiki_get_links",
   "causoryn_wiki_get_versions",
   "causoryn_wiki_diff",
+  // WP4 (B9): the only wiki tool that writes (notes/aliases, data root only).
+  // Wiki-profile only: it is not part of the legacy 29-tool `full` catalog.
+  "causoryn_wiki_annotate",
 ] as const;
 
 export type WikiToolName = (typeof WIKI_TOOL_NAMES)[number];
@@ -55,6 +58,17 @@ export const HISTORY_TOOL_NAMES = [
 ] as const;
 
 export type HistoryToolName = (typeof HISTORY_TOOL_NAMES)[number];
+
+/**
+ * Code-insight extension activated by the "insights" profile: dead-code candidates,
+ * manifest vs usage and rename / delete previews over the published snapshot
+ * (`causoryn_insights`), and churn, change coupling and CODEOWNERS ownership over
+ * read-only git history (`causoryn_git_insights`). Not part of the legacy 29-tool
+ * catalog below; the "full" profile registers them in addition.
+ */
+export const INSIGHTS_TOOL_NAMES = ["causoryn_insights", "causoryn_git_insights"] as const;
+
+export type InsightsToolName = (typeof INSIGHTS_TOOL_NAMES)[number];
 
 /**
  * Complete legacy 29-tool catalog preserved under --tool-profile full

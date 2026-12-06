@@ -87,15 +87,14 @@ function readBoundedTextFromFd(
     return undefined;
   }
   try {
-    const fdStat = nodeFs.fstatSync(fd);
+    const fdStat = nodeFs.fstatSync(fd, { bigint: true });
     if (!fdStat.isFile()) return undefined;
     if (fdStat.size > MAX_TSCONFIG_BYTES) {
       addWarning(`config file exceeds the 256 KB limit: ${relPath}`);
       return undefined;
     }
     if (
-      leafStat.ino !== undefined &&
-      leafStat.ino !== 0 &&
+      leafStat.ino !== 0n &&
       (fdStat.ino !== leafStat.ino || fdStat.dev !== leafStat.dev)
     ) {
       addWarning(`config file changed while being read (TOCTOU): ${relPath}`);
@@ -143,7 +142,7 @@ export function createDiskConfigReader(
 
   let rootStat: NodeFsStatMinimal;
   try {
-    rootStat = nodeFs.lstatSync(rootDirOnDisk);
+    rootStat = nodeFs.lstatSync(rootDirOnDisk, { bigint: true });
   } catch {
     return undefined;
   }
@@ -191,7 +190,7 @@ export function createDiskConfigReader(
         : `${currentPath}/${seg}`;
       let stat: NodeFsStatMinimal;
       try {
-        stat = nodeFs.lstatSync(currentPath);
+        stat = nodeFs.lstatSync(currentPath, { bigint: true });
       } catch {
         return undefined;
       }
@@ -291,7 +290,7 @@ export function createConfinedDirScanner(
 
   let rootStat: NodeFsStatMinimal;
   try {
-    rootStat = nodeFs.lstatSync(rootDirOnDisk);
+    rootStat = nodeFs.lstatSync(rootDirOnDisk, { bigint: true });
   } catch {
     return undefined;
   }
@@ -342,7 +341,7 @@ export function createConfinedDirScanner(
       const childAbs = absDir.endsWith("/") ? `${absDir}${name}` : `${absDir}/${name}`;
       let stat: NodeFsStatMinimal;
       try {
-        stat = nodeFs.lstatSync(childAbs);
+        stat = nodeFs.lstatSync(childAbs, { bigint: true });
       } catch {
         continue;
       }

@@ -5,6 +5,8 @@ import type {
   SnapshotGraph,
 } from "@causoryn/domain";
 
+import { cmp, filePathOf } from "./graph-order.js";
+import { affinityKey, basenameOf, stripLastExtension, testAffinityBase } from "./test-naming.js";
 import {
   MATCH_LEVEL_STRENGTH,
   type RawSignal,
@@ -14,10 +16,6 @@ import {
   type TestPlanSymbolRef,
   type TestPlanTruncatedBy,
 } from "./test-plan-types.js";
-
-export function cmp(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
 
 /** Güç sıralaması: verified en güçlü, unresolved en zayıf (TŞ §13). */
 const RESOLUTION_STRENGTH: Readonly<Record<Resolution, number>> = {
@@ -30,38 +28,6 @@ function weakestResolution(a: Resolution, b: Resolution): Resolution {
   return RESOLUTION_STRENGTH[a] <= RESOLUTION_STRENGTH[b] ? a : b;
 }
 
-function basenameOf(path: string): string {
-  const normalized = path.replace(/\\/g, "/");
-  const idx = normalized.lastIndexOf("/");
-  return idx === -1 ? normalized : normalized.slice(idx + 1);
-}
-
-/** Son uzantıyı keser; gizli dosya (.rc) korumasıyla. */
-function stripLastExtension(name: string): string {
-  const idx = name.lastIndexOf(".");
-  if (idx <= 0 || idx === name.length - 1) return name;
-  return name.slice(0, idx);
-}
-
-/**
- * Snapshot dosya yolundan test-affinity taban adı: "X.test.ts" → "X",
- * "X.spec.ts" → "X", "XTests.cs" → "X". Affinity yoksa null.
- */
-function testAffinityBase(filePath: string): string | null {
-  const stem = stripLastExtension(basenameOf(filePath));
-  for (const marker of [".test", ".spec", ".tests"]) {
-    if (stem.length > marker.length && stem.endsWith(marker)) {
-      return stem.slice(0, stem.length - marker.length);
-    }
-  }
-  for (const suffix of ["Tests", "Test", "Spec"]) {
-    if (stem.length > suffix.length && stem.endsWith(suffix)) {
-      return stem.slice(0, stem.length - suffix.length);
-    }
-  }
-  return null;
-}
-
 /** Değişen dosya yolundan isim bağlamı tabanı: "src/a/X.ts" → "X". */
 function changedFileBase(path: string): string {
   return stripLastExtension(basenameOf(path));
@@ -71,13 +37,6 @@ function changedFileBase(path: string): string {
 function lastSegment(qualifiedName: string): string {
   const idx = qualifiedName.lastIndexOf(".");
   return idx === -1 ? qualifiedName : qualifiedName.slice(idx + 1);
-}
-
-/** File node'unun yol karşılığı (TS adapter convention'ı önceliklidir). */
-export function filePathOf(node: GraphNode): string {
-  return node.qualifiedName.includes("/")
-    ? node.qualifiedName
-    : (node.location?.relativePath ?? node.qualifiedName);
 }
 
 function toEdgeRef(edge: GraphEdge): TestPlanEdgeRef {
@@ -220,27 +179,27 @@ export function collectNamingSignals(
   nodeById: ReadonlyMap<string, GraphNode>,
   rawSignals: RawSignal[],
 ): void {
+  // Test dosyası taban adı karşılaştırması büyük/küçük harf ve ayraç duyarsızdır
+  // (affinityKey): "OrdersService" == "orders_service" (WP8 / A5).
   const testBaseToPath = new Map<string, string[]>();
   const testNodeByPath = new Map<string, GraphNode[]>();
+  const addTestPath = (path: string): void => {
+    const base = testAffinityBase(path);
+    const key = base === null ? "" : affinityKey(base);
+    if (key.length === 0) return;
+    const list = testBaseToPath.get(key);
+    if (list === undefined) testBaseToPath.set(key, [path]);
+    else if (!list.includes(path)) list.push(path);
+  };
   for (const node of snapshot.nodes) {
     if (node.kind === "File") {
-      const base = testAffinityBase(filePathOf(node));
-      if (base !== null) {
-        const list = testBaseToPath.get(base);
-        if (list === undefined) testBaseToPath.set(base, [filePathOf(node)]);
-        else if (!list.includes(filePathOf(node))) list.push(filePathOf(node));
-      }
+      addTestPath(filePathOf(node));
     } else if (node.kind === "Test" && node.location !== undefined) {
       const path = node.location.relativePath;
       const list = testNodeByPath.get(path);
       if (list === undefined) testNodeByPath.set(path, [node]);
       else list.push(node);
-      const base = testAffinityBase(path);
-      if (base !== null) {
-        const bases = testBaseToPath.get(base);
-        if (bases === undefined) testBaseToPath.set(base, [path]);
-        else if (!bases.includes(path)) bases.push(path);
-      }
+      addTestPath(path);
     }
   }
   for (const list of testBaseToPath.values()) list.sort(cmp);
@@ -248,11 +207,14 @@ export function collectNamingSignals(
     list.sort((a, b) => cmp(a.qualifiedName, b.qualifiedName));
   }
 
-  const baseOrigins = new Map<string, Set<string>>();
-  const addOrigin = (base: string, nodeId: string): void => {
-    const set = baseOrigins.get(base);
-    if (set === undefined) baseOrigins.set(base, new Set([nodeId]));
-    else set.add(nodeId);
+  // key → (origin node id → görünen ad); gerekçe metni özgün adı gösterir.
+  const baseOrigins = new Map<string, Map<string, string>>();
+  const addOrigin = (name: string, nodeId: string): void => {
+    const key = affinityKey(name);
+    if (key.length === 0) return;
+    const origins = baseOrigins.get(key);
+    if (origins === undefined) baseOrigins.set(key, new Map([[nodeId, name]]));
+    else origins.set(nodeId, name);
   };
   for (const symbol of identifiedSymbols) {
     addOrigin(lastSegment(symbol.qualifiedName), symbol.nodeId);
@@ -261,18 +223,19 @@ export function collectNamingSignals(
     addOrigin(changedFileBase(filePathOf(node)), node.id);
   }
 
-  for (const base of [...baseOrigins.keys()].sort(cmp)) {
-    const originIds = baseOrigins.get(base) ?? new Set<string>();
-    const paths = testBaseToPath.get(base) ?? [];
+  for (const key of [...baseOrigins.keys()].sort(cmp)) {
+    const origins = baseOrigins.get(key) ?? new Map<string, string>();
+    const paths = testBaseToPath.get(key) ?? [];
     for (const path of paths) {
       const testNodes = testNodeByPath.get(path) ?? [];
       const fileNode = fileNodeByPath.get(path);
       const targets: GraphNode[] =
         testNodes.length > 0 ? testNodes : fileNode === undefined ? [] : [fileNode];
       for (const target of targets) {
-        for (const originId of [...originIds].sort(cmp)) {
+        for (const originId of [...origins.keys()].sort(cmp)) {
           const originNode = nodeById.get(originId);
           if (originNode === undefined) continue;
+          const base = origins.get(originId) ?? key;
           if (target.id === originId) continue; // kendine isim bağlamı adayı yok
           rawSignals.push({
             testNodeId: target.id,

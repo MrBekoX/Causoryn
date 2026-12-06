@@ -5,11 +5,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from .complexity import merge_cyclomatic_attribute
 from .protocol import (
     ANALYZER_ID,
     ANALYZER_VERSION,
     EDGE_KINDS,
     EVIDENCE_KINDS,
+    MAX_FACT_WARNINGS,
     MAX_RENDER_SOURCE_BYTES_PER_REQUEST,
     MAX_RESPONSE_BYTES,
     NODE_KINDS,
@@ -36,6 +38,18 @@ class RequestCollector:
         self.warnings: List[str] = []
         self.diagnostics: List[Dict[str, Any]] = []
         self.module_set: set = set()
+        # module dotted name -> relative path of the file that defines it (a
+        # package's __init__.py wins over a same-named module, as in Python).
+        self.module_paths: Dict[str, str] = {}
+        # Graph-fact tables (heritage.py / imports.py): class qualified name ->
+        # ClassEntry, relative path -> {local name: dotted import origin}, and
+        # the TestCase proof of every class (built once, on first use).
+        self.class_table: Dict[str, Any] = {}
+        self.file_origins: Dict[str, Dict[str, str]] = {}
+        self.testcase_table: Optional[Dict[str, str]] = None
+        self._workspace_roots: Optional[set] = None
+        self._namespace_packages: Optional[set] = None
+        self._fact_warnings = 0
         # qualified_name -> (kind, relative_path)
         self.symbol_registry: Dict[str, Tuple[str, str]] = {}
         # class_qualified_name -> {member_name -> (kind, qn, relative_path)}
@@ -74,7 +88,9 @@ class RequestCollector:
     ) -> None:
         key = (kind, qualified_name, relative_path or "")
         if key in self._nodes:
-            widen_node_span(self._nodes[key], span)
+            existing = self._nodes[key]
+            widen_node_span(existing, span)
+            merge_cyclomatic_attribute(existing["attributes"], attributes)
             return
         node: Dict[str, Any] = {"kind": kind, "qualifiedName": qualified_name}
         node["language"] = "python"
@@ -90,7 +106,18 @@ class RequestCollector:
             return
         self._nodes[key] = node
         if kind == "File" and relative_path is not None:
-            self.module_set.add(module_name_from_path(relative_path))
+            module = module_name_from_path(relative_path)
+            if not _is_importable_path(relative_path):
+                # `settings.local.py` or `my-pkg/mod.py` cannot be imported by
+                # name: registering them would invent modules (and workspace
+                # roots) no import statement can reach.
+                return
+            self.module_set.add(module)
+            current = self.module_paths.get(module)
+            if current is None or _prefer_module_file(relative_path, current):
+                self.module_paths[module] = relative_path
+            self._workspace_roots = None
+            self._namespace_packages = None
 
     def add_contains(
         self,
@@ -109,6 +136,68 @@ class RequestCollector:
         ambiguity: Optional[Dict[str, Any]],
     ) -> None:
         self._add_edge("CALLS", caller_ref, target_ref, resolution, [evidence_item], ambiguity)
+
+    def add_inherits(
+        self,
+        class_ref: Dict[str, Any],
+        base_ref: Dict[str, Any],
+        resolution: str,
+        evidence_item: Dict[str, Any],
+        ambiguity: Optional[Dict[str, Any]],
+    ) -> None:
+        self._add_edge("INHERITS", class_ref, base_ref, resolution, [evidence_item], ambiguity)
+
+    def add_imports(
+        self,
+        file_ref: Dict[str, Any],
+        target_ref: Dict[str, Any],
+        resolution: str,
+        evidence_item: Dict[str, Any],
+        ambiguity: Optional[Dict[str, Any]],
+    ) -> None:
+        self._add_edge("IMPORTS", file_ref, target_ref, resolution, [evidence_item], ambiguity)
+
+    def add_tests(
+        self,
+        test_ref: Dict[str, Any],
+        target_ref: Dict[str, Any],
+        resolution: str,
+        evidence_item: Dict[str, Any],
+        ambiguity: Optional[Dict[str, Any]],
+    ) -> None:
+        self._add_edge("TESTS", test_ref, target_ref, resolution, [evidence_item], ambiguity)
+
+    def workspace_roots(self) -> set:
+        """First dotted segments of every workspace module (memoised)."""
+        if self._workspace_roots is None:
+            self._workspace_roots = {module.split(".", 1)[0] for module in self.module_set}
+        return self._workspace_roots
+
+    def namespace_packages(self) -> set:
+        """PEP 420 namespace packages: dotted directory prefixes of workspace
+        modules that have no __init__.py of their own (memoised)."""
+        if self._namespace_packages is None:
+            prefixes = set()
+            for module in self.module_set:
+                parts = module.split(".")
+                for end in range(1, len(parts)):
+                    prefixes.add(".".join(parts[:end]))
+            self._namespace_packages = prefixes - set(self.module_paths)
+        return self._namespace_packages
+
+    def add_fact_warning(self, message: str) -> None:
+        """Warning of an unresolved IMPORTS/INHERITS fact, capped per request
+        (MAX_FACT_WARNINGS) so a repository full of unresolved bases cannot
+        crowd the response budget; the cut is announced once."""
+        self._fact_warnings += 1
+        if self._fact_warnings > MAX_FACT_WARNINGS + 1:
+            return
+        if self._fact_warnings == MAX_FACT_WARNINGS + 1:
+            self.add_warning(
+                f"further unresolved IMPORTS/INHERITS warnings were not emitted ({MAX_FACT_WARNINGS} shown)"
+            )
+            return
+        self.add_warning(message)
 
     def add_route(
         self,
@@ -291,7 +380,7 @@ class RequestCollector:
                 "symbolResolution": True,
                 "containsEdges": True,
                 "callEdges": True,
-                "importEdges": False,
+                "importEdges": True,
                 "routeDetection": "python-decorator-route-pattern",
                 "frameworkLinkers": False,
             },
@@ -304,3 +393,23 @@ class RequestCollector:
             "evidence": evidence_list,
         }
         return response
+
+
+def _is_importable_path(relative_path: str) -> bool:
+    """True when every directory and the file stem of `relative_path` is a valid
+    identifier, so an import statement can name the module it defines."""
+    parts = relative_path.split("/")
+    stem = parts[-1][:-3] if parts[-1].endswith(".py") else parts[-1]
+    names = parts[:-1] if stem == "__init__" else [*parts[:-1], stem]
+    return all(name.isidentifier() for name in names)
+
+
+def _prefer_module_file(candidate: str, current: str) -> bool:
+    """True when `candidate` should define a module over `current`: a package
+    __init__.py beats a plain module (Python's import order), then the
+    lexicographically smaller path (deterministic)."""
+    candidate_package = candidate.endswith("/__init__.py") or candidate == "__init__.py"
+    current_package = current.endswith("/__init__.py") or current == "__init__.py"
+    if candidate_package != current_package:
+        return candidate_package
+    return candidate < current

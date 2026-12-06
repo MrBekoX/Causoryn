@@ -77,6 +77,36 @@ function contractsCheckJsonValue(check: ContractsCheckResult): JsonValue {
     })),
     evidenceIds: [...check.evidenceIds],
     limitations: [...check.limitations],
+    // `specs` and `links` are written only when present, so a report without them keeps its reportId.
+    ...(check.specs === undefined
+      ? {}
+      : {
+          specs: check.specs.map((spec) => ({
+            relativePath: spec.relativePath,
+            change: spec.change,
+            classification: spec.classification,
+            ...(spec.reason === undefined ? {} : { reason: spec.reason }),
+          })),
+        }),
+    ...(check.links === undefined
+      ? {}
+      : {
+          links: check.links.map((link) => ({
+            contractId: link.contractId,
+            contractName: link.contractName,
+            specPath: link.specPath,
+            edgeKind: link.edgeKind,
+            from: {
+              nodeId: link.from.nodeId,
+              kind: link.from.kind,
+              qualifiedName: link.from.qualifiedName,
+              ...(link.from.relativePath === undefined ? {} : { relativePath: link.from.relativePath }),
+            },
+            state: link.state,
+            resolution: link.resolution,
+            evidenceIds: [...link.evidenceIds],
+          })),
+        }),
   };
 }
 

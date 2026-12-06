@@ -5,6 +5,7 @@ import {
   type WikiSnapshotRead,
 } from "@causoryn/storage-sqlite";
 import {
+  AnnotationOverlayError,
   WikiProjectionError,
   WikiSearchError,
   type WikiProjection,
@@ -26,11 +27,19 @@ export const WIKI_TOOL_ERROR_CODES_USED: readonly CausorynToolErrorCode[] = [
   "INVALID_ARGUMENT",
   "INVALID_REVISION",
   "WIKI_PAGE_NOT_FOUND",
+  "WIKI_REVISION_NOT_AVAILABLE",
+  "WIKI_NOTE_CONFLICT",
+  "EXPORT_NOT_ALLOWED",
   "INTERNAL_ERROR",
 ];
 
 export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Locale-independent code-unit comparison: the one canonical sort order of the wiki tools. */
+export function byString(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 export function requireWikiStore(deps: ServiceDeps): SqliteWikiStore {
@@ -153,10 +162,26 @@ export function wikiErrorToToolError(
     error instanceof WikiStoreError ||
     error instanceof WikiProjectionError ||
     error instanceof WikiSearchError ||
+    error instanceof AnnotationOverlayError ||
     error instanceof GraphRepositoryError
       ? error.code
       : undefined;
   if (code !== undefined) {
+    // Note CAS (TŞ §16A.6): a stale annotationVersion is the fixed
+    // WIKI_NOTE_CONFLICT code (guidance: re-read the note and retry).
+    if (code === "wiki/annotation-conflict") {
+      return new CausorynToolError("WIKI_NOTE_CONFLICT", errorText(error));
+    }
+    if (
+      code === "wiki/annotation-not-found" ||
+      code === "wiki/annotation-invalid" ||
+      code === "wiki/annotation-invalid-row" ||
+      code === "wiki/duplicate-annotation" ||
+      code === "wiki/alias-not-found" ||
+      code === "wiki/duplicate-alias"
+    ) {
+      return new CausorynToolError("INVALID_ARGUMENT", errorText(error));
+    }
     if (
       code === "wiki/invalid-field" ||
       code === "wiki/invalid-input" ||
@@ -212,6 +237,7 @@ export function runWiki<T>(deps: ServiceDeps, work: () => T, context?: WikiError
       error instanceof WikiStoreError ||
       error instanceof WikiProjectionError ||
       error instanceof WikiSearchError ||
+      error instanceof AnnotationOverlayError ||
       error instanceof GraphRepositoryError
     ) {
       throw wikiErrorToToolError(error, deps, context);

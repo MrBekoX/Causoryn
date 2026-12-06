@@ -1,4 +1,4 @@
-import type { GraphNode, SnapshotGraph } from "@causoryn/domain";
+import { withoutDerivedLayer, type GraphNode, type SnapshotGraph } from "@causoryn/domain";
 
 import {
   GraphRepositoryError,
@@ -55,9 +55,12 @@ export type {
  * JSON'a serileştirilebilir.
  */
 export function generateAgentContext(
-  snapshot: SnapshotGraph,
+  fullSnapshot: SnapshotGraph,
   input: AgentContextInput,
 ): AgentContextResult {
+  // A task finds code, not structure: the derived Package/Module layer (whose names are plain
+  // directory paths) takes no part in the name, search, contract or proximity legs.
+  const snapshot = withoutDerivedLayer(fullSnapshot);
   // 1) Girdi sözleşmesi: görev metni zorunlu ve boş olmayan arama verisidir.
   if (typeof input.task !== "string" || input.task.trim().length === 0) {
     throw invalidInput("task must be a non-empty task description (it is used as the search query)");

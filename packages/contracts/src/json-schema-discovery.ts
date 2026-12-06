@@ -1,7 +1,7 @@
 import { nodeId } from "@causoryn/domain";
 
 import { ContractDiscoveryError } from "./errors.js";
-import { isPlainObject, parseStructuredSpec } from "./parse-safety.js";
+import { isPlainObject, parseStructuredSpec, type StructuredSpecOptions } from "./parse-safety.js";
 import { compareStrings, sortUnique } from "./order.js";
 import type {
   ContractCandidate,
@@ -111,11 +111,12 @@ export function discoverJsonSchemaContracts(
   workspaceId: string,
   relativePath: string,
   text: string,
+  options: StructuredSpecOptions = {},
 ): DiscoveryOutput {
   if (typeof workspaceId !== "string" || workspaceId.trim().length === 0) {
     throw new ContractDiscoveryError("contracts/invalid-input", "workspaceId must not be empty");
   }
-  const spec = parseStructuredSpec(relativePath, text);
+  const spec = parseStructuredSpec(relativePath, text, options);
   const root = spec.root;
   const diagnostics: ContractDiagnostic[] = [];
 

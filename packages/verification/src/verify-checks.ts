@@ -1,13 +1,10 @@
 import type { SnapshotGraph } from "@causoryn/domain";
 import {
+  findGuardWarnings,
   findViolations,
   type ArchitectureBaseline,
   type ArchitectureDiff,
 } from "@causoryn/graph";
-import type {
-  ContractDriftItem,
-  ContractDriftResult,
-} from "@causoryn/contracts";
 import {
   deriveTestPlan,
   type TestPlanCandidate,
@@ -20,15 +17,11 @@ import type {
 } from "./test-status-schema.js";
 import type {
   ArchitectureCheckResult,
-  ContractsCheckResult,
   GraphDiffCheckResult,
   VerifyCheckName,
-  VerifyContractDriftEntry,
   VerifyRulesProvenance,
 } from "./types.js";
 import {
-  cmp,
-  invalid,
   normalizeRulesProvenance,
   rulesProvenanceLimitation,
   sortedUnique,
@@ -39,46 +32,6 @@ import {
 
 /** guardBaseline verilmediğinde uygulanan boş suppression kümesi. */
 const EMPTY_BASELINE: ArchitectureBaseline = { version: 1, suppressions: [] };
-
-/** D3 ContractDriftResult kabuk doğrulaması (array alanları). */
-function assertDriftResult(drift: ContractDriftResult): void {
-  const arrayFields = [
-    "contractChanges",
-    "breakingCandidates",
-    "risks",
-    "unknowns",
-    "impactedEdges",
-    "unconsumedChanges",
-    "unattachedFindings",
-    "evaluations",
-  ] as const;
-  for (const field of arrayFields) {
-    if (!Array.isArray(drift[field])) {
-      throw invalid(
-        `contractDrift input failed validation: the ${field} array is required (expects detectContractDrift output)`,
-      );
-    }
-  }
-  if (!Array.isArray(drift.rationale)) {
-    throw invalid(
-      "contractDrift input failed validation: the rationale array is required",
-    );
-  }
-}
-
-function driftEntryOf(
-  item: ContractDriftItem,
-  compatibility: VerifyContractDriftEntry["compatibility"],
-): VerifyContractDriftEntry {
-  return {
-    matchKey: item.matchKey,
-    contractId: item.contractId,
-    name: item.name,
-    changeKind: item.changeKind,
-    compatibility,
-    summary: item.summary,
-  };
-}
 
 export interface ArchitectureEvaluation {
   readonly architecture: ArchitectureCheckResult;
@@ -132,6 +85,11 @@ export function evaluateArchitectureCheck(
     const architectureLimitations: string[] = usedDefaultBaseline
       ? ["guardBaseline not provided; an empty suppression set was applied"]
       : [];
+    // A rule whose scope holds no node was not evaluated; say so instead of letting the empty
+    // finding set read as a clean pass.
+    for (const warning of findGuardWarnings(input.targetSnapshot, input.guardPolicy)) {
+      architectureLimitations.push(warning.message);
+    }
     if (rulesProvenance !== undefined) {
       architectureLimitations.push(rulesProvenanceLimitation(rulesProvenance));
     }
@@ -148,87 +106,6 @@ export function evaluateArchitectureCheck(
   const untrustedRulesEvaluated =
     architecture.status === "evaluated" && rulesProvenance?.source === "working-tree";
   return { architecture, rulesProvenance, untrustedRulesEvaluated };
-}
-
-export interface ContractsEvaluation {
-  readonly contracts: ContractsCheckResult;
-  readonly contractDriftEntries: VerifyContractDriftEntry[];
-}
-
-/** 8) contracts denetimi: D2/D3 kayıtlarının sınıflama eşlemesi. */
-export function evaluateContractsCheck(
-  requested: ReadonlySet<VerifyCheckName>,
-  contractDrift: ContractDriftResult | undefined,
-  unknowns: string[],
-): ContractsEvaluation {
-  if (!requested.has("contracts")) {
-    return {
-      contracts: {
-        status: "not_requested",
-        drift: [],
-        unconsumedChanges: [],
-        evidenceIds: [],
-        limitations: [`"contracts" check not requested (checks parameter)`],
-      },
-      contractDriftEntries: [],
-    };
-  }
-  if (contractDrift === undefined) {
-    const note =
-      "contracts check not evaluated: no contract drift result provided (expects detectContractDrift output)";
-    unknowns.push(note);
-    return {
-      contracts: {
-        status: "not_evaluated",
-        drift: [],
-        unconsumedChanges: [],
-        evidenceIds: [],
-        limitations: [note],
-      },
-      contractDriftEntries: [],
-    };
-  }
-  assertDriftResult(contractDrift);
-  const contractDriftEntries: VerifyContractDriftEntry[] = [
-    ...contractDrift.breakingCandidates.map((item) => driftEntryOf(item, "breaking_candidate")),
-    ...contractDrift.risks.map((item) => driftEntryOf(item, "risk")),
-    ...contractDrift.unknowns.map((item) => driftEntryOf(item, "unknown")),
-  ].sort(
-    (a, b) =>
-      cmp(a.matchKey, b.matchKey) ||
-      cmp(a.contractId, b.contractId) ||
-      cmp(a.compatibility, b.compatibility),
-  );
-  const unconsumedChanges = [...contractDrift.unconsumedChanges].sort(
-    (a, b) =>
-      cmp(a.contractId, b.contractId) ||
-      cmp(a.changeKind, b.changeKind) ||
-      cmp(a.summary, b.summary),
-  );
-  for (const entry of contractDriftEntries) {
-    if (entry.compatibility === "unknown") {
-      unknowns.push(
-        `contract "${entry.contractId}" (${entry.matchKey}): classification unknown — ${entry.summary}`,
-      );
-    }
-  }
-  for (const change of unconsumedChanges) {
-    unknowns.push(
-      `contract "${change.contractId}": no consumer edge found; impact could not be evaluated (unresolved consumers)`,
-    );
-  }
-  return {
-    contracts: {
-      status: "evaluated",
-      drift: contractDriftEntries,
-      unconsumedChanges,
-      evidenceIds: [],
-      limitations: [
-        "the contracts check reflects contract drift records; actual compatibility can differ by framework, serializer, or runtime, so cases that cannot be decided statically are reported as unknown",
-      ],
-    },
-    contractDriftEntries,
-  };
 }
 
 /** 9) graph-diff denetimi: her zaman değerlendirilebilir (girdi veridir). */

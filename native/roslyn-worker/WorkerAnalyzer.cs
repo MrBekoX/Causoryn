@@ -67,7 +67,18 @@ public static partial class WorkerAnalyzer
 
     private sealed record SourceEntry(string RelativePath, string SourceHash, SyntaxTree Tree);
 
-    private sealed record NodeRecord(NodeRefOut Ref, NodeOut Node, string Key);
+    private sealed record NodeRecord(NodeRefOut Ref, NodeOut Node, string Key)
+    {
+        /** Set on a Test node by RegisterTestMethod: how its method was recognised as a test. */
+        public TestInfo? Test { get; set; }
+
+        /**
+         * Declaration syntax of a Function/Method/Test node (overloads and partial
+         * parts of one node are several): the input of AttachCyclomatic. A set, so a
+         * declaration that is reached twice counts once and adding stays O(1).
+         */
+        public HashSet<SyntaxNode> Declarations { get; } = new();
+    }
 
     private sealed record ControllerInfo(Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax Declaration, NodeRecord Record, string QualifiedName);
 
@@ -246,7 +257,9 @@ public static partial class WorkerAnalyzer
             });
         }
 
-        // 5) Faz 2: çağrılar + minimal API rotaları (semantic model).
+        // 5) Faz 2: çağrılar + minimal API rotaları (semantic model). Test
+        //    yöntemleri (xUnit / NUnit / MSTest) 1. fazda Test node'u olarak
+        //    kayıtlıdır; TESTS kenarları bu fazda, çağrıyla birlikte çıkar.
         foreach (var entry in entries)
         {
             RunPhaseIsolated(entry, () =>
@@ -265,6 +278,26 @@ public static partial class WorkerAnalyzer
                 ExtractControllerRoutes(entry, info, model, assembler, registry);
             });
         }
+
+        // 6.5) Faz 4: dosya → dosya IMPORTS (semantic model ile çözülmüş tip
+        //      başvuruları). Bilerek SON faz: yanıt bütçesi (F9) tükenirse önce
+        //      bu yeni, ek olgular kesilir; CALLS / ROUTES_TO / TESTS (K-036) ve
+        //      bildirimler öncelikli kalır. Kesim, son fazdan sonra aşağıda
+        //      RESPONSE_TRUNCATED tanısıyla duyurulur.
+        var entryByTree = entries.ToDictionary(e => e.Tree);
+        foreach (var entry in entries)
+        {
+            RunPhaseIsolated(entry, () =>
+            {
+                var model = ModelFor(entry);
+                ExtractImports(entry, entryByTree, model, assembler, diagnostics);
+            });
+        }
+
+        // 6.8) Cyclomatic complexity (WP9c): after every phase that emits or derives
+        //      Function/Method/Test nodes (the call phase derives the nodes of called
+        //      local functions), so a nested node is known when its host is counted.
+        AttachCyclomatic(assembler);
 
         // 7) Kanonik çıktı (TŞ §8 invariant iv/vi).
         if (assembler.ResponseBudgetExceeded || droppedDiagnostics > 0)
@@ -338,7 +371,7 @@ public static partial class WorkerAnalyzer
             SymbolResolution = true,
             ContainsEdges = true,
             CallEdges = true,
-            ImportEdges = false,
+            ImportEdges = true,
             FrameworkLinkers = false,
         },
         CoverageRatio = coverageRatio,

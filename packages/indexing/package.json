@@ -19,6 +19,7 @@
     "@causoryn/adapter-go": "0.5.3",
     "@causoryn/adapter-python": "0.5.3",
     "@causoryn/adapter-rust": "0.5.3",
-    "@causoryn/adapter-typescript": "0.5.3"
+    "@causoryn/adapter-typescript": "0.5.3",
+    "@causoryn/contracts": "0.5.3"
   }
 }

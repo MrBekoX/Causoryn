@@ -102,6 +102,39 @@ export function resolveHistoryResourceLimits(
   };
 }
 
+/**
+ * Slack added on top of the history request deadline when deriving the call
+ * budget: the time a call needs after its own deadline to build and return the
+ * partial answer (pending points as `unanalyzed`, the cache write).
+ */
+export const HISTORY_CALL_BUDGET_MARGIN_MS = 15_000;
+
+/**
+ * Wall-clock budget the server-wide call limiter gives a history analysis call.
+ * The history subsystem enforces its own deadlines and answers a partial
+ * envelope when one is reached: the request deadline (`maxRequestMs`, which
+ * already includes the wait for an analysis slot) plus a margin to build that
+ * answer. The call budget must never be shorter than that, or the limiter would
+ * turn the designed partial answer into a non-retryable LIMIT_EXCEEDED; the
+ * server uses `max(callBudgetMs, this)` for the history tools. `busyWaitMs` is
+ * added as well, so raising CAUSORYN_HISTORY_BUSY_WAIT_MS never makes the
+ * outer budget the binding one.
+ *
+ * A call first waits for the first index (`indexWaitMs`, CAUSORYN_INDEX_WAIT_MS)
+ * and only then does its handler start the request clock, so that wait is part
+ * of the same wall clock and is added too: with a raised index wait the call
+ * budget would otherwise expire before the history deadline.
+ *
+ *   maxRequestMs + busyWaitMs + indexWaitMs + HISTORY_CALL_BUDGET_MARGIN_MS
+ */
+export function historyCallBudgetMs(limits: HistoryResourceLimits, indexWaitMs = 0): number {
+  const indexWait = Number.isFinite(indexWaitMs) && indexWaitMs > 0 ? indexWaitMs : 0;
+  return Math.min(
+    limits.maxRequestMs + limits.busyWaitMs + indexWait + HISTORY_CALL_BUDGET_MARGIN_MS,
+    MAX_TIMER_MS,
+  );
+}
+
 /** History cache retention from the `CAUSORYN_HISTORY_CACHE_*` settings over the defaults. */
 export function resolveHistoryCacheQuota(
   logger: (message: string) => void,
@@ -271,26 +304,39 @@ function grantWaitingSlots(): void {
  * Takes one of the process-wide fresh analysis slots (at most `maxRunning`
  * analyses run at a time), waiting at most `waitMs` behind earlier callers.
  * Resolves to the release function, or undefined when no slot became free in
- * time or too many calls are already waiting.
+ * time, too many calls are already waiting, or `signal` (the tool call's
+ * cancellation) aborted while waiting.
  */
 export function acquireHistoryAnalysisSlot(
   maxRunning: number,
   waitMs: number,
+  signal?: AbortSignal,
 ): Promise<(() => void) | undefined> {
+  if (signal?.aborted === true) return Promise.resolve(undefined);
   if (slotWaiters.length === 0 && runningAnalyses < maxRunning) {
     runningAnalyses += 1;
     return Promise.resolve(slotRelease());
   }
   if (!(waitMs > 0) || slotWaiters.length >= MAX_WAITING_ANALYSES) return Promise.resolve(undefined);
   return new Promise((resolve) => {
-    const waiter: SlotWaiter = { maxRunning, grant: resolve };
-    waiter.timer = setTimeout(() => {
+    const giveUp = (): void => {
+      signal?.removeEventListener("abort", giveUp);
       const index = slotWaiters.indexOf(waiter);
       if (index >= 0) slotWaiters.splice(index, 1);
+      clearTimeout(waiter.timer);
       resolve(undefined);
       grantWaitingSlots();
-    }, Math.min(waitMs, MAX_TIMER_MS));
+    };
+    const waiter: SlotWaiter = {
+      maxRunning,
+      grant: (release) => {
+        signal?.removeEventListener("abort", giveUp);
+        resolve(release);
+      },
+    };
+    waiter.timer = setTimeout(giveUp, Math.min(waitMs, MAX_TIMER_MS));
     waiter.timer.unref();
+    signal?.addEventListener("abort", giveUp, { once: true });
     slotWaiters.push(waiter);
   });
 }

@@ -23,6 +23,7 @@ import {
   defaultGitProcessRunner,
   setGitProcessRunnerForTesting,
 } from "@causoryn/workspace/git";
+import { withoutDerivedLayer } from "../packages/domain/src/index.js";
 import { InMemoryGraphRepository } from "../packages/graph/src/index.js";
 import {
   EnvelopeSchema,
@@ -41,7 +42,7 @@ import {
  */
 
 const ANALYZED_NOTE =
-  "was analyzed from its git objects (source files from the commit; project files and installed packages from the working tree)";
+  "was analyzed from its git objects (source files and build files from the commit; installed packages are not in git: NuGet restore outputs are used only when they match the commit's package references, node_modules type declarations come from the working tree)";
 const CACHED_NOTE = "served from the history cache";
 const TRUST_WARNING = "snapshot-loaded-from-committed-git-blob";
 const BUDGET_ENV = "CAUSORYN_HISTORY_MAX_ANALYSES";
@@ -579,6 +580,9 @@ describe("history tools analyze commits from their git objects", { timeout: 180_
     expect(summary.changed).toBe(0);
     expect(summary.edgeAdded).toBe(0);
     expect(summary.edgeRemoved).toBe(0);
-    expect(summary.unchangedNodes).toBe(indexed?.snapshot.nodes.length);
+    // History reads the graph without the derived Package/Module layer.
+    expect(summary.unchangedNodes).toBe(
+      indexed === undefined ? undefined : withoutDerivedLayer(indexed.snapshot).nodes.length,
+    );
   });
 });

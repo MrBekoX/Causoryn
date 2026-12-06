@@ -34,9 +34,28 @@ stderr ← [rust-worker] ...                     (logs; not part of the protocol
 - Every non-empty line is a request; empty lines are skipped silently.
 - The process exits with code `0` when the client closes stdin (EOF), and with `1` only if the
   stdio pipe itself breaks.
-- The request loop runs on a separate thread with a 256 MB stack, so deeply nested ASTs end up
-  either as a `PARSE_ERROR` diagnostic or as a completed analysis instead of a stack overflow
-  (the counterpart of the Roslyn worker's two-layer defense).
+- The request loop runs on a separate thread with a 256 MB stack, and a linear pre-parse scan
+  rejects a file with a `PARSE_ERROR` diagnostic ("nesting limit exceeded") when its bracket /
+  angle-bracket nesting or prefix-operator chain exceeds 2000 levels (spaced `<` such as
+  `a < b` count against a looser 10 000, except after `for` or before a lifetime, where it is
+  a generic binder and counts as an angle bracket), or when the token runs that are open at
+  one moment sum to more than 20 000 (`return return …`, `|a| |a| …`, `fn(u8,) -> fn(u8,) -> …`).
+  Tokens are counted per bracket level: `;`, `{` and `}` end the run of their level, and a `,`
+  ends it unless it sits inside an open angle bracket (`for<'a, 'b> fn() -> …`) or inside a
+  closure parameter list. A lone `|` opens a parameter list when the token before it is not an
+  operand (identifier other than an expression-starting keyword, literal, `)`, `]`, `}`, `?`)
+  and the next lone `|` of the level closes it; after an operand it is a binary `|` and opens
+  nothing (`[A | B, 1, 1, …]` is accepted at any length). There is no comma-blind token limit.
+  Accepted tradeoff: a chain whose only separators sit inside brackets (`fn(u8,) -> …`) is
+  bounded by the 20 000-token run of its own level, about 5 000 links. A block body restarts
+  the run, so closures are also counted per bracket level since its last `,`, `;` or `=>` (a
+  `,` inside a parameter list or angle bracket is no separator; `||` counts as a closure unless
+  it follows an operand): more than 2 000 on one level end in the same diagnostic
+  (`|| {} | || {} | …` overflowed the stack at 38 800 to 41 600 links). Closures in arrays and
+  calls, match arms, `let` statements and iterator chains (`.map(|x| x)`, one pair of
+  parentheses each) stay far below it. Deeply nested input thus ends up as a diagnostic or as
+  a completed analysis instead of a stack overflow (the counterpart of the Roslyn worker's
+  two-layer defense).
 
 ## 2. Request — `type: "analyze"`
 
@@ -85,10 +104,10 @@ When the analysis completes:
   "id": "fixture-rust-1",
   "protocolVersion": "1",
   "status": "ready",
-  "worker": { "analyzerId": "rust-worker", "analyzerVersion": "0.1.0" },
+  "worker": { "analyzerId": "rust-worker", "analyzerVersion": "0.2.0" },
   "capabilities": {
     "astParse": true, "symbolResolution": true, "containsEdges": true,
-    "callEdges": true, "importEdges": false,
+    "callEdges": true, "importEdges": true,
     "routeDetection": "rust-attribute-macro-route-pattern",
     "frameworkLinkers": false
   },
@@ -102,17 +121,26 @@ When the analysis completes:
 
 - `status: "ready"` → no diagnostics; `"partial"` → at least one diagnostic (when a parser fails,
   only what can be proven is reported). Diagnostic codes are analysis-level: `PARSE_ERROR` (`syn`
-  parse error), `IMPL_UNKNOWN_TYPE` (an `impl` for a type not declared in the set is not
-  modeled), `MACRO_ITEM_SKIPPED` (a top-level item defined by a macro is skipped),
-  `RESPONSE_TRUNCATED` (the response node budget — `maxNodes` / `MaxResponseNodes` — was
-  exceeded; edges whose endpoints were not emitted are dropped, no dangling edges). `line` is
-  1-based, `0` if unknown.
+  parse error, or a file that exceeds the nesting bounds above and is not handed to the parser),
+  `IMPL_UNKNOWN_TYPE` (an `impl` for a type not declared in the set, or one that resolves
+  outside the set, is not modeled), `IMPL_AMBIGUOUS_TYPE` (several types share the name and the
+  module tree cannot choose; not modeled), `MACRO_ITEM_SKIPPED` (a top-level item defined by a
+  macro is skipped), `MOD_FILE_AMBIGUOUS` (`mod x;` matches both `x.rs` and `x/mod.rs`; no file
+  is chosen), `FACT_BUDGET_EXCEEDED` (IMPLEMENTS / INHERITS / IMPORTS edges beyond the response
+  budget were not emitted, see "Graph facts"), `RESPONSE_TRUNCATED` (the response node budget —
+  `maxNodes` / `MaxResponseNodes` — was exceeded; edges whose endpoints were not emitted are
+  dropped, no dangling edges; placeholders that only graph-fact edges point at are dropped
+  first). `line` is 1-based, `0` if unknown.
 - `coverageRatio` = verified edges / all edges (4 decimals, the TypeScript adapter rule); `0`
   when there are no edges.
 - `evidence` = de-duplicated list of the evidence carried by the edges; each edge also carries
   the same records in its own `evidence` field.
 - `capabilities.symbolResolution: true` refers to the deterministic name tables described below;
-  there is no semantic resolver (no type checking, no trait dispatch, no `use` resolution).
+  there is no semantic resolver (no type checking, no trait dispatch). `use` paths and heritage
+  paths are resolved only through the syntactic module tree (see "Graph facts" below).
+- `warnings` lists (at most 50, then one summary line) unresolved IMPORTS / IMPLEMENTS /
+  INHERITS targets and `RUST_PATH_ATTR_SKIPPED` / `RUST_USE_LIMIT` / `RUST_INLINE_MOD_DEPTH`
+  notes; warnings never change `status`. Source text echoed into warnings is clipped.
 
 ### Node fields (domain GraphNode equivalent — no IDs)
 
@@ -159,7 +187,8 @@ When the analysis completes:
     example calling a closure or a returned function value).
   - Endpoint: `"METHOD PATH"` (for example `"GET /orders"`).
 - `attributes` — File: `sourceHash` (SHA-256 of the UTF-8 content, 64 hex); Endpoint: `method`
-  and `path` (with a leading `/`); other kinds: an empty object.
+  and `path` (with a leading `/`); Function, Method and Test with a body: `cyclomatic` (see
+  "Cyclomatic complexity" below); other kinds: an empty object.
 - Endpoint and UnknownExternal nodes carry no `relativePath`.
 
 ### Edge fields (domain GraphEdge equivalent — no IDs)
@@ -170,15 +199,16 @@ When the analysis completes:
   "from": { "kind": "Function", "qualifiedName": "crate::list_orders", "relativePath": "main.rs" },
   "to":   { "kind": "Method", "qualifiedName": "crate::services::OrdersService::list", "relativePath": "services.rs" },
   "resolution": "heuristic",
-  "evidence": [ { "kind": "semantic-symbol", "span": {...}, "analyzerId": "rust-worker", "analyzerVersion": "0.1.0", "rationale": "..." } ]
+  "evidence": [ { "kind": "semantic-symbol", "span": {...}, "analyzerId": "rust-worker", "analyzerVersion": "0.2.0", "rationale": "..." } ]
 }
 ```
 
 - `from` / `to` use the domain **NodeRef** shape (kind + qualifiedName + relativePath); there is
   NO ID field. IDs are derived deterministically by the domain normalizer (`createSnapshot`).
   **The worker never generates identities.**
-- Edge kinds produced: `CONTAINS`, `CALLS`, `ROUTES_TO`. IMPORTS edges (`use` → IMPORTS) are not
-  produced (`capabilities.importEdges: false`).
+- Edge kinds produced: `CONTAINS`, `CALLS`, `ROUTES_TO`, `TESTS`, `IMPLEMENTS`, `INHERITS`,
+  `IMPORTS` (`capabilities.importEdges: true`); node kinds: File, Class, Interface, Function,
+  Method, Test, Endpoint, UnknownExternal.
 - `ambiguity` (`{ candidates, reason }`) is present only where the resolution table says so.
 - Edges with the same (kind, from, to, resolution) key are merged; their evidence lists are
   de-duplicated and sorted.
@@ -190,7 +220,7 @@ When the analysis completes:
   "kind": "semantic-symbol",
   "span": { "relativePath": "main.rs", "startLine": 12, "endLine": 12, "sourceHash": "<sha256-hex>" },
   "analyzerId": "rust-worker",
-  "analyzerVersion": "0.1.0",
+  "analyzerVersion": "0.2.0",
   "rationale": "CALLS: ... (verified; syn AST, no semantic resolver)."
 }
 ```
@@ -236,13 +266,122 @@ patterns), produces an Endpoint node and a `verified` `ROUTES_TO` edge to the at
 (`route-attribute` evidence: the attribute is syntactically bound to the item). A path without a
 leading `/` gets one.
 
+### Cyclomatic complexity (`attributes.cyclomatic`)
+
+Every Function, Method and Test node whose declaration has a body carries `attributes.cyclomatic`:
+a JSON integer `1 + D` in `1..100000`, where `D` is the number of decision points inside that
+node's own body. A trait method without a default body carries **no** key — never `0`. The value is
+a pure function of the source text (same file, same value on every platform). It is counted inside
+the existing call-extraction walk (`CallVisitor`): no second walk, no second parse, and no recursion
+beyond the existing one, so the nesting guard of `nesting.rs` still bounds the stack.
+
+| Construct | Counts |
+|---|---|
+| `if` (each one; an `else if` is a nested `if`, an `if let` is an `if`, a plain `else` adds nothing) | +1 |
+| `let PAT = EXPR else { .. }` | +1 |
+| `while` (including `while let`), `loop`, `for` | +1 each |
+| each `match` arm except an arm whose pattern is exactly `_` (an or-pattern `A \| B` is one arm; an identifier catch-all such as `other =>` is an ordinary arm) | +1 |
+| an arm guard (`pat if cond =>`) | +1 more |
+| `&&`, `\|\|` | +1 per operator |
+
+Not counted: `?`, `break` / `continue` / `return`, plain `else`.
+
+Nested bodies: closures and `async` blocks are not nodes, so their decision points count toward the
+enclosing node. Nested `fn` / `impl` / `trait` / `mod` items inside a body are neither nodes nor walked
+(`nested-fn-items`), so their decision points are counted nowhere. Only the `assert*!` macros are parsed
+by the walk (their decision points count); every other macro body is opaque and counts nothing. A node
+that several bodies share (one method name in two impl blocks) is one node with a widened `span`; its
+value is `1 + D1 + D2`.
+
+Bounds: one linear pass per body (bodies never overlap); a larger value is capped at `100000` with no
+diagnostic and no extra error code.
+
+### Graph facts: Test / TESTS, IMPLEMENTS / INHERITS, IMPORTS
+
+All three mirror the TypeScript adapter conventions (CD2): same node kinds, edge direction,
+resolution labels and evidence spans.
+
+**Module tree.** The worker receives only `.rs` files, so crate roots follow Cargo's layout:
+`src/lib.rs`, `src/main.rs` (or at the workspace top), `src/bin/*.rs`,
+`tests|examples|benches/*.rs` (no `src` ancestor); a `lib.rs` / `main.rs` anywhere else is a root
+only when no root reaches it through `mod` (a module file named `main.rs` keeps its crate). From
+each root the tree follows `mod x;` (`x.rs` or `x/mod.rs`; children of a non-mod-rs file live in
+`<stem>/`; Rust Reference "Modules"). `#[path = "…"]` is honoured only when the normalized path
+stays inside the crate root's directory (not absolute, no backslash, no escape); otherwise the
+module file is not followed and a `RUST_PATH_ATTR_SKIPPED` warning is emitted. Files no root
+reaches are *orphans*: they get a pseudo root, and `crate::` / `super::` beyond that root is
+never claimed `verified`.
+
+**Test / TESTS.** A `fn` whose attribute path is `test`, `tokio::test`, `async_std::test`,
+`rstest` or `rstest::rstest` (any module, inline `mod tests`, `tests/*.rs`) is a `Test` node
+(qualifiedName `module::name`, like Functions; it is not also a Function) with a `verified`
+`CONTAINS` edge from its File. Calls in the test body produce the usual CALLS edges from the Test;
+every CALLS edge that is `verified` or `heuristic` and targets a non-Test workspace symbol also
+yields a `TESTS` edge (Test → target) with the same resolution and ambiguity. Unresolved calls and
+UnknownExternal targets yield no TESTS edge. The arguments of `assert!`, `assert_eq!`,
+`assert_ne!` and the `debug_assert*` forms are walked as expressions; other macro bodies are not.
+
+**IMPLEMENTS / INHERITS.** `impl Trait for Type` → `IMPLEMENTS` (type → trait); `trait A: B + C` →
+`INHERITS` (trait → supertrait). The trait path is resolved through the module tree (`crate::`,
+`self::`, `super::`, child modules, `use` aliases and glob imports of known modules):
+
+| Situation | resolution | Target |
+|---|---|---|
+| exact path to an in-set trait and the type resolved exactly | `verified` | that Interface |
+| exact trait, type matched by name only / trait name matched by name (single) | `heuristic` + ambiguity | that Interface |
+| several same-named traits and no path evidence | `unresolved` + ambiguity | UnknownExternal (no edge to any candidate) |
+| `std`/`core`/`alloc` path or std prelude trait (`Default`, `Send`, …) | `heuristic` + ambiguity | UnknownExternal (`std::fmt::Display`) |
+| path rooted at a name that is not defined in the workspace (external crate) | `heuristic` + ambiguity | UnknownExternal (`serde::Serialize`) |
+| nothing matches | `unresolved` | UnknownExternal (written path) + warning |
+
+The owner type of an `impl` is the struct/enum the module tree proves; a name match is used only
+when the path is not provable AND exactly one struct/enum has that name. A type that resolves
+outside the set (`use std::io::Error; impl Display for Error`) is `IMPL_UNKNOWN_TYPE` and several
+same-named types are `IMPL_AMBIGUOUS_TYPE`; neither draws an IMPLEMENTS edge or binds methods.
+Negative impls and impls for non-path self types (`&T`, `[T]`) emit no IMPLEMENTS edge;
+`#[derive]` generated impls and `where Self: Trait` bounds are not modeled. Trait-dispatch call
+resolution is NOT implemented. Ambiguity blocks of IMPLEMENTS, INHERITS and of unresolved
+multi-candidate CALLS edges list at most 20 candidate names, sorted, and `ambiguity.reason`
+states the total (for CALLS it ends with "(20 of N candidates shown)" when more matched, and
+the CALLS rationale states N and spells out only the first 3 names). The edge never points at
+any candidate.
+
+**Bounded output.** Declarations that map to the same IMPORTS target share one edge with one
+rationale (the total count is stated) and at most 8 evidence spans. At most 4096 `use` leaves
+per item and 10 000 per file are recorded (`RUST_USE_LIMIT`), paths longer than 64 segments and
+brace groups nested deeper than 64 are dropped, and inline `mod` nesting beyond 128 is not
+analyzed (`RUST_INLINE_MOD_DEPTH`). `assert*!` macros nested inside walked macros are re-parsed
+at most 2 levels deep.
+
+**Emission priority and response budget (K-036).** CALLS, ROUTES_TO and TESTS are emitted first
+(declaration and body passes); IMPLEMENTS / INHERITS and then IMPORTS are emitted afterwards and
+only while the estimated response size is under 54 MB (on real code the estimate is 1-3% below
+the real size, so about 55 MB, 17% under the adapter's 64 MiB limit), so graph facts never push
+a response over that limit and CALLS is never starved. Within the graph facts, those that point
+into the workspace are emitted before the heuristic ones to `UnknownExternal` nodes (std /
+external crates, about 1 KB each), so the budget drops those first. Past the budget the
+remaining graph-fact edges are not emitted and one `FACT_BUDGET_EXCEEDED` diagnostic is raised
+after the last phase. The budget covers graph facts only: a workspace whose CALLS facts alone
+exceed the limit is not made smaller by it.
+
+**IMPORTS (File → File).** `mod x;` → the module file (`verified`; `Missing` file → `unresolved`
++ UnknownExternal `module::x`). `use crate|self|super::…` and `use child::…` → the file of the module
+the path reaches: `verified` when the path ends at a module or the imported item is declared there,
+`heuristic` when only the module is proven (the item may be re-exported / macro-generated),
+`unresolved` when the path leaves the tree earlier. `std`/`core`/`alloc` and unknown first segments
+(external crates; `Cargo.toml` is not read, so workspace crates are not matched by name) become an
+UnknownExternal named by the crate with `heuristic` + ambiguity. Self edges are skipped. A module
+with more than 32 glob imports is "blind": names no explicit binding provides stay unresolved.
+
 ### `unsupportedConstructs` (not modeled)
 
 `trait-method-dispatch` (the receiver type of a method call is not resolved → heuristic),
-`macro-defined-items` (macro bodies and macro-defined items are not walked; a diagnostic is
-emitted), `use-import-resolution` (no IMPORTS), `cross-crate-symbol-resolution` (symbols outside
-the set become UnknownExternal), `nested-fn-items` (bodies of nested fn/trait/impl items inside a
-function are not walked), `struct-literal-references` (`Order { .. }` produces no edge).
+`macro-defined-items` (macro bodies other than the assert family and macro-defined items are not
+walked; a diagnostic is emitted), `use-reexport-resolution` (re-export chains, `cfg_attr(path)`),
+`cross-crate-symbol-resolution` (symbols outside the set become UnknownExternal),
+`nested-fn-items` (bodies of nested fn/trait/impl items inside a function are not walked),
+`struct-literal-references` (`Order { .. }` produces no edge), `derive-generated-impls`,
+`where-clause-heritage`.
 
 ## 4. Error response — `status: "error"`
 

@@ -21,10 +21,11 @@
  * fp2 şeması: fingerprint, koşumun GERÇEK analyzer bağlamını taşır —
  * "|" ile ayrılmış konumsal segmentler:
  *
- *   fp2|ts-adapter@0.1.0|roslyn-worker@0.1.0|refpack=<pack>@<sürüm>@<tfm>;...|refsrc=<kaynak>|opts=<sha256-16>
- *      [|python-worker@0.1.0|pystate=<durum>|pyopts=<sha256-16>
- *       |go-worker@0.1.0|gostate=<durum>|goopts=<sha256-16>
- *       |rust-worker@0.1.0|ruststate=<durum>|rustopts=<sha256-16>]  (M2)
+ *   fp2|ts-adapter@<sürüm>|roslyn-worker@<sürüm>|refpack=<pack>@<sürüm>@<tfm>;...|refsrc=<kaynak>|opts=<sha256-16>
+ *      [|python-worker@<sürüm>|pystate=<durum>|pyopts=<sha256-16>
+ *       |go-worker@<sürüm>|gostate=<durum>|goopts=<sha256-16>
+ *       |rust-worker@<sürüm>|ruststate=<durum>|rustopts=<sha256-16>]  (M2)
+ *      |derive=<token>[+<token>...]   (derived layers, e.g. derive=contracts2+modules1; always last)
  *
  * - adapter segmentleri: koşuma katılan her dil adapter'ının id@versiyonu.
  * - M2 sidecar dil blokları (python/go/rust): ilgili dilin dosyası YOKSA
@@ -72,11 +73,66 @@ import {
 } from "@causoryn/domain";
 
 /**
- * Fingerprint schema version. fp3 (0.3.0) supersedes fp2: node spans, ESM/CJS
- * module-format detection and the English evidence text changed analyzer output,
- * so snapshots and file_facts written by earlier builds must not be reused.
+ * Fingerprint schema version. fp4 supersedes fp3 (0.3.0): the Go, Python, C# and Rust
+ * sidecars now emit Test nodes, TESTS, IMPORTS, INHERITS and IMPLEMENTS facts, so
+ * snapshots and file_facts written under fp3 must not be reused. (fp3 itself superseded
+ * fp2: node spans, ESM/CJS module-format detection and the English evidence text.)
  */
-export const ANALYZER_FINGERPRINT_SCHEMA_VERSION = "fp3";
+export const ANALYZER_FINGERPRINT_SCHEMA_VERSION = "fp4";
+
+/**
+ * Layers the indexer derives after the language adapters ran, named in the trailing `derive=`
+ * fingerprint segment as `+`-joined, sorted tokens. They change what a snapshot contains without
+ * changing any adapter, so a snapshot or file fact written before a layer existed (or under
+ * another version of it) is never reused. Add a token, and bump its number when its output
+ * changes; the list is kept sorted, so the segment is stable.
+ * - `contracts2`: contract nodes and PRODUCES_CONTRACT / CONSUMES_CONTRACT edges discovered from
+ *   spec files at index time. `contracts1` linked only what the line scanner reads (`router.get(...)`);
+ *   `contracts2` also links the route registrations the language adapters resolved (`Endpoint` nodes
+ *   with a `ROUTES_TO` handler: ASP.NET, Go, Rust, Python), so a snapshot written by `contracts1` has
+ *   fewer producer edges and is re-indexed.
+ * - `modules1`: the language-neutral Package/Module layer.
+ * The schema version stays `fp4`: a layer token is bumped for a change of its output, not the schema.
+ */
+export const DERIVED_LAYER_TOKENS: readonly string[] = ["contracts2", "modules1"];
+
+/** The fingerprint segment of the derived layers: `derive=<token>+<token>`, tokens sorted. */
+export function derivedLayersSegment(tokens: readonly string[] = DERIVED_LAYER_TOKENS): string {
+  return `derive=${[...tokens].sort().join("+")}`;
+}
+
+const DERIVE_PREFIX = "derive=";
+const CONTRACT_LAYER_TOKEN = /^contracts[0-9]+$/u;
+
+/**
+ * Whether a snapshot was built WITH the contract layer: the one reader of the marker that
+ * `derivedLayersSegment` writes. Every tool that must tell "this snapshot has no contract index"
+ * from "this snapshot has no contracts" calls this, so two tools cannot disagree about one snapshot.
+ *
+ * A snapshot indexed before the contract layer has no `contracts<N>` token: its graph holds no
+ * contract node and no contract edge, so an empty contract list says nothing about the code and
+ * must be reported as a limitation, not as "no contract link".
+ *
+ * It fails closed. Only the LAST `derive=` segment counts (the writer always puts it last), and
+ * only a numbered token (`contracts1`, `contracts2`, ...) matches; a look-alike (`contractsX`,
+ * `xcontracts1`, bare `contracts`), a token outside a derive segment or an earlier duplicate
+ * segment never makes a legacy snapshot look indexed. A wrong `false` only adds a limitation note;
+ * a wrong `true` would hide one.
+ *
+ * Pure string reading: the fingerprint is data of the snapshot, never executed or resolved.
+ */
+export function hasContractLayer(analyzerFingerprint: string): boolean {
+  const segments = analyzerFingerprint.split("|");
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index] as string;
+    if (!segment.startsWith(DERIVE_PREFIX)) continue;
+    return segment
+      .slice(DERIVE_PREFIX.length)
+      .split("+")
+      .some((token) => CONTRACT_LAYER_TOKEN.test(token));
+  }
+  return false;
+}
 
 /** Worker'ın yüklediği tek ref-pack kaydı (ReferenceResolver.cs:144). */
 export interface RoslynRefPackEntry {
@@ -352,8 +408,8 @@ function tfmDirName(tfmDir: string): string {
 /**
  * fp2 analyzerFingerprint üretir. Segment sırası sabittir: şema, TS, C#
  * (refpack, refsrc, opts), python (state, opts), go (state, opts), rust
- * (state, opts). Hiç adapter koşmadıysa yalnızca şema segmenti kalır
- * ("fp2").
+ * (state, opts), derive. Hiç adapter koşmadıysa şema ve derive segmentleri kalır
+ * ("fp4|derive=contracts2+modules1").
  */
 export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): string {
   const segments: string[] = [ANALYZER_FINGERPRINT_SCHEMA_VERSION];
@@ -445,5 +501,34 @@ export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): strin
       })}`,
     );
   }
+  // Last, and never ignored by `isFingerprintCurrent`: the derived layers (contract index, module
+  // layer) are part of the snapshot's content, not of the workers' run state.
+  segments.push(derivedLayersSegment());
   return segments.join("|");
+}
+
+/** Segments whose value is only known after the workers ran (ref-pack discovery, worker state). */
+const RUN_STATE_SEGMENT_PREFIXES: readonly string[] = [
+  "refpack=",
+  "refsrc=",
+  "pystate=",
+  "gostate=",
+  "ruststate=",
+];
+
+/**
+ * True when `previous` was written by the same analyzer build and settings as `expected`:
+ * the schema version, every `<analyzerId>@<version>` pair and every `*opts=` hash match.
+ * Segments that depend on what the workers did at run time (ref-pack discovery, worker state)
+ * are ignored, because a no-change or incremental run cannot know them without running the
+ * workers; the `sync-run-degraded` and `worker-unavailable` markers are handled by the callers.
+ * The incremental paths use it to refuse facts and snapshots written by another build.
+ */
+export function isFingerprintCurrent(previous: string, expected: string): boolean {
+  const stable = (fingerprint: string): string =>
+    fingerprint
+      .split("|")
+      .filter((segment) => !RUN_STATE_SEGMENT_PREFIXES.some((prefix) => segment.startsWith(prefix)))
+      .join("|");
+  return stable(previous) === stable(expected);
 }

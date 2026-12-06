@@ -9,6 +9,17 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .calls import resolve_file_calls
 from .collector import RequestCollector
+from .complexity import cyclomatic
+from .discovery import (
+    FRAMEWORK_PYTEST,
+    FRAMEWORK_UNITTEST,
+    DiscoveryStyle,
+    has_test_prefix,
+    is_pytest_class,
+    module_classification,
+)
+from .heritage import declared_classes, emit_inherits, testcase_basis
+from .imports import emit_imports, register_import_bindings
 from .protocol import (
     ANALYZER_ID,
     ANALYZER_VERSION,
@@ -51,6 +62,18 @@ class FileAnalyzer:
         self.class_members: Dict[str, Dict[str, Tuple[str, str]]] = {}
         # Module-level import bindings: local_name -> ("module", dotted) | ("symbol", dotted, name)
         self.import_bindings: Dict[str, Tuple[str, ...]] = {}
+        # Module-level import origins: local_name -> dotted origin of the
+        # imported module or symbol (base-class resolution, heritage.py).
+        self.import_origins: Dict[str, str] = {}
+        # Classes `_declare` declares (qualified name, node); filled by prepare().
+        self.declared_classes: List[Tuple[str, ast.ClassDef]] = []
+        # "verified" (test_*.py / *_test.py), "heuristic" (tests.py, tests/
+        # directories) or None: how the file counts as a pytest test module.
+        self.test_module_basis = module_classification(relative_path)
+        self.test_module = self.test_module_basis is not None
+        # Test qualified name -> classification ("verified" | "heuristic").
+        self.test_classification: Dict[str, str] = {}
+        self._prepared = False
         # Callable owners: (ast node, kind, qn, class_qn)
         self.callables: List[Tuple[ast.stmt, str, str, Optional[str]]] = []
         self.depth_exceeded = False
@@ -193,10 +216,21 @@ class FileAnalyzer:
             "rationale": rationale,
         }
 
+    def prepare(self) -> None:
+        """Pass 0: import tables and the request-wide class table. Every file
+        is prepared before any file is declared, so a class can be classified
+        (TestCase) through bases defined in files analyzed later."""
+        if self._prepared:
+            return
+        self._prepared = True
+        self.collector.add_file_node(self.path, self.source_hash)
+        register_import_bindings(self, self.tree.body)
+        self.collector.file_origins[self.path] = self.import_origins
+        self.declared_classes = declared_classes(self)
+
     def analyze(self) -> None:
         """Pass 1: declarations, routes, and global symbol registration."""
-        self.collector.add_file_node(self.path, self.source_hash)
-        self._register_imports(self.tree.body)
+        self.prepare()
         try:
             for statement in self.tree.body:
                 self._declare(
@@ -230,6 +264,7 @@ class FileAnalyzer:
         in_class: bool,
         class_qn: Optional[str],
         depth: int,
+        class_style: Optional[DiscoveryStyle] = None,
     ) -> None:
         if depth > MAX_AST_DEPTH:
             self.depth_exceeded = True
@@ -241,7 +276,19 @@ class FileAnalyzer:
             # Bounded once here (CPython has no identifier length limit); the
             # name tables below keep the raw name as the lookup key.
             qualified = bounded_name(f"{prefix}.{name}")
-            self.collector.add_node(kind, qualified, self.path, span=declaration_span(statement))
+            test_style = self._test_style(name, prefix, in_class, class_style)
+            # Cyclomatic complexity of the body (complexity.py); a def always has one.
+            attributes: Dict[str, Any] = {"cyclomatic": cyclomatic(statement)}
+            if test_style is not None:
+                # A test replaces the definition's Function/Method node.
+                kind = "Test"
+                attributes["framework"] = test_style.framework
+                if test_style.classification != "verified":
+                    attributes["classification"] = test_style.classification
+                self.test_classification[qualified] = test_style.classification
+            self.collector.add_node(
+                kind, qualified, self.path, attributes=attributes, span=declaration_span(statement)
+            )
             self.collector.add_contains(
                 parent,
                 self.ref(kind, qualified),
@@ -288,6 +335,7 @@ class FileAnalyzer:
                 self.module_symbols[name] = ("Class", qualified)
             self.class_members.setdefault(qualified, {})
             class_ref = self.ref("Class", qualified)
+            style = self._class_style(statement, qualified, prefix, in_class, class_style)
             for child in statement.body:
                 self._declare(
                     child,
@@ -296,53 +344,72 @@ class FileAnalyzer:
                     in_class=True,
                     class_qn=qualified,
                     depth=depth + 1,
+                    class_style=style,
                 )
             return
 
         # Other statement bodies are skipped during declaration pass (L1-focused).
         return
 
+    def _test_style(
+        self,
+        name: str,
+        prefix: str,
+        in_class: bool,
+        class_style: Optional[DiscoveryStyle],
+    ) -> Optional[DiscoveryStyle]:
+        """Style of a `test*` definition: a module-level function of a test
+        module (pytest), or a method of a collected class; None otherwise."""
+        if not has_test_prefix(name):
+            return None
+        if in_class:
+            return class_style
+        if self.test_module_basis is not None and prefix == self.module:
+            return DiscoveryStyle(FRAMEWORK_PYTEST, self.test_module_basis)
+        return None
+
+    def _class_style(
+        self,
+        statement: ast.ClassDef,
+        qualified: str,
+        prefix: str,
+        in_class: bool,
+        parent_style: Optional[DiscoveryStyle],
+    ) -> Optional[DiscoveryStyle]:
+        """Whether the class is collected as a test class. unittest finds
+        module-level TestCase subclasses in any file; pytest collects `Test*`
+        classes of test modules, and nested ones only inside a collected class."""
+        if not in_class and prefix == self.module:
+            basis = testcase_basis(self, qualified)
+            if basis is not None:
+                return DiscoveryStyle(FRAMEWORK_UNITTEST, basis)
+        if not is_pytest_class(statement):
+            return None
+        if in_class and parent_style is not None:
+            return DiscoveryStyle(FRAMEWORK_PYTEST, parent_style.classification)
+        if not in_class and self.test_module_basis is not None and prefix == self.module:
+            return DiscoveryStyle(FRAMEWORK_PYTEST, self.test_module_basis)
+        return None
+
     def _collect_routes(self, function_node: ast.stmt, handler_qn: str, handler_kind: str) -> None:
         collect_routes(self, function_node, handler_qn, handler_kind)
 
-    def _register_imports(self, body: List[ast.stmt]) -> None:
-        for statement in body:
-            if isinstance(statement, ast.Import):
-                for alias in statement.names:
-                    bind = alias.asname or alias.name.split(".")[0]
-                    self.import_bindings[bind] = ("module", alias.name)
-            elif isinstance(statement, ast.ImportFrom):
-                level = statement.level or 0
-                # Absolute imports (level=0) take no package base; relative
-                # imports (level>0) resolve against the file's enclosing package.
-                base = self._relative_import_base(level) if level > 0 else ""
-                if statement.module is None and level > 0:
-                    for alias in statement.names:
-                        bind = alias.asname or alias.name
-                        dotted = f"{base}.{alias.name}" if base else alias.name
-                        self.import_bindings[bind] = ("module", dotted)
-                else:
-                    dotted_module = statement.module or ""
-                    if base and dotted_module:
-                        dotted_module = f"{base}.{dotted_module}"
-                    elif base:
-                        dotted_module = base
-                    for alias in statement.names:
-                        bind = alias.asname or alias.name
-                        self.import_bindings[bind] = ("symbol", dotted_module, alias.name)
-
-    def _relative_import_base(self, level: int) -> str:
-        """Relative import base: level=1 -> file package; level=n -> (n-1) ancestor package."""
-        package_parts = self.module.split(".")[:-1] if "." in self.module else []
-        drop = level - 1
-        if drop > len(package_parts):
-            return ""
-        if drop == 0:
-            return ".".join(package_parts)
-        return ".".join(package_parts[: len(package_parts) - drop])
+    def resolve_graph_facts(self) -> None:
+        """Pass 2b: IMPORTS and INHERITS edges. They run after every CALLS and
+        TESTS edge of the request: the facts that existed before the graph
+        facts keep priority over the 40 MB response budget, so a flood of
+        imports or bases is what gets cut, never the calls."""
+        try:
+            emit_imports(self)
+            emit_inherits(self)
+        except RecursionError:
+            self.recursion_exceeded = True
 
     def resolve_calls(self) -> None:
-        """Pass 2: call resolution across registered module and class symbols."""
+        """Pass 2a: call (and TESTS) resolution across registered module and
+        class symbols. It reads only what passes 0 and 1 produced (import
+        bindings, symbol registries, Test classification), never an IMPORTS or
+        INHERITS edge."""
         resolve_file_calls(self)
 
 
@@ -353,9 +420,13 @@ def analyze_request(
     """Parses all files in `request`, runs Passes 1 & 2, and builds the protocol response."""
     collector = RequestCollector()
 
+    # Files are processed in path order so the output does not depend on the
+    # order of the request (the adapter already sorts them).
+    files = sorted(request["files"], key=lambda entry: entry["path"])
+
     # Parse errors degrade per-file to diagnostic + File node (L0) with status "partial".
     analyzers: List[FileAnalyzer] = []
-    for entry in request["files"]:
+    for entry in files:
         relative_path = entry["path"]
         content = entry["content"]
         try:
@@ -383,16 +454,26 @@ def analyze_request(
             FileAnalyzer(relative_path, content, tree, collector, spine_depth_fn=spine_depth_fn)
         )
 
-    # Pass 1: declarations (File/Function/Method/Class/Endpoint + CONTAINS + ROUTES_TO)
-    # and global symbol registration.
+    # Pass 0: import tables and the class table of the whole request.
+    for analyzer in analyzers:
+        analyzer.prepare()
+
+    # Pass 1: declarations (File/Function/Method/Test/Class/Endpoint + CONTAINS
+    # + ROUTES_TO) and global symbol registration.
     for analyzer in analyzers:
         analyzer.analyze()
 
-    # Pass 2: call resolution after all module symbols are registered.
+    # Pass 2a: call (and TESTS) resolution after all module symbols are
+    # registered. Pass 2b: IMPORTS/INHERITS. Emission order is the budget
+    # priority: pre-existing facts first, the new graph facts after them. The
+    # response budget is checked once more in collector.response(), after this
+    # last emitting pass, so a cut inside 2b is reported (RESPONSE_TRUNCATED).
     for analyzer in analyzers:
         analyzer.resolve_calls()
+    for analyzer in analyzers:
+        analyzer.resolve_graph_facts()
 
-    # Limits of both passes are reported once per file.
+    # Limits of the passes are reported once per file.
     for analyzer in analyzers:
         if analyzer.depth_exceeded:
             collector.add_diagnostic(

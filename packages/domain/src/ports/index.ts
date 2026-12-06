@@ -57,6 +57,25 @@ export type {
   WorkspaceSummaryMeta,
 } from "./graph-repository.js";
 
+export { CONTRACT_SPEC_EXTENSIONS, isContractSpecPath } from "./contract-indexing.js";
+export { ATTACH_POINT_NODE_KINDS, HANDLER_NODE_KINDS, registrationsOf, symbolKey } from "./contract-registrations.js";
+export type {
+  ContractRouteEndpoint,
+  ContractRouteLink,
+  ContractRouteSpan,
+} from "./contract-registrations.js";
+export type {
+  ContractIndexEndpoint,
+  ContractIndexInput,
+  ContractIndexLimits,
+  ContractIndexResult,
+  ContractIndexSourceFile,
+  ContractIndexSpecFile,
+  ContractIndexStats,
+  ContractIndexSymbol,
+  ContractIndexingPort,
+} from "./contract-indexing.js";
+
 export type {
   ExecutableResolver,
   ExecutableSearchEnv,
@@ -76,6 +95,7 @@ export type {
   WikiOutputDeny,
 } from "./io-ports.js";
 
+export { BUILD_INPUT_NOTE_PREFIX } from "./indexing-adapters.js";
 export type {
   AdapterDiagnostic,
   AdapterLanguage,

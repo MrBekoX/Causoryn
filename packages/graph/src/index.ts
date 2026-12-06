@@ -46,6 +46,7 @@ export {
   IMPACT_LIMIT_CEILINGS,
   MAX_IMPACT_EDGE_EVIDENCE_IDS,
   MAX_IMPACT_PATH_EVIDENCE_IDS,
+  resolveImpactLimits,
 } from "./impact.js";
 export type {
   AnalyzeImpactInput,
@@ -134,6 +135,12 @@ export type {
   GuardFinding,
   GuardFindingSuppression,
 } from "./guard.js";
+export { findGuardWarnings } from "./guard-warnings.js";
+export type { GuardWarning } from "./guard-warnings.js";
+export {
+  derivedDependencyEvidenceKind,
+  derivedDependencyKinds,
+} from "./derived-dependency.js";
 // Evidence zinciri çekirdeği — sprint-6 E4 (TŞ §16 "selection → get_evidence
 // → kaynak dosya/satır"). SAF helper; MCP zarfı mcp-server katmanındadır
 // (kardeş düzen: findViolations exportu + C8 aracı kaydı ilkesi).
@@ -321,3 +328,115 @@ export type {
   TimelineUnanalyzedInterval,
   TimelineViolationTrend,
 } from "./timeline.js";
+
+// WP9b graph insights: dead code, manifest vs usage, rename / safe-delete preview.
+export {
+  findDeadCode,
+  DEAD_CODE_LIMIT_CEILINGS,
+  DeadCodeOptionsSchema,
+} from "./insights-dead-code.js";
+export type {
+  DeadCodeCandidate,
+  DeadCodeExclusion,
+  DeadCodeLanguageCoverage,
+  DeadCodeOptions,
+  DeadCodeResult,
+  DeadCodeTruncation,
+  UnmatchedEntry,
+} from "./insights-dead-code.js";
+export {
+  analyzeDependencyUsage,
+  DEPENDENCY_LIMIT_CEILINGS,
+  DependencyOptionsSchema,
+} from "./insights-dependencies.js";
+export type {
+  DependencyEcosystemRow,
+  DependencyFinding,
+  DependencyFindingKind,
+  DependencyOptions,
+  DependencyUsageResult,
+} from "./insights-dependencies.js";
+export type { DependencyTruncation } from "./insights-dependency-types.js";
+export type { DependencySection } from "./insights-manifest-parse.js";
+export {
+  previewRename,
+  previewSafeDelete,
+  REFACTOR_LIMIT_CEILINGS,
+  RenameOptionsSchema,
+  SafeDeleteOptionsSchema,
+} from "./insights-refactor-preview.js";
+export type {
+  RefactorSite,
+  RefactorTarget,
+  RefactorTargetStatus,
+  RefactorTruncation,
+  RenameConflict,
+  RenameFileGroup,
+  RenameOptions,
+  RenamePreviewResult,
+  SafeDeleteImpactSummary,
+  SafeDeleteOptions,
+  SafeDeleteResult,
+  UnlocatedReference,
+} from "./insights-refactor-preview.js";
+export type { InsightConfidence, ManifestFile } from "./insights-graph-shared.js";
+export {
+  CHURN_CEILINGS,
+  CHURN_DEFAULTS,
+  ChurnOptionsSchema,
+  collectSnapshotFileMetrics,
+  computeChurnHotspots,
+} from "./insights-churn.js";
+export type {
+  ChurnFileEntry,
+  ChurnOptions,
+  ChurnReport,
+  SnapshotFileMetric,
+} from "./insights-churn.js";
+export {
+  COUPLING_CEILINGS,
+  COUPLING_DEFAULTS,
+  CouplingOptionsSchema,
+  computeChangeCoupling,
+} from "./insights-coupling.js";
+export type {
+  CouplingOptions,
+  CouplingPair,
+  CouplingReport,
+  ResolvedCouplingOptions,
+} from "./insights-coupling.js";
+export {
+  GIT_HISTORY_CEILINGS,
+  GIT_HISTORY_DEFAULTS,
+  GitHistoryOptionsSchema,
+  readGitHistory,
+} from "./insights-git-history.js";
+export type {
+  GitHistory,
+  GitHistoryOptions,
+  GitHistoryWindow,
+  ResolvedGitHistoryOptions,
+} from "./insights-git-history.js";
+export {
+  CODEOWNERS_LOCATIONS,
+  OWNERSHIP_CEILINGS,
+  OWNERSHIP_DEFAULTS,
+  OwnershipOptionsSchema,
+  computeCodeownersOwnership,
+  readCodeownersOwnership,
+} from "./insights-ownership.js";
+export type {
+  OwnershipFileEntry,
+  OwnershipOptions,
+  OwnershipReport,
+  ResolvedOwnershipOptions,
+  UnownedReason,
+} from "./insights-ownership.js";
+export type { HistoryCommit, HistoryFileChange, InsightLimits } from "./insights-types.js";
+// WP9c graph insight: cyclomatic hotspots over `attributes.cyclomatic`.
+export {
+  COMPLEXITY_LIMIT_CEILINGS,
+  ComplexityOptionsSchema,
+  findComplexityHotspots,
+} from "./insights-complexity.js";
+export type { ComplexityOptions, ComplexityResult, ComplexityRow } from "./insights-complexity.js";

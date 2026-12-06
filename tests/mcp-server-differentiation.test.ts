@@ -69,7 +69,7 @@ describe("Task 1.6c — derive_test_plan preflightId resolution", () => {
       const preflightId = pfData.preflightId as string;
       const expectedTestPlanId = pfData.testPlanId as string;
 
-      const planEnvelope = deriveTestPlan(context, "req-tp-from-pf-files", {
+      const planEnvelope = await deriveTestPlan(context, "req-tp-from-pf-files", {
         preflightId,
       });
       expect(planEnvelope.status).toBe("ok");
@@ -101,7 +101,7 @@ describe("Task 1.6c — derive_test_plan preflightId resolution", () => {
       const preflightId = pfData.preflightId as string;
       const expectedTestPlanId = pfData.testPlanId as string;
 
-      const planEnvelope = deriveTestPlan(context, "req-tp-from-pf-symbols", {
+      const planEnvelope = await deriveTestPlan(context, "req-tp-from-pf-symbols", {
         preflightId,
       });
       expect(planEnvelope.status).toBe("ok");
@@ -114,7 +114,7 @@ describe("Task 1.6c — derive_test_plan preflightId resolution", () => {
     }
   }, 60_000);
 
-  it("throws INVALID_ARGUMENT when preflightId is missing/expired, or when both changeSet and preflightId are given, or when neither is given", () => {
+  it("throws INVALID_ARGUMENT when preflightId is missing/expired, or when both changeSet and preflightId are given, or when neither is given", async () => {
     const root = makeTempDir("preflight-neg");
     writeSampleWorkspace(root);
     const context = createCausorynContext(
@@ -123,39 +123,24 @@ describe("Task 1.6c — derive_test_plan preflightId resolution", () => {
     );
     try {
       // Missing/expired preflightId
-      expect(() =>
-        deriveTestPlan(context, "req-tp-missing", {
-          preflightId: "preflight:0000000000000000000000000000000000000000000000000000000000000000",
-        }),
-      ).toThrowError(CausorynToolError);
-      try {
-        deriveTestPlan(context, "req-tp-missing-code", {
-          preflightId: "preflight:0000000000000000000000000000000000000000000000000000000000000000",
-        });
-      } catch (err) {
-        expect((err as CausorynToolError).code).toBe("INVALID_ARGUMENT");
-      }
+      const missing = deriveTestPlan(context, "req-tp-missing", {
+        preflightId: "preflight:0000000000000000000000000000000000000000000000000000000000000000",
+      });
+      await expect(missing).rejects.toBeInstanceOf(CausorynToolError);
+      await expect(missing).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
 
       // Both provided
-      try {
-        deriveTestPlan(context, "req-tp-both", {
-          changeSet: { changedSymbols: ["OrderService.create"] },
-          preflightId: "preflight:abc",
-        });
-        expect.unreachable("should throw");
-      } catch (err) {
-        expect(err).toBeInstanceOf(CausorynToolError);
-        expect((err as CausorynToolError).code).toBe("INVALID_ARGUMENT");
-      }
+      const both = deriveTestPlan(context, "req-tp-both", {
+        changeSet: { changedSymbols: ["OrderService.create"] },
+        preflightId: "preflight:abc",
+      });
+      await expect(both).rejects.toBeInstanceOf(CausorynToolError);
+      await expect(both).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
 
       // Neither provided
-      try {
-        deriveTestPlan(context, "req-tp-neither", {});
-        expect.unreachable("should throw");
-      } catch (err) {
-        expect(err).toBeInstanceOf(CausorynToolError);
-        expect((err as CausorynToolError).code).toBe("INVALID_ARGUMENT");
-      }
+      const neither = deriveTestPlan(context, "req-tp-neither", {});
+      await expect(neither).rejects.toBeInstanceOf(CausorynToolError);
+      await expect(neither).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     } finally {
       context.close();
     }

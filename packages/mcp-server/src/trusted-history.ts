@@ -19,9 +19,11 @@ import {
   type GitTreeEntry,
 } from "@causoryn/workspace/git";
 
+import { currentCallSignal, throwIfCallCancelled } from "./call-scope.js";
 import {
   acquireHistoryAnalysisSlot,
   analyzeCommitContentSet,
+  buildInputNoteDetails,
   COMMIT_ANALYSIS_NOTE,
   describeCommitAnalysisFailure,
   HISTORY_ANALYSIS_BUDGET_ENV,
@@ -233,6 +235,7 @@ function analyzedPointNote(
       `${String(result.analysis.skippedFiles)} file(s) of the commit were not analyzed (above maxFileBytes, an unusable git path, a path the working tree leads through a link or a refused name, or a path the ignore rules could not decide within their work budget)`,
     );
   }
+  details.push(...buildInputNoteDetails(result.analysis.buildInputNotes));
   if (result.notCachedReason !== undefined) details.push(`not cached: ${result.notCachedReason}`);
   const suffix = details.length === 0 ? "" : `; ${details.join("; ")}`;
   return `'${ref}' (commit ${commitSha.slice(0, 12)}) ${COMMIT_ANALYSIS_NOTE}${suffix}`;
@@ -404,7 +407,7 @@ export function createTrustedHistorySources(
     const freshness = loaded.stale
       ? "; a newer index build is in progress"
       : !proof.ok && proof.changedFiles > 0
-        ? `; ${String(proof.changedFiles)} indexed file(s) changed on disk since then, run causoryn_refresh_index for an up-to-date working-tree point`
+        ? `; ${String(proof.changedFiles)} indexed file(s) changed on disk since then, refresh the index (causoryn_status with action "refresh") for an up-to-date working-tree point`
         : "";
     addNote(
       `'${WORKING_TREE_REF}' was read from the local index snapshot ${loaded.snapshotId}, not from ${TIMELINE_SNAPSHOT_BLOB_PATH}${freshness}`,
@@ -453,9 +456,12 @@ export function createTrustedHistorySources(
     const release = await acquireHistoryAnalysisSlot(
       limits.maxConcurrentAnalyses,
       Math.min(limits.busyWaitMs, requestBudget.remainingMs()),
+      currentCallSignal(),
     );
     if (release === undefined) {
       freshAnalyses -= 1;
+      // A call cancelled while it waited for a slot is not a busy history limiter.
+      throwIfCallCancelled();
       return limited(historyBusyError(limits));
     }
     // The slot stays taken until the analysis worker thread is released,
@@ -477,6 +483,9 @@ export function createTrustedHistorySources(
           slot.heldUntil = threadReleased;
         });
       } catch (error) {
+        // A cancelled call (or one out of its wall-clock budget) is neither a
+        // failed commit nor a cached "unanalyzed" point: it ends here.
+        throwIfCallCancelled();
         if (error instanceof HistoryBudgetError) return limited(error);
         // A failure after the deadline (a git process killed by its timeout,
         // or a wrapped error from the scratch index) is the deadline.
@@ -496,7 +505,7 @@ export function createTrustedHistorySources(
             kind: "analyzed",
             analysis,
             fromCache: false,
-            notCachedReason: "the history cache could not be written (see the server log)",
+            notCachedReason: cache.unavailableReason() ?? "the history cache could not be written (see the server log)",
           };
     } finally {
       if (slot.heldUntil === undefined) release();

@@ -213,6 +213,14 @@ export interface WikiAliasInput {
   matchConfidence?: number | null;
 }
 
+/** A build-recorded rename alias pointed at a newer candidate (retargetRenameAlias). */
+export interface WikiAliasRetargetInput {
+  pageId: string;
+  alias: string;
+  candidateNewPageId: string;
+  matchConfidence: number;
+}
+
 export interface WikiAlias {
   pageId: string;
   alias: string;

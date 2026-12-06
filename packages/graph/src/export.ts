@@ -5,6 +5,7 @@ import {
   escapeMarkdownTableCell,
   escapeMermaidLabel,
   snapshotCanonicalJson,
+  withoutDerivedLayer,
   type SnapshotGraph,
 } from "@causoryn/domain";
 import { OutputAccessPolicy, OutputPolicyError } from "@causoryn/workspace";
@@ -130,7 +131,10 @@ function byId<T extends { readonly id: string }>(a: T, b: T): number {
 }
 
 /** Kanonik sıra: id'ye göre sıralı node/edge/evidence dizileri. */
-function canonicallyOrdered(snapshot: SnapshotGraph): SnapshotGraph {
+function canonicallyOrdered(fullSnapshot: SnapshotGraph): SnapshotGraph {
+  // The raw documents describe what the analyzers found; the derived Package/Module layer is
+  // structure and is left out (the structure tools and the module wiki pages show it).
+  const snapshot = withoutDerivedLayer(fullSnapshot);
   return {
     meta: snapshot.meta,
     nodes: [...snapshot.nodes].sort(byId),

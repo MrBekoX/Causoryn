@@ -127,9 +127,10 @@ Update `src/services/orders-service.ts` (and its caller in `src/routes/orders.ts
 }
 ```
 
-By default, `causoryn_verify_change` runs `architecture`, `graph-diff`, and `test-plan` checks asynchronously across all configured languages (only running `contracts` when explicitly requested or contract spec pairs are present) and produces a byte-deterministic verdict (`no_findings`, `review_required`, `blocking_findings`, or `inconclusive`):
+By default, `causoryn_verify_change` runs `architecture`, `graph-diff`, and `test-plan` checks asynchronously across all configured languages (`contracts` runs only when you request it through `checks`) and produces a byte-deterministic verdict (`no_findings`, `review_required`, `blocking_findings`, or `inconclusive`):
 
 - In Git repositories, `.causoryn/architecture.rules.yaml` and `.causoryn/architecture.baseline.yaml` are loaded from the trusted baseline commit (`baseRef`, defaulting to `HEAD`) so an edit cannot silently weaken architecture rules in the same diff.
+- With `checks: ["contracts"]`, the contract spec files that changed are compared between the `baseRef` commit and the working tree, and the contract links of the changed code are listed. A spec that cannot be classified, or a coverage gap, makes the check `partial` and the verdict `review_required`; a limitation says "nothing was compared" when no spec changed and no contract link was found.
 - Test status defaults honestly to `state: "not_run"`. If your host reports test output via `observedTestRun`, Causoryn records it explicitly as `state: "host_asserted"` with `engineVerified: false`.
 
 ---
@@ -186,10 +187,13 @@ cd ~
 # Default lean surface (11 consolidated core tools)
 npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.3 mcp --root /path/to/your-project --auto-data-dir
 
-# Add Living Wiki (7 tools) and Git architecture history (2 tools) alongside core (20 tools total)
+# Add Living Wiki (8 tools) and Git architecture history (2 tools) alongside core (21 tools total)
 npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.3 mcp --root /path/to/your-project --auto-data-dir --tool-profile wiki,history
 
-# Expose all 29 legacy tool names + 3 consolidated core aliases (32 tools total, backward compatible)
+# Add dead-code, dependency, rename/delete preview and Git churn/coupling/ownership insights (2 tools) alongside core (13 tools total)
+npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.3 mcp --root /path/to/your-project --auto-data-dir --tool-profile insights
+
+# Expose all 29 legacy tool names + 3 consolidated core aliases + the 2 insights tools (34 tools total, backward compatible)
 npx -y --ignore-scripts --prefix ~/.npx-causoryn causoryn@0.5.3 mcp --root /path/to/your-project --auto-data-dir --tool-profile full
 
 # Or select via environment variable in any host MCP config
@@ -199,10 +203,11 @@ CAUSORYN_TOOL_PROFILE=wiki,history npx -y --ignore-scripts --prefix ~/.npx-causo
 | Profile Value | Registered Tools | Best For |
 |---|---|---|
 | `core` *(default)* | 11 consolidated tools | Daily coding agent sessions (`tools/list <= 15,000` chars) |
-| `wiki` | 11 core + 7 Living Wiki tools (18) | Persistent SQLite + FTS5 project wiki navigation and diffs |
+| `wiki` | 11 core + 8 Living Wiki tools (19) | Persistent SQLite + FTS5 project wiki navigation, diffs, notes and aliases |
 | `history` | 11 core + 2 Git architecture tools (13) | Cross-revision architecture comparisons and violation timelines |
-| `wiki,history` | 11 core + 7 wiki + 2 history (20) | Combined knowledge base and architecture evolution workflows |
-| `full` | All 29 legacy tools + 3 consolidated core tools (32) | Legacy prompts or scripts calling individual superseded tool names |
+| `insights` | 11 core + 2 insights tools (13) | Dead-code and unused-dependency candidates, rename/delete previews, Git churn, change coupling and CODEOWNERS ownership |
+| `wiki,history` | 11 core + 8 wiki + 2 history (21) | Combined knowledge base and architecture evolution workflows |
+| `full` | All 29 legacy tools + 3 consolidated core tools + 2 insights tools (34) | Legacy prompts or scripts calling individual superseded tool names |
 
 ---
 

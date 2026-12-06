@@ -16,4 +16,5 @@ Persistent SQLite WAL and FTS5 storage implementing Ring 0 `GraphRepository` / `
 - `src/sqlite-repository.ts`, `src/sqlite-{build-mutations,file-store,snapshot-read,workspace-summary}.ts` — Atomic `building` -> `ready`/`partial` publication, `file_facts` storage, `PRAGMA data_version`-guarded caching, and snapshot pruning.
 - `src/sqlite-symbol-search.ts` — Parameterized FTS5 `symbol_fts` indexing and BM25-ranked symbol search.
 - `src/build-lease.ts`, `src/sqlite-lease-store.ts` — PID-primary / TTL-secondary `build_leases` acquisition, heartbeats, and orphan-build recovery.
-- `src/wiki-{schema,store,snapshot-reader,snapshot-writer,overlay-store,store-validation}.ts` — `SqliteWikiStore` (`wiki_*` tables, `wiki_fts`, and CAS annotation overlays).
+- `src/wiki-{schema,store,store-types,snapshot-reader,snapshot-writer,overlay-store,store-validation}.ts` — `SqliteWikiStore` (`wiki_*` tables, `wiki_fts`, and CAS annotation overlays: notes, aliases, orphan listing).
+- `src/wiki-history-store.ts` — Retained-snapshot history for the wiki: retention pruning (20 snapshots), version listing, and the narrow incremental persist (`copyForwardWikiPageSections` copies a page's section rows with one SQL statement; links are copied one by one).

@@ -25,7 +25,7 @@ import type {
 export const CSHARP_ROSLYN_ADAPTER_ID = "roslyn-worker";
 
 /** Adapter sürümü; analyzerFingerprint kurgusunda kullanılır. */
-export const CSHARP_ROSLYN_ADAPTER_VERSION = "0.1.0";
+export const CSHARP_ROSLYN_ADAPTER_VERSION = "0.2.0";
 
 /** Tek analyze isteği için varsayılan üst sınır (TŞ §9 resource budget). */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;

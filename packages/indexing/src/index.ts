@@ -30,10 +30,12 @@ export { IndexingError } from "./errors.js";
 export type { IndexingErrorCode } from "./errors.js";
 export { collectInventory, collectInventoryAsync } from "./inventory.js";
 export type { InventoryEntry } from "./inventory.js";
+export { isLanguageSource } from "./inventory-planner.js";
 export {
   ANALYZER_FINGERPRINT_SCHEMA_VERSION,
   buildAnalyzerFingerprint,
   extractRoslynRefPackContext,
+  hasContractLayer,
 } from "./fingerprint.js";
 export type {
   AnalyzerFingerprintInput,
@@ -84,6 +86,17 @@ export type {
   PythonIndexOptions,
   RustIndexOptions,
 } from "./index-service.js";
+export {
+  buildInputNotesOf,
+  isBuildInputPath,
+  isCSharpBuildInputPath,
+  isPackageManifestPath,
+  MAX_BUILD_INPUT_NOTE_CHARS,
+  MAX_BUILD_INPUT_NOTES,
+  selectCSharpBuildInputPaths,
+} from "./build-inputs.js";
+export type { BuildInputFile } from "./build-inputs.js";
+export { isCSharpSourcePath, isTypeScriptSourcePath } from "./inventory-planner.js";
 export {
   runIndexWorkerTask,
   runInventoryAnalysisTask,

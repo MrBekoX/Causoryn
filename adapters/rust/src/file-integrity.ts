@@ -105,12 +105,13 @@ export function readRegularFileBytesNoFollow(filePath: string, maxBytes?: number
   let fd: number | null = null;
   try {
     fd = openSync(filePath, NOFOLLOW_READ_FLAGS);
-    const fdStat = fstatSync(fd);
+    // bigint stats: a 64-bit NTFS file ID does not survive a double.
+    const fdStat = fstatSync(fd, { bigint: true });
     if (!fdStat.isFile()) return null;
     if (maxBytes !== undefined && fdStat.size > maxBytes) return null;
-    const st: Stats = lstatSync(filePath);
+    const st: BigIntStats = lstatSync(filePath, { bigint: true });
     if (st.isSymbolicLink() || !st.isFile()) return null;
-    if (st.ino !== 0 && (fdStat.dev !== st.dev || fdStat.ino !== st.ino)) return null;
+    if (st.ino !== 0n && (fdStat.dev !== st.dev || fdStat.ino !== st.ino)) return null;
     const chunks: Buffer[] = [];
     const buf = Buffer.allocUnsafe(64 * 1024);
     let total = 0;

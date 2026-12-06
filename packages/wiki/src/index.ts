@@ -7,7 +7,7 @@
  * (TŞ §16A.7 wiki_* tabloları) eklenir.
  */
 
-export { WikiProjectionError, WikiSearchError } from "./errors.js";
+export { AnnotationOverlayError, WikiProjectionError, WikiSearchError } from "./errors.js";
 
 export {
   WIKI_ROOT_CATEGORIES,
@@ -91,6 +91,51 @@ export {
 export { projectWiki, wikiChildPageId, wikiRootPageIdFor, wikiSlugify } from "./projection.js";
 export type { WikiProjectionInput } from "./projection.js";
 
+// WP4 / B12: graph-dışı sınırlı girdi (iş akışı, onboarding, timeline, politika).
+export {
+  WIKI_EXTRAS_LIMITS,
+  WikiProjectionExtrasSchema,
+  isEmptyWikiExtras,
+  parseWikiProjectionExtras,
+  sanitizeWikiExtrasText,
+  wikiExtrasDigest,
+} from "./extras.js";
+export type {
+  WikiPolicyRuleExtra,
+  WikiProjectionExtras,
+  WikiProjectionExtrasInput,
+} from "./extras.js";
+export { WIKI_COMPONENT_PAGE_LIMIT, WIKI_SYMBOL_PAGE_LIMIT } from "./projection-context.js";
+
+// WP4: rename → wiki_aliases adayları (TŞ §16A.1; saf, deterministik).
+export {
+  WIKI_RENAME_CONFIDENCE,
+  WIKI_RENAME_LIMIT,
+  detectWikiRenames,
+} from "./rename-detection.js";
+export type { WikiRenameCandidate, WikiRenameView } from "./rename-detection.js";
+
+// Overlay (TŞ §16A.6): generated katmandan ayrı not/alias kompozisyonu.
+export {
+  AnnotationAuthorKindSchema,
+  AnnotationOriginSchema,
+  AnnotationOverlayEngine,
+  WikiAnnotationSchema,
+  buildAnnotationOverlay,
+  markAnnotationOrphans,
+  renderAnnotationBlock,
+  renderWikiPageWithOverlay,
+} from "./overlay.js";
+export type {
+  AnnotationAuthorKind,
+  AnnotationOrigin,
+  WikiAnnotation,
+  WikiAnnotationDraft,
+  WikiAnnotationOverlayReport,
+  WikiAnnotationView,
+  WikiPageAnnotationOverlay,
+} from "./overlay.js";
+
 // W6 incremental invalidation (TŞ §16A.5; wiki/sprint-4.md W6) — motor +
 // deterministik graph diff + Zod rapor şemaları (denetim bulgusu 2/7:
 // paket girişinden tüketilebilirlik).
@@ -106,7 +151,7 @@ export type {
   WikiIncrementalBuildReport,
   WikiIncrementalInput,
 } from "./incremental.js";
-export { deriveWikiSnapshotId } from "./projection.js";
+export { deriveWikiSnapshotId, resolveWikiExtras } from "./projection.js";
 
 export {
   WIKI_EXPORT_HTML_CSP,
@@ -170,3 +215,9 @@ export type {
   WikiSearchInput,
   WikiSearchStatement,
 } from "./search-store.js";
+export {
+  MAX_WIKI_SEARCH_SCOPE_LENGTH,
+  normalizeWikiSearchScope,
+  validateWikiSearchFilters,
+} from "./search-filters.js";
+export type { WikiSearchFilters } from "./search-filters.js";

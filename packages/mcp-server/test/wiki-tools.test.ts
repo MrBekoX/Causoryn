@@ -211,7 +211,7 @@ describe("Wiki araç katalogu", { timeout: 60_000 }, () => {
         expect(tool?.outputSchema).toBeDefined();
         expect((tool?.description ?? "").length).toBeGreaterThan(0);
       }
-      expect(names.length).toBe(32);
+      expect(names.length).toBe(34);
     } finally {
       await pair.close();
     }
@@ -557,13 +557,19 @@ describe("causoryn_wiki_get_tree", { timeout: 60_000 }, () => {
         (node) => node.pageId === expectedRootPageId("apis-entry-points", "api"),
       );
       expect(Number(apisRoot?.childCount)).toBeGreaterThanOrEqual(1);
-      // no_data kategorisi dolgusuz listelenir (business_flows: structural
-      // no_data — TŞ §16A.1 "boş kategori doldurulmaz").
+      // no_data kategorisi dolgusuz listelenir (TŞ §16A.1 "boş kategori
+      // doldurulmaz"). WP4/B12: business_flows artık Endpoint tohumlarından
+      // gerçek akış üretir (bu fixture'da kopuk/çözümsüz adım olduğu için
+      // dürüstçe "partial"); tek revision'lı veri kökünde architecture_timeline
+      // ise (≥2 saklı revision yok) hâlâ dolgusuz no_data'dır.
       const flowsRoot = nodes.find(
         (node) => node.pageId === expectedRootPageId("business-flows", "business_flow"),
       );
-      const coverage = flowsRoot?.coverage as Record<string, unknown>;
-      expect(coverage.status).toBe("no_data");
+      expect((flowsRoot?.coverage as Record<string, unknown>).status).toBe("partial");
+      const timelineRoot = nodes.find(
+        (node) => node.pageId === expectedRootPageId("architecture-timeline", "timeline"),
+      );
+      expect((timelineRoot?.coverage as Record<string, unknown>).status).toBe("no_data");
     } finally {
       await pair.close();
     }
@@ -870,13 +876,30 @@ describe("causoryn_wiki_search", { timeout: 60_000 }, () => {
       );
       expect(overLimit.code).toBe("LIMIT_EXCEEDED");
 
-      const kindsFilter = expectErrorOf(
+      // WP4: kinds/scope/language/revision/resolution filtreleri artık
+      // UYGULANIR (eski "beyanlı ama desteklenmeyen filtre" pini kalktı);
+      // geçersiz filtre değerleri ise hâlâ INVALID_ARGUMENT ile reddedilir.
+      const absoluteScope = expectErrorOf(
         await callTool(pair.client, "causoryn_wiki_search", {
           query: "orders",
-          kinds: ["api"],
+          scope: "/etc/passwd",
         }),
       );
-      expect(kindsFilter.code).toBe("INVALID_ARGUMENT");
+      expect(absoluteScope.code).toBe("INVALID_ARGUMENT");
+      const parentScope = expectErrorOf(
+        await callTool(pair.client, "causoryn_wiki_search", {
+          query: "orders",
+          scope: ["src", "..", "x"].join("/"),
+        }),
+      );
+      expect(parentScope.code).toBe("INVALID_ARGUMENT");
+      // Bilinmeyen sayfa türü MCP girdi şemasında (enum) reddedilir; tool'a
+      // hiç ulaşmaz, bu yüzden envelope değil protokol düzeyi isError döner.
+      const unknownKind = await callTool(pair.client, "causoryn_wiki_search", {
+        query: "orders",
+        kinds: ["not-a-page-kind"],
+      });
+      expect(unknownKind.isError).toBe(true);
     } finally {
       await pair.close();
     }
@@ -1178,7 +1201,10 @@ describe("causoryn_wiki_get_versions", { timeout: 60_000 }, () => {
       expect(versions[0]?.availability).toBe("available");
       expect(String(versions[0]?.contentHash)).toMatch(/^[0-9a-f]{64}$/);
       expect(String(versions[0]?.linkSetHash)).toMatch(/^[0-9a-f]{64}$/);
-      expect(versions[0]?.templateVersion).toBe("1.1.0");
+      // WP4 şablon sürümü 1.1.0 → 1.2.0 (yeni bölüm/sayfa şablonları: extras
+      // kökleri, component/symbol/policy sayfaları); WP7b 1.2.0 → 1.3.0 (indeksli
+      // sözleşme sayfaları ve üç kökün no_data nedeni metni); sürüm pini gevşetilmedi.
+      expect(versions[0]?.templateVersion).toBe("1.3.0");
       const coverage = versions[0]?.coverage as Record<string, unknown>;
       expect(typeof coverage.status).toBe("string");
 
@@ -1323,18 +1349,21 @@ describe("causoryn_wiki_diff", { timeout: 90_000 }, () => {
       expect(addedPages.length).toBeGreaterThanOrEqual(1);
       expect(data.removedPages).toEqual([]);
 
-      // Link farkı (takım denetimi bulgusu 7): yeni sayfa, apiler kök
-      // sayfasına yeni bir PARENT_OF linki ekler; link silinmesi yok.
+      // Link farkı (takım denetimi bulgusu 7): yeni endpoint sayfası, apiler
+      // kök sayfasına yeni bir PARENT_OF linki ekler; link silinmesi yok.
+      // WP4: yeni kaynak dosya ayrıca symbol sayfaları da ekler, bu yüzden
+      // eklenen sayfalar arasından API kökünün çocuğu olan sayfa seçilir
+      // (önceki `addedPages[0]` varsayımı tek sayfa eklendiğini varsayıyordu).
       const apisRootId = expectedRootPageId("apis-entry-points", "api");
       const addedLinks = data.addedLinks as Array<Record<string, unknown>>;
-      expect(
-        addedLinks.some(
-          (link) =>
-            link.kind === "PARENT_OF" &&
-            link.fromPageId === apisRootId &&
-            link.toPageId === addedPages[0],
-        ),
-      ).toBe(true);
+      const apiParentLink = addedLinks.find(
+        (link) =>
+          link.kind === "PARENT_OF" &&
+          link.fromPageId === apisRootId &&
+          addedPages.includes(String(link.toPageId)),
+      );
+      expect(apiParentLink).toBeDefined();
+      const addedApiPageId = String(apiParentLink?.toPageId);
       expect(data.removedLinks).toEqual([]);
 
       const changedSections = data.changedSections as Array<
@@ -1370,7 +1399,7 @@ describe("causoryn_wiki_diff", { timeout: 90_000 }, () => {
       // gövdesi: {previous, current, reason?}; 16A.4).
       const coverageDelta = data.coverageDelta as Array<Record<string, unknown>>;
       const addedEntry = coverageDelta.find(
-        (entry) => entry.pageId === addedPages[0],
+        (entry) => entry.pageId === addedApiPageId,
       );
       expect(addedEntry).toBeDefined();
       expect(addedEntry?.previous).toBe("no_data");

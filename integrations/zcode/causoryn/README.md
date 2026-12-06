@@ -15,10 +15,11 @@
 | Profile | Registered tools |
 | --- | --- |
 | `core` *(default)* | the 11 consolidated tools listed below |
-| `wiki` | `core` + the 7 Living Wiki tools (18) |
+| `wiki` | `core` + the 8 Living Wiki tools (19) |
 | `history` | `core` + the 2 architecture-history tools (13) |
-| `wiki,history` | `core` + both extensions (20) |
-| `full` | the 29 legacy tool names plus `causoryn_status`, `causoryn_trace` and `causoryn_contracts` (32), for backward compatibility |
+| `insights` | `core` + the 2 read-only analysis tools (13) |
+| `wiki,history` | `core` + both extensions (21) |
+| `full` | the 29 legacy tool names plus `causoryn_status`, `causoryn_trace` and `causoryn_contracts` (32), and the 2 `insights` tools (34), for backward compatibility |
 
 Empty handlers are never advertised: every registered tool is implemented.
 
@@ -34,19 +35,24 @@ Empty handlers are never advertised: every registered tool is implemented.
 | `causoryn_get_agent_context` | Ranked, token-budgeted context package for a task; the task text is used only as a search query and degraded legs are reported explicitly. |
 | `causoryn_preflight_change` | Candidate-only Preflight Manifest: impact candidates (certainty and resolution in separate fields), contract checks, test plan, limitations and a read-only source revision. `include: ["impact"]` / `include: ["test-plan"]` return the impact report or the test plan alone. It never writes code. |
 | `causoryn_verify_change` | Post-change verification against a preflight manifest or base snapshot: architecture rules, contracts, graph diff and test plan, with the verdict `no_findings`, `review_required`, `blocking_findings` or `inconclusive`. It writes no code and runs no tests; `no_findings` is not a correctness or safety guarantee. |
-| `causoryn_contracts` | OpenAPI / AsyncAPI / JSON Schema / SQL / Protobuf compatibility checks (`action: "check"`, default) and producer/consumer drift impact (`action: "drift"`). |
+| `causoryn_contracts` | OpenAPI / AsyncAPI / JSON Schema / SQL / Protobuf / GraphQL SDL compatibility checks (`action: "check"`, default) and producer/consumer drift impact (`action: "drift"`). |
 | `causoryn_get_evidence` | Evidence provenance (source file, lines, hash, analyzer, rationale) for a node, edge, evidence or finding ID. |
 | `causoryn_export_documentation` | Exports the published snapshot as `json`, `markdown`, `mermaid`, `html` or `snapshot`. Visual formats default to `view: "architecture"`; `"interactive"` is HTML-only and `"full"` returns the raw graph. Optional `annotations` are validated against the projection. Files are written atomically and only under `output.allowedOutputDirs`; other directories return `EXPORT_NOT_ALLOWED`. |
 
 ### Opt-in profiles
 
-- **`wiki`** adds the Living Wiki tools: `causoryn_wiki_build` (the only wiki tool that
-  writes, and only to the declared `wiki.dataDbPath`), `causoryn_wiki_get_tree`,
-  `causoryn_wiki_get_page`, `causoryn_wiki_search`, `causoryn_wiki_get_links`,
-  `causoryn_wiki_get_versions` and `causoryn_wiki_diff`.
+- **`wiki`** adds the Living Wiki tools: `causoryn_wiki_build` and `causoryn_wiki_annotate`
+  (the only two wiki tools that write, and only to the declared `wiki.dataDbPath`; annotate
+  stores AI-proposal notes and aliases and is available in this profile only),
+  `causoryn_wiki_get_tree`, `causoryn_wiki_get_page`, `causoryn_wiki_search`,
+  `causoryn_wiki_get_links`, `causoryn_wiki_get_versions` and `causoryn_wiki_diff`.
 - **`history`** adds `causoryn_compare_architecture` (architecture diff between two Git refs,
   read through read-only Git) and `causoryn_architecture_timeline` (sampled architecture
   history over refs or a bounded range).
+- **`insights`** adds `causoryn_insights` (dead-code candidates, manifest-versus-usage,
+  rename and safe-delete previews; candidates with confidence labels, never proof) and
+  `causoryn_git_insights` (churn hotspots, change coupling and CODEOWNERS ownership from
+  read-only Git). Neither tool edits the workspace.
 - **`full`** keeps every legacy tool name from releases before 0.3.0. Legacy tools that a
   core tool replaces are marked deprecated in their description and response warnings; their
   data is unchanged:
@@ -67,13 +73,14 @@ Empty handlers are never advertised: every registered tool is implemented.
 | `causoryn_detect_contract_drift` | `causoryn_contracts` (`action: "drift"`) |
 
 The other legacy names (the eight tools that keep their names in `core`, the two `history`
-tools and the seven `wiki` tools) are also part of `full`.
+tools and seven of the eight `wiki` tools, all except `causoryn_wiki_annotate`) are also part
+of `full`.
 
 **Selecting a profile.** Precedence is `--tool-profile <list>` > `CAUSORYN_TOOL_PROFILE` >
 `CAUSORYN_CONFIG.toolProfile` > `core`; unknown names stop the server at startup.
 
 - This fixture launches the bare bundle entrypoint, which reads **no command-line flags**. To
-  get the legacy names, add `"CAUSORYN_TOOL_PROFILE": "full"` (or `wiki`, `history`,
+  get the legacy names, add `"CAUSORYN_TOOL_PROFILE": "full"` (or `wiki`, `history`, `insights`,
   `wiki,history`) to the `env` block of `mcpServers.causoryn` in `.zcode-plugin/plugin.json`.
 - The packaged CLI entry written by `npx causoryn@0.5.3 setup --client zcode --yes` accepts
   the flag: run `npx causoryn@0.5.3 setup --client zcode --tool-profile full --yes`, or append
@@ -88,7 +95,8 @@ codes are exported by the compiled server as `CAUSORYN_TOOL_ERROR_CODES`
 (`WORKSPACE_NOT_AUTHORIZED`, `PATH_DENIED`, `INDEX_NOT_READY`, `AMBIGUOUS_SYMBOL`,
 `LIMIT_EXCEEDED`, `INVALID_ARGUMENT`, `EVIDENCE_NOT_FOUND`, `SYMBOL_NOT_FOUND`,
 `POLICY_INVALID`, `INVALID_REVISION`, `EXPORT_NOT_ALLOWED`, `WIKI_PAGE_NOT_FOUND`,
-`CONTRACT_PARSE_FAILED`, `UNSUPPORTED_LANGUAGE`, `INTERNAL_ERROR`). This set is exactly what
+`WIKI_REVISION_NOT_AVAILABLE`, `WIKI_NOTE_CONFLICT`, `CONTRACT_PARSE_FAILED`,
+`UNSUPPORTED_LANGUAGE`, `INTERNAL_ERROR`). This set is exactly what
 the server can place in `envelope.error.code` (see `packages/mcp-server/src/errors.ts`).
 Domain, policy and authorization errors are returned inside the envelope; they never crash the
 MCP connection.
@@ -168,7 +176,7 @@ Set **Causoryn server config (JSON)** in the plugin settings, for example:
   without a declaration (the default) every export answers `EXPORT_NOT_ALLOWED` and nothing
   is written.
 - `wiki.dataDbPath` (optional absolute path, `wiki` or `full` profile) declares the only file
-  `causoryn_wiki_build` may write. The same rules apply: absolute path, existing parent
+  `causoryn_wiki_build` and `causoryn_wiki_annotate` may write. The same rules apply: absolute path, existing parent
   directory, outside the workspace root. Without it `causoryn_wiki_build` answers
   `PATH_DENIED` and the wiki read tools answer `INDEX_NOT_READY`.
 - No credentials, tokens or API keys exist in this plugin; the engine is fully local.

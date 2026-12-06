@@ -23,10 +23,24 @@ export const DEFAULT_COMPARE_FRESH_ANALYSES = 2;
 /** Default fresh analyses per `causoryn_architecture_timeline` call. */
 export const DEFAULT_TIMELINE_FRESH_ANALYSES = 4;
 
-/** Note attached to every point analyzed from git objects (the documented approximation). */
+/**
+ * Note attached to every point analyzed from git objects (the documented
+ * approximation). Source files and the build files the analyzers read (C#
+ * project files, Directory.Build.props, workspace package.json) come from the
+ * commit; restored and installed packages are not in git.
+ */
 export const COMMIT_ANALYSIS_NOTE =
-  "was analyzed from its git objects (source files from the commit; project files and installed packages from the working tree)";
+  "was analyzed from its git objects (source files and build files from the commit; installed packages are not in git: NuGet restore outputs are used only when they match the commit's package references, node_modules type declarations come from the working tree)";
 export const HISTORY_CACHE_NOTE = "served from the history cache";
+/** Build input notes shown in one point's envelope note (the rest is counted). */
+export const MAX_ENVELOPE_BUILD_INPUT_NOTES = 5;
+
+/** Envelope note details for the build input notes of a point: the first few, then a count. */
+export function buildInputNoteDetails(notes: readonly string[]): string[] {
+  const shown = notes.slice(0, MAX_ENVELOPE_BUILD_INPUT_NOTES);
+  const rest = notes.length - shown.length;
+  return rest > 0 ? [...shown, `${String(rest)} more build input note(s) were left out`] : [...shown];
+}
 
 /** setTimeout's largest delay. */
 export const MAX_TIMER_MS = 2_147_483_647;
@@ -97,6 +111,13 @@ export interface CommitContentAnalysis {
    * depends on this machine's toolchain.
    */
   readonly degradedWorkers: readonly string[];
+  /**
+   * Why a build input of the commit was not used as the analyzers would use
+   * it (restore outputs that do not match the commit, project files whose
+   * package references cannot be verified, build files left out by a limit).
+   * Each starts with BUILD_INPUT_NOTE_PREFIX; sorted, bounded.
+   */
+  readonly buildInputNotes: readonly string[];
 }
 
 /**

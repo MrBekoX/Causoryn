@@ -233,8 +233,16 @@ describe.skipIf(!workerReady)(
         (n) => n.kind === "File" && n.language === "typescript",
       ).length;
       expect(tsFileCount).toBeGreaterThan(0);
+      // Only Workspace -> File edges: the derived Module/Package layer adds its own
+      // Workspace -> Package/Module CONTAINS edges (module-layer-index.test.ts).
+      const fileIds = new Set(
+        run.snapshot.nodes.filter((n) => n.kind === "File").map((n) => n.id),
+      );
       const workspaceContains = run.snapshot.edges.filter(
-        (e) => e.kind === "CONTAINS" && e.from === workspaceNode?.id,
+        (e) =>
+          e.kind === "CONTAINS" &&
+          e.from === workspaceNode?.id &&
+          fileIds.has(e.to),
       );
       expect(workspaceContains.length).toBe(4 + tsFileCount);
     });
@@ -244,8 +252,8 @@ describe.skipIf(!workerReady)(
       const fp = run.snapshot.meta.analyzerFingerprint;
       expect(fp.startsWith(`${ANALYZER_FINGERPRINT_SCHEMA_VERSION}|`)).toBe(true);
       const segments = fp.split("|");
-      expect(segments).toContain("ts-adapter@0.1.0");
-      expect(segments).toContain("roslyn-worker@0.1.0");
+      expect(segments).toContain("ts-adapter@0.2.0");
+      expect(segments).toContain("roslyn-worker@0.2.0");
       // Ref-pack: worker healthy koştu → NETCore.App.Ref sürümü yüklü
       // (bu makinede packs dizini SDK ile gelir; ReferenceResolver.cs:144
       // formatı: "reference pack loaded: <pack> <version> (<tfmDir>)").
@@ -609,14 +617,14 @@ describe("buildIndexedAdapters — beş adapter kaydı (get_capabilities yüzeyi
     const ts = indexedAdapters.find((a) => a.language === "typescript");
     expect(ts).toBeDefined();
     expect(ts?.analyzerId).toBe("ts-adapter");
-    expect(ts?.version).toBe("0.1.0");
+    expect(ts?.version).toBe("0.2.0");
     expect(ts?.source).toBe("adapters/typescript");
     expect(ts?.levels.frameworkLinkers).toBe("express+nextjs");
 
     const cs = indexedAdapters.find((a) => a.language === "csharp");
     expect(cs).toBeDefined();
     expect(cs?.analyzerId).toBe("roslyn-worker");
-    expect(cs?.version).toBe("0.1.0");
+    expect(cs?.version).toBe("0.2.0");
     expect(cs?.source).toBe("adapters/csharp-roslyn");
     // TŞ §7 seviye tablosu + K-019(1): C#/.NET → L2 + controller/minimal API L3.
     expect(cs?.levels.astParse).toBe("L1");
@@ -711,7 +719,7 @@ describe("analyzerFingerprint fp2 şeması (birim)", () => {
       csharp,
     });
     expect(a).toBe(b);
-    expect(a.startsWith("fp3|")).toBe(true);
+    expect(a.startsWith("fp4|")).toBe(true);
     expect(a.split("|")).toContain("ts-adapter@0.1.0");
     expect(a.split("|")).toContain("roslyn-worker@0.1.0");
     expect(a).toContain("Microsoft.NETCore.App.Ref@10.0.11");

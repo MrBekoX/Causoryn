@@ -437,7 +437,7 @@ describe.skipIf(!workerReady)("rust-worker M1 (PROTOCOL.md v1)", () => {
     expect(analyzeResponse?.capabilities?.symbolResolution).toBe(true);
     expect(analyzeResponse?.capabilities?.containsEdges).toBe(true);
     expect(analyzeResponse?.capabilities?.callEdges).toBe(true);
-    expect(analyzeResponse?.capabilities?.importEdges).toBe(false);
+    expect(analyzeResponse?.capabilities?.importEdges).toBe(true);
     expect(analyzeResponse?.capabilities?.frameworkLinkers).toBe(false);
     expect(analyzeResponse?.capabilities?.routeDetection).toBe(
       "rust-attribute-macro-route-pattern",

@@ -120,6 +120,14 @@ export interface IndexJobManagerOptions {
   /** Optional progress listener notified whenever any job emits a progress event. */
   readonly onProgress?: (jobId: string, event: IndexProgressEvent) => void;
   /**
+   * Called once for every job that reached a terminal status (done, reused or
+   * failed), after its record is final and readable through `status()`. Unlike
+   * the progress events (emitted before the record is final and absent on
+   * failure) it is a reliable "the indexed state may have changed" signal.
+   * Listener errors are ignored.
+   */
+  readonly onJobSettled?: (record: IndexJobRecord) => void;
+  /**
    * Merge a refresh request into an already QUEUED job for the same root and
    * mode (default true). A running job is never a merge target: changes made
    * after a run started need a new run.

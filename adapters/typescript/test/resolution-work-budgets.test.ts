@@ -337,16 +337,17 @@ describe("package.json workspaces discovery work budget", { timeout: 120_000 }, 
       return childrenOf(parent)?.includes(rel.slice(slash + 1)) === true;
     };
     const realReaddir = fs.readdirSync.bind(fs) as (p: fs.PathLike) => string[];
-    const realLstat = fs.lstatSync.bind(fs) as (p: fs.PathLike) => fs.Stats;
+    // The stat options (`{ bigint: true }`) must reach the real call: the readers compare file identity as bigint.
+    const realLstat = fs.lstatSync.bind(fs) as (p: fs.PathLike, options?: fs.StatSyncOptions) => fs.Stats | fs.BigIntStats;
     const realRealpath = fs.realpathSync.bind(fs) as (p: fs.PathLike) => string;
     const dirStat = { isSymbolicLink: () => false, isDirectory: () => true, isFile: () => false };
     const readdir = vi.spyOn(fs, "readdirSync").mockImplementation(((p: fs.PathLike) => {
       const rel = relOf(p);
       return rel === undefined ? realReaddir(p) : [...(childrenOf(rel) ?? [])];
     }) as typeof fs.readdirSync);
-    vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike) => {
+    vi.spyOn(fs, "lstatSync").mockImplementation(((p: fs.PathLike, options?: fs.StatSyncOptions) => {
       const rel = relOf(p);
-      return rel !== undefined && isVirtualDir(rel) ? dirStat : realLstat(p);
+      return rel !== undefined && isVirtualDir(rel) ? dirStat : realLstat(p, options);
     }) as typeof fs.lstatSync);
     vi.spyOn(fs, "realpathSync").mockImplementation(((p: fs.PathLike) => {
       const rel = relOf(p);

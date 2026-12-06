@@ -119,5 +119,11 @@ export const WIKI_ROOT_CATEGORY_BY_KEY: ReadonlyMap<string, WikiRootCategory> =
  * Markdown şablonları sabit sürümlenir"). WikiSnapshot.templateVersion bu
  * sabiti taşır; şablon değişince sürüm yükseltilir ve tüm sayfa
  * contentHash'leri değişir (W6 invalidation anahtarı).
+ *
+ * 1.3.0 (WP7b): indeksli sözleşme sayfaları (event/data/contract) ve events/schemas/contracts
+ * köklerinin `no_data` nedeni metni değişti. Kök sayfalar artımlı build'de olduğu gibi kopyalanır;
+ * sürüm yükselmeden eski metin eski wiki'den taşınır ve tam build ile farklı çıkardı.
+ * Aynı sürüm, türetilmiş Package/Module katmanının sayfalarını da kapsar (modül sayfaları, genel
+ * bakışın katmansız sayımı): tek yükseltme iki değişikliği birden taşır.
  */
-export const WIKI_TEMPLATE_VERSION = "1.1.0";
+export const WIKI_TEMPLATE_VERSION = "1.3.0";

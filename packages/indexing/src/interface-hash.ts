@@ -15,6 +15,9 @@ const VOLATILE_INTERFACE_ATTR_KEYS = new Set([
   "line",
   "column",
   "relativePath",
+  // WP9c: the cyclomatic value follows the function body, not the public interface; a body edit
+  // must not invalidate the files that depend on this one (early cutoff).
+  "cyclomatic",
 ]);
 
 function stripVolatileAttributes(

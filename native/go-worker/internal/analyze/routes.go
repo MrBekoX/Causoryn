@@ -159,7 +159,7 @@ func classifyHandler(ctx *analysisContext, fi *funcInfo, expr ast.Expr) *callTar
 	case *ast.Ident:
 		if samePkg, ok := ctx.pkgFuncs[fi.pkgKey][h.Name]; ok && samePkg.recv == "" {
 			return &callTarget{
-				ref:        NodeRef{Kind: "Function", QualifiedName: samePkg.qname, RelativePath: samePkg.file.relativePath},
+				ref:        NodeRef{Kind: funcKind(samePkg), QualifiedName: samePkg.qname, RelativePath: samePkg.file.relativePath},
 				resolution: ResolutionVerified,
 				rationale: fmt.Sprintf(
 					"ROUTES_TO: %s is a handler function defined in package '%s' in the same directory (go/ast, verified).",

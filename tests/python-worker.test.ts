@@ -230,7 +230,7 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
     expect(positive?.protocolVersion).toBe("1");
     expect(positive?.id).toBe("fixture-orders-1");
     expect(positive?.worker?.analyzerId).toBe("python-worker");
-    expect(positive?.worker?.analyzerVersion).toBe("0.1.0");
+    expect(positive?.worker?.analyzerVersion).toBe("0.2.0");
     expect(positive?.diagnostics).toEqual([]);
   });
 
@@ -239,16 +239,19 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
     expect(positive?.capabilities?.symbolResolution).toBe(true);
     expect(positive?.capabilities?.containsEdges).toBe(true);
     expect(positive?.capabilities?.callEdges).toBe(true);
-    expect(positive?.capabilities?.importEdges).toBe(false);
+    // WP3-Python: file-level IMPORTS edges are emitted (graph-facts tests).
+    expect(positive?.capabilities?.importEdges).toBe(true);
     expect(positive?.capabilities?.frameworkLinkers).toBe(false);
     expect(positive?.capabilities?.routeDetection).toBe(
       "python-decorator-route-pattern",
     );
   });
 
-  it("pozitif: node kümesi — 21 node, katalog türleriyle", () => {
+  it("pozitif: node kümesi — 22 node, katalog türleriyle", () => {
     const nodes = positive?.nodes ?? [];
-    expect(nodes.length).toBe(21);
+    // 21 declaration/call nodes + the UnknownExternal "fastapi" of the external
+    // `from fastapi import FastAPI` IMPORTS edge (WP3-Python).
+    expect(nodes.length).toBe(22);
     for (const node of nodes) {
       expect(NODE_KIND_SET.has(node.kind)).toBe(true);
       expect(node.language).toBe("python");
@@ -299,6 +302,23 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
     expect(byQualifiedName.get("logger.info")?.kind).toBe("UnknownExternal");
     expect(byQualifiedName.get("list")?.kind).toBe("UnknownExternal");
     expect(byQualifiedName.get("_ORDERS.values")?.kind).toBe("UnknownExternal");
+    expect(byQualifiedName.get("fastapi")?.kind).toBe("UnknownExternal");
+  });
+
+  it("pozitif: IMPORTS — iç modüller verified File→File, harici fastapi heuristic UnknownExternal", () => {
+    const imports = (positive?.edges ?? []).filter((edge) => edge.kind === "IMPORTS");
+    const summary = imports
+      .map((edge) => `${edge.from.qualifiedName} -> ${edge.to.qualifiedName} [${edge.resolution}]`)
+      .sort();
+    expect(summary).toEqual([
+      "app.py -> fastapi [heuristic]",
+      "app.py -> services/orders_service.py [verified]",
+      "services/orders_service.py -> repositories/order_repository.py [verified]",
+    ]);
+    const importLine = fixtureLine("app.py", "from services.orders_service import");
+    const internal = imports.find((edge) => edge.to.qualifiedName === "services/orders_service.py");
+    expect(internal?.evidence[0]?.span?.startLine).toBe(importLine);
+    expect(internal?.to.kind).toBe("File");
   });
 
   it("pozitif: CONTAINS kenarları verified + AST span kanıtlı", () => {
@@ -544,7 +564,8 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
 
   it("pozitif: evidence bütünlüğü — her kenar kanıtlı, hash'ler dosya içeriğiyle eşleşir", () => {
     const edges = positive?.edges ?? [];
-    expect(edges.length).toBe(25);
+    // 25 CONTAINS/CALLS/ROUTES_TO edges + 3 IMPORTS edges (WP3-Python).
+    expect(edges.length).toBe(28);
     const contentHashes = new Map<string, string>(
       FIXTURE_FILES.map((relativePath) => [relativePath, sha256Hex(fixture(relativePath))]),
     );
@@ -557,7 +578,7 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
       }
       for (const item of edge.evidence) {
         expect(item.analyzerId).toBe("python-worker");
-        expect(item.analyzerVersion).toBe("0.1.0");
+        expect(item.analyzerVersion).toBe("0.2.0");
         expect(item.rationale.length).toBeGreaterThan(0);
         const span = item.span;
         if (span !== undefined) {
@@ -569,11 +590,13 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
     }
   });
 
-  it("pozitif: coverageRatio = verified/toplam kenar (16/25 → 0.64)", () => {
+  it("pozitif: coverageRatio = verified/toplam kenar (18/28 → 0.6429)", () => {
     const edges = positive?.edges ?? [];
     const verified = edges.filter((edge) => edge.resolution === "verified").length;
     expect(positive?.coverageRatio).toBeCloseTo(verified / edges.length, 4);
-    expect(positive?.coverageRatio).toBe(0.64);
+    // 16/25 before IMPORTS; the two verified internal imports and the heuristic
+    // external one make it 18/28.
+    expect(positive?.coverageRatio).toBe(0.6429);
   });
 
   it("determinizm: aynı istek iki koşumda bayt-bayt aynı yanıt satırı", () => {
@@ -997,7 +1020,7 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
     const stderr = typeof result.stderr === "string" ? result.stderr : "";
     // The start line carries a non-ASCII em dash: a locale-codec fallback
     // (e.g. cp1254) would garble it into U+FFFD when read back as UTF-8.
-    expect(stderr).toContain("worker started — protocol v1, analyzer python-worker v0.1.0");
+    expect(stderr).toContain("worker started — protocol v1, analyzer python-worker v0.2.0");
     expect(stderr).not.toContain("\ufffd");
   });
 

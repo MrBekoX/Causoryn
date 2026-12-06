@@ -7,6 +7,9 @@ use syn::spanned::Spanned;
 
 use crate::protocol::{ANALYZER_ID, ANALYZER_VERSION};
 
+use super::modtree::ModuleTree;
+use super::resolve::ModTypes;
+
 pub struct FileEntry {
     pub path: String,
     pub content: String,
@@ -52,6 +55,8 @@ pub(super) struct EdgeRec {
     pub(super) to: NodeKey,
     pub(super) resolution: &'static str,
     pub(super) evidence: Vec<Value>,
+    /// Serialized evidence already on this edge (O(log n) duplicate check on merge).
+    evidence_keys: BTreeSet<String>,
     pub(super) ambiguity: Option<Value>,
 }
 
@@ -67,27 +72,76 @@ pub(super) struct EdgeKey {
 }
 
 /// Constructs intentionally not modelled by this analyzer (`unsupportedConstructs`).
-pub(super) const UNSUPPORTED_CONSTRUCTS: [&str; 6] = [
+pub(super) const UNSUPPORTED_CONSTRUCTS: [&str; 8] = [
     // Method call receiver types are not resolved: trait method dispatch is not
     // answered (single candidate -> heuristic; multiple -> unresolved + ambiguity).
     "trait-method-dispatch",
-    // Macro bodies are not walked; macro-defined top-level items are skipped.
+    // Macro bodies are not walked (except the assert family); macro-defined items are skipped.
     "macro-defined-items",
-    // `use` imports do not produce IMPORTS edges and are not resolved.
-    "use-import-resolution",
-    // Symbols outside the analysis set are not resolved (UnknownExternal).
+    // `use` paths map to module files only through the module tree built from `mod`
+    // declarations; re-export chains, `cfg_attr(path)` and macro-generated `use` are not followed.
+    "use-reexport-resolution",
+    // Symbols outside the analysis set are not resolved (UnknownExternal); workspace
+    // crates are not matched by name because Cargo.toml is not part of the analysis set.
     "cross-crate-symbol-resolution",
     // Bodies of nested fn/trait/impl items inside a function are not walked.
     "nested-fn-items",
     // Struct literals (`Order { .. }`) do not emit REFERENCES edges.
     "struct-literal-references",
+    // `#[derive(...)]` generated impls produce no IMPLEMENTS edges.
+    "derive-generated-impls",
+    // `where Self: Trait` supertraits and blanket impls (`impl<T: A> B for T`) are not modelled.
+    "where-clause-heritage",
 ];
+
+/// Estimated response bytes after which graph-fact edges (heritage, IMPORTS) are no longer
+/// emitted. They are emitted after CALLS / ROUTES_TO / TESTS, so the facts that existed before
+/// the graph-fact passes are never starved (K-036); 64 MiB (67.1 MB) is the adapter's response
+/// limit. On real code the estimate is 1-3% BELOW the real size (est/real 0.975-0.988 over
+/// the cargo registry), on the synthetic fixtures it runs above it; 54 MB estimated is about
+/// 55 MB real on real code, 17% under the limit.
+pub(super) const RESPONSE_SOFT_BYTES: usize = 54_000_000;
+
+/// Candidate names listed per ambiguity block (CALLS, IMPLEMENTS, INHERITS); the total is
+/// always stated next to them.
+pub(super) const MAX_CANDIDATES: usize = 20;
+
+/// Where a graph fact points. Under the response budget the facts that point into the workspace
+/// are emitted before the heuristic ones to `UnknownExternal` nodes (std / external crates):
+/// the latter cost about 1 KB each and carry the least information.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reach {
+    Workspace,
+    Outside,
+}
+
+/// Rough JSON size of a node / edge excluding evidence (response size estimate).
+const NODE_BYTES: usize = 250;
+const EDGE_BYTES: usize = 300;
+
+/// Longest source-derived text echoed into a rationale, warning or diagnostic.
+const MAX_ECHO_CHARS: usize = 160;
+
+/// Identifier text without the raw prefix (`r#type` -> `type`), so one name has one spelling.
+pub(super) fn raw_name(ident: &syn::Ident) -> String {
+    let text = ident.to_string();
+    text.strip_prefix("r#").unwrap_or(&text).to_string()
+}
+
+/// Source-derived text clipped for echoing (char-boundary safe).
+pub(super) fn clip(text: &str) -> String {
+    match text.char_indices().nth(MAX_ECHO_CHARS) {
+        None => text.to_string(),
+        Some((end, _)) => format!("{}... ({} chars)", &text[..end], text.chars().count()),
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Tables {
     pub(super) nodes: BTreeMap<NodeKey, Value>,
-    /// Free functions within the same module (file): ident -> node key.
-    pub(super) free_fn_by_file: Vec<(String, BTreeMap<String, NodeKey>)>,
+    /// Free functions per (file, module): ident -> node key. The file is part of the key so
+    /// `lib.rs` and `main.rs` (both module `crate`) never merge.
+    pub(super) free_fn_by_file: BTreeMap<(String, String), BTreeMap<String, NodeKey>>,
     /// (last module segment, fn name) -> candidates for qualified path calls.
     pub(super) free_fn_global: BTreeMap<(String, String), Vec<NodeKey>>,
     /// Bare fn name -> candidates for cross-file matches without import evidence.
@@ -96,14 +150,66 @@ pub(super) struct Tables {
     pub(super) methods: BTreeMap<(String, String), Vec<NodeKey>>,
     /// Bare method name -> candidates for method-call resolution.
     pub(super) methods_bare: BTreeMap<String, Vec<NodeKey>>,
-    /// Declared types: type name -> node key (for binding `impl` blocks).
-    pub(super) declared_types: BTreeMap<String, NodeKey>,
+    /// Declared structs/enums by name (name-based fallback when binding `impl` blocks).
+    pub(super) declared_types: BTreeMap<String, Vec<NodeKey>>,
+    /// Module tree (crate roots, `mod` files, `use` entries) built before the declaration pass.
+    pub(super) tree: ModuleTree,
+    /// (module, name) -> struct/enum/trait nodes declared there (exact path resolution).
+    pub(super) mod_types: ModTypes,
+    /// Trait name -> trait nodes anywhere in the analysis set (name-based fallback).
+    pub(super) traits_by_name: BTreeMap<String, Vec<NodeKey>>,
+    /// File path -> SHA-256 of its content (evidence `sourceHash`).
+    pub(super) hashes: BTreeMap<String, String>,
+    pub(super) warnings: Vec<String>,
+    pub(super) warnings_dropped: usize,
+    /// Estimated response size so far, the budget for graph facts, and how many were refused.
+    pub(super) est_bytes: usize,
+    pub(super) fact_budget: usize,
+    pub(super) facts_dropped: usize,
     pub(super) edges: Vec<EdgeRec>,
     /// EdgeKey -> index in `edges`, giving O(E log E) merging instead of O(E^2).
     pub(super) edge_index: BTreeMap<EdgeKey, usize>,
     evidence_seen: BTreeSet<String>,
     pub(super) evidence: Vec<Value>,
     pub(super) diagnostics: Vec<Diagnostic>,
+}
+
+/// Individually listed warnings are capped; the rest is summarised in one line.
+const MAX_WARNINGS: usize = 50;
+
+impl Tables {
+    pub(super) fn with_fact_budget(fact_budget: usize) -> Self {
+        Tables {
+            fact_budget,
+            ..Tables::default()
+        }
+    }
+
+    pub(super) fn warn(&mut self, message: String) {
+        if self.warnings.len() < MAX_WARNINGS {
+            self.warnings.push(message);
+        } else {
+            self.warnings_dropped += 1;
+        }
+    }
+
+    /// Whether one more graph-fact edge fits the response budget; `false` (and a counted drop)
+    /// once the estimated response size reached it.
+    pub(super) fn reserve_fact(&mut self) -> bool {
+        if self.est_bytes >= self.fact_budget {
+            self.facts_dropped += 1;
+            return false;
+        }
+        true
+    }
+
+    /// Sorts the name tables that candidate lists are cut from (once, after declarations).
+    pub(super) fn finish_declarations(&mut self) {
+        for list in self.traits_by_name.values_mut() {
+            list.sort();
+            list.dedup();
+        }
+    }
 }
 
 pub(super) fn span_lines<T: Spanned>(item: &T) -> (usize, usize) {
@@ -138,10 +244,12 @@ pub(super) fn node_ref_value(key: &NodeKey) -> Value {
 }
 
 pub(super) fn insert_node(tables: &mut Tables, key: NodeKey, attributes: Value) -> NodeKey {
-    tables
-        .nodes
-        .entry(key.clone())
-        .or_insert_with(|| node_value(&key, attributes));
+    if !tables.nodes.contains_key(&key) {
+        tables.est_bytes += NODE_BYTES + key.qualified.len();
+        tables
+            .nodes
+            .insert(key.clone(), node_value(&key, attributes));
+    }
     key
 }
 
@@ -194,7 +302,10 @@ pub(super) fn push_evidence(
         "rationale": rationale,
     });
     let key = serde_json::to_string(&evidence).unwrap_or_default();
+    // Each distinct evidence appears inline on its edge and once in the top-level list.
+    let size = key.len() * 2;
     if tables.evidence_seen.insert(key) {
+        tables.est_bytes += size;
         tables.evidence.push(evidence.clone());
     }
     evidence
@@ -221,23 +332,24 @@ pub(super) fn push_edge(
         if existing.ambiguity.is_none() {
             existing.ambiguity = ambiguity;
         }
-        if !existing.evidence.contains(&evidence) {
+        // Evidence is sorted once per edge when the response is assembled (sorting here on
+        // every merge made heavily shared edges quadratic).
+        let evidence_key = serde_json::to_string(&evidence).unwrap_or_default();
+        if existing.evidence_keys.insert(evidence_key) {
             existing.evidence.push(evidence);
-            existing.evidence.sort_by(|a, b| {
-                let key_a = serde_json::to_string(a).unwrap_or_default();
-                let key_b = serde_json::to_string(b).unwrap_or_default();
-                key_a.cmp(&key_b)
-            });
         }
         return;
     }
+    tables.est_bytes += EDGE_BYTES + from.qualified.len() + to.qualified.len();
     tables.edge_index.insert(key, tables.edges.len());
+    let evidence_keys = BTreeSet::from([serde_json::to_string(&evidence).unwrap_or_default()]);
     tables.edges.push(EdgeRec {
         kind,
         from,
         to,
         resolution,
         evidence: vec![evidence],
+        evidence_keys,
         ambiguity,
     });
 }

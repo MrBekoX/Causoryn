@@ -14,7 +14,9 @@ import type {
 } from "@causoryn/domain/ports";
 import type { WorkspaceAccessPolicy, WorkspacePolicyConfig } from "@causoryn/workspace";
 
+import type { BuildInputFile } from "./build-inputs.js";
 import type { InventoryEntry } from "./inventory.js";
+import type { ModuleLayerLimits } from "./module-layer.js";
 
 /**
  * Pipeline sürümü; envanter evidence `analyzerVersion` alanına yazılır.
@@ -107,6 +109,19 @@ export interface IndexServiceOptions {
   /** Rust (syn sidecar) adapter ayarları; tanımsızsa defaults (M2). */
   readonly rust?: RustIndexOptions;
   /**
+   * Internal: overrides the bounds of the derived Package/Module layer (defaults:
+   * `DEFAULT_MODULE_LAYER_LIMITS`). Not a tool input and not part of the analyzer fingerprint; it
+   * exists so a test can reach the truncation path of every pipeline with a tiny workspace.
+   */
+  readonly moduleLayerLimits?: Partial<ModuleLayerLimits>;
+  /**
+   * Internal: `false` builds the run without the derived Package/Module layer (default `true`).
+   * Only the history analysis of a commit sets it: its content set never carries the layer, so
+   * the layer's own limits (blank directory names, the module cap) must not change that run's
+   * state or warnings. Not a tool input and not part of the analyzer fingerprint.
+   */
+  readonly moduleLayer?: boolean;
+  /**
    * K-021: Aynı SQLite veri kökünü paylaşan çoklu süreç yarışlarında
    * (graph/build-already-active ve graph/publish-failed) kaybeden build'i
    * failBuild ile temizleyip yayımlanmış mevcut snapshot'a zarifçe düşer.
@@ -156,6 +171,14 @@ export interface IndexServiceOptions {
    * service with an injected source, and `getWorkerConfig()` returns undefined.
    */
   readonly inventorySource?: InventorySource;
+  /**
+   * Build/project files of the analyzed commit (see `BuildInputFile`). When
+   * present (an empty list counts) the C# adapter builds its project model
+   * from them and the TypeScript adapter reads workspace manifests from them,
+   * instead of either reading the working tree under the root. Requires
+   * `inventorySource` (a commit analysis); absent: normal indexing.
+   */
+  readonly buildInputs?: readonly BuildInputFile[];
   /**
    * Cancellation check of the job this service runs (an index job worker: its
    * job manager's shared cancel flag). It is read synchronously right before

@@ -3,6 +3,10 @@ import type { NodeKind } from "@causoryn/domain";
 /** TŞ §20 resource budget örüntüsü: aday liste tavanı. */
 export const PREFLIGHT_MANIFEST_LIMITS = {
   maxDisambiguationCandidates: 50,
+  /** Derived contract link records kept per manifest; the cut is reported in limitations. */
+  maxContractChecks: 50,
+  /** Counterparts listed per contract link record; the rest is counted in `counterpartsOmitted`. */
+  maxCounterparts: 10,
 } as const;
 
 /** İstek yapılmadığında uygulanan varsayılanlar. */
@@ -37,12 +41,39 @@ export interface PreflightContractCheckInput {
   readonly summary?: string;
 }
 
-/** Manifest'teki sözleşme denetimi: TŞ status + kaynak sınıflama birlikte. */
+/** How a target relates to a contract: it produces it, consumes it, or defines it (spec / contract node). */
+export type PreflightContractRelation = "produces" | "consumes" | "defines";
+
+/** The OTHER side of a contract link: a code node that produces or consumes the same contract. */
+export interface PreflightContractCounterpart {
+  readonly nodeId: string;
+  readonly kind: NodeKind;
+  readonly qualifiedName: string;
+  /** Kök-göreceli konum yolu; konumsuz düğümde yok. */
+  readonly relativePath?: string;
+  /** What the counterpart does with the contract. */
+  readonly relation: "produces" | "consumes";
+  readonly resolution: "verified" | "heuristic";
+}
+
+/**
+ * Manifest'teki sözleşme denetimi: TŞ status + kaynak sınıflama birlikte. The optional fields are
+ * written only by the contract link derivation and enter the manifest hash only when
+ * present, so a record a caller passes hashes exactly as before.
+ */
 export interface PreflightContractCheck {
   readonly contractId: string;
   readonly status: PreflightContractStatus;
   readonly classification: PreflightContractClassification;
   readonly summary?: string;
+  readonly relation?: PreflightContractRelation;
+  readonly contractName?: string;
+  /** Resolution of the target's own link (produces/consumes); a `defines` record has none. */
+  readonly resolution?: "verified" | "heuristic";
+  /** The other side of the link, sorted, at most `PREFLIGHT_MANIFEST_LIMITS.maxCounterparts`. */
+  readonly counterparts?: readonly PreflightContractCounterpart[];
+  /** Counterparts that exist beyond the listed ones (only when positive). */
+  readonly counterpartsOmitted?: number;
 }
 
 /**

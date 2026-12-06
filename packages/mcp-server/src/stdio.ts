@@ -55,7 +55,7 @@ function main(): void {
 
   let context: CausorynContext;
   try {
-    context = createCausorynContext(parsed);
+    context = createCausorynContext(parsed, settings.liveWatch ? { liveWatch: true } : {});
   } catch (error) {
     console.error(
       `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -67,6 +67,8 @@ function main(): void {
     outputSchemaProfile: settings.outputSchemaProfile,
     toolProfile: settings.toolProfile,
     indexWaitTimeoutMs: settings.indexWaitTimeoutMs,
+    callLimits: settings.callLimits,
+    liveWatch: settings.liveWatch,
   });
   server
     .connect(new StdioServerTransport())

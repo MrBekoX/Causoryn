@@ -113,7 +113,11 @@ Pazaryeri olmadan `npx causoryn@0.5.3 setup --client zcode --yes` (bölüm 1) ZC
 | `https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json` (ve `…/download/v0.3.2/…`) | Git deposu sayıldı: `System Git is required for plugin source …causoryn-zcode-marketplace.json.git` |
 | `https://github.com/MrBekoX/Causoryn` | Pazaryeri eklendi; `causoryn` kurulumu başarısız: `Plugin source is recognized but not supported in this runtime: npm` |
 
-Ölçülmeyenler: doğru `sha256` ile gerçek bir release zip'inin ZCode'da kurulması (henüz hiçbir release bu varlıkları taşımıyor; ZCode yukarıdaki yönlendirme durumundaki indiriciyi kullanır) ve masaüstü GUI'nin **+** iletişim kutusu (`NOT RUN`).
+Gerçek release'ten kurulum (2026-12-04, ZCode CLI 0.17.1, yayımlanmış 0.5.2): plugin gerçek GitHub sürüm pazar yerinden kuruldu; kurulan 265 dosya npm paketiyle bayt bayt aynıydı ve manifest biçimli sunucu `computeInvoiceTotal`'ı buldu. Daha önce 0.4.0 yerel build'inin release zip'i (216 dosya), 0.5.0 yerel build'inin zip'i ve 0.5.3 dal paketinin yerel zip'i (242 dosya, paketle aynı) de kuruldu; 0.5.3 dal paketinde manifest biçimli sunucu C# L2 ve tanı döndürdü.
+
+El ile stdio koşusu (2026-12-06, ZCode CLI 0.17.1, uygulama 3.18.2, entegrasyon dalı build'i `4906b68`, yayımdan önce; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`): tarball'dan üretilen yerel release biçimli zip kuruldu ve kurulan 276 dosya tarball ile aynıydı. Sunucu manifestin argümanlarıyla elle başlatılıp stdio ile sürüldü: `tools/list` 11 araç verdi; `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change` ve `causoryn_verify_change` Express + OpenAPI örnek projesinde Claude Code, Codex ve `agy` ile aynı sonuçları verdi (ayrıntı: [Claude Code](claude-code.md) sayfasındaki 2026-12-06 satırı). Bu bir ZCode model oturumu değildir. Gözlemler (ürün iddiası değil): sistem Node 24.16.0 ile ZCode CLI kurmadan 0 koduyla çıkar; yaklaşık 1 MB üstü bir zip girdisinde takılır ve yayımlanmış v0.5.3 zip'i de aynısını yapar. ZCode uygulamasının kendi çalışma zamanıyla (`ELECTRON_RUN_AS_NODE=1` ile `ZCode.exe`, Node 24.21.0) kurulum çalışır. Etkileşimsiz `plugins uninstall` için `--force` gerekir.
+
+Ölçülmeyenler: masaüstü GUI'nin **+** iletişim kutusu (`NOT RUN`) ve bir ZCode model oturumunda araç çağrısı (model oturumu `NOT RUN`).
 
 Paketlenmiş `packages/causoryn/.zcode-plugin/plugin.json`, skill'leri taşır (`"skills": "skills"`) ve sunucuyu şöyle bağlar:
 
@@ -156,9 +160,10 @@ Paketlenmiş `packages/causoryn/.zcode-plugin/plugin.json`, skill'leri taşır (
 
 | Profil | Ekledikleri |
 |---|---|
-| `wiki` | 7 `causoryn_wiki_*` aracı |
+| `wiki` | 8 `causoryn_wiki_*` aracı (not ve alias yazan `causoryn_wiki_annotate` dahil) |
 | `history` | `causoryn_compare_architecture`, `causoryn_architecture_timeline` |
-| `full` | 29 legacy aracın tamamı ile `causoryn_status`, `causoryn_trace`, `causoryn_contracts` (32 araç); yerini yenisine bırakan legacy araçlar deprecation notu taşır |
+| `insights` | `causoryn_insights` (ölü kod, bağımlılık kullanımı, rename ve silme önizlemeleri) ve `causoryn_git_insights` (churn, değişim bağlaşımı, CODEOWNERS sahipliği); profil 11 core araç artı bu 2 araçtır (13 araç) |
+| `full` | 29 legacy aracın tamamı ile `causoryn_status`, `causoryn_trace`, `causoryn_contracts` ve 2 insights aracı (34 araç); yerini yenisine bırakan legacy araçlar deprecation notu taşır |
 
 Profiller virgülle birleştirilir (`wiki,history`). Öncelik `--tool-profile` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core` şeklindedir; verilen her değer doğrulanır ve bilinmeyen bir ad sunucuyu başlangıçta durdurur.
 

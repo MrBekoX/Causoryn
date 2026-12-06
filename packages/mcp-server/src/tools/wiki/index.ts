@@ -36,3 +36,16 @@ export {
   WikiDiffDataSchema,
   wikiDiff,
 } from "./wiki-versions-diff.js";
+export {
+  WikiAnnotateDataSchema,
+  WikiOrphanNoteSchema,
+  wikiAnnotate,
+  wikiNoteId,
+  type WikiAnnotateInput,
+} from "./wiki-annotate.js";
+export {
+  WIKI_ALIAS_MAX,
+  WIKI_ANNOTATE_ACTIONS,
+  WIKI_NOTE_BODY_MAX,
+  WIKI_NOTE_SECTION_KEY_MAX,
+} from "./wiki-annotate-limits.js";

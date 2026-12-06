@@ -19,7 +19,6 @@ package analyze
 
 import (
 	"fmt"
-	"go/ast"
 	"go/token"
 )
 
@@ -45,26 +44,6 @@ type Result struct {
 	Nodes         []Node
 	Edges         []Edge
 	Evidence      []Evidence // kept edge kanıtlarının dedupe edilmiş listesi
-}
-
-// depthProbe — ast.Walk ile gövde başına maksimum derinlik ölçümü.
-// Visit(nil) çağrıları Walk'ın exit sinyalidir; asla nil döndürmeyiz,
-// böylece derinlik sayacı dengede kalır.
-type depthProbe struct {
-	max   int
-	depth int
-}
-
-func (p *depthProbe) Visit(n ast.Node) ast.Visitor {
-	if n == nil {
-		p.depth--
-		return nil
-	}
-	p.depth++
-	if p.depth > p.max {
-		p.max = p.depth
-	}
-	return p
 }
 
 // Analyze — verilen dosyalar (relativePath sıralı) üzerinden graph üretir.
@@ -118,7 +97,14 @@ func AnalyzeWithModules(files []SourceFile, moduleFiles []ModuleFile, maxNodes i
 		addWarning:           gb.addWarning,
 		declSpan:             gb.declSpan,
 	}
+	// Phase order is a priority order: the shared response budget is spent by
+	// the body edges (CALLS / ROUTES_TO / TESTS) first, then by the file-level
+	// IMPORTS and INHERITS edges. A budget cut therefore removes the later,
+	// lower-value phase, never the calls.
 	diagnostics = extractBodyEdges(actx, gb, ws.funcs, diagnostics)
+	emitImportEdges(actx, gb, ws.fileCtxs)
+	emitInheritsEdges(actx, gb, ws.types, idx.typeIndex)
+	diagnostics = truncationDiagnostics(gb, diagnostics) // after the LAST emitting phase
 
 	// 7) Kanonik sıralama + node bütçesi + evidence birleşimi.
 	return gb.finalizeResult(diagnostics, budget)
@@ -150,9 +136,9 @@ func extractBodyEdges(
 		if fi.decl.Body == nil {
 			continue
 		}
-		probe := &depthProbe{}
-		ast.Walk(probe, fi.decl.Body)
-		if probe.max > MaxAstDepth {
+		// One walk per body measures the depth and counts the decision points
+		// (cached: the cyclomatic attribute was computed with the node).
+		if fi.scan().maxDepth > MaxAstDepth {
 			flagDepth(fi.file)
 			continue
 		}
@@ -177,16 +163,23 @@ func extractBodyEdges(
 			resolveAndAddCallEdge(actx, fi, call)
 		}
 	}
-	if gb.sizeBudget.exceeded {
-		diagnostics = append(diagnostics, Diagnostic{
-			RelativePath: "",
-			Code:         "RESPONSE_TRUNCATED",
-			Message: fmt.Sprintf(
-				"response size budget exceeded (%d bytes of nodes, edges, evidence and warnings); further nodes, edges, evidence and warnings were not emitted (no dangling edges)",
-				MaxResponseBytes,
-			),
-			Line: 0,
-		})
-	}
 	return diagnostics
+}
+
+// truncationDiagnostics appends RESPONSE_TRUNCATED when the size budget was
+// spent. It must run after the LAST emitting phase so a cut in any phase
+// (calls, imports, embedding) is reported, never silent.
+func truncationDiagnostics(gb *graphBuilder, diagnostics []Diagnostic) []Diagnostic {
+	if !gb.sizeBudget.exceeded {
+		return diagnostics
+	}
+	return append(diagnostics, Diagnostic{
+		RelativePath: "",
+		Code:         "RESPONSE_TRUNCATED",
+		Message: fmt.Sprintf(
+			"response size budget exceeded (%d bytes of nodes, edges, evidence and warnings); further nodes, edges, evidence and warnings were not emitted (no dangling edges)",
+			MaxResponseBytes,
+		),
+		Line: 0,
+	})
 }

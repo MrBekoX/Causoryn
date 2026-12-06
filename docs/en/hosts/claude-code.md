@@ -10,7 +10,7 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Claude Code CLI runs (the `2026-11-30` row used a local build of 0.4.0 before its release; the earlier rows used builds **before 0.3.0**):
+Live Claude Code CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of 0.4.0 and 0.5.0 before their release, the first `2026-12-04` row the published 0.5.2 package and the second the 0.5.3 branch package, and the `2026-12-06` row the integration branch build before release; the earlier rows used builds **before 0.3.0**):
 
 | Date | Claude Code | What was executed | Result |
 |---|---|---|---|
@@ -19,6 +19,9 @@ Live Claude Code CLI runs (the `2026-11-30` row used a local build of 0.4.0 befo
 | `2026-11-19` | `2.1.328` | `claude plugin validate --strict` against the root `.claude-plugin/marketplace.json`; packaged `causoryn setup`; `claude mcp list` | Validation passed; `√ Connected` |
 | `2026-11-30` | `2.1.332` | Plugin from a local build of the next release installed into the user's profile (`claude plugin marketplace add` → `claude plugin install`), `claude mcp list`, then `claude -p` in a sample project with only the plugin's tools allowed | `--project-dir` expanded to the sample project and the server connected; Claude Code called `causoryn_find_symbols` and `causoryn_get_symbol_context` and answered with the right files. Plugin and marketplace removed afterwards; settings unchanged by hash |
 | `2026-12-01` | `2.1.333` | Plugin from a local build of 0.5.0 before its release (Windows ACL check and owner-only data directories, F44 case rules, npx tripwire) installed into the user's profile from a local marketplace, `claude mcp list`, then `claude -p` in a sample project with only the plugin's tools allowed and the user's own `causoryn` server's tools blocked | The plugin server connected after its Windows ACL check; Claude Code called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` and answered with the right files. Plugin and marketplace removed afterwards; settings unchanged by hash |
+| `2026-12-04` | `2.1.336` | Published `causoryn@0.5.2` package in the user's profile; model session in a sample project | Claude Code called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` and answered correctly. Restore: 11 settings files and 6 plugin folders (all hosts together) identical by hash |
+| `2026-12-04` | not recorded in the log | 0.5.3 branch package (before release), project with a C# sample; model session in the user's profile | Claude Code found `TaxCalculator.Apply` and its Roslyn-verified caller and reported the `Generated.cs` diagnostic. Restore: 11 settings files and 6 plugin folders identical by digest |
+| `2026-12-06` | `2.1.337` | Integration branch build `4906b68` (before release; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`, bundle pin `2ba34308…`); plugin installed into the user's profile from a local marketplace; model session in a sample Express + OpenAPI project: `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change`, an edit (`Order.total` from `number` to `string`), then `causoryn_verify_change` with `checks: ["contracts"]` and the `preflightId`. Also `causoryn_insights` (`complexity`) and `causoryn_git_insights` (`churn`) on a `--tool-profile core,insights` server started through `--mcp-config` with the plugin's launcher | The plugin server listed 11 tools. `preflight_change` with `targetFiles: ["src/app.ts"]` gave 2 `contractChecks` (both `produces` / `verified`); with the symbol `getOrder` it gave 0 (the documented `app` receiver limit: the anchor attaches to the file). Verify gave `blocking_findings`: the contracts check was `evaluated` with 2 `response-property-type-changed` `breaking_candidate` drift records. The `core,insights` server is not the plugin-managed server and listed 13 tools |
 
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size), and `tests/hosts-docs.test.ts` (monorepo bundle presence and manifest hash).
 
@@ -133,9 +136,10 @@ The server starts with the `core` profile: 11 tools (`causoryn_status`, `causory
 
 | Profile | Adds |
 |---|---|
-| `wiki` | the 7 `causoryn_wiki_*` tools |
+| `wiki` | the 8 `causoryn_wiki_*` tools (including `causoryn_wiki_annotate`, which writes notes and aliases) |
 | `history` | `causoryn_compare_architecture`, `causoryn_architecture_timeline` |
-| `full` | all 29 legacy tools plus `causoryn_status`, `causoryn_trace`, `causoryn_contracts` (32 tools); superseded legacy tools carry a deprecation note |
+| `insights` | `causoryn_insights` (dead code, dependency usage, rename and delete previews) and `causoryn_git_insights` (churn, change coupling, CODEOWNERS ownership); the profile is the 11 core tools plus these 2 (13 tools) |
+| `full` | all 29 legacy tools plus `causoryn_status`, `causoryn_trace`, `causoryn_contracts` and the 2 insights tools (34 tools); superseded legacy tools carry a deprecation note |
 
 Profiles combine with commas (`wiki,history`). Precedence is `--tool-profile` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core`; every supplied value is validated and an unknown name stops the server at startup. In Claude Code:
 

@@ -1,14 +1,17 @@
+import type { CallLimits } from "../call-limiter.js";
 import type { OutputSchemaProfile } from "../server.js";
 import { tryParseToolProfile } from "../tool-profile.js";
 import type { ToolProfile } from "../version.js";
+import {
+  CALL_LIMIT_FLAGS,
+  parseCallLimitValue,
+  resolveCallLimits,
+} from "./call-limit-settings.js";
+import { resolveLiveWatch } from "./live-watch-settings.js";
 import { isPlainObject, SAFE_CLIENT_ID_PATTERN } from "./path-utils.js";
+import { McpCliUsageError } from "./usage-error.js";
 
-export class McpCliUsageError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "McpCliUsageError";
-  }
-}
+export { McpCliUsageError };
 
 export interface ParsedMcpCliArgs {
   readonly hasCliActivation: boolean;
@@ -25,9 +28,16 @@ export interface ParsedMcpCliArgs {
    * (present only when the flag is given).
    */
   readonly bindCodexSandboxCwd?: boolean;
+  /** Call limits given as flags (`--max-concurrent-calls` ...); absent keys fall back to env/default. */
+  readonly callLimits?: Partial<CallLimits>;
+  /** `--watch` (true) or `--no-watch` (false); absent when neither flag was given. */
+  readonly watch?: boolean;
 }
 
 const KNOWN_FLAGS = new Set([
+  ...Object.keys(CALL_LIMIT_FLAGS),
+  "--watch",
+  "--no-watch",
   "--allow-cwd",
   "--bind-codex-sandbox-cwd",
   "--root",
@@ -41,7 +51,8 @@ const KNOWN_FLAGS = new Set([
 
 /**
  * Parses a single or comma-separated tool profile string (e.g., "core", "full",
- * "wiki", "history", "wiki,history"). Throws McpCliUsageError on invalid
+ * "wiki", "history", "insights", "wiki,history"; any value of `TOOL_PROFILES`
+ * or a comma list of them). Throws McpCliUsageError on invalid
  * entries; `source` names the setting in the message (`--tool-profile`,
  * `CAUSORYN_TOOL_PROFILE` or `CAUSORYN_CONFIG.toolProfile`).
  */
@@ -88,6 +99,8 @@ export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
   let client: string | undefined;
   let outputSchemaProfile: OutputSchemaProfile | undefined;
   let toolProfile: string | undefined;
+  let watchFlag: boolean | undefined;
+  const callLimits: { -readonly [K in keyof CallLimits]?: CallLimits[K] } = {};
   const roots: string[] = [];
 
   const readRequiredValue = (flag: string, inlineValue: string | undefined): string => {
@@ -175,8 +188,25 @@ export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
         toolProfile = normalized.join(",");
         break;
       }
-      default:
-        throw new McpCliUsageError(`Unknown CLI flag: ${flag}`);
+      case "--watch":
+      case "--no-watch": {
+        if (inlineValue !== undefined) {
+          throw new McpCliUsageError(`${flag} does not take a value`);
+        }
+        const wanted = flag === "--watch";
+        if (watchFlag !== undefined && watchFlag !== wanted) {
+          throw new McpCliUsageError("--watch and --no-watch cannot be combined");
+        }
+        watchFlag = wanted;
+        break;
+      }
+      default: {
+        const limitKey = CALL_LIMIT_FLAGS[flag];
+        if (limitKey === undefined) {
+          throw new McpCliUsageError(`Unknown CLI flag: ${flag}`);
+        }
+        callLimits[limitKey] = parseCallLimitValue(flag, limitKey, readRequiredValue(flag, inlineValue));
+      }
     }
   }
 
@@ -190,6 +220,8 @@ export function parseMcpCliArgs(argv: readonly string[]): ParsedMcpCliArgs {
     ...(outputSchemaProfile !== undefined ? { outputSchemaProfile } : {}),
     ...(toolProfile !== undefined ? { toolProfile } : {}),
     ...(bindCodexSandboxCwd ? { bindCodexSandboxCwd } : {}),
+    ...(Object.keys(callLimits).length > 0 ? { callLimits } : {}),
+    ...(watchFlag !== undefined ? { watch: watchFlag } : {}),
   };
 }
 
@@ -248,6 +280,10 @@ export interface McpServerSettings {
   readonly outputSchemaProfile: OutputSchemaProfile;
   readonly toolProfile: string;
   readonly indexWaitTimeoutMs: number;
+  /** Server-wide tool call limits (`--max-concurrent-calls` ... / `CAUSORYN_*_CALLS`). */
+  readonly callLimits: CallLimits;
+  /** Opt-in live file watcher (`--watch` / `CAUSORYN_WATCH`). */
+  readonly liveWatch: boolean;
 }
 
 function configToolProfileOf(rawConfig: unknown): string | undefined {
@@ -284,6 +320,8 @@ export function resolveMcpServerSettings(
     outputSchemaProfile: resolveEffectiveOutputSchemaProfile(cliArgs, env),
     toolProfile: resolveEffectiveToolProfile(cliArgs, env, configToolProfileOf(rawConfig)),
     indexWaitTimeoutMs: resolveIndexWaitTimeoutMs(env),
+    callLimits: resolveCallLimits(cliArgs.callLimits, env),
+    liveWatch: resolveLiveWatch(cliArgs.watch, env),
   };
 }
 

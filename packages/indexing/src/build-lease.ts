@@ -52,6 +52,11 @@ export interface BuildLeaseCoordinatorOptions {
   readonly leaseStaleCeilingMs: number | undefined;
   readonly onLeaseEvent: ((event: BuildLeaseEvent) => void) | undefined;
   readonly onSequenceObserved: (sequence: number) => void;
+  /**
+   * True when a published `analyzerFingerprint` was written by the analyzer build and settings
+   * of this service for `prepared`; a peer snapshot of another build is never reused.
+   */
+  readonly isFingerprintCurrent: (fingerprint: string, prepared: PreparedRun) => boolean;
 }
 
 export class BuildLeaseCoordinator {
@@ -69,6 +74,7 @@ export class BuildLeaseCoordinator {
   readonly leaseStaleCeilingMs: number | undefined;
   private readonly onLeaseEvent: ((event: BuildLeaseEvent) => void) | undefined;
   private readonly onSequenceObserved: (sequence: number) => void;
+  private readonly isFingerprintCurrent: (fingerprint: string, prepared: PreparedRun) => boolean;
   /** Leases currently held by runs of this service (renewed at phase boundaries). */
   private readonly heldLeases = new Set<ActiveBuildLeaseHandle>();
 
@@ -87,6 +93,7 @@ export class BuildLeaseCoordinator {
     this.leaseStaleCeilingMs = options.leaseStaleCeilingMs;
     this.onLeaseEvent = options.onLeaseEvent;
     this.onSequenceObserved = options.onSequenceObserved;
+    this.isFingerprintCurrent = options.isFingerprintCurrent;
   }
 
   /**
@@ -452,6 +459,7 @@ export class BuildLeaseCoordinator {
     }
     if (latestMeta.configHash !== this.configHash) return undefined;
     if (latestMeta.analyzerFingerprint.includes("sync-run-degraded")) return undefined;
+    if (!this.isFingerprintCurrent(latestMeta.analyzerFingerprint, prepared)) return undefined;
     if (analyzeInventoryChanges(this.repository, this.workspaceId, prepared.entries)) {
       return undefined;
     }

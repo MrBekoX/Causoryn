@@ -4,15 +4,32 @@ use serde_json::{json, Value};
 use syn::visit::Visit;
 use syn::{Expr, Item};
 
+use super::complexity;
+use super::modtree::MAX_INLINE_DEPTH;
 use super::tables::{
-    insert_node, join_q, module_path_of, push_edge, push_evidence, span_lines, NodeKey, Tables,
+    insert_node, join_q, push_edge, push_evidence, raw_name, span_lines, NodeKey, Tables,
+    MAX_CANDIDATES,
 };
+use super::testfns::is_test_fn;
+
+/// `assert*!` macros nested inside walked macros are re-parsed at most this many levels deep
+/// (every level re-parses its whole body, so unbounded nesting would be quadratic).
+const MAX_MACRO_DEPTH: usize = 2;
+
+/// Candidate names spelled out in a CALLS rationale (the full capped list is `ambiguity.candidates`).
+const MAX_INLINE_CANDIDATES: usize = 3;
 
 struct CallVisitor<'a> {
     rel_path: &'a str,
     source_hash: &'a str,
+    /// Symbol-name module of the caller (file module plus inline `mod` segments).
+    module: &'a str,
     tables: &'a mut Tables,
     caller: NodeKey,
+    /// Walked macros currently being visited (nested asserts).
+    macro_depth: usize,
+    /// Decision points of the body walked so far (cyclomatic complexity, `complexity.rs`).
+    decisions: usize,
 }
 
 impl<'a> CallVisitor<'a> {
@@ -48,11 +65,40 @@ impl<'a> CallVisitor<'a> {
             self.tables,
             "CALLS",
             self.caller.clone(),
-            target,
+            target.clone(),
             resolution,
             evidence,
-            ambiguity,
+            ambiguity.clone(),
         );
+        // TESTS: a test calls a workspace symbol. The edge carries the CALLS resolution label
+        // (Rust call resolution is syntactic, so heuristic CALLS stay heuristic TESTS).
+        if self.caller.kind == "Test"
+            && resolution != "unresolved"
+            && !matches!(target.kind, "Test" | "UnknownExternal")
+        {
+            let rationale = format!(
+                "TESTS: test '{}' calls '{}' ({resolution}, as the CALLS edge).",
+                self.caller.qualified, target.qualified
+            );
+            let evidence = push_evidence(
+                self.tables,
+                "semantic-symbol",
+                self.rel_path,
+                start_line,
+                end_line,
+                self.source_hash,
+                rationale,
+            );
+            push_edge(
+                self.tables,
+                "TESTS",
+                self.caller.clone(),
+                target,
+                resolution,
+                evidence,
+                ambiguity,
+            );
+        }
     }
 
     /// Unresolved call: creates/reuses an UnknownExternal node and emits an
@@ -87,18 +133,33 @@ impl<'a> CallVisitor<'a> {
         start_line: usize,
         end_line: usize,
     ) {
-        let candidates_names: Vec<String> =
-            candidates.iter().map(|c| c.qualified.clone()).collect();
+        // `candidates` is sorted; only the first `MAX_CANDIDATES` are listed and the total is
+        // always stated, so one popular name cannot multiply the response by the workspace size.
+        let total = candidates.len();
+        let candidates_names: Vec<String> = candidates
+            .iter()
+            .take(MAX_CANDIDATES)
+            .map(|c| c.qualified.clone())
+            .collect();
         let target = insert_node(
             self.tables,
             NodeKey::virtual_("UnknownExternal", qualified_name),
             json!({}),
         );
+        let inline = &candidates_names[..candidates_names.len().min(MAX_INLINE_CANDIDATES)];
+        let more = if total > inline.len() { ", ..." } else { "" };
         let rationale = format!(
-            "CALLS: {call_description} matched {count} candidates ({list}); no edge is drawn to any single candidate (unresolved; ambiguity).",
-            count = candidates_names.len(),
-            list = candidates_names.join(", ")
+            "CALLS: {call_description} matched {total} candidates ({list}{more}); none chosen (unresolved; ambiguity).",
+            list = inline.join(", ")
         );
+        let reason = if total > candidates_names.len() {
+            format!(
+                "{reason} ({} of {total} candidates shown)",
+                candidates_names.len()
+            )
+        } else {
+            reason
+        };
         let ambiguity = json!({
             "candidates": candidates_names,
             "reason": reason,
@@ -118,21 +179,19 @@ impl<'a> CallVisitor<'a> {
         if idents.len() == 1 {
             let name = &idents[0];
             // 1) Direct call to a free fn in the same module -> verified.
-            if let Some((_, file_fns)) = self
+            if let Some(target) = self
                 .tables
                 .free_fn_by_file
-                .iter()
-                .find(|(module, _)| *module == self.caller_module_of())
+                .get(&(self.rel_path.to_string(), self.module.to_string()))
+                .and_then(|file_fns| file_fns.get(name))
             {
-                if let Some(target) = file_fns.get(name) {
-                    let target = target.clone();
-                    let rationale = format!(
-                        "CALLS: direct call '{name}' resolved to '{t}', defined in the same module (verified; syn AST, no semantic resolver).",
-                        t = target.qualified
-                    );
-                    self.emit_call_edge(target, "verified", start_line, end_line, rationale, None);
-                    return;
-                }
+                let target = target.clone();
+                let rationale = format!(
+                    "CALLS: direct call '{name}' resolved to '{t}', defined in the same module (verified; syn AST, no semantic resolver).",
+                    t = target.qualified
+                );
+                self.emit_call_edge(target, "verified", start_line, end_line, rationale, None);
+                return;
             }
             // 2) Single match in another file -> heuristic (no import evidence).
             let candidates = self.resolve_candidates(
@@ -257,17 +316,45 @@ impl<'a> CallVisitor<'a> {
             }
         }
     }
-
-    fn caller_module_of(&self) -> String {
-        module_path_of(self.rel_path)
-    }
 }
 
-impl<'a> Visit<'a> for CallVisitor<'a> {
-    // Nested items inside functions are not walked (documented unsupported).
-    fn visit_item(&mut self, _item: &'a Item) {}
+/// Macros whose arguments are plain expressions and are walked for calls (`assert!(f(x))`).
+/// Other macro bodies stay opaque (documented unsupported construct).
+const WALKED_MACROS: [&str; 6] = [
+    "assert",
+    "assert_eq",
+    "assert_ne",
+    "debug_assert",
+    "debug_assert_eq",
+    "debug_assert_ne",
+];
 
-    fn visit_expr_call(&mut self, call: &'a syn::ExprCall) {
+impl<'a, 'ast> Visit<'ast> for CallVisitor<'a> {
+    // Nested items inside functions are not walked (documented unsupported).
+    fn visit_item(&mut self, _item: &'ast Item) {}
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        let walked = mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| WALKED_MACROS.contains(&raw_name(&segment.ident).as_str()));
+        if !walked || self.macro_depth >= MAX_MACRO_DEPTH {
+            return;
+        }
+        let Ok(args) = mac.parse_body_with(
+            syn::punctuated::Punctuated::<Expr, syn::token::Comma>::parse_terminated,
+        ) else {
+            return;
+        };
+        self.macro_depth += 1;
+        for arg in &args {
+            self.visit_expr(arg);
+        }
+        self.macro_depth -= 1;
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         let (start_line, end_line) = span_lines(call);
         match &*call.func {
             Expr::Path(path) => {
@@ -275,7 +362,7 @@ impl<'a> Visit<'a> for CallVisitor<'a> {
                     .path
                     .segments
                     .iter()
-                    .map(|segment| segment.ident.to_string())
+                    .map(|segment| raw_name(&segment.ident))
                     .collect();
                 self.resolve_path_call(&idents, start_line, end_line);
             }
@@ -292,93 +379,149 @@ impl<'a> Visit<'a> for CallVisitor<'a> {
         syn::visit::visit_expr_call(self, call);
     }
 
-    fn visit_expr_method_call(&mut self, call: &'a syn::ExprMethodCall) {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let (start_line, end_line) = span_lines(call);
-        let name = call.method.to_string();
+        let name = raw_name(&call.method);
         self.resolve_method_call(&name, start_line, end_line);
         // Walk receiver chains and arguments (e.g. `a.b().c()`).
         syn::visit::visit_expr_method_call(self, call);
     }
+
+    // Decision points (cyclomatic complexity): counted in this one walk, then the default
+    // visitor continues, so the recursion is the existing one.
+    fn visit_expr_if(&mut self, expr: &'ast syn::ExprIf) {
+        self.decisions += 1;
+        syn::visit::visit_expr_if(self, expr);
+    }
+
+    fn visit_expr_while(&mut self, expr: &'ast syn::ExprWhile) {
+        self.decisions += 1;
+        syn::visit::visit_expr_while(self, expr);
+    }
+
+    fn visit_expr_loop(&mut self, expr: &'ast syn::ExprLoop) {
+        self.decisions += 1;
+        syn::visit::visit_expr_loop(self, expr);
+    }
+
+    fn visit_expr_for_loop(&mut self, expr: &'ast syn::ExprForLoop) {
+        self.decisions += 1;
+        syn::visit::visit_expr_for_loop(self, expr);
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        self.decisions += complexity::arm_decisions(arm);
+        syn::visit::visit_arm(self, arm);
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        self.decisions += complexity::let_else_decisions(local);
+        syn::visit::visit_local(self, local);
+    }
+
+    fn visit_expr_binary(&mut self, expr: &'ast syn::ExprBinary) {
+        self.decisions += complexity::short_circuit_decisions(&expr.op);
+        syn::visit::visit_expr_binary(self, expr);
+    }
 }
 
-/// Body pass for a single file: runs `CallVisitor` over each fn, trait default
-/// method, and modelled impl method body.
+/// Body pass for one list of items: runs `CallVisitor` over each fn, test, trait default
+/// method and modelled impl method body; inline `mod` blocks recurse with their module path.
 pub(super) fn process_bodies(
     tables: &mut Tables,
     module: &str,
     rel_path: &str,
     source_hash: &str,
     items: &[Item],
+    depth: usize,
 ) {
+    let run = |tables: &mut Tables, caller: NodeKey, block: &syn::Block| {
+        let mut visitor = CallVisitor {
+            rel_path,
+            source_hash,
+            module,
+            tables: &mut *tables,
+            caller,
+            macro_depth: 0,
+            decisions: 0,
+        };
+        visitor.visit_block(block);
+        let CallVisitor {
+            caller, decisions, ..
+        } = visitor;
+        complexity::record(tables, &caller, decisions);
+    };
     for item in items {
         match item {
             Item::Fn(item_fn) => {
-                let name = item_fn.sig.ident.to_string();
-                let caller = NodeKey::with_path("Function", join_q(module, &name), rel_path);
-                let mut visitor = CallVisitor {
-                    rel_path,
-                    source_hash,
-                    tables,
-                    caller,
+                let name = raw_name(&item_fn.sig.ident);
+                let kind = if is_test_fn(&item_fn.attrs) {
+                    "Test"
+                } else {
+                    "Function"
                 };
-                visitor.visit_block(&item_fn.block);
+                let caller = NodeKey::with_path(kind, join_q(module, &name), rel_path);
+                run(tables, caller, &item_fn.block);
             }
             Item::Trait(item_trait) => {
-                let name = item_trait.ident.to_string();
+                let name = raw_name(&item_trait.ident);
                 for trait_item in &item_trait.items {
                     if let syn::TraitItem::Fn(method) = trait_item {
                         if let Some(block) = &method.default {
-                            let method_name = method.sig.ident.to_string();
+                            let method_name = raw_name(&method.sig.ident);
                             let caller = NodeKey::with_path(
                                 "Method",
                                 join_q(module, &format!("{name}::{method_name}")),
                                 rel_path,
                             );
-                            let mut visitor = CallVisitor {
-                                rel_path,
-                                source_hash,
-                                tables,
-                                caller,
-                            };
-                            visitor.visit_block(block);
+                            run(tables, caller, block);
                         }
                     }
                 }
             }
             Item::Impl(item_impl) => {
-                let type_name = match &*item_impl.self_ty {
-                    syn::Type::Path(tp) => tp
-                        .path
-                        .segments
-                        .last()
-                        .map(|segment| segment.ident.to_string()),
-                    _ => None,
-                };
-                let Some(type_name) = type_name else {
+                let syn::Type::Path(type_path) = &*item_impl.self_ty else {
                     continue;
                 };
-                let Some(_) = tables.declared_types.get(&type_name) else {
+                let Some(last) = type_path.path.segments.last() else {
                     continue;
                 };
+                let type_name = raw_name(&last.ident);
                 for impl_item in &item_impl.items {
                     if let syn::ImplItem::Fn(method) = impl_item {
-                        let method_name = method.sig.ident.to_string();
+                        let method_name = raw_name(&method.sig.ident);
                         let caller = NodeKey::with_path(
                             "Method",
                             join_q(module, &format!("{type_name}::{method_name}")),
                             rel_path,
                         );
-                        let mut visitor = CallVisitor {
+                        // Only methods the declaration pass modelled (type in the analysis set).
+                        if run_if_modelled(tables, &caller) {
+                            run(tables, caller, &method.block);
+                        }
+                    }
+                }
+            }
+            Item::Mod(item_mod) => {
+                if let Some((_, inner)) = &item_mod.content {
+                    if depth < MAX_INLINE_DEPTH {
+                        let inner_module = join_q(module, &raw_name(&item_mod.ident));
+                        process_bodies(
+                            tables,
+                            &inner_module,
                             rel_path,
                             source_hash,
-                            tables,
-                            caller,
-                        };
-                        visitor.visit_block(&method.block);
+                            inner,
+                            depth + 1,
+                        );
                     }
                 }
             }
             _ => {}
         }
     }
+}
+
+fn run_if_modelled(tables: &Tables, caller: &NodeKey) -> bool {
+    tables.nodes.contains_key(caller)
 }

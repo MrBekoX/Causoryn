@@ -3,7 +3,7 @@ import type { GraphNode, SnapshotGraph } from "@causoryn/domain";
 import { WikiProjectionError } from "./errors.js";
 import {
   byString,
-  sortedNodesOfKind,
+  sourceNodes,
   WIKI_CHILD_PAGE_SOURCES,
   wikiChildPageId,
   wikiRootPageIdFor,
@@ -16,6 +16,86 @@ import type {
   WikiPageSection,
 } from "./schema.js";
 import { WIKI_ROOT_CATEGORIES } from "./taxonomy.js";
+
+type ChildSource = (typeof WIKI_CHILD_PAGE_SOURCES)[number];
+
+/** Does `node` count against the source's `maxPages` (all kinds, or only `cappedKinds`)? */
+function countsAgainstCap(source: ChildSource, node: GraphNode): boolean {
+  return source.cappedKinds === undefined || source.cappedKinds.includes(node.kind);
+}
+
+/**
+ * Per-node score that decides which nodes survive `maxPages`: the edge degree (incoming plus
+ * outgoing) or, for `rankBy: "files"`, the number of File nodes the node contains.
+ */
+function rankScores(graph: SnapshotGraph, source: ChildSource): Map<string, number> {
+  const score = new Map<string, number>();
+  if (source.rankBy === "files") {
+    const fileIds = new Set(graph.nodes.filter((node) => node.kind === "File").map((node) => node.id));
+    for (const edge of graph.edges) {
+      if (edge.kind === "CONTAINS" && fileIds.has(edge.to)) {
+        score.set(edge.from, (score.get(edge.from) ?? 0) + 1);
+      }
+    }
+    return score;
+  }
+  for (const edge of graph.edges) {
+    score.set(edge.from, (score.get(edge.from) ?? 0) + 1);
+    score.set(edge.to, (score.get(edge.to) ?? 0) + 1);
+  }
+  return score;
+}
+
+/**
+ * Kaynağın node'ları (qualifiedName sıralı); `maxPages` aşılırsa en yüksek skorlu (varsayılan:
+ * kenar derecesi giren+çıkan; modüller için içerdiği dosya sayısı) node'lar seçilir, eşitlikte
+ * qualifiedName ve node kimliği — girdi sırasından bağımsız, deterministik. Sınır yalnızca
+ * `cappedKinds` içindeki node'ları sayar ve keser (verilmemişse hepsini).
+ */
+function selectedNodes(graph: SnapshotGraph, source: ChildSource): GraphNode[] {
+  const nodes = sourceNodes(graph, source);
+  if (source.maxPages === undefined) return nodes;
+  const counted = nodes.filter((node) => countsAgainstCap(source, node));
+  if (counted.length <= source.maxPages) return nodes;
+  const score = rankScores(graph, source);
+  const kept = new Set(
+    [...counted]
+      .sort(
+        (a, b) =>
+          (score.get(b.id) ?? 0) - (score.get(a.id) ?? 0) ||
+          byString(a.qualifiedName, b.qualifiedName) ||
+          byString(a.id, b.id),
+      )
+      .slice(0, source.maxPages)
+      .map((node) => node.id),
+  );
+  return nodes
+    .filter((node) => !countsAgainstCap(source, node) || kept.has(node.id))
+    .sort((a, b) => byString(a.qualifiedName, b.qualifiedName) || byString(a.id, b.id));
+}
+
+/** Üst sınır yüzünden kırpılan sayfa türleri için deterministik uyarılar. */
+export function wikiChildPageLimitWarnings(
+  graph: SnapshotGraph,
+  supportedKinds: ReadonlySet<WikiPageKind>,
+): string[] {
+  const warnings: string[] = [];
+  for (const source of WIKI_CHILD_PAGE_SOURCES) {
+    if (source.maxPages === undefined) continue;
+    const category = WIKI_ROOT_CATEGORIES.find((entry) => entry.key === source.categoryKey);
+    if (category === undefined || !supportedKinds.has(category.kind)) continue;
+    const total = sourceNodes(graph, source).filter((node) => countsAgainstCap(source, node)).length;
+    if (total > source.maxPages) {
+      const kept = source.rankBy === "files" ? "the modules with the most files" : "the nodes with the most edges";
+      warnings.push(
+        source.cappedKinds === undefined
+          ? `Page kind '${source.pageKind}': ${String(total)} matching nodes, ${String(source.maxPages)} pages generated (limit; ${kept} are kept)`
+          : `Page kind '${source.pageKind}': ${String(total)} matching contract nodes, ${String(source.maxPages)} contract pages generated (limit; ${kept} are kept)`,
+      );
+    }
+  }
+  return warnings;
+}
 
 interface PendingChild {
   readonly categoryKey: string;
@@ -46,7 +126,7 @@ export function planWikiChildPages(
     if (!supportedKinds.has(category.kind)) {
       continue;
     }
-    for (const node of sortedNodesOfKind(graph, source.kinds)) {
+    for (const node of selectedNodes(graph, source)) {
       pendingChildren.push({
         categoryKey: category.key,
         categorySlug: category.slug,
@@ -129,6 +209,7 @@ export function wikiProjectionWarnings(
   sections: readonly WikiPageSection[],
   supportedKinds: ReadonlySet<WikiPageKind>,
   workspaceId: string,
+  extraWarnings: readonly string[] = [],
 ): string[] {
   const warnings: string[] = [];
   const sectionsByPage = new Map<string, WikiPageSection[]>();
@@ -148,7 +229,7 @@ export function wikiProjectionWarnings(
     for (const section of sectionsByPage.get(pageId) ?? []) {
       if (section.status === "partial") {
         warnings.push(
-          `Page '${category.title}' section '${section.sectionKey}': contains unresolved edges — partial`,
+          `Page '${category.title}' section '${section.sectionKey}': contains unresolved or unanalyzed data — partial`,
         );
       }
     }
@@ -171,11 +252,12 @@ export function wikiProjectionWarnings(
     for (const section of sectionsByPage.get(page.id) ?? []) {
       if (section.status === "partial") {
         warnings.push(
-          `Page '${page.title}' section '${section.sectionKey}': contains unresolved edges — partial`,
+          `Page '${page.title}' section '${section.sectionKey}': contains unresolved or unanalyzed data — partial`,
         );
       }
     }
   }
 
+  warnings.push(...extraWarnings);
   return warnings;
 }

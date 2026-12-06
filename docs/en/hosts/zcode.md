@@ -113,7 +113,11 @@ Without a marketplace, `npx causoryn@0.5.3 setup --client zcode --yes` (section 
 | `https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json` (also `…/download/v0.3.2/…`) | Treated as a git repository: `System Git is required for plugin source …causoryn-zcode-marketplace.json.git` |
 | `https://github.com/MrBekoX/Causoryn` | Marketplace added; installing `causoryn` fails: `Plugin source is recognized but not supported in this runtime: npm` |
 
-Not measured: a ZCode install of a real release's zip with the correct `sha256` (no release has the assets yet; ZCode uses the same downloader as in the redirect case above), and the **+** dialog of the desktop GUI (`NOT RUN`).
+Install from a real release (2026-12-04, ZCode CLI 0.17.1, published 0.5.2): the plugin was installed from the real GitHub release marketplace; the 265 installed files were byte-identical to the npm package and the manifest-shaped server found `computeInvoiceTotal`. The release zip of a local 0.4.0 build (216 files), the zip of a local 0.5.0 build and a local zip of the 0.5.3 branch package (242 files, identical to the package) were installed earlier; with the 0.5.3 branch package the manifest-shaped server returned C# L2 and a diagnostic.
+
+Hand-driven stdio run (2026-12-06, ZCode CLI 0.17.1, app 3.18.2, integration branch build `4906b68` before release; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`): a local release-style zip built from the tarball installed, and the 276 installed files were identical to the tarball. The server was started by hand with the manifest's arguments and driven over stdio: `tools/list` gave 11 tools, and `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change` and `causoryn_verify_change` gave the same results as in Claude Code, Codex and `agy` in the sample Express + OpenAPI project (details: the 2026-12-06 row on the [Claude Code](claude-code.md) page). This is not a ZCode model session. Observations (not product claims): under the system Node 24.16.0 the ZCode CLI exits 0 without installing; it stalls on a zip entry over about 1 MB, and the published v0.5.3 zip does the same. Through the ZCode app's own runtime (`ELECTRON_RUN_AS_NODE=1` with `ZCode.exe`, Node 24.21.0) the install works. Non-interactive `plugins uninstall` needs `--force`.
+
+Not measured: the **+** dialog of the desktop GUI (`NOT RUN`) and a tool call in a ZCode model session (model session `NOT RUN`).
 
 The packaged `packages/causoryn/.zcode-plugin/plugin.json` ships the skills (`"skills": "skills"`) and wires the server as:
 
@@ -156,9 +160,10 @@ The packaged `packages/causoryn/.zcode-plugin/plugin.json` ships the skills (`"s
 
 | Profile | Adds |
 |---|---|
-| `wiki` | the 7 `causoryn_wiki_*` tools |
+| `wiki` | the 8 `causoryn_wiki_*` tools (including `causoryn_wiki_annotate`, which writes notes and aliases) |
 | `history` | `causoryn_compare_architecture`, `causoryn_architecture_timeline` |
-| `full` | all 29 legacy tools plus `causoryn_status`, `causoryn_trace`, `causoryn_contracts` (32 tools); superseded legacy tools carry a deprecation note |
+| `insights` | `causoryn_insights` (dead code, dependency usage, rename and delete previews) and `causoryn_git_insights` (churn, change coupling, CODEOWNERS ownership); the profile is the 11 core tools plus these 2 (13 tools) |
+| `full` | all 29 legacy tools plus `causoryn_status`, `causoryn_trace`, `causoryn_contracts` and the 2 insights tools (34 tools); superseded legacy tools carry a deprecation note |
 
 Profiles combine with commas (`wiki,history`). Precedence is `--tool-profile` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core`; every supplied value is validated and an unknown name stops the server at startup.
 

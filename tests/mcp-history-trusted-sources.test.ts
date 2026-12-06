@@ -8,6 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { withoutDerivedLayer } from "../packages/domain/src/index.js";
 import {
   EnvelopeSchema,
   createCausorynContext,
@@ -143,7 +144,9 @@ function qualifiedNamesOf(changes: unknown): string[] {
 function indexedNodeCount(context: CausorynContext): number {
   const read = context.repository.getLatestPublished("history-trust");
   expect(read, "the fixture index must be published").toBeDefined();
-  return read?.snapshot.nodes.length ?? -1;
+  // History reads the graph as it is without the derived Package/Module layer, so the nodes it
+  // reports are the index's nodes minus the layer's.
+  return read === undefined ? -1 : withoutDerivedLayer(read.snapshot).nodes.length;
 }
 
 describe("history tools use trusted sources before the committed snapshot file", { timeout: 120_000 }, () => {
@@ -281,10 +284,12 @@ describe("history tools use trusted sources before the committed snapshot file",
     expect(
       warnings.some((w) => w.startsWith("'v2' (commit ") && w.includes(GIT_OBJECTS_NOTE)),
     ).toBe(true);
-    // The working-tree point is still the trusted index, with an honest freshness note.
-    expect(warnings.some((w) => w.includes("changed on disk") && w.includes("causoryn_refresh_index"))).toBe(
-      true,
-    );
+    // The working-tree point is still the trusted index, with an honest freshness note. The note
+    // names the consolidated refresh route (causoryn_status action "refresh"), which every history
+    // profile registers; the legacy causoryn_refresh_index exists only in the full profile (WP2 C4).
+    expect(
+      warnings.some((w) => w.includes("changed on disk") && w.includes('causoryn_status with action "refresh"')),
+    ).toBe(true);
     const diff = (compareEnvelope.data as Record<string, unknown>).diff as Record<string, unknown>;
     expect(JSON.stringify(diff)).not.toContain("CommittedBackdoorV2");
     // The (stale) index still describes v2's content, which is what v2's analysis found.

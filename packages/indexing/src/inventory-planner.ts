@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import type { SnapshotGraph } from "@causoryn/domain";
-import type { GraphRepository } from "@causoryn/domain/ports";
+import { isContractSpecPath, type GraphRepository } from "@causoryn/domain/ports";
 
 import { IndexingError } from "./errors.js";
 import type { InventoryEntry } from "./inventory.js";
@@ -11,6 +11,7 @@ import type {
   PreparedRun,
   PublishedSnapshotMeta,
 } from "./index-service-types.js";
+import { isPackageManifestPath } from "./package-manifests.js";
 
 const TS_EXTENSIONS = new Set([
   ".ts",
@@ -44,6 +45,16 @@ export function isWorkspacePackageJsonFile(relativePath: string): boolean {
   return !normalized.split("/").includes("node_modules");
 }
 
+/** Whether the TypeScript adapter analyzes the path (a TypeScript or JavaScript source). */
+export function isTypeScriptSourcePath(relativePath: string): boolean {
+  return TS_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
+}
+
+/** Whether the C# adapter analyzes the path. */
+export function isCSharpSourcePath(relativePath: string): boolean {
+  return CS_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
+}
+
 /** Uzantının dil pipeline kapsamında olup olmadığı (senkron + async ortak). */
 export function isLanguageSource(extension: string): boolean {
   return (
@@ -55,13 +66,21 @@ export function isLanguageSource(extension: string): boolean {
   );
 }
 
-/** Değişim analizinde yeniden indeksleme tetikleyen dosya mı (dil kaynağı, TS/JS config, go.mod veya workspace package.json). */
+/**
+ * Değişim analizinde yeniden indeksleme tetikleyen dosya mı (dil kaynağı, TS/JS config, go.mod,
+ * workspace package.json, any package manifest (the derived Package layer reads them) or a
+ * contract spec extension — WP7b: adding, editing or deleting a spec file changes the contract
+ * nodes of the snapshot; the content sniff can only be decided by path, so the extension is
+ * enough, lock files are excluded).
+ */
 export function isIndexRelevantFile(relativePath: string): boolean {
   return (
     isLanguageSource(path.extname(relativePath).toLowerCase()) ||
     isTsConfigFile(relativePath) ||
     isGoModFile(relativePath) ||
-    isWorkspacePackageJsonFile(relativePath)
+    isWorkspacePackageJsonFile(relativePath) ||
+    isPackageManifestPath(relativePath) ||
+    isContractSpecPath(relativePath)
   );
 }
 

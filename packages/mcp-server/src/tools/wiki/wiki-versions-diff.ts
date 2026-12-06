@@ -1,5 +1,8 @@
 import { canonicalJson } from "@causoryn/domain";
-import type { SqliteWikiStore, WikiSnapshotRead } from "@causoryn/storage-sqlite";
+import {
+  WIKI_SNAPSHOT_RETENTION_LIMIT,
+  type WikiSnapshotRead,
+} from "@causoryn/storage-sqlite";
 import {
   computeWikiContractChanges,
   computeWikiCoverageDeltas,
@@ -30,6 +33,7 @@ import {
   wikiStaleOf,
   wikiWarnings,
 } from "./shared.js";
+import { resolveRetainedSnapshot } from "./wiki-history.js";
 
 export const WikiGetVersionsInputSchema = z.strictObject({
   workspaceId: z.string().min(1).optional(),
@@ -50,12 +54,21 @@ export const WikiVersionEntrySchema = z.strictObject({
   linkSetHash: z.string().optional(),
   templateVersion: z.string().optional(),
   coverage: z.strictObject({ status: CoverageStatusSchema }).optional(),
+  /** Retained-snapshot metadata (WP4); absent for not_available entries. */
+  graphSnapshotId: z.string().optional(),
+  status: z.enum(["ready", "partial"]).optional(),
+  latest: z.boolean().optional(),
 });
 
 export const WikiGetVersionsDataSchema = z.strictObject({
   wikiSnapshotId: z.string(),
   stale: z.boolean(),
   versions: z.array(WikiVersionEntrySchema),
+  /** Bounded retention: the newest `keepLatest` published snapshots are kept. */
+  retention: z.strictObject({
+    keepLatest: z.number().int().positive(),
+    retained: z.number().int().nonnegative(),
+  }),
   nextCursor: z.string().nullable(),
 });
 
@@ -109,49 +122,66 @@ export async function wikiGetVersions(
     resolvedRefs = resolved;
   }
 
+  const wikiStore = requireWikiStore(deps);
+  const retained = runWiki(deps, () =>
+    wikiStore.listPublishedWikiSnapshots(workspaceId, WIKI_SNAPSHOT_RETENTION_LIMIT),
+  );
+  const latestId = wiki.snapshot.id;
+
   const versions: z.infer<typeof WikiVersionEntrySchema>[] = [];
   if (input.pageId !== undefined) {
-    const version = wiki.versions.find((entry) => entry.pageId === input.pageId);
-    if (version === undefined) {
+    const pageId = input.pageId;
+    const history = runWiki(deps, () => wikiStore.listWikiPageVersions(workspaceId, pageId));
+    if (history.length === 0) {
       throw new CausorynToolError(
         "WIKI_PAGE_NOT_FOUND",
-        `page version not found in this WikiSnapshot: ${input.pageId}`,
+        `page version not found in any retained WikiSnapshot: ${pageId}`,
       );
     }
-    versions.push({
-      pageId: version.pageId,
-      revisionRef: version.revisionRef,
-      wikiSnapshotId: wiki.snapshot.id,
-      builtAt: wiki.snapshot.builtAt,
-      availability: "available",
-      contentHash: version.contentHash,
-      linkSetHash: version.linkSetHash,
-      templateVersion: version.templateVersion,
-      coverage: { status: version.coverage.status },
-    });
+    const graphByWikiId = new Map(retained.map((entry) => [entry.id, entry]));
+    for (const version of history) {
+      const summary = graphByWikiId.get(version.wikiSnapshotId);
+      versions.push({
+        pageId,
+        revisionRef: version.revisionRef,
+        wikiSnapshotId: version.wikiSnapshotId,
+        builtAt: version.builtAt,
+        availability: "available",
+        contentHash: version.contentHash,
+        linkSetHash: version.linkSetHash,
+        templateVersion: version.templateVersion,
+        coverage: { status: version.coverage.status },
+        ...(summary === undefined
+          ? {}
+          : { graphSnapshotId: summary.graphSnapshotId, status: summary.status }),
+        latest: version.wikiSnapshotId === latestId,
+      });
+    }
   } else {
-    versions.push({
-      pageId: null,
-      revisionRef: wiki.snapshot.revisionRef,
-      wikiSnapshotId: wiki.snapshot.id,
-      builtAt: wiki.snapshot.builtAt,
-      availability: "available",
-    });
+    for (const entry of retained) {
+      versions.push({
+        pageId: null,
+        revisionRef: entry.revisionRef,
+        wikiSnapshotId: entry.id,
+        builtAt: entry.builtAt,
+        availability: "available",
+        templateVersion: entry.templateVersion,
+        graphSnapshotId: entry.graphSnapshotId,
+        status: entry.status,
+        latest: entry.id === latestId,
+      });
+    }
   }
 
   for (const entry of resolvedRefs) {
-    const held =
-      versions.some(
-        (version) => version.revisionRef === entry.ref && version.availability === "available",
-      ) === true;
-    if (held) continue;
+    if (retained.some((snapshot) => snapshot.revisionRef === entry.ref)) continue;
     versions.push({
       pageId: null,
       revisionRef: entry.ref,
       wikiSnapshotId: null,
       builtAt: null,
       availability: "not_available",
-      notAvailableReason: `no published WikiSnapshot record for the resolved revision (git ${entry.kind}); no wiki_build run with this revisionRef was found in the data root`,
+      notAvailableReason: `no retained WikiSnapshot for the resolved revision (git ${entry.kind}); it was never built in this data root or was pruned (the newest ${String(WIKI_SNAPSHOT_RETENTION_LIMIT)} published snapshots are kept)`,
     });
   }
 
@@ -169,6 +199,7 @@ export async function wikiGetVersions(
       wikiSnapshotId: wiki.snapshot.id,
       stale: wikiStaleOf(deps, wiki),
       versions: window,
+      retention: { keepLatest: WIKI_SNAPSHOT_RETENTION_LIMIT, retained: retained.length },
       nextCursor,
     },
   });
@@ -213,25 +244,6 @@ export const WikiDiffDataSchema = z.strictObject({
   ),
 });
 
-function resolveDiffSide(
-  wikiStore: SqliteWikiStore,
-  workspaceId: string,
-  token: string,
-): WikiSnapshotRead {
-  const byId = wikiStore.readWikiSnapshot(token);
-  if (byId !== undefined && byId.snapshot.workspaceId === workspaceId) {
-    return byId;
-  }
-  const latest = wikiStore.getLatestPublishedWiki(workspaceId);
-  if (latest !== undefined && latest.snapshot.revisionRef === token) {
-    return latest;
-  }
-  throw new CausorynToolError(
-    "INVALID_REVISION",
-    `wiki diff side could not be resolved: ${token} — it must be a wikiSnapshotId or a published revisionRef of this workspace (a revisionRef resolves only for the latest published WikiSnapshot)`,
-  );
-}
-
 function partialSectionCountByPage(read: WikiSnapshotRead): Map<string, number> {
   const counts = new Map<string, number>();
   for (const section of read.sections) {
@@ -250,8 +262,12 @@ export function wikiDiff(
   requireAuthorizedWorkspace(deps, workspaceId);
   const wikiStore = requireWikiStore(deps);
 
-  const base = resolveDiffSide(wikiStore, workspaceId, input.base);
-  const target = resolveDiffSide(wikiStore, workspaceId, input.target);
+  const base = runWiki(deps, () =>
+    resolveRetainedSnapshot(wikiStore, workspaceId, input.base, "diff base"),
+  );
+  const target = runWiki(deps, () =>
+    resolveRetainedSnapshot(wikiStore, workspaceId, input.target, "diff target"),
+  );
 
   const pageScope = input.pageId;
   const touchesScope = (pageId: string): boolean => pageScope === undefined || pageId === pageScope;

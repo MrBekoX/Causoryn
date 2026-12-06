@@ -1,5 +1,6 @@
 import type { z } from "zod";
 
+import type { CallLimits } from "./call-limiter.js";
 import type { ActiveIndexJobInfo, CausorynContext } from "./context.js";
 import type { Envelope } from "./envelope.js";
 import type { ToolProfile } from "./version.js";
@@ -15,20 +16,35 @@ export interface ToolRegistration {
   readonly annotations: {
     readonly readOnlyHint: boolean;
     readonly destructiveHint: boolean;
+    readonly idempotentHint: boolean;
     readonly openWorldHint: boolean;
   };
+  /**
+   * Handlers take no signal: a call's cancellation (client cancel, connection
+   * close, budget expiry) reaches deep code through the ambient call scope
+   * (`call-scope.ts`), the one cancellation channel.
+   */
   readonly handler: (requestId: string, args: unknown) => Envelope | Promise<Envelope>;
 }
 
 export const READ_ONLY_TOOL_ANNOTATIONS = {
   readOnlyHint: true,
   destructiveHint: false,
+  idempotentHint: true,
   openWorldHint: false,
 } as const;
 
+/**
+ * Tools that write Causoryn-owned state only (job queue, data-root caches, the
+ * wiki store, an allowed export directory). Every one of them is idempotent:
+ * repeating a call with the same arguments leaves the same state (a coalesced
+ * or `reused` index job, the same cached commit analysis, a byte-identical
+ * export, an already published wiki snapshot).
+ */
 export const WRITE_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: false,
+  idempotentHint: true,
   openWorldHint: false,
 } as const;
 
@@ -51,6 +67,10 @@ export interface BeforeToolCallContext {
 }
 
 export interface CreateCausorynServerOptions {
+  /** Server-wide call limits (defaults to DEFAULT_CALL_LIMITS). */
+  readonly callLimits?: CallLimits;
+  /** Tells the advertised instructions that the opt-in live watcher is on. */
+  readonly liveWatch?: boolean;
   readonly outputSchemaProfile?: OutputSchemaProfile;
   readonly toolProfile?: ToolProfile | string | readonly ToolProfile[];
   readonly indexWaitTimeoutMs?: number;

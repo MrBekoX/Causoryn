@@ -142,7 +142,7 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
       for (const legacyName of TOOL_NAMES) {
         expect(listedNames.has(legacyName), `missing legacy tool ${legacyName}`).toBe(true);
       }
-      expect(tools).toHaveLength(32);
+      expect(tools).toHaveLength(34);
       // Sıra TŞ §10.2 katalog sırası + §16A.8 Wiki ekidir: index_status +
       // refresh_index sprint-2 B6 ile, get_symbol_context sprint-2 B5 ile,
       // trace_execution sprint-2 B4 ile, Faz C'nin 7 aracı sprint-3 C8 ile,
@@ -377,7 +377,15 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
       // LIMIT_EXCEEDED) — tavanlar get_capabilities üzerinden keşfedilebilmeli.
       expect(limits.maxDepth).toBe(3);
       expect(limits.maxPaths).toBe(50);
-      expect(data.tools).toEqual([...TOOL_NAMES]);
+      // A8: the capabilities answer lists the tools of the ACTIVE profile (this
+      // client runs the full profile: 29 legacy tools + 3 core aliases), not the
+      // static 29-name legacy list. The legacy names stay a subset of it.
+      const listed = (await pair.client.listTools()).tools.map((tool) => tool.name);
+      expect([...(data.tools as string[])].sort()).toEqual([...listed].sort());
+      expect((data.tools as string[]).length).toBe(listed.length);
+      for (const legacyName of TOOL_NAMES) {
+        expect(data.tools).toContain(legacyName);
+      }
       const protocol = data.protocol as Record<string, unknown>;
       expect(typeof protocol.revision).toBe("string");
     } finally {
@@ -973,6 +981,11 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
     // düzeltildi. CONTRACT_PARSE_FAILED da TŞ §10.1 sabit kodudur: sprint-5
     // Faz D'de (D2/D3 sözleşme araçları; contracts/spec-* parse/şema
     // reddinin MCP eşlemesi) İLK KEZ kullanıldı — uzantı kodu basılmaz.
+    // WIKI_REVISION_NOT_AVAILABLE ve WIKI_NOTE_CONFLICT de TŞ §10.1 sabit
+    // kodlarıdır (src/errors.ts başlığı); WP4 wiki yüzeyinde İLK KEZ
+    // kullanıldılar: saklanmayan wiki sürümü (causoryn_wiki_diff) ve
+    // causoryn_wiki_annotate'in annotationVersion CAS çakışması. Yeni
+    // uzantı kodu basılmaz; set 15'ten 17'ye çıkar.
     expect([...CAUSORYN_TOOL_ERROR_CODES].sort()).toEqual(
       [
         "WORKSPACE_NOT_AUTHORIZED",
@@ -987,6 +1000,8 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
         "INVALID_REVISION",
         "EXPORT_NOT_ALLOWED",
         "WIKI_PAGE_NOT_FOUND",
+        "WIKI_REVISION_NOT_AVAILABLE",
+        "WIKI_NOTE_CONFLICT",
         "CONTRACT_PARSE_FAILED",
         "UNSUPPORTED_LANGUAGE",
         "INTERNAL_ERROR",
@@ -1270,8 +1285,10 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
       const statusData = statusDataOf(envelope);
       expect(statusData.job).toBeNull();
       expect(statusData.latestSnapshot).toBeNull();
+      // The no-snapshot warning names the consolidated status tool's refresh action; the bare legacy
+      // spelling "refresh_index" is not a registered tool in the core profile (WP2 C4).
       expect(
-        (envelope.warnings as string[]).some((w) => w.includes("refresh_index")),
+        (envelope.warnings as string[]).some((w) => w.includes('causoryn_status (action "refresh")')),
       ).toBe(true);
     } finally {
       await pair.close();
@@ -1733,11 +1750,11 @@ describe(
   "MCP server — yapısal annotations, dürüst açıklamalar ve çok-dil workspace_summary / coverageOf",
   { timeout: 30_000 },
   () => {
-    it("tools/list: 32 aracın tamamı yapısal annotations taşır (data root'a / izinli çıktıya yazabilen 6 araç readOnlyHint=false, 26 araç readOnlyHint=true)", async () => {
+    it("tools/list: 34 aracın tamamı yapısal annotations taşır (data root'a / izinli çıktıya yazabilen 6 araç readOnlyHint=false, 28 araç readOnlyHint=true)", async () => {
       const pair = await connectClient(makeContext({ autoIndex: false }));
       try {
         const { tools } = await pair.client.listTools();
-        expect(tools.length).toBe(32);
+        expect(tools.length).toBe(34);
         for (const tool of tools) {
           expect(tool.annotations, `${tool.name} annotations eksik`).toBeDefined();
           expect(tool.annotations?.destructiveHint, `${tool.name} destructiveHint`).toBe(false);
@@ -1762,7 +1779,7 @@ describe(
         const readOnlyTools = tools
           .filter((t) => t.annotations?.readOnlyHint === true)
           .map((t) => t.name);
-        expect(readOnlyTools.length).toBe(26);
+        expect(readOnlyTools.length).toBe(28);
       } finally {
         await pair.close();
       }

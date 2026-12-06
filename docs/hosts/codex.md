@@ -10,7 +10,7 @@ Causoryn, kod zekâsı (code intelligence) için yerel ve deterministik bir MCP 
 
 ## Doğrulama kaydı
 
-Canlı Codex CLI koşuları (`2026-11-30` satırı yayımlanmadan önce 0.4.0'ın yerel build'iyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
+Canlı Codex CLI koşuları (`2026-11-30` ve `2026-12-01` satırları yayımlanmadan önce 0.4.0 ve 0.5.0'ın yerel build'leriyle, ilk `2026-12-04` satırı yayımlanmış 0.5.2 paketiyle, ikincisi 0.5.3 dal paketiyle, `2026-12-06` satırı yayımdan önce entegrasyon dalı build'iyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
 
 | Tarih | Codex CLI | Ne çalıştırıldı | Sonuç |
 |---|---|---|---|
@@ -19,6 +19,9 @@ Canlı Codex CLI koşuları (`2026-11-30` satırı yayımlanmadan önce 0.4.0'ı
 | `2026-11-19` | `codex-cli 0.169.0` | `codex plugin marketplace add` (kök `.agents/plugins/marketplace.json`), `codex mcp add` / `codex mcp list`, paketli `causoryn setup` | Pazaryeri kabul edildi; kayıt listelendi |
 | `2026-11-30` | `codex-cli 0.172.0` | Sonraki sürümün yerel build'inden plugin, kullanıcının Codex profiline kuruldu (`codex plugin marketplace add` → `codex plugin add`), ardından örnek bir projede `codex exec` | Codex, plugin kökü başlatıcısı üzerinden `causoryn_find_symbols` ve `causoryn_get_symbol_context` çağırdı; proje araç çağrısının sandbox durumundan bağlandı ve cevap doğru dosyaları gösterdi. Eski bir Seçenek A `[mcp_servers.causoryn]` tablosu, kaldırılana kadar plugin sunucusunu gölgeledi (bölüm 7). Sonra plugin kaldırıldı |
 | `2026-12-01` | `codex-cli 0.172.0` | yayımlanmadan önce 0.5.0'ın yerel build'inden plugin kullanıcının Codex profiline kuruldu (`codex plugin marketplace add` → `codex plugin add`), ardından örnek bir projede `codex exec` | Codex plugin kökü başlatıcısı üzerinden `causoryn_find_symbols`, `causoryn_get_symbol_context` ve `causoryn_map_system` çağırdı ve doğru dosyalarla cevap verdi; veri dizini Windows ACL denetiminden geçti. Sonra plugin ve marketplace kaldırıldı; `config.toml` bayt bayt aynı |
+| `2026-12-04` | `codex-cli 0.173.0` | yayımlanmış `causoryn@0.5.2` paketi kullanıcının profilinde; örnek bir projede model oturumu | Codex `causoryn_find_symbols`, `causoryn_get_symbol_context` ve `causoryn_map_system` çağırdı ve doğru cevap verdi. Geri yükleme: `config.toml` bayt bayt aynı |
+| `2026-12-04` | günlükte kayıtlı değil | 0.5.3 dal paketi (yayımdan önce), C# örnekli proje; kullanıcının profilinde model oturumu | Codex `TaxCalculator.Apply` ve Roslyn doğrulamalı çağıranını buldu ve `Generated.cs` tanısını raporladı. Geri yükleme: `config.toml` yedekle bayt bayt aynı |
+| `2026-12-06` | `codex-cli 0.173.0` | entegrasyon dalı build'i `4906b68` (yayımdan önce; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`, bundle pin `2ba34308…`); plugin yerel marketplace'ten kullanıcının Codex profiline kuruldu; Express + OpenAPI örnek projesinde model oturumu: `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change`, bir düzenleme (`Order.total` `number` iken `string`) ve `checks: ["contracts"]` ile `preflightId` kullanan `causoryn_verify_change` | Plugin sunucusu 11 araç listeledi. `targetFiles: ["src/app.ts"]` ile preflight 2 `contractChecks` verdi (ikisi `produces` / `verified`); `getOrder` sembolüyle 0 verdi (belgelenmiş `app` alıcı sınırı: çapa dosyaya bağlanır). Verify `blocking_findings` verdi: contracts denetimi `evaluated`, 2 `response-property-type-changed` `breaking_candidate` drift kaydı |
 
 Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (izole geçici `$HOME`, TOML yaması), `tests/open-source-distribution.test.ts` (paketlenmiş `.tgz` handshake'i ve manifest paritesi) ve `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` boyutu).
 
@@ -137,9 +140,10 @@ Sunucu `core` profiliyle başlar: 11 araç (`causoryn_status`, `causoryn_map_sys
 
 | Profil | Ekledikleri |
 |---|---|
-| `wiki` | 7 `causoryn_wiki_*` aracı |
+| `wiki` | 8 `causoryn_wiki_*` aracı (not ve alias yazan `causoryn_wiki_annotate` dahil) |
 | `history` | `causoryn_compare_architecture`, `causoryn_architecture_timeline` |
-| `full` | 29 legacy aracın tamamı artı `causoryn_status`, `causoryn_trace`, `causoryn_contracts` (32 araç); yerini yeni araçlara bırakan legacy araçlar bir deprecation notu taşır |
+| `insights` | `causoryn_insights` (ölü kod, bağımlılık kullanımı, rename ve silme önizlemeleri) ve `causoryn_git_insights` (churn, değişim bağlaşımı, CODEOWNERS sahipliği); profil 11 core araç artı bu 2 araçtır (13 araç) |
+| `full` | 29 legacy aracın tamamı artı `causoryn_status`, `causoryn_trace`, `causoryn_contracts` ve 2 insights aracı (34 araç); yerini yeni araçlara bırakan legacy araçlar bir deprecation notu taşır |
 
 Profiller virgülle birleştirilir (`wiki,history`). Öncelik sırası `--tool-profile` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core` şeklindedir; verilen her değer doğrulanır ve bilinmeyen bir profil adı sunucuyu başlangıçta durdurur. Codex'te:
 

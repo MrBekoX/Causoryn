@@ -197,10 +197,10 @@ Analiz tamamlandığında:
   "id": "fixture-orders-1",
   "protocolVersion": "1",
   "status": "ready",
-  "worker": { "analyzerId": "roslyn-worker", "analyzerVersion": "0.1.0" },
+  "worker": { "analyzerId": "roslyn-worker", "analyzerVersion": "0.2.0" },
   "capabilities": {
     "astParse": true, "symbolResolution": true, "containsEdges": true,
-    "callEdges": true, "importEdges": false,
+    "callEdges": true, "importEdges": true,
     "routeDetection": "aspnetcore-controller-attribute-and-minimal-api-call-pattern",
     "frameworkLinkers": false
   },
@@ -261,7 +261,7 @@ Analiz tamamlandığında:
 
 - `kind` — TŞ §8 27-node kataloğuyla sınırlıdır; worker liste dışı kind
   üretemez (çıkış anında sert doğrulama). Kullanılanlar: `File`, `Class`,
-  `Interface`, `Type`, `Function`, `Method`, `Endpoint`, `UnknownExternal`.
+  `Interface`, `Type`, `Function`, `Method`, `Test`, `Endpoint`, `UnknownExternal`.
 - `qualifiedName` kuralları:
   - Tip: `AdAlani.TipAdi` (global namespace'te: `TipAdi`); nested tipler
     noktayla birleşir. `record` → `Class`, `record struct`/`struct`/`enum` →
@@ -271,13 +271,82 @@ Analiz tamamlandığında:
   - Metot: `AdAlani.Tip.MetotAdi`; kurucular `AdAlani.Tip.constructor`;
     property'ler `AdAlani.Tip.OzellikAdi`.
   - Top-level local function: `Program.<ad>` (sentetik Program sınıfı kuralı).
+  - Test: test yönteminin `qualifiedName` ve `relativePath` değerleri
+    (`AdAlani.Tip.MetotAdi`); Test düğümü yöntemin `Method` düğümünün
+    **yerine geçer** (Go/Python/Rust sidecar'larıyla aynı kural): aynı adda
+    ikinci bir `Method` düğümü yoktur, bu yüzden ada göre sembol çözümü
+    `AMBIGUOUS_SYMBOL` vermez. Aşırı yüklemeler tek Test düğümünde birleşir
+    (aynı adlı test olmayan bir aşırı yükleme `Method` düğümü olarak kalır).
   - UnknownExternal: `AdAlani.Tip.Uye` (analiz seti dışı sembol) veya çağrı
     ifadesinin kaynak metni (hiç çözümlenemeyen çağrılar).
   - Every `qualifiedName` except a File node's (its `relativePath`) and every
     Endpoint `path` is at most 1024 characters (`MaxEmittedTextLength` in
     the limits table).
 - `attributes` — File: `sourceHash` (UTF-8 SHA-256, 64 hex); Endpoint:
-  `method` + `path` (önde `/` ile, ör. `"/api/Orders/{id}"`).
+  `method` + `path` (önde `/` ile, ör. `"/api/Orders/{id}"`); Test:
+  `framework` (`xunit` | `nunit` | `mstest`; yalnızca ad kuralıyla tanınan ve
+  birden çok çerçeveye uyabilen öznitelikte `unknown`); Function / Method / Test:
+  gövdesi olan bildirimlerde `cyclomatic` (aşağıdaki "Cyclomatic complexity"
+  bölümü; Test'te `framework` yanında).
+
+### Cyclomatic complexity — `attributes.cyclomatic` (additive, `AnalyzerVersion` 0.2.0)
+
+Every `Function`, `Method` and `Test` node whose declaration has a body carries
+`attributes.cyclomatic`, a JSON integer `1 <= n <= 100000`: `1 + D`, where D is
+the number of decision points inside the node's own body (the table below,
+shared by all analyzers). A pure function of the source text, identical on every
+platform. A client that ignores the field keeps working; the version bump
+(`roslyn-worker@0.2.0`, csproj `Version`, and `CSHARP_ROSLYN_ADAPTER_VERSION`)
+makes an earlier snapshot, which lacks the metric, stale in the analyzer
+fingerprint.
+
+Counted, once per occurrence: `if` (each `else if` is an `if` of its own);
+the conditional expression `?:`; `for`, `foreach` (also with a deconstruction),
+`while`, `do`; every `case` label of a switch statement (stacked labels each
+count; `default:` and the discard `case _:` add nothing); every switch
+expression arm except the discard `_` arm; every `when` clause (of a case label
+or an arm, also on a discard); every `catch` clause and every `catch ... when`
+filter (+1 more); `&&` and `||`. Not counted: `??`, `??=`, `?.`, `finally`,
+`try`, `using`, `lock`, `await`, `yield`, `is` / `and` / `or` / `not` patterns
+and every other expression.
+
+A declaration without a body carries **no** key (never 0): interface members,
+`abstract` and `extern` methods and properties, the defining part of a `partial`
+method, auto-properties (`{ get; set; }`, also with an initializer). Expression
+bodies (`=> ...`) and accessor bodies are bodies. Constructor initializers
+(`: base(...)`), field initializers and property initializers lie outside every
+body and are counted by no node. A property is a `Method` node: its value covers
+the expression body or the bodies of all its accessors.
+
+Nested constructs (spec section 3). Separate nodes are the members the
+declaration walk registers (methods, constructors, properties, tests), a local
+function of top-level statements (`Program.<name>` Function node) and a local
+function inside a body that a resolved call targets (the call phase derives its
+`Function` node). The decision points of those belong to them, not to the host.
+Lambdas, anonymous methods and local functions that no resolved call targets
+(no node is emitted for them) count toward the enclosing node. Top-level
+statements themselves belong to no node and are counted nowhere.
+
+A node declared more than once has several bodies, and two cases differ. The
+bodies of a `Method` or `Test` node form one unit (method overloads, the parts
+of a partial method, property accessors, instance and static constructors): the
+value is `1 + the sum of D` over all its declarations that have a body. The
+bodies of a `Function` node (a local function) share the node only by naming:
+it is keyed `<Type>.<name>` (`Program.<name>` for top-level statements) without
+its host method, so same-named local functions of different methods of one type
+(or of different top-level-statement functions) land on one node. Its value is
+the **maximum** of the bodies' own `1 + D`, never the sum, so twenty trivial
+`Helper` locals do not add up to a hotspot. Both rules are order independent
+(addition and maximum are commutative). A local function declared once is
+unaffected. No declaration with a body, no key.
+
+Bounds. The count runs after the call phase, once per declaration, over the
+syntax tree that is already parsed (no second parse), with Roslyn's iterative
+descendant enumeration: a deeply nested expression does not grow the thread
+stack. The work per declaration is limited to 4,000,000 visited syntax nodes and
+counting stops as soon as the value reaches 100000; above either limit the value
+is reported as 100000 with no diagnostic and no error code. The response size
+budget (F9) reserves the length of the attribute when a node is admitted.
 
 ### Edge alanları (domain GraphEdge karşılığı — ID'siz)
 
@@ -287,7 +356,7 @@ Analiz tamamlandığında:
   "from": { "kind": "Method", "qualifiedName": "...OrdersController.GetById", "relativePath": "..." },
   "to":   { "kind": "Method", "qualifiedName": "...OrdersService.GetById", "relativePath": "..." },
   "resolution": "verified",
-  "evidence": [ { "kind": "semantic-symbol", "span": {...}, "analyzerId": "roslyn-worker", "analyzerVersion": "0.1.0", "rationale": "..." } ],
+  "evidence": [ { "kind": "semantic-symbol", "span": {...}, "analyzerId": "roslyn-worker", "analyzerVersion": "0.2.0", "rationale": "..." } ],
   "ambiguity": { "candidates": ["HttpGet"], "reason": "..." }
 }
 ```
@@ -298,9 +367,11 @@ Analiz tamamlandığında:
   üretilir. **Worker KİMLİK ÜRETMEZ** (TŞ §7.1: canonical ID merkezi
   normalizer'dadır). B2'deki TS adapter bu çıktıyı workspaceId ile
   `createSnapshot`'a besler; dangling edge bütünlüğü orada zorlanır.
-- Worker'ın ürettiği kenar türleri: `CONTAINS`, `CALLS`, `ROUTES_TO`.
-  (IMPORTS — `using` → IMPORTS kenarı — B1 kapsamında üretilmez;
-  `capabilities.importEdges: false` açık beyan).
+- Worker'ın ürettiği kenar türleri: `CONTAINS`, `CALLS`, `ROUTES_TO`,
+  `INHERITS`, `IMPLEMENTS`, `IMPORTS`, `TESTS`. Son ikisi protokol v1'e
+  **geriye uyumlu eklemedir** (bkz. "Test ve IMPORTS kenarları" altta):
+  `protocolVersion` `"1"` kalır, yeni kind'lar zaten §8 kataloğundadır ve
+  eski istemci bilinmeyen alan görmez; yalnızca kümeye yeni üyeler girer.
 
 ### Evidence alanları (domain Evidence karşılığı — ID'siz)
 
@@ -309,7 +380,7 @@ Analiz tamamlandığında:
   "kind": "semantic-symbol",
   "span": { "relativePath": "...", "startLine": 31, "endLine": 31, "sourceHash": "<sha256-hex>" },
   "analyzerId": "roslyn-worker",
-  "analyzerVersion": "0.1.0",
+  "analyzerVersion": "0.2.0",
   "rationale": "CALLS: ... Roslyn semantic model ile ... sembolüne çözümlendi (verified)."
 }
 ```
@@ -317,15 +388,82 @@ Analiz tamamlandığında:
 - `span` her zaman mevcuttur; satırlar 1 tabanlıdır ve kaynak dosya içeriği
   ile birebir eşleşir (kabul koşusu bunu dosya metninden hesaplar).
 - Kanıt türleri: `ast-span` (CONTAINS + çözümlenemeyen CALLS), `semantic-symbol`
-  (çözümlenmiş CALLS), `route-attribute` (ROUTES_TO) — TŞ §8 kanıt türleri
+  (çözümlenmiş CALLS/IMPORTS/TESTS ve öznitelik tipi bağlanan Test CONTAINS),
+  `route-attribute` (ROUTES_TO) — TŞ §8 kanıt türleri
   kümesinden.
+
+### Test ve IMPORTS kenarları (v1 geriye uyumlu ek)
+
+Kurallar TypeScript adapter'ıyla aynıdır (`adapters/typescript`: BDD `Test`
+düğümleri, `TESTS`, `IMPORTS`; CD2).
+
+- **Test düğümü.** Yönteme bağlanan bir özniteliğin tipi SemanticModel ile
+  bilinen test özniteliklerinden birine (veya onlardan türeyen bir sınıfa)
+  çözülürse yöntem bir testtir: xUnit `Xunit.FactAttribute` /
+  `Xunit.TheoryAttribute`; NUnit `NUnit.Framework.TestAttribute` /
+  `TestCaseAttribute` / `TestCaseSourceAttribute` / `TheoryAttribute`; MSTest
+  `Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute` /
+  `DataTestMethodAttribute`. Öznitelik tipi bağlanamazsa (paket restore
+  edilmemiş) yalnız öznitelik **basit adı** (`Fact`, `Theory`, `Test`,
+  `TestCase`, `TestCaseSource`, `TestMethod`, `DataTestMethod`; isteğe bağlı
+  `Attribute` soneki) eşlenir ve kenarlar `heuristic` işaretlenir. Başka bir
+  tipe bağlanan aynı adlı öznitelik test sayılmaz.
+- **Test düğümü Method düğümünün yerine geçer.** Test yöntemi için `Method`
+  düğümü ve `Class → CONTAINS → Method` kenarı **üretilmez**; yerine tek bir
+  `Test` düğümü ve `Class → CONTAINS → Test` kenarı gelir: `verified` (kanıt
+  `semantic-symbol`) ya da `heuristic` (kanıt `ast-span`,
+  `ambiguity.candidates` = olası öznitelik tipleri). `partial` bir yöntem tek
+  testtir: öznitelik hangi parçada olursa olsun düğüm uygulayan (gövdeli)
+  parçanın dosyasındadır, iki parça da o düğüme çözülür.
+- Test yönteminin gövdesindeki (lambda'lar ve kayıtsız yerel fonksiyonlar
+  dahil) her `CALLS` kenarının **tek çağıranı** `Test` düğümüdür (TS'de `Test`
+  gövdenin çağıranıdır): çağrı başına tek kenar, tek kanıt, çift sayım yok.
+  `Test → TESTS → hedef` kenarı yalnızca semantic model'in **analiz seti
+  içindeki** bir sembole çözdüğü çağrı/nesne oluşturma için üretilir; hedef
+  `verified`, test `heuristic` tanındıysa kenar `heuristic` (çağrı kanıtlı,
+  "test mi" kanıtsız). Analiz seti dışı (`UnknownExternal`), çözümlenemeyen
+  veya kendisi test olan hedefler için `TESTS` üretilmez; "hedef test mi" kararı
+  **sembol kimliğiyle** verilir (adı bir testle aynı olan yardımcı aşırı
+  yükleme `Method` düğümüdür ve `TESTS` hedefi olarak kalır). Test
+  dosyasındaki yardımcı yöntemler hedef olabilir (TS'deki gibi).
+- **IMPORTS** (`capabilities.importEdges: true`): `File → IMPORTS → File`.
+  Bir dosya, semantic model'in bir tipe (ya da bir tipin üyesine → o tipe,
+  alias ise hedefine) çözdüğü her ad için, o tipin bildirildiği analiz seti
+  içindeki dosyalara kenar alır (`partial` tip: bildiren her dosya). Tek
+  başına `using` kenar üretmez; analiz seti dışı tipler (BCL, paketler)
+  kenar üretmez (TS'deki `UnknownExternal` import düğümlerinin karşılığı
+  yoktur). Kenar `verified`, kanıt `semantic-symbol`, aralık = o hedef
+  dosyaya ilk çözümlenmiş başvuru (belge sırası); (kaynak, hedef) çifti
+  başına tek kenar, kendine kenar yok. Sınırlı iş (çok derin bir ifade veya
+  tip argümanı zinciri içindeki her adı çözmek ikinci dereceden maliyetlidir):
+  dosya **bölgelere** ayrılır (bir kapsayıcının — derleme birimi, namespace,
+  tip — kapsayıcı olmayan her çocuğu: `using`, öznitelik listesi, taban
+  listesi, kısıt yan tümcesi; bir üyenin her çocuğu: imza parçaları, gövde,
+  metot gövdesinde her ifade ayrı bölge). Yüksekliği `MaxTraversalDepth`'i
+  (1000, çağrı aşamasıyla aynı sınır) aşan bölge bütünüyle atlanır, üyenin
+  imzası gibi kalan bölgeler çözülmeye devam eder. Dosya başına en çok
+  100.000 ad ve 3.000.000 iş birimi (çözülen her ad, bölgesinin yüksekliği
+  kadar) harcanır; aşılırsa kalan adlar çözülmez. Sınırlardan biri aşıldığında
+  o dosyada o zamana dek bulunan kenarlar korunur ve dosya + sınır başına tek
+  kez zorunlu bir `ADAPTER_INTERNAL` tanısı (dosya yolu ve satır) ile
+  `IMPORTS depth limit exceeded` / `IMPORTS scan limit reached` uyarısı düşer;
+  yanıt `status: "partial"` olur (eksik IMPORTS kapsamı "ready" görünmez).
+- **Yanıt bütçesi sırası (K-036).** Aşama sırası: bildirimler (Test düğümleri
+  dahil) → hiyerarşi → çağrılar/`TESTS`/minimal API rotaları → controller
+  rotaları → `IMPORTS`. `IMPORTS` bilerek en sondadır; F9 yanıt bütçesi
+  tükenirse önce bu eklenen olgular kesilir, mevcut olgular (CALLS, ROUTES_TO,
+  CONTAINS, TESTS) önceliklidir ve kesim son aşamadan sonra
+  `RESPONSE_TRUNCATED` tanısıyla duyurulur (`tests/roslyn-worker-limits.test.ts`).
+- `INHERITS` / `IMPLEMENTS` TS sözleşmesiyle uyumludur (sahip → hedef; çözülen
+  hedef `verified`, analiz dışı çözülen hedef `UnknownExternal` üzerinde
+  `verified`, çözülemeyen `unresolved`).
 
 ### Resolution kuralı (TŞ §8)
 
 | resolution | Ne zaman |
 |---|---|
 | `verified` | Semantic model kaynak sembolü çözümledi (set içinde ya da dışında — dış kaynaklar açık UnknownExternal node'da); controller/minimal API öznitelik/uzantı tipleri Microsoft.* köküne semantik çözümlendi. |
-| `heuristic` | Bilinen ad kuralı dayanağı var, semantik çözümleme yok (ör. ASP.NET ref pack'i bulunamadığında `[HttpGet]` adı); kenar `ambiguity` taşıyarak işaretlenir. |
+| `heuristic` | Bilinen ad kuralı dayanağı var (ör. çözümlenemeyen `[Fact]`/`[Test]`/`[TestMethod]` öznitelik adıyla tanınan test: `CONTAINS`/`TESTS`), semantik çözümleme yok (ör. ASP.NET ref pack'i bulunamadığında `[HttpGet]` adı); kenar `ambiguity` taşıyarak işaretlenir. |
 | `unresolved` | Hiç çözümlenemedi (hata tipi/dinamik/aşırı yükleme belirsizliği); hedef açık UnknownExternal node'dur, **uydurma hedef üretilmez**. |
 
 ### `unsupportedConstructs` (bu dilimde modellenmeyenler)
@@ -365,7 +503,7 @@ olmayan controller'da endpoint üretilmez + uyarı).
 - `protocolVersion` istekte opsiyoneldir; mevcutsa `"1"` olmalıdır.
   Desteklenen sürüm desteklenmiyorsa `INVALID_ARGUMENT` döner.
 - Yanıt her zaman `protocolVersion: "1"` taşır; `worker.analyzerVersion`
-  csproj `<Version>0.1.0</Version>` ile senkron tutulur ve
+  csproj `<Version>0.2.0</Version>` ile senkron tutulur ve
   `Evidence.analyzerVersion`'a yazılır.
 - Kırılabilir değişiklik (alan adı/anlamsal değişim) → sürüm artışı; yeni
   alan eklemek sürüm artışı gerektirmez.

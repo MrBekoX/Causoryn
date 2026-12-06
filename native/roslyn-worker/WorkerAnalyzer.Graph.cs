@@ -207,6 +207,9 @@ public static partial class WorkerAnalyzer
             Warnings.Add(message);
         }
 
+        /** The admitted nodes, in no particular order. */
+        public IEnumerable<NodeRecord> Records => _nodes.Values;
+
         public List<NodeOut> SortedNodes() =>
             _nodes.Values.OrderBy(n => n.Key, StringComparer.Ordinal).Select(n => n.Node).ToList();
 
@@ -343,7 +346,8 @@ public static partial class WorkerAnalyzer
      * local function inside a method. The span is taken from the symbol's own
      * declaring syntax in the node's file (every declaring reference in that
      * file, widened), never from the call site. Symbols outside the analysis set
-     * (relativePath null → UnknownExternal) get none.
+     * (relativePath null → UnknownExternal) get none. A Function/Method node also
+     * keeps those declarations for AttachCyclomatic.
      */
     private static NodeRecord WithSymbolDeclarationSpan(
         NodeRecord record,
@@ -362,7 +366,12 @@ public static partial class WorkerAnalyzer
             {
                 if (entry.RelativePath == relativePath && entry.Tree.Equals(reference.SyntaxTree))
                 {
-                    WithDeclarationSpan(record, entry, reference.GetSyntax());
+                    var declaration = reference.GetSyntax();
+                    WithDeclarationSpan(record, entry, declaration);
+                    if (CarriesCyclomatic(record.Node.Kind))
+                    {
+                        record.Declarations.Add(declaration);
+                    }
                 }
             }
         }
@@ -412,6 +421,9 @@ public static partial class WorkerAnalyzer
     /** Upper bound of the `,"span":{"startLine":…,"endLine":…}` a node may get after admission. */
     private const long NodeSpanReserveChars = 56;
 
+    /** Upper bound of the `,"cyclomatic":100000` a Function/Method/Test node gets after admission (AttachCyclomatic). */
+    private const long NodeCyclomaticReserveChars = 20;
+
     /**
      * `text` when it fits MaxEmittedTextLength; otherwise its first characters
      * plus `~` and the first 16 hex digits of the SHA-256 of the whole text.
@@ -455,7 +467,8 @@ public static partial class WorkerAnalyzer
     private static long SerializedLength<T>(T value) => JsonSerializer.Serialize(value, ProtocolJson.Options).Length;
 
     /** A node in the `nodes` array: its JSON, the separator and the span reserve. */
-    private static long NodeResponseChars(NodeOut node) => SerializedLength(node) + 1 + NodeSpanReserveChars;
+    private static long NodeResponseChars(NodeOut node) =>
+        SerializedLength(node) + 1 + NodeSpanReserveChars + (CarriesCyclomatic(node.Kind) ? NodeCyclomaticReserveChars : 0);
 
     /** A new edge in the `edges` array without its evidence (charged per record, EvidenceResponseChars). */
     private static long EdgeResponseChars(string kind, NodeRecord from, NodeRecord to, string resolution, AmbiguityOut? ambiguity) =>

@@ -114,6 +114,7 @@ function deriveNodeRecord(
     relativePath: declarationEntry.relativePath,
     language: declarationEntry.language,
     location: declarationSpan(declarationEntry, declaration.getSourceFile(), declaration),
+    bodyOwner: declaration,
   });
 }
 
@@ -194,6 +195,7 @@ export function resolveInternalCallableRecord(
         relativePath: declEntry.relativePath,
         language: declEntry.language,
         location: declarationSpan(declEntry, decl.getSourceFile(), decl),
+        bodyOwner: decl,
       });
       context.registry.set(symbol, record);
       return record;

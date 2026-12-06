@@ -250,7 +250,8 @@ export function readBoundedFileNoFollow(filePath: string, realRoot: string, maxB
   let leafStat;
   try
   {
-    leafStat = lstatSync(filePath);
+    // bigint stats: a 64-bit NTFS file ID does not survive a double.
+    leafStat = lstatSync(filePath, { bigint: true });
   }
   catch
   {
@@ -285,18 +286,18 @@ export function readBoundedFileNoFollow(filePath: string, realRoot: string, maxB
 
   try
   {
-    const fdStat = fstatSync(fd);
+    const fdStat = fstatSync(fd, { bigint: true });
     if (!fdStat.isFile()) return null;
     if (fdStat.size > maxBytes) return null;
     if (
-      leafStat.ino !== 0 &&
+      leafStat.ino !== 0n &&
       (fdStat.ino !== leafStat.ino || fdStat.dev !== leafStat.dev)
     )
     {
       return null;
     }
 
-    const buffer = Buffer.allocUnsafe(Math.min(fdStat.size + 1, maxBytes + 1));
+    const buffer = Buffer.allocUnsafe(Math.min(Number(fdStat.size) + 1, maxBytes + 1));
     let totalRead = 0;
     while (totalRead < buffer.length)
     {

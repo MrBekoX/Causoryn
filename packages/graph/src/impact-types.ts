@@ -235,6 +235,24 @@ export function requireImpactLimit(
   return requested;
 }
 
+/**
+ * The depth / path / node limits of an impact analysis: an unset limit is the ceiling, an invalid
+ * one (not a positive integer) throws `graph/impact-invalid-input`, one above the ceiling is
+ * clamped and the clamp is added to `rationales`. The single definition of that rule:
+ * `analyzeImpact` uses it, and so does a caller that skips the graph walk but must accept and
+ * reject the same input (the preflight of a spec-only target).
+ */
+export function resolveImpactLimits(
+  requested: Partial<ImpactAppliedLimits>,
+  rationales: string[],
+): ImpactAppliedLimits {
+  return {
+    maxDepth: requireImpactLimit("maxDepth", requested.maxDepth, IMPACT_LIMIT_CEILINGS.maxDepth, rationales),
+    maxPaths: requireImpactLimit("maxPaths", requested.maxPaths, IMPACT_LIMIT_CEILINGS.maxPaths, rationales),
+    maxNodes: requireImpactLimit("maxNodes", requested.maxNodes, IMPACT_LIMIT_CEILINGS.maxNodes, rationales),
+  };
+}
+
 export function toImpactEdgeRef(edge: GraphEdge): ImpactEdgeRef {
   return {
     edgeId: edge.id,

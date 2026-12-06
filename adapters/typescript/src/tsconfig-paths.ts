@@ -81,13 +81,14 @@ export interface PartialSafeOptions {
   verbatimModuleSyntax?: boolean;
 }
 
+/** A bigint stat (`{ bigint: true }`): a 64-bit NTFS file ID does not survive a number. */
 export interface NodeFsStatMinimal {
   isSymbolicLink(): boolean;
   isFile(): boolean;
   isDirectory(): boolean;
-  readonly size: number;
-  readonly dev?: number;
-  readonly ino?: number;
+  readonly size: bigint;
+  readonly dev: bigint;
+  readonly ino: bigint;
 }
 
 export interface NodeFsMinimal {
@@ -95,11 +96,11 @@ export interface NodeFsMinimal {
     readonly O_RDONLY?: number;
     readonly O_NOFOLLOW?: number;
   };
-  lstatSync(path: string): NodeFsStatMinimal;
+  lstatSync(path: string, options: { readonly bigint: true }): NodeFsStatMinimal;
   realpathSync(path: string): string;
   readdirSync?(path: string): string[];
   openSync(path: string, flags: number): number;
-  fstatSync(fd: number): NodeFsStatMinimal;
+  fstatSync(fd: number, options: { readonly bigint: true }): NodeFsStatMinimal;
   readSync(
     fd: number,
     buffer: Uint8Array,

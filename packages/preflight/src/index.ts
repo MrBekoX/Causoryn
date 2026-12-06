@@ -7,6 +7,11 @@
  * türlerini import etmez, çalıştırma iddiası üretmez; MCP zarfı
  * packages/mcp-server katmanındadır.
  *
+ * WP8 — test-plan signals: language-aware test-file naming (Python, Go, Rust, ...) and
+ * coverage-report ingestion (`parseCoverageReport`: lcov, Cobertura, coverage.py JSON,
+ * Go coverprofile, JaCoCo) feeding `deriveTestPlan({ coverage })` as `observed` signals.
+ * Reports are untrusted text handed in by the caller; this package never reads files.
+ *
  * D4 — build_preflight_manifest: intent + hedef kümesi → Preflight Manifest
  * birleştirme katmanı (TŞ v2.1 §10.2/§10.3). packages/graph analyzeImpact
  * çağrısıyla impactCandidates + certainty türetilir; D2/D3 sözleşme
@@ -18,8 +23,22 @@
  * (candidateOnly sabit true; test manifest.test.ts ile kanıtlanır).
  */
 export { PreflightError } from "./errors.js";
+export { detectCoverageFormat, parseCoverageReport } from "./coverage-report.js";
+export { isUsableWorkspaceRoot } from "./coverage-paths.js";
+export { COVERAGE_FORMATS, COVERAGE_LIMITS, COVERAGE_MAX_LINE } from "./coverage-types.js";
+export type {
+  CoverageFile,
+  CoverageFormat,
+  CoverageLimits,
+  CoverageReport,
+  CoverageTestHits,
+  ParseCoverageOptions,
+} from "./coverage-types.js";
 export type { PreflightErrorCode } from "./errors.js";
 export {
+  MAX_ATTRIBUTION_STEPS,
+  MAX_COVERAGE_REPORTS,
+  MAX_UNMAPPED_LISTED,
   TEST_PLAN_DEFAULTS,
   TEST_PLAN_LIMIT_CEILINGS,
   deriveTestPlan,
@@ -28,10 +47,15 @@ export type {
   DeriveTestPlanInput,
   TestPlanAppliedLimits,
   TestPlanCandidate,
+  TestPlanCoverageReportSummary,
+  TestPlanCoverageSection,
+  TestPlanCoverageSource,
   TestPlanEdgeRef,
   TestPlanMatchLevel,
   TestPlanMissingCoverageCandidate,
+  TestPlanObservedCandidate,
   TestPlanResult,
+  TestPlanSuiteCoveredSymbol,
   TestPlanSymbolRef,
   TestPlanSummary,
   TestPlanTruncatedBy,
@@ -48,6 +72,8 @@ export type {
   PreflightContractCheck,
   PreflightContractCheckInput,
   PreflightContractClassification,
+  PreflightContractCounterpart,
+  PreflightContractRelation,
   PreflightContractStatus,
   PreflightDisambiguationCandidate,
   PreflightDisambiguationEntry,

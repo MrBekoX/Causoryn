@@ -15,6 +15,17 @@
  *   4. integrations/antigravity/causoryn/scripts/ — aynı 3 çıktının
  *      Antigravity eklenti köküne deterministik sahnelenmiş kopyası
  *
+ * Ek olarak (gate 11) TypeScript varsayılan kütüphane bildirimleri
+ * (`lib*.d.ts`) dist/typescript-lib/ ve Antigravity scripts/typescript-lib/
+ * altına sahnelenir: çıplak bundle monorepo dışında (yanında
+ * node_modules/typescript/lib yokken) da TS adapter'ının varsayılan lib'ini
+ * çözebilsin ve snapshot "partial" yerine "ready" olsun. Sahneleme mantığı
+ * packages/causoryn build-package.mjs ile paylaşılan
+ * scripts/lib/stage-typescript-lib.mjs'tedir. Bu dosyalar 36 girdili
+ * manifest sözleşmesine eklenmez (npm paketindeki dist/typescript-lib
+ * ile aynı davranış); içerikleri sabitlenmiş `typescript` sürümünden bire bir
+ * kopyalanır.
+ *
  * PAKETLEME KARARI (görev sözleşmesi + ADR-010 dürüstlük):
  *
  * 1) GİRİŞ NOKTASI src/stdio.ts'tir, src/index.ts DEĞİL. index.ts saf
@@ -85,6 +96,7 @@ import {
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { stageTypeScriptLib, TYPESCRIPT_LIB_DIR_NAME } from "../../../scripts/lib/stage-typescript-lib.mjs";
 import { listFiles } from "./lib/list-files.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -294,7 +306,20 @@ writeFileAtomic(
   Buffer.from(manifest, "utf8"),
 );
 
+// --- 5) TypeScript default lib (gate 11) -----------------------------------
+// resolveTypeScriptLibDir (adapters/typescript/src/ts-lib-dir.ts) probes
+// <bundle dir>/typescript-lib first, so staging next to each staged bundle is
+// enough for the bare bundle to reach state "ready" outside the monorepo.
+const stagedLibFiles = stageTypeScriptLib({
+  repoRoot: REPO_ROOT,
+  destDirs: [
+    path.join(DIST_DIR, TYPESCRIPT_LIB_DIR_NAME),
+    path.join(ANTIGRAVITY_SCRIPTS_DIR, TYPESCRIPT_LIB_DIR_NAME),
+  ],
+  label: "[build:bundle]",
+});
+
 const bundleHash = files["mcp-server.mjs"];
 console.error(
-  `[build:bundle] ok — dist/mcp-server.mjs sha256=${bundleHash} · vendored better-sqlite3 (${Object.keys(files).length - 1} dosya) · dist/bundle-manifest.json · staged integrations/antigravity/causoryn/scripts/`,
+  `[build:bundle] ok — dist/mcp-server.mjs sha256=${bundleHash} · vendored better-sqlite3 (${Object.keys(files).length - 1} dosya) · dist/bundle-manifest.json · dist/typescript-lib (${String(stagedLibFiles.length)} dosya) · staged integrations/antigravity/causoryn/scripts/`,
 );

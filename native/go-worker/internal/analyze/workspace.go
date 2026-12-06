@@ -25,6 +25,7 @@ type fileCtx struct {
 	imports      map[string]importSpec // import local adı → importSpec ("_"/"." hariç)
 	importList   []importSpec
 	f            *ast.File
+	testing      *testingBinding // cached "testing" import binding (test_funcs.go)
 	depthFlagged bool
 	// spanDigests — digests of the call-expression texts of this file that
 	// exceed MaxRenderedTextBytes, keyed by byte range (see prepareSpanDigests).
@@ -150,6 +151,9 @@ type funcInfo struct {
 	name   string
 	recv   string // "" → top-level func; değilse alıcı tip adı
 	qname  string
+	isTest bool // `go test` unit test (TestXxx / FuzzXxx in a _test.go file): a Test node
+	// scanned — the cached walk over the body (depth + decision points); see complexity.go.
+	scanned *bodyScan
 }
 
 type typeInfo struct {
@@ -163,8 +167,11 @@ type typeInfo struct {
 }
 
 func funcKind(fi *funcInfo) string {
-	if fi.recv != "" {
+	switch {
+	case fi.recv != "":
 		return "Method"
+	case fi.isTest:
+		return "Test"
 	}
 	return "Function"
 }
@@ -272,7 +279,7 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
 				recv := receiverTypeName(d)
-				fi := &funcInfo{file: ctx, decl: d, pkg: ctx.pkgName, pkgKey: ctx.pkgKey, name: d.Name.Name, recv: recv}
+				fi := &funcInfo{file: ctx, decl: d, pkg: ctx.pkgName, pkgKey: ctx.pkgKey, name: d.Name.Name, recv: recv, isTest: isGoTestFunc(ctx, d)}
 				// Qualified names are bounded once here; lookups use the raw names.
 				if recv != "" {
 					fi.qname = boundName(ctx.pkgName + "." + recv + "." + d.Name.Name)

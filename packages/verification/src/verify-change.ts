@@ -1,3 +1,4 @@
+import { withoutDerivedLayer } from "@causoryn/domain";
 import { diffContentSets, type CompareNodeIdentity } from "@causoryn/graph";
 import type { PreflightManifest } from "@causoryn/preflight";
 
@@ -14,10 +15,10 @@ import {
 } from "./types.js";
 import {
   evaluateArchitectureCheck,
-  evaluateContractsCheck,
   evaluateGraphDiffCheck,
   evaluateTestPlanCheck,
 } from "./verify-checks.js";
+import { evaluateContractsCheck } from "./verify-contracts-check.js";
 import {
   assertSnapshotUsable,
   assertTestStatusSchema,
@@ -117,9 +118,13 @@ export function verifyChange(input: VerifyChangeInput): VerificationReport {
   // 5) Observed test koşumu: E3 şema kapısı — evidenceRef ZORUNLU.
   const observedRun = normalizeObservedRun(input.observedTestRun);
 
-  // 6) graph-diff: base ↔ target içerik kümeleri.
+  // 6) graph-diff: base ↔ target içerik kümeleri. The derived Package/Module layer belongs to the
+  //    architecture rules only: a directory the change adds brings a Module node, which must not
+  //    become a diff entry, a test-plan target or a cited evidence record.
+  const baseView = withoutDerivedLayer(input.baseSnapshot);
+  const targetView = withoutDerivedLayer(input.targetSnapshot);
   const diffWarnings: string[] = [];
-  const diff = diffContentSets(toContentSet(input.baseSnapshot), toContentSet(input.targetSnapshot), {
+  const diff = diffContentSets(toContentSet(baseView), toContentSet(targetView), {
     // Renames reported as removed + added are a limitation of the graph-diff (F5).
     onWarning: (warning) => diffWarnings.push(`graph-diff: ${warning}`),
   });
@@ -157,18 +162,26 @@ export function verifyChange(input: VerifyChangeInput): VerificationReport {
   limitations.push(...architecture.limitations);
 
   // 8) contracts denetimi
-  const { contracts, contractDriftEntries } = evaluateContractsCheck(
-    requested,
-    input.contractDrift,
+  const { contracts, contractDriftEntries, allDriftEntries, partialDetail } = evaluateContractsCheck(
+    {
+      requested,
+      contractDrift: input.contractDrift,
+      specs: input.contractSpecs,
+      notes: input.contractNotes,
+      coverageGaps: input.contractCoverageGaps,
+      baseView,
+      targetView,
+    },
     unknowns,
+    evidence,
   );
   limitations.push(...contracts.limitations);
 
   // 9) graph-diff denetimi
   const graphDiff = evaluateGraphDiffCheck(
     requested,
-    input.baseSnapshot,
-    input.targetSnapshot,
+    baseView,
+    targetView,
     diff,
     diffStrings,
     diffWarnings,
@@ -179,7 +192,7 @@ export function verifyChange(input: VerifyChangeInput): VerificationReport {
   // 10) test-plan denetimi
   const { testPlan, scopeUnresolved } = evaluateTestPlanCheck(
     requested,
-    input.targetSnapshot,
+    targetView,
     scopeSymbols,
     scopeFiles,
     targetSideSymbols,
@@ -214,7 +227,9 @@ export function verifyChange(input: VerifyChangeInput): VerificationReport {
     contracts,
     graphDiff,
     testPlan,
-    contractDriftEntries,
+    // The verdict counts every drift record; the report lists a bounded selection of them.
+    contractDriftEntries: allDriftEntries,
+    contractsPartialDetail: partialDetail,
     scopeUnresolved,
     untrustedRulesEvaluated,
     rulesProvenance,

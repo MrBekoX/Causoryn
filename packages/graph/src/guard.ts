@@ -19,6 +19,7 @@ import type {
   SuppressionEntry,
 } from "./guard-policy-schema.js";
 import { GuardError } from "./guard-policy-schema.js";
+import { selectModuleScopeEdges } from "./guard-modules-scope.js";
 
 /**
  * Architecture Guard değerlendirme çekirdeği — TŞ v2.1 §12, sprint-3 C2
@@ -82,7 +83,7 @@ export interface GuardFinding {
  * scope etiketinin node tür kümelerine anlamı (belgelenmiş yorum — TŞ §12
  * örneğindeki `scope: modules` değerinin karşılığı; "all" varsayılandır).
  */
-const SCOPE_NODE_KINDS: Readonly<
+export const SCOPE_NODE_KINDS: Readonly<
   Record<"modules" | "files" | "all", ReadonlySet<GraphNode["kind"]>>
 > = {
   modules: new Set<GraphNode["kind"]>(["Module", "Package", "Namespace"]),
@@ -278,21 +279,6 @@ export function findOrphanSuppressions(
   return baseline.suppressions.filter((entry) => !ruleIds.has(entry.ruleId));
 }
 
-/** SCC üyeleri arasında kalan, kuralın kenar türlerinden kenar kanıtları. */
-function cycleEvidenceIds(
-  edges: readonly GraphEdge[],
-  members: ReadonlySet<string>,
-  edgeKinds: ReadonlySet<EdgeKind>,
-): string[] {
-  const collected: string[] = [];
-  for (const edge of edges) {
-    if (!edgeKinds.has(edge.kind)) continue;
-    if (!members.has(edge.from) || !members.has(edge.to)) continue;
-    appendAll(collected, edge.evidenceIds);
-  }
-  return sortedUnique(collected);
-}
-
 function evaluateNoCycles(
   rule: NoCyclesRule,
   orderedNodes: readonly GraphNode[],
@@ -302,42 +288,52 @@ function evaluateNoCycles(
 ): GuardFinding[] {
   const scopeKinds = SCOPE_NODE_KINDS[rule.scope];
   const scopedNodes = orderedNodes.filter((node) => scopeKinds.has(node.kind));
-  const scopedIds = new Set(scopedNodes.map((node) => node.id));
+  const scopedById = new Map(scopedNodes.map((node) => [node.id, node] as const));
   const edgeKinds = new Set<EdgeKind>(rule.edgeKinds);
 
-  // Kenarlar: iki ucu da kapsam içinde ve türü kuralın listesinde.
-  const scopedEdges = orderedEdges.filter(
-    (edge) =>
-      edgeKinds.has(edge.kind) &&
-      scopedIds.has(edge.from) &&
-      scopedIds.has(edge.to),
-  );
+  // Kenarlar: iki ucu da kapsam içinde ve türü kuralın listesinde (modules kapsamında derived
+  // DEPENDS_ON edge'leri kuralın kendi edgeKinds'ına göre seçilir: guard-modules-scope.ts).
+  const inScope = orderedEdges.filter((edge) => scopedById.has(edge.from) && scopedById.has(edge.to));
+  const scopedEdges =
+    rule.scope === "modules"
+      ? selectModuleScopeEdges(inScope, scopedById, snapshot.evidence, edgeKinds)
+      : inScope.filter((edge) => edgeKinds.has(edge.kind));
 
   const adjacency = new Map<string, string[]>();
+  const selfLoops = new Set<string>(); // O(E) bir kez: bileşen başına edge taraması yok
   for (const node of scopedNodes) adjacency.set(node.id, []);
   for (const edge of scopedEdges) {
     adjacency.get(edge.from)?.push(edge.to);
+    if (edge.from === edge.to) selfLoops.add(edge.from);
   }
   for (const neighbors of adjacency.values()) {
     neighbors.sort(compareStrings); // deterministik dolaşım sırası
   }
 
-  const findings: GuardFinding[] = [];
+  // Yalnızca döngülü bileşenler (>= 2 üye ya da öz-döngü); kanıtlar tek geçişte toplanır.
+  const cyclic: string[][] = [];
+  const componentOf = new Map<string, number>();
   for (const component of tarjanStronglyConnectedComponents(
     scopedNodes.map((node) => node.id),
     adjacency,
   )) {
-    const isSelfLoop =
-      component.length === 1 &&
-      component[0] !== undefined &&
-      scopedEdges.some(
-        (edge) => edge.from === component[0] && edge.to === component[0],
-      );
-    if (component.length < 2 && !isSelfLoop) continue;
+    const only = component[0];
+    if (component.length < 2 && !(only !== undefined && selfLoops.has(only))) continue;
+    for (const id of component) componentOf.set(id, cyclic.length);
+    cyclic.push(component);
+  }
+  const evidenceOf: string[][] = cyclic.map(() => []);
+  for (const edge of scopedEdges) {
+    const index = componentOf.get(edge.from);
+    if (index !== undefined && index === componentOf.get(edge.to)) {
+      appendAll(evidenceOf[index] as string[], edge.evidenceIds);
+    }
+  }
 
-    const members = new Set(component);
+  const findings: GuardFinding[] = [];
+  cyclic.forEach((component, index) => {
     const memberNodes = component
-      .map((id) => nodeByIdFrom(scopedNodes, id))
+      .map((id) => scopedById.get(id))
       .filter((node): node is GraphNode => node !== undefined)
       .sort(
         (a, b) =>
@@ -345,12 +341,7 @@ function evaluateNoCycles(
           compareStrings(a.id, b.id),
       );
     const representative = memberNodes[0];
-    if (representative === undefined) continue;
-
-    const cycleNames = sortedUnique(
-      memberNodes.map((node) => node.qualifiedName),
-    );
-    const evidenceIds = cycleEvidenceIds(scopedEdges, members, edgeKinds);
+    if (representative === undefined) return;
 
     const suppression = findSuppression(baseline, rule.id, (entry) =>
       isCycleSuppressed(entry, memberNodes),
@@ -363,13 +354,13 @@ function evaluateNoCycles(
         severity: rule.severity,
         fromNode: representative,
         toNode: representative,
-        evidenceIds,
-        cycle: cycleNames,
+        evidenceIds: sortedUnique(evidenceOf[index] as string[]),
+        cycle: sortedUnique(memberNodes.map((node) => node.qualifiedName)),
         snapshotId: snapshot.meta.id,
         suppression,
       }),
     );
-  }
+  });
   return findings;
 }
 
@@ -385,13 +376,6 @@ function isCycleSuppressed(
     (from === undefined || memberNodes.some((node) => nodeMatches(node, from))) &&
     (to === undefined || memberNodes.some((node) => nodeMatches(node, to)))
   );
-}
-
-function nodeByIdFrom(
-  nodes: readonly GraphNode[],
-  id: string,
-): GraphNode | undefined {
-  return nodes.find((node) => node.id === id);
 }
 
 function evaluateForbiddenDependency(

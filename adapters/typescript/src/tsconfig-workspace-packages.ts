@@ -30,7 +30,7 @@ import {
 
 const PACKAGE_NAME_PATTERN = /^(?:@[a-zA-Z0-9._-]+\/)?[a-zA-Z0-9._-]+$/;
 
-function extractRootWorkspacePatterns(
+export function extractRootWorkspacePatterns(
   rootPkg: Record<string, unknown>,
   addWarning: (message: string) => void,
 ): {
@@ -107,7 +107,7 @@ function matchGlobSegment(patternSegment: string, name: string): boolean {
   return lowerName.startsWith(prefix.toLowerCase()) && lowerName.endsWith(suffix.toLowerCase());
 }
 
-function isExcludedByWorkspacePatterns(
+export function isExcludedByWorkspacePatterns(
   dirRel: string,
   excludes: readonly string[],
 ): boolean {
@@ -128,7 +128,7 @@ function isExcludedByWorkspacePatterns(
   return false;
 }
 
-function expandWorkspacePatternDirs(
+export function expandWorkspacePatternDirs(
   pattern: string,
   scanner: { readonly listSafeChildDirs: (dirRel: string) => readonly string[] },
   excludes: readonly string[],
@@ -238,6 +238,36 @@ function shouldPreferManifest(
 }
 
 /**
+ * The directories of the analyzed sources: every ancestor directory (the root
+ * `""` included) in `ancestorDirs`, and the same without the root, as
+ * canonical keys, in `sourceDirs`. Paths that are invalid or inside
+ * `node_modules` are skipped.
+ */
+export function collectSourceDirs(sourceRelativePaths: readonly string[] | undefined): {
+  readonly sourceDirs: Set<string>;
+  readonly ancestorDirs: Set<string>;
+} {
+  const sourceDirs = new Set<string>();
+  const ancestorDirs = new Set<string>([""]);
+  if (sourceRelativePaths === undefined) return { sourceDirs, ancestorDirs };
+  const sortedSources = [...sourceRelativePaths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const rel of sortedSources) {
+    const valid = validateRelativeConfigPath(rel);
+    if (valid === undefined) continue;
+    if (valid.split("/").some((seg) => seg.toLowerCase() === "node_modules")) {
+      continue;
+    }
+    let dir = relativeDirPrefix(valid);
+    while (dir.length > 0) {
+      sourceDirs.add(canonicalRelKey(dir));
+      ancestorDirs.add(dir);
+      dir = relativeDirPrefix(dir);
+    }
+  }
+  return { sourceDirs, ancestorDirs };
+}
+
+/**
  * Discovers workspace `package.json` manifests inside `rootPosix` strictly
  * read-only, bounded to max depth 4 and max 256 manifests, rejecting all
  * symlinks and `node_modules` paths.
@@ -258,26 +288,7 @@ export function loadWorkspacePackages(
     warnings.push(message);
   };
 
-  const sourceDirs = new Set<string>();
-  const ancestorDirs = new Set<string>([""]);
-  if (sourceRelativePaths !== undefined) {
-    const sortedSources = [...sourceRelativePaths].sort((a, b) =>
-      a < b ? -1 : a > b ? 1 : 0,
-    );
-    for (const rel of sortedSources) {
-      const valid = validateRelativeConfigPath(rel);
-      if (valid === undefined) continue;
-      if (valid.split("/").some((seg) => seg.toLowerCase() === "node_modules")) {
-        continue;
-      }
-      let dir = relativeDirPrefix(valid);
-      while (dir.length > 0) {
-        sourceDirs.add(canonicalRelKey(dir));
-        ancestorDirs.add(dir);
-        dir = relativeDirPrefix(dir);
-      }
-    }
-  }
+  const { sourceDirs, ancestorDirs } = collectSourceDirs(sourceRelativePaths);
 
   const rawByCanonRel = new Map<string, RawConfigEntry>();
 

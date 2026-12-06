@@ -58,8 +58,9 @@ This plugin directory has one MCP server definition, in the file the Antigravity
 - **Analysis and rendering:** The MCP engine calls no model or embedding service. Setup and optional toolchain builds follow their own package retrieval rules. [Language analyzers](../../../docs/en/language-analyzers.md)
 - **Clean stdio protocol:** `stdout` emits only JSON-RPC 2.0 MCP messages; diagnostic logs write exclusively to `stderr`.
 
-## Verification Honesty (`agy plugin validate --strict` run; live Antigravity session `NOT RUN`)
+## Verification Honesty (`agy plugin validate --strict` run; live sessions ran for the package directory; this fixture's install and `agy plugin list` `NOT RUN`)
 
 - **Direct `stdio` spawn coverage:** With the bundle staged, `antigravity-plugin.test.ts` spawns `node scripts/mcp-server.mjs` from this directory using `mcp_config.json` (`command`, `args`, `env`). It asserts `initialize` against `SERVER_VERSION` (`0.5.3`), `tools/list` (the 11 default `core` tools), `causoryn_status` (`ok`), `causoryn_map_system` (`WORKSPACE_NOT_AUTHORIZED`), and JSON-RPC-only `stdout`.
 - **`agy plugin validate --strict ./integrations/antigravity/causoryn`:** passes on agy 1.5.16 (Windows, isolated home, no sign-in needed): `skills 0 · agents 0 · rules 0 · hooks 0 · mcpServers 1 · sidecars 0`, `✔ Validation passed`, with one informational note (`plugin.json: no logo`).
-- **`NOT RUN` (TŞ §22):** `agy plugin install` / `agy plugin list` of this fixture and a live Antigravity session that starts it need a signed-in Antigravity account and were not run; they are listed in `docs/hosts/antigravity.md`.
+- **Live sessions (Windows, signed-in account):** with `agy` 1.5.16 (2026-11-30) and `agy` 1.5.20 (2026-12-01, 2026-12-04) the Causoryn plugin of the package directory was installed with `agy plugin install` and its tools were called through `agy -p`; `agy plugin uninstall` was verified on 2026-11-30. They are recorded in `docs/hosts/antigravity.md`.
+- **`NOT RUN` (TŞ §22):** `agy plugin install` of this fixture directory, `agy plugin list`, `agy` on macOS, a live install of the repository-root plugin and live `causoryn_preflight_change` / `causoryn_verify_change` calls have no record; they are listed in `docs/hosts/antigravity.md`.
