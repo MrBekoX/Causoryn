@@ -330,7 +330,7 @@ Tipik hata kodları: `WORKSPACE_NOT_AUTHORIZED`, `INDEX_NOT_READY`, `INVALID_ARG
 ### 1. Sunucu kimliği (`packages/mcp-server/src/version.ts`)
 
 - `SERVER_NAME = "causoryn"` — MCP `initialize` yanıtındaki `serverInfo.name`.
-- `SERVER_VERSION` — `package.json` ile senkron tutulur; bu sürüm için `0.3.0`. `1.0.0` ilan edilmemiştir.
+- `SERVER_VERSION` — `package.json` ile senkron tutulur; son sürüm için `0.5.3`. `1.0.0` ilan edilmemiştir.
 - `SCHEMA_VERSION = "2.0"` — her araçta `envelope.schemaVersion`.
 - `protocol.revision` — `@modelcontextprotocol/sdk` (1.32.2) üzerinden yeniden dışa aktarılan `LATEST_PROTOCOL_VERSION`. Causoryn yalnızca bir stdio sunucusu çalıştırır.
 

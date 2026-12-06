@@ -330,7 +330,7 @@ Typical error codes: `WORKSPACE_NOT_AUTHORIZED`, `INDEX_NOT_READY`, `INVALID_ARG
 ### 1. Server Identity (`packages/mcp-server/src/version.ts`)
 
 - `SERVER_NAME = "causoryn"` — `serverInfo.name` in the MCP `initialize` response.
-- `SERVER_VERSION` — kept in sync with `package.json`; `0.3.0` for this release. `1.0.0` is not declared.
+- `SERVER_VERSION` — kept in sync with `package.json`; `0.5.3` for the latest release. `1.0.0` is not declared.
 - `SCHEMA_VERSION = "2.0"` — `envelope.schemaVersion` on every tool.
 - `protocol.revision` — `LATEST_PROTOCOL_VERSION` re-exported from `@modelcontextprotocol/sdk` (1.32.2). Causoryn runs only a stdio server.
 
