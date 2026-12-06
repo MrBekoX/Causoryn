@@ -152,6 +152,8 @@ type funcInfo struct {
 	recv   string // "" → top-level func; değilse alıcı tip adı
 	qname  string
 	isTest bool // `go test` unit test (TestXxx / FuzzXxx in a _test.go file): a Test node
+	// scanned — the cached walk over the body (depth + decision points); see complexity.go.
+	scanned *bodyScan
 }
 
 type typeInfo struct {

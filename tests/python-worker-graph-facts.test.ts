@@ -166,7 +166,8 @@ describe.skipIf(!pythonAvailable)("python worker graph facts (WP3-Python)", () =
     it("pytest function tests: CONTAINS from the File; framework attribute pytest", () => {
       const test = nodeOf(response, "tests.test_orders.test_create_order", "Test");
       expect(test?.relativePath).toBe("tests/test_orders.py");
-      expect(test?.attributes).toEqual({ framework: "pytest" });
+      // A body without a decision point has cyclomatic complexity 1 (WP9c).
+      expect(test?.attributes).toEqual({ framework: "pytest", cyclomatic: 1 });
       const contains = findEdge(response, "CONTAINS", "tests/test_orders.py", "tests.test_orders.test_create_order");
       expect(contains?.resolution).toBe("verified");
       expect(contains?.from.kind).toBe("File");
@@ -217,7 +218,7 @@ describe.skipIf(!pythonAvailable)("python worker graph facts (WP3-Python)", () =
         "tests.test_unittest_styles.ChainedCase.test_chained",
         "lib.base_case.LibCase.test_from_library",
       ]) {
-        expect(nodeOf(response, name, "Test")?.attributes, name).toEqual({ framework: "unittest" });
+        expect(nodeOf(response, name, "Test")?.attributes, name).toEqual({ framework: "unittest", cyclomatic: 1 });
       }
     });
 
@@ -225,6 +226,7 @@ describe.skipIf(!pythonAvailable)("python worker graph facts (WP3-Python)", () =
       expect(nodeOf(response, "tests.test_unittest_styles.FrameworkCase.test_framework", "Test")?.attributes).toEqual({
         framework: "unittest",
         classification: "heuristic",
+        cyclomatic: 1,
       });
     });
 
@@ -614,6 +616,7 @@ describe.skipIf(!pythonAvailable)("python worker graph facts (WP3-Python)", () =
       expect(nodeOf(result, "proj.tests.helpers.TestBox.test_a", "Test")?.attributes).toEqual({
         framework: "pytest",
         classification: "heuristic",
+        cyclomatic: 1,
       });
     });
 

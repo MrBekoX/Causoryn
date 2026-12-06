@@ -71,6 +71,13 @@ public static partial class WorkerAnalyzer
     {
         /** Set on a Test node by RegisterTestMethod: how its method was recognised as a test. */
         public TestInfo? Test { get; set; }
+
+        /**
+         * Declaration syntax of a Function/Method/Test node (overloads and partial
+         * parts of one node are several): the input of AttachCyclomatic. A set, so a
+         * declaration that is reached twice counts once and adding stays O(1).
+         */
+        public HashSet<SyntaxNode> Declarations { get; } = new();
     }
 
     private sealed record ControllerInfo(Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax Declaration, NodeRecord Record, string QualifiedName);
@@ -286,6 +293,11 @@ public static partial class WorkerAnalyzer
                 ExtractImports(entry, entryByTree, model, assembler, diagnostics);
             });
         }
+
+        // 6.8) Cyclomatic complexity (WP9c): after every phase that emits or derives
+        //      Function/Method/Test nodes (the call phase derives the nodes of called
+        //      local functions), so a nested node is known when its host is counted.
+        AttachCyclomatic(assembler);
 
         // 7) Kanonik çıktı (TŞ §8 invariant iv/vi).
         if (assembler.ResponseBudgetExceeded || droppedDiagnostics > 0)

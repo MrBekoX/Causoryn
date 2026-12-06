@@ -18,7 +18,7 @@ use crate::analyzer::{self, FileEntry};
 
 pub const PROTOCOL_VERSION: &str = "1";
 pub const ANALYZER_ID: &str = "rust-worker";
-pub const ANALYZER_VERSION: &str = "0.1.0";
+pub const ANALYZER_VERSION: &str = "0.2.0";
 /// TŞ §7 route katmanı beyanı — capabilities.routeDetection alanına yazılır.
 pub const ROUTE_DETECTION: &str = "rust-attribute-macro-route-pattern";
 

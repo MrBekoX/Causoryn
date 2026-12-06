@@ -22,7 +22,7 @@
     <RootNamespace>Causoryn.RoslynWorker</RootNamespace>
     <AssemblyName>Causoryn.RoslynWorker</AssemblyName>
     <!-- Internal analyzer protocol version (locked to ProtocolConstants.AnalyzerVersion & SQLite analyzerFingerprint; independent of causoryn package release version). -->
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Deterministic>true</Deterministic>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

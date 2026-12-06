@@ -65,7 +65,7 @@ describe("analyzer fingerprint schema version", () => {
       expect(second.published).toBe(true);
       expect(second.snapshotId).not.toBe(first.snapshotId);
       expect(second.snapshot.meta.analyzerFingerprint.startsWith("fp4|")).toBe(true);
-      expect(second.snapshot.meta.analyzerFingerprint).toContain("ts-adapter@0.1.0");
+      expect(second.snapshot.meta.analyzerFingerprint).toContain("ts-adapter@0.2.0");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

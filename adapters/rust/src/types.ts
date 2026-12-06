@@ -26,7 +26,7 @@ import { resolveCausorynAssetRoot } from "@causoryn/sidecar-ipc";
 export const RUST_ADAPTER_ID = "rust-worker";
 
 /** Adapter sürümü; analyzerFingerprint kurgusunda kullanılır. */
-export const RUST_ADAPTER_VERSION = "0.1.0";
+export const RUST_ADAPTER_VERSION = "0.2.0";
 
 /** Tek analyze isteği için varsayılan üst sınır (TŞ §9 resource budget). */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;

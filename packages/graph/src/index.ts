@@ -433,3 +433,10 @@ export type {
   UnownedReason,
 } from "./insights-ownership.js";
 export type { HistoryCommit, HistoryFileChange, InsightLimits } from "./insights-types.js";
+// WP9c graph insight: cyclomatic hotspots over `attributes.cyclomatic`.
+export {
+  COMPLEXITY_LIMIT_CEILINGS,
+  ComplexityOptionsSchema,
+  findComplexityHotspots,
+} from "./insights-complexity.js";
+export type { ComplexityOptions, ComplexityResult, ComplexityRow } from "./insights-complexity.js";

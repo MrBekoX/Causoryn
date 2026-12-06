@@ -684,7 +684,7 @@ describe(
           typescript: null,
           csharp: {
             analyzerId: "roslyn-worker",
-            version: "0.1.0",
+            version: "0.2.0",
             discovery: "worker-unavailable",
             refPacks: null,
             settings: {

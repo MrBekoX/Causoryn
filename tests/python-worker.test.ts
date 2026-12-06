@@ -230,7 +230,7 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
     expect(positive?.protocolVersion).toBe("1");
     expect(positive?.id).toBe("fixture-orders-1");
     expect(positive?.worker?.analyzerId).toBe("python-worker");
-    expect(positive?.worker?.analyzerVersion).toBe("0.1.0");
+    expect(positive?.worker?.analyzerVersion).toBe("0.2.0");
     expect(positive?.diagnostics).toEqual([]);
   });
 
@@ -578,7 +578,7 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
       }
       for (const item of edge.evidence) {
         expect(item.analyzerId).toBe("python-worker");
-        expect(item.analyzerVersion).toBe("0.1.0");
+        expect(item.analyzerVersion).toBe("0.2.0");
         expect(item.rationale.length).toBeGreaterThan(0);
         const span = item.span;
         if (span !== undefined) {
@@ -1020,7 +1020,7 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
     const stderr = typeof result.stderr === "string" ? result.stderr : "";
     // The start line carries a non-ASCII em dash: a locale-codec fallback
     // (e.g. cp1254) would garble it into U+FFFD when read back as UTF-8.
-    expect(stderr).toContain("worker started — protocol v1, analyzer python-worker v0.1.0");
+    expect(stderr).toContain("worker started — protocol v1, analyzer python-worker v0.2.0");
     expect(stderr).not.toContain("\ufffd");
   });
 

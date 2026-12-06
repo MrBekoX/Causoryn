@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional
 
 PROTOCOL_VERSION = "1"
 ANALYZER_ID = "python-worker"
-ANALYZER_VERSION = "0.1.0"
+ANALYZER_VERSION = "0.2.0"
 
 # Resource limits — fixed budgets aligned with roslyn-worker Protocol.cs; not request-configurable.
 MAX_REQUEST_LINE_BYTES = 64 * 1024 * 1024

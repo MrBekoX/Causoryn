@@ -17,7 +17,7 @@ import { createTestIndexingAdapters } from "./helpers/default-adapters.js";
  * every unchanged file. These tests write an index under another analyzer build and then run
  * each incremental entry. The peer-reuse shortcut is covered by `peer-reuse-fingerprint.test.ts`.
  */
-const CURRENT = "ts-adapter@0.1.0";
+const CURRENT = "ts-adapter@0.2.0";
 const EARLIER = "ts-adapter@0.0.9-old";
 
 describe("incremental indexing honours the analyzer fingerprint", () => {

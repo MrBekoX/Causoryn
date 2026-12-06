@@ -384,6 +384,12 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
   }
   for (const warning of virtualAliasState.warnings) assembler.addWarning(warning);
 
+  // Faz 3: cyclomatic complexity of the Function/Method/Test nodes. Last, because only
+  // now is it known which nested function-likes are nodes of their own.
+  for (const entry of sortedEntries) {
+    runPhase(entry, () => assembler.applyCyclomatic(entry.relativePath));
+  }
+
   // 4) Kanonik düzende çıktı (TŞ §8 invariant iv/vi).
   const byEdgeKey = (a: EdgeRecord, b: EdgeRecord): number => {
     const aKey = edgeRecordKey(a);

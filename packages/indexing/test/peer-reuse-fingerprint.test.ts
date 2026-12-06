@@ -165,7 +165,7 @@ describe("a run that waited for a peer checks the peer's analyzer fingerprint", 
     expect(resultB.outcome).toBe("published");
     expect(resultB.published).toBe(true);
     expect(resultB.snapshotId).not.toBe(resultA.snapshotId);
-    expect(resultB.snapshot.meta.analyzerFingerprint).toContain("ts-adapter@0.1.0");
+    expect(resultB.snapshot.meta.analyzerFingerprint).toContain("ts-adapter@0.2.0");
     expect(resultB.snapshot.meta.analyzerFingerprint).not.toContain("0.0.9-old");
     expect(analysedByB).toBe(1);
   });

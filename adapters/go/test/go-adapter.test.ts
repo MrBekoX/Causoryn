@@ -444,7 +444,7 @@ const workerSuite = describe.skipIf(!goAvailable)(
       expect(fixture?.protocolVersion).toBe("1");
       expect(fixture?.id).toBe("m1-fixture");
       expect(fixture?.worker?.analyzerId).toBe("go-worker");
-      expect(fixture?.worker?.analyzerVersion).toBe("0.1.0");
+      expect(fixture?.worker?.analyzerVersion).toBe("0.2.0");
       expect(fixture?.capabilities?.astParse).toBe(true);
       // Dürüstlük: go/types semantik çözümleme bu dilimde YOK.
       expect(fixture?.capabilities?.symbolResolution).toBe(false);
@@ -1104,7 +1104,7 @@ const adapterSuite = describe.skipIf(!goAvailable)(
         workspaceId: "adapter-m1-go-snapshot",
         revision: { id: "rev-m1-go", sequence: 0 },
         configHash: "adapter-m1-go-config",
-        analyzerFingerprint: `go-worker@${positive?.analyzerVersion ?? "0.1.0"}`,
+        analyzerFingerprint: `go-worker@${positive?.analyzerVersion ?? "0.2.0"}`,
         state: positive?.state === "partial" ? "partial" : "ready",
         createdAt: "2026-11-15T00:00:00.000Z",
         nodes: positive?.nodes ?? [],
@@ -1472,7 +1472,7 @@ describe.skipIf(!goAvailable)(
         workspaceId: "adapter-go-graph-facts",
         revision: { id: "rev-go-gf", sequence: 0 },
         configHash: "cfg",
-        analyzerFingerprint: `go-worker@${result?.analyzerVersion ?? "0.1.0"}`,
+        analyzerFingerprint: `go-worker@${result?.analyzerVersion ?? "0.2.0"}`,
         state: result?.state === "partial" ? "partial" : "ready",
         createdAt: "2026-12-05T00:00:00.000Z",
         nodes: result?.nodes ?? [],
@@ -1480,6 +1480,136 @@ describe.skipIf(!goAvailable)(
         evidence: result?.evidence ?? [],
       });
       expect(snapshot.edges.some((candidate) => candidate.kind === "TESTS")).toBe(true);
+      expect(JSON.stringify(result)).toBe(secondRunJson);
+    });
+  },
+);
+
+/* ------------------------------------------------------------------ */
+/* 2c) WP9c cyclomatic complexity reaches the adapter result + snapshot */
+/* ------------------------------------------------------------------ */
+
+const CYCLOMATIC_FILES = [
+  {
+    path: "pkg/m.go",
+    content: [
+      "package m",
+      "",
+      "func plain() {}",
+      "",
+      "func branchy(a, b bool, xs []int) int {",
+      "\tif a && b {",
+      "\t\treturn 1",
+      "\t}",
+      "\tfor range xs {",
+      "\t}",
+      "\tkeep := func(x int) bool {",
+      "\t\tif x > 0 {",
+      "\t\t\treturn true",
+      "\t\t}",
+      "\t\treturn false",
+      "\t}",
+      "\treturn len(xs) + b2i(keep(1))",
+      "}",
+      "",
+      "type S struct{}",
+      "",
+      "func (s *S) Method(a bool) {",
+      "\tswitch {",
+      "\tcase a:",
+      "\tdefault:",
+      "\t}",
+      "}",
+      "",
+      "func external(x int) int",
+      "",
+    ].join("\n"),
+  },
+  {
+    path: "pkg/m_test.go",
+    content: [
+      "package m",
+      "",
+      'import "testing"',
+      "",
+      "func TestBranchy(t *testing.T) {",
+      "\tfor _, ok := range []bool{true} {",
+      "\t\tif ok {",
+      "\t\t\tbranchy(ok, ok, nil)",
+      "\t\t}",
+      "\t}",
+      "}",
+      "",
+    ].join("\n"),
+  },
+] as const;
+
+describe.skipIf(!goAvailable)(
+  "adapters/go cyclomatic complexity (WP9c)",
+  { timeout: 120_000 },
+  () => {
+    let result: GoAdapterResult | null = null;
+    let secondRunJson = "";
+
+    beforeAll(
+      async () => {
+        const run = (): Promise<GoAdapterResult> =>
+          analyzeGoWorkspace({
+            workspaceId: "adapter-go-cyclomatic",
+            files: CYCLOMATIC_FILES,
+            options: { goBinaryPath: GO_BINARY },
+          });
+        result = await run();
+        secondRunJson = JSON.stringify(await run());
+      },
+      600_000,
+    );
+
+    const attributes = (kind: string, qualifiedName: string): Record<string, unknown> | undefined =>
+      result?.nodes.find((node) => node.kind === kind && node.qualifiedName === qualifiedName)
+        ?.attributes;
+
+    it("Function, Method and Test nodes carry an integer cyclomatic value", () => {
+      expect(result?.workerAvailable).toBe(true);
+      expect(result?.analyzerVersion).toBe("0.2.0");
+      expect(attributes("Function", "m.plain")?.["cyclomatic"]).toBe(1);
+      // if, &&, range, and the decision inside the (non-node) func literal.
+      expect(attributes("Function", "m.branchy")?.["cyclomatic"]).toBe(5);
+      // the default case adds nothing.
+      expect(attributes("Method", "m.S.Method")?.["cyclomatic"]).toBe(2);
+      // for, if inside the test body.
+      expect(attributes("Test", "m.TestBranchy")?.["cyclomatic"]).toBe(3);
+    });
+
+    it("a body-less declaration has no cyclomatic key and other kinds are untouched", () => {
+      const external = attributes("Function", "m.external");
+      expect(external).toBeDefined();
+      expect(Object.keys(external ?? {})).not.toContain("cyclomatic");
+      for (const node of result?.nodes ?? []) {
+        if (node.kind !== "Function" && node.kind !== "Method" && node.kind !== "Test") {
+          expect(Object.keys(node.attributes ?? {})).not.toContain("cyclomatic");
+        }
+      }
+      expect(attributes("File", "pkg/m.go")?.["sourceHash"]).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it("the published snapshot keeps the attribute and the run is deterministic", () => {
+      const snapshot = createSnapshot({
+        workspaceId: "adapter-go-cyclomatic",
+        revision: { id: "rev-go-cc", sequence: 0 },
+        configHash: "cfg",
+        analyzerFingerprint: `go-worker@${result?.analyzerVersion ?? ""}`,
+        state: result?.state === "partial" ? "partial" : "ready",
+        createdAt: "2026-12-05T00:00:00.000Z",
+        nodes: result?.nodes ?? [],
+        edges: result?.edges ?? [],
+        evidence: result?.evidence ?? [],
+      });
+      const byName = new Map(snapshot.nodes.map((node) => [`${node.kind}:${node.qualifiedName}`, node]));
+      expect(byName.get("Function:m.branchy")?.attributes["cyclomatic"]).toBe(5);
+      expect(byName.get("Method:m.S.Method")?.attributes["cyclomatic"]).toBe(2);
+      expect(byName.get("Test:m.TestBranchy")?.attributes["cyclomatic"]).toBe(3);
+      expect(byName.get("Function:m.external")?.attributes["cyclomatic"]).toBeUndefined();
       expect(JSON.stringify(result)).toBe(secondRunJson);
     });
   },
