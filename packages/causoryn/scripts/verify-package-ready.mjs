@@ -24,6 +24,9 @@
  *    so the packed tarball carries the exec bit.
  * 7. `dist/index.js` and every published `dist/**\/*.d.ts` (outside `dist/typescript-lib` and
  *    `dist/node_modules`) name ZERO private `@causoryn/*` packages.
+ * 8. The Java/Kotlin/PHP worker is complete: `dist/tree-sitter-worker.mjs` and the four wasm files in
+ *    `dist/tree-sitter/` exist, `bundle-manifest.json` lists all five with the hash of the file on
+ *    disk, and every wasm is the one the lock embedded in the worker bundle names.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -44,6 +47,10 @@ const REQUIRED_NOTICE_STRINGS = [
   "Evgeny Poberezkin",
   "Joshua Wise",
   "Microsoft Corporation",
+  "Max Brunsfeld",
+  "Ayman Nadeem",
+  "Amaan Qureshi",
+  "Josh Vera",
 ];
 
 const REQUIRED_LICENSE_FILES = [
@@ -80,6 +87,56 @@ const LEAKED_BINARY_PATTERNS = [
 
 function sha256File(filePath) {
   return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+/** The tree-sitter worker bundle, relative to `dist/`. */
+const TREE_SITTER_WORKER_FILE = "tree-sitter-worker.mjs";
+
+/** The wasm files the worker loads from `dist/tree-sitter/` (the runtime and the three grammars). */
+const TREE_SITTER_ASSET_FILES = [
+  "tree-sitter/web-tree-sitter.wasm",
+  "tree-sitter/tree-sitter-java.wasm",
+  "tree-sitter/tree-sitter-kotlin.wasm",
+  "tree-sitter/tree-sitter-php.wasm",
+];
+
+/** Every file the package must carry for the Java, Kotlin and PHP worker, relative to `dist/`. */
+export const TREE_SITTER_DIST_FILES = [TREE_SITTER_WORKER_FILE, ...TREE_SITTER_ASSET_FILES];
+
+/**
+ * Checks the tree-sitter worker files of a staged `dist/`: each one exists, the manifest lists it with
+ * the hash of the file on disk, and each wasm hash appears in the grammar lock that the worker bundle
+ * embeds (the worker refuses a wasm that differs from that lock when it starts, so a package whose
+ * wasm and bundle disagree would parse nothing).
+ */
+export function verifyTreeSitterWorkerArtifacts(distDir, manifestFiles) {
+  const distBoundary = distDir.endsWith(path.sep) ? distDir : `${distDir}${path.sep}`;
+  const hashes = new Map();
+  for (const relPath of TREE_SITTER_DIST_FILES) {
+    const file = path.resolve(distDir, ...relPath.split("/"));
+    if (!file.startsWith(distBoundary) || !existsSync(file) || !statSync(file).isFile()) {
+      throw new Error(`[verify-package-ready] missing tree-sitter worker artifact: dist/${relPath}`);
+    }
+    const actual = sha256File(file);
+    const recorded = manifestFiles[relPath];
+    if (typeof recorded !== "string") {
+      throw new Error(`[verify-package-ready] bundle-manifest.json does not list dist/${relPath}`);
+    }
+    if (recorded.toLowerCase() !== actual) {
+      throw new Error(
+        `[verify-package-ready] SHA-256 mismatch for ${relPath}: manifest ${recorded}, file ${actual}`,
+      );
+    }
+    hashes.set(relPath, actual);
+  }
+  const bundleText = readFileSync(path.join(distDir, TREE_SITTER_WORKER_FILE), "utf8");
+  for (const relPath of TREE_SITTER_ASSET_FILES) {
+    if (!bundleText.includes(hashes.get(relPath))) {
+      throw new Error(
+        `[verify-package-ready] ${relPath} is not the file the lock embedded in ${TREE_SITTER_WORKER_FILE} names (SHA-256 ${hashes.get(relPath)})`,
+      );
+    }
+  }
 }
 
 function collectFilesRecursive(rootDir) {
@@ -228,6 +285,9 @@ export function verifyPackageReady(pkgDir = DEFAULT_PKG_DIR) {
       );
     }
   }
+
+  // 2d) The Java/Kotlin/PHP worker bundle and its wasm files
+  verifyTreeSitterWorkerArtifacts(distDir, filesMap);
 
   // 3) Third-party notices and standalone license texts
   const noticesPath = path.join(resolvedPkgDir, "THIRD-PARTY-NOTICES.md");

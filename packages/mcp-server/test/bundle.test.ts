@@ -557,7 +557,8 @@ describe("F1 bundle — Antigravity eklenti sahnelemesi (integrations/antigravit
       files?: Record<string, string>;
     };
     // mcp-server.mjs + mcp-server.mjs.LEGAL.txt + index-worker.mjs + 33 better-sqlite3 dosyası (LICENSE dahil)
-    expect(Object.keys(distManifest.files ?? {}).length).toBe(36);
+    // + tree-sitter-worker.mjs + 4 wasm dosyası (tree-sitter/)
+    expect(Object.keys(distManifest.files ?? {}).length).toBe(41);
     expect(distManifest.files?.["index-worker.mjs"]).toMatch(/^[0-9a-f]{64}$/);
     const workerBundleText = readFileSync(WORKER_BUNDLE_PATH, "utf8");
     expect(workerBundleText).toContain("SqliteGraphRepository");

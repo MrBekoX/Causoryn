@@ -1689,6 +1689,10 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
       "Microsoft.CodeAnalysis.Common",
       "Microsoft.CodeAnalysis.CSharp",
       "sqlite",
+      "web-tree-sitter",
+      "tree-sitter-java",
+      "tree-sitter-kotlin",
+      "tree-sitter-php",
     ]) {
       expect(names, `SBOM bileşeni eksik: ${requiredComp}`).toContain(requiredComp);
     }
