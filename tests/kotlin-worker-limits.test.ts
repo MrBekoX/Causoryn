@@ -138,13 +138,14 @@ describe("hostile shapes stay linear", () => {
   }
 
   it("resolves calls to 2,000 overloads of one name in bounded time", async () => {
-    // Every call has many candidates, so the cost is calls x candidates inside the shared call resolver;
-    // the size is kept where that product stays small. The outline itself is linear (see the shapes above).
+    // The shared call resolver is linear in the number of calls however many declarations share the name:
+    // 2,000 self-calling overloads take 0.54-0.70 s here (measured five times on a quiet machine). The bound
+    // is about five times that, so a load spike passes and a return to calls x candidates (4,000,000 pairs) does not.
     const source = classWith(2_000, (index) => `    fun same(${"a: Int, ".repeat(index % 8)}z: Int) { same(1) }`);
     const { value, ms } = await timed(() => analyzeOne(source));
     expect(["ready", "partial"]).toContain(value.status);
     console.info(`kotlin limits: 2000 self-calling overloads in ${ms.toFixed(0)} ms`);
-    expect(ms).toBeLessThan(15_000);
+    expect(ms).toBeLessThan(3_000);
   }, 60_000);
 
   it("keeps 20,000 calls at the bottom of 1,500 nested lambdas cheap", async () => {
@@ -275,25 +276,65 @@ describe("top-level declarations with annotation arguments (a quadratic shape of
     console.info(`kotlin limits: 2000 annotated top-level declarations among normal files in ${wallMs.toFixed(0)} ms (request time ${String(timeoutMs)} ms)`);
     expect(result.workerAvailable, result.warnings.join("\n")).toBe(true);
     expect(wallMs).toBeLessThan(timeoutMs);
+    expect(result.diagnostics).toEqual([]);
     const classes = classNames(result);
     expect(classes).toEqual(expect.arrayContaining(["Before", "After", "C0", "C1999"]));
     expect(result.edges.some((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "Before.a" && edge.to.qualifiedName === "Before.b")).toBe(true);
   }, 120_000);
 
-  // KNOWN GAP, measured on the development machine (through the production bundle, with one file of
-  // this shape and two small ones): 4,000 declarations (71 KB) take 9.9 s, 6,000 (107 KB) take 20.3 s
-  // and 8,000 (143 KB) do not finish inside the 30 s request time, so the host kills the worker and
-  // every file of the request loses its facts. The parse tick budget does not see it: the parser
-  // makes about 0.65 progress callbacks per declaration (one per 13 bytes, linear), far below the
-  // budget of 10,000 + bytes / 16, while the time of each callback grows with the number of
-  // declarations. Nothing aborts the parse, so no restart skips the file. Run it with
-  // CAUSORYN_HOSTILE_KOTLIN=1; it states what must hold once the gap is closed and is expected to
-  // fail until then (vitest reports it as a failure the day it starts to pass).
-  const gap = process.env["CAUSORYN_HOSTILE_KOTLIN"] === "1" ? it.fails : it.skip;
-  gap("keeps the other files analyzed when 8,000 of them are in one file (known gap: the request time ends first)", async () => {
-    const { wallMs, timeoutMs, result } = await analyzeWithHostile(8_000);
-    console.info(`kotlin limits: 8000 annotated top-level declarations among normal files in ${wallMs.toFixed(0)} ms (request time ${String(timeoutMs)} ms)`);
+  // Measured on the development machine (through the production bundle, with one file of this shape
+  // and two small ones): 4,000 declarations (71 KB) take 9.9 s, 6,000 (107 KB) take 20.3 s and
+  // 8,000 (143 KB) take about 30 s. The parse tick budget does not see this: the parser makes about
+  // 0.65 progress callbacks per declaration (one per 13 bytes, linear), far below the budget of
+  // 10,000 + bytes / 16, while the time of each callback grows with the number of declarations. The
+  // parse time budget of a file (5 s + bytes / 64 ms) ends it: 12,000 declarations (215 KB) would
+  // take about a minute, and the budget for that size is 8.4 s.
+  it("ends 12,000 of them in one file with PARSE_TIME_EXCEEDED, well inside the request time, and the other files keep their facts", async () => {
+    const { wallMs, timeoutMs, result } = await analyzeWithHostile(12_000);
+    console.info(`kotlin limits: 12000 annotated top-level declarations among normal files in ${wallMs.toFixed(0)} ms (request time ${String(timeoutMs)} ms)`);
     expect(result.workerAvailable, result.warnings.join("\n")).toBe(true);
-    expect(classNames(result)).toEqual(expect.arrayContaining(["Before", "After"]));
-  }, 180_000);
+    expect(result.state).toBe("partial");
+    expect(result.diagnostics.map((entry) => [entry.relativePath, entry.code])).toEqual([["src/Hostile.kt", "PARSE_TIME_EXCEEDED"]]);
+    expect(wallMs).toBeLessThan(timeoutMs / 2);
+    const classes = classNames(result);
+    expect(classes).toEqual(expect.arrayContaining(["Before", "After"]));
+    expect(classes).not.toContain("C0");
+    expect(result.nodes.some((node) => node.kind === "File" && node.relativePath === "src/Hostile.kt")).toBe(true);
+    expect(result.edges.some((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "Before.a" && edge.to.qualifiedName === "Before.b")).toBe(true);
+  }, 120_000);
+
+  it("answers before the host kills the worker when several such files outlast the request: the files finished by then keep their facts, the rest carry REQUEST_DEADLINE_EXCEEDED", async () => {
+    // The request time is set to 12 s, so the worker may spend 7 s; its parse phase ends at half of that.
+    const requestTimeout = 12_000;
+    const files = [
+      { path: "src/A.kt", content: NEIGHBOURS[0]?.content ?? "" },
+      { path: "src/B-hostile.kt", content: hostileSource(12_000) },
+      { path: "src/C-hostile.kt", content: hostileSource(12_000) },
+      { path: "src/D.kt", content: NEIGHBOURS[1]?.content ?? "" },
+    ];
+    const started = performance.now();
+    const result = await analyzeTreeSitterWorkspace("kotlin", {
+      workspaceId: "deadline",
+      files,
+      options: { workerPath: path.join(WORKER_DIST_DIR, "worker.mjs"), requestTimeoutMs: requestTimeout },
+    });
+    const wallMs = performance.now() - started;
+    console.info(`kotlin limits: two hostile files and two normal files, request time ${String(requestTimeout)} ms: answered in ${wallMs.toFixed(0)} ms`);
+    expect(result.workerAvailable, result.warnings.join("\n")).toBe(true);
+    expect(wallMs).toBeLessThan(requestTimeout);
+    expect(result.state).toBe("partial");
+    expect(result.diagnostics.map((entry) => [entry.relativePath, entry.code])).toEqual([
+      ["src/B-hostile.kt", "REQUEST_DEADLINE_EXCEEDED"],
+      ["src/C-hostile.kt", "REQUEST_DEADLINE_EXCEEDED"],
+      ["src/D.kt", "REQUEST_DEADLINE_EXCEEDED"],
+    ]);
+    expect(classNames(result)).toEqual(["Before"]);
+    expect(result.edges.some((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "Before.a" && edge.to.qualifiedName === "Before.b")).toBe(true);
+    expect(result.nodes.filter((node) => node.kind === "File").map((node) => node.relativePath)).toEqual([
+      "src/A.kt",
+      "src/B-hostile.kt",
+      "src/C-hostile.kt",
+      "src/D.kt",
+    ]);
+  }, 120_000);
 });
