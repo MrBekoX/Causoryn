@@ -5,11 +5,11 @@
  * `/fastify`) built on express, hono, @hono/node-server, raw-body and cors, and its
  * `@modelcontextprotocol/server` package holds transport-neutral request handler code
  * (`createMcpHandler`, `PerRequestHTTPServerTransport`) that only runs when a host
- * wires it to a listener. None of the adapter packages and no `node:http`, `node:https`
- * or `node:net` import may reach a bundle that the npm tarball or the Antigravity plugin
- * ships: Causoryn is a local stdio server and never listens on a socket. The handler
- * names inside the SDK are allowed, since they do not listen by themselves; the missing
- * Node networking imports are the proof.
+ * wires it to a listener. None of the adapter packages and no `node:http`, `node:https`,
+ * `node:http2`, `node:net`, `node:tls` or `node:dgram` import may reach a bundle that the
+ * npm tarball or the Antigravity plugin ships: Causoryn is a local stdio server and never
+ * listens on a socket. The handler names inside the SDK are allowed, since they do not
+ * listen by themselves; the missing Node networking imports are the proof.
  *
  * Both bundle builds (packages/mcp-server/scripts/build-bundle.mjs and
  * packages/causoryn/scripts/build-package.mjs) run esbuild with `minify: false`, so
@@ -48,9 +48,15 @@ const FORBIDDEN_PACKAGES = [
   "body-parser",
 ] as const;
 
-/** A static import, dynamic import or require (also esbuild's `__require`) of a Node listener module. */
+/**
+ * A static import (also a side-effect `import "node:net";`), dynamic import or require
+ * (also esbuild's `__require`) of a Node module that opens a listener or a socket.
+ */
 const NODE_LISTENER_IMPORT =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|require\s*\(\s*)["'](?:node:)?(?:http|https|http2|net)["']/;
+  /(?:\bfrom\s*|\bimport\s*\(?\s*|require\s*\(\s*)["'](?:node:)?(?:http2?|https|net|tls|dgram)["']/;
+/** The module name inside an import line that `NODE_LISTENER_IMPORT` matched. */
+const NODE_LISTENER_MODULE = /["'](?:node:)?(http2?|https|net|tls|dgram)["']/;
+const NODE_LISTENER_MODULES = ["http", "https", "http2", "net", "tls", "dgram"] as const;
 
 /** The stdio entry of the SDK server package: a fixed name, while its other modules carry hashed names. */
 const SDK_STDIO_SERVER = "node_modules/@modelcontextprotocol/server/dist/stdio.mjs";
@@ -133,8 +139,11 @@ function syntheticAdapterPlugin(): Plugin {
         contents: [
           'import http from "node:http";',
           'import https from "node:https";',
+          'import http2 from "node:http2";',
           'import net from "node:net";',
-          "export const listeners = [http, https, net];",
+          'import * as tls from "node:tls";',
+          // esbuild drops an import nothing uses, so the side-effect form is checked on literal lines below.
+          'export const listeners = [http, https, http2, net, tls, require("node:dgram")];',
         ].join("\n"),
         loader: "js",
       }));
@@ -142,7 +151,7 @@ function syntheticAdapterPlugin(): Plugin {
   };
 }
 
-describe("shipped MCP bundles contain no HTTP transport (SDK HTTP adapters, hono, express, node:http, node:https, node:net)", () => {
+describe("shipped MCP bundles contain no HTTP transport (SDK HTTP adapters, hono, express, node:http, node:https, node:http2, node:net, node:tls, node:dgram)", () => {
   for (const bundle of SHIPPED_BUNDLES) {
     const absPath = path.join(REPO_ROOT, ...bundle.relPath.split("/"));
     const built = existsSync(absPath);
@@ -159,6 +168,30 @@ describe("shipped MCP bundles contain no HTTP transport (SDK HTTP adapters, hono
       },
     );
   }
+
+  it("matches every way to import a listener module, and no list of names inside a string", () => {
+    for (const line of [
+      'import "node:net";',
+      "import 'tls';",
+      'import http from "node:http";',
+      'import { createServer } from "node:https";',
+      'const net = await import("node:net");',
+      'var tls = __require("node:tls");',
+      'const dgram = require("dgram");',
+      'import http2 from "node:http2";',
+    ]) {
+      expect(NODE_LISTENER_IMPORT.test(line), line).toBe(true);
+    }
+    for (const line of [
+      'const names = ["http", "https", "net", "tls", "dgram"];',
+      'const text = "http2 and net are listed here";',
+      'import path from "node:path";',
+      'import { Readable } from "node:stream";',
+      'const url = "node:net is not imported";',
+    ]) {
+      expect(NODE_LISTENER_IMPORT.test(line), line).toBe(false);
+    }
+  });
 
   it("flags the SDK HTTP adapters and their libraries when a bundle does include them (detector check with the installed esbuild)", async () => {
     const result = await build({
@@ -202,9 +235,9 @@ describe("shipped MCP bundles contain no HTTP transport (SDK HTTP adapters, hono
       expect(flaggedPackages.has(pkg), `${pkg} must be flagged`).toBe(true);
     }
     const importedModules = new Set(
-      findings.httpImports.map((line) => /["'](?:node:)?(http|https|net)["']/.exec(line)?.[1]),
+      findings.httpImports.map((line) => NODE_LISTENER_MODULE.exec(line)?.[1]),
     );
-    for (const nodeModule of ["http", "https", "net"]) {
+    for (const nodeModule of NODE_LISTENER_MODULES) {
       expect(importedModules.has(nodeModule), `an import of node:${nodeModule} must be flagged`).toBe(true);
     }
   });

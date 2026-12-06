@@ -375,6 +375,8 @@ const SDK_INLINED_PACKAGES = new Map([
 
 const SDK_INLINED_REGION =
   /^\/\/#region (?:\.\.\/)+node_modules\/\.pnpm\/([^/]+)\/node_modules\/((?:@[^/]+\/)?[^/]+)\//gm;
+/** Any region marker that points into a node_modules folder, whatever its layout. */
+const ANY_NODE_MODULES_REGION = /^\/\/#region .*node_modules\/.*$/gm;
 
 function resolveSdkInlinedPackages(repoRoot, mcpServerPkgDir, metafile) {
   const emittedInputs = Object.values(metafile?.outputs ?? {}).flatMap((output) =>
@@ -382,11 +384,23 @@ function resolveSdkInlinedPackages(repoRoot, mcpServerPkgDir, metafile) {
   );
   const contributing = new Set(emittedInputs.filter(([, info]) => info.bytesInOutput > 0).map(([key]) => key));
   const found = new Map();
+  let sdkInputsSeen = 0;
   for (const inputKey of Object.keys(metafile?.inputs ?? {})) {
     if (!/node_modules\/@modelcontextprotocol\/[^/]+\/dist\/[^/]+\.mjs$/.test(inputKey)) continue;
     if (contributing.size > 0 && !contributing.has(inputKey)) continue;
+    sdkInputsSeen += 1;
     const source = readFileSync(path.resolve(mcpServerPkgDir, inputKey), "utf8");
-    for (const [, pnpmId, name] of source.matchAll(SDK_INLINED_REGION)) {
+    // A marker in a layout this script does not read would ship that code without a notice.
+    const recognizedMarkers = [...source.matchAll(SDK_INLINED_REGION)];
+    const unreadMarkers = [...source.matchAll(ANY_NODE_MODULES_REGION)].filter(
+      ([line]) => !recognizedMarkers.some(([recognized]) => line.startsWith(recognized)),
+    );
+    if (unreadMarkers.length > 0) {
+      throw new Error(
+        `[build:package] ${inputKey} has an inlined-package marker this script cannot read: ${unreadMarkers[0][0]}`,
+      );
+    }
+    for (const [, pnpmId, name] of recognizedMarkers) {
       if (name.startsWith("@modelcontextprotocol/")) continue;
       const version = pnpmId.match(/@(\d+\.\d+\.\d+[^_/]*)/)?.[1];
       if (version === undefined) {
@@ -394,6 +408,12 @@ function resolveSdkInlinedPackages(repoRoot, mcpServerPkgDir, metafile) {
       }
       found.set(`${name}@${version}`, { name, version, source: inputKey });
     }
+  }
+
+  if (sdkInputsSeen > 0 && found.size === 0) {
+    throw new Error(
+      `[build:package] ${String(sdkInputsSeen)} MCP SDK dist file(s) are bundled but none lists an inlined package; the marker format probably changed, so their notices cannot be attributed`,
+    );
   }
 
   const components = [];
@@ -603,7 +623,7 @@ function stageThirdPartyLicensesAndNotices({
     }
     if (comp.inlinedIn === true) {
       lines.push(
-        "- Inlined into the `@modelcontextprotocol/server` and `@modelcontextprotocol/core` dist files that are bundled (no separate package in the bundle)",
+        "- Inlined into the `@modelcontextprotocol/server` dist files that are bundled (no separate package in the bundle)",
       );
       if (comp.licenseTextFromVersion.length > 0) {
         lines.push(`- License text taken from the installed ${comp.name} ${comp.licenseTextFromVersion} package`);
