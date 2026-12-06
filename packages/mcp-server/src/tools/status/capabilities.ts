@@ -1,4 +1,3 @@
-import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
 import { DEFAULT_INDEXED_ADAPTERS } from "../../composition/index.js";
@@ -6,6 +5,13 @@ import { buildEnvelope, type Envelope } from "../../envelope.js";
 import { CausorynToolError } from "../../errors.js";
 import { SCHEMA_VERSION, SERVER_NAME, SERVER_VERSION, TOOL_NAMES } from "../../version.js";
 import type { ServiceDeps } from "../shared/service-deps.js";
+
+/**
+ * The protocol revision this server reports in `data.protocol.revision`. It is a
+ * fixed value of Causoryn's own, not the SDK's: the SDK's constant moves with the
+ * SDK version, and the envelope bytes must not.
+ */
+export const PROTOCOL_REVISION_REPORTED = "2025-11-25";
 
 export const GetCapabilitiesInputSchema = z.strictObject({
   workspace: z.string().min(1).optional(),
@@ -74,7 +80,7 @@ export function getCapabilities(
         version: SERVER_VERSION,
         schemaVersion: SCHEMA_VERSION,
       },
-      protocol: { revision: LATEST_PROTOCOL_VERSION },
+      protocol: { revision: PROTOCOL_REVISION_REPORTED },
       adapters: DEFAULT_INDEXED_ADAPTERS.map((adapter) => ({
         language: adapter.language,
         analyzerId: adapter.analyzerId,
