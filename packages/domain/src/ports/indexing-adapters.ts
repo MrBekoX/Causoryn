@@ -3,6 +3,10 @@ import type {
   SnapshotEvidenceInput,
   SnapshotNodeInput,
 } from "../snapshot.js";
+import type { ContractIndexingPort } from "./contract-indexing.js";
+import type { AdapterDiagnostic } from "./diagnostic.js";
+
+export type { AdapterDiagnostic } from "./diagnostic.js";
 
 /**
  * Pure TypeScript language-adapter ports and DTOs (ADR-014 Ring 0).
@@ -26,14 +30,6 @@ export interface IndexedAdapterInfo {
   readonly version: string;
   readonly levels: IndexedAdapterLevels;
   readonly source: string;
-}
-
-/** Per-file diagnostic produced by any language adapter. */
-export interface AdapterDiagnostic {
-  readonly relativePath: string;
-  readonly code: string;
-  readonly message: string;
-  readonly line: number;
 }
 
 /** Shared source-file input DTO (`{ path, content }`) for sidecar adapters. */
@@ -289,4 +285,6 @@ export interface IndexingAdaptersPort {
   readonly python: PythonAdapterPort;
   readonly go: GoAdapterPort;
   readonly rust: RustAdapterPort;
+  /** Index-time contract discovery (WP7b): contract nodes and PRODUCES/CONSUMES edges. */
+  readonly contracts: ContractIndexingPort;
 }
