@@ -5,6 +5,7 @@ import {
   isPreviousFingerprintCurrent,
   type AdapterDispatchContext,
 } from "./adapter-dispatch.js";
+import type { BuildInputFile } from "./build-inputs.js";
 import { BuildLeaseCoordinator } from "./build-lease.js";
 import {
   DEFAULT_BUILD_LEASE_HEARTBEAT_MS,
@@ -123,6 +124,8 @@ export class IndexService {
   private readonly inventorySource: InventorySource | undefined;
   /** Internal override of the module layer's bounds (see `IndexServiceOptions`). */
   private readonly moduleLayer: ModuleLayerSettings;
+  /** Build files of an analyzed commit (undefined: the analyzers read the working tree). */
+  private readonly buildInputs: readonly BuildInputFile[] | undefined;
 
   constructor(options: IndexServiceOptions) {
     this.workspaceId = options.workspaceId;
@@ -140,6 +143,13 @@ export class IndexService {
     this.rawRustOptions = options.rust;
     this.inventorySource = options.inventorySource;
     this.moduleLayer = { limits: options.moduleLayerLimits, enabled: options.moduleLayer !== false };
+    this.buildInputs = options.buildInputs;
+    if (this.buildInputs !== undefined && this.inventorySource === undefined) {
+      throw new IndexingError(
+        "indexing/internal",
+        "buildInputs describe the build files of an injected inventory (a commit analysis); they need an inventorySource",
+      );
+    }
 
     const leaseTtlMs =
       options.leaseTtlMs !== undefined &&
@@ -195,6 +205,7 @@ export class IndexService {
       rustSettings: resolvedAdapters.rustSettings,
       hasExplicitRustWorkerDir: resolvedAdapters.hasExplicitRustWorkerDir,
       analyzeCSharpFn: resolvedAdapters.analyzeCSharpFn,
+      ...(this.buildInputs === undefined ? {} : { buildInputs: this.buildInputs }),
     };
 
     this.leaseCoordinator = new BuildLeaseCoordinator({
@@ -466,7 +477,12 @@ export class IndexService {
       return claim.result;
     }
     try {
-      if (latestMeta !== undefined && !degradedSyncSnapshot && !fingerprintStale) {
+      if (
+        latestMeta !== undefined &&
+        !degradedSyncSnapshot &&
+        !fingerprintStale &&
+        this.buildInputs === undefined
+      ) {
         const incremental = await tryRunIncrementalPipelineAsync({
           dispatch: this.dispatch,
           publisher: this.publisher,

@@ -306,7 +306,9 @@ function isAnalysisResult(value: unknown): value is InventoryAnalysisResult {
     (record.state === "ready" || record.state === "partial") &&
     typeof record.analyzerFingerprint === "string" &&
     typeof record.fileCount === "number" &&
-    typeof record.warningCount === "number"
+    typeof record.warningCount === "number" &&
+    Array.isArray(record.buildInputNotes) &&
+    record.buildInputNotes.every((note) => typeof note === "string")
   );
 }
 

@@ -31,8 +31,7 @@
  * Determinism: source paths, projects and directives are processed in ordinal
  * order; warnings are emitted in that order.
  */
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { join, posix as pathPosix } from "node:path";
+import { posix as pathPosix } from "node:path";
 import {
   ASSEMBLY_NAME_PATTERN,
   collectItems,
@@ -43,12 +42,10 @@ import {
 } from "./msbuild-eval.js";
 import { MsbuildXmlError, parseMsbuildXml } from "./msbuild-xml.js";
 import {
-  isInsideRealDir,
-  isLinkFreeBelow,
-  isSamePath,
-  readBoundedFileNoFollow,
-  resolveSafeRealRoot,
-} from "./safe-fs.js";
+  createDiskProjectFileSource,
+  findNearestPropsFile,
+  type ProjectFileSource,
+} from "./project-file-source.js";
 import { resolveProjectGlobalUsings } from "./sdk-global-usings.js";
 import {
   MAX_CSHARP_PROJECTS,
@@ -58,63 +55,15 @@ import {
   type CSharpProjectSpec,
 } from "./types.js";
 
-const PROJECT_EXTENSION = ".csproj";
-const DIRECTORY_BUILD_PROPS = "Directory.Build.props";
 const MAX_DIRECTORY_PROBES = 20_000;
 
-/* ------------------------------------------------------------------ */
-/* File discovery (read-only, inside the workspace root)               */
-/* ------------------------------------------------------------------ */
-
-function absoluteOf(realRoot: string, relativePosix: string): string {
-  return relativePosix.length === 0 ? realRoot : join(realRoot, ...relativePosix.split("/"));
-}
-
-/**
- * A real directory under the root reached without any symbolic link: the leaf
- * is no link, and its real path equals the lexical path below the real root,
- * so no intermediate component is a link either.
- */
-function isSafeDirectory(realRoot: string, relativeDir: string): boolean {
-  const absolute = absoluteOf(realRoot, relativeDir);
-  // Every component is inspected without following links before realpath runs.
-  if (!isLinkFreeBelow(realRoot, absolute, "directory")) return false;
-  try {
-    const stat = lstatSync(absolute);
-    if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
-    const real = realpathSync(absolute);
-    return isInsideRealDir(realRoot, real) && isSamePath(real, absolute);
-  } catch {
-    return false;
-  }
-}
-
-/** `missing` when nothing is there; `unsafe` for a link or a non-regular file. */
-function regularFileState(absolute: string): "file" | "missing" | "unsafe" {
-  try {
-    const stat = lstatSync(absolute);
-    return !stat.isSymbolicLink() && stat.isFile() ? "file" : "unsafe";
-  } catch {
-    return "missing";
-  }
-}
-
-function isRegularFile(absolute: string): boolean {
-  try {
-    const stat = lstatSync(absolute);
-    return !stat.isSymbolicLink() && stat.isFile();
-  } catch {
-    return false;
-  }
-}
-
 function readProjectFile(
-  realRoot: string,
+  source: ProjectFileSource,
   relativePath: string,
   label: string,
   warnings: string[],
 ): ParsedFile | null {
-  const content = readBoundedFileNoFollow(absoluteOf(realRoot, relativePath), realRoot, MAX_PROJECT_FILE_BYTES);
+  const content = source.readText(relativePath, MAX_PROJECT_FILE_BYTES);
   if (content === null) {
     warnings.push(
       `${label}: ${relativePath} could not be read safely (missing, a symbolic link, outside the workspace or larger than ${String(MAX_PROJECT_FILE_BYTES)} bytes); its settings were not modeled`,
@@ -143,9 +92,22 @@ export function resolveCSharpProjects(
   rootDir: string,
   sourcePaths: readonly string[],
 ): CSharpProjectDiscoveryResult {
+  const source = createDiskProjectFileSource(rootDir);
+  if (source === null) return { projects: [], warnings: [] };
+  return resolveCSharpProjectsFrom(source, sourcePaths);
+}
+
+/**
+ * Same model over any {@link ProjectFileSource}: the working tree on disk
+ * (resolveCSharpProjects) or the files of a git commit held in memory
+ * (createMemoryProjectFileSource).
+ */
+export function resolveCSharpProjectsFrom(
+  source: ProjectFileSource,
+  sourcePaths: readonly string[],
+): CSharpProjectDiscoveryResult {
   const warnings: string[] = [];
-  const realRoot = resolveSafeRealRoot(rootDir);
-  if (realRoot === null || sourcePaths.length === 0) {
+  if (sourcePaths.length === 0) {
     return { projects: [], warnings };
   }
 
@@ -167,29 +129,14 @@ export function resolveCSharpProjects(
     }
     probes += 1;
     let found: string | null = null;
-    if (isSafeDirectory(realRoot, relativeDir)) {
-      let names: string[] = [];
-      try {
-        names = readdirSync(absoluteOf(realRoot, relativeDir));
-      } catch {
-        names = [];
-      }
-      const candidates = names
-        .filter(
-          (name) =>
-            name.length > PROJECT_EXTENSION.length &&
-            name.toLowerCase().endsWith(PROJECT_EXTENSION) &&
-            isRegularFile(join(absoluteOf(realRoot, relativeDir), name)),
-        )
-        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-      const first = candidates[0];
-      if (first !== undefined) {
-        found = relativeDir.length === 0 ? first : `${relativeDir}/${first}`;
-        if (candidates.length > 1) {
-          warnings.push(
-            `C# project discovery: '${relativeDir.length === 0 ? "." : snippet(relativeDir)}' contains ${String(candidates.length)} project files; '${snippet(first)}' owns its sources and the others were ignored`,
-          );
-        }
+    const candidates = source.listProjectFiles(relativeDir);
+    const first = candidates === "unsafe" ? undefined : candidates[0];
+    if (candidates !== "unsafe" && first !== undefined) {
+      found = relativeDir.length === 0 ? first : `${relativeDir}/${first}`;
+      if (candidates.length > 1) {
+        warnings.push(
+          `C# project discovery: '${relativeDir.length === 0 ? "." : snippet(relativeDir)}' contains ${String(candidates.length)} project files; '${snippet(first)}' owns its sources and the others were ignored`,
+        );
       }
     }
     projectInDirectory.set(relativeDir, found);
@@ -234,37 +181,28 @@ export function resolveCSharpProjects(
   for (const projectPath of projectPaths) {
     const label = `C# project '${projectPath}'`;
     const projectDir = pathPosix.dirname(projectPath);
-    const parsedProject = readProjectFile(realRoot, projectPath, label, warnings);
+    const parsedProject = readProjectFile(source, projectPath, label, warnings);
     if (parsedProject === null) {
       projects.push({ path: projectPath, globalUsings: [], projectReferences: [] });
       continue;
     }
 
     // Nearest Directory.Build.props between the project directory and the root
-    // (inclusive). MSBuild stops at the nearest one, so an unsafe nearest file
-    // (a link, a directory, an unsafe parent) stops the search with a warning
-    // instead of silently falling back to a farther ancestor's props.
+    // (inclusive); an unsafe nearest file stops the search with a warning.
     let propsFile: ParsedFile | null = null;
-    let cursor = projectDir;
-    for (;;) {
-      const relativeDir = cursor === "." ? "" : cursor;
-      const candidate = relativeDir.length === 0 ? DIRECTORY_BUILD_PROPS : `${relativeDir}/${DIRECTORY_BUILD_PROPS}`;
-      const state = regularFileState(absoluteOf(realRoot, candidate));
-      if (state !== "missing") {
-        if (state === "unsafe" || !isSafeDirectory(realRoot, relativeDir)) {
-          warnings.push(
-            `${label}: ${candidate} is not a regular file reached without symbolic links; it was not read and its settings were not modeled`,
-          );
-          break;
-        }
-        if (!parsedProps.has(candidate)) {
-          parsedProps.set(candidate, readProjectFile(realRoot, candidate, `C# props '${candidate}'`, warnings));
-        }
-        propsFile = parsedProps.get(candidate) ?? null;
-        break;
+    const nearestProps = findNearestPropsFile(source, projectDir);
+    if (nearestProps?.state === "unsafe") {
+      warnings.push(
+        `${label}: ${nearestProps.path} is not a regular file reached without symbolic links; it was not read and its settings were not modeled`,
+      );
+    } else if (nearestProps !== null) {
+      if (!parsedProps.has(nearestProps.path)) {
+        parsedProps.set(
+          nearestProps.path,
+          readProjectFile(source, nearestProps.path, `C# props '${nearestProps.path}'`, warnings),
+        );
       }
-      if (relativeDir.length === 0) break;
-      cursor = pathPosix.dirname(cursor);
+      propsFile = parsedProps.get(nearestProps.path) ?? null;
     }
 
     const properties = new Map<string, string>();

@@ -86,6 +86,17 @@ export type {
   RustIndexOptions,
 } from "./index-service.js";
 export {
+  buildInputNotesOf,
+  isBuildInputPath,
+  isCSharpBuildInputPath,
+  isPackageManifestPath,
+  MAX_BUILD_INPUT_NOTE_CHARS,
+  MAX_BUILD_INPUT_NOTES,
+  selectCSharpBuildInputPaths,
+} from "./build-inputs.js";
+export type { BuildInputFile } from "./build-inputs.js";
+export { isCSharpSourcePath, isTypeScriptSourcePath } from "./inventory-planner.js";
+export {
   runIndexWorkerTask,
   runInventoryAnalysisTask,
   startIndexWorker,

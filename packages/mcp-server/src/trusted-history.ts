@@ -23,6 +23,7 @@ import { currentCallSignal, throwIfCallCancelled } from "./call-scope.js";
 import {
   acquireHistoryAnalysisSlot,
   analyzeCommitContentSet,
+  buildInputNoteDetails,
   COMMIT_ANALYSIS_NOTE,
   describeCommitAnalysisFailure,
   HISTORY_ANALYSIS_BUDGET_ENV,
@@ -234,6 +235,7 @@ function analyzedPointNote(
       `${String(result.analysis.skippedFiles)} file(s) of the commit were not analyzed (above maxFileBytes, an unusable git path, a path the working tree leads through a link or a refused name, or a path the ignore rules could not decide within their work budget)`,
     );
   }
+  details.push(...buildInputNoteDetails(result.analysis.buildInputNotes));
   if (result.notCachedReason !== undefined) details.push(`not cached: ${result.notCachedReason}`);
   const suffix = details.length === 0 ? "" : `; ${details.join("; ")}`;
   return `'${ref}' (commit ${commitSha.slice(0, 12)}) ${COMMIT_ANALYSIS_NOTE}${suffix}`;
@@ -503,7 +505,7 @@ export function createTrustedHistorySources(
             kind: "analyzed",
             analysis,
             fromCache: false,
-            notCachedReason: "the history cache could not be written (see the server log)",
+            notCachedReason: cache.unavailableReason() ?? "the history cache could not be written (see the server log)",
           };
     } finally {
       if (slot.heldUntil === undefined) release();

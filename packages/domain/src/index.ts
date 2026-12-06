@@ -164,6 +164,7 @@ export type {
   WikiOutputDecision,
   WikiOutputDeny,
 } from "./ports/io-ports.js";
+export { BUILD_INPUT_NOTE_PREFIX } from "./ports/indexing-adapters.js";
 export type {
   AdapterDiagnostic,
   AdapterLanguage,

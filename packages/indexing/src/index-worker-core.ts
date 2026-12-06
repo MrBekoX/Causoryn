@@ -10,6 +10,7 @@ import {
 } from "@causoryn/graph";
 import { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
+import { buildInputNotesOf } from "./build-inputs.js";
 import { IndexingError } from "./errors.js";
 import {
   IndexService,
@@ -203,6 +204,7 @@ export async function runInventoryAnalysisTask(
     inventorySource: () => Promise.resolve(task.entries),
     // The content set below never carries the derived layer; the layer must not decide the state.
     moduleLayer: false,
+    ...(task.buildInputs === undefined ? {} : { buildInputs: task.buildInputs }),
   });
   const run = await service.runIndexAsync(
     task.rootPath,
@@ -214,6 +216,7 @@ export async function runInventoryAnalysisTask(
     analyzerFingerprint: run.snapshot.meta.analyzerFingerprint,
     fileCount: run.fileCount,
     warningCount: run.warnings.length,
+    buildInputNotes: task.buildInputs === undefined ? [] : buildInputNotesOf(run.warnings),
   };
 }
 

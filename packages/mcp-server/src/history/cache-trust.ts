@@ -3,9 +3,14 @@ import { open, realpath, type FileHandle } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { canonicalJson, sha256Hex, utf8Encode, type JsonValue } from "@causoryn/domain";
+import { BUILD_INPUT_NOTE_PREFIX, canonicalJson, sha256Hex, utf8Encode, type JsonValue } from "@causoryn/domain";
 import { describeManifestShapeError, type CompareContentSet } from "@causoryn/graph";
-import { ANALYZER_FINGERPRINT_SCHEMA_VERSION, INDEXING_VERSION } from "@causoryn/indexing";
+import {
+  ANALYZER_FINGERPRINT_SCHEMA_VERSION,
+  INDEXING_VERSION,
+  MAX_BUILD_INPUT_NOTE_CHARS,
+  MAX_BUILD_INPUT_NOTES,
+} from "@causoryn/indexing";
 import { isUncOrDevicePath } from "@causoryn/workspace";
 
 import type { ServiceDeps } from "../tools/shared/service-deps.js";
@@ -13,8 +18,13 @@ import { SERVER_VERSION } from "../version.js";
 import { WORKER_LANGUAGES, type CommitContentAnalysis } from "./types.js";
 
 export const HISTORY_CACHE_FORMAT = "causoryn-history-commit-analysis";
-/** 2: entries carry `sourceIdentity`; the key covers the workspace root. */
-export const HISTORY_CACHE_FORMAT_VERSION = 2;
+/**
+ * 2: entries carry `sourceIdentity`; the key covers the workspace root.
+ * 3: entries carry `buildInputNotes`; the key covers the restore state of the
+ * working tree (an analysis reads project files from the commit and uses the
+ * restore outputs only where they match it).
+ */
+export const HISTORY_CACHE_FORMAT_VERSION = 3;
 export const HISTORY_DIR_NAME = "history";
 /** Upper bound for one cache entry (read and write). */
 export const MAX_HISTORY_CACHE_ENTRY_BYTES = 256 * 1024 * 1024;
@@ -36,6 +46,7 @@ export interface HistoryCacheEntry {
   readonly fileCount: number;
   readonly skippedFiles: number;
   readonly degradedWorkers: readonly string[];
+  readonly buildInputNotes: readonly string[];
   readonly contentSet: CompareContentSet;
 }
 
@@ -123,8 +134,17 @@ export function historySourceIdentity(workspaceId: string, canonicalRoot: string
   return sha256Hex(utf8Encode(canonicalJson(input)));
 }
 
-/** Cache key: versions, analyzer fingerprint schema, source identity and the rules that shape the inventory. */
-export function historyCacheKey(deps: ServiceDeps, workspaceId: string, sourceIdentity: string): string {
+/**
+ * Cache key: versions, analyzer fingerprint schema, source identity, the rules
+ * that shape the inventory and the restore state of the working tree (the
+ * NuGet restore outputs a C# analysis may use; see fingerprintRestoreOutputs).
+ */
+export function historyCacheKey(
+  deps: ServiceDeps,
+  workspaceId: string,
+  sourceIdentity: string,
+  restoreFingerprint: string,
+): string {
   const policy = deps.policy.config;
   const input: JsonValue = {
     format: HISTORY_CACHE_FORMAT,
@@ -134,6 +154,7 @@ export function historyCacheKey(deps: ServiceDeps, workspaceId: string, sourceId
     analyzerFingerprintSchema: ANALYZER_FINGERPRINT_SCHEMA_VERSION,
     workspaceId,
     sourceIdentity,
+    restoreFingerprint,
     maxFiles: deps.config.index.maxFiles,
     ignore: [...policy.ignore],
     extraIgnore: [...policy.extraIgnore],
@@ -187,6 +208,17 @@ export function parseHistoryCacheEntry(
   ) {
     return "invalid degraded worker list";
   }
+  const buildInputNotes = entry.buildInputNotes;
+  if (
+    !Array.isArray(buildInputNotes) ||
+    buildInputNotes.length > MAX_BUILD_INPUT_NOTES ||
+    !buildInputNotes.every(
+      (note) =>
+        typeof note === "string" && note.startsWith(BUILD_INPUT_NOTE_PREFIX) && note.length <= MAX_BUILD_INPUT_NOTE_CHARS,
+    )
+  ) {
+    return "invalid build input notes";
+  }
   const shapeError = describeManifestShapeError(entry.contentSet);
   if (shapeError !== null) return `invalid content set: ${shapeError}`;
   return {
@@ -195,6 +227,7 @@ export function parseHistoryCacheEntry(
     fileCount: entry.fileCount,
     skippedFiles: entry.skippedFiles,
     degradedWorkers: degradedWorkers as string[],
+    buildInputNotes: buildInputNotes as string[],
   };
 }
 

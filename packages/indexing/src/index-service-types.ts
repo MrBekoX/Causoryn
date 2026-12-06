@@ -14,6 +14,7 @@ import type {
 } from "@causoryn/domain/ports";
 import type { WorkspaceAccessPolicy, WorkspacePolicyConfig } from "@causoryn/workspace";
 
+import type { BuildInputFile } from "./build-inputs.js";
 import type { InventoryEntry } from "./inventory.js";
 import type { ModuleLayerLimits } from "./module-layer.js";
 
@@ -170,6 +171,14 @@ export interface IndexServiceOptions {
    * service with an injected source, and `getWorkerConfig()` returns undefined.
    */
   readonly inventorySource?: InventorySource;
+  /**
+   * Build/project files of the analyzed commit (see `BuildInputFile`). When
+   * present (an empty list counts) the C# adapter builds its project model
+   * from them and the TypeScript adapter reads workspace manifests from them,
+   * instead of either reading the working tree under the root. Requires
+   * `inventorySource` (a commit analysis); absent: normal indexing.
+   */
+  readonly buildInputs?: readonly BuildInputFile[];
   /**
    * Cancellation check of the job this service runs (an index job worker: its
    * job manager's shared cancel flag). It is read synchronously right before

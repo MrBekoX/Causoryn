@@ -2,7 +2,16 @@ export {
   analyzeCSharpWorkspace,
   discoverNugetReferenceDirs,
 } from "./analyzer.js";
-export { resolveCSharpProjects } from "./project-model.js";
+export type { CommitBuildInputsField } from "./build-inputs.js";
+export { resolveCSharpProjects, resolveCSharpProjectsFrom } from "./project-model.js";
+export { declaredInputsOf, normalizeNuGetVersion, type DeclaredProjectInputs } from "./package-references.js";
+export { discoverCommitNugetReferenceDirs, fingerprintRestoreOutputs } from "./nuget-restore-match.js";
+export {
+  createDiskProjectFileSource,
+  createMemoryProjectFileSource,
+  type InMemoryProjectFile,
+  type ProjectFileSource,
+} from "./project-file-source.js";
 export { trustedNugetPackageRoots, type NugetTrustOptions, type TrustedNugetRoot } from "./nuget-roots.js";
 export {
   CSHARP_ROSLYN_ADAPTER_ID,

@@ -46,7 +46,7 @@ const MAX_SNIPPET_CHARS = 160;
 /* XML helpers                                                         */
 /* ------------------------------------------------------------------ */
 
-function attribute(element: XmlElement, name: string): string | undefined {
+export function attribute(element: XmlElement, name: string): string | undefined {
   const wanted = name.toLowerCase();
   for (const [key, value] of element.attributes) {
     if (key.toLowerCase() === wanted) return value;
@@ -54,12 +54,12 @@ function attribute(element: XmlElement, name: string): string | undefined {
   return undefined;
 }
 
-function childrenNamed(element: XmlElement, name: string): XmlElement[] {
+export function childrenNamed(element: XmlElement, name: string): XmlElement[] {
   const wanted = name.toLowerCase();
   return element.children.filter((child) => child.name.toLowerCase() === wanted);
 }
 
-function conditionOf(element: XmlElement): string | null {
+export function conditionOf(element: XmlElement): string | null {
   const raw = attribute(element, "Condition");
   if (raw === undefined) return null;
   const trimmed = raw.trim();
@@ -72,7 +72,7 @@ export function snippet(value: string): string {
   return flat.length > MAX_SNIPPET_CHARS ? `${flat.slice(0, MAX_SNIPPET_CHARS)}...` : flat;
 }
 
-function isUnevaluated(value: string): boolean {
+export function isUnevaluated(value: string): boolean {
   return value.includes("$(") || value.includes("@(") || value.includes("%(");
 }
 

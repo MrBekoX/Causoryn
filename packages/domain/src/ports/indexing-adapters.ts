@@ -108,12 +108,27 @@ export interface CSharpAdapterPortOptions {
   readonly responseMaxChars?: number;
 }
 
+/**
+ * Prefix of the warnings that say a build/project input of a commit analysis
+ * was degraded (history tools): the stable marker the indexing worker uses to
+ * pick them out of the run warnings and the history envelope note shows.
+ */
+export const BUILD_INPUT_NOTE_PREFIX = "build inputs: ";
+
 export interface AnalyzeCSharpWorkspacePortInput {
   readonly workspaceId: string;
   readonly files: readonly AdapterSourceFile[];
   readonly rootDir?: string;
   readonly referenceDirs?: readonly string[];
   readonly options?: CSharpAdapterPortOptions;
+  /**
+   * Build files (`*.csproj`, `Directory.Build.props`) of the analyzed commit,
+   * workspace-relative. When present the project model is built from them
+   * instead of the working tree under `rootDir`, and the working tree's NuGet
+   * restore output is used only when it matches them (history commit analysis).
+   * Absent: the working tree is read (normal indexing).
+   */
+  readonly buildInputs?: readonly AdapterRelativeSourceFile[];
 }
 
 export interface CSharpAdapterPortResult {
