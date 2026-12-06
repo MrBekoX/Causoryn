@@ -28,6 +28,18 @@ const STRUCTURAL_NO_DATA_DETAIL: Partial<Record<WikiPageKind, string>> = {
   onboarding: "the onboarding learning path is produced by a separate engine",
 };
 
+/**
+ * WP7b: no_data reasons of the three categories fed by the contract index. They are used only
+ * when the page really has no data; the generic text covers every other category.
+ */
+const CONTRACT_INDEX_NO_DATA_DETAIL: Partial<Record<WikiPageKind, string>> = {
+  event:
+    "no event contract or event/topic node in this snapshot (no AsyncAPI spec produced an event contract)",
+  data: "no SQL schema or table node in this snapshot (no SQL spec produced a schema contract)",
+  contract:
+    "no contract node in this snapshot (no OpenAPI, AsyncAPI, SQL, JSON Schema, Protobuf or GraphQL spec produced a contract)",
+};
+
 export const CONTRACT_NODE_KINDS: readonly string[] = [
   "ApiContract",
   "EventContract",
@@ -43,6 +55,13 @@ export const CONTRACT_NODE_KINDS: readonly string[] = [
 /** component/symbol sayfaları için sabit üst sınır (WP4 / B12; kenar derecesine göre seçilir). */
 export const WIKI_COMPONENT_PAGE_LIMIT = 300;
 export const WIKI_SYMBOL_PAGE_LIMIT = 300;
+/** event/data/contract sayfaları için sabit üst sınır (WP7b; indeksli sözleşmeler). */
+export const WIKI_CONTRACT_PAGE_LIMIT = 300;
+
+/** Veri sayfası olan sözleşme: yalnızca SQL şemaları (tablo); diğer şemalar contract sayfasında kalır. */
+export function isSqlSchemaContract(node: GraphNode): boolean {
+  return node.kind === "SchemaContract" && node.attributes["sourceKind"] === "sql";
+}
 
 export const WIKI_CHILD_PAGE_SOURCES: readonly {
   readonly categoryKey: string;
@@ -50,6 +69,14 @@ export const WIKI_CHILD_PAGE_SOURCES: readonly {
   readonly pageKind: WikiPageKind;
   /** Verilirse en fazla bu kadar sayfa üretilir (derece sıralı, deterministik). */
   readonly maxPages?: number;
+  /**
+   * Verilirse `maxPages` yalnızca bu kind'lara uygulanır; diğer kind'lar sınırsız kalır
+   * (WP7b: Event/Topic/Queue ve Table sayfaları önceki davranışını korur, yalnızca indeksli
+   * sözleşme node'ları sınırlanır). Verilmezse sınır `kinds`'ın tamamına uygulanır.
+   */
+  readonly cappedKinds?: readonly string[];
+  /** Verilirse yalnızca bu koşulu sağlayan node'lar sayfa alır (kind eşleşmesine ek). */
+  readonly accepts?: (node: GraphNode) => boolean;
 }[] = [
   { categoryKey: "projects-modules", kinds: ["Module"], pageKind: "module" },
   {
@@ -65,12 +92,26 @@ export const WIKI_CHILD_PAGE_SOURCES: readonly {
     maxPages: WIKI_SYMBOL_PAGE_LIMIT,
   },
   { categoryKey: "apis-entry-points", kinds: ["Endpoint"], pageKind: "api" },
-  { categoryKey: "events-integrations", kinds: ["Event", "Topic", "Queue"], pageKind: "event" },
-  { categoryKey: "data-schemas", kinds: ["Table"], pageKind: "data" },
+  {
+    categoryKey: "events-integrations",
+    kinds: ["Event", "Topic", "Queue", "EventContract"],
+    pageKind: "event",
+    maxPages: WIKI_CONTRACT_PAGE_LIMIT,
+    cappedKinds: ["EventContract"],
+  },
+  {
+    categoryKey: "data-schemas",
+    kinds: ["Table", "SchemaContract"],
+    pageKind: "data",
+    maxPages: WIKI_CONTRACT_PAGE_LIMIT,
+    cappedKinds: ["SchemaContract"],
+    accepts: (node) => node.kind !== "SchemaContract" || isSqlSchemaContract(node),
+  },
   {
     categoryKey: "contracts-policies",
     kinds: CONTRACT_NODE_KINDS,
     pageKind: "contract",
+    maxPages: WIKI_CONTRACT_PAGE_LIMIT,
   },
 ];
 
@@ -303,6 +344,15 @@ export function sortedNodesOfKind(
     .sort((a, b) => byString(a.qualifiedName, b.qualifiedName));
 }
 
+/** Bir alt sayfa kaynağının node'ları (kind + varsa `accepts` süzgeci; qualifiedName sıralı). */
+export function sourceNodes(
+  graph: SnapshotGraph,
+  source: (typeof WIKI_CHILD_PAGE_SOURCES)[number],
+): GraphNode[] {
+  const nodes = sortedNodesOfKind(graph, source.kinds);
+  return source.accepts === undefined ? nodes : nodes.filter(source.accepts);
+}
+
 export function edgesOfKind(
   ctx: WikiBuildContext,
   kinds: readonly string[],
@@ -394,7 +444,10 @@ export function materializeWikiPage(draftInput: {
   const coverageStatus = draftInput.coverageOverride ?? summaryStatus;
   const detail =
     draftInput.coverageDetail ??
-    (coverageStatus === "no_data" ? "no graph data for this category (no_data is not filled in)" : undefined);
+    (coverageStatus === "no_data"
+      ? ((draftInput.parentId === null ? CONTRACT_INDEX_NO_DATA_DETAIL[draftInput.kind] : undefined) ??
+        "no graph data for this category (no_data is not filled in)")
+      : undefined);
   const page: WikiPage = {
     id: draftInput.pageId,
     wikiSnapshotId: draftInput.wikiSnapshotId,

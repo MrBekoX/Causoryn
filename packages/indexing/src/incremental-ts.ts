@@ -2,6 +2,7 @@ import type { GraphNode } from "@causoryn/domain";
 import type { IndexingAdaptersPort, PublishableState } from "@causoryn/domain/ports";
 
 import type { BuildPublisher } from "./build-publisher.js";
+import { runContractLayer } from "./contract-layer.js";
 import {
   mergeFileFactOutputs,
   parseFileFactPayload,
@@ -273,6 +274,19 @@ export function tryRunSyncTsIncremental(input: {
   });
   if (tsOutcome === undefined) return undefined;
 
+  // Index-time contract discovery (WP7b): derived from the inventory and the merged TS nodes.
+  /** Diagnostics without a file (the contract layer's truncation), charged to their producer. */
+  const pathlessByLanguage = new Map<string, number>();
+  const contractOutput = runContractLayer(
+    {
+      contracts: adapters.contracts,
+      workspaceId: publisher.workspaceId,
+      entries: prepared.entries,
+      nodeSets: [tsOutcome.output.nodes],
+    },
+    { warnings, diagnostics, pathlessByLanguage },
+  );
+
   const contentHashByPath = new Map<string, string>(
     prepared.entries.map((entry) => [entry.relativePath, entry.contentHash]),
   );
@@ -309,6 +323,17 @@ export function tryRunSyncTsIncremental(input: {
           contentHashByPath,
           nodeByKey,
         );
+        if (contractOutput !== undefined) {
+          addAdapterGraph(
+            publisher.repository,
+            publisher.workspaceId,
+            opened.buildId,
+            opened.workspaceNode,
+            contractOutput,
+            contentHashByPath,
+            nodeByKey,
+          );
+        }
       });
       const currentLangPaths = new Set(
         prepared.tsEntries.map((entry) => entry.relativePath),
@@ -317,6 +342,7 @@ export function tryRunSyncTsIncremental(input: {
         currentLangPaths,
         [tsOutcome.updatedFacts],
         diagnostics,
+        pathlessByLanguage,
       );
     } catch (error) {
       publisher.failBuild(opened.buildId, error);

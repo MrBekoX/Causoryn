@@ -1,5 +1,6 @@
 import {
   EDGE_KIND_SET,
+  preferCodeNodes,
   type GraphEdge,
   type GraphNode,
   type SnapshotGraph,
@@ -189,7 +190,8 @@ export function analyzeImpact(
       });
       continue;
     }
-    const byName = snapshot.nodes.filter((node) => node.qualifiedName === target);
+    // A contract node (an operationId, a message name) never competes with a code symbol of the same name.
+    const byName = preferCodeNodes(snapshot.nodes.filter((node) => node.qualifiedName === target));
     if (byName.length === 1) {
       const node = byName[0] as GraphNode;
       targets.push({ nodeId: node.id, kind: node.kind, qualifiedName: node.qualifiedName });

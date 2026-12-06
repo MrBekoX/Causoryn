@@ -41,15 +41,55 @@ interface SqlStatement {
   readonly endLine: number;
 }
 
+/**
+ * Tablo başına en çok bu kadar kolon tutulur (WP7b inceleme SEC-2): 1 MiB'lık bir migration
+ * geçmişi (`ALTER TABLE t ADD COLUMN ...` yüz binlerce kez) tek tabloya sınırsız kolon
+ * yığamaz. Aşan kolonlar sayılır ve tek bir `contracts/sql-columns-capped` notuyla bildirilir;
+ * tablo `partial` olur.
+ */
+export const MAX_SQL_PROPERTIES_PER_TABLE = 10_000;
+
+/**
+ * Tablo kurulum durumu. `properties` tarama boyunca YALNIZCA sona eklenir (her ifade O(1)
+ * amortize); eski sürümün her ifadede tüm diziyi kopyalaması O(n²) idi.
+ */
 interface TableBuild {
   readonly name: string;
-  readonly properties: readonly ContractProperty[];
+  readonly properties: ContractProperty[];
   readonly firstEvidenceLine: number;
-  readonly lastEvidenceLine: number;
+  lastEvidenceLine: number;
   /** CREATE TABLE gövdesi bu dosyada görüldü mü. */
-  readonly sawCreate: boolean;
+  sawCreate: boolean;
   /** Tabloya düşen DROP/RENAME değişim sayısı (certainty düşürür). */
-  readonly degradations: number;
+  degradations: number;
+  /** Tablo başına kolon sınırını aşıp atılan kolon sayısı. */
+  droppedProperties: number;
+  /** Sınırı ilk aşan ifadenin satırı (nota konum verir). */
+  firstDroppedLine: number | undefined;
+}
+
+function newTableBuild(name: string, statement: SqlStatement): TableBuild {
+  return {
+    name,
+    properties: [],
+    firstEvidenceLine: statement.startLine,
+    lastEvidenceLine: statement.endLine,
+    sawCreate: false,
+    degradations: 0,
+    droppedProperties: 0,
+    firstDroppedLine: undefined,
+  };
+}
+
+function addColumns(build: TableBuild, columns: readonly ColumnParse[], statement: SqlStatement): void {
+  for (const column of columns) {
+    if (build.properties.length >= MAX_SQL_PROPERTIES_PER_TABLE) {
+      build.droppedProperties += 1;
+      build.firstDroppedLine ??= statement.startLine;
+      continue;
+    }
+    build.properties.push({ name: column.name, type: column.type, required: column.required });
+  }
 }
 
 /** `--` yorumunu satırdan çıkarır. */
@@ -249,35 +289,22 @@ export function discoverSqlContracts(
   const builds = new Map<string, TableBuild>();
   const diagnostics: ContractDiagnostic[] = [];
 
-  const touch = (table: string, statement: SqlStatement): void => {
+  /** The build of `table`, created on first sight (evidence starts at that statement). */
+  const touch = (table: string, statement: SqlStatement): TableBuild => {
     const existing = builds.get(table);
-    if (existing === undefined) {
-      builds.set(table, {
-        name: table,
-        properties: [],
-        firstEvidenceLine: statement.startLine,
-        lastEvidenceLine: statement.endLine,
-        sawCreate: false,
-        degradations: 0,
-      });
-    }
+    if (existing !== undefined) return existing;
+    const created = newTableBuild(table, statement);
+    builds.set(table, created);
+    return created;
   };
 
   for (const statement of splitStatements(text)) {
     const create = parseCreateTable(statement);
     if (create !== undefined) {
-      const existing = builds.get(create.name);
-      builds.set(create.name, {
-        name: create.name,
-        properties:
-          existing === undefined
-            ? [...create.columns]
-            : [...existing.properties, ...create.columns],
-        firstEvidenceLine: existing?.firstEvidenceLine ?? statement.startLine,
-        lastEvidenceLine: statement.endLine,
-        sawCreate: true,
-        degradations: existing?.degradations ?? 0,
-      });
+      const build = touch(create.name, statement);
+      addColumns(build, create.columns, statement);
+      build.lastEvidenceLine = statement.endLine;
+      build.sawCreate = true;
       continue;
     }
     if (/^\s*ALTER\s+TABLE\b/i.test(statement.text)) {
@@ -291,30 +318,14 @@ export function discoverSqlContracts(
       if (rest.length === 0) continue;
       const actions = parseAlterActions(rest);
       if (actions.addColumn !== undefined) {
-        const existing = builds.get(table) ?? {
-          name: table,
-          properties: [],
-          firstEvidenceLine: statement.startLine,
-          lastEvidenceLine: statement.startLine,
-          sawCreate: false,
-          degradations: 0,
-        };
-        builds.set(table, {
-          ...existing,
-          properties: [
-            ...existing.properties,
-            {
-              name: actions.addColumn.name,
-              type: actions.addColumn.type,
-              required: actions.addColumn.required,
-            },
-          ],
-          lastEvidenceLine: statement.endLine,
-        });
+        const build = touch(table, statement);
+        addColumns(build, [actions.addColumn], statement);
+        build.lastEvidenceLine = statement.endLine;
         continue;
       }
       if (actions.dropColumn !== undefined) {
-        touch(table, statement);
+        const build = touch(table, statement);
+        build.degradations += 1;
         diagnostics.push({
           relativePath,
           code: "contracts/sql-drop-column",
@@ -323,14 +334,11 @@ export function discoverSqlContracts(
             " — column removal; candidate consumer impact",
           line: statement.startLine,
         });
-        const existing = builds.get(table);
-        if (existing !== undefined) {
-          builds.set(table, { ...existing, degradations: existing.degradations + 1 });
-        }
         continue;
       }
       if (actions.renameColumn !== undefined) {
-        touch(table, statement);
+        const build = touch(table, statement);
+        build.degradations += 1;
         diagnostics.push({
           relativePath,
           code: "contracts/sql-rename-column",
@@ -339,24 +347,17 @@ export function discoverSqlContracts(
             " TO " + actions.renameColumn.to,
           line: statement.startLine,
         });
-        const existing = builds.get(table);
-        if (existing !== undefined) {
-          builds.set(table, { ...existing, degradations: existing.degradations + 1 });
-        }
         continue;
       }
       if (actions.renameTable !== undefined) {
-        touch(table, statement);
+        const build = touch(table, statement);
+        build.degradations += 1;
         diagnostics.push({
           relativePath,
           code: "contracts/sql-rename-table",
           message: "ALTER TABLE " + table + " RENAME TO " + actions.renameTable,
           line: statement.startLine,
         });
-        const existing = builds.get(table);
-        if (existing !== undefined) {
-          builds.set(table, { ...existing, degradations: existing.degradations + 1 });
-        }
       }
       continue;
     }
@@ -378,6 +379,17 @@ export function discoverSqlContracts(
 
   const contracts: ContractCandidate[] = [];
   for (const build of builds.values()) {
+    if (build.droppedProperties > 0) {
+      diagnostics.push({
+        relativePath,
+        code: "contracts/sql-columns-capped",
+        message:
+          "Table " + build.name + ": " + String(build.droppedProperties) +
+          " column definition(s) beyond the per-table cap of " + String(MAX_SQL_PROPERTIES_PER_TABLE) +
+          " were not kept",
+        line: build.firstDroppedLine ?? build.firstEvidenceLine,
+      });
+    }
     contracts.push({
       contractId: nodeId({
         workspaceId,
@@ -395,7 +407,8 @@ export function discoverSqlContracts(
         .filter((property) => property.required)
         .map((property) => property.name),
       resolvedRefs: [],
-      certainty: build.sawCreate && build.degradations === 0 ? "full" : "partial",
+      certainty:
+        build.sawCreate && build.degradations === 0 && build.droppedProperties === 0 ? "full" : "partial",
       evidence: {
         relativePath,
         startLine: build.firstEvidenceLine,

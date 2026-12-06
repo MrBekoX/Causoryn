@@ -12,8 +12,9 @@ Pure domain core defining Causoryn's graph/evidence contracts, deterministic SHA
 
 ### Key Modules
 
-- `src/graph-kinds.ts`, `src/graph-types.ts`, `src/graph-schema.ts` — 27 node kinds, 20 edge kinds, resolution levels, and Zod schemas.
+- `src/graph-kinds.ts`, `src/graph-types.ts`, `src/graph-schema.ts` — 27 node kinds, 20 edge kinds, resolution levels, and Zod schemas; `graph-kinds.ts` also holds the contract-kind predicate (`INDEXED_CONTRACT_NODE_KINDS`: the three kinds the contract index creates, `ContractVersion` is not created by anything; `isContractNodeKind`) and the exact-name tie-break (`preferCodeNodes`: workspace definitions, then contract nodes, then `UnknownExternal` placeholders; it leaves a placeholder next to a definition to the caller: `find_symbols` and the MCP symbol resolver drop it, `analyzeImpact` and the graph business-flow seed lookup do not) that keep contract nodes out of code-symbol resolution.
 - `src/ids.ts`, `src/canonical-json.ts`, `src/sha256.ts`, `src/streaming-sha256.ts` — Content-addressed SHA-256 IDs and streaming snapshot hashes.
 - `src/snapshot.ts`, `src/snapshot-hash.ts`, `src/finalize.ts`, `src/validation.ts` — Deep-frozen immutable snapshot builder and graph invariant checks.
 - `src/branded.ts`, `src/symbol-tokens.ts`, `src/markup-escape.ts` — Branded path/ID types (`CanonicalRootPath`, `RelativePath`, `SnapshotId`, `WorkspaceId`), FTS5 tokenization, and escaping.
 - `src/ports/{graph-repository,io-ports,indexing-adapters}.ts` — Ring 0 dependency-inversion ports (`GraphRepository`, `SymbolSearchStore`, `GitReader`, `SourceRevisionReader`, `WikiArtifactWriter`, `ExecutableResolver`, `IndexingAdaptersPort`).
+- `src/ports/{contract-indexing,diagnostic}.ts` — The index-time contract port (`ContractIndexingPort`, its input/result/limit DTOs and the spec-path predicate `isContractSpecPath`) and the leaf `AdapterDiagnostic` type shared by it and the language-adapter ports (a leaf file, so the two port files do not import each other).

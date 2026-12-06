@@ -1202,8 +1202,9 @@ describe("causoryn_wiki_get_versions", { timeout: 60_000 }, () => {
       expect(String(versions[0]?.contentHash)).toMatch(/^[0-9a-f]{64}$/);
       expect(String(versions[0]?.linkSetHash)).toMatch(/^[0-9a-f]{64}$/);
       // WP4 şablon sürümü 1.1.0 → 1.2.0 (yeni bölüm/sayfa şablonları: extras
-      // kökleri, component/symbol/policy sayfaları); sürüm pini gevşetilmedi.
-      expect(versions[0]?.templateVersion).toBe("1.2.0");
+      // kökleri, component/symbol/policy sayfaları); WP7b 1.2.0 → 1.3.0 (indeksli
+      // sözleşme sayfaları ve üç kökün no_data nedeni metni); sürüm pini gevşetilmedi.
+      expect(versions[0]?.templateVersion).toBe("1.3.0");
       const coverage = versions[0]?.coverage as Record<string, unknown>;
       expect(typeof coverage.status).toBe("string");
 

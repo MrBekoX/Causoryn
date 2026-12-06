@@ -1,4 +1,4 @@
-import { NODE_KINDS, type GraphNode } from "@causoryn/domain";
+import { NODE_KINDS, preferCodeNodes, type GraphNode } from "@causoryn/domain";
 import { z } from "zod";
 
 import { buildEnvelope, type Envelope } from "../../envelope.js";
@@ -33,6 +33,49 @@ export const FindSymbolsDataSchema = z.strictObject({
     }),
   ),
 });
+
+/**
+ * The nodes of `entries` that survive the ranking within each group of `nameOf`: a workspace
+ * definition outranks a contract node (an operationId, a message name), which outranks an
+ * `UnknownExternal` placeholder (`preferCodeNodes`), and a placeholder never stays next to a
+ * workspace definition.
+ */
+function survivorsByName(
+  entries: readonly { readonly node: GraphNode }[],
+  nameOf: (node: GraphNode) => string,
+): Set<GraphNode> {
+  const groups = new Map<string, GraphNode[]>();
+  for (const { node } of entries) {
+    const name = nameOf(node);
+    const group = groups.get(name);
+    if (group === undefined) groups.set(name, [node]);
+    else group.push(node);
+  }
+  const kept = new Set<GraphNode>();
+  for (const group of groups.values()) {
+    const preferred = preferCodeNodes(group);
+    const hasDefinition = preferred.some((node) => WORKSPACE_DEFINITION_KINDS.has(node.kind));
+    for (const node of preferred) {
+      if (!(hasDefinition && node.kind === "UnknownExternal")) kept.add(node);
+    }
+  }
+  return kept;
+}
+
+/**
+ * Drops the nodes a better-ranked node of the same name outranks (WP7b review R2-C3, R3-C2). A
+ * contract node yields to a code symbol of the EXACT same qualifiedName only (like
+ * `resolveSymbolNode`: `getOrder` the operationId is not hidden by `GetOrder` the method); an
+ * `UnknownExternal` placeholder yields by lower-cased name, because a call site spells the callee
+ * any way it likes. The order of `entries` is kept.
+ */
+function withoutOutrankedNodes<T extends { readonly node: GraphNode }>(entries: readonly T[]): T[] {
+  const byExactName = survivorsByName(entries, (node) => node.qualifiedName);
+  const byLoweredName = survivorsByName(entries, (node) => node.qualifiedName.toLowerCase());
+  return entries.filter(
+    ({ node }) => byExactName.has(node) && (node.kind !== "UnknownExternal" || byLoweredName.has(node)),
+  );
+}
 
 export function findSymbols(
   deps: ServiceDeps,
@@ -86,22 +129,10 @@ export function findSymbols(
       return a.node.id < b.node.id ? -1 : a.node.id > b.node.id ? 1 : 0;
     });
 
-  const realWorkspaceNames = new Set<string>();
-  let hasRealWorkspaceMatch = false;
-  for (const entry of rawMatches) {
-    if (WORKSPACE_DEFINITION_KINDS.has(entry.node.kind)) {
-      hasRealWorkspaceMatch = true;
-      realWorkspaceNames.add(entry.node.qualifiedName.toLowerCase());
-    }
-  }
-  const matches =
-    input.kind === undefined && hasRealWorkspaceMatch
-      ? rawMatches.filter(
-          (entry) =>
-            entry.node.kind !== "UnknownExternal" ||
-            !realWorkspaceNames.has(entry.node.qualifiedName.toLowerCase()),
-        )
-      : rawMatches;
+  // Per name a workspace definition outranks a contract node (an operationId, a message name),
+  // which outranks an external placeholder (see withoutOutrankedNodes for the case rules); ask for
+  // `kind` to list the lower-ranked nodes themselves.
+  const matches = input.kind === undefined ? withoutOutrankedNodes(rawMatches) : rawMatches;
 
   const exactMatches = matches.filter((entry) => entry.rank === 0);
   const realExactMatches = exactMatches.filter((entry) =>

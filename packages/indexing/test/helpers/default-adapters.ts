@@ -42,6 +42,7 @@ import {
   TS_ADAPTER_VERSION,
   analyzeTypeScriptProgram,
 } from "@causoryn/adapter-typescript";
+import { contractIndexingPort } from "@causoryn/contracts";
 import type { IndexingAdaptersPort } from "@causoryn/domain/ports";
 
 import { buildIndexedAdapters } from "../../src/index.js";
@@ -97,6 +98,7 @@ export function createTestIndexingAdapters(): IndexingAdaptersPort {
   return {
     indexedAdapters: buildIndexedAdapters(ports),
     ...ports,
+    contracts: contractIndexingPort,
   };
 }
 

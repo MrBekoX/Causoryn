@@ -33,6 +33,8 @@ export interface ConnectOptions {
   readonly dbName?: string;
   readonly dataRoot?: boolean;
   readonly allowedOutputDirs?: string[];
+  /** Tool profile of the in-memory server (default: `wiki`). */
+  readonly toolProfile?: "wiki" | "full";
   /** Receives the server's stderr log lines (default: the context's own logger). */
   readonly logger?: (message: string) => void;
 }
@@ -102,7 +104,7 @@ export function useWikiHarness(prefix: string) {
       },
     );
     const server = createCausorynMcpServer(context, {
-      toolProfile: "wiki",
+      toolProfile: options.toolProfile ?? "wiki",
       outputSchemaProfile: "full",
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
