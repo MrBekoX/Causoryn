@@ -97,26 +97,53 @@ export function isAbsoluteReportPath(raw: string): boolean {
   return isAbsoluteKind(splitPath(raw).kind);
 }
 
-/** Normalised workspace root and prefixes shared by all paths of one report. */
+/**
+ * Normalised workspace root, its alternative spellings and the prefixes shared by all paths of
+ * one report. `aliases` names the same directory under another spelling (see
+ * `ParseCoverageOptions.workspaceRootAliases`); it is empty unless a root was given.
+ */
 export interface PathContext {
   readonly root: SplitPath | undefined;
+  readonly aliases: readonly SplitPath[];
   readonly prefixes: readonly (readonly string[])[];
+}
+
+/** Why `value` cannot be a workspace root or root alias, or the split root when it can. */
+function checkRoot(value: unknown): { readonly split: SplitPath } | { readonly problem: string } {
+  if (typeof value !== "string" || value.length === 0 || hasControlCharacter(value)) {
+    return { problem: "must be a non-empty absolute path string" };
+  }
+  const split = splitPath(value);
+  return isAbsoluteKind(split.kind) ? { split } : { problem: "must be an absolute path" };
+}
+
+/**
+ * True when `value` is accepted as `workspaceRoot` or as a `workspaceRootAliases` entry: the same
+ * check `parseCoverageReport` applies, so a caller can drop a spelling instead of failing the parse.
+ */
+export function isUsableWorkspaceRoot(value: unknown): boolean {
+  return "split" in checkRoot(value);
+}
+
+function absoluteRoot(value: unknown, name: string): SplitPath {
+  const checked = checkRoot(value);
+  if ("problem" in checked) throw new PreflightError("preflight/invalid-input", `${name} ${checked.problem}`);
+  return checked.split;
 }
 
 export function createPathContext(
   workspaceRoot: string | undefined,
   pathPrefixes: readonly string[] | undefined,
+  workspaceRootAliases?: readonly string[],
 ): PathContext {
-  let root: SplitPath | undefined;
-  if (workspaceRoot !== undefined) {
-    if (typeof workspaceRoot !== "string" || workspaceRoot.length === 0 || hasControlCharacter(workspaceRoot)) {
-      throw new PreflightError("preflight/invalid-input", "workspaceRoot must be a non-empty absolute path string");
-    }
-    root = splitPath(workspaceRoot);
-    if (!isAbsoluteKind(root.kind)) {
-      throw new PreflightError("preflight/invalid-input", "workspaceRoot must be an absolute path");
-    }
+  const root = workspaceRoot === undefined ? undefined : absoluteRoot(workspaceRoot, "workspaceRoot");
+  if (workspaceRootAliases !== undefined && !Array.isArray(workspaceRootAliases)) {
+    throw new PreflightError("preflight/invalid-input", "workspaceRootAliases must be an array of absolute path strings");
   }
+  if (root === undefined && workspaceRootAliases !== undefined && workspaceRootAliases.length > 0) {
+    throw new PreflightError("preflight/invalid-input", "workspaceRootAliases requires workspaceRoot");
+  }
+  const aliases = (workspaceRootAliases ?? []).map((alias) => absoluteRoot(alias, "workspaceRootAliases entries"));
   const prefixes: string[][] = [];
   for (const prefix of pathPrefixes ?? []) {
     if (typeof prefix !== "string" || prefix.length === 0 || hasControlCharacter(prefix)) {
@@ -130,7 +157,7 @@ export function createPathContext(
   }
   // Longest prefix first so the most specific one wins; ties keep a stable order.
   prefixes.sort((a, b) => b.length - a.length || a.join("/").localeCompare(b.join("/")));
-  return { root, prefixes };
+  return { root, aliases, prefixes };
 }
 
 function startsWithSegments(
@@ -147,6 +174,13 @@ function startsWithSegments(
   return true;
 }
 
+/** True when the absolute `path` lies under `root` (same root kind and anchor, then a segment prefix). */
+function contains(root: SplitPath, path: SplitPath): boolean {
+  if (path.kind !== root.kind || path.anchor !== root.anchor) return false;
+  // Drive-letter and UNC paths live on case-insensitive file systems.
+  return startsWithSegments(path.segments, root.segments, root.kind !== "posix");
+}
+
 /** Normalises one path stated by a report. Never echoes the input in its result. */
 export function normalizeReportPath(raw: string, context: PathContext): NormalizedPath {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > COVERAGE_MAX_PATH_CHARS) {
@@ -158,10 +192,10 @@ export function normalizeReportPath(raw: string, context: PathContext): Normaliz
   if (split.escapes) return { kind: "outside" };
   let segments = split.segments;
   if (isAbsoluteKind(split.kind) && context.root !== undefined) {
-    const root = context.root;
-    if (split.kind !== root.kind || split.anchor !== root.anchor) return { kind: "outside" };
-    // Drive-letter and UNC paths live on case-insensitive file systems.
-    if (!startsWithSegments(segments, root.segments, root.kind !== "posix")) return { kind: "outside" };
+    // The primary root first, then its aliases in the order given: the first root that contains
+    // the path wins. A path under none of them lies outside the workspace.
+    const root = [context.root, ...context.aliases].find((candidate) => contains(candidate, split));
+    if (root === undefined) return { kind: "outside" };
     segments = segments.slice(root.segments.length);
   }
   for (const prefix of context.prefixes) {

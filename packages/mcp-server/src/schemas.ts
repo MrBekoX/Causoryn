@@ -4,6 +4,7 @@ import { WikiLinkKindSchema, WikiPageKindSchema } from "@causoryn/wiki";
 import { z } from "zod";
 
 import { DIFFERENTIATION_TOOL_MAX_ITEMS } from "./tools/contracts/index.js";
+import { CoverageReportsInputSchema } from "./tools/preflight/coverage-input.js";
 import {
   WIKI_ALIAS_MAX,
   WIKI_ANNOTATE_ACTIONS,
@@ -217,6 +218,7 @@ export const PreflightChangeToolInputSchema = PreflightChangeCoreInputSchema.ext
   includeContracts: z.boolean().optional().describe("Include contract checks."),
   includeTestPlan: z.boolean().optional().describe("Include test plan."),
   maxDisambiguationCandidates: z.number().int().positive().optional().describe("Max suggestions."),
+  coverageReports: CoverageReportsInputSchema.optional(),
 });
 
 export const ObservedTestRunToolInputSchema = z.strictObject({
@@ -465,6 +467,7 @@ export const DeriveTestPlanToolInputSchema = z.strictObject({
   preflightId: id().optional().describe("Preflight manifest ID."),
   maxDepth: z.number().int().positive().optional().describe("Max call-site depth."),
   maxCandidates: z.number().int().positive().optional().describe("Max test candidates."),
+  coverageReports: CoverageReportsInputSchema.optional(),
 });
 
 export const ArchitectureTimelineToolInputSchema = z.strictObject({

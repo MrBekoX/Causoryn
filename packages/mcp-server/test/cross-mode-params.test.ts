@@ -48,6 +48,7 @@ const TRACE_FLOW = { mode: "business-flow", flowSeed: "OrdersService.create" };
 const MAP_DEFAULT = { profile: "default" };
 const MAP_ONBOARDING = { profile: "onboarding" };
 const PREFLIGHT_FULL = { intent: "rename a field" };
+const COVERAGE_REPORTS = [{ path: "reports/lcov.info" }];
 const PREFLIGHT_IMPACT = { include: ["impact"], targetSymbols: ["OrdersService.create"] };
 const PREFLIGHT_PLAN = { include: ["test-plan"], preflightId: "preflight:missing" };
 const CONTRACTS_CHECK = { action: "check", contracts: [{ base: "a.yaml", target: "b.yaml" }] };
@@ -150,12 +151,39 @@ const REJECT_ROWS: readonly RejectRow[] = [
     value: true,
     appliesTo: "without include",
   },
+  // causoryn_preflight_change: coverage reports feed the test plan, so a call without one drops them.
+  {
+    tool: "causoryn_preflight_change",
+    shape: "full manifest path without a test plan (includeTestPlan false)",
+    base: { intent: "rename a field", includeTestPlan: false },
+    param: "coverageReports",
+    value: COVERAGE_REPORTS,
+    appliesTo: "derive a test plan",
+  },
+  {
+    tool: "causoryn_preflight_change",
+    shape: "full manifest path without a test plan (include without test-plan)",
+    base: { intent: "rename a field", include: ["impact"] },
+    param: "coverageReports",
+    value: COVERAGE_REPORTS,
+    appliesTo: "derive a test plan",
+  },
+  // causoryn_derive_test_plan: a stored plan (preflightId) carries no coverage.
+  {
+    tool: "causoryn_derive_test_plan",
+    shape: "preflightId path",
+    base: { preflightId: "preflight:missing" },
+    param: "coverageReports",
+    value: COVERAGE_REPORTS,
+    appliesTo: "changeSet",
+  },
   // causoryn_preflight_change: the impact-only path.
   ...(
     [
       ["maxCandidates", 3],
       ["preflightId", "preflight:abc"],
       ["baseSnapshot", "snapshot:abc"],
+      ["coverageReports", COVERAGE_REPORTS],
     ] as const
   ).map(
     ([param, value]): RejectRow => ({
@@ -164,7 +192,7 @@ const REJECT_ROWS: readonly RejectRow[] = [
       base: PREFLIGHT_IMPACT,
       param,
       value,
-      appliesTo: param === "baseSnapshot" ? "full" : "test-plan",
+      appliesTo: param === "baseSnapshot" || param === "coverageReports" ? "full" : "test-plan",
     }),
   ),
   // causoryn_preflight_change: the test-plan-only path.
@@ -175,6 +203,7 @@ const REJECT_ROWS: readonly RejectRow[] = [
       ["maxNodes", 3],
       ["intent", "something"],
       ["baseSnapshot", "snapshot:abc"],
+      ["coverageReports", COVERAGE_REPORTS],
     ] as const
   ).map(
     ([param, value]): RejectRow => ({
@@ -262,6 +291,14 @@ const ACCEPT_ROWS: readonly AcceptRow[] = [
   { tool: "causoryn_preflight_change", shape: "full manifest path", base: PREFLIGHT_FULL, param: "maxPaths", value: 2 },
   { tool: "causoryn_preflight_change", shape: "full manifest path", base: PREFLIGHT_FULL, param: "maxNodes", value: 2 },
   { tool: "causoryn_preflight_change", shape: "full manifest path", base: PREFLIGHT_FULL, param: "baseSnapshot", value: "snapshot:abc" },
+  { tool: "causoryn_preflight_change", shape: "full manifest path", base: PREFLIGHT_FULL, param: "coverageReports", value: COVERAGE_REPORTS },
+  {
+    tool: "causoryn_derive_test_plan",
+    shape: "changeSet path",
+    base: { changeSet: { changedSymbols: ["OrdersService.create"] } },
+    param: "coverageReports",
+    value: COVERAGE_REPORTS,
+  },
   { tool: "causoryn_preflight_change", shape: "impact-only path", base: PREFLIGHT_IMPACT, param: "edgeKinds", value: ["CALLS"] },
   { tool: "causoryn_preflight_change", shape: "impact-only path", base: PREFLIGHT_IMPACT, param: "maxPaths", value: 2 },
   { tool: "causoryn_preflight_change", shape: "test-plan-only path", base: PREFLIGHT_PLAN, param: "maxCandidates", value: 3 },

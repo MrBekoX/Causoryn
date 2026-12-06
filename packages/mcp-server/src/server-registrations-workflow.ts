@@ -215,6 +215,7 @@ export function buildWorkflowExtensionRegistrations(
           ...(parsed.maxDisambiguationCandidates === undefined
             ? {}
             : { maxDisambiguationCandidates: parsed.maxDisambiguationCandidates }),
+          ...(parsed.coverageReports === undefined ? {} : { coverageReports: parsed.coverageReports }),
         });
       },
     },

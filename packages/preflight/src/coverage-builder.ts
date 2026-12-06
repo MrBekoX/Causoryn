@@ -92,7 +92,7 @@ export class CoverageBuilder {
 
   constructor(options: ParseCoverageOptions | undefined) {
     this.limits = resolveLimits(options?.limits);
-    this.context = createPathContext(options?.workspaceRoot, options?.pathPrefixes);
+    this.context = createPathContext(options?.workspaceRoot, options?.pathPrefixes, options?.workspaceRootAliases);
   }
 
   /** Normalises a report path and returns its accumulator, or undefined when it is ignored. */
