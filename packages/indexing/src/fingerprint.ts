@@ -25,6 +25,7 @@
  *      [|python-worker@0.1.0|pystate=<durum>|pyopts=<sha256-16>
  *       |go-worker@0.1.0|gostate=<durum>|goopts=<sha256-16>
  *       |rust-worker@0.1.0|ruststate=<durum>|rustopts=<sha256-16>]  (M2)
+ *      |derive=<token>[+<token>...]   (derived layers, e.g. derive=modules1; always last)
  *
  * - adapter segmentleri: koşuma katılan her dil adapter'ının id@versiyonu.
  * - M2 sidecar dil blokları (python/go/rust): ilgili dilin dosyası YOKSA
@@ -78,6 +79,20 @@ import {
  * fp2: node spans, ESM/CJS module-format detection and the English evidence text.)
  */
 export const ANALYZER_FINGERPRINT_SCHEMA_VERSION = "fp4";
+
+/**
+ * Layers the indexer derives from the adapter graphs after the adapters ran (the Package/Module
+ * layer is `modules1`). They change what a snapshot contains without changing any adapter, so
+ * their versions travel in their own `derive=` segment: a snapshot or file fact written before a
+ * layer existed (or under another layer version) is never reused. Add a token (and bump its
+ * number when its output changes); the list is kept sorted, so the segment is stable.
+ */
+export const DERIVED_LAYER_TOKENS: readonly string[] = ["modules1"];
+
+/** The fingerprint segment of the derived layers: `derive=<token>+<token>`, tokens sorted. */
+export function derivedLayersSegment(tokens: readonly string[] = DERIVED_LAYER_TOKENS): string {
+  return `derive=${[...tokens].sort().join("+")}`;
+}
 
 /** Worker'ın yüklediği tek ref-pack kaydı (ReferenceResolver.cs:144). */
 export interface RoslynRefPackEntry {
@@ -353,8 +368,8 @@ function tfmDirName(tfmDir: string): string {
 /**
  * fp2 analyzerFingerprint üretir. Segment sırası sabittir: şema, TS, C#
  * (refpack, refsrc, opts), python (state, opts), go (state, opts), rust
- * (state, opts). Hiç adapter koşmadıysa yalnızca şema segmenti kalır
- * ("fp2").
+ * (state, opts), derive. Hiç adapter koşmadıysa şema ve derive segmentleri kalır
+ * ("fp4|derive=modules1").
  */
 export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): string {
   const segments: string[] = [ANALYZER_FINGERPRINT_SCHEMA_VERSION];
@@ -446,6 +461,9 @@ export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): strin
       })}`,
     );
   }
+  // Last, and never ignored by `isFingerprintCurrent`: the derived layers are part of the
+  // snapshot's content, not of the workers' run state.
+  segments.push(derivedLayersSegment());
   return segments.join("|");
 }
 

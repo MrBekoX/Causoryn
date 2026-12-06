@@ -2,6 +2,8 @@ import {
   canonicalJson,
   createEdge,
   evidenceId,
+  isDerivedLayerNode,
+  isNameResolvableNode,
   nodeId,
   type Evidence,
   type GraphEdge,
@@ -24,6 +26,7 @@ import {
   type AdapterOutput,
   type IndexDiagnostic,
 } from "./index-service-types.js";
+import type { ModuleLayerCollector } from "./module-layer.js";
 
 /** Domain NodeRef kimlik anahtarı (snapshot.ts ile aynı formül). */
 export function nodeRefKey(ref: NodeRef): string {
@@ -154,6 +157,7 @@ export function addAdapterGraph(
   output: AdapterOutput,
   contentHashByPath: ReadonlyMap<string, string>,
   nodeByKey: Map<string, GraphNode>,
+  layer: ModuleLayerCollector,
 ): void {
   // 1) Node'lar: iki dil TEK kimlik haritasında (cross-boundary sözleşmesi —
   //    nodeId language içermez). relativePath taşımayan dış/sanal düğümler
@@ -162,6 +166,15 @@ export function addAdapterGraph(
   //    kanonik düğüm yeniden kullanılır; dosya-bağlı çakışma hâlâ açık hatadır.
   for (const nodeInput of output.nodes) {
     const key = nodeRefKey(nodeInput);
+    // A Package/Module with no source file is the derived layer's own shape (it is hidden from
+    // every consumer but the structure views, and collides with the layer's node of the same
+    // directory). The indexer builds those; an adapter that emitted one broke its contract.
+    if (isDerivedLayerNode({ kind: nodeInput.kind, location: nodeInput.relativePath })) {
+      throw new IndexingError(
+        "indexing/internal",
+        `adapter produced a node of a derived layer kind without a source file: ${key}`,
+      );
+    }
     if (nodeByKey.has(key)) {
       if (nodeInput.relativePath === undefined) {
         continue;
@@ -174,6 +187,7 @@ export function addAdapterGraph(
     const node = toGraphNode(workspaceId, nodeInput, contentHashByPath);
     nodeByKey.set(key, node);
     repository.addNode(buildId, node);
+    layer.observeNode(node);
   }
 
   // 2) Kenarlar: uçlar node haritasından çözülür (dangling yok).
@@ -210,6 +224,7 @@ export function addAdapterGraph(
           }),
     });
     repository.addEdge(buildId, edge);
+    layer.observeEdge(edge, from, to);
   }
 
   // 3) Üst düzey kanıtlar (roslyn worker PROTOCOL.md v1; repository
@@ -242,6 +257,7 @@ export function addAdapterGraph(
       rationale: "file inventory: source file allowed by WorkspaceAccessPolicy",
     });
     repository.addEvidence(buildId, inventoryEvidence);
+    layer.observeInventoryEvidence(fileNode.id, inventoryEvidence.id);
     repository.addEdge(
       buildId,
       createEdge({
@@ -258,7 +274,7 @@ export function addAdapterGraph(
 
 /**
  * Depo SymbolSearchStore destekliyorsa yayımlanan snapshot'ın hem sembol
- * hem `File` düğümlerini (yalnızca `Workspace` ve `UnknownExternal` hariç)
+ * hem `File` düğümlerini (`Workspace`, `UnknownExternal`, `Package` ve `Module` hariç)
  * `relativePath` bilgisiyle birlikte `symbol_fts` tablosuna yazar (LocAgent FTS5).
  */
 export function indexPublishedSymbols(
@@ -268,7 +284,9 @@ export function indexPublishedSymbols(
   if (!isSymbolSearchStore(repository)) return;
   const symbolEntries: SymbolIndexEntry[] = [];
   for (const node of snapshot.nodes) {
-    if (node.kind === "Workspace" || node.kind === "UnknownExternal") {
+    // Package and Module are directories of the derived structure layer, not symbols: they have
+    // no file or span, and a name such as "." or "src" would answer symbol searches with noise.
+    if (node.kind === "Workspace" || node.kind === "UnknownExternal" || !isNameResolvableNode(node)) {
       continue;
     }
     symbolEntries.push({

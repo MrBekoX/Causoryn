@@ -23,6 +23,8 @@ import {
 import { countPathlessDiagnostic } from "./file-facts.js";
 import type { PipelineRuntime } from "./full-pipeline-sync.js";
 import { addAdapterGraph, appendAll } from "./graph-assembly.js";
+import { ModuleLayerCollector } from "./module-layer.js";
+import { finishModuleLayer } from "./module-layer-assembly.js";
 import {
   isFileFactStore,
   type ActiveBuildLeaseHandle,
@@ -202,6 +204,7 @@ export async function runAsyncFullPipeline(
         emptyLanguageRun = true;
       } else {
         const nodeByKey = new Map<string, GraphNode>();
+        const layer = ModuleLayerCollector.forRun(runtime.moduleLayer);
         let state: PublishableState = "ready";
 
         publisher.withTransaction(() => {
@@ -221,6 +224,7 @@ export async function runAsyncFullPipeline(
               },
               contentHashByPath,
               nodeByKey,
+              layer,
             );
           }
           for (const result of [csharpResult, pythonResult, goResult, rustResult]) {
@@ -240,10 +244,13 @@ export async function runAsyncFullPipeline(
               },
               contentHashByPath,
               nodeByKey,
+              layer,
             );
             if (result.state !== "ready") state = "partial";
           }
         });
+        // Derived Package/Module layer (CD1): after every adapter graph is in the build.
+        if (finishModuleLayer(publisher, opened, layer, entries, warnings)) state = "partial";
         if (tsState !== "ready") state = "partial";
         if (diagnostics.length > 0) state = "partial";
         finalState = state;

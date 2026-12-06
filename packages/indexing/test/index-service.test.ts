@@ -130,9 +130,15 @@ describe("IndexService — minimal pipeline (envanter → adapter → graph → 
     const fileNodes = run.snapshot.nodes.filter((n) => n.kind === "File");
     expect(fileNodes.length).toBe(expectedTsFiles.length);
     const containsEdges = run.snapshot.edges.filter((e) => e.kind === "CONTAINS");
-    // Adapter da File→sembol CONTAINS üretir; workspace düzeyi CONTAINS
-    // tam olarak TS dosya sayısı kadardır ve hepsi Workspace node'dan çıkar.
-    const workspaceContains = containsEdges.filter((e) => e.from === workspaceNode?.id);
+    // Adapter da File→sembol CONTAINS üretir; Workspace→File CONTAINS tam olarak
+    // TS dosya sayısı kadardır ve hepsi Workspace node'dan çıkar. Türetilmiş
+    // Module/Package katmanı Workspace'ten Package/Module'e ayrı CONTAINS
+    // kenarları ekler (module-layer-index.test.ts); bu test yalnızca dosya
+    // kenarlarını sayar.
+    const fileIds = new Set(fileNodes.map((n) => n.id));
+    const workspaceContains = containsEdges.filter(
+      (e) => e.from === workspaceNode?.id && fileIds.has(e.to),
+    );
     expect(containsEdges.length).toBeGreaterThan(expectedTsFiles.length);
     expect(workspaceContains.length).toBe(expectedTsFiles.length);
     for (const edge of workspaceContains) {

@@ -22,10 +22,14 @@ import {
 } from "./index-service-types.js";
 import type { InventoryEntry } from "./inventory.js";
 import { countLanguageEntries } from "./inventory-planner.js";
+import { ModuleLayerCollector, type ModuleLayerSettings } from "./module-layer.js";
+import { finishModuleLayer } from "./module-layer-assembly.js";
 
 export interface PipelineRuntime {
   readonly dispatch: AdapterDispatchContext;
   readonly publisher: BuildPublisher;
+  /** Whether the derived layer is built and its bounds (internal override, see `IndexServiceOptions`). */
+  readonly moduleLayer: ModuleLayerSettings;
 }
 
 /**
@@ -105,6 +109,7 @@ export function runSyncFullPipeline(
         emptyLanguageRun = true;
       } else {
         const nodeByKey = new Map<string, GraphNode>();
+        const layer = ModuleLayerCollector.forRun(runtime.moduleLayer);
         let tsState: "ready" | "partial" = "ready";
         let syncTsNodes: readonly SnapshotNodeInput[] = [];
         let syncTsEdges: readonly SnapshotEdgeInput[] = [];
@@ -153,6 +158,7 @@ export function runSyncFullPipeline(
               },
               contentHashByPath,
               nodeByKey,
+              layer,
             );
           });
         }
@@ -185,6 +191,7 @@ export function runSyncFullPipeline(
             },
             contentHashByPath,
             nodeByKey,
+            layer,
           );
         }
 
@@ -227,8 +234,12 @@ export function runSyncFullPipeline(
             },
             contentHashByPath,
             nodeByKey,
+            layer,
           );
         }
+
+        // Derived Package/Module layer (CD1): after every adapter, before the inventory sync.
+        const layerTruncated = finishModuleLayer(publisher, opened, layer, entries, warnings);
 
         // Envanter mutabakatı ADAPTER KOŞUMLARINDAN SONRA (async yolun B10 sözleşmesiyle aynı sıralama).
         publisher.syncInventoryRecordsForBuild(opened.buildId, entries);
@@ -255,6 +266,7 @@ export function runSyncFullPipeline(
           tsState === "ready" &&
           csState === "ready" &&
           !syncHasL0Language &&
+          !layerTruncated &&
           diagnostics.length === 0
             ? "ready"
             : "partial";

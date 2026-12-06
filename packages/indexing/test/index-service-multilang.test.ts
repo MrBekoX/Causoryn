@@ -316,8 +316,14 @@ describe.skipIf(!(pythonAvailable && goAvailable && cargoAvailable))(
     // Workspace → File CONTAINS beş dilin dosyalarını kapsar.
     const workspaceNode = run.snapshot.nodes.find((n) => n.kind === "Workspace");
     expect(workspaceNode).toBeDefined();
+    // Yalnızca Workspace→File kenarları: türetilmiş Module/Package katmanı
+    // Workspace'ten Package/Module'e ayrı CONTAINS kenarları ekler
+    // (module-layer-mixed.test.ts).
+    const fileIds = new Set(
+      run.snapshot.nodes.filter((n) => n.kind === "File").map((n) => n.id),
+    );
     const contains = run.snapshot.edges.filter(
-      (e) => e.kind === "CONTAINS" && e.from === workspaceNode?.id,
+      (e) => e.kind === "CONTAINS" && e.from === workspaceNode?.id && fileIds.has(e.to),
     );
     // 4 C# + tüm TS + 3 python + 3 go + 3 rust File node'u.
     const totalFileNodes = run.snapshot.nodes.filter((n) => n.kind === "File").length;

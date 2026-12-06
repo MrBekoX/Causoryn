@@ -9,6 +9,8 @@ import {
 import type { BuildPublisher } from "./build-publisher.js";
 import { mergeFileFactOutputs, partitionAdapterOutputByFile } from "./file-facts.js";
 import { addAdapterGraph } from "./graph-assembly.js";
+import { ModuleLayerCollector, type ModuleLayerSettings } from "./module-layer.js";
+import { finishModuleLayer } from "./module-layer-assembly.js";
 import { runIncrementalTsLanguage } from "./incremental-ts.js";
 import {
   isFileFactStore,
@@ -31,6 +33,7 @@ import { countLanguageEntries, hasConfigFileChanged } from "./inventory-planner.
 export async function tryRunIncrementalPipelineAsync(input: {
   readonly dispatch: AdapterDispatchContext;
   readonly publisher: BuildPublisher;
+  readonly moduleLayer: ModuleLayerSettings;
   readonly prepared: PreparedRun;
   readonly prevMeta: {
     readonly configHash: string;
@@ -237,6 +240,7 @@ export async function tryRunIncrementalPipelineAsync(input: {
     try {
       publisher.syncInventoryRecordsForBuild(opened.buildId, prepared.entries);
       const nodeByKey = new Map<string, GraphNode>();
+      const layer = ModuleLayerCollector.forRun(input.moduleLayer);
       publisher.withTransaction(() => {
         for (const output of adapterOutputs) {
           addAdapterGraph(
@@ -247,10 +251,15 @@ export async function tryRunIncrementalPipelineAsync(input: {
             output,
             contentHashByPath,
             nodeByKey,
+            layer,
           );
           if (output.state !== "ready") finalState = "partial";
         }
       });
+      // Derived Package/Module layer (CD1): rebuilt from the full merged graph on every run.
+      if (finishModuleLayer(publisher, opened, layer, prepared.entries, warnings)) {
+        finalState = "partial";
+      }
       if (diagnostics.length > 0) finalState = "partial";
 
       const currentLangPaths = new Set<string>([

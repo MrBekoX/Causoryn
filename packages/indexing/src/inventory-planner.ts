@@ -11,6 +11,7 @@ import type {
   PreparedRun,
   PublishedSnapshotMeta,
 } from "./index-service-types.js";
+import { isPackageManifestPath } from "./package-manifests.js";
 
 const TS_EXTENSIONS = new Set([
   ".ts",
@@ -55,13 +56,17 @@ export function isLanguageSource(extension: string): boolean {
   );
 }
 
-/** Değişim analizinde yeniden indeksleme tetikleyen dosya mı (dil kaynağı, TS/JS config, go.mod veya workspace package.json). */
+/**
+ * Değişim analizinde yeniden indeksleme tetikleyen dosya mı (dil kaynağı, TS/JS config, go.mod,
+ * workspace package.json veya herhangi bir paket manifesti: türetilmiş Package katmanı onlardan okunur).
+ */
 export function isIndexRelevantFile(relativePath: string): boolean {
   return (
     isLanguageSource(path.extname(relativePath).toLowerCase()) ||
     isTsConfigFile(relativePath) ||
     isGoModFile(relativePath) ||
-    isWorkspacePackageJsonFile(relativePath)
+    isWorkspacePackageJsonFile(relativePath) ||
+    isPackageManifestPath(relativePath)
   );
 }
 
