@@ -10,6 +10,7 @@ import type { CausorynServerConfig } from "../config.js";
 import type {
   ActiveIndexJobInfo,
   CausorynContext,
+  LiveWatchStatus,
   WaitForInitialIndexOptions,
 } from "../context.js";
 import type { PreflightManifestStore } from "../preflight-store.js";
@@ -71,6 +72,14 @@ export function createDynamicCausorynContext(
   };
   const retire = (generation: ContextGeneration): void => {
     generation.retired = true;
+    // The live watcher serves no in-flight call: it stops now, not when the last call settles.
+    try {
+      generation.context.stopLiveWatch?.();
+    } catch (error) {
+      activeGeneration.context.logger(
+        `[causoryn] could not stop the live watcher of the previous context: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     if (generation.inFlight === 0) closeGeneration(generation);
   };
   return {
@@ -128,6 +137,9 @@ export function createDynamicCausorynContext(
     getActiveIndexJob(): ActiveIndexJobInfo | null {
       const context = target();
       return context.getActiveIndexJob ? context.getActiveIndexJob() : null;
+    },
+    liveWatchStatus(): LiveWatchStatus | undefined {
+      return target().liveWatchStatus?.();
     },
     close(): void {
       // Shutdown: the active generation closes now, or after its in-flight

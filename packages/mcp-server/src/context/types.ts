@@ -1,5 +1,10 @@
 import type { GraphRepository, SymbolSearchStore } from "@causoryn/domain/ports";
-import type { IndexJobManager, IndexJobStatus, IndexService } from "@causoryn/indexing";
+import type {
+  IndexJobManager,
+  IndexJobStatus,
+  IndexService,
+  WorkspaceWatcherOptions,
+} from "@causoryn/indexing";
 import type { SqliteWikiStore } from "@causoryn/storage-sqlite";
 import type { WikiSearchStore } from "@causoryn/wiki";
 import type { OutputAccessPolicy, WorkspaceAccessPolicy } from "@causoryn/workspace";
@@ -28,6 +33,23 @@ export interface ActiveIndexJobInfo {
   readonly status: "queued" | "running";
   readonly progressPercent: number;
   readonly phase: string;
+}
+
+/**
+ * State of the opt-in live file watcher (`--watch`), reported by
+ * `causoryn_status`. `waiting` is the time before the context's first
+ * snapshot is published: the watcher starts with it, so it never compares file
+ * events against an empty index. `stale` means the published snapshot may lag
+ * the files: changes are waiting for their index job, an index job is queued or
+ * running, or the watcher is not tracking changes (`waiting`, `degraded`,
+ * `stopped`, `unavailable`).
+ */
+export interface LiveWatchStatus {
+  readonly enabled: true;
+  readonly state: "waiting" | "watching" | "degraded" | "stopped" | "unavailable";
+  readonly lastEventAt: string | null;
+  readonly pendingChanges: number;
+  readonly stale: boolean;
 }
 
 export interface CausorynContext {
@@ -86,6 +108,14 @@ export interface CausorynContext {
   readonly getActiveIndexJob?: () => ActiveIndexJobInfo | null;
   /** Per-call fresh commit analysis budget of the history tools (ContextOverrides). */
   readonly historyMaxFreshAnalyses?: number;
+  /** Live watcher state; absent or `undefined` unless the context was created with `liveWatch`. */
+  readonly liveWatchStatus?: () => LiveWatchStatus | undefined;
+  /**
+   * Stops the live watcher at once (idempotent). A retired context generation
+   * calls it before its in-flight calls settle, so a rebind never leaves a
+   * watcher on the previous root.
+   */
+  readonly stopLiveWatch?: () => void;
   /**
    * Warnings about how this context was configured (an ignore discovery that ran
    * out of a work budget, see ignore-discovery-notice.ts), which causoryn_status
@@ -123,4 +153,12 @@ export interface ContextOverrides {
    * jobs do not repeat them.
    */
   readonly launchWarnings?: readonly string[];
+  /**
+   * Opt-in live file watcher (`--watch` / `CAUSORYN_WATCH`): re-indexes changed
+   * files incrementally through the job manager while the context lives. Off by
+   * default; see context/live-watch.ts.
+   */
+  readonly liveWatch?: boolean;
+  /** Test seam replacing node:fs.watch for the live watcher. */
+  readonly liveWatchFactory?: WorkspaceWatcherOptions["watchFactory"];
 }

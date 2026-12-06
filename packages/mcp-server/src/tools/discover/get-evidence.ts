@@ -108,7 +108,7 @@ function resolveFindingFromWorkspace(
   if (policyRead.status !== "ok") {
     throw new CausorynToolError(
       "POLICY_INVALID",
-      `finding ID could not be resolved: policy file not found: ${EVIDENCE_POLICY_DIR}/${EVIDENCE_POLICY_FILE} (relative to the workspace root); finding IDs are derived from the workspace policy, so create the rules file or take IDs from causoryn_check_architecture output`,
+      `finding ID could not be resolved: policy file not found: ${EVIDENCE_POLICY_DIR}/${EVIDENCE_POLICY_FILE} (relative to the workspace root); finding IDs are derived from the workspace policy, so create the rules file or take IDs from causoryn_verify_change output`,
     );
   }
   const baselineRead = readOptionalPolicyTextSync(
@@ -137,7 +137,7 @@ function resolveFindingFromWorkspace(
     if (resolved === undefined) {
       throw new CausorynToolError(
         "EVIDENCE_NOT_FOUND",
-        `finding ID does not match any finding derived from the workspace policy: ${findingId}; take finding IDs from causoryn_check_architecture output (the policy file may have changed since the findings were produced)`,
+        `finding ID does not match any finding derived from the workspace policy: ${findingId}; take finding IDs from causoryn_verify_change output (the policy file may have changed since the findings were produced)`,
       );
     }
     finding = resolved;
@@ -304,6 +304,6 @@ export function getEvidence(
 
   throw new CausorynToolError(
     "EVIDENCE_NOT_FOUND",
-    `ID not found in the published snapshot: ${id}; take node/edge IDs from map_system/find_symbols and finding IDs from causoryn_check_architecture output`,
+    `ID not found in the published snapshot: ${id}; take node/edge IDs from causoryn_map_system or causoryn_find_symbols and finding IDs from causoryn_verify_change output`,
   );
 }

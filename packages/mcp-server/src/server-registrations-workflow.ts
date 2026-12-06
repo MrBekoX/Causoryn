@@ -56,6 +56,12 @@ import {
   PreflightChangeDataSchema,
   preflightChange,
 } from "./tools/preflight/index.js";
+import {
+  classifyPreflightShape,
+  guardContractsParams,
+  guardPreflightParams,
+} from "./tools/shared/cross-mode-guards.js";
+import { assertSupportedLanguageFilter } from "./tools/shared/language-filter.js";
 import { requireAuthorizedWorkspace } from "./tools/shared/service-deps.js";
 import {
   CheckArchitectureDataSchema,
@@ -154,7 +160,7 @@ export function buildWorkflowExtensionRegistrations(
       name: "causoryn_preflight_change",
       title: "Preflight Change",
       description:
-        "Generate a read-only preflight manifest with impact candidates and derived test plans; optionally narrow via include: ['impact', 'test-plan'].",
+        "Generate a read-only preflight manifest with impact candidates and derived test plans; narrow via include: ['impact', 'test-plan'].",
       inputSchema: options.isFullProfile
         ? PreflightChangeToolInputSchema
         : PreflightChangeCoreInputSchema,
@@ -163,14 +169,9 @@ export function buildWorkflowExtensionRegistrations(
       handler: async (requestId, args) => {
         const parsed = args as z.infer<typeof PreflightChangeToolInputSchema>;
         const include = parsed.include;
-        if (
-          include !== undefined &&
-          include.length === 1 &&
-          include[0] === "test-plan" &&
-          parsed.preflightId !== undefined &&
-          parsed.targetSymbols === undefined &&
-          parsed.targetFiles === undefined
-        ) {
+        const shape = classifyPreflightShape(parsed);
+        guardPreflightParams(parsed, shape);
+        if (shape === "test-plan-only" && parsed.preflightId !== undefined) {
           return deriveTestPlan(context, requestId, {
             ...(parsed.workspaceId === undefined ? {} : { workspaceId: parsed.workspaceId }),
             preflightId: parsed.preflightId,
@@ -178,14 +179,7 @@ export function buildWorkflowExtensionRegistrations(
             ...(parsed.maxCandidates === undefined ? {} : { maxCandidates: parsed.maxCandidates }),
           });
         }
-        if (
-          include !== undefined &&
-          include.length === 1 &&
-          include[0] === "impact" &&
-          parsed.intent === undefined &&
-          parsed.targetSymbols !== undefined &&
-          parsed.targetFiles === undefined
-        ) {
+        if (shape === "impact-only" && parsed.targetSymbols !== undefined) {
           return analyzeImpactTool(context, requestId, {
             ...(parsed.workspaceId === undefined ? {} : { workspaceId: parsed.workspaceId }),
             targets: parsed.targetSymbols,
@@ -228,12 +222,13 @@ export function buildWorkflowExtensionRegistrations(
       name: "causoryn_contracts",
       title: "Contract Compatibility & Drift",
       description:
-        "Evaluate contract spec version pairs for breaking/risk/safe compatibility (action='check', default) or detect drift with producer/consumer impact (action='drift').",
+        "Check contract spec pairs for breaking/risk/safe compatibility (action='check', default) or detect drift with producer/consumer impact (action='drift').",
       inputSchema: ContractsToolInputSchema,
       outputSchema: envelopeOutputSchema(ContractsConsolidatedDataSchema),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
       handler: (requestId, args) => {
         const parsed = args as z.infer<typeof ContractsToolInputSchema>;
+        guardContractsParams(parsed);
         if (parsed.action === "drift") {
           if (parsed.base === undefined || parsed.target === undefined) {
             throw new CausorynToolError(
@@ -413,8 +408,11 @@ export function buildWorkflowExtensionRegistrations(
       inputSchema: WikiSearchToolInputSchema,
       outputSchema: envelopeOutputSchema(WikiSearchDataSchema),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
-      handler: (requestId, args) =>
-        wikiSearch(context, requestId, args as z.infer<typeof WikiSearchToolInputSchema>),
+      handler: (requestId, args) => {
+        const parsed = args as z.infer<typeof WikiSearchToolInputSchema>;
+        assertSupportedLanguageFilter(parsed.language);
+        return wikiSearch(context, requestId, parsed);
+      },
     },
     {
       name: "causoryn_wiki_get_links",

@@ -91,6 +91,8 @@ export {
   PreflightManifestStore,
 } from "./preflight-store.js";
 export { createCausorynMcpServer } from "./server.js";
+export { CALL_LIMIT_MAXIMA, DEFAULT_CALL_LIMITS } from "./call-limiter.js";
+export type { CallLimits } from "./call-limiter.js";
 export type {
   BeforeToolCallContext,
   CreateCausorynServerOptions,

@@ -277,7 +277,7 @@ async function buildTimeline(
     { gitReader: createGitReader() },
   );
   if (timeline.analyzedPoints < 1) {
-    noData.timeline = `none of the ${String(timeline.requestedPoints)} retained commit revisions could be analyzed read-only from git or the cache (the wiki build never runs fresh commit analyses)${skippedNote(skipped)}; run causoryn_architecture_timeline to populate the history cache`;
+    noData.timeline = `none of the ${String(timeline.requestedPoints)} retained commit revisions could be analyzed read-only from git or the cache (the wiki build never runs fresh commit analyses)${skippedNote(skipped)}; the timeline tool of the history tool profile populates the history cache`;
     return;
   }
   extras.timeline = timelineExtra(timeline, skipped);

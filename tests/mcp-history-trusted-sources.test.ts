@@ -284,10 +284,12 @@ describe("history tools use trusted sources before the committed snapshot file",
     expect(
       warnings.some((w) => w.startsWith("'v2' (commit ") && w.includes(GIT_OBJECTS_NOTE)),
     ).toBe(true);
-    // The working-tree point is still the trusted index, with an honest freshness note.
-    expect(warnings.some((w) => w.includes("changed on disk") && w.includes("causoryn_refresh_index"))).toBe(
-      true,
-    );
+    // The working-tree point is still the trusted index, with an honest freshness note. The note
+    // names the consolidated refresh route (causoryn_status action "refresh"), which every history
+    // profile registers; the legacy causoryn_refresh_index exists only in the full profile (WP2 C4).
+    expect(
+      warnings.some((w) => w.includes("changed on disk") && w.includes('causoryn_status with action "refresh"')),
+    ).toBe(true);
     const diff = (compareEnvelope.data as Record<string, unknown>).diff as Record<string, unknown>;
     expect(JSON.stringify(diff)).not.toContain("CommittedBackdoorV2");
     // The (stale) index still describes v2's content, which is what v2's analysis found.

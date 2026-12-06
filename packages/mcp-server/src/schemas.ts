@@ -249,7 +249,7 @@ export const VerifyChangeCoreInputSchema = z.strictObject({
   workspaceId: workspaceIdField(),
   preflightId: id().optional().describe("Preflight manifest ID."),
   baseSnapshot: id().optional().describe("Baseline snapshot ID."),
-  baseRef: gitRef().optional().describe("Trusted git ref for rules/specs (default HEAD)."),
+  baseRef: gitRef().optional().describe("Trusted ref for rules/specs (default HEAD)."),
   targetRevision: z.literal("working-tree").optional().describe("Target revision (working-tree)."),
   checks: z
     .enum(VERIFY_CHECKS)
@@ -267,7 +267,7 @@ export const VerifyChangeToolInputSchema = z.strictObject({
   workspaceId: workspaceIdField(),
   preflightId: id().optional().describe("Preflight manifest ID."),
   baseSnapshot: id().optional().describe("Baseline snapshot ID."),
-  baseRef: gitRef().optional().describe("Trusted git ref for rules/specs (default HEAD)."),
+  baseRef: gitRef().optional().describe("Trusted ref for rules/specs (default HEAD)."),
   targetRevision: z.literal("working-tree").optional().describe("Target revision (working-tree)."),
   checks: z
     .enum(VERIFY_CHECKS)
@@ -320,7 +320,7 @@ export const ExportDocumentationCoreInputSchema = z.strictObject({
   format: z.enum(EXPORT_DOCUMENTATION_FORMATS).describe("Output format."),
   outputDir: filePath().describe("Output dir (<slug>-<hash12>/exports)."),
   fileName: z.string().min(1).max(255).optional().describe("File name."),
-  view: z.string().min(1).max(64).optional().describe("architecture, interactive, full, or wiki."),
+  view: z.string().min(1).max(64).optional().describe("architecture, interactive, full, wiki."),
   options: z
     .strictObject({
       maxModules: z.number().int().min(1).max(200).optional().describe("Max modules."),
@@ -532,7 +532,7 @@ export const WikiSearchToolInputSchema = z.strictObject({
     .describe("Indexed language id (typescript, csharp, python, go, rust); keeps pages that cite files of that language."),
   revision: query()
     .optional()
-    .describe("Search a retained wiki snapshot selected by revisionRef or wikiSnapshotId (see causoryn_wiki_get_versions)."),
+    .describe("Search a retained wiki snapshot selected by revisionRef or wikiSnapshotId (the wiki versions tool lists them)."),
   resolution: z
     .enum(["verified", "heuristic", "unresolved"])
     .optional()

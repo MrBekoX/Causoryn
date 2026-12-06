@@ -1,7 +1,7 @@
 import type { WikiSnapshotRead } from "@causoryn/storage-sqlite";
 
-import { DEFAULT_INDEXED_ADAPTERS } from "../../composition/index.js";
 import { CausorynToolError } from "../../errors.js";
+import { assertSupportedLanguageFilter } from "../shared/language-filter.js";
 import type { ServiceDeps } from "../shared/service-deps.js";
 import { requirePublishedWiki, requireWikiStore, runWiki } from "./shared.js";
 import { resolveRetainedSnapshot } from "./wiki-history.js";
@@ -25,10 +25,6 @@ export interface WikiSearchSelection {
   readonly wiki: WikiSnapshotRead;
   readonly snapshotIdGiven: boolean;
   readonly languagePageIds?: ReadonlySet<string>;
-}
-
-function knownLanguages(): readonly string[] {
-  return DEFAULT_INDEXED_ADAPTERS.map((adapter) => adapter.language);
 }
 
 /** Pages whose evidence files were indexed with `language` (by the graph). */
@@ -117,13 +113,10 @@ export function resolveWikiSearchSelection(
   if (input.language === undefined) {
     return { wiki, snapshotIdGiven: snapshotId !== undefined };
   }
-  const language = input.language.toLowerCase();
-  if (!knownLanguages().includes(language)) {
-    throw new CausorynToolError(
-      "INVALID_ARGUMENT",
-      `unknown language filter: ${input.language}; supported languages: ${knownLanguages().join(", ")}`,
-    );
-  }
+  // One list of analyzed languages for every tool that takes a language filter
+  // (`javascript` is one of them: the TypeScript analyzer labels .js files with it).
+  assertSupportedLanguageFilter(input.language);
+  const language = input.language.trim().toLowerCase();
   return {
     wiki,
     snapshotIdGiven: snapshotId !== undefined,

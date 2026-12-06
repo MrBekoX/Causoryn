@@ -17,6 +17,10 @@ import {
   type ServiceDeps,
 } from "../shared/service-deps.js";
 
+/** Warning of an index status answer before any snapshot exists (the consolidated status tool queues the job). */
+const NO_SNAPSHOT_WARNING =
+  'no published snapshot yet; start a snapshot job with causoryn_status (action "refresh")';
+
 export const IndexStatusInputSchema = z.strictObject({
   workspaceId: z.string().min(1).optional(),
   jobId: z.string().min(1).optional(),
@@ -130,7 +134,7 @@ export function indexStatus(
     const summaryMeta = deps.repository.getLatestWorkspaceSummaryMeta(workspaceId);
     const warnings =
       summaryMeta === undefined
-        ? ["no published snapshot yet; start a snapshot job with refresh_index"]
+        ? [NO_SNAPSHOT_WARNING]
         : staleWarningFromState(summaryMeta.state, summaryMeta.stale);
 
     return buildEnvelope({
@@ -161,9 +165,7 @@ export function indexStatus(
 
   const read = deps.repository.getLatestPublished(workspaceId);
   const warnings =
-    read === undefined
-      ? ["no published snapshot yet; start a snapshot job with refresh_index"]
-      : staleWarningOf(read);
+    read === undefined ? [NO_SNAPSHOT_WARNING] : staleWarningOf(read);
 
   return buildEnvelope({
     requestId,

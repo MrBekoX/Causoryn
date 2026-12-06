@@ -461,7 +461,7 @@ describe("wiki_search filters", { timeout: 90_000 }, () => {
     );
     expect(noPython.hits).toEqual([]);
     expect(errorOf(await call(pair, "causoryn_wiki_search", { query: "orders", language: "cobol" })).code).toBe(
-      "INVALID_ARGUMENT",
+      "UNSUPPORTED_LANGUAGE",
     );
 
     const byResolution = dataOf(

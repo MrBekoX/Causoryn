@@ -377,7 +377,15 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
       // LIMIT_EXCEEDED) — tavanlar get_capabilities üzerinden keşfedilebilmeli.
       expect(limits.maxDepth).toBe(3);
       expect(limits.maxPaths).toBe(50);
-      expect(data.tools).toEqual([...TOOL_NAMES]);
+      // A8: the capabilities answer lists the tools of the ACTIVE profile (this
+      // client runs the full profile: 29 legacy tools + 3 core aliases), not the
+      // static 29-name legacy list. The legacy names stay a subset of it.
+      const listed = (await pair.client.listTools()).tools.map((tool) => tool.name);
+      expect([...(data.tools as string[])].sort()).toEqual([...listed].sort());
+      expect((data.tools as string[]).length).toBe(listed.length);
+      for (const legacyName of TOOL_NAMES) {
+        expect(data.tools).toContain(legacyName);
+      }
       const protocol = data.protocol as Record<string, unknown>;
       expect(typeof protocol.revision).toBe("string");
     } finally {
@@ -1277,8 +1285,10 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
       const statusData = statusDataOf(envelope);
       expect(statusData.job).toBeNull();
       expect(statusData.latestSnapshot).toBeNull();
+      // The no-snapshot warning names the consolidated status tool's refresh action; the bare legacy
+      // spelling "refresh_index" is not a registered tool in the core profile (WP2 C4).
       expect(
-        (envelope.warnings as string[]).some((w) => w.includes("refresh_index")),
+        (envelope.warnings as string[]).some((w) => w.includes('causoryn_status (action "refresh")')),
       ).toBe(true);
     } finally {
       await pair.close();

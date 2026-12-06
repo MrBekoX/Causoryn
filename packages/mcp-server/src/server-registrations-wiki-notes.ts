@@ -10,10 +10,14 @@ import { WikiAnnotateDataSchema, wikiAnnotate } from "./tools/wiki/index.js";
  * Removals permanently delete user data (CAS delete, no undo), so unlike
  * `WRITE_TOOL_ANNOTATIONS` this tool is advertised as destructive: host
  * approval UIs are the only real consent layer a model cannot answer for.
+ * It is still idempotent: an identical add changes nothing, and a repeat of an
+ * update or removal is refused (stale `expectedVersion`) or finds nothing left
+ * to change.
  */
 const ANNOTATE_TOOL_ANNOTATIONS = {
   readOnlyHint: false,
   destructiveHint: true,
+  idempotentHint: true,
   openWorldHint: false,
 } as const;
 
