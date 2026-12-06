@@ -65,15 +65,15 @@ active. Never call a tool that is missing from that list: the server answers `To
 Before modifying shared symbols, endpoints, schemas, or modules:
 1. Call `causoryn_preflight_change` `{"intent": "<planned change>", "targetSymbols": ["<symbol>"]}` (use `targetFiles` for workspace-relative paths). Keep the returned `preflightId` for stage 5; `candidateOnly` is always `true`.
 2. For reverse-dependency impact paths only, call `causoryn_preflight_change` `{"include": ["impact"], "targetSymbols": ["<symbol>"]}`. `certainty` and edge `resolution` stay separate fields — never claim 100% impact certainty.
-3. For the candidate test plan of an existing preflight, call `causoryn_preflight_change` `{"include": ["test-plan"], "preflightId": "<preflightId>"}` (the full preflight in step 1 already embeds it as `testPlan`).
+3. The manifest's `contractChecks` lists the contracts the targets produce, consume or define and the other side of each link; compatibility is always `unknown` there. For the candidate test plan of an existing preflight, call `causoryn_preflight_change` `{"include": ["test-plan"], "preflightId": "<preflightId>"}` (the full preflight in step 1 already embeds it as `testPlan`).
 4. If OpenAPI, AsyncAPI, JSON Schema, SQL, Protobuf, or GraphQL SDL specs are involved, check compatibility with `causoryn_contracts` `{"action": "check", "contracts": [{"base": "<old spec path>", "target": "<new spec path>"}]}`.
-5. For revision drift with producer/consumer impact, call `causoryn_contracts` `{"action": "drift", "base": ["<old spec path>"], "target": ["<new spec path>"]}`.
+5. For revision drift with producer/consumer impact, call `causoryn_contracts` `{"action": "drift", "base": ["<old spec path>"], "target": ["<new spec path>"]}` (route producers come from the published snapshot; add `anchorFiles` for publish/subscribe or table consumers).
 
 ### 4. Edit (Using Host Tools)
 Perform code changes with your host environment's own editing and test-runner tools. Causoryn itself never edits source files and never executes test commands.
 
 ### 5. Verify & Explain (After Editing Code)
-1. Call `causoryn_verify_change` `{"preflightId": "<preflightId>"}` (or pass `baseSnapshot`) to compare the working tree against architecture guard rules (`architecture`), `graph-diff`, and `test-plan`.
+1. Call `causoryn_verify_change` `{"preflightId": "<preflightId>"}` (or pass `baseSnapshot`) to compare the working tree against architecture guard rules (`architecture`), `graph-diff`, and `test-plan`; add `"contracts"` to `checks` to compare changed spec files against the trusted `baseRef` and list contract links (a `partial` result means a spec could not be compared).
 2. For a standalone policy check of `.causoryn/architecture.rules.yaml` against the latest snapshot, call `causoryn_verify_change` `{"checks": ["architecture"]}`.
 3. Git-ref architecture diffs and timelines belong to the optional history profile (see "Optional profiles"); do not call them unless `data.capabilities.tools` lists them.
 4. For onboarding, visual architecture portals, and exports:
