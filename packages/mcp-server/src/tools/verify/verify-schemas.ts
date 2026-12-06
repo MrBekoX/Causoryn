@@ -2,6 +2,9 @@ import {
   OBSERVED_TEST_RUN_SCHEMA,
   TEST_RUN_STATUS_SCHEMA,
   UNTRUSTED_RULES_TRUST_WARNING,
+  VERIFY_CONTRACT_LIST_MAX,
+  VERIFY_CONTRACT_SPEC_CHANGES,
+  VERIFY_CONTRACT_SPEC_REASONS,
   type VerificationError,
 } from "@causoryn/verification";
 import { z } from "zod";
@@ -102,6 +105,29 @@ const ArchitectureCheckResultSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
+const VerifyContractSpecEntrySchema = z.strictObject({
+  relativePath: z.string(),
+  change: z.enum(VERIFY_CONTRACT_SPEC_CHANGES),
+  classification: z.enum(["classified", "unclassified"]),
+  reason: z.enum(VERIFY_CONTRACT_SPEC_REASONS).optional(),
+});
+
+const VerifyContractLinkSchema = z.strictObject({
+  contractId: z.string(),
+  contractName: z.string(),
+  specPath: z.string(),
+  edgeKind: z.enum(["PRODUCES_CONTRACT", "CONSUMES_CONTRACT"]),
+  from: z.strictObject({
+    nodeId: z.string(),
+    kind: z.string(),
+    qualifiedName: z.string(),
+    relativePath: z.string().optional(),
+  }),
+  state: z.enum(["retained", "added", "lost"]),
+  resolution: z.enum(["verified", "heuristic"]),
+  evidenceIds: z.array(z.string()),
+});
+
 const ContractsCheckResultSchema = z.strictObject({
   status: VerifyCheckStatusSchema,
   drift: z.array(VerifyContractDriftEntrySchema),
@@ -114,6 +140,8 @@ const ContractsCheckResultSchema = z.strictObject({
   ),
   evidenceIds: z.array(z.string()),
   limitations: z.array(z.string()),
+  specs: z.array(VerifyContractSpecEntrySchema).max(VERIFY_CONTRACT_LIST_MAX).optional(),
+  links: z.array(VerifyContractLinkSchema).max(VERIFY_CONTRACT_LIST_MAX).optional(),
 });
 
 const GraphDiffCheckResultSchema = z.strictObject({

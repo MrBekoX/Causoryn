@@ -249,7 +249,7 @@ export const VerifyChangeCoreInputSchema = z.strictObject({
   workspaceId: workspaceIdField(),
   preflightId: id().optional().describe("Preflight manifest ID."),
   baseSnapshot: id().optional().describe("Baseline snapshot ID."),
-  baseRef: gitRef().optional().describe("Trusted git ref for rules (default HEAD)."),
+  baseRef: gitRef().optional().describe("Trusted git ref for rules/specs (default HEAD)."),
   targetRevision: z.literal("working-tree").optional().describe("Target revision (working-tree)."),
   checks: z
     .enum(VERIFY_CHECKS)
@@ -267,7 +267,7 @@ export const VerifyChangeToolInputSchema = z.strictObject({
   workspaceId: workspaceIdField(),
   preflightId: id().optional().describe("Preflight manifest ID."),
   baseSnapshot: id().optional().describe("Baseline snapshot ID."),
-  baseRef: gitRef().optional().describe("Trusted git ref for rules (default HEAD)."),
+  baseRef: gitRef().optional().describe("Trusted git ref for rules/specs (default HEAD)."),
   targetRevision: z.literal("working-tree").optional().describe("Target revision (working-tree)."),
   checks: z
     .enum(VERIFY_CHECKS)

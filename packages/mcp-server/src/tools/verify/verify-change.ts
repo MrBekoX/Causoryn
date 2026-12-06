@@ -13,6 +13,7 @@ import {
   requireAuthorizedWorkspace,
   type VerificationServiceDeps,
 } from "../shared/service-deps.js";
+import { loadContractInputs, type ContractVerifyInputs } from "./contract-inputs.js";
 import {
   loadGuardInputs,
   projectWorkingTree,
@@ -20,6 +21,7 @@ import {
   rethrowAsToolError,
   runVerification,
 } from "./guard-inputs.js";
+import { resolveTrustedCommit } from "./trusted-git.js";
 import type { VerifyChangeInputSchema } from "./verify-schemas.js";
 
 const DEFAULT_VERIFY_CHECKS = ["architecture", "graph-diff", "test-plan"] as const;
@@ -82,14 +84,34 @@ export async function verifyChangeTool(
       : manifestHead !== undefined
         ? "preflight-manifest"
         : "default-head";
+  // One SHA for every check that reads from git: rules and contract specs can never come from two commits.
+  const trustedCommit =
+    architectureRequested || contractsRequested
+      ? await resolveTrustedCommit(canonicalRoot, trustedBaseRef, input.baseRef).catch(
+          (error: unknown) => rethrowAsToolError(error, requestId),
+        )
+      : undefined;
   const guard = await loadGuardInputs(
     deps,
     canonicalRoot,
     architectureRequested,
     trustedBaseRef,
     refOrigin,
-    input.baseRef,
+    trustedCommit,
   ).catch((error: unknown) => rethrowAsToolError(error, requestId));
+  const contracts: ContractVerifyInputs | undefined = contractsRequested
+    ? await loadContractInputs({
+        deps,
+        canonicalRoot,
+        baseSnapshot,
+        targetSnapshot: projection.snapshot,
+        projection: { diagnostics: projection.diagnostics, fileHashes: projection.fileHashes },
+        trustedBaseRef,
+        // Only a baseRef the caller passed is the user's own choice of before state; the manifest head and the HEAD default are not.
+        explicitBaseRef: input.baseRef !== undefined,
+        trustedCommit,
+      }).catch((error: unknown) => rethrowAsToolError(error, requestId))
+    : undefined;
 
   const report: VerificationReport = runVerification(() =>
     verifyChange({
@@ -114,6 +136,14 @@ export async function verifyChangeTool(
       ...(guard.guardPolicy === undefined ? {} : { guardPolicy: guard.guardPolicy }),
       ...(guard.guardBaseline === undefined ? {} : { guardBaseline: guard.guardBaseline }),
       ...(guard.provenance === undefined ? {} : { rulesProvenance: guard.provenance }),
+      ...(contracts?.contractDrift === undefined ? {} : { contractDrift: contracts.contractDrift }),
+      ...(contracts?.contractSpecs === undefined ? {} : { contractSpecs: contracts.contractSpecs }),
+      ...(contracts === undefined || contracts.contractNotes.length === 0
+        ? {}
+        : { contractNotes: contracts.contractNotes }),
+      ...(contracts === undefined || contracts.contractCoverageGaps.length === 0
+        ? {}
+        : { contractCoverageGaps: contracts.contractCoverageGaps }),
       ...(input.observedTestRun === undefined
         ? {}
         : {
@@ -153,11 +183,7 @@ export async function verifyChangeTool(
       `${report.trustWarning}: .causoryn/architecture.rules.yaml was loaded from the untrusted working tree (${reason}); the verdict cannot be no_findings, verify rules were not weakened in this diff`,
     );
   }
-  if (contractsRequested && report.checks.contracts.status === "not_evaluated") {
-    warnings.push(
-      "contracts check could not be evaluated on this tool surface without explicit before/after contract spec pairs; run causoryn_check_contracts or causoryn_detect_contract_drift separately (verdict is inconclusive)",
-    );
-  }
+  if (contracts?.warning !== undefined) warnings.push(contracts.warning);
 
   return buildEnvelope({
     requestId,
