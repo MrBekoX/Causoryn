@@ -147,6 +147,32 @@ describe("classifyTrackedFiles", () => {
     expect(summary).toEqual({ tooLarge: 0, ignored: 1, linkOrSpecial: 1, other: 0, collided: 0, changedIgnored: 0, total: 2 });
   });
 
+  it("decides a Kotlin script by its path: a Gradle build script is not source, any other .kts is", () => {
+    const summary = classifyTrackedFiles({
+      entries: [
+        blob("tools/deploy.kts"),
+        blob("build.gradle.kts"),
+        blob("modules/app/build.gradle.kts"),
+        blob("settings.gradle.kts"),
+        blob("src/Main.kt"),
+      ],
+      analysed: new Set<string>(),
+      decide: () => "other",
+    });
+    expect(summary.total).toBe(2);
+    expect(summary.other).toBe(2);
+  });
+
+  it("counts an untracked Kotlin script but not an untracked Gradle build script", () => {
+    const walked = [
+      { relativePath: "tools/deploy.kts" },
+      { relativePath: "build.gradle.kts" },
+      { relativePath: "app/Main.java" },
+      { relativePath: "notes.md" },
+    ];
+    expect(restrictToTracked(walked, []).untracked).toBe(2);
+  });
+
   it("uses the indexing planner's language list (no copy that can drift)", () => {
     const extensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".cs", ".py", ".go", ".rs", ".md", ".json", ".java", ".kt", ".c", ".rb", ".php"];
     for (const extension of extensions) {
