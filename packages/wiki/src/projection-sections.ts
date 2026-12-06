@@ -1,4 +1,9 @@
-import type { GraphEdge, GraphNode } from "@causoryn/domain";
+import {
+  isLayerEdge,
+  withoutDerivedLayer,
+  type GraphEdge,
+  type GraphNode,
+} from "@causoryn/domain";
 
 import { wikiExtrasRootSections } from "./extras-sections.js";
 import type { WikiProjectionExtras } from "./extras.js";
@@ -79,10 +84,13 @@ function buildOverviewSummary(ctx: WikiBuildContext): WikiSectionDraft {
   if (workspaceNodes.length === 0 && projectNodes.length === 0) {
     return emptyDraft("summary");
   }
+  // The headline counts the graph as the analyzers produced it: the derived Package/Module layer
+  // (its nodes, edges and records) is left out, so the line reads the same with and without it.
+  const analyzed = withoutDerivedLayer(ctx.graph);
   const lines = [
     ...workspaceNodes.map((node) => `- Workspace: ${node.qualifiedName}`),
     ...projectNodes.map((node) => `- Project: ${node.qualifiedName}`),
-    `- Graph: ${ctx.graph.nodes.length} node, ${ctx.graph.edges.length} edge, ${ctx.graph.evidence.length} evidence`,
+    `- Graph: ${analyzed.nodes.length} node, ${analyzed.edges.length} edge, ${analyzed.evidence.length} evidence`,
   ];
   return draft("summary", "ok", lines.join("\n"));
 }
@@ -160,8 +168,10 @@ function buildTestsList(ctx: WikiBuildContext): WikiSectionDraft {
 }
 
 function buildUnresolvedReport(ctx: WikiBuildContext): WikiSectionDraft {
+  // An edge of the derived Package/Module layer is structure, not something an analyzer failed to
+  // resolve: the file-level edges it folds are listed here already.
   const unresolvedEdges = ctx.graph.edges
-    .filter((edge) => edge.resolution === "unresolved")
+    .filter((edge) => edge.resolution === "unresolved" && !isLayerEdge(edge, ctx.nodesById))
     .sort((a, b) => byString(a.id, b.id));
   const unknownExternals = sortedNodesOfKind(ctx.graph, ["UnknownExternal"]);
   if (unresolvedEdges.length === 0 && unknownExternals.length === 0) {

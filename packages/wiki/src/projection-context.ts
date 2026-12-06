@@ -57,6 +57,8 @@ export const WIKI_COMPONENT_PAGE_LIMIT = 300;
 export const WIKI_SYMBOL_PAGE_LIMIT = 300;
 /** event/data/contract sayfaları için sabit üst sınır (WP7b; indeksli sözleşmeler). */
 export const WIKI_CONTRACT_PAGE_LIMIT = 300;
+/** Module pages (the derived Package/Module layer); the modules with the most files are kept. */
+export const WIKI_MODULE_PAGE_LIMIT = 500;
 
 /** Veri sayfası olan sözleşme: yalnızca SQL şemaları (tablo); diğer şemalar contract sayfasında kalır. */
 export function isSqlSchemaContract(node: GraphNode): boolean {
@@ -77,8 +79,19 @@ export const WIKI_CHILD_PAGE_SOURCES: readonly {
   readonly cappedKinds?: readonly string[];
   /** Verilirse yalnızca bu koşulu sağlayan node'lar sayfa alır (kind eşleşmesine ek). */
   readonly accepts?: (node: GraphNode) => boolean;
+  /**
+   * Which nodes survive `maxPages`: `degree` (default) keeps the most connected ones, `files`
+   * the ones that contain the most File nodes (modules). Ties break by name, then id.
+   */
+  readonly rankBy?: "degree" | "files";
 }[] = [
-  { categoryKey: "projects-modules", kinds: ["Module"], pageKind: "module" },
+  {
+    categoryKey: "projects-modules",
+    kinds: ["Module"],
+    pageKind: "module",
+    maxPages: WIKI_MODULE_PAGE_LIMIT,
+    rankBy: "files",
+  },
   {
     categoryKey: "projects-modules",
     kinds: ["Class", "Interface", "Type"],

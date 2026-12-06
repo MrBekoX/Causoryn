@@ -1,4 +1,9 @@
-import type { GraphNode, SnapshotGraph } from "@causoryn/domain";
+import {
+  isLayerEdge,
+  isStructuralContainment,
+  type GraphNode,
+  type SnapshotGraph,
+} from "@causoryn/domain";
 import type { SnapshotRead, WorkspaceSummaryMeta } from "@causoryn/domain/ports";
 
 import { DEFAULT_INDEXED_ADAPTERS } from "../../composition/index.js";
@@ -28,8 +33,17 @@ function isAstOrSymbolNode(node: GraphNode): boolean {
  * breakdown (`byLanguage`) in sorted language key order.
  */
 export function coverageOf(snapshot: SnapshotGraph): Coverage {
-  const totalEdges = snapshot.edges.length;
-  const unresolvedEdges = snapshot.edges.filter((edge) => edge.resolution === "unresolved").length;
+  const nodeById = new Map<string, GraphNode>(snapshot.nodes.map((node) => [node.id, node] as const));
+  // The headline counts what the analyzers produced: an edge with a derived Package/Module
+  // endpoint is structure and is left out, so the figures read the same with and without the layer
+  // (kept in step with the in-memory summary of graph and the SQL aggregation of storage-sqlite).
+  let totalEdges = 0;
+  let unresolvedEdges = 0;
+  for (const edge of snapshot.edges) {
+    if (isLayerEdge(edge, nodeById)) continue;
+    totalEdges += 1;
+    if (edge.resolution === "unresolved") unresolvedEdges += 1;
+  }
   const resolvedEdges = totalEdges - unresolvedEdges;
   const hasL2AstNodes = snapshot.nodes.some(
     (node) =>
@@ -70,9 +84,7 @@ export function coverageOf(snapshot: SnapshotGraph): Coverage {
     return bucket;
   };
 
-  const nodeById = new Map<string, GraphNode>();
   for (const node of snapshot.nodes) {
-    nodeById.set(node.id, node);
     if (typeof node.language === "string" && node.language.length > 0) {
       const bucket = ensureBucket(node.language);
       if (node.kind === "File") {
@@ -86,9 +98,10 @@ export function coverageOf(snapshot: SnapshotGraph): Coverage {
   for (const edge of snapshot.edges) {
     const fromNode = nodeById.get(edge.from);
     const toNode = nodeById.get(edge.to);
-    if (fromNode?.kind === "Workspace" && edge.kind === "CONTAINS") {
-      continue;
-    }
+    // Structural containment (Workspace, Package and Module -> child) says nothing about what an
+    // analyzer resolved, so it never counts towards a language bucket. Kept in step with the
+    // in-memory summary (graph) and the SQL aggregation (storage-sqlite).
+    if (isStructuralContainment(edge, nodeById)) continue;
     const lang =
       typeof fromNode?.language === "string" && fromNode.language.length > 0
         ? fromNode.language
@@ -172,8 +185,10 @@ export function compareLanguageOrder(a: string, b: string): number {
  * from aggregated `WorkspaceSummaryMeta`.
  */
 export function coverageFromSummaryMeta(meta: WorkspaceSummaryMeta): Coverage {
-  const totalEdges = meta.edgeCount;
-  const unresolvedEdges = meta.resolutions.unresolved;
+  // Headline figures leave out the structure layer's edges (see `coverageOf`); the raw
+  // `edgeCount` and `resolutions` of the summary keep them.
+  const totalEdges = meta.edgeCount - (meta.layerEdges?.total ?? 0);
+  const unresolvedEdges = meta.resolutions.unresolved - (meta.layerEdges?.unresolved ?? 0);
   const resolvedEdges = totalEdges - unresolvedEdges;
   const hasL2AstNodes = meta.languageCoverage.some(
     (entry) => entry.hasNonFileSymbols && L2_LANGUAGES.has(entry.language),

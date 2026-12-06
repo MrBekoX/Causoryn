@@ -153,6 +153,16 @@ export interface WorkspaceSummaryMeta {
     readonly unresolved: number;
   };
   readonly languageCoverage: readonly WorkspaceLanguageCoverageMeta[];
+  /**
+   * Edges with a derived Package/Module endpoint (the structure layer). They are counted in
+   * `edgeCount`, `edgesByKind` and `resolutions` (the summary data stays raw) but are not part of
+   * the headline coverage figures, so those read the same with and without the layer. Absent in
+   * a summary produced before the layer existed: nothing to subtract.
+   */
+  readonly layerEdges?: {
+    readonly total: number;
+    readonly unresolved: number;
+  };
 }
 
 /** Retention GC summary returned by `pruneOldSnapshots`. */

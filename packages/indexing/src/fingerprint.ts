@@ -25,6 +25,7 @@
  *      [|python-worker@0.1.0|pystate=<durum>|pyopts=<sha256-16>
  *       |go-worker@0.1.0|gostate=<durum>|goopts=<sha256-16>
  *       |rust-worker@0.1.0|ruststate=<durum>|rustopts=<sha256-16>]  (M2)
+ *      |derive=<token>[+<token>...]   (derived layers, e.g. derive=contracts1+modules1; always last)
  *
  * - adapter segmentleri: koşuma katılan her dil adapter'ının id@versiyonu.
  * - M2 sidecar dil blokları (python/go/rust): ilgili dilin dosyası YOKSA
@@ -80,14 +81,22 @@ import {
 export const ANALYZER_FINGERPRINT_SCHEMA_VERSION = "fp4";
 
 /**
- * Index-time derived layers that shape the published graph without being a language adapter,
- * named in the trailing `derive=` fingerprint segment as `+`-joined, sorted tokens. A layer that
- * is added or whose output changes gets a new token (or a bumped number), so a snapshot and the
- * file facts written without it are replaced instead of reused. `contracts1`: contract nodes and
- * PRODUCES_CONTRACT / CONSUMES_CONTRACT edges discovered from spec files at index time (WP7b).
- * The schema version stays `fp4`: it has not shipped yet.
+ * Layers the indexer derives after the language adapters ran, named in the trailing `derive=`
+ * fingerprint segment as `+`-joined, sorted tokens. They change what a snapshot contains without
+ * changing any adapter, so a snapshot or file fact written before a layer existed (or under
+ * another version of it) is never reused. Add a token, and bump its number when its output
+ * changes; the list is kept sorted, so the segment is stable.
+ * - `contracts1`: contract nodes and PRODUCES_CONTRACT / CONSUMES_CONTRACT edges discovered from
+ *   spec files at index time.
+ * - `modules1`: the language-neutral Package/Module layer.
+ * The schema version stays `fp4`: neither layer has shipped yet.
  */
-export const DERIVED_LAYER_TOKENS: readonly string[] = ["contracts1"];
+export const DERIVED_LAYER_TOKENS: readonly string[] = ["contracts1", "modules1"];
+
+/** The fingerprint segment of the derived layers: `derive=<token>+<token>`, tokens sorted. */
+export function derivedLayersSegment(tokens: readonly string[] = DERIVED_LAYER_TOKENS): string {
+  return `derive=${[...tokens].sort().join("+")}`;
+}
 
 /** Worker'ın yüklediği tek ref-pack kaydı (ReferenceResolver.cs:144). */
 export interface RoslynRefPackEntry {
@@ -363,8 +372,8 @@ function tfmDirName(tfmDir: string): string {
 /**
  * fp2 analyzerFingerprint üretir. Segment sırası sabittir: şema, TS, C#
  * (refpack, refsrc, opts), python (state, opts), go (state, opts), rust
- * (state, opts). Hiç adapter koşmadıysa yalnızca şema segmenti kalır
- * ("fp2").
+ * (state, opts), derive. Hiç adapter koşmadıysa şema ve derive segmentleri kalır
+ * ("fp4|derive=contracts1+modules1").
  */
 export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): string {
   const segments: string[] = [ANALYZER_FINGERPRINT_SCHEMA_VERSION];
@@ -456,9 +465,9 @@ export function buildAnalyzerFingerprint(input: AnalyzerFingerprintInput): strin
       })}`,
     );
   }
-  // Always last: the derived layers that run after the language adapters. isFingerprintCurrent
-  // compares it (it is not a run-state segment).
-  segments.push(`derive=${[...DERIVED_LAYER_TOKENS].sort().join("+")}`);
+  // Last, and never ignored by `isFingerprintCurrent`: the derived layers (contract index, module
+  // layer) are part of the snapshot's content, not of the workers' run state.
+  segments.push(derivedLayersSegment());
   return segments.join("|");
 }
 

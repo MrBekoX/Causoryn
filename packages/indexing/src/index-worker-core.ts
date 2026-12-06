@@ -201,6 +201,8 @@ export async function runInventoryAnalysisTask(
     clock: () => task.fixedClockIso,
     limits: task.limits,
     inventorySource: () => Promise.resolve(task.entries),
+    // The content set below never carries the derived layer; the layer must not decide the state.
+    moduleLayer: false,
   });
   const run = await service.runIndexAsync(
     task.rootPath,

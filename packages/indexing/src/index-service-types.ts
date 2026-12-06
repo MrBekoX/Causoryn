@@ -15,6 +15,7 @@ import type {
 import type { WorkspaceAccessPolicy, WorkspacePolicyConfig } from "@causoryn/workspace";
 
 import type { InventoryEntry } from "./inventory.js";
+import type { ModuleLayerLimits } from "./module-layer.js";
 
 /**
  * Pipeline sürümü; envanter evidence `analyzerVersion` alanına yazılır.
@@ -106,6 +107,19 @@ export interface IndexServiceOptions {
   readonly go?: GoIndexOptions;
   /** Rust (syn sidecar) adapter ayarları; tanımsızsa defaults (M2). */
   readonly rust?: RustIndexOptions;
+  /**
+   * Internal: overrides the bounds of the derived Package/Module layer (defaults:
+   * `DEFAULT_MODULE_LAYER_LIMITS`). Not a tool input and not part of the analyzer fingerprint; it
+   * exists so a test can reach the truncation path of every pipeline with a tiny workspace.
+   */
+  readonly moduleLayerLimits?: Partial<ModuleLayerLimits>;
+  /**
+   * Internal: `false` builds the run without the derived Package/Module layer (default `true`).
+   * Only the history analysis of a commit sets it: its content set never carries the layer, so
+   * the layer's own limits (blank directory names, the module cap) must not change that run's
+   * state or warnings. Not a tool input and not part of the analyzer fingerprint.
+   */
+  readonly moduleLayer?: boolean;
   /**
    * K-021: Aynı SQLite veri kökünü paylaşan çoklu süreç yarışlarında
    * (graph/build-already-active ve graph/publish-failed) kaybeden build'i

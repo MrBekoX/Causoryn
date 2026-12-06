@@ -11,6 +11,7 @@ import type {
   PreparedRun,
   PublishedSnapshotMeta,
 } from "./index-service-types.js";
+import { isPackageManifestPath } from "./package-manifests.js";
 
 const TS_EXTENSIONS = new Set([
   ".ts",
@@ -57,9 +58,10 @@ export function isLanguageSource(extension: string): boolean {
 
 /**
  * Değişim analizinde yeniden indeksleme tetikleyen dosya mı (dil kaynağı, TS/JS config, go.mod,
- * workspace package.json veya sözleşme spec uzantısı — WP7b: bir spec dosyasının eklenmesi,
- * düzenlenmesi veya silinmesi snapshot'taki sözleşme düğümlerini değiştirir; içerik sniff'i
- * yalnızca yol ile karar verilebildiğinden uzantı yeterlidir, lock dosyaları hariçtir).
+ * workspace package.json, any package manifest (the derived Package layer reads them) or a
+ * contract spec extension — WP7b: adding, editing or deleting a spec file changes the contract
+ * nodes of the snapshot; the content sniff can only be decided by path, so the extension is
+ * enough, lock files are excluded).
  */
 export function isIndexRelevantFile(relativePath: string): boolean {
   return (
@@ -67,6 +69,7 @@ export function isIndexRelevantFile(relativePath: string): boolean {
     isTsConfigFile(relativePath) ||
     isGoModFile(relativePath) ||
     isWorkspacePackageJsonFile(relativePath) ||
+    isPackageManifestPath(relativePath) ||
     isContractSpecPath(relativePath)
   );
 }

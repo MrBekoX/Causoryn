@@ -1,4 +1,4 @@
-import { NODE_KINDS, preferCodeNodes, type GraphNode } from "@causoryn/domain";
+import { NODE_KINDS, isNameResolvableNode, preferCodeNodes, type GraphNode } from "@causoryn/domain";
 import { z } from "zod";
 
 import { buildEnvelope, type Envelope } from "../../envelope.js";
@@ -109,7 +109,11 @@ export function findSymbols(
     if (lowered.includes(needle)) return 2;
     return undefined;
   };
+  // The derived Package/Module layer is a structure view (causoryn_map_system), never a symbol:
+  // a directory called `auth/` must not compete with `class auth` for the name. Asking for its
+  // kind explicitly (`kind: "Module"` or `"Package"`) is a direct lookup of the layer, which shows.
   const rawMatches = snapshot.nodes
+    .filter((node) => isNameResolvableNode(node) || node.kind === input.kind)
     .map((node) => ({ node, rank: rankOf(node.qualifiedName) }))
     .filter(
       (entry): entry is { node: GraphNode; rank: 0 | 1 | 2 } =>

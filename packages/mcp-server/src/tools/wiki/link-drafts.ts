@@ -126,7 +126,12 @@ function pageResolver(
     .filter((edge) => edge.kind === "CONTAINS")
     .sort((a, b) => byString(a.id, b.id));
   for (const edge of contains) {
-    if (!parentOf.has(edge.to)) parentOf.set(edge.to, edge.from);
+    // A file hangs from its Module and, as before, from the Workspace root. The root never owns a
+    // page, so it is not a roll-up parent: otherwise the edge id order would decide whether a
+    // file climbs to its Module page or stops at the root.
+    if (!parentOf.has(edge.to) && nodesById.get(edge.from)?.kind !== "Workspace") {
+      parentOf.set(edge.to, edge.from);
+    }
     const children = childrenOf.get(edge.from) ?? [];
     children.push(edge.to);
     childrenOf.set(edge.from, children);

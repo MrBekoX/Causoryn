@@ -205,13 +205,20 @@ export function getLatestWorkspaceSummaryMetaOp(
     // to resolve to `majorLang` (and is never `Workspace --CONTAINS--> *`), so we only join
     // the complement (`fn.language IS NULL OR fn.language != majorLang OR fn.kind = 'Workspace'`)
     // using `idx_edges_snapshot_from`, and derive the majority bucket by exact subtraction.
+    // CONTAINS edges out of a Workspace or a derived layer node (a Package or Module without a
+    // source location, the language-neutral structural layer) belong to no language bucket; those
+    // nodes carry no language, so they are in the complement already and only need the
+    // `lang = ''` rule below. A Package/Module that has a location is an ordinary node. The same
+    // definition as `isDerivedLayerNode` in domain (a parity test keeps them in step).
     if (edgeCount > 0 && majorLang !== undefined) {
       const nonMajorRows = access
         .stmt(
           `SELECT e.kind AS edge_kind,
                   e.resolution AS resolution,
                   CASE
-                    WHEN fn.kind = 'Workspace' AND e.kind = 'CONTAINS' THEN ''
+                    WHEN e.kind = 'CONTAINS'
+                         AND (fn.kind = 'Workspace'
+                              OR (fn.kind IN ('Package', 'Module') AND fn.relative_path IS NULL)) THEN ''
                     ELSE COALESCE(NULLIF(fn.language, ''), NULLIF(tn.language, ''), '')
                   END AS lang,
                   COUNT(*) AS cnt
@@ -220,7 +227,9 @@ export function getLatestWorkspaceSummaryMetaOp(
              ON e.snapshot_sid = fn.snapshot_sid AND e.from_id = fn.node_id
            LEFT JOIN nodes tn
              ON (fn.language IS NULL OR fn.language = '')
-             AND NOT (fn.kind = 'Workspace' AND e.kind = 'CONTAINS')
+             AND NOT (e.kind = 'CONTAINS'
+                      AND (fn.kind = 'Workspace'
+                           OR (fn.kind IN ('Package', 'Module') AND fn.relative_path IS NULL)))
              AND tn.snapshot_sid = e.snapshot_sid AND tn.node_id = e.to_id
            WHERE fn.snapshot_sid = ?
              AND (fn.language IS NULL OR fn.language != ? OR fn.kind = 'Workspace')
@@ -306,6 +315,30 @@ export function getLatestWorkspaceSummaryMetaOp(
       });
     }
 
+    // Edges with a derived Package/Module endpoint (a layer kind with no source location, the
+    // structure layer): the summary keeps them in its raw counts, the headline coverage leaves
+    // them out. Each side is probed through its edge index from the (few) layer nodes; UNION
+    // counts an edge between two layer nodes once.
+    const layerEdgeRow = access
+      .stmt(
+        `SELECT COUNT(*) AS total_cnt,
+                COALESCE(SUM(CASE WHEN resolution = 'unresolved' THEN 1 ELSE 0 END), 0) AS unresolved_cnt
+         FROM (
+           SELECT e.edge_id AS edge_id, e.resolution AS resolution
+           FROM nodes ln
+           CROSS JOIN edges e INDEXED BY idx_edges_snapshot_from
+             ON e.snapshot_sid = ln.snapshot_sid AND e.from_id = ln.node_id
+           WHERE ln.snapshot_sid = ? AND ln.kind IN ('Package', 'Module') AND ln.relative_path IS NULL
+           UNION
+           SELECT e.edge_id AS edge_id, e.resolution AS resolution
+           FROM nodes ln
+           CROSS JOIN edges e INDEXED BY idx_edges_snapshot_to
+             ON e.snapshot_sid = ln.snapshot_sid AND e.to_id = ln.node_id
+           WHERE ln.snapshot_sid = ? AND ln.kind IN ('Package', 'Module') AND ln.relative_path IS NULL
+         )`,
+      )
+      .get(row.sid, row.sid) as { total_cnt: number; unresolved_cnt: number };
+
     const immutableMeta: Omit<WorkspaceSummaryMeta, "stale"> = {
       snapshotId: row.id,
       workspaceId: row.workspace_id,
@@ -326,6 +359,7 @@ export function getLatestWorkspaceSummaryMetaOp(
         unresolved,
       },
       languageCoverage,
+      layerEdges: { total: layerEdgeRow.total_cnt, unresolved: layerEdgeRow.unresolved_cnt },
     };
     access.cacheSummaryMeta(row.sid, immutableMeta);
     return { ...immutableMeta, stale };

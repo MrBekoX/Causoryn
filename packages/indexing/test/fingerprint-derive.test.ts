@@ -1,23 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 import { InMemoryGraphRepository } from "@causoryn/graph";
-import type { SnapshotBuildInfo, SnapshotBuildInput } from "@causoryn/domain/ports";
+import type { SnapshotBuildInput } from "@causoryn/domain/ports";
+import { WorkspaceAccessPolicy } from "@causoryn/workspace";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   ANALYZER_FINGERPRINT_SCHEMA_VERSION,
+  IndexService,
   buildAnalyzerFingerprint,
 } from "../src/index.js";
-import { isFingerprintCurrent } from "../src/fingerprint.js";
+import { DERIVED_LAYER_TOKENS, derivedLayersSegment, isFingerprintCurrent } from "../src/fingerprint.js";
 import {
   createContractIndexService,
   createContractWorkspace,
 } from "./helpers/contract-workspace.js";
+import { createTestIndexingAdapters } from "./helpers/default-adapters.js";
 
 /**
- * WP7b: the contract layer is derived at index time, so a snapshot written by a build without
- * it must never be reused. The layer is named in a sorted-token `derive=` segment (`contracts1`;
- * the module layer adds its own token to the same segment). The schema version stays `fp4`:
- * it has not been released yet, so no bump is needed.
+ * The derived layers (the contract layer, WP7b, and the Package/Module layer, WP7a) are built at
+ * index time, so a snapshot written by a build without one of them must never be reused. They are
+ * named in ONE sorted-token `derive=` segment (`derive=contracts1+modules1`, always last). The
+ * schema version stays `fp4`: neither layer has been released yet, so no bump is needed.
  */
 
 const TS_ONLY = {
@@ -32,12 +38,14 @@ function deriveTokens(fingerprint: string): string[] {
 }
 
 describe("analyzer fingerprint derive segment", () => {
-  it("keeps the fp4 schema version and ends with a sorted derive segment naming contracts1", () => {
+  it("keeps the fp4 schema version and ends with a sorted derive segment naming both layers", () => {
     const fingerprint = buildAnalyzerFingerprint(TS_ONLY);
     expect(ANALYZER_FINGERPRINT_SCHEMA_VERSION).toBe("fp4");
     expect(fingerprint.startsWith("fp4|ts-adapter@0.1.0|")).toBe(true);
     const tokens = deriveTokens(fingerprint);
     expect(tokens).toContain("contracts1");
+    expect(tokens).toContain("modules1");
+    expect(tokens).toEqual(["contracts1", "modules1"]);
     expect([...tokens].sort()).toEqual(tokens);
     expect(fingerprint.split("|").at(-1)).toBe(`derive=${tokens.join("+")}`);
   });
@@ -46,10 +54,52 @@ describe("analyzer fingerprint derive segment", () => {
     const fingerprint = buildAnalyzerFingerprint({ typescript: null, csharp: null });
     expect(fingerprint.split("|")[0]).toBe("fp4");
     expect(deriveTokens(fingerprint)).toContain("contracts1");
+    expect(deriveTokens(fingerprint)).toContain("modules1");
   });
 
   it("is stable: the same input gives the same fingerprint", () => {
     expect(buildAnalyzerFingerprint(TS_ONLY)).toBe(buildAnalyzerFingerprint(TS_ONLY));
+  });
+});
+
+describe("derived-layers fingerprint segment", () => {
+  it("lists the derived layers as one sorted, plus-joined segment", () => {
+    expect(DERIVED_LAYER_TOKENS).toContain("modules1");
+    expect(DERIVED_LAYER_TOKENS).toContain("contracts1");
+    expect([...DERIVED_LAYER_TOKENS]).toEqual([...DERIVED_LAYER_TOKENS].sort());
+    expect(derivedLayersSegment()).toBe(`derive=${[...DERIVED_LAYER_TOKENS].sort().join("+")}`);
+    expect(derivedLayersSegment()).toBe("derive=contracts1+modules1");
+    expect(derivedLayersSegment(["modules1", "contracts1"])).toBe("derive=contracts1+modules1");
+  });
+
+  it("is written by every fingerprint and does not bump the schema version", () => {
+    const fingerprint = buildAnalyzerFingerprint(TS_ONLY);
+    expect(fingerprint.split("|")[0]).toBe("fp4");
+    expect(fingerprint).toBe(`fp4|ts-adapter@0.1.0|${derivedLayersSegment()}`);
+    // A workspace without any language adapter still carries the segment.
+    expect(buildAnalyzerFingerprint({ typescript: null, csharp: null })).toBe(`fp4|${derivedLayersSegment()}`);
+  });
+
+  it("is compared by isFingerprintCurrent, unlike the run-state segments", () => {
+    const current = buildAnalyzerFingerprint(TS_ONLY);
+    expect(isFingerprintCurrent(current, current)).toBe(true);
+    // Written before the derived layers existed: no segment at all.
+    expect(isFingerprintCurrent("fp4|ts-adapter@0.1.0", current)).toBe(false);
+    // Another set of layers.
+    expect(isFingerprintCurrent("fp4|ts-adapter@0.1.0|derive=modules0", current)).toBe(false);
+    expect(
+      isFingerprintCurrent(
+        `fp4|ts-adapter@0.1.0|${derivedLayersSegment([...DERIVED_LAYER_TOKENS, "futurelayer1"])}`,
+        current,
+      ),
+    ).toBe(false);
+    // Worker run state is still ignored next to it.
+    expect(
+      isFingerprintCurrent(
+        `fp4|ts-adapter@0.1.0|python-worker@1.0.0|pystate=ready|pyopts=aaaaaaaaaaaaaaaa|${derivedLayersSegment()}`,
+        `fp4|ts-adapter@0.1.0|python-worker@1.0.0|pystate=worker-unavailable|pyopts=aaaaaaaaaaaaaaaa|${derivedLayersSegment()}`,
+      ),
+    ).toBe(true);
   });
 });
 
@@ -76,6 +126,14 @@ describe("isFingerprintCurrent compares the derive segment", () => {
     expect(isFingerprintCurrent(current, other)).toBe(false);
   });
 
+  it("rejects a snapshot written with only one of the two layers (a build that had just one of them)", () => {
+    for (const only of ["contracts1", "modules1"]) {
+      const partial = current.replace(/derive=.*$/u, `derive=${only}`);
+      expect(isFingerprintCurrent(partial, current)).toBe(false);
+      expect(isFingerprintCurrent(current, partial)).toBe(false);
+    }
+  });
+
   it("still ignores run-state segments next to the derive segment", () => {
     const withRunState = current.replace("ts-adapter@0.1.0", "ts-adapter@0.1.0|pystate=ready");
     const withOtherRunState = current.replace("ts-adapter@0.1.0", "ts-adapter@0.1.0|pystate=worker-unavailable");
@@ -83,17 +141,18 @@ describe("isFingerprintCurrent compares the derive segment", () => {
   });
 });
 
-/** Repository that records builds without the derive segment: the shape of a pre-contracts index. */
-class PreContractsRepository extends InMemoryGraphRepository {
-  stripDerive = true;
-  override beginBuild(input: SnapshotBuildInput): SnapshotBuildInfo {
-    const analyzerFingerprint = this.stripDerive
+/** Repository that records builds without the derived-layers segment: an index written before the layers. */
+class LegacyFingerprintRepository extends InMemoryGraphRepository {
+  legacy = true;
+
+  override beginBuild(input: SnapshotBuildInput): ReturnType<InMemoryGraphRepository["beginBuild"]> {
+    const fingerprint = this.legacy
       ? input.analyzerFingerprint
           .split("|")
-          .filter((part) => !part.startsWith("derive="))
+          .filter((segment) => !segment.startsWith("derive="))
           .join("|")
       : input.analyzerFingerprint;
-    return super.beginBuild({ ...input, analyzerFingerprint });
+    return super.beginBuild({ ...input, analyzerFingerprint: fingerprint });
   }
 }
 
@@ -101,17 +160,18 @@ describe("a snapshot written before the contract layer is replaced, never reused
   it("runIncrementalIndexAsync on an unchanged workspace publishes a new snapshot with the derive token", async () => {
     const workspace = createContractWorkspace();
     try {
-      const repository = new PreContractsRepository();
+      const repository = new LegacyFingerprintRepository();
       const service = createContractIndexService(workspace.root, repository);
       const earlier = await service.runIndexAsync(workspace.root);
       expect(earlier.snapshot.meta.analyzerFingerprint).not.toContain("derive=");
 
-      repository.stripDerive = false;
+      repository.legacy = false;
       const upgraded = await service.runIncrementalIndexAsync(workspace.root);
       expect(upgraded.outcome).toBe("published");
       expect(upgraded.reused).not.toBe(true);
       expect(upgraded.snapshotId).not.toBe(earlier.snapshotId);
       expect(deriveTokens(upgraded.snapshot.meta.analyzerFingerprint)).toContain("contracts1");
+      expect(upgraded.snapshot.meta.analyzerFingerprint).toContain(derivedLayersSegment());
     } finally {
       workspace.dispose();
     }
@@ -120,16 +180,92 @@ describe("a snapshot written before the contract layer is replaced, never reused
   it("runIncrementalIndex (sync) also replaces it", async () => {
     const workspace = createContractWorkspace();
     try {
-      const repository = new PreContractsRepository();
+      const repository = new LegacyFingerprintRepository();
       const service = createContractIndexService(workspace.root, repository);
       const earlier = await service.runIndexAsync(workspace.root);
-      repository.stripDerive = false;
+      repository.legacy = false;
       const upgraded = service.runIncrementalIndex(workspace.root);
       expect(upgraded.published).toBe(true);
       expect(upgraded.snapshotId).not.toBe(earlier.snapshotId);
       expect(deriveTokens(upgraded.snapshot.meta.analyzerFingerprint)).toContain("contracts1");
+      expect(upgraded.snapshot.meta.analyzerFingerprint).toContain(derivedLayersSegment());
     } finally {
       workspace.dispose();
     }
+  });
+});
+
+describe("a snapshot written before the module layer is never reused", () => {
+  let root: string;
+  const adapters = createTestIndexingAdapters();
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(tmpdir(), "causoryn-derive-fp-"));
+    mkdirSync(path.join(root, "src"), { recursive: true });
+    writeFileSync(path.join(root, "src", "a.ts"), "export function a(): number { return 1; }\n", "utf8");
+    writeFileSync(
+      path.join(root, "src", "b.ts"),
+      'import { a } from "./a";\nexport function b(): number { return a() + 1; }\n',
+      "utf8",
+    );
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const service = (repository: InMemoryGraphRepository): IndexService =>
+    new IndexService({
+      workspaceId: "derive-fp-ws",
+      policy: WorkspaceAccessPolicy.create({ allowRoots: [root] }),
+      repository,
+      adapters,
+      clock: () => "2026-12-05T00:00:00.000Z",
+      limits: { maxFiles: 100 },
+    });
+
+  const hasModules = (nodes: readonly { readonly kind: string }[]): boolean =>
+    nodes.some((node) => node.kind === "Module");
+
+  it("runIncrementalIndexAsync on an unchanged workspace falls back to a full run", async () => {
+    const repository = new LegacyFingerprintRepository();
+    const earlier = await service(repository).runIndexAsync(root);
+    expect(earlier.snapshot.meta.analyzerFingerprint).not.toContain("derive=");
+    repository.legacy = false;
+
+    const upgraded = await service(repository).runIncrementalIndexAsync(root);
+
+    expect(upgraded.published).toBe(true);
+    expect(upgraded.outcome).toBe("published");
+    expect(upgraded.snapshotId).not.toBe(earlier.snapshotId);
+    expect(upgraded.snapshot.meta.analyzerFingerprint).toContain(derivedLayersSegment());
+    expect(upgraded.cachedFiles ?? 0).toBe(0);
+    expect(hasModules(upgraded.snapshot.nodes)).toBe(true);
+  });
+
+  it("runIncrementalIndex (sync) on an unchanged workspace falls back to a full run", async () => {
+    const repository = new LegacyFingerprintRepository();
+    const earlier = await service(repository).runIndexAsync(root);
+    repository.legacy = false;
+
+    const upgraded = service(repository).runIncrementalIndex(root);
+
+    expect(upgraded.published).toBe(true);
+    expect(upgraded.snapshotId).not.toBe(earlier.snapshotId);
+    expect(upgraded.snapshot.meta.analyzerFingerprint).toContain(derivedLayersSegment());
+    expect(hasModules(upgraded.snapshot.nodes)).toBe(true);
+  });
+
+  it("the full pipeline publishes the current segment, and the next unchanged run is a no-op again", async () => {
+    const repository = new LegacyFingerprintRepository();
+    await service(repository).runIndexAsync(root);
+    repository.legacy = false;
+
+    const upgraded = await service(repository).runIndexAsync(root);
+    expect(upgraded.snapshot.meta.analyzerFingerprint).toContain(derivedLayersSegment());
+
+    const again = await service(repository).runIncrementalIndexAsync(root);
+    expect(again.outcome).toBe("unchanged");
+    expect(again.snapshotId).toBe(upgraded.snapshotId);
   });
 });

@@ -1,5 +1,6 @@
 import type { SnapshotGraph } from "@causoryn/domain";
 import {
+  findGuardWarnings,
   findViolations,
   type ArchitectureBaseline,
   type ArchitectureDiff,
@@ -132,6 +133,11 @@ export function evaluateArchitectureCheck(
     const architectureLimitations: string[] = usedDefaultBaseline
       ? ["guardBaseline not provided; an empty suppression set was applied"]
       : [];
+    // A rule whose scope holds no node was not evaluated; say so instead of letting the empty
+    // finding set read as a clean pass.
+    for (const warning of findGuardWarnings(input.targetSnapshot, input.guardPolicy)) {
+      architectureLimitations.push(warning.message);
+    }
     if (rulesProvenance !== undefined) {
       architectureLimitations.push(rulesProvenanceLimitation(rulesProvenance));
     }

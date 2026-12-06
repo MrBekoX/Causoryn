@@ -25,6 +25,8 @@ import { NO_ANALYZABLE_SOURCES_WARNING, publishEmptyLanguageRun } from "./empty-
 import { countPathlessDiagnostic } from "./file-facts.js";
 import type { PipelineRuntime } from "./full-pipeline-sync.js";
 import { addAdapterGraph, appendAll } from "./graph-assembly.js";
+import { ModuleLayerCollector } from "./module-layer.js";
+import { finishModuleLayer } from "./module-layer-assembly.js";
 import {
   isFileFactStore,
   type ActiveBuildLeaseHandle,
@@ -217,6 +219,7 @@ export async function runAsyncFullPipeline(
         emptyLanguageRun = true;
       } else {
         const nodeByKey = new Map<string, GraphNode>();
+        const layer = ModuleLayerCollector.forRun(runtime.moduleLayer);
         let state: PublishableState = "ready";
 
         publisher.withTransaction(() => {
@@ -236,6 +239,7 @@ export async function runAsyncFullPipeline(
               },
               contentHashByPath,
               nodeByKey,
+              layer,
             );
           }
           for (const result of [csharpResult, pythonResult, goResult, rustResult]) {
@@ -255,6 +259,7 @@ export async function runAsyncFullPipeline(
               },
               contentHashByPath,
               nodeByKey,
+              layer,
             );
             if (result.state !== "ready") state = "partial";
           }
@@ -267,9 +272,13 @@ export async function runAsyncFullPipeline(
               contractOutput,
               contentHashByPath,
               nodeByKey,
+              layer,
             );
           }
         });
+        // Derived Package/Module layer (CD1): LAST, after every adapter graph and the contract
+        // layer are in the build (it derives from the final graph).
+        if (finishModuleLayer(publisher, opened, layer, entries, warnings)) state = "partial";
         if (tsState !== "ready") state = "partial";
         if (diagnostics.length > 0) state = "partial";
         finalState = state;

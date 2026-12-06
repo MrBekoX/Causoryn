@@ -25,9 +25,31 @@ function countsAgainstCap(source: ChildSource, node: GraphNode): boolean {
 }
 
 /**
- * Kaynağın node'ları (qualifiedName sıralı); `maxPages` aşılırsa kenar
- * derecesi (giren+çıkan) en yüksek olanlar seçilir, eşitlikte qualifiedName
- * ve node kimliği — girdi sırasından bağımsız, deterministik. Sınır yalnızca
+ * Per-node score that decides which nodes survive `maxPages`: the edge degree (incoming plus
+ * outgoing) or, for `rankBy: "files"`, the number of File nodes the node contains.
+ */
+function rankScores(graph: SnapshotGraph, source: ChildSource): Map<string, number> {
+  const score = new Map<string, number>();
+  if (source.rankBy === "files") {
+    const fileIds = new Set(graph.nodes.filter((node) => node.kind === "File").map((node) => node.id));
+    for (const edge of graph.edges) {
+      if (edge.kind === "CONTAINS" && fileIds.has(edge.to)) {
+        score.set(edge.from, (score.get(edge.from) ?? 0) + 1);
+      }
+    }
+    return score;
+  }
+  for (const edge of graph.edges) {
+    score.set(edge.from, (score.get(edge.from) ?? 0) + 1);
+    score.set(edge.to, (score.get(edge.to) ?? 0) + 1);
+  }
+  return score;
+}
+
+/**
+ * Kaynağın node'ları (qualifiedName sıralı); `maxPages` aşılırsa en yüksek skorlu (varsayılan:
+ * kenar derecesi giren+çıkan; modüller için içerdiği dosya sayısı) node'lar seçilir, eşitlikte
+ * qualifiedName ve node kimliği — girdi sırasından bağımsız, deterministik. Sınır yalnızca
  * `cappedKinds` içindeki node'ları sayar ve keser (verilmemişse hepsini).
  */
 function selectedNodes(graph: SnapshotGraph, source: ChildSource): GraphNode[] {
@@ -35,16 +57,12 @@ function selectedNodes(graph: SnapshotGraph, source: ChildSource): GraphNode[] {
   if (source.maxPages === undefined) return nodes;
   const counted = nodes.filter((node) => countsAgainstCap(source, node));
   if (counted.length <= source.maxPages) return nodes;
-  const degree = new Map<string, number>();
-  for (const edge of graph.edges) {
-    degree.set(edge.from, (degree.get(edge.from) ?? 0) + 1);
-    degree.set(edge.to, (degree.get(edge.to) ?? 0) + 1);
-  }
+  const score = rankScores(graph, source);
   const kept = new Set(
     [...counted]
       .sort(
         (a, b) =>
-          (degree.get(b.id) ?? 0) - (degree.get(a.id) ?? 0) ||
+          (score.get(b.id) ?? 0) - (score.get(a.id) ?? 0) ||
           byString(a.qualifiedName, b.qualifiedName) ||
           byString(a.id, b.id),
       )
@@ -68,10 +86,11 @@ export function wikiChildPageLimitWarnings(
     if (category === undefined || !supportedKinds.has(category.kind)) continue;
     const total = sourceNodes(graph, source).filter((node) => countsAgainstCap(source, node)).length;
     if (total > source.maxPages) {
+      const kept = source.rankBy === "files" ? "the modules with the most files" : "the nodes with the most edges";
       warnings.push(
         source.cappedKinds === undefined
-          ? `Page kind '${source.pageKind}': ${String(total)} matching nodes, ${String(source.maxPages)} pages generated (limit; the nodes with the most edges are kept)`
-          : `Page kind '${source.pageKind}': ${String(total)} matching contract nodes, ${String(source.maxPages)} contract pages generated (limit; the nodes with the most edges are kept)`,
+          ? `Page kind '${source.pageKind}': ${String(total)} matching nodes, ${String(source.maxPages)} pages generated (limit; ${kept} are kept)`
+          : `Page kind '${source.pageKind}': ${String(total)} matching contract nodes, ${String(source.maxPages)} contract pages generated (limit; ${kept} are kept)`,
       );
     }
   }

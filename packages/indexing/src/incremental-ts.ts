@@ -9,6 +9,8 @@ import {
   partitionAdapterOutputByFile,
 } from "./file-facts.js";
 import { addAdapterGraph, appendAll } from "./graph-assembly.js";
+import { ModuleLayerCollector, type ModuleLayerSettings } from "./module-layer.js";
+import { finishModuleLayer } from "./module-layer-assembly.js";
 import {
   isFileFactStore,
   type AdapterOutput,
@@ -222,6 +224,7 @@ export function runIncrementalTsLanguage(input: {
  */
 export function tryRunSyncTsIncremental(input: {
   readonly publisher: BuildPublisher;
+  readonly moduleLayer: ModuleLayerSettings;
   readonly adapters: IndexingAdaptersPort;
   readonly prepared: PreparedRun;
   readonly prevMeta: {
@@ -306,13 +309,14 @@ export function tryRunSyncTsIncremental(input: {
   }
   const { opened, activeLease } = buildAttempt;
   try {
-    const finalState: PublishableState =
+    let finalState: PublishableState =
       tsOutcome.output.state === "ready" && diagnostics.length === 0
         ? "ready"
         : "partial";
     try {
       publisher.syncInventoryRecordsForBuild(opened.buildId, prepared.entries);
       const nodeByKey = new Map<string, GraphNode>();
+      const layer = ModuleLayerCollector.forRun(input.moduleLayer);
       publisher.withTransaction(() => {
         addAdapterGraph(
           publisher.repository,
@@ -322,6 +326,7 @@ export function tryRunSyncTsIncremental(input: {
           tsOutcome.output,
           contentHashByPath,
           nodeByKey,
+          layer,
         );
         if (contractOutput !== undefined) {
           addAdapterGraph(
@@ -332,9 +337,15 @@ export function tryRunSyncTsIncremental(input: {
             contractOutput,
             contentHashByPath,
             nodeByKey,
+            layer,
           );
         }
       });
+      // Derived Package/Module layer (CD1): LAST (after the adapter graph and the contract layer),
+      // rebuilt from the full merged graph on every run.
+      if (finishModuleLayer(publisher, opened, layer, prepared.entries, warnings)) {
+        finalState = "partial";
+      }
       const currentLangPaths = new Set(
         prepared.tsEntries.map((entry) => entry.relativePath),
       );
