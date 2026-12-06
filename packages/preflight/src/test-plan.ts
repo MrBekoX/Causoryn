@@ -1,7 +1,8 @@
-import type {
-  GraphEdge,
-  GraphNode,
-  SnapshotGraph,
+import {
+  isNameResolvableNode,
+  type GraphEdge,
+  type GraphNode,
+  type SnapshotGraph,
 } from "@causoryn/domain";
 
 import { PreflightError } from "./errors.js";
@@ -172,7 +173,9 @@ export function deriveTestPlan(
       });
       continue;
     }
-    const byName = snapshot.nodes.filter((node) => node.qualifiedName === target);
+    const byName = snapshot.nodes.filter(
+      (node) => node.qualifiedName === target && isNameResolvableNode(node),
+    );
     if (byName.length === 1) {
       const node = byName[0] as GraphNode;
       identifiedSymbols.push({
