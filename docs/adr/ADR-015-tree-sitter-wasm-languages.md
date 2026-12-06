@@ -53,7 +53,7 @@ Java, Kotlin ve PHP, tree-sitter grammar'ları ile **yerleşik** olarak çözüm
 
 - Java, Kotlin ve PHP için `Class`/`Interface`/`Function`/`Method`/`Test` düğümleri, `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `IMPLEMENTS`, `TESTS` ve L3 rota kenarları (Spring/JAX-RS, Ktor için yalnızca `Endpoint`, Laravel/Symfony) üretilir; çözümleme etiketleri `verified`, `heuristic` ve `unresolved` kurallarına uyar.
 - Dil sayısı 8'e çıkar; `coverage` çıktısı üç dili L2 olarak raporlar.
-- Paket boyutu artar: plan ölçümüne göre `causoryn@0.5.3` taban çizgisine göre paketlenmiş boyutta yaklaşık +%3,3 (kendi worker kodu hariç); kesin değer sürüm kapısında paketlenmiş tarball'dan yeniden ölçülür ([Benchmark'lar](../benchmarks.md)).
+- Paket boyutu artar: worker'ın dosyaları 5.501.316 bayttır (gzip'li 633.428) ve tarball paketlenmiş 18.724.696 bayttır (`causoryn@0.5.3`'e göre yaklaşık +%5,8); değerler sürüm kapısında paketlenmiş tarball'dan ölçüldü, büyümenin bir kısmı 0.5.3'ten beri sunucu bundle'larından gelir ([Benchmark'lar](../benchmarks.md)).
 - Ölçülen bellek zirveleri (1 MB üretilmiş kaynak, Windows): Java 204 MiB, Kotlin 272 MiB, PHP 195 MiB; 20 MB PHP yaklaşık 709 MiB. Worker yanıtı kaynak boyutunun yaklaşık 26-27 katıdır; tek bir 2 MB'lık Kotlin dosyası `RESPONSE_TRUNCATED` sınırına ulaşabilir.
 - Yeni runtime bağımlılığı yalnızca `web-tree-sitter`tır; hiçbir LLM, embedding ya da model bağımlılığı eklenmez ([ADR-002](ADR-002-no-llm.md) korunur). Workspace salt okunur kalır: worker hiçbir şey yazmaz ve ağ modülü içe aktarmaz.
 

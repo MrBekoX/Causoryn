@@ -53,7 +53,7 @@ Java, Kotlin and PHP are analyzed **built in**, with tree-sitter grammars. The d
 
 - For Java, Kotlin and PHP the analyzer produces `Class`/`Interface`/`Function`/`Method`/`Test` nodes, `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `IMPLEMENTS`, `TESTS` and L3 route edges (Spring/JAX-RS, `Endpoint` only for Ktor, Laravel/Symfony); resolution labels follow the `verified`, `heuristic` and `unresolved` rules.
 - The language count becomes 8; the `coverage` output reports the three languages as L2.
-- The package grows: by the plan measurement about +3.3 % packed against the `causoryn@0.5.3` baseline (without the worker's own code); the exact value is measured again from the packed tarball at the release gate ([Benchmarks](../benchmarks.md)).
+- The package grows: the worker's files are 5,501,316 bytes (633,428 gzipped), and the tarball is 18,724,696 bytes packed (about +5.8 % against `causoryn@0.5.3`), measured from the packed tarball at the release gate; part of that growth comes from the server bundles since 0.5.3 ([Benchmarks](../benchmarks.md)).
 - Measured peak memory (1 MB generated source, Windows): Java 204 MiB, Kotlin 272 MiB, PHP 195 MiB; 20 MB of PHP about 709 MiB. A worker response is about 26-27 times the source size; a single 2 MB Kotlin file can reach the `RESPONSE_TRUNCATED` limit.
 - The only new runtime dependency is `web-tree-sitter`; no LLM, embedding or model dependency is added ([no-LLM decision record](ADR-002-no-llm.md) holds). The workspace stays read-only: the worker writes nothing and imports no network module.
 
