@@ -10,6 +10,17 @@ export {
   NODE_KIND_SET,
   RESOLUTION_SET,
 } from "./graph-kinds.js";
+export {
+  DERIVATION_EVIDENCE_KIND_PREFIX,
+  DERIVED_LAYER_NODE_KINDS,
+  isDerivationEvidence,
+  isDerivedLayerNode,
+  isLayerEdge,
+  isNameResolvableNode,
+  isStructuralContainment,
+  layerEdgeFilter,
+} from "./derived-layer.js";
+export { withoutDerivedLayer } from "./derived-layer-view.js";
 export type {
   EdgeKind,
   NodeKind,
