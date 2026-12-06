@@ -1,5 +1,6 @@
 import {
   closeSync,
+  constants as fsConstants,
   fstatSync,
   lstatSync,
   openSync,
@@ -87,10 +88,14 @@ function sameFile(identity: Identity, real: string, stat: BigIntStats): boolean 
  * Reads a small regular file through ONE descriptor: the type and size are checked on the
  * descriptor, not on the path, and at most MAX_GITFILE_BYTES are read, so the file cannot
  * be swapped between the check and the read. Links are followed (a `.git` that is a link
- * to a gitfile is still honoured), so no O_NOFOLLOW. Returns undefined on any problem.
+ * to a gitfile is still honoured), so no O_NOFOLLOW. The open is O_NONBLOCK (where the
+ * platform has it) so a FIFO planted as `.git` returns at once instead of blocking forever;
+ * regular files ignore the flag and the descriptor check then refuses the FIFO. No path-based
+ * pre-check is made, as that would bring back the check-then-use race. Returns undefined on
+ * any problem.
  */
 function readSmallFile(file: string): string | undefined {
-  const fd = openSync(file, "r");
+  const fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0));
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.size > MAX_GITFILE_BYTES) return undefined;
