@@ -29,9 +29,9 @@ Döngü **Discover → Preflight → Agent Edits → Verify → Explain**'dir:
 | Adım | Causoryn'in rolü | Temsilci araçlar (`core`; ek profiller belirtilmiştir) | Yazar mı? |
 |---|---|---|---|
 | Discover | Kanıtlı mimari/sembol bağlamı ve görev odaklı bağlam paketi | `causoryn_status`, `causoryn_map_system` (`profile: "onboarding"` dahil), `causoryn_find_symbols`, `causoryn_get_symbol_context`, `causoryn_trace` (`mode: "execution" \| "business-flow"`), `causoryn_get_agent_context` | Hayır; yalnız `causoryn_status` `action: "refresh"` Causoryn'in kendi indeksine yazar |
-| Preflight | Aday manifest, etki adayları, test planı ve kontrat denetimi | `causoryn_preflight_change` (`candidateOnly: true`; `include: ["impact", "test-plan"]`), `causoryn_contracts` (`action: "check" \| "drift"`) | Hayır |
+| Preflight | Aday manifest, etki adayları, test planı, hedeflerin kontrat bağlantıları (`contractChecks`, uyumluluk her zaman `unknown`) ve `causoryn_contracts` ile kontrat uyumluluk denetimi | `causoryn_preflight_change` (`candidateOnly: true`; `include: ["impact", "test-plan"]`), `causoryn_contracts` (`action: "check" \| "drift"`) | Hayır |
 | Agent Edits | Düzenleme host modelde yapılır; Causoryn katılmaz | — | Hayır |
-| Verify | Çalışma ağacını `architecture`, `graph-diff`, `test-plan` (ve istenirse `contracts`) denetimleriyle doğrular; test ÇALIŞTIRMAZ | `causoryn_verify_change` | Hayır; çalışma ağacı geçici bellek-içi depoya indekslenir |
+| Verify | Çalışma ağacını `architecture`, `graph-diff`, `test-plan` (ve istenirse `contracts`: değişen spec dosyalarının git ref'ine karşı karşılaştırması ve değişen kodun kontrat bağlantıları) denetimleriyle doğrular; test ÇALIŞTIRMAZ | `causoryn_verify_change` | Hayır; çalışma ağacı geçici bellek-içi depoya indekslenir |
 | Explain | Kanıt zinciri ve mimari dışa aktarım; isteğe bağlı Living Wiki ve mimari geçmişi | `causoryn_get_evidence`, `causoryn_export_documentation`; `wiki` profili: 8 `causoryn_wiki_*` aracı; `history` profili: `causoryn_compare_architecture`, `causoryn_architecture_timeline` | `causoryn_export_documentation` yalnız `output.allowedOutputDirs` dizinine, `causoryn_wiki_build` ve `causoryn_wiki_annotate` yalnız `wiki.dataDbPath` deposuna |
 
 Dürüstlük sınırı açıktır: test planı `TESTS` kenarlarından ve çağrı noktalarından aday üretir ama test koşturmaz; host'un bildirdiği test sonuçları yalnız `state: "host_asserted"` (`engineVerified: false`) olarak kaydedilir ve `no_findings` bir doğruluk garantisi değildir (raporlar `disclaimers` taşır). Kalıcı hafıza **Living Wiki**'dir: graph'tan türetilen, `wiki` profilinde 8 araçla sunulan kesişen bilgi katmanıdır.
@@ -55,8 +55,8 @@ Monorepo **18 npm workspace paketi** (`12 packages/*` + `5 adapters/*` + `1 inte
 | `graph` | Snapshot sorguları, traversal/impact/guard/compare, mimari projeksiyon ve dışa aktarım (`snapshot` dahil), agent context yerelleştirme, salt-okunur `git-read.ts` |
 | `storage-sqlite` | SQLite WAL + FTS5 (`SqliteGraphRepository` + `SqliteWikiStore`); şema `user_version = 6` (`build_leases`, `file_facts`, `symbol_fts`, `workspaces.root_canonical`) |
 | `contracts` | Salt-okunur sözleşme keşfi ve drift sınıflandırması (OpenAPI, AsyncAPI, SQL DDL, JSON Schema, Protobuf, GraphQL SDL) |
-| `preflight` | Candidate-only manifest + test planı türetimi; kod yazmaz |
-| `verification` | `verify_change` saf çekirdeği (4 denetim, `host_asserted` test durumu) |
+| `preflight` | Candidate-only manifest + test planı türetimi + hedeflerin kontrat bağlantı kayıtları; kod yazmaz |
+| `verification` | `verify_change` saf çekirdeği (4 denetim, isteğe bağlı `contracts` denetimi dahil; `host_asserted` test durumu) |
 | `wiki` | GraphSnapshot→WikiSnapshot projeksiyonu, FTS5 arama |
 | `mcp-server` | stdio + sıfır-ayar `--allow-cwd` / MCP `roots/list` / `--auto-data-dir` (hassas/sistem dizin reddi) + `storage.dataDbPath` veya varsayılan `InMemoryGraphRepository` + araç profilleri (11 core / 32 full) + `outputSchema` profili + `notifications/progress` + MCP `annotations` (`readOnlyHint`) |
 | `causoryn` | Açık kaynak çoklu-host CLI (`causoryn setup\|doctor\|mcp`) ve 4-host plugin dağıtım paketi (`0.3.0`, `MIT`, `THIRD-PARTY-NOTICES.md`, sıfır dış npm bağımlılığı, 5 skill) |
@@ -280,9 +280,9 @@ Agent work is structured as **Discover → Preflight → Agent Edits → Verify 
 | Stage | Causoryn's role | Representative tools (`core`; extra profiles noted) | Writes? |
 |---|---|---|---|
 | Discover | Evidence-backed architecture/symbol context and task-focused context packs | `causoryn_status`, `causoryn_map_system` (including `profile: "onboarding"`), `causoryn_find_symbols`, `causoryn_get_symbol_context`, `causoryn_trace` (`mode: "execution" \| "business-flow"`), `causoryn_get_agent_context` | No; only `causoryn_status` `action: "refresh"` writes to Causoryn's own index |
-| Preflight | Candidate manifest, impact candidates, test plan, and contract checks | `causoryn_preflight_change` (`candidateOnly: true`; `include: ["impact", "test-plan"]`), `causoryn_contracts` (`action: "check" \| "drift"`) | No |
+| Preflight | Candidate manifest, impact candidates, test plan, the contract links of the targets (`contractChecks`, compatibility always `unknown`), and contract compatibility checks through `causoryn_contracts` | `causoryn_preflight_change` (`candidateOnly: true`; `include: ["impact", "test-plan"]`), `causoryn_contracts` (`action: "check" \| "drift"`) | No |
 | Agent Edits | The host model edits the tree; Causoryn takes no part | — | No |
-| Verify | Re-checks the working tree with the `architecture`, `graph-diff`, `test-plan` (and, on request, `contracts`) checks; never runs tests | `causoryn_verify_change` | No; the working tree is indexed into a scratch in-memory repository |
+| Verify | Re-checks the working tree with the `architecture`, `graph-diff`, `test-plan` (and, on request, `contracts`: the changed spec files compared against a git ref, and the contract links of the changed code) checks; never runs tests | `causoryn_verify_change` | No; the working tree is indexed into a scratch in-memory repository |
 | Explain | Evidence chains and architecture exports; optional Living Wiki and architecture history | `causoryn_get_evidence`, `causoryn_export_documentation`; `wiki` profile: 8 `causoryn_wiki_*` tools; `history` profile: `causoryn_compare_architecture`, `causoryn_architecture_timeline` | `causoryn_export_documentation` only into `output.allowedOutputDirs`, `causoryn_wiki_build` and `causoryn_wiki_annotate` only into the `wiki.dataDbPath` store |
 
 The honesty boundary is explicit: the test plan proposes candidates from `TESTS` edges and call sites but never runs tests; host-reported test results are recorded only as `state: "host_asserted"` (`engineVerified: false`), and `no_findings` is not a correctness guarantee (reports carry `disclaimers`). Persistent memory is the **Living Wiki**: a cross-cutting knowledge layer derived from the graph and served by 8 tools in the `wiki` profile.
@@ -306,8 +306,8 @@ The monorepo comprises **18 npm workspace packages** (`12 packages/*` + `5 adapt
 | `graph` | Snapshot queries, traversal/impact/guard/compare, architecture projection and export (`snapshot` included), agent-context localization, read-only `git-read.ts` |
 | `storage-sqlite` | SQLite WAL + FTS5 (`SqliteGraphRepository` + `SqliteWikiStore`); schema `user_version = 6` (`build_leases`, `file_facts`, `symbol_fts`, `workspaces.root_canonical`) |
 | `contracts` | Read-only contract discovery and drift classification (OpenAPI, AsyncAPI, SQL DDL, JSON Schema, Protobuf, GraphQL SDL) |
-| `preflight` | Candidate-only manifest + test-plan derivation; writes no code |
-| `verification` | Pure `verify_change` core (4 checks, `host_asserted` test state) |
+| `preflight` | Candidate-only manifest + test-plan derivation + contract link records of the targets; writes no code |
+| `verification` | Pure `verify_change` core (4 checks, including the optional `contracts` check; `host_asserted` test state) |
 | `wiki` | GraphSnapshot → WikiSnapshot projection, FTS5 search |
 | `mcp-server` | stdio transport + zero-config `--allow-cwd` / MCP `roots/list` / `--auto-data-dir` (sensitive/system root denylist) + `storage.dataDbPath` or the default `InMemoryGraphRepository` + tool profiles (11 core / 32 full) + `outputSchema` profile + `notifications/progress` + MCP `annotations` (`readOnlyHint`) |
 | `causoryn` | Open-source multi-host CLI (`causoryn setup\|doctor\|mcp`) and 4-host plugin distribution package (`0.3.0`, `MIT`, `THIRD-PARTY-NOTICES.md`, zero external npm dependencies, 5 skills) |

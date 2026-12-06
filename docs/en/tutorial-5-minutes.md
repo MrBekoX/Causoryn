@@ -127,9 +127,10 @@ Update `src/services/orders-service.ts` (and its caller in `src/routes/orders.ts
 }
 ```
 
-By default, `causoryn_verify_change` runs `architecture`, `graph-diff`, and `test-plan` checks asynchronously across all configured languages (only running `contracts` when explicitly requested or contract spec pairs are present) and produces a byte-deterministic verdict (`no_findings`, `review_required`, `blocking_findings`, or `inconclusive`):
+By default, `causoryn_verify_change` runs `architecture`, `graph-diff`, and `test-plan` checks asynchronously across all configured languages (`contracts` runs only when you request it through `checks`) and produces a byte-deterministic verdict (`no_findings`, `review_required`, `blocking_findings`, or `inconclusive`):
 
 - In Git repositories, `.causoryn/architecture.rules.yaml` and `.causoryn/architecture.baseline.yaml` are loaded from the trusted baseline commit (`baseRef`, defaulting to `HEAD`) so an edit cannot silently weaken architecture rules in the same diff.
+- With `checks: ["contracts"]`, the contract spec files that changed are compared between the `baseRef` commit and the working tree, and the contract links of the changed code are listed. A spec that cannot be classified, or a coverage gap, makes the check `partial` and the verdict `review_required`; a limitation says "nothing was compared" when no spec changed and no contract link was found.
 - Test status defaults honestly to `state: "not_run"`. If your host reports test output via `observedTestRun`, Causoryn records it explicitly as `state: "host_asserted"` with `engineVerified: false`.
 
 ---

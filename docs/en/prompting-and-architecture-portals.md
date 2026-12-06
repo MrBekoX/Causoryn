@@ -51,7 +51,7 @@ You therefore do not need to know any skill or tool name — ask for the outcome
 | **Refresh after edits** | `"Re-index this workspace with Causoryn and tell me when the new snapshot is ready."` | `"Causoryn ile bu çalışma alanını yeniden indeksle ve yeni snapshot hazır olunca haber ver."` | `causoryn_status` (`action: "refresh"`, then `action: "inspect"`) |
 | **Structural export (model-free)** | `"Export a purely structural, model-free interactive architecture diagram of this repo using Causoryn without annotations."` | `"Causoryn ile anotasyon eklemeden bu reponun tamamen yapısal, modelsiz etkileşimli mimari diyagramını dışa aktar."` | `causoryn_export_documentation` (`annotations` omitted) |
 
-`causoryn_verify_change` never runs tests; it lists candidate tests and records host-reported results only as `host_asserted`. For contract drift, the agent should call `causoryn_contracts` with before/after spec files, because the `contracts` check inside `causoryn_verify_change` cannot be evaluated without them.
+`causoryn_verify_change` never runs tests; it lists candidate tests and records host-reported results only as `host_asserted`. For contract drift, the agent can add `contracts` to the `checks` of `causoryn_verify_change`: the check compares the changed spec files between a trusted git ref and the working tree and lists the contract links of the changed code; a spec that cannot be classified or a coverage gap makes the result `partial` and the verdict `review_required`. When you hold before/after spec files, or need rule-level evidence, call `causoryn_contracts`. The portal does not show the producers and consumers of a contract yet.
 
 ### B. Host-LLM Annotated Interactive Architecture Portal Prompts
 
