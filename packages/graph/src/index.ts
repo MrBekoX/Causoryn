@@ -46,6 +46,7 @@ export {
   IMPACT_LIMIT_CEILINGS,
   MAX_IMPACT_EDGE_EVIDENCE_IDS,
   MAX_IMPACT_PATH_EVIDENCE_IDS,
+  resolveImpactLimits,
 } from "./impact.js";
 export type {
   AnalyzeImpactInput,

@@ -15,9 +15,8 @@ import {
   CONTAINER_NODE_KINDS,
   DEFAULT_IMPACT_EDGE_KIND_SET,
   FILE_FORWARD_SEED_MAX_DEPTH,
-  IMPACT_LIMIT_CEILINGS,
   MAX_IMPACT_PATH_EVIDENCE_IDS,
-  requireImpactLimit as requireLimit,
+  resolveImpactLimits,
   RESOLUTION_STRENGTH,
   toImpactEdgeRef as toEdgeRef,
   weakestImpactResolution as weakestResolution,
@@ -40,6 +39,7 @@ export {
   IMPACT_LIMIT_CEILINGS,
   MAX_IMPACT_EDGE_EVIDENCE_IDS,
   MAX_IMPACT_PATH_EVIDENCE_IDS,
+  resolveImpactLimits,
 } from "./impact-types.js";
 export type {
   AnalyzeImpactInput,
@@ -104,11 +104,7 @@ export function analyzeImpact(
 
   // 3) Sınırlar: tavan (TŞ §20) aşılırsa kırpılır ve rationale düşer.
   const rationales: string[] = [];
-  const limits: ImpactAppliedLimits = {
-    maxDepth: requireLimit("maxDepth", input.maxDepth, IMPACT_LIMIT_CEILINGS.maxDepth, rationales),
-    maxPaths: requireLimit("maxPaths", input.maxPaths, IMPACT_LIMIT_CEILINGS.maxPaths, rationales),
-    maxNodes: requireLimit("maxNodes", input.maxNodes, IMPACT_LIMIT_CEILINGS.maxNodes, rationales),
-  };
+  const limits: ImpactAppliedLimits = resolveImpactLimits(input, rationales);
 
   // 4) edgeKinds semantic validation: default excludes CONTAINS (includes INHERITS/IMPLEMENTS);
   //    explicit caller edgeKinds must be a subset of EDGE_KINDS and may opt into CONTAINS.
