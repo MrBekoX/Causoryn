@@ -2221,7 +2221,7 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
       for (const token of ["`verified`", "`heuristic`", en ? "implicit constructor" : "örtük yapıcı"]) {
         expect(constructors, `${rel}: yapıcı maddesi: ${token}`).toContain(token);
       }
-      const anonymous = lineStarting(text, en ? "- **Java anonymous class bodies" : "- **Java anonim sınıf gövdesi", rel);
+      const anonymous = lineStarting(text, en ? "- **Java anonymous class and enum-constant bodies" : "- **Java anonim sınıf ve enum sabiti gövdesi", rel);
       for (const token of ["`this.m()`", "`super.m()`", "`unresolved`", "`heuristic`"]) {
         expect(anonymous, `${rel}: anonim gövde maddesi: ${token}`).toContain(token);
       }
@@ -2292,8 +2292,8 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     }
     expect(en).toContain("an unqualified call is at most `heuristic` whatever it reaches");
     expect(tr).toContain("niteliksiz bir çağrı, nereye giderse gitsin");
-    expect(en).toContain("A Kotlin `this.f()` that matches an enclosing member in a lambda is `heuristic`");
-    expect(tr).toContain("kapsayan bir üyeyle eşleşen Kotlin `this.f()` `heuristic` olur");
+    expect(en).toContain("A Kotlin `this.f()` or `super.f()` that matches an enclosing member in a lambda is `heuristic`");
+    expect(tr).toContain("kapsayan bir üyeyle eşleşen Kotlin `this.f()` ya da `super.f()` `heuristic` olur");
     expect(en).toContain("whichever class is declared first");
     expect(tr).toContain("hangi sınıf önce bildirilirse bildirilsin");
     expect(en).toContain("A Kotlin type declared inside a function body is not prescanned and counts as a candidate");
