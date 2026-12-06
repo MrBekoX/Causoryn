@@ -62,31 +62,46 @@ function pageIdOf(pair: WikiPair, title: string): string {
 }
 
 describe("file-level imports and wiki links (C5)", { timeout: 180_000 }, () => {
-  it("links only single-declaration files, never fans out to several pages, and reports the unattributed imports", async () => {
+  /**
+   * The indexer now emits the Module layer, so every file has a Module page above it and a
+   * file-level import rolls up to that page (the exact container, not a guess): imports inside
+   * one module are the same page on both ends and make no link, an import across modules is a
+   * module-to-module link, and no import is left unattributed. The original C5 fallback (one
+   * declaration page per file, else counted and reported) now serves snapshots without the
+   * layer and is covered by wiki-link-attribution-no-layer.test.ts.
+   */
+  it("rolls file-level imports up to Module pages: no symbol-to-symbol fan-out, none unattributed", async () => {
     const root = fanoutWorkspace();
+    write(root, "lib/helper.ts", ["export function helper(): number {", "  return 1;", "}"]);
+    write(root, "src/cross.ts", [
+      'import { helper } from "../lib/helper.js";',
+      "export function cross(): number {",
+      "  return helper();",
+      "}",
+    ]);
     const pair = await harness.connect({ root });
     pair.context.indexService.runIndex(root);
     const built = await harness.buildWiki(pair, { mode: "full" });
 
     const wiki = pair.context.wikiStore?.getLatestPublishedWiki("default");
+    const srcPage = pageIdOf(pair, "src");
+    const libPage = pageIdOf(pair, "lib");
     const depends = (wiki?.links ?? []).filter((link) => link.kind === "DEPENDS_ON");
-    const soloA = pageIdOf(pair, "soloA");
-    const soloB = pageIdOf(pair, "soloB");
-    expect(depends.filter((link) => link.fromPageId === soloA && link.toPageId === soloB)).toHaveLength(1);
 
-    const multiPages = ["multiOne", "multiTwo", "userOne", "userTwo"].map((name) => pageIdOf(pair, name));
+    // The only dependency link is src -> lib (cross.ts imports helper.ts across modules); the
+    // imports among the files of src are one page on both ends and make no link.
+    expect(depends.map((link) => [link.fromPageId, link.toPageId])).toEqual([[srcPage, libPage]]);
+    expect(depends[0]?.evidenceRefs.length).toBeGreaterThan(0);
+    const symbolPages = ["soloA", "soloB", "multiOne", "multiTwo", "userOne", "userTwo"].map((name) =>
+      pageIdOf(pair, name),
+    );
     for (const link of depends) {
-      expect(multiPages, `no guessed link ${link.fromPageId} -> ${String(link.toPageId)}`).not.toContain(link.fromPageId);
-      expect(multiPages).not.toContain(link.toPageId);
-      // an inference from a file import is never presented as verified
-      expect(link.resolution).not.toBe("verified");
+      expect(symbolPages).not.toContain(link.fromPageId);
+      expect(symbolPages).not.toContain(link.toPageId);
     }
-    expect(depends).toHaveLength(1);
 
     const warnings = built.warnings as string[];
-    const note = warnings.find((message) => message.includes("not attributed to a page"));
-    expect(note, `warnings: ${JSON.stringify(warnings)}`).toBeDefined();
-    expect(note).toMatch(/^2 file-level imports not attributed to a page/);
+    expect(warnings.some((message) => message.includes("not attributed to a page"))).toBe(false);
   });
 
   it("does not warn when every file-level import can be attributed", async () => {

@@ -23,6 +23,7 @@ import {
   defaultGitProcessRunner,
   setGitProcessRunnerForTesting,
 } from "@causoryn/workspace/git";
+import { withoutDerivedLayer } from "../packages/domain/src/index.js";
 import { InMemoryGraphRepository } from "../packages/graph/src/index.js";
 import {
   EnvelopeSchema,
@@ -579,6 +580,9 @@ describe("history tools analyze commits from their git objects", { timeout: 180_
     expect(summary.changed).toBe(0);
     expect(summary.edgeAdded).toBe(0);
     expect(summary.edgeRemoved).toBe(0);
-    expect(summary.unchangedNodes).toBe(indexed?.snapshot.nodes.length);
+    // History reads the graph without the derived Package/Module layer.
+    expect(summary.unchangedNodes).toBe(
+      indexed === undefined ? undefined : withoutDerivedLayer(indexed.snapshot).nodes.length,
+    );
   });
 });
