@@ -10,7 +10,7 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Codex CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of 0.4.0 and 0.5.0 before their release, the first `2026-12-04` row the published 0.5.2 package and the second the 0.5.3 branch package, and the `2026-12-06` row the integration branch build before release; the earlier rows used builds **before 0.3.0**):
+Live Codex CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of 0.4.0 and 0.5.0 before their release, the first `2026-12-04` row the published 0.5.2 package and the second the 0.5.3 branch package, and the two `2026-12-06` rows the integration branch build and the SDK v2 branch build before release; the earlier rows used builds **before 0.3.0**):
 
 | Date | Codex CLI | What was executed | Result |
 |---|---|---|---|
@@ -22,8 +22,9 @@ Live Codex CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of
 | `2026-12-04` | `codex-cli 0.173.0` | Published `causoryn@0.5.2` package in the user's profile; model session in a sample project | Codex called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` and answered correctly. Restore: `config.toml` byte-identical |
 | `2026-12-04` | not recorded in the log | 0.5.3 branch package (before release), project with a C# sample; model session in the user's profile | Codex found `TaxCalculator.Apply` and its Roslyn-verified caller and reported the `Generated.cs` diagnostic. Restore: `config.toml` byte-identical to its backup |
 | `2026-12-06` | `codex-cli 0.173.0` | Integration branch build `4906b68` (before release; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`, bundle pin `2ba34308…`); plugin installed into the user's Codex profile from a local marketplace; model session in a sample Express + OpenAPI project: `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change`, an edit (`Order.total` from `number` to `string`), then `causoryn_verify_change` with `checks: ["contracts"]` and the `preflightId` | The plugin server listed 11 tools. `preflight_change` with `targetFiles: ["src/app.ts"]` gave 2 `contractChecks` (both `produces` / `verified`); with the symbol `getOrder` it gave 0 (the documented `app` receiver limit: the anchor attaches to the file). Verify gave `blocking_findings`: the contracts check was `evaluated` with 2 `response-property-type-changed` `breaking_candidate` drift records |
+| `2026-12-06` | `codex-cli 0.173.0` | SDK v2 branch build `b75527a` (before release; tarball sha256 `77e052cfbb74afd7c64f28b97d941f47e149dde903614cf5859045db22b9e779`, bundle `aa371ac5…`); plugin installed from a local marketplace into the user's Codex profile; the same Express + OpenAPI sample-project run in three environments: default, `CODEX_MCP_PROTOCOL_VERSION=2026-07-28` and `CODEX_MCP_PROTOCOL_VERSION=2025-11-25` | The era was measured with `RUST_LOG`: 2026-07-28 by default; also 2026-07-28 with `CODEX_MCP_PROTOCOL_VERSION=2026-07-28`; with `CODEX_MCP_PROTOCOL_VERSION=2025-11-25` it STILL used 2026-07-28 (the variable had no effect). The workspace bound through `_meta["codex/sandbox-state"]` in all three runs. All three runs passed: 11 tools; `targetFiles: ["src/app.ts"]` gave 2 `contractChecks` (`produces` / `verified`) and `blocking_findings` with 2 `response-property-type-changed` `breaking_candidate` records |
 
-> **NOT RUN:** the table above has no live run of the protocol-era change (a server that serves both eras); a row is added only after the run. See [section 8](#8-protocol-era).
+> **Measured:** the second `2026-12-06` row measures the protocol era in three environments; details in [section 8](#8-protocol-era). A live Codex run on macOS and Linux stays `NOT RUN`.
 
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`, TOML patching), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake and manifest parity), and `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size).
 
@@ -291,11 +292,11 @@ Every Causoryn entrypoint writes **only MCP JSON-RPC 2.0 frames** to `stdout`; a
 
 ## 8. Protocol era
 
-Causoryn answers both MCP protocol eras from one stdio process (2025-era `initialize`, 2026-07-28 `server/discover`). Codex's 2026-07-28 stdio mode is an opt-in: it is switched on with `CODEX_MCP_PROTOCOL_VERSION=2026-07-28` in the environment that starts Codex. Which era a stable Codex release uses by default has not been verified, so this page states no default.
+Causoryn answers both MCP protocol eras from one stdio process (2025-era `initialize`, 2026-07-28 `server/discover`). Measured with Codex 0.173.0 (Windows x64, 2026-12-06, using `RUST_LOG`): Codex uses the 2026-07-28 era by default. With `CODEX_MCP_PROTOCOL_VERSION=2026-07-28` it also used 2026-07-28. With `CODEX_MCP_PROTOCOL_VERSION=2025-11-25` Codex still used 2026-07-28: the variable had no effect in this version and no 2025-era fallback was observed.
 
-Workspace binding does not depend on the era: Codex sends its sandbox state in the request `_meta["codex/sandbox-state"]`, and Causoryn binds the workspace from it without asking the client a question (pinned by tests on both eras).
+Workspace binding does not depend on the era: Codex sends its sandbox state in the request `_meta["codex/sandbox-state"]`, and Causoryn binds the workspace from it without asking the client a question (pinned by tests on both eras). In the measurement the workspace bound through this path in all three runs.
 
-**Verification status.** NOT RUN: a live Codex session against this build, with or without `CODEX_MCP_PROTOCOL_VERSION=2026-07-28`. The verification record above has no row for it; a row is added only after the run.
+**Verification status.** Measured on Windows x64 with Codex 0.173.0 (build `b75527a`): all three runs passed. NOT RUN: other Codex versions, macOS and Linux, Apple Silicon.
 
 ## Related pages
 

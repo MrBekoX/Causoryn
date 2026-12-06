@@ -1864,4 +1864,45 @@ describe("Bayat sürüm/durum satırları 0.5.3 gerçeğiyle senkron (TR + EN)",
       "CHANGELOG [Unreleased]",
     );
   });
+
+  it("CHANGELOG [Unreleased]: the stray roots/list_changed fix, the measured eras and the remaining NOT RUN items", () => {
+    const text = docText("CHANGELOG.md");
+    const start = text.indexOf("## [Unreleased]");
+    const end = text.indexOf("## [0.5.3]");
+    const unreleased = text.slice(start, end);
+    expectAll(
+      unreleased,
+      [
+        "**A stray `notifications/roots/list_changed` could pin a 2026-07-28 connection to the 2025 era:**",
+        "`classifyOpeningMessage`",
+        "arrives before any `initialize` request on the connection",
+        "Antigravity `agy` 1.5.25 selects 2026-07-28 and answers the in-call roots request",
+        "with `CODEX_MCP_PROTOCOL_VERSION=2025-11-25` (the variable had no effect; no 2025-era fallback)",
+        "Still `NOT RUN`: the era the ZCode app selects and its in-app model session",
+      ],
+      "CHANGELOG [Unreleased]",
+    );
+    expectNone(
+      unreleased,
+      ["the 2026-07-28 mode is an opt-in", "Protocol eras are `NOT RUN` live", "states the `CODEX_MCP_PROTOCOL_VERSION=2026-07-28` opt-in and no default"],
+      "CHANGELOG [Unreleased]",
+    );
+  });
+
+  it("compatibility matrix item 7 records the measured eras and keeps ZCode's app era and Apple Silicon NOT RUN (TR + EN)", () => {
+    const tr = docText("docs/compatibility-matrix.md");
+    const en = docText("docs/en/compatibility-matrix.md");
+    expectAll(tr, ["7. **Protokol dönemi: Windows x64'te `Partial`.**", "(2025 dönemine geri dönüş yok)", "`NOT RUN`: ZCode uygulamasının seçtiği dönem"], "docs/compatibility-matrix.md");
+    expectAll(en, ["7. **Protocol era: `Partial` on Windows x64.**", "(no 2025-era fallback)", "`NOT RUN`: the era the ZCode app selects"], "docs/en/compatibility-matrix.md");
+    expectNone(tr, ["7. **Protokol dönemi: `NOT RUN`.**"], "docs/compatibility-matrix.md");
+    expectNone(en, ["7. **Protocol era: `NOT RUN`.**"], "docs/en/compatibility-matrix.md");
+  });
+
+  it("Security Pass names the v2 SDK packages, not @modelcontextprotocol/sdk 1.32.2 (TR + EN)", () => {
+    for (const file of ["docs/security-pass.md", "docs/en/security-pass.md"]) {
+      const text = docText(file);
+      expectAll(text, ["`@modelcontextprotocol/server` **2.4.0**", "`@modelcontextprotocol/client` 2.4.0"], file);
+      expectNone(text, ["**1.32.2**"], file);
+    }
+  });
 });
