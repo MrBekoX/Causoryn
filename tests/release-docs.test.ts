@@ -2206,6 +2206,47 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     expect(flat, "C#, Python, Go ve Rust düğümleri artık yalnızca dosyaya çapalanmış sayılmaz").not.toMatch(/C#, Python, Go, and Rust node locations only anchor/);
   });
 
+  it("language-analyzers: PHP çıplak çağrısı, Kotlin lambdası ve yapıcıların miras alınmaması dürüst kurallarla yazılıdır (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      const en = rel.startsWith("docs/en/");
+      const php = lineStarting(text, en ? "- **PHP:** a bare `f()`" : "- **PHP:** çıplak `f()`", rel);
+      expect(php, `${rel}: PHP çıplak çağrı yalnızca işlev`).toContain(en ? "function call only" : "yalnızca bir işlev çağrısıdır");
+      expect(php, `${rel}: PHP çıplak çağrı metoda gitmez`).toContain(en ? "never reaches a method" : "metoduna asla gitmez");
+      expect(php, `${rel}: parent::__construct()`).toContain("`parent::__construct()`");
+      const lambda = lineStarting(text, en ? "- **Lambdas:**" : "- **Lambdalar:**", rel);
+      for (const token of ["Kotlin", "`heuristic`", "Java", "`verified`"]) {
+        expect(lambda, `${rel}: lambda maddesi: ${token}`).toContain(token);
+      }
+      const constructors = lineStarting(text, en ? "- **Java and Kotlin constructors are not inherited.**" : "- **Java ve Kotlin yapıcıları miras alınmaz.**", rel);
+      for (const token of ["`verified`", "`heuristic`", en ? "implicit constructor" : "örtük yapıcı"]) {
+        expect(constructors, `${rel}: yapıcı maddesi: ${token}`).toContain(token);
+      }
+      const anonymous = lineStarting(text, en ? "- **Java anonymous class bodies" : "- **Java anonim sınıf gövdesi", rel);
+      for (const token of ["`this.m()`", "`super.m()`", "`unresolved`", "`heuristic`"]) {
+        expect(anonymous, `${rel}: anonim gövde maddesi: ${token}`).toContain(token);
+      }
+    }
+    const changelog = read("CHANGELOG.md");
+    for (const token of [
+      "a bare `f()` is a function call only",
+      "Java and Kotlin constructors are not inherited",
+      "any member match inside a Kotlin lambda is `heuristic`",
+      "Java lambda bodies stay `verified`",
+    ]) {
+      expect(changelog, `CHANGELOG: ${token}`).toContain(token);
+    }
+  });
+
+  it("tool-contracts: rota kayıtları Java, Kotlin ve PHP'yi sayar; Ktor ve closure rotaları ROUTES_TO vermez (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/tool-contracts.md")) {
+      const line = lineStarting(text, ["**Route kayıtları kontrat çapası olarak.**", "**Route registrations as contract anchors.**"], rel);
+      expect(line, `${rel}: sağlayıcı listesi`).toMatch(/TypeScript\/JavaScript, Java, Kotlin (?:ve|and) PHP/);
+      for (const token of ["Spring", "JAX-RS", "Laravel", "Symfony", "Ktor", "ROUTES_TO"]) {
+        expect(line, `${rel}: ${token}`).toContain(token);
+      }
+    }
+  });
+
   it("fixture'lar: Java, Kotlin ve PHP örnek uygulamaları README ile birlikte repoda", () => {
     for (const dir of ["fixture-java-app", "fixture-kotlin-app", "fixture-php-app"]) {
       expect(existsSync(path.join(docRoot, "examples", dir, "README.md")), dir).toBe(true);
