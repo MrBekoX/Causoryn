@@ -1,6 +1,6 @@
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createCausorynContext, type CausorynContext } from "./context.js";
-import { bindStdioLifecycle, reportStdioError } from "./runtime/process-lifecycle.js";
+import { bindStdioLifecycle, createStdioWire, reportStdioError } from "./runtime/process-lifecycle.js";
 import { createCausorynServerFactory, createServerRuntime } from "./runtime/server-runtime.js";
 import {
   parseMcpCliArgs,
@@ -71,13 +71,19 @@ function main(): void {
     liveWatch: settings.liveWatch,
   });
   // The factory serves both protocol eras; the 2025 handshake stays enabled.
+  const wire = createStdioWire();
   const handle = serveStdio(createCausorynServerFactory(runtime), {
     legacy: "serve",
+    transport: wire,
     onerror: reportStdioError,
   });
-  bindStdioLifecycle(handle, () => {
-    context.close();
-  });
+  bindStdioLifecycle(
+    handle,
+    () => {
+      context.close();
+    },
+    { wire },
+  );
   // Hazır logu: yalnızca stderr (stdout-safi testi bu satırı bekler).
   context.logger(`causoryn mcp server ready (${SERVER_NAME}@${SERVER_VERSION})`);
 }

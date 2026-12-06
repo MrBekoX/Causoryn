@@ -366,6 +366,18 @@ describe("both stdio entries serve through serveStdio with the 2025 era enabled"
     },
   );
 
+  it("builds the stdio wire in exactly one place, so its close always reaches the context", () => {
+    const builders = sourceFilesUnder(SRC_DIR).filter((file) =>
+      /new\s+StdioServerTransport\(/.test(readFileSync(file, "utf8")),
+    );
+    expect(builders.map((file) => path.relative(SRC_DIR, file).split(path.sep).join("/"))).toEqual([
+      "runtime/process-lifecycle.ts",
+    ]);
+    for (const entry of ENTRIES) {
+      expect(readFileSync(entry, "utf8")).toMatch(/createStdioWire\(\)[\s\S]*bindStdioLifecycle\([\s\S]*\{ wire \}/);
+    }
+  });
+
   it("never rejects the 2025 era anywhere in the server source", () => {
     for (const file of sourceFilesUnder(SRC_DIR)) {
       expect(readFileSync(file, "utf8"), file).not.toMatch(/legacy\s*:\s*["'`]reject["'`]/);

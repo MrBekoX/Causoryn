@@ -4,7 +4,7 @@ import { runCheckCommand } from "./check/check-main.js";
 import { createCausorynContext, type CausorynContext, type ContextOverrides } from "./context.js";
 import { logLine } from "./log-escape.js";
 import { reportNpxLaunchShell } from "./npx-shell-tripwire.js";
-import { bindStdioLifecycle, reportStdioError } from "./runtime/process-lifecycle.js";
+import { bindStdioLifecycle, createStdioWire, reportStdioError } from "./runtime/process-lifecycle.js";
 import { createRootsWorkspaceBinder, type RootsWorkspaceBinder } from "./runtime/roots-binder.js";
 import { createCausorynServerFactory, createServerRuntime } from "./runtime/server-runtime.js";
 import {
@@ -257,11 +257,16 @@ async function main(): Promise<void> {
   const factory: McpServerFactory = createCausorynServerFactory(runtime);
 
   // The factory serves both protocol eras; the 2025 handshake stays enabled.
-  const handle = serveStdio(factory, { legacy: "serve", onerror: reportStdioError });
+  const wire = createStdioWire();
+  const handle = serveStdio(factory, { legacy: "serve", transport: wire, onerror: reportStdioError });
   // The context lives as long as the process, not as long as one server instance.
-  bindStdioLifecycle(handle, () => {
-    activeContext.close();
-  });
+  bindStdioLifecycle(
+    handle,
+    () => {
+      activeContext.close();
+    },
+    { wire },
+  );
   activeContext.logger(`causoryn mcp server ready (${SERVER_NAME}@${SERVER_VERSION})`);
 }
 
