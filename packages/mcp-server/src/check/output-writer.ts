@@ -1,6 +1,9 @@
 import {
+  closeSync,
+  fstatSync,
   lstatSync,
-  readFileSync,
+  openSync,
+  readSync,
   realpathSync,
   renameSync,
   statSync,
@@ -80,12 +83,36 @@ function sameFile(identity: Identity, real: string, stat: BigIntStats): boolean 
   return byIdentity || comparable(identity.real) === comparable(real);
 }
 
+/**
+ * Reads a small regular file through ONE descriptor: the type and size are checked on the
+ * descriptor, not on the path, and at most MAX_GITFILE_BYTES are read, so the file cannot
+ * be swapped between the check and the read. Links are followed (a `.git` that is a link
+ * to a gitfile is still honoured), so no O_NOFOLLOW. Returns undefined on any problem.
+ */
+function readSmallFile(file: string): string | undefined {
+  const fd = openSync(file, "r");
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_GITFILE_BYTES) return undefined;
+    const buffer = Buffer.alloc(MAX_GITFILE_BYTES + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const read = readSync(fd, buffer, length, buffer.length - length, null);
+      if (read === 0) break;
+      length += read;
+    }
+    return length > MAX_GITFILE_BYTES ? undefined : buffer.toString("utf8", 0, length);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** The git directory a `.git` file ("gitdir: <path>", written for worktrees and submodules) points to. */
 function gitdirOfGitfile(gitfile: string, workspace: string): string | undefined {
   try {
-    const stat = statSync(gitfile);
-    if (!stat.isFile() || stat.size > MAX_GITFILE_BYTES) return undefined;
-    const match = readFileSync(gitfile, "utf8").match(/^gitdir:[ \t]*(.+?)[ \t]*$/m);
+    const text = readSmallFile(gitfile);
+    if (text === undefined) return undefined;
+    const match = text.match(/^gitdir:[ \t]*(.+?)[ \t]*$/m);
     const pointer = match?.[1];
     if (pointer === undefined) return undefined;
     const resolved = path.resolve(workspace, pointer);
