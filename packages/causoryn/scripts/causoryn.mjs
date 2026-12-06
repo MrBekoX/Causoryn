@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
- * `causoryn` CLI giriş noktası (`mcp`, `setup`, `doctor`, `--version`, `--help`).
+ * `causoryn` CLI giriş noktası (`mcp`, `check`, `setup`, `doctor`, `--version`, `--help`).
  *
  * Kırmızı çizgi: `mcp` alt komutunda `stdout` YALNIZCA MCP JSON-RPC protokolüne
  * aittir; hiçbir başlık/log `stdout`'a yazılmaz, doğrudan `dist/mcp-server.mjs`
  * modülüne saf devir yapılır.
+ *
+ * `check` (CI modu) aynı pakete devredilir: bundle `check` alt komutunu görünce MCP
+ * sunucusunu başlatmaz, raporu `stdout`'a yazar ve çıkış kodunu (0/1/2) kendisi belirler.
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -18,7 +21,7 @@ assertSupportedNodeVersion();
 const PKG_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const rawArgs = process.argv.slice(2);
 
-if (rawArgs[0] === "mcp") {
+if (rawArgs[0] === "mcp" || rawArgs[0] === "check") {
   const mcpBundlePath = path.join(PKG_ROOT, "dist", "mcp-server.mjs");
   if (!existsSync(mcpBundlePath)) {
     console.error(

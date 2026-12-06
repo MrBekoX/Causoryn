@@ -4,7 +4,7 @@
 >
 > **Status:** reflects Causoryn 0.5.3 (default `core` tool profile, one shared `graph.sqlite` per workspace; see [MCP Tool Contracts](tool-contracts.md) for the tools themselves).
 >
-> **Source modules:** `packages/causoryn/src/{cli.ts,setup.ts,doctor.ts,runtime-stage.ts,types.ts,windows-acl.ts}`, `packages/causoryn/scripts/{causoryn.cmd,causoryn.mjs,plugin-mcp-launcher.mjs,lib/windows-argv.mjs,lib/node-version-guard.mjs,verify-package-ready.mjs}`, `packages/mcp-server/src/{cli-stdio.ts,stdio.ts,runtime-cli.ts,config.ts,context.ts,workspace-ignore-discovery.ts,ignore-discovery-notice.ts,windows-acl.ts,windows-data-acl.ts,npx-shell-tripwire.ts}`, `packages/workspace/src/{policy-config.ts,path-safety.ts,ignore-matcher.ts,on-disk-spelling.ts,output-policy.ts}`.
+> **Source modules:** `packages/causoryn/src/{cli.ts,setup.ts,doctor.ts,runtime-stage.ts,types.ts,windows-acl.ts}`, `packages/causoryn/scripts/{causoryn.cmd,causoryn.mjs,plugin-mcp-launcher.mjs,lib/windows-argv.mjs,lib/node-version-guard.mjs,verify-package-ready.mjs}`, `packages/mcp-server/src/check/*.ts` (`causoryn check`), `packages/mcp-server/src/{cli-stdio.ts,stdio.ts,runtime-cli.ts,config.ts,context.ts,workspace-ignore-discovery.ts,ignore-discovery-notice.ts,windows-acl.ts,windows-data-acl.ts,npx-shell-tripwire.ts}`, `packages/workspace/src/{policy-config.ts,path-safety.ts,ignore-matcher.ts,on-disk-spelling.ts,output-policy.ts}`.
 
 This reference covers every `causoryn` CLI subcommand and flag, the MCP tool profiles, the pre-import Node.js `>= 24` guard, the version-pinned plugin launcher, workspace root discovery and the root-safety filter, the out-of-tree data directory, the strict `CAUSORYN_CONFIG` schema, every environment variable, and the output/logging policy.
 
@@ -27,11 +27,13 @@ causoryn mcp [--allow-cwd] [--root <path>] [--auto-data-dir] [--data-dir <path>]
              [--max-concurrent-calls <n>] [--max-queued-calls <n>] [--queue-wait-ms <ms>] [--call-budget-ms <ms>] [--watch | --no-watch]
 causoryn setup [--client <antigravity|claude-code|codex|zcode>...] [--all] [--all-detected] [--tool-profile <list>] [--yes] [--dry-run] [--uninstall] [--skill | --no-skill] [--json]
 causoryn doctor [--client <antigravity|claude-code|codex|zcode>...] [--json]
+causoryn check [<workspace>] [--base <ref>] [--format <sarif|text|json>] [--output <file>] [--fail-on <error|warning|note|none>]
+               [--checks <architecture,contracts>] [--insights <dead-code,dependencies>] [--contract <path>]...
 causoryn --version
 causoryn --help
 ```
 
-`causoryn mcp` is handed straight to `dist/mcp-server.mjs`; `setup`, `doctor`, `--version` and `--help` run in `dist/index.js` (`runCli`). Unknown subcommands and unknown `setup`/`doctor` flags exit with code `2` and an `[causoryn] error: ...` line on `stderr`; `mcp` argument errors exit `2` with `[causoryn] CLI argument error: ...`.
+`causoryn mcp` and `causoryn check` are handed straight to `dist/mcp-server.mjs` (`check` never starts the MCP server); `setup`, `doctor`, `--version` and `--help` run in `dist/index.js` (`runCli`). Unknown subcommands and unknown `setup`/`doctor` flags exit with code `2` and an `[causoryn] error: ...` line on `stderr`; `mcp` argument errors exit `2` with `[causoryn] CLI argument error: ...`.
 
 ### 1.1 `causoryn setup` — 4-Host Installer & Uninstaller
 
@@ -128,6 +130,99 @@ Checked subsystems:
 
 - `causoryn --version` (also `-v`, `version`): prints the package version (`0.5.3` for this release) and exits `0`.
 - `causoryn --help` (also `-h`, `help`, or no arguments): prints the usage text above and exits `0`.
+
+### 1.5 `causoryn check` — CI mode (no MCP host, SARIF output)
+
+`causoryn check` runs Causoryn's deterministic checks without an MCP host and writes the result as SARIF 2.1.0, plain text or JSON to `stdout` (or to a file you name). It uses no LLM, no network and no data database: the index is built in memory, the workspace is only read, and git is called read-only with argument arrays. Architecture rules run through the same engine as `causoryn_verify_change` and contract drift through the same engine as `causoryn_contracts`, reading the same rules and baseline files as those tools.
+
+```bash
+causoryn check . --base origin/main --format sarif --output causoryn.sarif
+```
+
+| Flag | Description |
+|---|---|
+| `<workspace>` | Workspace root (default: the current directory). Git commands run in this directory, so pass the root of the git repository. The path is resolved to its real path; anything that is not a directory exits `2`. |
+| `--base <ref>` | Git commit, branch or tag (at most 200 characters, may not start with `-`). **The architecture rules (`.causoryn/architecture.rules.yaml`) and the baseline are read from this ref**, so a change cannot weaken the rules it is checked against. The "before" side of `--contract` files is read from it too. **An explicit `--base` never falls back to working-tree rules:** if the rules file does not exist at that ref or cannot be read, the architecture check is "not evaluated" (an `architecture-rules-missing` warning; exit `2` in strict mode). Without `--base` the rules come from `HEAD` — which a pull request controls, so they are not as trustworthy as the target branch's rules; if `HEAD` cannot be read (not a git repository, no commit yet, the rules file is not in `HEAD`) they are read from the working tree and the report carries a `rules-untrusted-working-tree` warning. Every report names where the rules came from in a `rules-source` notification (ref name and short commit, or the working tree). |
+| `--format <sarif\|text\|json>` | Output format (default `text`). All three are byte-deterministic (stable ordering, no timestamps). |
+| `--output <file>` | Write the report to this file instead of `stdout`. Only the path you name is written; there is no default file. The parent directory must exist (it is not created). The value may not start with `-` (a bare `-` included; write `./-name`), the file name may not be a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`; with or without an extension, any case, trailing dots and spaces) or contain `:`; these rules apply on every platform. The target must be a regular file (not a directory or a link). It may not be inside the analysed workspace's `.git` or `.causoryn` — decided by **file identity (dev/ino)**, so a symbolic link or junction that points `.git` elsewhere, the git directory a `.git` file (`gitdir: ...`, worktrees and submodules) names, and 8.3 short names are covered. You may name a path inside the workspace explicitly (for example `causoryn.sarif` in CI). The write is atomic (temporary file plus `rename`) and never goes through a symbolic link. The path is validated **before** the analysis starts. |
+| `--fail-on <error\|warning\|note\|none>` | Lowest level that fails the run (default `error`; `warning` counts warnings and errors, `note` counts all three, `none` never fails on a finding). Findings suppressed by the baseline do not count. The decision is made on the **full** finding list, not on what is written to the report (see "Limits" below). |
+| `--checks <list>` | `architecture` and/or `contracts` (comma-separated). Default: `architecture` (plus `contracts` when `--contract` is given). **An explicit list is the CI gate (strict mode):** the run exits `2` when a requested check cannot run, when the architecture rules come from the working tree, when a `--contract` file yields no contract, when the tracked source files cannot be listed and so cannot be compared, or when some tracked source files were not analysed **for a reason a change can use to hide a file** (too large, link or special file, unreadable or missing). Tracked files that only the operator's own ignore list (the default list or `CAUSORYN_CONFIG`) left out — for example a committed `vendor/` — are counted as `ignored` in `tracked-files-not-analysed` but do **not** break strict mode; the exit code then still depends on findings. **That holds only while the change did not add or modify them:** with `--base`, every tracked source file that was not analysed — whatever the reason, including the default ignore list and the `CAUSORYN_CONFIG` ignore keys (a config file inside the workspace is controlled by the pull request) — and whose path is absent from the `--base` tree or whose blob id differs there breaks strict mode (`changed since --base`, notification `tracked-files-changed-not-analysed`; a file moved into an ignored directory is a new path and counts). The two trees are compared by blob id only (`git ls-tree`, no content reads). If the `--base` tree cannot be listed, nothing can be compared and strict mode exits `2`. **Without `--base`, strict mode cannot tell changed from unchanged ignored files**, so ignored files only warn there. The comparison is against the tree of the ref you name, not its merge base; for a pull request check out the merge commit (the default of `actions/checkout`) or pass the merge base, or files that only the target branch changed would count as changed. Two or more tracked source paths that fold to one name (case on Windows and macOS, Unicode normalisation on every platform) cannot all be on disk; only the first by raw path bytes counts as analysed, every other one counts as `other` and breaks strict mode (`tracked-paths-collide`). In the default mode the same situations are reported as notifications (`architecture-rules-missing`, `rules-untrusted-working-tree`, `contracts-file-not-recognised`, `tracked-files-not-analysed`, `tracked-files-changed-not-analysed`, `tracked-paths-collide`, `tracked-files-not-compared`) and the exit code depends on findings only — so **the default mode can exit `0` although a check was not evaluated**. |
+| `--insights <list>` | Optional extra findings: `dead-code` and/or `dependencies` (from the same index, with a single workspace walk). Findings are `note` (dead code, unused dependency) or `warning` (undeclared import). Languages the graph has no usage edges for are reported as "not evaluated", never as clean. |
+| `--contract <path>` | Workspace-relative contract file (OpenAPI, AsyncAPI, JSON Schema, SQL, protobuf); repeatable (at most 50). Requires `--base`; absolute paths and `..` are rejected. The file at the `--base` ref is compared with the working-tree file. Consumer edges are not scanned, so the result lists contract changes, not the code that uses them (`contracts-consumers-not-scanned`). |
+| `--help`, `-h` | Print the usage text and exit `0`. |
+
+Flags accept both `--flag value` and `--flag=value`. An unknown flag, a missing value, a repeated flag (except `--contract`), a second positional argument, a NUL byte or an invalid value exits `2`; all of these are rejected before any git, file or index work starts.
+
+**Exit codes:** `0` = no finding at or above the `--fail-on` threshold; `1` = at least one finding at or above it; `2` = usage or runtime error (unknown or conflicting flag, missing workspace, `--base` that does not resolve, invalid rules file, an `--output` that cannot be written, a report that cannot be written to `stdout` — for example the reading end was closed —, a check that cannot run in strict mode or a situation strict mode does not accept). On exit `2` no report is written; the error is one `[causoryn] error: ...` line on `stderr` (no stack trace). Notifications (below) never change the exit code.
+
+**The analysed file set is the committed set.** `check` does **not** read the working tree's `.gitignore`, nested `.gitignore` files or `.git/info/exclude`: they are part of the change under check, and a change must not be able to hide its own file from the analysis. When the workspace is the root of a git checkout and `HEAD` can be listed, the analysed set is **the working-tree content of the files tracked at `HEAD`**; only the default ignore list and the ignore keys of `CAUSORYN_CONFIG` (both operator-side and trusted) narrow it. Untracked files — new files that are not committed, files that are only staged with `git add`, build output — are **not analysed**; their number is reported in an `untracked-files-not-analysed` note (a count only; commit a new file to see its findings). An uncommitted edit of a tracked file is analysed. When the workspace is not the root of a git checkout (a sub-directory) or `HEAD` cannot be listed (no commit yet, tree too large), the set cannot be determined: the whole working tree is analysed and a `tracked-files-not-compared` note is written; strict mode exits `2` then. On every run `check` also compares the tracked source files of `HEAD` (`.ts/.tsx/.mts/.cts/.js/.jsx/.mjs/.cjs`, `.cs`, `.py`, `.go`, `.rs`; the indexer's own language list) with the files it read and counts the ones it did not read by reason (`tracked-files-not-analysed` warning: `too large`, `ignored`, `link or special`, `other`). Every unread file gets its own decision (there is no cap; a directory the ignore list covers is decided once). Only `ignored` (the operator's own list) leaves strict mode alone, and only while the file is unchanged since `--base` (see the `--checks` row; without `--base` the two cannot be told apart); `too large`, `link or special` and `other` fail it, and so do tracked paths that collide (`other`). Note that the default ignore list covers directories such as `vendor/`, `dist/` and `bin/`; an operator who wants those analysed must change the list through `CAUSORYN_CONFIG.ignore`. `CAUSORYN_CONFIG` comes from the job's environment: when a workflow file inside the repository sets it, the pull request controls it, and an ignore rule it adds hides tracked files that are **unchanged** since `--base` (they only warn) — and the edges that changed code has into them. Keep that setting out of the pull request's reach (for example in the target branch's workflow or a repository variable). Submodule contents are not part of the comparison. The index's warning texts (sanitised, at most 20 lines) go to `stderr`; the report carries only their count (`index-warnings`).
+
+**Findings and rule ids.** Rule ids are stable:
+
+| Rule id | Level | Meaning |
+|---|---|---|
+| `causoryn/architecture/<rule-id>` | the rule's `severity` (`error`→`error`, `warning`→`warning`, `info`→`note`) | A violation of `.causoryn/architecture.rules.yaml`. Location: the file carrying the violation and, when there is one, the evidence line. A violation suppressed by the baseline is marked in SARIF with `suppressions: [{kind: "external", status: "accepted"}]` and does not affect the exit code. |
+| `causoryn/contracts/<rule-id>` | `breaking_candidate`→`error`, `risk`→`warning`, `unknown`→`note` | A contract compatibility rule (same classification as `causoryn_contracts`). |
+| `causoryn/insights/dead-code` | `note` | A file or symbol with no visible use (confidence at least `medium`). |
+| `causoryn/insights/unused-dependency` | `note` | A declared dependency that no file imports. |
+| `causoryn/insights/undeclared-import` | `warning` | An import of a package no manifest declares. |
+| `causoryn/insights/unknown-dependency` | `note` | A dependency whose use could not be decided. |
+
+**Notifications** are written to the report (SARIF `invocations[0].toolExecutionNotifications`, text `[level] code: message`, JSON `notifications`) and are not findings: `rules-source`, `rules-untrusted-working-tree`, `architecture-rules-missing`, `architecture-findings-truncated`, `tracked-files-not-analysed`, `tracked-files-changed-not-analysed`, `tracked-paths-collide`, `tracked-files-not-compared`, `untracked-files-not-analysed`, `index-warnings`, `contracts-findings-truncated`, `contracts-file-not-recognised`, `contracts-consumers-not-scanned`, `change-checks-not-in-check`, `insights-dead-code-not-evaluated`, `insights-dead-code-truncated`, `insights-dead-code-entry-points-incomplete`, `insights-manifests-skipped`, `insights-dependencies-no-manifest`, `insights-dependencies-all-skipped`, `insights-dependencies-not-evaluated`, `insights-dependencies-truncated`. `--insights dependencies` writes a different notification when no manifest exists at all (`...-no-manifest`) than when every manifest was skipped because of a limit (`...-all-skipped`); in both cases the check counts as `not_evaluated`. With `--base`, the `change-checks-not-in-check` note states that graph diff and the test plan are not part of `check` (run `causoryn_verify_change` in an MCP host for those).
+
+**SARIF format** ([OASIS SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/sarif-v2.1.0-errata01-os.html)):
+
+- `tool.driver` is named `causoryn` and carries the package version; only rules that produced results are listed in `rules`, sorted by rule id (`ruleIndex` matches).
+- Locations are workspace-relative POSIX paths only (`artifactLocation.uri` plus `uriBaseId: "%SRCROOT%"`); `originalUriBaseIds` has no `uri`, so no machine path ever enters the report. An absolute path, a path containing `..`, a drive-letter path or a URL-like path is dropped from the location. The `uri` is percent-encoded per segment according to RFC 3986 (`/` is kept; a space, `#`, `?`, `%`, `:` and non-ASCII characters are encoded); the text and JSON formats keep the plain relative path.
+- Each result carries `partialFingerprints["causorynFinding/v1"]`, a stable digest that does not include the line number (it survives code moving).
+- Messages are sanitised (control characters and ANSI escapes removed) and capped at 1000 characters; raw error text and machine paths never enter the report.
+- There are no timestamps; results are ordered by path, line, rule id and fingerprint, so the same input gives byte-identical output.
+
+**Limits.** Output is bounded: at most 1000 architecture findings, 1000 contract findings and 500 findings per insight are written. Truncation affects **only the written list**: the findings are ordered first (unsuppressed before baseline-suppressed, then `error`, `warning`, `note`) and the first N are written; the summary counts and the exit code are computed from the **full** list. A `...-truncated` notification states how many findings were not written, per level. The index obeys the same `CAUSORYN_CONFIG.index` and `maxFileBytes` limits as the MCP server; a workspace above `index.maxFiles` exits `2` and is never silently cut short. `CAUSORYN_CONFIG` is read, but only its read-side keys (`ignore`, `extraIgnore`, `gitignorePatterns`, `gitignoreIgnoreCase`, `binaryExtensions`, `extensionFilterMode`, `allowedExtensions`, `maxFileBytes`, `index`) are applied; `storage`, `wiki`, `output` and `allowRoots` are ignored, so no data database is opened and no directory is created.
+
+**GitHub Actions: upload the SARIF to code scanning.** The workflow below checks a pull request against the **target branch's rules** (a PR that edits the rules file is measured with the target branch's rules, not its own) and uploads the result to GitHub's code scanning tab. Two details keep the gate closed: `--base` names the target branch (without it the rules come from `HEAD`, which the pull request controls) and `--checks architecture` is an explicit list, so the run is **strict** (the job fails with `2` if the rules cannot be found, come from the working tree, or some tracked source files were skipped as too large, link/special or unreadable; files that the operator's ignore list covers, such as a committed `vendor/`, do not break the gate unless the pull request added or modified them since `--base`, and tracked paths that collide by case or Unicode form also fail it; the default mode can pass with `0` although a check was not evaluated). `fetch-depth: 0` is needed so `--base` resolves; the branch name reaches the shell through an environment variable (injection hardening); when the run fails with `2` no file exists, so the upload is skipped.
+
+```yaml
+name: causoryn-check
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # for upload-sarif
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Run causoryn check
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        # Exit 1 (findings) fails this step; the next step still runs (when the SARIF file exists) and uploads the report.
+        run: npx causoryn@<version> check . --base "origin/${BASE_REF}" --checks architecture --format sarif --output causoryn.sarif --fail-on error
+
+      - name: Upload SARIF to code scanning
+        if: ${{ !cancelled() && hashFiles('causoryn.sarif') != '' }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: causoryn.sarif
+          category: causoryn
+```
+
+Replace `<version>` with an exact package version that includes `check` (an exact pin is recommended for CI). `--output causoryn.sarif` writes one explicitly named file inside the workspace; you may want to add it to `.gitignore`. Use `--format text` for a step that wants plain text.
 
 ---
 

@@ -1,5 +1,6 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
+import { runCheckCommand } from "./check/check-main.js";
 import { createCausorynContext, type CausorynContext, type ContextOverrides } from "./context.js";
 import { logLine } from "./log-escape.js";
 import { reportNpxLaunchShell } from "./npx-shell-tripwire.js";
@@ -281,9 +282,53 @@ async function main(): Promise<void> {
     });
 }
 
-main().catch((error: unknown) => {
-  void refuseStartup(
-    `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
-    `startup failed: ${describeStartupError(error)}`,
+/**
+ * `causoryn check ...`: the CI mode. It shares this bundle with `causoryn mcp` but never
+ * starts an MCP server; stdout carries only the report and the exit code is 0, 1 or 2.
+ */
+function startCheck(): void {
+  // A stdout that cannot be written (a closed pipe, a full disk) is reported by the write
+  // callback and, a tick later, as an 'error' event. The permanent listener keeps that event
+  // from ending the process with a stack trace; the failure still reaches the caller, which
+  // turns it into exit code 2 and one error line. A stderr that is gone has no one to tell.
+  let stdoutFailure: Error | undefined;
+  process.stdout.on("error", (error: Error) => {
+    stdoutFailure ??= error;
+  });
+  process.stderr.on("error", () => undefined);
+  runCheckCommand(process.argv.slice(3), {
+    cwd: process.cwd(),
+    env: process.env,
+    stdout: (text) =>
+      new Promise<void>((resolve, reject) => {
+        process.stdout.write(text, (error?: Error | null) => {
+          const failure = error ?? stdoutFailure;
+          if (failure === undefined || failure === null) resolve();
+          else reject(failure);
+        });
+      }),
+    stderr: (text) => {
+      process.stderr.write(text);
+    },
+    version: SERVER_VERSION,
+  }).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error: unknown) => {
+      console.error(`[causoryn] error: ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 2;
+    },
   );
-});
+}
+
+if (process.argv[2] === "check") {
+  startCheck();
+} else {
+  main().catch((error: unknown) => {
+    void refuseStartup(
+      `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
+      `startup failed: ${describeStartupError(error)}`,
+    );
+  });
+}
