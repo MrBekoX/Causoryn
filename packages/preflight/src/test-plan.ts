@@ -1,5 +1,6 @@
 import {
   isNameResolvableNode,
+  preferCodeNodes,
   type GraphEdge,
   type GraphNode,
   type SnapshotGraph,
@@ -196,8 +197,9 @@ export function deriveTestPlan(
       });
       continue;
     }
-    const byName = snapshot.nodes.filter(
-      (node) => node.qualifiedName === target && isNameResolvableNode(node),
+    // Code first, then contracts, then placeholders: an operationId equal to a handler name is not an ambiguity.
+    const byName = preferCodeNodes(
+      snapshot.nodes.filter((node) => node.qualifiedName === target && isNameResolvableNode(node)),
     );
     if (byName.length === 1) {
       const node = byName[0] as GraphNode;

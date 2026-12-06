@@ -10,7 +10,7 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Codex CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of 0.4.0 and 0.5.0 before their release, the first `2026-12-04` row the published 0.5.2 package and the second the 0.5.3 branch package; the earlier rows used builds **before 0.3.0**):
+Live Codex CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of 0.4.0 and 0.5.0 before their release, the first `2026-12-04` row the published 0.5.2 package and the second the 0.5.3 branch package, and the `2026-12-06` row the integration branch build before release; the earlier rows used builds **before 0.3.0**):
 
 | Date | Codex CLI | What was executed | Result |
 |---|---|---|---|
@@ -21,6 +21,7 @@ Live Codex CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of
 | `2026-12-01` | `codex-cli 0.172.0` | Plugin from a local build of 0.5.0 before its release installed into the user's Codex profile (`codex plugin marketplace add` → `codex plugin add`), then `codex exec` in a sample project | Codex called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` through the plugin-root launcher and answered with the right files; the data directory passed the Windows ACL check. Plugin and marketplace removed afterwards; `config.toml` byte-identical |
 | `2026-12-04` | `codex-cli 0.173.0` | Published `causoryn@0.5.2` package in the user's profile; model session in a sample project | Codex called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` and answered correctly. Restore: `config.toml` byte-identical |
 | `2026-12-04` | not recorded in the log | 0.5.3 branch package (before release), project with a C# sample; model session in the user's profile | Codex found `TaxCalculator.Apply` and its Roslyn-verified caller and reported the `Generated.cs` diagnostic. Restore: `config.toml` byte-identical to its backup |
+| `2026-12-06` | `codex-cli 0.173.0` | Integration branch build `4906b68` (before release; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`, bundle pin `2ba34308…`); plugin installed into the user's Codex profile from a local marketplace; model session in a sample Express + OpenAPI project: `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change`, an edit (`Order.total` from `number` to `string`), then `causoryn_verify_change` with `checks: ["contracts"]` and the `preflightId` | The plugin server listed 11 tools. `preflight_change` with `targetFiles: ["src/app.ts"]` gave 2 `contractChecks` (both `produces` / `verified`); with the symbol `getOrder` it gave 0 (the documented `app` receiver limit: the anchor attaches to the file). Verify gave `blocking_findings`: the contracts check was `evaluated` with 2 `response-property-type-changed` `breaking_candidate` drift records |
 
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`, TOML patching), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake and manifest parity), and `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size).
 
