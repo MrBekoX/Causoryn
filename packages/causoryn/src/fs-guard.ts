@@ -492,11 +492,12 @@ export function readRegularFileText(filePath: string, maxBytes = 1024 * 1024): R
     return (err as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "not-regular" };
   }
   try {
-    const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size > maxBytes) return { kind: "not-regular" };
-    const atPath = lstatSync(filePath);
+    // bigint stats: a 64-bit NTFS file ID does not survive a double.
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.size > BigInt(maxBytes)) return { kind: "not-regular" };
+    const atPath = lstatSync(filePath, { bigint: true });
     if (atPath.isSymbolicLink() || !atPath.isFile()) return { kind: "not-regular" };
-    if (atPath.ino !== 0 && (atPath.dev !== opened.dev || atPath.ino !== opened.ino)) {
+    if (atPath.ino !== 0n && (atPath.dev !== opened.dev || atPath.ino !== opened.ino)) {
       return { kind: "not-regular" };
     }
     return { kind: "ok", text: readFileSync(fd, "utf8") };
