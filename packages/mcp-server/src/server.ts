@@ -5,6 +5,7 @@ import type { CausorynContext } from "./context.js";
 import { buildEnvelope, errorEnvelope, type Envelope } from "./envelope.js";
 import { CausorynToolError } from "./errors.js";
 import { buildCoreDiscoveryRegistrations } from "./server-registrations-core.js";
+import { buildWikiNotesRegistrations } from "./server-registrations-wiki-notes.js";
 import { buildWorkflowExtensionRegistrations } from "./server-registrations-workflow.js";
 import {
   activeIndexingJobOf,
@@ -155,6 +156,7 @@ function buildAllRegistrations(
   const registrations: ToolRegistration[] = [
     ...buildCoreDiscoveryRegistrations(context, { activeToolNames: options.activeToolNames }),
     ...buildWorkflowExtensionRegistrations(context, { isFullProfile: options.isFullProfile }),
+    ...buildWikiNotesRegistrations(context),
   ];
   const byName = new Map<string, ToolRegistration>();
   for (const reg of registrations) {

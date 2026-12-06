@@ -10,6 +10,7 @@ import {
 import { z } from "zod";
 
 import { WikiProjectionError } from "./errors.js";
+import type { WikiProjectionExtrasInput } from "./extras.js";
 import { byString, deepFreeze } from "./projection-context.js";
 import type { WikiPageKind, WikiProjection } from "./schema.js";
 
@@ -102,6 +103,13 @@ export interface WikiIncrementalInput {
   readonly builtAt: string;
   readonly revisionRef?: string;
   readonly supportedPageKinds?: readonly WikiPageKind[];
+  /**
+   * Graph-dışı sınırlı girdi (iş akışı/onboarding/timeline/politika). Verilirse
+   * extras'a bağlı sayfalar HER ZAMAN yeniden hesaplanır (contentHash koruması
+   * değişmeyenleri korur); önceki projeksiyon extras'lıyken burada verilmezse
+   * güvenli full-rebuild'e düşülür.
+   */
+  readonly extras?: WikiProjectionExtrasInput;
 }
 
 export function sortedStrings(values: Iterable<string>): string[] {

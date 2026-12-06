@@ -1,8 +1,11 @@
 import {
   canonicalJson,
+  type GraphEdge,
   type GraphNode,
 } from "@causoryn/domain";
 
+import { wikiExtrasRootSections } from "./extras-sections.js";
+import type { WikiProjectionExtras } from "./extras.js";
 import {
   byString,
   CONTRACT_NODE_KINDS,
@@ -29,7 +32,13 @@ import type { WikiPageKind } from "./schema.js";
 export function buildWikiRootCategorySections(
   ctx: WikiBuildContext,
   categoryKind: WikiPageKind,
+  extras?: WikiProjectionExtras,
 ): WikiSectionDraft[] {
+  const fromExtras = wikiExtrasRootSections(ctx, categoryKind, extras);
+  if (categoryKind === "contract") {
+    return [buildContractsList(ctx), ...(fromExtras ?? [])];
+  }
+  if (fromExtras !== undefined) return fromExtras;
   switch (categoryKind) {
     case "overview": {
       const summary = buildOverviewSummary(ctx);
@@ -48,8 +57,6 @@ export function buildWikiRootCategorySections(
       return [buildEventsList(ctx)];
     case "data":
       return [buildSchemasList(ctx)];
-    case "contract":
-      return [buildContractsList(ctx)];
     case "test":
       return [buildTestsList(ctx), emptyDraft("coverage-gaps")];
     case "timeline":
@@ -341,6 +348,10 @@ export function buildWikiNodePageSections(
         ),
       ];
     }
+    case "component":
+      return buildComponentSections(ctx, node);
+    case "symbol":
+      return buildSymbolSections(ctx, node);
     case "contract": {
       const lines = [`- ${node.kind} ${node.qualifiedName}`];
       const attributeKeys = Object.keys(node.attributes);
@@ -352,4 +363,84 @@ export function buildWikiNodePageSections(
     default:
       return [emptyDraft("summary")];
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * component / symbol sayfaları (WP4 / B12): yalnızca graph'tan türer; satır
+ * sayıları sabit üst sınırlıdır (taşan kısım sayıyla bildirilir).
+ * ------------------------------------------------------------------------- */
+
+const MAX_PAGE_LINES = 50;
+
+function cappedLines(
+  entries: readonly { readonly edge: GraphEdge; readonly line: string }[],
+): { readonly lines: string[]; readonly edges: GraphEdge[] } {
+  const shown = entries.slice(0, MAX_PAGE_LINES);
+  const lines = shown.map((entry) => entry.line);
+  if (entries.length > shown.length) {
+    lines.push(`- ${String(entries.length - shown.length)} more not shown (limit)`);
+  }
+  return { lines, edges: shown.map((entry) => entry.edge) };
+}
+
+function edgeSection(
+  ctx: WikiBuildContext,
+  sectionKey: string,
+  entries: readonly { readonly edge: GraphEdge; readonly line: string }[],
+): WikiSectionDraft {
+  if (entries.length === 0) return emptyDraft(sectionKey);
+  const { lines, edges } = cappedLines(entries);
+  return draft(
+    sectionKey,
+    statusForEdges(edges),
+    lines.join("\n"),
+    evidenceRefsForEdges(ctx, edges),
+  );
+}
+
+function buildComponentSections(ctx: WikiBuildContext, node: GraphNode): WikiSectionDraft[] {
+  const members = edgesFrom(ctx, node.id, ["CONTAINS", "DECLARES"]).map((edge) => ({
+    edge,
+    line: `- ${nodeDisplayName(ctx, edge.to)} ${resolutionLabel(edge.resolution)}`,
+  }));
+  const relationKinds = ["INHERITS", "IMPLEMENTS", "INJECTS", "DEPENDS_ON", "REFERENCES"];
+  const relations = [
+    ...edgesFrom(ctx, node.id, relationKinds).map((edge) => ({
+      edge,
+      line: `- ${edge.kind} → ${nodeDisplayName(ctx, edge.to)} ${resolutionLabel(edge.resolution)}`,
+    })),
+    ...edgesTo(ctx, node.id, relationKinds).map((edge) => ({
+      edge,
+      line: `- ${edge.kind} ← ${nodeDisplayName(ctx, edge.from)} ${resolutionLabel(edge.resolution)}`,
+    })),
+  ].sort((a, b) => byString(a.edge.id, b.edge.id));
+  return [
+    draft("summary", "ok", componentSummaryLines(node).join("\n")),
+    edgeSection(ctx, "members", members),
+    edgeSection(ctx, "relations", relations),
+  ];
+}
+
+function componentSummaryLines(node: GraphNode): string[] {
+  return [
+    `- ${node.kind} ${node.qualifiedName}`,
+    ...(node.language === undefined ? [] : [`- language: ${node.language}`]),
+    ...(node.location === undefined ? [] : [`- source: ${node.location.relativePath}`]),
+  ];
+}
+
+function buildSymbolSections(ctx: WikiBuildContext, node: GraphNode): WikiSectionDraft[] {
+  const calls = edgesFrom(ctx, node.id, ["CALLS"]).map((edge) => ({
+    edge,
+    line: `- CALLS → ${nodeDisplayName(ctx, edge.to)} ${resolutionLabel(edge.resolution)}`,
+  }));
+  const calledBy = edgesTo(ctx, node.id, ["CALLS"]).map((edge) => ({
+    edge,
+    line: `- CALLS ← ${nodeDisplayName(ctx, edge.from)} ${resolutionLabel(edge.resolution)}`,
+  }));
+  return [
+    draft("summary", "ok", componentSummaryLines(node).join("\n")),
+    edgeSection(ctx, "calls", calls),
+    edgeSection(ctx, "called-by", calledBy),
+  ];
 }

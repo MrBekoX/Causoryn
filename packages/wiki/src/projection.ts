@@ -6,6 +6,18 @@ import { z } from "zod";
 
 import { WikiProjectionError } from "./errors.js";
 import {
+  buildWikiPolicyPageSections,
+  planWikiPolicyPages,
+  wikiRootNoDataDetail,
+} from "./extras-sections.js";
+import {
+  isEmptyWikiExtras,
+  parseWikiProjectionExtras,
+  wikiExtrasDigest,
+  type WikiProjectionExtras,
+  type WikiProjectionExtrasInput,
+} from "./extras.js";
+import {
   deepFreeze,
   deriveWikiSnapshotId,
   materializeWikiPage,
@@ -23,7 +35,11 @@ import {
   type WikiPageDraft,
   type WikiSectionDraft,
 } from "./projection-context.js";
-import { planWikiChildPages, wikiProjectionWarnings } from "./projection-plan.js";
+import {
+  planWikiChildPages,
+  wikiChildPageLimitWarnings,
+  wikiProjectionWarnings,
+} from "./projection-plan.js";
 import {
   buildWikiNodePageSections,
   buildWikiRootCategorySections,
@@ -85,6 +101,25 @@ export interface WikiProjectionInput {
    * kategoriler `unsupported` olur + uyarı üretilir, alt sayfaları üretilmez.
    */
   readonly supportedPageKinds?: readonly WikiPageKind[];
+  /**
+   * Graph-dışı sınırlı girdi: iş akışı / onboarding / timeline / politika
+   * (WP4 / B12). Verilmezse bu sayfalar eskisi gibi dürüst `no_data` kalır.
+   */
+  readonly extras?: WikiProjectionExtrasInput;
+}
+
+/**
+ * Giriş extras'ını normalize eder; boş extras "yok" sayılır (kimlik ve
+ * içerik extras'sız çağrıyla birebir aynı kalır).
+ */
+export function resolveWikiExtras(
+  input: WikiProjectionExtrasInput | undefined,
+): { readonly extras: WikiProjectionExtras | undefined; readonly digest: string | undefined } {
+  if (input === undefined) return { extras: undefined, digest: undefined };
+  const extras = parseWikiProjectionExtras(input);
+  return isEmptyWikiExtras(extras)
+    ? { extras: undefined, digest: undefined }
+    : { extras, digest: wikiExtrasDigest(extras) };
 }
 
 const BuiltAtSchema = z.iso.datetime();
@@ -145,7 +180,8 @@ export function projectWiki(
 
   // 3) İndeksler: node/edge/kanıt haritaları.
   const ctx: WikiBuildContext = wikiBuildContext(graph);
-  const wikiSnapshotId = deriveWikiSnapshotId(graph.meta.id);
+  const { extras, digest: extrasDigest } = resolveWikiExtras(input.extras);
+  const wikiSnapshotId = deriveWikiSnapshotId(graph.meta.id, extrasDigest);
 
   const pages: WikiPage[] = [];
   const sections: WikiPageSection[] = [];
@@ -160,11 +196,11 @@ export function projectWiki(
 
     const drafts: WikiSectionDraft[] =
       supportedKinds.has(category.kind)
-        ? buildWikiRootCategorySections(ctx, category.kind)
+        ? buildWikiRootCategorySections(ctx, category.kind, extras)
         : wikiUnsupportedRootSections(category.kind);
 
     const structuralDetail = supportedKinds.has(category.kind)
-      ? wikiStructuralNoDataDetail(category.kind)
+      ? wikiRootNoDataDetail(ctx, category.kind, extras)
       : undefined;
 
     const materialized = materializeWikiPage({
@@ -207,12 +243,34 @@ export function projectWiki(
     sections.push(...materialized.sections);
   }
 
+  // 5b) Politika sayfaları: yalnızca extras.policies'ten (kural kimliği sıralı).
+  if (supportedKinds.has("contract")) {
+    for (const entry of planWikiPolicyPages(graph.meta.workspaceId, extras)) {
+      const materialized = materializeWikiPage({
+        pageId: entry.pageId,
+        wikiSnapshotId,
+        kind: "policy",
+        parentId: entry.parentId,
+        title: entry.rule.id,
+        slug: entry.slug,
+        route: entry.route,
+        sections: buildWikiPolicyPageSections(
+          entry.rule,
+          extras?.policies?.sourcePath ?? "",
+        ),
+      });
+      pages.push(materialized.page);
+      sections.push(...materialized.sections);
+    }
+  }
+
   // 6) Uyarılar: tek noktadan üretilir.
   const warnings = wikiProjectionWarnings(
     pages,
     sections,
     supportedKinds,
     graph.meta.workspaceId,
+    wikiChildPageLimitWarnings(graph, supportedKinds),
   );
 
   // 7) Snapshot üst verisi.

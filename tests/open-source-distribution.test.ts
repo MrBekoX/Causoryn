@@ -23,6 +23,7 @@ import {
   SERVER_NAME,
   SERVER_VERSION,
   TOOL_NAMES,
+  WIKI_TOOL_NAMES,
 } from "@causoryn/mcp-server";
 
 import {
@@ -68,14 +69,20 @@ const CREDENTIAL_PATTERN =
 
 const BACKTICK_CAUSORYN_TOOL = /`(causoryn_[a-z0-9_]+)`/g;
 
+// WP4 registered WIKI_REVISION_NOT_AVAILABLE and WIKI_NOTE_CONFLICT in
+// CAUSORYN_TOOL_ERROR_CODES, so the spec-listed names now overlap: the pin
+// counts the DISTINCT codes (still exactly 21; the toHaveLength(21) check
+// below is unchanged).
 const ALL_21_ERROR_CODES: readonly string[] = [
-  ...CAUSORYN_TOOL_ERROR_CODES,
-  "UNRESOLVED_FLOW",
-  "STALE_PREFLIGHT",
-  "CANCELLED",
-  "WIKI_REVISION_NOT_AVAILABLE",
-  "WIKI_BROKEN_LINK",
-  "WIKI_NOTE_CONFLICT",
+  ...new Set([
+    ...CAUSORYN_TOOL_ERROR_CODES,
+    "UNRESOLVED_FLOW",
+    "STALE_PREFLIGHT",
+    "CANCELLED",
+    "WIKI_REVISION_NOT_AVAILABLE",
+    "WIKI_BROKEN_LINK",
+    "WIKI_NOTE_CONFLICT",
+  ]),
 ];
 
 const ALLOWED_ANTIGRAVITY_PLUGIN_KEYS: ReadonlySet<string> = new Set([
@@ -447,7 +454,10 @@ async function runStdioHandshake(
 }
 
 describe("1. Canonical skills/ (YAML frontmatter + ADR-010 tool honesty)", () => {
-  const knownTools = new Set<string>([...TOOL_NAMES, ...CORE_TOOL_NAMES]);
+  // WIKI_TOOL_NAMES adds the wiki-profile-only writer (causoryn_wiki_annotate,
+  // WP4): it is a really registered tool, so a skill may name it (honestly,
+  // as a wiki-profile tool); a phantom name still fails this check.
+  const knownTools = new Set<string>([...TOOL_NAMES, ...CORE_TOOL_NAMES, ...WIKI_TOOL_NAMES]);
 
   it("ships all 5 canonical skills with valid frontmatter and strictly real published tools", () => {
     for (const skillName of EXPECTED_SKILLS) {
@@ -816,7 +826,10 @@ describe("3. packages/causoryn/README.md (ADR-010 29 tools + 21 error codes + 4 
     const backtickTools = [
       ...new Set([...readme.matchAll(BACKTICK_CAUSORYN_TOOL)].map((m) => m[1] ?? "")),
     ].sort();
-    expect(backtickTools).toEqual([...TOOL_NAMES].sort());
+    // The README documents the 29 legacy tools plus the wiki-profile-only
+    // tool(s) that are not part of the legacy `full` catalog (WP4:
+    // causoryn_wiki_annotate); the set must still match exactly.
+    expect(backtickTools).toEqual([...new Set([...TOOL_NAMES, ...WIKI_TOOL_NAMES])].sort());
 
     expect(ALL_21_ERROR_CODES).toHaveLength(21);
     for (const errCode of ALL_21_ERROR_CODES) {

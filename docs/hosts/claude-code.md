@@ -133,7 +133,7 @@ Sunucu `core` profiliyle başlar: 11 araç (`causoryn_status`, `causoryn_map_sys
 
 | Profil | Ekledikleri |
 |---|---|
-| `wiki` | 7 `causoryn_wiki_*` aracı |
+| `wiki` | 8 `causoryn_wiki_*` aracı (not ve alias yazan `causoryn_wiki_annotate` dahil) |
 | `history` | `causoryn_compare_architecture`, `causoryn_architecture_timeline` |
 | `full` | 29 legacy aracın tamamı artı `causoryn_status`, `causoryn_trace`, `causoryn_contracts` (32 araç); yerini yeni araçlara bırakan legacy araçlar bir deprecation notu taşır |
 

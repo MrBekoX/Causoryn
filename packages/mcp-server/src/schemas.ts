@@ -4,7 +4,13 @@ import { WikiLinkKindSchema, WikiPageKindSchema } from "@causoryn/wiki";
 import { z } from "zod";
 
 import { DIFFERENTIATION_TOOL_MAX_ITEMS } from "./tools/contracts/index.js";
-import { WIKI_TOOL_MAX_LIMIT } from "./tools/wiki/index.js";
+import {
+  WIKI_ALIAS_MAX,
+  WIKI_ANNOTATE_ACTIONS,
+  WIKI_NOTE_BODY_MAX,
+  WIKI_NOTE_SECTION_KEY_MAX,
+  WIKI_TOOL_MAX_LIMIT,
+} from "./tools/wiki/index.js";
 
 /**
  * English-first, concise MCP tool input schemas.
@@ -314,7 +320,7 @@ export const ExportDocumentationCoreInputSchema = z.strictObject({
   format: z.enum(EXPORT_DOCUMENTATION_FORMATS).describe("Output format."),
   outputDir: filePath().describe("Output dir (<slug>-<hash12>/exports)."),
   fileName: z.string().min(1).max(255).optional().describe("File name."),
-  view: z.string().min(1).max(64).optional().describe("architecture, interactive, or full."),
+  view: z.string().min(1).max(64).optional().describe("architecture, interactive, full, or wiki."),
   options: z
     .strictObject({
       maxModules: z.number().int().min(1).max(200).optional().describe("Max modules."),
@@ -502,6 +508,7 @@ export const WikiGetPageToolInputSchema = z.strictObject({
   pageId: id().describe("Wiki page ID."),
   snapshotId: id().optional().describe("WikiSnapshot ID."),
   sections: z.array(query()).max(MAX_LIST_ITEMS).optional().describe("Section keys filter."),
+  includeNotes: z.boolean().optional().describe("Attach overlay notes and aliases (default true)."),
   limit: z.number().int().min(1).optional().describe("Max sections per page."),
   cursor: id().optional().describe("Pagination cursor."),
 });
@@ -516,11 +523,20 @@ export const WikiSearchToolInputSchema = z.strictObject({
     .array(WikiPageKindSchema)
     .max(MAX_LIST_ITEMS)
     .optional()
-    .describe("Reserved kind filter (omit)."),
-  scope: filePath().optional().describe("Reserved scope filter (omit)."),
-  language: query().optional().describe("Reserved language filter (omit)."),
-  revision: query().optional().describe("Reserved revision filter (omit)."),
-  resolution: z.enum(["verified", "heuristic", "unresolved"]).optional().describe("Reserved resolution filter (omit)."),
+    .describe("Keep only these wiki page kinds."),
+  scope: filePath()
+    .optional()
+    .describe("Workspace-relative path prefix; keeps pages that cite evidence files under it."),
+  language: query()
+    .optional()
+    .describe("Indexed language id (typescript, csharp, python, go, rust); keeps pages that cite files of that language."),
+  revision: query()
+    .optional()
+    .describe("Search a retained wiki snapshot selected by revisionRef or wikiSnapshotId (see causoryn_wiki_get_versions)."),
+  resolution: z
+    .enum(["verified", "heuristic", "unresolved"])
+    .optional()
+    .describe("Keep pages that have a non-structural wiki link with this resolution."),
 });
 
 export const WikiGetLinksToolInputSchema = z.strictObject({
@@ -547,7 +563,22 @@ export const WikiGetVersionsToolInputSchema = z.strictObject({
 
 export const WikiDiffToolInputSchema = z.strictObject({
   workspaceId: workspaceIdField(),
-  base: id().describe("Baseline WikiSnapshot ID or revision."),
-  target: id().describe("Target WikiSnapshot ID or revision."),
+  base: id().describe("Baseline: wikiSnapshotId or revisionRef of a retained snapshot."),
+  target: id().describe("Target: wikiSnapshotId or revisionRef of a retained snapshot."),
   pageId: id().optional().describe("Single page ID filter."),
+});
+
+export const WikiAnnotateToolInputSchema = z.strictObject({
+  workspaceId: workspaceIdField(),
+  action: z.enum(WIKI_ANNOTATE_ACTIONS).describe("Overlay change to make; list_orphans lists notes whose page is gone."),
+  userApproved: z
+    .literal(true)
+    .optional()
+    .describe("Required (true) for every action except list_orphans: set only after the user approved the exact text; a confirmation flag, not proof of consent."),
+  pageId: id().optional().describe("Wiki page ID (add_note, add_alias, remove_alias)."),
+  sectionKey: z.string().min(1).max(WIKI_NOTE_SECTION_KEY_MAX).optional().describe("Note anchor [a-z0-9-]{1,64} (default notes)."),
+  body: z.string().max(WIKI_NOTE_BODY_MAX).optional().describe("Plain-text note body, 1-4000 characters."),
+  noteId: id().optional().describe("Note ID (update_note, remove_note)."),
+  expectedVersion: z.number().int().min(0).optional().describe("annotationVersion you last read (update_note, remove_note)."),
+  alias: z.string().max(WIKI_ALIAS_MAX).optional().describe("Alias text, one line, up to 200 characters."),
 });
