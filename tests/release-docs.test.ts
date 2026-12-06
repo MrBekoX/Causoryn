@@ -2099,6 +2099,113 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     }
   });
 
+  const lineStarting = (text: string, prefix: string | readonly string[], label: string): string => {
+    const prefixes = typeof prefix === "string" ? [prefix] : prefix;
+    const line = text.split("\n").find((candidate) => prefixes.some((one) => candidate.startsWith(one)));
+    expect(line, `${label}: satır bulunamadı: ${prefixes.join(" | ")}`).toBeDefined();
+    return line ?? "";
+  };
+
+  it("ADR-002: 19 paket / 20 manifest, web-tree-sitter bağımlılık listesinde, ağ taraması worker bundle'ının fetch( noktalarını açıkça söyler (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/adr/ADR-002-no-llm.md")) {
+      expect(text, `${rel}: web-tree-sitter`).toContain("`web-tree-sitter`");
+      expect(text, `${rel}: eski 18 paket sayımı kalmamalı`).not.toMatch(/\b18 npm workspace/);
+      expect(text, `${rel}: 19 paket / 20 manifest`).toMatch(/\b19 npm workspace[^\n]*\b20 `package\.json`/);
+      const scan = lineStarting(text, ["| Statik ağ taraması", "| Static network scan"], rel);
+      for (const token of ["mcp-server.mjs", "tree-sitter-worker.mjs", "fetch(", "web-tree-sitter", "tests/bundle-transport-absence.test.ts"]) {
+        expect(scan, `${rel}: ağ taraması satırı: ${token}`).toContain(token);
+      }
+    }
+  });
+
+  it("tool-contracts ve wiki-spec: UNSUPPORTED_LANGUAGE ve language filtresi Java, Kotlin ve PHP'yi sayar (TR + EN)", () => {
+    for (const rel of ["docs/tool-contracts.md", "docs/en/tool-contracts.md"]) {
+      const row = lineStarting(read(rel), "| `UNSUPPORTED_LANGUAGE`", rel);
+      for (const language of ["`csharp`", "`go`", "`java`", "`javascript`", "`kotlin`", "`php`", "`python`", "`rust`", "`typescript`"]) {
+        expect(row, `${rel}: ${language}`).toContain(language);
+      }
+    }
+    for (const rel of ["docs/wiki-spec.md", "docs/en/wiki-spec.md"]) {
+      const text = read(rel);
+      const line = text.split("\n").find((candidate) => candidate.includes("`javascript` is the language") || candidate.includes("`javascript`, TypeScript analyzer"));
+      expect(line, `${rel}: language filtresi satırı`).toBeDefined();
+      for (const language of ["`java`", "`kotlin`", "`php`"]) {
+        expect(line, `${rel}: ${language}`).toContain(language);
+      }
+    }
+  });
+
+  it("durum sayfaları: kapı 14 (Java, Kotlin, PHP) üç NOT RUN kalemini taşır; kapı 13 koşusunun worker'dan önce olduğu yazılır; kapı 6 sekiz dil der (TR + EN)", () => {
+    const cases = [
+      { rel: "docs/BACKLOG.md", gate14: "| 14 | **Java", gate13: "| 13 | **Yeni", gate6: "| 6 | **Sidecar", before: "öncedir", eight: "sekiz dilde", five: "beş dilde", cyc: "sekiz analyzer" },
+      { rel: "docs/en/BACKLOG.md", gate14: "| 14 | **Java", gate13: "| 13 | **Live", gate6: "| 6 | **`Test`", before: "predates", eight: "all eight languages", five: "all five languages", cyc: "all eight analyzers" },
+      { rel: "docs/implementation-status.md", gate14: "14. **Java", gate13: "13. **Yeni", gate6: "6. **Sidecar", before: "öncedir", eight: "sekiz dilde", five: "beş dilde", cyc: "" },
+      { rel: "docs/en/implementation-status.md", gate14: "14. **Java", gate13: "13. **Live", gate6: "6. **`Test`", before: "predates", eight: "all eight languages", five: "all five languages", cyc: "" },
+    ] as const;
+    for (const c of cases) {
+      const text = read(c.rel);
+      const g14 = lineStarting(text, c.gate14, c.rel);
+      for (const token of ["Java, Kotlin", "PHP", "NOT RUN", "Apple Silicon", "Linux", "macOS", "SHA-256"]) {
+        expect(g14, `${c.rel}: kapı 14: ${token}`).toContain(token);
+      }
+      expect(lineStarting(text, c.gate13, c.rel), `${c.rel}: kapı 13 worker'dan önce`).toContain(c.before);
+      const g6 = lineStarting(text, c.gate6, c.rel);
+      expect(g6, `${c.rel}: kapı 6`).toContain(c.eight);
+      expect(g6, `${c.rel}: kapı 6 eski sayım`).not.toContain(c.five);
+      if (c.cyc !== "") expect(text, `${c.rel}: cyclomatic`).toContain(c.cyc);
+    }
+    for (const rel of ["docs/implementation-status.md", "docs/en/implementation-status.md"]) {
+      const row = lineStarting(read(rel), "| **Java / Kotlin / PHP", rel);
+      expect(row, `${rel}: alt sistem satırı`).toContain("**Partial**");
+      expect(row, `${rel}: alt sistem satırı NOT RUN`).toContain("`NOT RUN`");
+    }
+    const changelog = read("CHANGELOG.md");
+    expect(changelog).toContain("the same 14 gates as this file");
+    expect(changelog).not.toContain("the same 13 gates as this file");
+  });
+
+  it("language-analyzers: sınırlar istek başınadır ve istek bir dilin tamamıdır; saat bağımlı üçüncü yol (host öldürmesi) adlandırılır; Java/Kotlin/PHP kısa devre ve L2 listelerinde (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      const response = lineStarting(text, ["| Yanıt |", "| Response |"], rel);
+      expect(response, `${rel}: yanıt satırı toplam kaynak`).toMatch(/1,5 MB|1\.5 MB/);
+      expect(response, `${rel}: yanıt satırı tek dosya anlatımı kalmamalı`).not.toMatch(/tek bir 2 MB|a single 2 MB/);
+      const note = lineStarting(text, ["**Sınırlar istek başınadır", "**The limits are per request"], rel);
+      const counts = rel.startsWith("docs/en/") ? ["5,000", "64,000,000"] : ["5.000", "64.000.000"];
+      for (const token of [...counts, "LIMIT_EXCEEDED", "`L0`"]) {
+        expect(note, `${rel}: istek başına notu: ${token}`).toContain(token);
+      }
+      const determinism = lineStarting(text, ["**Determinizm notu.", "**Determinism note."], rel);
+      expect(determinism, `${rel}: determinizm notu host öldürmesi`).toMatch(/öldürme|kill/);
+      expect(determinism, `${rel}: determinizm notu 'tek yol' kalmamalı`).not.toMatch(/tek yoldur|tek yol budur|the only way/);
+      const shortCircuit = lineStarting(text, ["| kısa devre işleçleri", "| short-circuit operators"], rel);
+      for (const language of ["Java", "Kotlin", "PHP"]) {
+        expect(shortCircuit, `${rel}: kısa devre: ${language}`).toContain(language);
+      }
+      const l2 = lineStarting(text, "- **`L2`", rel);
+      for (const language of ["Java", "Kotlin"]) {
+        expect(l2, `${rel}: L2 maddesi: ${language}`).toContain(language);
+      }
+    }
+  });
+
+  it("doctor: yerleşik dil uyarısı DEGRADED verir ama UNHEALTHY / NOT CONFIGURED önce gelir (TR + EN)", () => {
+    for (const rel of ["docs/cli-and-configuration.md", "docs/en/cli-and-configuration.md"]) {
+      const item = lineStarting(read(rel), "10. **", rel);
+      for (const token of ["DEGRADED", "UNHEALTHY", "NOT CONFIGURED"]) {
+        expect(item, `${rel}: ${token}`).toContain(token);
+      }
+    }
+  });
+
+  it("map-system skili: iki kopya aynıdır ve sekiz dilin sembol düğümlerinin bildirim aralığı taşıdığını söyler", () => {
+    const canonical = read("skills/map-system/SKILL.md");
+    expect(read("integrations/zcode/causoryn/skills/map-system/SKILL.md")).toBe(canonical);
+    const flat = canonical.replace(/\s+/g, " ");
+    expect(flat).toContain("Symbol nodes in all eight languages");
+    expect(flat).toMatch(/`File`, `UnknownExternal` and most `Endpoint` nodes only anchor the file/);
+    expect(flat, "C#, Python, Go ve Rust düğümleri artık yalnızca dosyaya çapalanmış sayılmaz").not.toMatch(/C#, Python, Go, and Rust node locations only anchor/);
+  });
+
   it("fixture'lar: Java, Kotlin ve PHP örnek uygulamaları README ile birlikte repoda", () => {
     for (const dir of ["fixture-java-app", "fixture-kotlin-app", "fixture-php-app"]) {
       expect(existsSync(path.join(docRoot, "examples", dir, "README.md")), dir).toBe(true);
