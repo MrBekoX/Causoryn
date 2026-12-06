@@ -15,10 +15,10 @@ import {
 } from "./types.js";
 import {
   evaluateArchitectureCheck,
-  evaluateContractsCheck,
   evaluateGraphDiffCheck,
   evaluateTestPlanCheck,
 } from "./verify-checks.js";
+import { evaluateContractsCheck } from "./verify-contracts-check.js";
 import {
   assertSnapshotUsable,
   assertTestStatusSchema,
@@ -162,10 +162,18 @@ export function verifyChange(input: VerifyChangeInput): VerificationReport {
   limitations.push(...architecture.limitations);
 
   // 8) contracts denetimi
-  const { contracts, contractDriftEntries } = evaluateContractsCheck(
-    requested,
-    input.contractDrift,
+  const { contracts, contractDriftEntries, allDriftEntries, partialDetail } = evaluateContractsCheck(
+    {
+      requested,
+      contractDrift: input.contractDrift,
+      specs: input.contractSpecs,
+      notes: input.contractNotes,
+      coverageGaps: input.contractCoverageGaps,
+      baseView,
+      targetView,
+    },
     unknowns,
+    evidence,
   );
   limitations.push(...contracts.limitations);
 
@@ -219,7 +227,9 @@ export function verifyChange(input: VerifyChangeInput): VerificationReport {
     contracts,
     graphDiff,
     testPlan,
-    contractDriftEntries,
+    // The verdict counts every drift record; the report lists a bounded selection of them.
+    contractDriftEntries: allDriftEntries,
+    contractsPartialDetail: partialDetail,
     scopeUnresolved,
     untrustedRulesEvaluated,
     rulesProvenance,

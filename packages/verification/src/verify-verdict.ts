@@ -44,6 +44,12 @@ export interface VerdictEvaluationInput {
   readonly graphDiff: GraphDiffCheckResult;
   readonly testPlan: TestPlanCheckResult;
   readonly contractDriftEntries: readonly VerifyContractDriftEntry[];
+  /**
+   * Why the contracts check is `partial` (changed spec files that could not be classified, coverage gaps).
+   * A partial check is a signal of the existing contract-risk rule, not a rule of its own: the rule's
+   * meaning is "the contract side needs a human look".
+   */
+  readonly contractsPartialDetail?: string | undefined;
   readonly scopeUnresolved: number;
   readonly untrustedRulesEvaluated: boolean;
   readonly rulesProvenance: VerifyRulesProvenance | undefined;
@@ -69,6 +75,7 @@ export function evaluateVerdict(input: VerdictEvaluationInput): VerdictEvaluatio
     graphDiff,
     testPlan,
     contractDriftEntries,
+    contractsPartialDetail,
     scopeUnresolved,
     untrustedRulesEvaluated,
     rulesProvenance,
@@ -137,11 +144,13 @@ export function evaluateVerdict(input: VerdictEvaluationInput): VerdictEvaluatio
       detail: `${String(unsuppressedNonErrors)} unsuppressed warning/info guard finding(s)`,
     });
   }
-  if (reviewContractCount > 0) {
-    rationale.push({
-      rule: VERIFY_VERDICT_RULES.contractRisk,
-      detail: `${String(reviewContractCount)} contract drift record(s) classified as risk/unknown`,
-    });
+  if (reviewContractCount > 0 || contractsPartialDetail !== undefined) {
+    const parts: string[] = [];
+    if (reviewContractCount > 0) {
+      parts.push(`${String(reviewContractCount)} contract drift record(s) classified as risk/unknown`);
+    }
+    if (contractsPartialDetail !== undefined) parts.push(contractsPartialDetail);
+    rationale.push({ rule: VERIFY_VERDICT_RULES.contractRisk, detail: parts.join("; ") });
   }
   if (graphDiff.apiSurfaceChanges > 0) {
     rationale.push({
