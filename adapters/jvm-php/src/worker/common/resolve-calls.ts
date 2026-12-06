@@ -9,7 +9,7 @@
 import type { EdgeFact, Resolution } from "../facts.js";
 import { boundedName } from "../names.js";
 import type { CallSite, OutlineFile } from "../types.js";
-import { INCOMPLETE_REASON, edgeFact, externalRef } from "./edge-fact.js";
+import { INCOMPLETE_REASON, OPEN_CHAIN_REASON, edgeFact, externalRef } from "./edge-fact.js";
 import { arityAccepts, type Hierarchy } from "./hierarchy.js";
 import { selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
@@ -152,11 +152,10 @@ export class CallResolver {
   private resolveOwn(caller: SymbolEntry, site: CallSite, includeSelf: boolean): Target {
     const owner = this.index.enclosingTypes(caller)[0];
     if (owner === undefined) return unresolved(site, "the call is not inside a type");
-    const found = this.hierarchy.findMembers(owner, site.name, site.arity, includeSelf);
+    const { found, open } = this.hierarchy.lookupMembers(owner, site.name, site.arity, includeSelf);
     if (found.count === 0) return unresolved(site, NOT_FOUND);
     const detail = includeSelf ? "member of the enclosing type or of its supertypes" : "member of a supertype";
-    const scoped = this.boundByScope(site, { kind: "inset", found, base: "verified", detail });
-    return this.mayBeShadowed(owner, found) ? this.boundByAbsence(scoped) : scoped;
+    return this.boundByChain(open, this.boundByScope(site, { kind: "inset", found, base: "verified", detail }));
   }
 
   /** A target found where something else may bind the name is not proven (only `heuristic`): a lambda or an anonymous body. */
@@ -175,13 +174,13 @@ export class CallResolver {
   }
 
   /**
-   * True when the request is incomplete and a member found through `owner` is inherited: a supertype
-   * outside the request on the way may declare the name nearer.
+   * A target found (or not found nearer) where a supertype outside the request, or in an incomplete
+   * request one bound through a wildcard import, may declare the name nearer is not proven (only
+   * `heuristic`), whether the request is complete or not.
    */
-  private mayBeShadowed(owner: SymbolEntry, found: Selection): boolean {
-    if (this.index.settings.incomplete !== true) return false;
-    const own = found.first.every((entry) => entry.symbol.parent === owner.symbol.qualifiedName);
-    return !own && this.hierarchy.hasOpenChain(owner);
+  private boundByChain(open: boolean, target: Target): Target {
+    if (!open || target.kind !== "inset" || target.base !== "verified") return target;
+    return { ...target, base: "heuristic", ambiguityReason: OPEN_CHAIN_REASON };
   }
 
   private resolveOnType(caller: SymbolEntry, site: CallSite, typeName: string, base: Resolution, detail: string): Target {
@@ -191,7 +190,7 @@ export class CallResolver {
         ? { kind: "external", name: `${type.name}.${site.name}`, resolution: "heuristic", detail: "the type is imported from outside the request" }
         : unresolved(site, "the type is neither declared in the request nor imported");
     }
-    const found = this.hierarchy.findMembers(type.entry, site.name, site.arity, true);
+    const { found, open } = this.hierarchy.lookupMembers(type.entry, site.name, site.arity, true);
     if (found.count === 0) {
       return unresolved(site, NOT_FOUND);
     }
@@ -202,7 +201,8 @@ export class CallResolver {
       detail,
       ...(base === "heuristic" ? { ambiguityReason: TYPED_REASON } : {}),
     };
-    return type.byWildcard === true || this.mayBeShadowed(type.entry, found) ? this.boundByAbsence(target) : target;
+    const chained = this.boundByChain(open, target);
+    return type.byWildcard === true ? this.boundByAbsence(chained) : chained;
   }
 
   private resolveConstruct(caller: SymbolEntry, site: CallSite): Target {
@@ -230,75 +230,76 @@ export class CallResolver {
     if (constructors.matching.count > 0) {
       const found = constructors.matching;
       const target: Target = { kind: "inset", found, base: "verified", detail: "constructor of the named type" };
-      return byWildcard || (inherited && this.mayBeShadowed(type, found)) ? this.boundByAbsence(target) : target;
+      return capped(this.boundByChain(inherited && this.hierarchy.openBefore(type, true, constructors.level, this.index.settings.traitsOverrideInherited === true), target));
     }
     const typeOnly = selectFirst([type]);
     if (constructors.declared) {
       return { kind: "inset", found: typeOnly, base: "heuristic", detail: "the named type declares constructors, none matches the argument count", ambiguityReason: MISMATCH_REASON };
     }
-    return capped({
-      kind: "inset",
-      found: typeOnly,
-      base: "verified",
-      detail: inherited
-        ? "the named type and its supertypes in the request declare no constructor"
-        : "the named type declares no constructor, so the call reaches its implicit constructor",
-    });
+    return capped(
+      this.boundByChain(inherited && this.hierarchy.hasOpenChain(type), {
+        kind: "inset",
+        found: typeOnly,
+        base: "verified",
+        detail: inherited
+          ? "the named type and its supertypes in the request declare no constructor"
+          : "the named type declares no constructor, so the call reaches its implicit constructor",
+      }),
+    );
   }
 
   private resolveUnqualified(caller: SymbolEntry, site: CallSite): Target {
-    if (this.index.settings.bareCallsReachMembers !== false) {
-      const enclosing = this.index.enclosingTypes(caller);
-      for (const [position, owner] of enclosing.entries()) {
-        const found = this.hierarchy.findMembers(owner, site.name, site.arity, true);
-        if (found.count > 0) {
-          const scoped = this.boundByScope(site, {
-            kind: "inset",
-            found,
-            base: "verified",
-            detail: position === 0 ? "member of the enclosing type or of its supertypes" : "member of an outer type",
-          });
-          // A nearer type with a supertype outside the request may declare the name itself.
-          const hidden = enclosing.slice(0, position).some((nearer) => this.hierarchy.hasOpenChain(nearer));
-          return hidden || this.mayBeShadowed(owner, found) ? this.boundByAbsence(scoped) : scoped;
-        }
+    const enclosing = this.index.settings.bareCallsReachMembers !== false ? this.index.enclosingTypes(caller) : [];
+    for (const [position, owner] of enclosing.entries()) {
+      const { found, open } = this.hierarchy.lookupMembers(owner, site.name, site.arity, true);
+      if (found.count > 0) {
+        const scoped = this.boundByScope(site, {
+          kind: "inset",
+          found,
+          base: "verified",
+          detail: position === 0 ? "member of the enclosing type or of its supertypes" : "member of an outer type",
+        });
+        // A nearer type with a supertype outside the request may declare the name itself.
+        return this.boundByChain(open || enclosing.slice(0, position).some((nearer) => this.hierarchy.hasOpenChain(nearer)), scoped);
       }
     }
+    // Every rung below is reached only because no enclosing type has the member; that proof is missing when a supertype is unknown.
+    const open = enclosing.some((type) => this.hierarchy.hasOpenChain(type));
     const scope = this.index.scopeOf(caller.file.path);
     let externalImport: Target | undefined;
     for (const decl of scope.explicit.get(site.name) ?? []) {
       const found = this.functionsNamed(decl.target, site.arity);
-      if (found.count > 0) return this.boundByScope(site, { kind: "inset", found, base: "verified", detail: "imported function" });
+      if (found.count > 0) return this.boundByChain(open, this.boundByScope(site, { kind: "inset", found, base: "verified", detail: "imported function" }));
       externalImport ??= { kind: "external", name: decl.target, resolution: "heuristic", detail: "the function is imported from outside the request" };
     }
     for (const decl of scope.staticMembers.get(site.name) ?? []) {
       const found = this.membersWithArity(decl.target, decl.member ?? site.name, site.arity);
-      if (found.count > 0) return this.boundByScope(site, { kind: "inset", found, base: "verified", detail: "statically imported member" });
+      if (found.count > 0) return this.boundByChain(open, this.boundByScope(site, { kind: "inset", found, base: "verified", detail: "statically imported member" }));
       externalImport ??= { kind: "external", name: `${decl.target}.${decl.member ?? site.name}`, resolution: "heuristic", detail: "the member is statically imported from outside the request" };
     }
     if (externalImport !== undefined) return externalImport;
     // From here on a target is the nearest one only if no file that was not analyzed declares the name nearer.
     const sameNamespace = this.functionsNamed(this.index.join(this.index.namespaceOf(caller), site.name), site.arity);
     if (sameNamespace.count > 0) {
-      return this.boundByScope(site, { kind: "inset", found: sameNamespace, base: "verified", detail: "function of the same namespace" });
+      return this.boundByChain(open, this.boundByScope(site, { kind: "inset", found: sameNamespace, base: "verified", detail: "function of the same namespace" }));
     }
     for (const decl of scope.wildcards) {
       const found = this.functionsNamed(this.index.join(decl.target, site.name), site.arity);
-      if (found.count > 0) return this.bound(site, { kind: "inset", found, base: "verified", detail: "function of a wildcard import" });
+      if (found.count > 0) return this.bound(open, site, { kind: "inset", found, base: "verified", detail: "function of a wildcard import" });
     }
     for (const decl of scope.staticWildcards) {
       const found = this.membersWithArity(decl.target, site.name, site.arity);
-      if (found.count > 0) return this.bound(site, { kind: "inset", found, base: "verified", detail: "member of a static wildcard import" });
+      if (found.count > 0) return this.bound(open, site, { kind: "inset", found, base: "verified", detail: "member of a static wildcard import" });
     }
     if (this.index.settings.globalFunctionFallback) {
       const global = this.functionsNamed(site.name, site.arity);
-      if (global.count > 0) return this.bound(site, { kind: "inset", found: global, base: "verified", detail: "function of the global namespace" });
+      if (global.count > 0) return this.bound(open, site, { kind: "inset", found: global, base: "verified", detail: "function of the global namespace" });
     }
     return unresolved(site, NOT_FOUND);
   }
 
-  /** A target that rests on the absence of a nearer declaration, found in a lambda or an anonymous body or in an incomplete request. */
-  private bound(site: CallSite, target: Extract<Target, { kind: "inset" }>): Target {
-    return this.boundByAbsence(this.boundByScope(site, target));
+  /** A target that rests on the absence of a nearer declaration: capped in a lambda or an anonymous body, below an open supertype chain, and in an incomplete request. */
+  private bound(open: boolean, site: CallSite, target: Extract<Target, { kind: "inset" }>): Target {
+    return this.boundByAbsence(this.boundByChain(open, this.boundByScope(site, target)));
   }
 }

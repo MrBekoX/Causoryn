@@ -333,7 +333,7 @@ describe("an incomplete request", () => {
     ]);
   });
 
-  it("caps a member of an outer type when a nearer type has a supertype that may be in a withheld file", async () => {
+  it("caps a member of an outer type when a nearer type has a supertype outside the request", async () => {
     const open = [
       "package p;",
       "class Outer {",
@@ -344,12 +344,14 @@ describe("an incomplete request", () => {
     ].join("\n");
     const closed = ["package p;", "class Outer {", "  void ping() {}", "  class Inner { void run() { ping(); } }", "}", ""].join("\n");
     const files = (content: string) => [{ path: "p/Outer.java", content }];
-    expect(javaEdgeLines(await analyzeJava(files(open)), "CALLS")).toEqual(["p.Outer.Inner.run -> p.Outer.ping verified"]);
+    // The supertype outside the request may declare `ping` itself, so the member of the outer type is not proven in either mode.
+    expect(javaEdgeLines(await analyzeJava(files(open)), "CALLS")).toEqual(["p.Outer.Inner.run -> p.Outer.ping heuristic"]);
     expect(javaEdgeLines(await analyzeJava(files(open), { incomplete: true }), "CALLS")).toEqual(["p.Outer.Inner.run -> p.Outer.ping heuristic"]);
     expect(javaEdgeLines(await analyzeJava(files(closed), { incomplete: true }), "CALLS")).toEqual(["p.Outer.Inner.run -> p.Outer.ping verified"]);
   });
 
-  it("caps a member inherited through a chain that has a supertype outside the request, not an own member", async () => {
+  it("keeps a member that a class inherits from a class of the request verified next to an interface outside the request", async () => {
+    // A class method beats a default method of an interface, so the library interface at the same distance cannot take `foo` away.
     const source = [
       "package p;",
       "class Base { void foo() {} }",
@@ -360,14 +362,31 @@ describe("an incomplete request", () => {
       "",
     ].join("\n");
     const files = [{ path: "p/C.java", content: source }];
-    expect(javaEdgeLines(await analyzeJava(files), "CALLS").filter((line) => line.startsWith("p.C.run"))).toEqual([
-      "p.C.run -> p.Base.foo verified",
-      "p.C.run -> p.C.own verified",
-    ]);
-    expect(javaEdgeLines(await analyzeJava(files, { incomplete: true }), "CALLS").filter((line) => line.startsWith("p.C.run"))).toEqual([
-      "p.C.run -> p.Base.foo heuristic",
-      "p.C.run -> p.C.own verified",
-    ]);
+    for (const extra of [{}, { incomplete: true }]) {
+      expect(javaEdgeLines(await analyzeJava(files, extra), "CALLS").filter((line) => line.startsWith("p.C.run"))).toEqual([
+        "p.C.run -> p.Base.foo verified",
+        "p.C.run -> p.C.own verified",
+      ]);
+    }
+  });
+
+  it("caps a default method of an interface of the request next to a supertype outside the request", async () => {
+    const source = [
+      "package p;",
+      "interface Base { default void foo() {} }",
+      "class C implements Base, Missing {",
+      "  void own() {}",
+      "  void run() { foo(); own(); }",
+      "}",
+      "",
+    ].join("\n");
+    const files = [{ path: "p/C.java", content: source }];
+    for (const extra of [{}, { incomplete: true }]) {
+      expect(javaEdgeLines(await analyzeJava(files, extra), "CALLS").filter((line) => line.startsWith("p.C.run"))).toEqual([
+        "p.C.run -> p.Base.foo heuristic",
+        "p.C.run -> p.C.own verified",
+      ]);
+    }
   });
 });
 

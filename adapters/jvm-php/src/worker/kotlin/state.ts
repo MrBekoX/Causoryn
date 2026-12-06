@@ -41,6 +41,8 @@ export interface TypeScope {
   readonly fields: Vars;
   /** The type this one is declared in. */
   readonly outer: TypeScope | undefined;
+  /** True for a type declared at the top level of its file (not nested in a type and not inside a function). */
+  readonly topLevel: boolean;
   /** Supertypes as written (generic arguments removed). */
   readonly superNames: readonly string[];
   /** True when the class has secondary constructors but no primary one. */
@@ -168,11 +170,9 @@ export class KotlinState {
   readonly consumed = new Set<string>();
   /** Companion name by the qualified name of its outer type. */
   readonly companions = new Map<string, string>();
-  /** Supertypes of the types of this file by simple name; `null` when two types share the name. */
+  /** Supertypes of the top-level types of this file by simple name, read before the walk; `null` when two of them share the name. */
   readonly typeSupers = new Map<string, readonly string[] | null>();
-  /** Start offsets of the type declarations whose supertypes the scan before the walk recorded. */
-  readonly prescannedTypes = new Set<number>();
-  /** Whether a type of this file reaches a Kotest spec style, by simple name; cleared when `typeSupers` changes. */
+  /** Whether a top-level type of this file reaches a Kotest spec style, by simple name: the answers `maySpec` has settled. */
   readonly specReach = new Map<string, "yes" | "maybe" | "no">();
 
   constructor(readonly file: SourceFile) {}

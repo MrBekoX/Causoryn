@@ -24,6 +24,11 @@ export interface ResolverSettings {
   /** True when a constructor is inherited by the subtypes (PHP `__construct`); Java and Kotlin constructors are not. Absent means false. */
   readonly inheritedConstructors?: boolean;
   /**
+   * True when a trait a class uses beats the members the class inherits from its parent (PHP), so a
+   * supertype outside the request at the same distance as the declaring type may win. Absent means false.
+   */
+  readonly traitsOverrideInherited?: boolean;
+  /**
    * True when the request is known to miss files (the host withheld some, or some were skipped): a
    * resolution whose proof is the absence of a closer declaration is then capped at `heuristic`. Absent means false.
    */

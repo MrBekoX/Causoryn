@@ -906,12 +906,14 @@ describe("response builder and budgets", () => {
       globalFunctionFallback: false,
       bareCallsReachMembers: false,
       inheritedConstructors: true,
+      traitsOverrideInherited: true,
     });
     expect(settingsOf(parseOnlyLanguage("java"))).toEqual({
       separator: ".",
       globalFunctionFallback: false,
       bareCallsReachMembers: true,
       inheritedConstructors: false,
+      traitsOverrideInherited: false,
     });
   });
 });

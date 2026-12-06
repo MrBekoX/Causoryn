@@ -88,7 +88,13 @@ interface Run {
 
 async function analyze(
   files: readonly { path: string; content: string }[],
-  options: { readonly clock: Clock; readonly allowanceMs?: number; readonly limits?: WorkerLimits; readonly support?: LanguageSupport },
+  options: {
+    readonly clock: Clock;
+    readonly allowanceMs?: number;
+    readonly limits?: WorkerLimits;
+    readonly support?: LanguageSupport;
+    readonly maxOutlineItems?: number;
+  },
 ): Promise<Run> {
   activeClock = options.clock;
   const request = validateRequest(parseRequestLine(Buffer.from(requestLine("t", "java", files), "utf8")), "java", true);
@@ -100,6 +106,7 @@ async function analyze(
     maxResponseBytes: DEFAULT_LIMITS.maxResponseBytes,
     log: () => undefined,
     deadline: new RequestDeadline(options.allowanceMs, options.clock),
+    ...(options.maxOutlineItems === undefined ? {} : { maxOutlineItems: options.maxOutlineItems }),
   });
   return { response, line: JSON.stringify(response) };
 }
@@ -350,6 +357,74 @@ describe("the request deadline", () => {
       const none = await analyze(files, { clock: () => 0 });
       expect(spare.line).toBe(none.line);
     });
+  });
+});
+
+describe("a file the worker received but did not analyze", () => {
+  /**
+   * `p.App` extends `Tool`, bound through the wildcard import `q.*`; `later` could declare `p.Tool`,
+   * which would win. The supertype is proven only when every file was analyzed.
+   */
+  const withLate = (later: { path: string; content: string }): { path: string; content: string }[] => [
+    { path: "a/App.java", content: "package p;\nimport q.*;\nclass App extends Tool {}\n" },
+    { path: "b/Tool.java", content: "package q;\npublic class Tool {}\n" },
+    later,
+  ];
+  const inherits = (response: BuiltResponse): string[] =>
+    response.edges.filter((edge) => edge.kind === "INHERITS").map((edge) => `${edge.from.qualifiedName} -> ${edge.to.qualifiedName} ${edge.resolution}`);
+  const SMALL = { path: "c/Tool.java", content: "package p;\nclass Other {}\n" };
+
+  it("keeps the supertype verified when every file was analyzed", async () => {
+    const run = await analyze(withLate(SMALL), { clock: steppedClock(1) });
+    expect(codesOf(run.response)).toEqual([]);
+    expect(inherits(run.response)).toEqual(["p.App -> q.Tool verified"]);
+  });
+
+  it("caps it when a file ran out of its parse time budget", async () => {
+    const run = await analyze(withLate({ path: "c/Big.java", content: realisticSource("java", 200_000) }), {
+      clock: steppedClock(1),
+      limits: limitsOf({ parseTimeBaseMs: 20, parseBytesPerMs: 1_000_000_000 }),
+    });
+    expect(codesOf(run.response)).toEqual([["c/Big.java", "PARSE_TIME_EXCEEDED"]]);
+    expect(inherits(run.response)).toEqual(["p.App -> q.Tool heuristic"]);
+  });
+
+  it("caps it when a file ran out of its parse tick budget", async () => {
+    const run = await analyze(withLate({ path: "c/Big.java", content: realisticSource("java", 200_000) }), {
+      clock: steppedClock(1),
+      limits: limitsOf({ tickBase: 200, tickBytesDivisor: 1_000_000_000 }),
+    });
+    expect(codesOf(run.response)).toEqual([["c/Big.java", "PARSE_BUDGET_EXCEEDED"]]);
+    expect(inherits(run.response)).toEqual(["p.App -> q.Tool heuristic"]);
+  });
+
+  it("caps it when the request deadline came before a file", async () => {
+    const run = await analyze(
+      [...withLate({ path: "c/Big.java", content: realisticSource("java", 200_000) }), { path: "d/Tool.java", content: "package p;\nclass Tool {}\n" }],
+      { clock: steppedClock(1), allowanceMs: 4_000 },
+    );
+    expect(codesOf(run.response)).toEqual([
+      ["c/Big.java", "REQUEST_DEADLINE_EXCEEDED"],
+      ["d/Tool.java", "REQUEST_DEADLINE_EXCEEDED"],
+    ]);
+    expect(inherits(run.response)).toEqual(["p.App -> q.Tool heuristic"]);
+  });
+
+  it("caps it when the allowance of analyzed declarations ended before a file", async () => {
+    const files = withLate({ path: "d/Tool.java", content: "package p;\nclass Tool {}\n" });
+    const whole = await analyze(files, { clock: steppedClock(1) });
+    expect(inherits(whole.response)).toEqual(["p.App -> p.Tool verified"]);
+    const cut = await analyze(files, { clock: steppedClock(1), maxOutlineItems: 5 });
+    expect(codesOf(cut.response)).toEqual([["d/Tool.java", "ADAPTER_INTERNAL"]]);
+    expect(inherits(cut.response)).toEqual(["p.App -> q.Tool heuristic"]);
+  });
+
+  it("gives the same bytes on every run", async () => {
+    const files = withLate({ path: "c/Big.java", content: realisticSource("java", 200_000) });
+    const limits = limitsOf({ parseTimeBaseMs: 20, parseBytesPerMs: 1_000_000_000 });
+    const first = await analyze(files, { clock: steppedClock(1), limits });
+    const second = await analyze(files, { clock: steppedClock(1), limits });
+    expect(second.line).toBe(first.line);
   });
 });
 

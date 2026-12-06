@@ -181,6 +181,8 @@ interface OutlineResult {
   readonly used?: number;
   /** True when the request deadline ended this file's analysis. */
   readonly deadline?: boolean;
+  /** True when the outline does not hold everything of the file (a skipped subtree, an exhausted walk budget, a cut for the request allowance). */
+  readonly partial?: boolean;
 }
 
 /** Parses one file and extracts its outline, or reports why not. */
@@ -254,6 +256,8 @@ function outlineFile(context: AnalyzeContext, builder: ResponseBuilder, file: So
     addUnfinishedDiagnostic(builder, file.path);
     return { deadline: true };
   }
+  // A subtree or a tail of the file that was skipped may have held declarations: the outline is not the whole file.
+  const partial = walkLimits.outcome.depthExceeded || walkLimits.outcome.workExceeded;
   if (walkLimits.outcome.depthExceeded) {
     builder.addDiagnostic({
       relativePath: file.path,
@@ -280,7 +284,7 @@ function outlineFile(context: AnalyzeContext, builder: ResponseBuilder, file: So
       line: 0,
     });
   }
-  return { outline: bounded.outline, used: bounded.used };
+  return { outline: bounded.outline, used: bounded.used, ...(partial || bounded.cut ? { partial: true } : {}) };
 }
 
 /** True when the outline holds anything the fact resolution turns into nodes or edges. */
@@ -307,6 +311,8 @@ export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext)
   const outlines: OutlineFile[] = [];
   const unfinished = new Set<string>();
   let abortedPath: string | undefined;
+  // True when a file the worker received ends without its whole outline: its declarations are unknown, like those of a file the host withheld.
+  let unanalyzed = false;
   let allowance = context.maxOutlineItems ?? MAX_OUTLINE_ITEMS;
   for (const file of request.files) {
     builder.addFileNode(file.path, file.hash);
@@ -322,17 +328,19 @@ export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext)
     if (deadline.parseExpired) {
       addUnfinishedDiagnostic(builder, file.path);
       unfinished.add(file.path);
+      unanalyzed = true;
       outlines.push(emptyOutline(file, support.language));
       continue;
     }
     const result = outlineFile(context, builder, file, allowance);
     if (result.deadline === true) unfinished.add(file.path);
+    if (result.outline === undefined || result.partial === true) unanalyzed = true;
     allowance -= result.used ?? 0;
     if (result.aborted === true && abortedPath === undefined) abortedPath = file.path;
     outlines.push(result.outline ?? emptyOutline(file, support.language));
   }
-  // A file the host withheld or the worker skipped is invisible: a resolution that rests on the absence of a closer declaration is not proven.
-  const incomplete = request.incomplete === true || request.skipPaths.size > 0;
+  // A file the host withheld, the worker skipped or could not analyze is invisible: a resolution that rests on the absence of a closer declaration is not proven.
+  const incomplete = request.incomplete === true || request.skipPaths.size > 0 || unanalyzed;
   assembleFacts(outlines, { ...settingsOf(support), ...(incomplete ? { incomplete: true } : {}) }, builder);
   if (builder.wasStopped) {
     for (const outline of outlines) {

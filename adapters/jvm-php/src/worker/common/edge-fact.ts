@@ -9,6 +9,10 @@ import type { OutlineFile } from "../types.js";
 /** Why a resolution is capped when the request is known to miss files. */
 export const INCOMPLETE_REASON = "the request is incomplete; a closer declaration may be in a file that was not analyzed";
 
+/** Why a resolution is capped when a supertype of the type that holds the call is not proven to be the nearest declaration. */
+export const OPEN_CHAIN_REASON =
+  "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
+
 /** Where an edge is justified in the source. */
 export interface SourcePosition {
   readonly file: OutlineFile;

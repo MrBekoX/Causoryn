@@ -13,6 +13,8 @@ import { entryKey, NO_SELECTION, selectFirst, type Selection, type SymbolEntry, 
 export interface Supertypes {
   readonly inset: readonly SymbolEntry[];
   readonly external: readonly { readonly name: string; readonly established: boolean }[];
+  /** True when a supertype of the request was bound through a wildcard import (a declaration of the same name in a file that was not analyzed would win). */
+  readonly wildcard: boolean;
 }
 
 /** True when a call with `callArity` arguments (`-1`: not countable) can reach `symbol`. */
@@ -28,9 +30,27 @@ export interface ConstructorLookup {
   readonly declared: boolean;
   /** The declared constructors that accept the argument count. */
   readonly matching: Selection;
+  /** The level of the supertype graph (0: the type itself) where the constructors were found. */
+  readonly level: number;
 }
 
-const NO_CONSTRUCTORS: ConstructorLookup = { declared: false, matching: NO_SELECTION };
+/** The NUL character, which separates the parts of a cache key. */
+const NUL = "\u0000";
+
+const NO_CONSTRUCTORS: ConstructorLookup = { declared: false, matching: NO_SELECTION, level: 0 };
+
+/** The members of a name that a lookup found, and whether a link the request does not prove lies on the way to them. */
+export interface MemberLookup {
+  readonly found: Selection;
+  /**
+   * True when a supertype outside the request (in an incomplete request also one bound through a
+   * wildcard import) lies nearer than the declaring type, or at its distance where that can win (see
+   * `openBefore`), so it may declare the name. A member of the start type itself is never open.
+   */
+  readonly open: boolean;
+}
+
+const NO_MEMBERS: MemberLookup = { found: NO_SELECTION, open: false };
 
 /** Bound of the memo of member lookups; it is cleared when it is full. */
 const MAX_LOOKUP_CACHE = 100_000;
@@ -48,8 +68,9 @@ function compareEntries(left: SymbolEntry, right: SymbolEntry): number {
 export class Hierarchy {
   private readonly direct = new Map<string, Supertypes>();
   private readonly reachable = new Map<string, SymbolEntry[][]>();
-  private readonly lookups = new Map<string, Selection>();
+  private readonly lookups = new Map<string, MemberLookup>();
   private readonly openChains = new Map<string, boolean>();
+  private readonly openBeforeLevels = new Map<string, boolean>();
   private readonly constructorLookups = new Map<string, ConstructorLookup>();
   /** Heritage declarations of a file grouped by owner, built once per file, so a lookup does not scan the whole list. */
   private readonly heritageOfFile = new WeakMap<OutlineFile, Map<string, HeritageDecl[]>>();
@@ -77,6 +98,7 @@ export class Hierarchy {
     if (cached !== undefined) return cached;
     const inset: SymbolEntry[] = [];
     const external: { name: string; established: boolean }[] = [];
+    let wildcard = false;
     let counted = 0;
     for (const decl of this.heritageOf(entry.file, entry.symbol.qualifiedName)) {
       counted += 1;
@@ -84,11 +106,12 @@ export class Hierarchy {
       const resolved = this.index.resolveTypeName(entry, decl.target);
       if (resolved.kind === "inset") {
         if (resolved.entry !== entry && !inset.includes(resolved.entry)) inset.push(resolved.entry);
+        if (resolved.byWildcard === true) wildcard = true;
       } else {
         external.push({ name: resolved.name, established: resolved.established });
       }
     }
-    const result: Supertypes = { inset, external };
+    const result: Supertypes = { inset, external, wildcard };
     this.direct.set(key, result);
     return result;
   }
@@ -129,10 +152,25 @@ export class Hierarchy {
     return levels;
   }
 
+  /** True when `entry` has a supertype outside the request. */
+  private hasExternal(entry: SymbolEntry): boolean {
+    return this.supertypesOf(entry).external.length > 0;
+  }
+
+  /** True when, in an incomplete request, a supertype of `entry` was bound through a wildcard import: a file that was not analyzed may declare a nearer type of that name. */
+  private unprovenBinding(entry: SymbolEntry): boolean {
+    return this.index.settings.incomplete === true && this.supertypesOf(entry).wildcard;
+  }
+
+  /** True when the link from `entry` to one of its supertypes is not proven: a supertype outside the request, or an unproven binding. */
+  private opensAt(entry: SymbolEntry): boolean {
+    return this.hasExternal(entry) || this.unprovenBinding(entry);
+  }
+
   /**
-   * True when `start` or a supertype it reaches has a supertype outside the request, so a member
-   * that `start` inherits may in fact come from a nearer declaration that is not known. A scan of
-   * more than `MAX_OPEN_CHAIN_SCAN` types answers true.
+   * True when `start` or a supertype it reaches has a link that is not proven (see `opensAt`), so a
+   * member that `start` inherits may in fact come from a nearer declaration that is not known. A scan
+   * of more than `MAX_OPEN_CHAIN_SCAN` types answers true.
    */
   hasOpenChain(start: SymbolEntry): boolean {
     const key = entryKey(start);
@@ -143,7 +181,7 @@ export class Hierarchy {
     scan: for (const level of this.levels(start, true)) {
       for (const entry of level) {
         scanned += 1;
-        if (scanned > MAX_OPEN_CHAIN_SCAN || this.supertypesOf(entry).external.length > 0) {
+        if (scanned > MAX_OPEN_CHAIN_SCAN || this.opensAt(entry)) {
           open = true;
           break scan;
         }
@@ -151,6 +189,38 @@ export class Hierarchy {
     }
     if (this.openChains.size >= MAX_LOOKUP_CACHE) this.openChains.clear();
     this.openChains.set(key, open);
+    return open;
+  }
+
+  /**
+   * True when a link that is not proven lies on the way to level `level` of `levels(start, includeSelf)`:
+   * a supertype outside the request (or, in an incomplete request, a binding through a wildcard import)
+   * strictly nearer than the level may declare what the types of that level declare, and so may a
+   * supertype outside the request at the same distance when `siblingsMayWin`. A type above the level
+   * cannot. A scan of more than `MAX_OPEN_CHAIN_SCAN` types answers true.
+   */
+  openBefore(start: SymbolEntry, includeSelf: boolean, level: number, siblingsMayWin: boolean): boolean {
+    const key = `${entryKey(start)}${NUL}${includeSelf ? 1 : 0}${NUL}${level}${NUL}${siblingsMayWin ? 1 : 0}`;
+    const known = this.openBeforeLevels.get(key);
+    if (known !== undefined) return known;
+    // The supertypes of the types before `level` lie at most as far from `start` as the level itself; those of the types at `level - 1`
+    // (and of the start type when `level` is 0 and it is not in `levels`) lie exactly as far, so they are siblings of the declaring types.
+    const opens = (entry: SymbolEntry, sibling: boolean): boolean =>
+      this.unprovenBinding(entry) || (this.hasExternal(entry) && (!sibling || siblingsMayWin));
+    let open = !includeSelf && opens(start, level === 0);
+    let scanned = 0;
+    const levels = this.levels(start, includeSelf);
+    for (let index = 0; !open && index < level; index += 1) {
+      for (const entry of levels[index] ?? []) {
+        scanned += 1;
+        if (scanned > MAX_OPEN_CHAIN_SCAN || opens(entry, index === level - 1)) {
+          open = true;
+          break;
+        }
+      }
+    }
+    if (this.openBeforeLevels.size >= MAX_LOOKUP_CACHE) this.openBeforeLevels.clear();
+    this.openBeforeLevels.set(key, open);
     return open;
   }
 
@@ -170,23 +240,41 @@ export class Hierarchy {
   /**
    * Members named `name` that a call with `callArity` arguments can reach from `start`: the nearest
    * level of the supertype graph that has any wins, and a level may hold several (an ambiguity).
-   * The answer is the number of them and the canonical first few; it is computed once per distinct
-   * question, so many calls of one overloaded name cost one scan between them.
+   * The answer is the number of them and the canonical first few, and whether a supertype outside the
+   * request lies at or before their level; it is computed once per distinct question, so many calls
+   * of one overloaded name cost one scan between them.
    */
-  findMembers(start: SymbolEntry, name: string, callArity: number, includeSelf: boolean): Selection {
-    return this.memoized(JSON.stringify(["m", entryKey(start), name, callArity, includeSelf]), () => {
-      for (const level of this.levels(start, includeSelf)) {
-        const found = new Map<string, SymbolEntry>();
-        for (const type of level) {
-          for (const member of this.index.membersOf(type.symbol.qualifiedName, name)) {
-            if (member.symbol.isConstructor === true) continue;
-            if (arityAccepts(member.symbol, callArity)) found.set(entryKey(member), member);
-          }
+  lookupMembers(start: SymbolEntry, name: string, callArity: number, includeSelf: boolean): MemberLookup {
+    const key = JSON.stringify(["m", entryKey(start), name, callArity, includeSelf]);
+    const known = this.lookups.get(key);
+    if (known !== undefined) return known;
+    let result = NO_MEMBERS;
+    const levels = this.levels(start, includeSelf);
+    for (const [index, level] of levels.entries()) {
+      const found = new Map<string, SymbolEntry>();
+      // A supertype outside the request at the same distance can win against a member of an interface or trait (a class method beats a default method), and in PHP against any inherited member.
+      let siblingsMayWin = this.index.settings.traitsOverrideInherited === true;
+      for (const type of level) {
+        for (const member of this.index.membersOf(type.symbol.qualifiedName, name)) {
+          if (member.symbol.isConstructor === true) continue;
+          if (!arityAccepts(member.symbol, callArity)) continue;
+          found.set(entryKey(member), member);
+          if (type.symbol.kind === "Interface") siblingsMayWin = true;
         }
-        if (found.size > 0) return selectFirst(found.values());
       }
-      return NO_SELECTION;
-    });
+      if (found.size > 0) {
+        result = { found: selectFirst(found.values()), open: this.openBefore(start, includeSelf, index, siblingsMayWin) };
+        break;
+      }
+    }
+    if (this.lookups.size >= MAX_LOOKUP_CACHE) this.lookups.clear();
+    this.lookups.set(key, result);
+    return result;
+  }
+
+  /** The members `lookupMembers` found, without the question whether the way to them is open. */
+  findMembers(start: SymbolEntry, name: string, callArity: number, includeSelf: boolean): Selection {
+    return this.lookupMembers(start, name, callArity, includeSelf).found;
   }
 
   /**
@@ -217,26 +305,17 @@ export class Hierarchy {
   private ownConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
     const declared = this.constructorsOf([start]);
     if (declared.length === 0) return NO_CONSTRUCTORS;
-    return { declared: true, matching: selectFirst(declared.filter((member) => arityAccepts(member.symbol, callArity))) };
+    return { declared: true, matching: selectFirst(declared.filter((member) => arityAccepts(member.symbol, callArity))), level: 0 };
   }
 
   private inheritedConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
-    for (const level of this.levels(start, true)) {
+    for (const [index, level] of this.levels(start, true).entries()) {
       const declared = this.constructorsOf(level);
       if (declared.length > 0) {
-        return { declared: true, matching: selectFirst(declared.filter((member) => arityAccepts(member.symbol, callArity))) };
+        return { declared: true, matching: selectFirst(declared.filter((member) => arityAccepts(member.symbol, callArity))), level: index };
       }
     }
     return NO_CONSTRUCTORS;
-  }
-
-  private memoized(key: string, compute: () => Selection): Selection {
-    const known = this.lookups.get(key);
-    if (known !== undefined) return known;
-    const selection = compute();
-    if (this.lookups.size >= MAX_LOOKUP_CACHE) this.lookups.clear();
-    this.lookups.set(key, selection);
-    return selection;
   }
 }
 

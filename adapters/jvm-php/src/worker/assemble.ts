@@ -26,6 +26,7 @@ export function settingsOf(support: LanguageSupport): ResolverSettings {
     globalFunctionFallback: support.globalFunctionFallback ?? false,
     bareCallsReachMembers: !php,
     inheritedConstructors: php,
+    traitsOverrideInherited: php,
   };
 }
 

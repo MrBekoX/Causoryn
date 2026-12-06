@@ -126,26 +126,40 @@ const MAX_SPEC_VISITS = 512;
 type Reach = "yes" | "maybe" | "no";
 
 /**
- * Whether the supertypes `names` of the class `root` lead to a Kotest spec style: `yes` when one of
- * them is named like a style, `no` when every one is a class of this file that does not lead to one,
- * and `maybe` when one is declared elsewhere (another file or a library), which only the request-wide
- * hierarchy can settle. Each type of the file is looked at once, so a graph of any shape costs time
- * linear in its size, and a cycle ends at the type already seen.
+ * The simple name of a supertype written in a class at the top level of this file, when it can name
+ * a top-level type of the file: an unqualified name, or a name qualified by this file's package. Any
+ * other qualified name names a type of another package or a nested type, which this file does not record.
+ */
+function topLevelName(state: KotlinState, written: string): string | undefined {
+  if (!isQualified(written)) return written;
+  const prefix = `${state.namespace}.`;
+  return state.namespace !== "" && written.startsWith(prefix) && !isQualified(written.slice(prefix.length)) ? written.slice(prefix.length) : undefined;
+}
+
+/**
+ * Whether the supertypes `names` of the top-level class `root` lead to a Kotest spec style: `yes` when
+ * one of them is named like a style, `no` when every one is a top-level class of this file that does
+ * not lead to one, and `maybe` when one is declared elsewhere (another file, a library, a nested or
+ * qualified name) or is ambiguous, which only the request-wide hierarchy can settle. Each type of the
+ * file is looked at once per call, so a graph of any shape costs time linear in its size (at most
+ * `MAX_SPEC_VISITS` types and their supertype lists), a cycle ends at the type already seen, and a
+ * `no` answer is kept for every type it looked at, so the next class that reaches them is answered
+ * without a walk.
  */
 function reachesStyle(state: KotlinState, root: string, names: readonly string[]): Reach {
   let answer: Reach = "no";
   const visited = new Set<string>([root]);
   const pending = [...names];
   for (let written = pending.pop(); written !== undefined; written = pending.pop()) {
-    const simple = lastSegment(written);
-    if (SPEC_STYLE_SET.has(simple)) return "yes";
-    if (visited.has(simple)) continue;
-    visited.add(simple);
-    const local = state.typeSupers.get(simple);
-    if (local === undefined || local === null) {
+    if (SPEC_STYLE_SET.has(lastSegment(written))) return "yes";
+    const simple = topLevelName(state, written);
+    const local = simple === undefined ? undefined : state.typeSupers.get(simple);
+    if (simple === undefined || local === undefined || local === null) {
       answer = "maybe";
       continue;
     }
+    if (visited.has(simple)) continue;
+    visited.add(simple);
     const known = state.specReach.get(simple);
     if (known === "yes") return "yes";
     if (known !== undefined) {
@@ -158,23 +172,31 @@ function reachesStyle(state: KotlinState, root: string, names: readonly string[]
     }
     pending.push(...local);
   }
+  if (answer === "no") for (const simple of visited) state.specReach.set(simple, "no");
   return answer;
 }
 
 /**
  * True when a class may be a Kotest spec: it is a class with a supertype that is a spec style, or may
- * lead to one. A class whose supertypes are all classes of this file that lead to no style is not one,
- * so a builder-shaped call in its `init` block or constructor lambda stays an ordinary call. A class
- * with a supertype of another file or a library stays a candidate; the request-wide hierarchy accepts
- * or drops its tests later. The supertypes of the whole file are known before the walk, so the answer
- * does not depend on the order of the declarations.
+ * lead to one. A top-level class whose supertypes are all top-level classes of this file that lead to
+ * no style is not one, so a builder-shaped call in its `init` block or constructor lambda stays an
+ * ordinary call. A class with a supertype of another file or a library stays a candidate, and so does
+ * a class that is not at the top level (a nested type or a type inside a function sees names this
+ * decision does not model); the request-wide hierarchy accepts or drops the tests of a candidate
+ * later. The supertypes of the top-level types of the file are known before the walk, and a type
+ * nested in another or declared in a function never stands in for a top-level one, so the answer does
+ * not depend on the order of the declarations.
  */
 export function maySpec(state: KotlinState, type: TypeScope): boolean {
   if (type.keyword !== "class" || type.superNames.length === 0) return false;
-  const answer = reachesStyle(state, type.name, type.superNames);
-  // A name shared by two types of the file has no single answer.
+  if (!type.topLevel) return true;
   const own = state.typeSupers.get(type.name);
-  if (own !== undefined && own !== null) state.specReach.set(type.name, answer);
+  // A name shared by two top-level types has no single answer.
+  if (own === undefined || own === null) return true;
+  const known = state.specReach.get(type.name);
+  if (known !== undefined) return known !== "no";
+  const answer = reachesStyle(state, type.name, type.superNames);
+  state.specReach.set(type.name, answer);
   return answer !== "no";
 }
 

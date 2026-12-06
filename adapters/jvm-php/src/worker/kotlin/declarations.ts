@@ -168,6 +168,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     span,
     fields: propertyFields(parameters),
     outer,
+    topLevel: state.frames.length === 0,
     superNames: heritage.names,
     secondaryOnly: hasSecondary && primary === undefined,
     spring: springContext(state.imports, annotationsOf(node)),
@@ -189,11 +190,6 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     state.symbols.push(scope.ctor);
   }
   if (keyword === "companion" && outer !== undefined) state.companions.set(outer.qualified, name);
-  if (!state.prescannedTypes.has(node.startIndex)) {
-    // A type the scan before the walk did not reach (declared inside a function).
-    state.typeSupers.set(name, state.typeSupers.has(name) ? null : heritage.names);
-    state.specReach.clear();
-  }
   if (maySpec(state, scope)) registerSpecLambdas(state, node);
   state.push({ depth, kind: "type", vars: scope.fields, type: scope, ...(scope.ctor === undefined ? {} : { body: scope.ctorName }) });
 }
