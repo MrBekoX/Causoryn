@@ -1,5 +1,5 @@
 import { spawnSync, execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 function layout(): { readonly cwd: string; readonly workspace: string; readonly gitDir: string } {
-  const base = mkdtempSync(path.join(os.tmpdir(), "causoryn-check-gitfd-"));
+  const base = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "causoryn-check-gitfd-")));
   dirs.push(base);
   const cwd = path.join(base, "cwd");
   const workspace = path.join(base, "workspace");
