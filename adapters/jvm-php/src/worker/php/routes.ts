@@ -1,0 +1,242 @@
+/**
+ * Laravel routes: `Route::get('/users', [UserController::class, 'index'])` and the chains and groups
+ * around it. The `Route` facade is verified when an import (or the full name) proves it, heuristic
+ * when only the simple name `Route` is written, and ignored when `Route` stands for another class.
+ *
+ * Read from the parse tree, never from text, so routes in comments, strings and heredocs do not
+ * exist. Chains are followed at most `MAX_CHAIN` links down, so a very long chain costs a constant
+ * amount per call.
+ *
+ * Supported: the verbs `get post put patch delete options any`; handlers `[X::class, 'm']`,
+ * `X::class` (invokable), `'X@m'` and, inside `Route::controller(X::class)->group`, `'m'`; closures
+ * and arrow functions (an Endpoint without a handler); `prefix('p')` and `Route::group(['prefix' =>
+ * 'p'], ...)` groups, nested groups added up. Not supported: `match`, `view`, `redirect`,
+ * `fallback`, `resource`, groups loaded from other files, routes built in loops.
+ */
+import { boundedName, boundedQualifiedName } from "../names.js";
+import type { RouteDecl, RouteHandler, TreeCursorLike, TreeNodeLike } from "../types.js";
+import { identify } from "./attributes.js";
+import { warn, type PhpState, type RouteGroup } from "./state.js";
+import { compact, literalString, writtenName } from "./syntax.js";
+
+const FACADES: readonly string[] = ["Illuminate\\Support\\Facades\\Route"];
+const VERBS: ReadonlyMap<string, string> = new Map([
+  ["get", "GET"],
+  ["post", "POST"],
+  ["put", "PUT"],
+  ["patch", "PATCH"],
+  ["delete", "DELETE"],
+  ["options", "OPTIONS"],
+  ["any", "ANY"],
+]);
+const MAX_CHAIN = 32;
+/** Elements of a group array that are read (`['prefix' => ..., 'middleware' => ...]`). */
+const MAX_ARRAY_ELEMENTS = 16;
+
+interface Chain {
+  /** The `Route::method()` call at the bottom of the chain. */
+  readonly root: TreeNodeLike;
+  /** Member calls above the root, topmost first (the node that was asked about comes first). */
+  readonly members: readonly TreeNodeLike[];
+  readonly classification: "verified" | "heuristic";
+}
+
+/** What the modifiers of a chain (`prefix`, `controller`, ...) add. */
+interface Modifiers {
+  prefix: string;
+  unknown: boolean;
+  controller: string | undefined;
+}
+
+function facadeClassification(state: PhpState, scope: TreeNodeLike): "verified" | "heuristic" | undefined {
+  if (scope.type !== "name" && scope.type !== "qualified_name") return undefined;
+  const written = compact(scope.text);
+  const found = identify(state, written, FACADES);
+  if (found !== undefined) return found;
+  // The global alias `\Route` that Laravel applications register in their configuration.
+  return written === "\\Route" ? "heuristic" : undefined;
+}
+
+function readChain(state: PhpState, top: TreeNodeLike): Chain | undefined {
+  const members: TreeNodeLike[] = [];
+  let current: TreeNodeLike | null = top;
+  for (let hops = 0; current !== null && hops <= MAX_CHAIN; hops += 1) {
+    if (current.type === "scoped_call_expression") {
+      const scope: TreeNodeLike | null = current.childForFieldName("scope");
+      const classification = scope === null ? undefined : facadeClassification(state, scope);
+      return classification === undefined ? undefined : { root: current, members, classification };
+    }
+    if (current.type !== "member_call_expression" && current.type !== "nullsafe_member_call_expression") return undefined;
+    members.push(current);
+    current = current.childForFieldName("object");
+  }
+  return undefined;
+}
+
+function methodName(node: TreeNodeLike): string | undefined {
+  const name = node.childForFieldName("name");
+  return name?.type === "name" ? name.text.toLowerCase() : undefined;
+}
+
+/** The value of argument `index` of a call (`null` for a missing argument or the first-class callable syntax). */
+function argument(node: TreeNodeLike, index: number): TreeNodeLike | null {
+  const list = node.childForFieldName("arguments");
+  const item = list?.namedChild(index);
+  if (item === null || item === undefined || item.type !== "argument") return null;
+  return item.childForFieldName("name") === null ? item.namedChild(0) : item.namedChild(1);
+}
+
+function trimSlashes(text: string): string {
+  return text.replace(/^\/+/u, "").replace(/\/+$/u, "");
+}
+
+function joinPath(parts: readonly string[]): string {
+  const segments = parts.map(trimSlashes).filter((part) => part !== "");
+  return `/${segments.join("/")}`;
+}
+
+/** The class written in `X::class`, or `undefined` for any other expression. */
+function classConstant(state: PhpState, node: TreeNodeLike | null): string | undefined {
+  if (node === null || node.type !== "class_constant_access_expression" || node.namedChildCount !== 2) return undefined;
+  const owner = node.namedChild(0);
+  if (owner === null || node.namedChild(1)?.text !== "class") return undefined;
+  if (owner.type !== "name" && owner.type !== "qualified_name" && owner.type !== "relative_name") return undefined;
+  return writtenName(owner, state.namespace);
+}
+
+function applyModifier(state: PhpState, call: TreeNodeLike, into: Modifiers): void {
+  const name = methodName(call);
+  if (name === "prefix") {
+    const value = literalString(argument(call, 0));
+    if (value === undefined) into.unknown = true;
+    else into.prefix = joinPath([into.prefix, value]);
+  } else if (name === "controller") {
+    into.controller = classConstant(state, argument(call, 0)) ?? into.controller;
+  }
+}
+
+/** Modifiers of a chain: the root call and the member calls below the topmost one (the verb or `group`). */
+function modifiersOf(state: PhpState, chain: Chain): Modifiers {
+  const found: Modifiers = { prefix: "", unknown: false, controller: undefined };
+  applyModifier(state, chain.root, found);
+  for (let index = chain.members.length - 1; index >= 1; index -= 1) {
+    applyModifier(state, chain.members[index] as TreeNodeLike, found);
+  }
+  return found;
+}
+
+/** `'App\Controller@method'` strings are absolute class names, whatever namespace the routes file has. */
+function absolute(name: string): string {
+  return boundedQualifiedName(name.startsWith("\\") ? name : `\\${name}`);
+}
+
+type HandlerResult = { readonly kind: "none" } | { readonly kind: "handler"; readonly handler: RouteHandler } | { readonly kind: "unsupported" };
+
+function readHandler(state: PhpState, node: TreeNodeLike | null, controller: string | undefined): HandlerResult {
+  if (node === null) return { kind: "unsupported" };
+  if (node.type === "anonymous_function" || node.type === "arrow_function") return { kind: "none" };
+  const invokable = classConstant(state, node);
+  if (invokable !== undefined) return { kind: "handler", handler: { kind: "member", typeName: invokable, member: "__invoke" } };
+  if (node.type === "array_creation_expression" && node.namedChildCount === 2) {
+    const first = node.namedChild(0);
+    const second = node.namedChild(1);
+    const owner = first?.namedChildCount === 1 ? first.namedChild(0) : null;
+    const member = second?.namedChildCount === 1 ? literalString(second.namedChild(0)) : undefined;
+    const literalOwner = owner === null ? undefined : literalString(owner);
+    const typeName = classConstant(state, owner) ?? (literalOwner === undefined ? undefined : absolute(literalOwner));
+    if (typeName !== undefined && member !== undefined) {
+      return { kind: "handler", handler: { kind: "member", typeName, member: boundedName(member) } };
+    }
+    return { kind: "unsupported" };
+  }
+  const text = literalString(node);
+  if (text === undefined) return { kind: "unsupported" };
+  const at = text.indexOf("@");
+  if (at > 0 && at < text.length - 1) {
+    return { kind: "handler", handler: { kind: "member", typeName: absolute(text.slice(0, at)), member: boundedName(text.slice(at + 1)) } };
+  }
+  if (controller !== undefined && at < 0) {
+    return { kind: "handler", handler: { kind: "member", typeName: controller, member: boundedName(text) } };
+  }
+  return text === "" || at >= 0
+    ? { kind: "unsupported" }
+    : { kind: "handler", handler: { kind: "member", typeName: absolute(text), member: "__invoke" } };
+}
+
+function currentGroup(state: PhpState): RouteGroup | undefined {
+  return state.groups[state.groups.length - 1];
+}
+
+function registerVerb(state: PhpState, node: TreeNodeLike, chain: Chain, verb: string): void {
+  const line = node.startPosition.row + 1;
+  const group = currentGroup(state);
+  const own = modifiersOf(state, chain);
+  const path = literalString(argument(node, 0));
+  if (path === undefined) {
+    warn(state, `line ${line}: route path is not a string literal; the route was skipped`);
+    return;
+  }
+  if (group?.unknownPrefix === true || own.unknown) {
+    warn(state, `line ${line}: a route prefix is not a string literal; the route was skipped`);
+    return;
+  }
+  const handler = readHandler(state, argument(node, 1), own.controller ?? group?.controller);
+  if (handler.kind === "unsupported") {
+    warn(state, `line ${line}: the route handler has a form that is not read; the route was skipped`);
+    return;
+  }
+  const route: RouteDecl = {
+    verb,
+    path: joinPath([group?.prefix ?? "", own.prefix, path]),
+    ...(handler.kind === "handler" ? { handler: handler.handler } : {}),
+    framework: "laravel",
+    classification: chain.classification,
+    line,
+    endLine: node.endPosition.row + 1,
+  };
+  state.routes.push(route);
+}
+
+/** The `prefix` of `Route::group(['prefix' => 'v1'], ...)`: `undefined` without one, `null` when it is not a literal. */
+function arrayPrefix(node: TreeNodeLike | null): string | undefined | null {
+  if (node === null || node.type !== "array_creation_expression") return undefined;
+  const count = Math.min(node.namedChildCount, MAX_ARRAY_ELEMENTS);
+  for (let index = 0; index < count; index += 1) {
+    const element = node.namedChild(index);
+    if (element === null || element.namedChildCount !== 2) continue;
+    if (literalString(element.namedChild(0)) !== "prefix") continue;
+    return literalString(element.namedChild(1)) ?? null;
+  }
+  return undefined;
+}
+
+function enterGroup(state: PhpState, node: TreeNodeLike, chain: Chain, depth: number): void {
+  const parent = currentGroup(state);
+  const own = modifiersOf(state, chain);
+  let unknown = own.unknown || parent?.unknownPrefix === true;
+  let prefix = joinPath([parent?.prefix ?? "", own.prefix]);
+  if (chain.members.length === 0) {
+    const fromArray = arrayPrefix(argument(node, 0));
+    if (fromArray === null) unknown = true;
+    else if (fromArray !== undefined) prefix = joinPath([prefix, fromArray]);
+  }
+  if (unknown && parent?.unknownPrefix !== true) {
+    warn(state, `line ${node.startPosition.row + 1}: a route group prefix is not a string literal; the routes inside were skipped`);
+  }
+  const controller = own.controller ?? parent?.controller;
+  state.groups.push({ prefix, unknownPrefix: unknown, ...(controller === undefined ? {} : { controller }) });
+  state.leaves.push({ depth, run: () => void state.groups.pop() });
+}
+
+/** Called for every static and instance call: registers a Laravel route or opens a route group. */
+export function enterRoute(state: PhpState, cursor: TreeCursorLike, depth: number): void {
+  const node = cursor.currentNode;
+  const name = methodName(node);
+  if (name === undefined) return;
+  const verb = VERBS.get(name);
+  if (verb === undefined && name !== "group") return;
+  const chain = readChain(state, node);
+  if (chain === undefined) return;
+  if (verb !== undefined) registerVerb(state, node, chain, verb);
+  else enterGroup(state, node, chain, depth);
+}

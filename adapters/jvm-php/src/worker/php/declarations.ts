@@ -1,0 +1,267 @@
+/**
+ * Declarations of a PHP file: namespaces, classes, interfaces, traits, enums, methods, functions,
+ * closures and anonymous classes. Each handler runs when the walk enters the node and registers the
+ * work that must happen when the walk leaves it (see `PhpState.leaves`), so every stack the state
+ * holds is balanced no matter how deep the tree is.
+ *
+ * Parity rules (language-analyzers): a class or enum is a Class, an interface or trait is an
+ * Interface, members are Methods. Anonymous classes and closures have no node of their own: their
+ * calls and decision points belong to the enclosing function or method. Properties, constants and
+ * enum cases are not nodes.
+ */
+import { boundedQualifiedName } from "../names.js";
+import type { SymbolDecl, TreeCursorLike } from "../types.js";
+import { readAttributes } from "./attributes.js";
+import { collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
+import { readParams, typeNameOf } from "./params.js";
+import { symfonyClassPrefix, symfonyMethodRoutes } from "./symfony.js";
+import { currentClass, currentNamedClass, type ClassFrame, type PhpState } from "./state.js";
+import { eachChild, simpleName, spanOf, compact } from "./syntax.js";
+import { finishClass, noteMethod } from "./tests.js";
+
+const TYPE_KINDS: Readonly<Record<string, TypeKind>> = {
+  class_declaration: "class",
+  interface_declaration: "interface",
+  trait_declaration: "trait",
+  enum_declaration: "enum",
+};
+
+/** True for the node types that declare a class-like type. */
+export function isTypeDeclaration(type: string): boolean {
+  return Object.hasOwn(TYPE_KINDS, type);
+}
+
+function join(namespace: string, name: string): string {
+  return namespace === "" ? name : `${namespace}\\${name}`;
+}
+
+/** The namespace a symbol must carry when it differs from the one of the file. */
+function namespaceOverride(state: PhpState): { namespace?: string } {
+  return state.namespace === (state.fileNamespace ?? "") ? {} : { namespace: state.namespace };
+}
+
+/** Body bookkeeping shared by functions and methods; registers the work for when the walk leaves the node. */
+function startBody(state: PhpState, depth: number, qualifiedName: string, symbolIndex: number, vars: Map<string, string | null>): void {
+  state.bodyCount += 1;
+  const counterName = `${qualifiedName}#${state.bodyCount}`;
+  state.counter.enter(counterName);
+  state.callers.push(qualifiedName);
+  state.scopes.push({ vars, barrier: true });
+  state.leaves.push({
+    depth,
+    run: () => {
+      state.counter.exit();
+      state.callers.pop();
+      state.scopes.pop();
+      const value = state.counter.valueOf(counterName);
+      const symbol = state.symbols[symbolIndex];
+      if (symbol !== undefined && value !== undefined) state.symbols[symbolIndex] = { ...symbol, cyclomatic: value };
+    },
+  });
+}
+
+/** `namespace A\B;` (the rest of the file) and `namespace A\B { ... }` (the block). */
+export function enterNamespace(state: PhpState, cursor: TreeCursorLike, depth: number): void {
+  const node = cursor.currentNode;
+  const name = boundedQualifiedName(compact(node.childForFieldName("name")?.text ?? ""));
+  state.namespace = name;
+  state.uses.clear();
+  if (name !== "") state.fileNamespace ??= name;
+  if (node.childForFieldName("body") !== null) {
+    state.leaves.push({
+      depth,
+      run: () => {
+        state.namespace = "";
+        state.uses.clear();
+      },
+    });
+  }
+}
+
+interface Modifiers {
+  visibility: string;
+  isStatic: boolean;
+  isAbstract: boolean;
+  isFinal: boolean;
+}
+
+function readModifiers(cursor: TreeCursorLike): Modifiers {
+  const found: Modifiers = { visibility: "public", isStatic: false, isAbstract: false, isFinal: false };
+  eachChild(cursor, (child) => {
+    switch (child.nodeType) {
+      case "visibility_modifier":
+        found.visibility = child.nodeText;
+        break;
+      case "static_modifier":
+        found.isStatic = true;
+        break;
+      case "abstract_modifier":
+        found.isAbstract = true;
+        break;
+      case "final_modifier":
+        found.isFinal = true;
+        break;
+      default:
+    }
+  });
+  return found;
+}
+
+/** A class, interface, trait or enum declaration. */
+export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number): void {
+  const node = cursor.currentNode;
+  const kind = TYPE_KINDS[node.type];
+  const nameNode = node.childForFieldName("name");
+  if (kind === undefined || nameNode === null) return;
+  const name = simpleName(nameNode);
+  const qualifiedName = join(state.namespace, name);
+  const modifiers = readModifiers(cursor);
+  state.symbols.push({
+    kind: kind === "interface" || kind === "trait" ? "Interface" : "Class",
+    qualifiedName,
+    name,
+    span: spanOf(node),
+    ...namespaceOverride(state),
+  });
+  collectClauses(state, cursor, qualifiedName, kind);
+  const clauses = { base: false };
+  eachChild(cursor, (child) => {
+    if (child.nodeType === "base_clause") clauses.base = true;
+  });
+  const prefix = kind === "class" ? symfonyClassPrefix(state, readAttributes(cursor)) : "";
+  const frame: ClassFrame = {
+    qualifiedName,
+    kind,
+    hasBase: kind === "class" && clauses.base && !modifiers.isAbstract,
+    routePrefix: prefix,
+    providers: new Set(),
+    candidates: [],
+  };
+  state.classes.push(frame);
+  state.leaves.push({
+    depth,
+    run: () => {
+      state.classes.pop();
+      finishClass(state, frame);
+    },
+  });
+}
+
+/** `use T1, T2;` inside a class-like body. */
+export function enterTraitUse(state: PhpState, cursor: TreeCursorLike): void {
+  const frame = currentNamedClass(state);
+  if (frame !== undefined && state.anonymous === 0) collectTraitUse(state, cursor, frame.qualifiedName);
+}
+
+/** Remembers the declared class type of a property (`private Repo $repo;`) for `$this->repo->m()` calls. */
+export function enterProperty(state: PhpState, cursor: TreeCursorLike): void {
+  const frame = currentNamedClass(state);
+  if (frame === undefined || state.anonymous > 0) return;
+  const node = cursor.currentNode;
+  const type = typeNameOf(node.childForFieldName("type"), frame.qualifiedName, state.namespace);
+  if (type === null) return;
+  eachChild(cursor, (child) => {
+    if (child.nodeType !== "property_element") return;
+    const name = child.currentNode.childForFieldName("name")?.text;
+    if (name !== undefined) rememberProperty(state, frame.qualifiedName, name, type);
+  });
+}
+
+function rememberProperty(state: PhpState, owner: string, variable: string, type: string): void {
+  let properties = state.propertyTypes.get(owner);
+  if (properties === undefined) {
+    properties = new Map();
+    state.propertyTypes.set(owner, properties);
+  }
+  properties.set(variable.replace(/^\$/u, ""), type);
+}
+
+/** A method of a named class-like type (methods of anonymous classes are not declarations). */
+export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: number, doc: string | undefined): void {
+  const frame = currentClass(state);
+  if (frame === undefined || frame.kind === "anonymous" || state.anonymous > 0) return;
+  const node = cursor.currentNode;
+  const nameNode = node.childForFieldName("name");
+  if (nameNode === null) return;
+  const name = simpleName(nameNode);
+  const qualifiedName = `${frame.qualifiedName}.${name}`;
+  const params = readParams(cursor, frame.qualifiedName, state.namespace);
+  const modifiers = readModifiers(cursor);
+  const attributes = readAttributes(cursor);
+  const hasBody = node.childForFieldName("body") !== null;
+  const symbol: SymbolDecl = {
+    kind: "Method",
+    qualifiedName,
+    name,
+    parent: frame.qualifiedName,
+    span: spanOf(node),
+    arity: params.arity,
+    minArity: params.minArity,
+    ...(params.variadic ? { variadic: true } : {}),
+    ...(name.toLowerCase() === "__construct" ? { isConstructor: true } : {}),
+    ...namespaceOverride(state),
+  };
+  const index = state.symbols.push(symbol) - 1;
+  for (const promoted of params.promoted) rememberProperty(state, frame.qualifiedName, promoted.name, promoted.type);
+  noteMethod(state, frame, {
+    name,
+    qualifiedName,
+    span: spanOf(node),
+    isPublic: modifiers.visibility === "public",
+    isStatic: modifiers.isStatic,
+    hasBody,
+    attributes,
+    doc,
+  });
+  if (frame.kind === "class") symfonyMethodRoutes(state, frame, attributes, qualifiedName);
+  if (hasBody) startBody(state, depth, qualifiedName, index, params.vars);
+}
+
+/** A named function; nested and conditional declarations count too. */
+export function enterFunction(state: PhpState, cursor: TreeCursorLike, depth: number): void {
+  const node = cursor.currentNode;
+  const nameNode = node.childForFieldName("name");
+  if (nameNode === null) return;
+  const name = simpleName(nameNode);
+  const qualifiedName = join(state.namespace, name);
+  const params = readParams(cursor, currentNamedClass(state)?.qualifiedName, state.namespace);
+  const symbol: SymbolDecl = {
+    kind: "Function",
+    qualifiedName,
+    name,
+    span: spanOf(node),
+    arity: params.arity,
+    minArity: params.minArity,
+    ...(params.variadic ? { variadic: true } : {}),
+    ...namespaceOverride(state),
+  };
+  const index = state.symbols.push(symbol) - 1;
+  if (node.childForFieldName("body") !== null) startBody(state, depth, qualifiedName, index, params.vars);
+}
+
+/** A closure or arrow function: its parameters shadow outer variables, everything else stays with the enclosing body. */
+export function enterClosure(state: PhpState, cursor: TreeCursorLike, depth: number): void {
+  const params = readParams(cursor, currentNamedClass(state)?.qualifiedName, state.namespace);
+  state.scopes.push({ vars: params.vars, barrier: false });
+  state.leaves.push({ depth, run: () => void state.scopes.pop() });
+}
+
+/** `new class { ... }`: members belong to the enclosing symbol. */
+export function enterAnonymousClass(state: PhpState, depth: number): void {
+  state.anonymous += 1;
+  state.classes.push({
+    qualifiedName: "",
+    kind: "anonymous",
+    hasBase: false,
+    routePrefix: "",
+    providers: new Set(),
+    candidates: [],
+  });
+  state.leaves.push({
+    depth,
+    run: () => {
+      state.anonymous -= 1;
+      state.classes.pop();
+    },
+  });
+}

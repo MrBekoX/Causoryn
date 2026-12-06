@@ -1,0 +1,243 @@
+/**
+ * Hostile and large input for the PHP analyzer, through the built production worker started with
+ * the production command line: very deep nesting, very long chains, 100,000 siblings and calls,
+ * a 1 MB single line, and a 1 MB generated workload whose time and peak memory are measured and
+ * printed. Every source is generated in memory; nothing here is committed as a megabyte file.
+ */
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { MAX_CYCLOMATIC, MAX_WALK_DEPTH } from "../adapters/jvm-php/src/worker/limits.js";
+import { NESTING_SHAPES, nestedSource, singleLineComment, singleLineExpression, smallSource } from "./fixtures/tree-sitter/hostile-corpus.js";
+import { buildGolden } from "./fixtures/php/golden.js";
+import { WORKER_DIST_DIR, requestLine, runWorkerProcess } from "./helpers/tree-sitter-worker-process.js";
+
+interface Response {
+  readonly id: string;
+  readonly status: string;
+  readonly nodes: { kind: string; qualifiedName: string; attributes: Record<string, unknown> }[];
+  readonly edges: { kind: string; resolution: string; from: { qualifiedName: string }; to: { qualifiedName: string } }[];
+  readonly diagnostics: { relativePath: string; code: string; message: string }[];
+  readonly warnings: string[];
+}
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+async function analyze(files: readonly { path: string; content: string }[], timeoutMs = 180_000): Promise<{ response: Response; stderr: string; exitCode: number | null }> {
+  const run = await runWorkerProcess({ bundle: "production", language: "php", input: [requestLine("l", "php", files)], timeoutMs });
+  expect(run.responses).toHaveLength(1);
+  return { response: run.responses[0] as unknown as Response, stderr: run.stderr, exitCode: run.exitCode };
+}
+
+function countBy<T>(items: readonly T[], key: (item: T) => string): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const item of items) counts[key(item)] = (counts[key(item)] ?? 0) + 1;
+  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+describe("php hostile input", () => {
+  it("survives nesting 100,000 levels deep: one ADAPTER_INTERNAL per file, linear time, no crash", async () => {
+    const requests: string[] = [requestLine("small", "php", [{ path: "small.php", content: smallSource("php") }])];
+    for (const shape of NESTING_SHAPES) {
+      requests.push(requestLine(`control-${shape}`, "php", [{ path: "control.php", content: nestedSource("php", shape, 10_000) }]));
+    }
+    for (const shape of NESTING_SHAPES) {
+      requests.push(requestLine(`deep-${shape}`, "php", [{ path: "deep.php", content: nestedSource("php", shape, 100_000) }]));
+    }
+    const run = await runWorkerProcess({ bundle: "production", language: "php", input: requests, timeoutMs: 180_000 });
+    expect(run.exitCode).toBe(0);
+    expect(run.responses).toHaveLength(requests.length);
+    const durations = run.responseTimesMs.map((time, index) => time - (run.responseTimesMs[index - 1] ?? 0));
+    const small = durations[0] ?? 0;
+    const responses = run.responses as unknown as Response[];
+    for (const [index, shape] of NESTING_SHAPES.entries()) {
+      const deep = responses[1 + NESTING_SHAPES.length + index] as Response;
+      expect(deep.id).toBe(`deep-${shape}`);
+      expect(deep.status, `deep ${shape}`).toBe("partial");
+      expect(deep.diagnostics, `deep ${shape}`).toEqual([
+        expect.objectContaining({ relativePath: "deep.php", code: "ADAPTER_INTERNAL", message: expect.stringContaining(String(MAX_WALK_DEPTH)) }),
+      ]);
+      const controlMs = Math.max((durations[1 + index] ?? 0) - small, 20);
+      const deepMs = (durations[1 + NESTING_SHAPES.length + index] ?? 0) - small;
+      expect(deepMs, `deep ${shape} took ${deepMs.toFixed(0)} ms, control ${controlMs.toFixed(0)} ms`).toBeLessThan(8 * 10 * controlMs + 4_000);
+    }
+  }, 240_000);
+
+  it("reads 100,000 sibling statements and 100,000 calls in linear time and caps the complexity", async () => {
+    const siblings = (name: string, count: number): string =>
+      ["<?php", `function ${name}($a) {`, ...Array.from({ length: count }, () => "if ($a) {}"), "}", ""].join("\n");
+    const calls = (name: string, target: string, count: number): string =>
+      ["<?php", `function ${target}() {}`, `function ${name}() {`, ...Array.from({ length: count }, () => `${target}();`), "}", ""].join("\n");
+    const files = [
+      { path: "siblings-small.php", content: siblings("siblings_small", 10_000) },
+      { path: "siblings-large.php", content: siblings("siblings_large", 100_000) },
+      { path: "calls-small.php", content: calls("calls_small", "t_small", 10_000) },
+      { path: "calls-large.php", content: calls("calls_large", "t_large", 100_000) },
+    ];
+    const started = process.hrtime.bigint();
+    const { response } = await analyze(files);
+    const seconds = Number(process.hrtime.bigint() - started) / 1e9;
+    expect(response.status).toBe("ready");
+    const value = (name: string): unknown => response.nodes.find((node) => node.kind === "Function" && node.qualifiedName === name)?.attributes["cyclomatic"];
+    expect(value("siblings_small")).toBe(10_001);
+    expect(value("siblings_large")).toBe(MAX_CYCLOMATIC);
+    // Repeated calls of one target give one edge each way; the 100,000 call sites do not become 100,000 edges.
+    const callEdges = response.edges.filter((edge) => edge.kind === "CALLS");
+    expect(callEdges.map((edge) => `${edge.from.qualifiedName} -> ${edge.to.qualifiedName}`).sort()).toEqual([
+      "calls_large -> t_large",
+      "calls_small -> t_small",
+    ]);
+    // Repeats of one call beyond the bound are dropped, and the file says so once.
+    expect(response.warnings.filter((warning) => warning.includes("repeat more than 64 times"))).toHaveLength(2);
+    expect(seconds, `took ${seconds.toFixed(1)} s`).toBeLessThan(60);
+  }, 240_000);
+
+  it("follows a chain of 5,000 route calls and ignores a chain that is longer than the bound", async () => {
+    const longTail = "->name('n')".repeat(5_000);
+    const longPrefix = "->prefix('p')".repeat(5_000);
+    const content = [
+      "<?php",
+      "use Illuminate\\Support\\Facades\\Route;",
+      `Route::get('/tail', 'App\\\\C@m')${longTail};`,
+      `Route::get('/start', 'App\\\\C@m');`,
+      `Route::prefix('a')${longPrefix}->get('/deep', 'App\\\\C@m');`,
+      "",
+    ].join("\n");
+    const { response, exitCode } = await analyze([{ path: "routes.php", content }]);
+    expect(exitCode).toBe(0);
+    expect(["ready", "partial"]).toContain(response.status);
+    const endpoints = response.nodes.filter((node) => node.kind === "Endpoint").map((node) => node.qualifiedName);
+    expect(endpoints).toContain("GET /tail");
+    expect(endpoints).toContain("GET /start");
+    // 5,000 prefix links are far beyond the 32 links a chain is followed: the route is not recognized, nothing blows up.
+    expect(endpoints).not.toContain("GET /deep");
+  }, 240_000);
+
+  it("handles a 1 MB single-line expression and a 1 MB single-line comment", async () => {
+    const expression = singleLineExpression("php", 1_000_000);
+    const comment = singleLineComment("php", 1_000_000);
+    const run = await runWorkerProcess({
+      bundle: "production",
+      language: "php",
+      input: [
+        requestLine("expression", "php", [{ path: "e.php", content: expression }]),
+        requestLine("comment", "php", [{ path: "c.php", content: comment }]),
+        requestLine("after", "php", [{ path: "s.php", content: smallSource("php") }]),
+      ],
+      timeoutMs: 180_000,
+    });
+    expect(run.exitCode).toBe(0);
+    const [first, second, after] = run.responses as unknown as Response[];
+    expect(["ready", "partial"]).toContain(first?.status);
+    expect(second?.status).toBe("ready");
+    expect(after?.status).toBe("ready");
+    expect(run.stdoutLines.every((line) => line.startsWith("{"))).toBe(true);
+  }, 240_000);
+
+  it("keeps the warnings of one file bounded", async () => {
+    const lines = Array.from({ length: 5_000 }, (_, index) => `Route::get($path${index}, 'A@b');`).join("\n");
+    const { response } = await analyze([{ path: "routes.php", content: `<?php\nuse Illuminate\\Support\\Facades\\Route;\n${lines}\n` }]);
+    expect(response.status).toBe("ready");
+    expect(response.warnings.length).toBeLessThanOrEqual(250);
+  }, 120_000);
+});
+
+/** Measured values of the golden run, printed so the numbers appear in the test output. */
+interface GoldenRun {
+  readonly seconds: number;
+  readonly maxRssMiB: number;
+  readonly response: Response;
+}
+
+function runGolden(requestJson: string): Promise<GoldenRun> {
+  const bundle = path.join(WORKER_DIST_DIR, "worker.mjs");
+  const driver = path.join(HERE, "fixtures", "php", "rss-driver.mjs");
+  const args = [
+    "--max-old-space-size=1024",
+    "--permission",
+    `--allow-fs-read=${WORKER_DIST_DIR}`,
+    `--allow-fs-read=${path.dirname(driver)}`,
+    driver,
+    bundle,
+  ];
+  return new Promise((resolve, reject) => {
+    const started = process.hrtime.bigint();
+    const child = spawn(process.execPath, args, { shell: false, windowsHide: true, cwd: WORKER_DIST_DIR, stdio: ["pipe", "pipe", "pipe"] });
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error("golden run timed out"));
+    }, 120_000);
+    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
+    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      const seconds = Number(process.hrtime.bigint() - started) / 1e9;
+      const stderr = Buffer.concat(err).toString("utf8");
+      const match = /MAX_RSS_KB=(\d+)/u.exec(stderr);
+      const lines = Buffer.concat(out).toString("utf8").split("\n").filter((line) => line !== "");
+      if (match === null || lines.length !== 1) {
+        reject(new Error(`golden run produced ${lines.length} response lines; stderr: ${stderr.slice(0, 500)}`));
+        return;
+      }
+      resolve({ seconds, maxRssMiB: Number(match[1]) / 1024, response: JSON.parse(lines[0] as string) as Response });
+    });
+    child.stdin.on("error", () => undefined);
+    child.stdin.end(requestJson);
+  });
+}
+
+describe("php golden workload (1 MB)", () => {
+  const files = buildGolden(1_000_000);
+  const bytes = files.reduce((sum, file) => sum + Buffer.byteLength(file.content, "utf8"), 0);
+
+  it("is about 1 MB of generated source", () => {
+    expect(bytes).toBeGreaterThanOrEqual(1_000_000);
+    expect(bytes).toBeLessThan(1_030_000);
+  });
+
+  it("analyzes within 6 s and 450 MiB of peak memory, with pinned fact counts", async () => {
+    const run = await runGolden(requestLine("golden", "php", files));
+    const { response } = run;
+    const nodeKinds = countBy(response.nodes, (node) => node.kind);
+    const edgeKinds = countBy(response.edges, (edge) => `${edge.kind} ${edge.resolution}`);
+    console.log(
+      `php golden: ${files.length} files, ${bytes} bytes, ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB\n` +
+        `nodes ${JSON.stringify(nodeKinds)}\nedges ${JSON.stringify(edgeKinds)}`,
+    );
+    expect(response.status).toBe("ready");
+    expect(response.diagnostics).toEqual([]);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(6);
+    expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(450);
+    expect(nodeKinds).toEqual({
+      Class: 658,
+      Endpoint: 561,
+      File: 291,
+      Function: 94,
+      Interface: 188,
+      Method: 2444,
+      Test: 658,
+      UnknownExternal: 14,
+    });
+    expect(edgeKinds).toEqual({
+      "CALLS heuristic": 2256,
+      "CALLS unresolved": 1410,
+      "CALLS verified": 4793,
+      "CONTAINS verified": 4042,
+      "IMPLEMENTS heuristic": 94,
+      "IMPLEMENTS verified": 188,
+      "IMPORTS heuristic": 385,
+      "IMPORTS verified": 277,
+      "INHERITS heuristic": 94,
+      "INHERITS verified": 94,
+      "ROUTES_TO verified": 462,
+      "TESTS verified": 1786,
+    });
+  }, 180_000);
+});

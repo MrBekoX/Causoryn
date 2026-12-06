@@ -1,0 +1,36 @@
+/**
+ * Heritage facts of a PHP type: `extends` of a class (INHERITS), `implements` of a class or enum,
+ * `extends` of an interface and `use Trait;` inside a class body (all IMPLEMENTS, the parity table
+ * treats a trait as an interface). The names stay as written; the resolver binds them.
+ */
+import { MAX_HERITAGE_PER_OWNER } from "../limits.js";
+import type { TreeCursorLike } from "../types.js";
+import type { PhpState } from "./state.js";
+import { NAME_TYPES, eachChild, writtenName } from "./syntax.js";
+
+export type TypeKind = "class" | "interface" | "trait" | "enum";
+
+function addNames(state: PhpState, clause: TreeCursorLike, owner: string, edge: "INHERITS" | "IMPLEMENTS"): void {
+  const line = clause.startPosition.row + 1;
+  eachChild(clause, (name) => {
+    if (!NAME_TYPES.has(name.nodeType)) return;
+    const count = state.heritageCounts.get(owner) ?? 0;
+    if (count >= MAX_HERITAGE_PER_OWNER) return false;
+    state.heritageCounts.set(owner, count + 1);
+    state.heritage.push({ owner, edge, target: writtenName(name.currentNode, state.namespace), line });
+  });
+}
+
+/** The `extends` and `implements` clauses of the declaration the cursor is on. */
+export function collectClauses(state: PhpState, cursor: TreeCursorLike, owner: string, kind: TypeKind): void {
+  eachChild(cursor, (clause) => {
+    const type = clause.nodeType;
+    if (type === "base_clause") addNames(state, clause, owner, kind === "class" ? "INHERITS" : "IMPLEMENTS");
+    else if (type === "class_interface_clause") addNames(state, clause, owner, "IMPLEMENTS");
+  });
+}
+
+/** A `use T1, T2;` inside a class body; the cursor is on the `use_declaration`. Rules of `insteadof` and `as` are not read. */
+export function collectTraitUse(state: PhpState, cursor: TreeCursorLike, owner: string): void {
+  addNames(state, cursor, owner, "IMPLEMENTS");
+}
