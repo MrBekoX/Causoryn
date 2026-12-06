@@ -60,6 +60,7 @@ Hard dependency spine: **Foundation → Deep mapping → Architecture intelligen
 | **`0.3.0` — security hardening** | Toolchain isolation for analyzed repositories (Git, Go, Python, Roslyn, Cargo, `doctor`): absolute executables resolved outside the workspace, trusted working directories, Rust worker built from a staged crate copy, hardened read-only Git; lexical UNC/device-path rejection, `$HOME` and ancestor rejection as project roots, SHA-256 CSP for the interactive portal, three-job release workflow | **Done** |
 | **`0.3.0` — analysis accuracy** | Go directory + `go.mod` package keying; Rust suffix matches labelled `heuristic` and multi-candidate calls `unresolved`; TypeScript declaration spans and per-file ESM/CJS detection (`fp3` fingerprint); `verify_change` trusted-base rules and `host_asserted` test status; preflight-based test plans; agent-context localization ranking; TypeScript monorepo workspaces, call signatures, class-hierarchy edges for TypeScript and C#; read-only NuGet discovery; `coverage.byLanguage` | **Done** |
 | **`0.3.0` — trusted history sources** | `causoryn_compare_architecture` and `causoryn_architecture_timeline` use the published local index for the commit it provably matches and for `working-tree`; other points read the committed snapshot blob and carry `snapshot-loaded-from-committed-git-blob` | **Partial** (historical revisions other than the indexed one still need a committed snapshot) |
+| **Contract checks** *(unreleased)* | Adapter route registrations as contract anchors (index and `causoryn_contracts` drift), `causoryn_preflight_change` contract link records, the opt-in `contracts` check of `causoryn_verify_change` with verdict mapping | **Done** (automated tests); live four-host run **NOT RUN**, follow-ups open (see section 4) |
 | **`0.3.0` — evaluation and docs** | Real-repository precision/recall/latency harness (`scripts/bench/real-repo-eval.mjs`), [5-minute tutorial](tutorial-5-minutes.md), English public docs, `CHANGELOG.md` and CLI output | **Done** |
 
 ## 4. Open `1.0.0` Release Gates
@@ -72,12 +73,23 @@ Hard dependency spine: **Foundation → Deep mapping → Architecture intelligen
 | 4 | **MCP TypeScript SDK v1.x → v2** | **Open** — `@modelcontextprotocol/sdk` `^1.32.2` | Migrate to the stable v2 SDK and re-verify every tool profile and contract |
 | 5 | **Live Architecture watcher MCP surface** | **Partial** — `file_facts` early cutoff and `oldProgram` reuse shipped; `WorkspaceWatcher` is in-process only | Expose the filesystem watcher lifecycle safely over MCP |
 | 6 | **`Test` / `TESTS` extraction in sidecar languages** (C#, Python, Go, Rust) | **Partial** — active for TypeScript/JavaScript only; the sidecars only list the kinds in their protocol enums | Emit `Test` nodes and `TESTS` edges from the Roslyn, Python, Go and Rust workers |
-| 7 | **Contract and drift fidelity** | **Partial** — OpenAPI request schemas, SQL, AsyncAPI, JSON Schema and Protobuf active | Add OpenAPI response-schema drift, the event-version mismatch rule, and SQL `RENAME` classification (today `unknown`) |
+| 7 | **Contract and drift fidelity** | **Partial** — OpenAPI request and response schemas, AsyncAPI (event-version rule), SQL (`RENAME` is `breaking_candidate`), JSON Schema, Protobuf and GraphQL SDL active in the unreleased line; adapter routes anchor contracts | Close the open follow-ups below, starting with producer attribution for `app` / `router` receivers and the framework linkers beyond Express and Next.js |
 | 8 | **Read-only snapshot revision workflow** | **Partial** — `causoryn_export_documentation(format="snapshot")` writes to authorized output directories; MCP timeline/compare use the published local index for the commit it provably matches and for `working-tree`, analyze every other commit from its git objects (read-only, cached under the data root, budgeted per call), and use committed `.causoryn/architecture-snapshot.json` blobs (with a trust warning) only as the last fallback | Read project and build inputs (C# project files, package manifests) from the commit as well, so a commit analysis no longer takes them from the working tree |
 | 9 | **Living Wiki surface** | **Partial** — FTS5 search, CAS overlay and incremental page selection active; `wiki_search` declares `kinds` / `scope` / `language` / `revision` / `resolution` but rejects them | Accept those filters, add `WIKI_NOTE_CONFLICT` to MCP error guidance together with a consented note-writing flow, and narrow incremental link/FTS rewrites |
 | 10 | **Interactive portal and visualizer browser acceptance** | **Partial** — DOM and security tests and the SHA-256 CSP verified | Real-browser acceptance of the offline interactions |
 | 11 | **Bare monorepo bundle default-lib scope** | **Partial** — `packages/causoryn` bundles `dist/typescript-lib/lib*.d.ts` and reaches `state: "ready"`; `packages/mcp-server/dist/` does not | Stage default-lib `.d.ts` files in the bare bundle or document the boundary as permanent |
 | 12 | **Rate-limit / concurrency budget** | **Open** — size, depth and timeout ceilings enforced; no general request concurrency limiter (the history tools' fresh commit analyses have their own concurrency limit and byte/time budgets) | Add concurrent-call and resource-budget enforcement across MCP requests |
+
+### Open follow-ups after the contract checks (unreleased)
+
+| # | Follow-up | State |
+|---|---|---|
+| a | **`app` / `router` producer attribution:** with those receivers the line scanner's anchor (`verified`) attaches to the enclosing symbol or file of the registration line, so the handler function is not the producer | **Open** |
+| b | **No total deadline for the git reads** of the `causoryn_verify_change` contracts check: they run one after another, each with its own timeout | **Open** |
+| c | **Control-character names:** a contract whose name has control characters is reported as an unconsumed change without its consumers | **Open** |
+| d | **Portal:** the architecture portal does not show the producers and consumers of a contract | **Open** |
+| e | **Live four-host run** (Claude Code, Codex, ZCode, Antigravity) of route anchors, preflight contract links and the verify contracts check in the user's profiles | **NOT RUN** |
+| f | **Framework linkers and route forms:** Fastify, Koa and Hono routes, a `router` imported from another file, and Go 1.22 `"GET /x"` patterns are not proven or not read | **Open** |
 
 ### Known 0.3.0 boundaries outside the gate list
 
