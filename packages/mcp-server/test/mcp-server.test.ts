@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 /**
  * MCP server protokol düzeyi test üçlüleri (TŞ v2.1 §10, §25/6-7; sprint-1
- * görev 6-7). SDK 1.32.2 InMemoryTransport + Client ile:
+ * görev 6-7). SDK v2 InMemoryTransport + Client ile:
  * - initialize + tools/list (tam olarak 5 araç; her biri inputSchema +
  *   outputSchema taşır),
  * - her araç için pozitif tools/call (fixture workspace),
@@ -27,7 +27,7 @@ import { fileURLToPath } from "node:url";
  * geçici fixture'lar yalnızca os.tmpdir() altında yaşar.
  */
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { Client, InMemoryTransport, ProtocolErrorCode } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/client";
 import {
   createSnapshot,
@@ -859,15 +859,17 @@ describe("MCP server — protokol düzeyi", { timeout: 30_000 }, () => {
     }
   });
 
-  it("negatif: protokol düzeyinde geçersiz girdi SDK tarafından isError ile reddedilir", async () => {
+  it("negatif: geçersiz girdi isError ile, bilinmeyen araç JSON-RPC InvalidParams (-32602) protokol hatasıyla reddedilir", async () => {
     const pair = await connectClient(makeContext());
     try {
       const invalid = await callTool(pair.client, "causoryn_find_symbols", { query: "" });
       expect(invalid.isError).toBe(true);
       expect(invalid.structuredContent).toBeUndefined();
 
-      const unknown = await callTool(pair.client, "causoryn_bilinmeyen_arac");
-      expect(unknown.isError).toBe(true);
+      // SDK v2: bilinmeyen araç bir araç sonucu (isError) değil, protokol hatasıdır.
+      await expect(callTool(pair.client, "causoryn_bilinmeyen_arac")).rejects.toMatchObject({
+        code: ProtocolErrorCode.InvalidParams,
+      });
     } finally {
       await pair.close();
     }
