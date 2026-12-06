@@ -1,14 +1,17 @@
-import {
-  canonicalJson,
-  type GraphEdge,
-  type GraphNode,
-} from "@causoryn/domain";
+import type { GraphEdge, GraphNode } from "@causoryn/domain";
 
 import { wikiExtrasRootSections } from "./extras-sections.js";
 import type { WikiProjectionExtras } from "./extras.js";
 import {
+  buildContractPageSections,
+  buildContractsList,
+  buildDataPageSections,
+  buildEventPageSections,
+  buildEventsList,
+  buildSchemasList,
+} from "./projection-contract-sections.js";
+import {
   byString,
-  CONTRACT_NODE_KINDS,
   draft,
   edgesFrom,
   edgesOfKind,
@@ -144,37 +147,6 @@ function buildEndpointsList(ctx: WikiBuildContext): WikiSectionDraft {
   return draft("endpoints", "ok", lines.join("\n"));
 }
 
-function buildEventsList(ctx: WikiBuildContext): WikiSectionDraft {
-  const events = sortedNodesOfKind(ctx.graph, ["Event", "Topic", "Queue"]);
-  if (events.length === 0) return emptyDraft("events");
-  const lines = events.map(
-    (node) => `- ${node.kind.toLowerCase()} ${node.qualifiedName}`,
-  );
-  return draft("events", "ok", lines.join("\n"));
-}
-
-function buildSchemasList(ctx: WikiBuildContext): WikiSectionDraft {
-  const counts = new Map<string, number>();
-  for (const kind of ["Database", "Table", "Column"]) {
-    const count = ctx.graph.nodes.filter((node) => node.kind === kind).length;
-    if (count > 0) counts.set(kind, count);
-  }
-  if (counts.size === 0) return emptyDraft("schemas");
-  const lines = [...counts.entries()]
-    .sort((a, b) => byString(a[0], b[0]))
-    .map(([kind, count]) => `- ${kind}: ${count}`);
-  return draft("schemas", "ok", lines.join("\n"));
-}
-
-function buildContractsList(ctx: WikiBuildContext): WikiSectionDraft {
-  const contracts = sortedNodesOfKind(ctx.graph, CONTRACT_NODE_KINDS);
-  if (contracts.length === 0) return emptyDraft("contracts");
-  const lines = contracts.map(
-    (node) => `- ${node.kind} ${node.qualifiedName}`,
-  );
-  return draft("contracts", "ok", lines.join("\n"));
-}
-
 function buildTestsList(ctx: WikiBuildContext): WikiSectionDraft {
   const testNodes = sortedNodesOfKind(ctx.graph, ["Test"]);
   const testEdges = edgesOfKind(ctx, ["TESTS"]);
@@ -294,72 +266,16 @@ export function buildWikiNodePageSections(
             );
       return [route, handler];
     }
-    case "event": {
-      const publishes = edgesFrom(ctx, node.id, ["PUBLISHES"]);
-      const publisherLines = publishes.map(
-        (edge) =>
-          `- PUBLISHES → ${nodeDisplayName(ctx, edge.to)} ${resolutionLabel(edge.resolution)}`,
-      );
-      const publishers =
-        publishes.length === 0
-          ? emptyDraft("publishers")
-          : draft(
-              "publishers",
-              statusForEdges(publishes),
-              publisherLines.join("\n"),
-              evidenceRefsForEdges(ctx, publishes),
-            );
-      const subscribes = edgesTo(ctx, node.id, ["SUBSCRIBES"]);
-      const subscriberLines = subscribes.map(
-        (edge) =>
-          `- SUBSCRIBES ← ${nodeDisplayName(ctx, edge.from)} ${resolutionLabel(edge.resolution)}`,
-      );
-      const subscribers =
-        subscribes.length === 0
-          ? emptyDraft("subscribers")
-          : draft(
-              "subscribers",
-              statusForEdges(subscribes),
-              subscriberLines.join("\n"),
-              evidenceRefsForEdges(ctx, subscribes),
-            );
-      return [publishers, subscribers];
-    }
-    case "data": {
-      const access = [
-        ...edgesTo(ctx, node.id, ["READS", "WRITES"]).map(
-          (edge) =>
-            ({
-              edge,
-              line: `- ${edge.kind} ← ${nodeDisplayName(ctx, edge.from)} ${resolutionLabel(edge.resolution)}`,
-            }) as const,
-        ),
-      ].sort((a, b) => byString(a.edge.id, b.edge.id));
-      if (access.length === 0) return [emptyDraft("readers-writers")];
-      return [
-        draft(
-          "readers-writers",
-          statusForEdges(access.map((entry) => entry.edge)),
-          access.map((entry) => entry.line).join("\n"),
-          evidenceRefsForEdges(
-            ctx,
-            access.map((entry) => entry.edge),
-          ),
-        ),
-      ];
-    }
+    case "event":
+      return buildEventPageSections(ctx, node);
+    case "data":
+      return buildDataPageSections(ctx, node);
     case "component":
       return buildComponentSections(ctx, node);
     case "symbol":
       return buildSymbolSections(ctx, node);
-    case "contract": {
-      const lines = [`- ${node.kind} ${node.qualifiedName}`];
-      const attributeKeys = Object.keys(node.attributes);
-      if (attributeKeys.length > 0) {
-        lines.push(`- attributes: ${canonicalJson(node.attributes as never)}`);
-      }
-      return [draft("definition", "ok", lines.join("\n"))];
-    }
+    case "contract":
+      return buildContractPageSections(ctx, node);
     default:
       return [emptyDraft("summary")];
   }

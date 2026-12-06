@@ -109,15 +109,17 @@ The page-kind enum (`WikiPageKindSchema`) has 16 values: `overview | architectur
 | `component` | child page per `Class` / `Interface` / `Type` node (under Projects & Modules; at most 300, highest edge degree first) | `CONTAINS` / `DECLARES` members; `INHERITS` / `IMPLEMENTS` / `INJECTS` / `DEPENDS_ON` / `REFERENCES` relations (both directions) | `summary`, `members`, `relations` |
 | `symbol` | child page per `Function` / `Method` / `Handler` node (under Architecture; at most 300, highest edge degree first) | `CALLS` edges, outgoing and incoming | `summary`, `calls`, `called-by` |
 | `api` | root page + child page per `Endpoint` node | root: endpoint list; child: route, language, location, `ROUTES_TO` / `HANDLES` edges | root `endpoints`; child `route`, `handler` |
-| `event` | root page + child page per `Event` / `Topic` / `Queue` node | `PUBLISHES` (outgoing), `SUBSCRIBES` (incoming) | root `events`; child `publishers`, `subscribers` |
-| `data` | root page + child page per `Table` node | root: `Database` / `Table` / `Column` counts; child: incoming `READS` / `WRITES` | root `schemas`; child `readers-writers` |
-| `contract` | root page (Contracts & Policies) + child page per contract node | `ApiContract` / `EventContract` / `SchemaContract` / `ContractVersion` nodes and their attributes | root `contracts`; child `definition` |
+| `event` | root page + child page per `Event` / `Topic` / `Queue` / `EventContract` node (at most 300, highest edge degree first) | `PUBLISHES` (outgoing), `SUBSCRIBES` (incoming); for `EventContract`, incoming `PRODUCES_CONTRACT` (publishers) and `CONSUMES_CONTRACT` (subscribers) | root `events`; child `publishers`, `subscribers` |
+| `data` | root page + child page per `Table` node and per SQL `SchemaContract` node (`attributes.sourceKind: "sql"`; at most 300, highest edge degree first) | root: `Database` / `Table` / `Column` and `SchemaContract (sql)` counts plus the SQL contract list; child: incoming `READS` / `WRITES` and incoming `PRODUCES_CONTRACT` / `CONSUMES_CONTRACT` | root `schemas`; child `readers-writers` |
+| `contract` | root page (Contracts & Policies) + child page per contract node (at most 300, highest edge degree first) | `ApiContract` / `EventContract` / `SchemaContract` / `ContractVersion` nodes and their attributes; incoming `PRODUCES_CONTRACT` / `CONSUMES_CONTRACT` | root `contracts`; child `definition` and, only when an edge is attached to the contract, `producers-consumers` |
 | `test` | root page | `Test` nodes and `TESTS` edges | `tests`, `coverage-gaps` (always `no_data`) |
 | `coverage` | root page | edges with `resolution: "unresolved"` and `UnknownExternal` nodes | `unresolved` |
 | `business_flow` | root page | `Endpoint` entry points traced by the business-flow engine (up to 20 seeds, 60 flows, 6 hops); `no_data` with a reason when there is no Endpoint or no flow | `flows` |
 | `onboarding` | root page | the onboarding engine: entry points, learning order, critical flows, risk areas (each list bounded) | `entry-points`, `path`, `critical-flows`, `risk-areas` |
 | `timeline` | root page | the architecture timeline engine over the revisions retained in the wiki data root plus the current one, **read-only and cache-only** (no fresh commit analysis); `no_data` with a reason below 2 retained revisions or when none can be analyzed | `commits`, `changes` |
 | `policy` | child page per rule of `.causoryn/architecture.rules.yaml` (under Contracts & Policies; at most 100) | the guard policy file (read with the bounded workspace reader; rule id, type, severity, scope or globs, edge kinds) | `definition` |
+
+**Indexed contracts (WP7b).** The three page categories are fed by the contract nodes and `PRODUCES_CONTRACT` / `CONSUMES_CONTRACT` edges the index produces; the wiki only reads the snapshot and never touches the spec files. A section with contract rows becomes `partial` when at least one of its edges is not `verified` (`heuristic`), and the row carries the `[heuristic]` label; a heuristic match is never presented as verified. Contract-derived list rows are capped at 300 on a root page and producer/consumer rows at 50 per page; the cut part is counted by an "N more not shown (limit)" row, and when the page cap is exceeded the projection warns with "Page kind 'event'" / "'data'" / "'contract'". In a graph without contract data the sections of the three roots stay `no_data` and empty, the root `coverage.detail` names the reason (which kind of spec produced no contract) and no child page is added; for graphs that carry no contract the section contents are the same as before, but the `coverage.detail` text of those three `no_data` roots changed, which is why `WIKI_TEMPLATE_VERSION` moved to `1.3.0` (an incremental build never carries the old text over from a wiki built by an earlier release). The 300-page limit applies to the contract nodes only: `Event` / `Topic` / `Queue` and `Table` nodes keep a page each, as before. JSON Schema, Protobuf and GraphQL contracts appear only on `contract` pages; the `data` page takes SQL schemas (tables) only.
 
 The "Contracts & Policies" root keeps kind `contract`; `policy` pages are its children next to contract-node pages. Baseline suppressions are not projected. Policy pages carry no graph evidence references: they document the rule text, not a graph fact. Rule IDs are sanitised before planning, so two rules can end up with the same ID or the same slug (for example `x`, `x ` and `x-1`); page IDs, slugs and routes stay unique and do not depend on the order of the rules in the file: a rule that owns its slug alone keeps `policy-<id>`, and colliding rules take the next free `policy-<id>-<n>` in a fixed order (sorted by rule ID, then by the rule's canonical content).
 
@@ -137,7 +139,7 @@ All hashes are SHA-256 over canonical JSON (sorted keys, no whitespace) from `@c
 
 | Identifier | Derivation (code) |
 |---|---|
-| `wikiSnapshotId` | `wiki:` + sha256(`[graphSnapshotId, WIKI_TEMPLATE_VERSION]`), or `[graphSnapshotId, WIKI_TEMPLATE_VERSION, extrasDigest]` when graph-outside input (flows, onboarding, timeline, policy, or their `no_data` reasons) is present — `deriveWikiSnapshotId`; `WIKI_TEMPLATE_VERSION = "1.2.0"` |
+| `wikiSnapshotId` | `wiki:` + sha256(`[graphSnapshotId, WIKI_TEMPLATE_VERSION]`), or `[graphSnapshotId, WIKI_TEMPLATE_VERSION, extrasDigest]` when graph-outside input (flows, onboarding, timeline, policy, or their `no_data` reasons) is present — `deriveWikiSnapshotId`; `WIKI_TEMPLATE_VERSION = "1.3.0"` |
 | Root `pageId` | `page:` + sha256(`[workspaceId, "root", categoryKey, categoryKind]`) — `wikiRootPageIdFor` |
 | Child `pageId` | `page:` + sha256(`[workspaceId, "node", pageKind, nodeId]`) — `wikiChildPageId` |
 | Section `id` | `section:` + sha256(`[pageId, sectionKey]`) |
@@ -146,7 +148,7 @@ All hashes are SHA-256 over canonical JSON (sorted keys, no whitespace) from `@c
 | `linkSetHash` | sha256 over the page's outgoing links `{id, kind, toPageId, resolution}` sorted by ID |
 
 - **Two-level versioning:** `GraphSnapshot` → deterministic `WikiSnapshot`. Re-running `causoryn_wiki_build` for a graph snapshot whose wiki is already the latest published one is an idempotent no-op (`pagesRegenerated: 0` plus a warning).
-- **Template version:** changing a generated Markdown template requires bumping `WIKI_TEMPLATE_VERSION`, which changes every `wikiSnapshotId` and forces incremental builds to fall back to a full build. The version moved to `1.1.0` when the generated templates were translated to English and to `1.2.0` with the component, symbol and policy pages and the graph-derived Business Flows, Onboarding and Timeline roots, so a wiki published with an older template version is rebuilt on the next build (its `wikiSnapshotId` changes).
+- **Template version:** changing a generated Markdown template requires bumping `WIKI_TEMPLATE_VERSION`, which changes every `wikiSnapshotId` and forces incremental builds to fall back to a full build. The version moved to `1.1.0` when the generated templates were translated to English, to `1.2.0` with the component, symbol and policy pages and the graph-derived Business Flows, Onboarding and Timeline roots, and to `1.3.0` with the indexed contract pages and the new `coverage.detail` reasons of the Events, Data and Contracts roots, so a wiki published with an older template version is rebuilt on the next build (its `wikiSnapshotId` changes).
 - **`revisionRef`:** defaults to the graph snapshot's `revision.id`. The indexer records `working-tree` there, so unless `causoryn_wiki_build` is called with an explicit `revision` label, every `WikiSnapshot` has `revisionRef: "working-tree"`. The `revision` input is a free-form label; it is not resolved against Git.
 - **Output order:** roots in taxonomy order, child pages by category then `pageId`; all core outputs are deep-frozen.
 
@@ -328,7 +330,7 @@ Annotations are never indexed.
 
 1. Validate the graph against the domain `SnapshotSchema`; reject non-ISO `builtAt` (`wiki/invalid-input`).
 2. Accept only `ready` / `partial` graph snapshots (`wiki/snapshot-not-projectable` otherwise).
-3. Build the 12 root pages from fixed section templates (Business Flows, Onboarding, Timeline and the policy children come from the optional, strictly validated `extras` input, see [§6.5](#65-graph-outside-input-extras)), then plan child pages from `WIKI_CHILD_PAGE_SOURCES` (`projects-modules` ← `Module` and `Class`/`Interface`/`Type`; `architecture` ← `Function`/`Method`/`Handler`; `apis-entry-points` ← `Endpoint`; `events-integrations` ← `Event`/`Topic`/`Queue`; `data-schemas` ← `Table`; `contracts-policies` ← contract nodes and policy rules).
+3. Build the 12 root pages from fixed section templates (Business Flows, Onboarding, Timeline and the policy children come from the optional, strictly validated `extras` input, see [§6.5](#65-graph-outside-input-extras)), then plan child pages from `WIKI_CHILD_PAGE_SOURCES` (`projects-modules` ← `Module` and `Class`/`Interface`/`Type`; `architecture` ← `Function`/`Method`/`Handler`; `apis-entry-points` ← `Endpoint`; `events-integrations` ← `Event`/`Topic`/`Queue`/`EventContract`; `data-schemas` ← `Table` and SQL `SchemaContract`; `contracts-policies` ← contract nodes and policy rules).
 4. Attach span evidence from contributing edges to each section (sorted by `evidenceId`).
 5. Produce warnings from one shared generator (unsupported categories, `partial` sections), validate the whole projection against `WikiProjectionSchema`, and deep-freeze it.
 
@@ -833,7 +835,7 @@ Each wiki tool has positive, negative and partial-result cases in `wiki-tools.te
 | `depth` (`causoryn_wiki_get_tree`) | 1–8 |
 | `refs` (`causoryn_wiki_get_versions`) | 1–200 |
 | Search snippet | 12 tokens |
-| Template version | `1.2.0` |
+| Template version | `1.3.0` |
 | Retained wiki snapshots | newest 20 per workspace (`WIKI_SNAPSHOT_RETENTION_LIMIT`) |
 | Notes | 4,000 characters per body; 50 per page; 2,000 per workspace; manual aliases 20 per page, 200 characters each |
 | Extras | flows: 20 seeds / 3 per seed / 6 hops / 60 kept; timeline: at most 8 revisions, cache-only; policies: 100 rules; every text sanitized to one line of at most 300 characters |
