@@ -298,7 +298,7 @@ Cross-host parity is defined at the MCP tool schema and contract level. Equivale
 
 Causoryn answers both MCP protocol eras from one stdio process (2025-era `initialize`, 2026-07-28 `server/discover`). Which era `agy` selects has not been verified, and this page documents no setting for choosing it.
 
-On a 2025-era connection the roots binding in section 2 is unchanged. On a 2026-07-28 connection the server cannot push a roots request and no `roots/list_changed` exists; if no workspace is bound and the client declares the `roots` capability, Causoryn asks once inside the first tool call that needs a workspace, and the answer goes through the same file-URI, root-safety and binding path ([CLI and Configuration](../cli-and-configuration.md#34-dynamic-mcp-rootslist-binding)).
+On a 2025-era connection the roots binding in section 2 is unchanged. On a 2026-07-28 connection the server cannot push a roots request and no `roots/list_changed` exists; if no workspace is bound and the client declares the `roots` capability, Causoryn asks inside a tool call (any tool except `causoryn_get_capabilities`, until the first answer is applied), and the answer goes through the same file-URI, root-safety and binding path ([CLI and Configuration](../cli-and-configuration.md#34-dynamic-mcp-rootslist-binding)).
 
 **Verification status.** NOT RUN: the protocol behaviour of `agy` against this build, including whether it answers an in-call roots request. The live sessions recorded above ran on the earlier build.
 

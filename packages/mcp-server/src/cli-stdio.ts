@@ -18,6 +18,7 @@ import {
   type ParsedMcpCliArgs,
 } from "./runtime-cli.js";
 import type { BeforeToolCallContext, BeforeToolCallOutcome } from "./server.js";
+import { NON_BLOCKING_BOOT_TOOLS } from "./server-types.js";
 import { describeStartupError, refuseStartup } from "./startup-refusal.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
@@ -36,13 +37,6 @@ import { SERVER_NAME, SERVER_VERSION } from "./version.js";
  * (npx-shell-tripwire.ts): a shell other than the system one is reported on
  * stderr and in causoryn_status `warnings`.
  */
-
-const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
-  "causoryn_status",
-  "causoryn_get_capabilities",
-  "causoryn_index_status",
-  "causoryn_refresh_index",
-]);
 
 function hasNonEmptyAllowRoots(value: unknown): boolean {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {

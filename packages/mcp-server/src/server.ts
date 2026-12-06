@@ -16,6 +16,7 @@ import type { ConnectionInfo, CausorynServerRuntime } from "./runtime/runtime-ty
 import {
   activeIndexingJobOf,
   DEFAULT_INDEX_RETRY_AFTER_MS,
+  NON_BLOCKING_BOOT_TOOLS,
   type BeforeToolCallContext,
   type ConnectionEra,
   type ListedRoot,
@@ -30,13 +31,6 @@ export type {
   ListedRoot,
   OutputSchemaProfile,
 } from "./server-types.js";
-
-const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
-  "causoryn_status",
-  "causoryn_get_capabilities",
-  "causoryn_index_status",
-  "causoryn_refresh_index",
-]);
 
 /** The key a roots request carries in `inputRequests` and a retried call in `inputResponses`. */
 const ROOTS_INPUT_KEY = "roots";
@@ -143,7 +137,8 @@ export function registerCausorynTools(
         // The whole call (queue wait, index wait, handler) runs under the server-wide
         // limiter; `callSignal` aborts on client cancel, connection close or budget expiry.
         const runCall = async (callSignal: AbortSignal): Promise<CallToolResult | InputRequiredResult> => {
-          const rootsAnswer = rootsAnswerOf(ctx);
+          // Only a 2026-07-28 call carries input responses; a 2025-era call never has roots to answer.
+          const rootsAnswer = connection.era === "modern" ? rootsAnswerOf(ctx) : undefined;
           const hookContext: BeforeToolCallContext = {
             toolName: registration.name,
             era: connection.era,

@@ -291,9 +291,9 @@ With `--allow-cwd` and no explicit roots, `attachMcpRootsWorkspaceBinder` manage
 **2026-07-28 connection.** In this era there is no `oninitialized` and no `notifications/roots/list_changed`, and the server cannot push a roots request to the client; the 2025-era path above stays exactly as it is for those connections. Instead:
 
 - If an explicit root (`--root`, `CAUSORYN_CONFIG.allowRoots`), a safe cwd (`--allow-cwd`) or Codex's `_meta["codex/sandbox-state"]` has bound the workspace, roots are never requested; `--root` never asks. Codex binds from its sandbox state without a question.
-- If the workspace is not bound and the client declares the `roots` capability, the server asks once, inside the first tool call that needs a workspace (an in-call input request); the client answers and repeats the call. The answer goes through the same file-URI, root-safety and binding path; the first binding is sticky, an answer of more than 64 entries is dropped, and an empty or unsafe answer is not asked again for the life of the process.
+- If the workspace is not bound and the client declares the `roots` capability, the server asks inside a tool call (an in-call input request); the client answers and repeats the call. Every tool asks except `causoryn_get_capabilities`, which returns static server data and needs no workspace (`causoryn_status` asks too, because it reports which workspace is bound, and a 2025-era client sees it bound after its handshake). The question is repeated only until the first answer is applied, so two first calls that run at the same time may each be asked. An answer is applied only if the server asked for it and only if it is the first one; a later or unsolicited answer is ignored and reported once on stderr. The answer goes through the same file-URI, root-safety and binding path; the first binding is sticky, an answer of more than 64 entries is dropped, and an empty or unsafe answer is not asked again for the life of the process.
 - A client that does not declare `roots` is never asked (there is no `-32021`); it gets the existing fallback or the not-authorized envelope.
-- The roots capability (including Codex's experimental `sandbox-state` capability) is declared in both eras.
+- Codex's experimental `sandbox-state` server capability is declared in both eras.
 
 ### 3.5 Ignore discovery & smart `bin/` handling
 

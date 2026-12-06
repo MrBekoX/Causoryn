@@ -244,7 +244,7 @@ Across `causoryn.mjs mcp`, `plugin-mcp-launcher.mjs`, and the bare `mcp-server.m
 
 Causoryn answers both MCP protocol eras from one stdio process (2025-era `initialize`, 2026-07-28 `server/discover`). Which era ZCode selects has not been verified, and this page documents no setting for choosing it.
 
-ZCode passes `${ZCODE_PROJECT_DIR}` as `--project-dir`, an explicit binding that does not rely on a roots request. On a 2026-07-28 connection without it, a client that declares the `roots` capability is asked once inside the first tool call that needs a workspace ([CLI and Configuration](../cli-and-configuration.md#34-dynamic-mcp-rootslist-binding)).
+ZCode passes `${ZCODE_PROJECT_DIR}` as `--project-dir`, an explicit binding that does not rely on a roots request. On a 2026-07-28 connection without it, a client that declares the `roots` capability is asked inside a tool call (any tool except `causoryn_get_capabilities`, until the first answer is applied; [CLI and Configuration](../cli-and-configuration.md#34-dynamic-mcp-rootslist-binding)).
 
 **Verification status.** NOT RUN: the protocol behaviour of ZCode against this build, and the ZCode desktop GUI run that was already open.
 

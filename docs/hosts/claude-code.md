@@ -294,7 +294,7 @@ Claude Code'un v2 MCP istemci çalışma zamanı v2.1.274'ten itibaren varsayıl
 
 Claude Code, `MCP_PROTOCOL_NEGOTIATION` için başka her değeri yok sayar ve hata ayıklama günlüğüne uyarı yazar. Bu değişkenler Causoryn'e değil Claude Code'a aittir; davranış Claude Code'un MCP ve ortam değişkeni dokümanlarından alınmıştır (2026-12-06'da okundu).
 
-**2026-07-28 bağlantısında workspace kökleri.** Plugin ve `setup` girdileri `--allow-cwd` geçirir; güvenli bir çalışma dizini hiçbir roots isteği olmadan bağlanır. Bağlanmazsa ve istemci `roots` yeteneğini bildirirse Causoryn, workspace gerektiren ilk araç çağrısı içinde bir kez sorar (ayrıntı: [CLI ve Konfigürasyon](../cli-and-configuration.md#34-dinamik-mcp-rootslist-bağlama)). Claude Code'un 2026-07-28 bağlantısında `roots` bildirip bildirmediği doğrulanmadı.
+**2026-07-28 bağlantısında workspace kökleri.** Plugin ve `setup` girdileri `--allow-cwd` geçirir; güvenli bir çalışma dizini hiçbir roots isteği olmadan bağlanır. Bağlanmazsa ve istemci `roots` yeteneğini bildirirse Causoryn bir araç çağrısı içinde sorar (`causoryn_get_capabilities` dışındaki her araç, ilk cevap uygulanana kadar; ayrıntı: [CLI ve Konfigürasyon](../cli-and-configuration.md#34-dinamik-mcp-rootslist-bağlama)). Claude Code'un 2026-07-28 bağlantısında `roots` bildirip bildirmediği doğrulanmadı.
 
 **Doğrulama durumu.** NOT RUN: bu build'e karşı varsayılan modda, `MCP_PROTOCOL_NEGOTIATION=legacy` ile ve `MCP_SDK_GENERATION=v1` ile canlı bir Claude Code oturumu. Yukarıdaki doğrulama kaydında bunun için satır yoktur; satır ancak koşudan sonra eklenir.
 

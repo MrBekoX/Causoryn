@@ -7,6 +7,22 @@ import type { ToolProfile } from "./version.js";
 
 export const DEFAULT_INDEX_RETRY_AFTER_MS = 3_000;
 
+/** Tools that never wait for the first index (they report or start it) and that skip the call queue. */
+export const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
+  "causoryn_status",
+  "causoryn_get_capabilities",
+  "causoryn_index_status",
+  "causoryn_refresh_index",
+]);
+
+/**
+ * Tools whose answer does not depend on the workspace at all (static server data), so a
+ * 2026-07-28 call to one of them never asks the client for its roots. Every other tool needs
+ * the bound workspace or reports it: `causoryn_status` states which workspace is bound, and a
+ * 2025-era client always sees it bound by the end of its handshake.
+ */
+export const WORKSPACE_FREE_TOOLS: ReadonlySet<string> = new Set(["causoryn_get_capabilities"]);
+
 export interface ToolRegistration {
   readonly name: string;
   readonly title: string;

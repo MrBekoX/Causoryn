@@ -29,14 +29,15 @@ export interface RootsWorkspaceBinder {
     hookContext?: BeforeToolCallContext,
   ) => Promise<BeforeToolCallOutcome>;
   readonly syncFromClientRoots: (force?: boolean) => Promise<void>;
-  /** Binds from a roots list (the 2025 `roots/list` result): the safe-root choice and rebinding. */
-  readonly applyListedRoots: (roots: readonly ListedRoot[]) => Promise<void>;
   /** Binds from a tools/call `_meta` carrying the Codex sandbox state. */
   readonly applyCodexSandboxState: (
     meta: Readonly<Record<string, unknown>> | undefined,
   ) => Promise<void>;
-  /** Attached by a 2025-era connection; `undefined` detaches. */
-  readonly useLegacyRootsSource: (source: LegacyRootsSource | undefined) => void;
+  /**
+   * Attached by a 2025-era connection. The returned function detaches it when that connection
+   * closes; it does nothing if another connection has attached since.
+   */
+  readonly useLegacyRootsSource: (source: LegacyRootsSource) => () => void;
   /** Whether this binder follows the client's roots at all (false with an explicit root or without --allow-cwd). */
   readonly followsClientRoots: boolean;
   /** Whether every server instance must declare `experimental["codex/sandbox-state"]`. */
@@ -81,7 +82,7 @@ export function attachLegacyRootsTransport(
       }
     },
   };
-  binder.useLegacyRootsSource(source);
+  const detachRootsSource = binder.useLegacyRootsSource(source);
 
   const previousOnInitialized = server.server.oninitialized;
   server.server.oninitialized = (): void => {
@@ -93,4 +94,11 @@ export function attachLegacyRootsTransport(
   server.server.setNotificationHandler("notifications/roots/list_changed", async () => {
     await binder.syncFromClientRoots(true);
   });
+
+  // A closed connection cannot answer: later syncs must not ask it.
+  const previousOnClose = server.server.onclose;
+  server.server.onclose = (): void => {
+    previousOnClose?.();
+    detachRootsSource();
+  };
 }

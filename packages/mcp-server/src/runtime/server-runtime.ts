@@ -213,7 +213,7 @@ function attachRootsBinder(
   if (connection.era === "legacy") attachLegacyRootsTransport(server, binder);
 }
 
-/** The factory `serveStdio` and `createMcpHandler` call for every connection (or request). */
+/** The factory `serveStdio` calls for every connection (the stdio entries and the test harness; no HTTP serving). */
 export function createCausorynServerFactory(
   runtime: CausorynServerRuntime,
 ): (connection: ConnectionInfo) => McpServer {

@@ -12,6 +12,7 @@ import {
   type RootsWorkspaceBinder,
 } from "../../src/runtime/roots-binder.js";
 import { createCausorynServerFactory, createServerRuntime } from "../../src/runtime/server-runtime.js";
+import type { BeforeToolCallContext } from "../../src/server-types.js";
 import {
   connectLegacy,
   connectModern,
@@ -90,6 +91,7 @@ function buildStack(
   world: World,
   options: Partial<CreateRootsBinderOptions> = {},
   initialAllowRoots: readonly string[] = [],
+  toolProfile?: "core" | "full",
 ): Stack {
   const logs: string[] = [];
   const dynamicContext = createDynamicCausorynContext(
@@ -111,6 +113,7 @@ function buildStack(
     dynamicContext,
     {
       outputSchemaProfile: "omit",
+      ...(toolProfile === undefined ? {} : { toolProfile }),
       beforeToolCall: async (toolName, hookContext) => {
         const outcome = await binder.beforeToolCall(toolName, hookContext);
         if (outcome?.kind === "need_roots") asked += 1;
@@ -403,6 +406,133 @@ describe("roots on the 2026-07-28 era", { timeout: 120_000 }, () => {
     expect(envelope.error?.code).toBe("WORKSPACE_NOT_AUTHORIZED");
     expect(allowRootsOf(stack)).toEqual([]);
     expect(stack.askedForRoots()).toBe(1);
+  });
+});
+
+/** A 2026-07-28 tools/call as the roots binder's hook sees it. */
+function modernCall(
+  toolName: string,
+  options: { readonly declaresRoots?: boolean; readonly answer?: readonly string[] } = {},
+): BeforeToolCallContext {
+  return {
+    toolName,
+    era: "modern",
+    clientDeclaresRoots: options.declaresRoots ?? true,
+    ...(options.answer === undefined
+      ? {}
+      : { rootsAnswer: { roots: options.answer.map((uri) => ({ uri })) } }),
+    signal: new AbortController().signal,
+    sendProgress: async () => {},
+  };
+}
+
+describe("a roots answer is applied only when this process asked for it, and only once", { timeout: 120_000 }, () => {
+  it.each([
+    ["a client that declares roots", true],
+    ["a client without the roots capability", false],
+  ] as const)("does not bind from an unsolicited answer on the first call of %s", async (_name, declaresRoots) => {
+    const world = createWorld();
+    const stack = buildStack(world);
+    const outcome = await stack.binder.beforeToolCall(
+      "causoryn_find_symbols",
+      modernCall("causoryn_find_symbols", { declaresRoots, answer: [fileUri(world.projectA)] }),
+    );
+    expect(allowRootsOf(stack)).toEqual([]);
+    expect(stack.logs.filter((line) => line.includes("not asked for"))).toHaveLength(1);
+    // The call goes on unbound; a client that declares roots is asked on its next call without an answer.
+    expect(outcome).toBeUndefined();
+    const next = await stack.binder.beforeToolCall(
+      "causoryn_find_symbols",
+      modernCall("causoryn_find_symbols", { declaresRoots }),
+    );
+    expect(next?.kind).toBe(declaresRoots ? "need_roots" : undefined);
+  });
+
+  it("does not bind from a second answer after an unsafe one", async () => {
+    const world = createWorld();
+    const stack = buildStack(world);
+    const first = await stack.binder.beforeToolCall("causoryn_find_symbols", modernCall("causoryn_find_symbols"));
+    expect(first?.kind).toBe("need_roots");
+    await stack.binder.beforeToolCall(
+      "causoryn_find_symbols",
+      modernCall("causoryn_find_symbols", { answer: [fileUri(world.fakeHome)] }),
+    );
+    expect(allowRootsOf(stack)).toEqual([]);
+
+    const later = await stack.binder.beforeToolCall(
+      "causoryn_find_symbols",
+      modernCall("causoryn_find_symbols", { answer: [fileUri(world.projectA)] }),
+    );
+    expect(later).toBeUndefined();
+    expect(allowRootsOf(stack)).toEqual([]);
+    // The ignored answer is reported once, however often it repeats.
+    await stack.binder.beforeToolCall(
+      "causoryn_find_symbols",
+      modernCall("causoryn_find_symbols", { answer: [fileUri(world.projectA)] }),
+    );
+    expect(stack.logs.filter((line) => line.includes("ignored an MCP roots answer"))).toHaveLength(1);
+    expect(allowRootsOf(stack)).toEqual([]);
+  });
+
+  it("still binds from the answer to the question it asked", async () => {
+    const world = createWorld();
+    const stack = buildStack(world);
+    const first = await stack.binder.beforeToolCall("causoryn_find_symbols", modernCall("causoryn_find_symbols"));
+    expect(first?.kind).toBe("need_roots");
+    const second = await stack.binder.beforeToolCall(
+      "causoryn_find_symbols",
+      modernCall("causoryn_find_symbols", { answer: [fileUri(world.projectA)] }),
+    );
+    expect(second).toBeUndefined();
+    expect(allowRootsOf(stack)).toEqual([realpathSync.native(world.projectA)]);
+    expect(boundLogs(stack)).toHaveLength(1);
+  });
+});
+
+describe("the roots question is asked only from a call that needs a workspace", { timeout: 120_000 }, () => {
+  it("does not ask for causoryn_get_capabilities, and asks on the next workspace tool", async () => {
+    const world = createWorld();
+    // causoryn_get_capabilities is registered in the full profile (the core profile reports the same through causoryn_status).
+    const stack = buildStack(world, {}, [], "full");
+    const roots = rootsClient([fileUri(world.projectA)]);
+    const { client } = await connectEra("modern", stack, roots.setup);
+
+    const capabilities = await client.callTool({ name: "causoryn_get_capabilities", arguments: {} });
+    expect(capabilities.isError).toBeFalsy();
+    expect(stack.askedForRoots()).toBe(0);
+    expect(roots.listed()).toBe(0);
+    expect(allowRootsOf(stack)).toEqual([]);
+
+    const found = await findUntilIndexed(client, "computeAlphaScore");
+    expect(found.status).toBe("ok");
+    expect(stack.askedForRoots()).toBe(1);
+    expect(roots.listed()).toBe(1);
+    expect(allowRootsOf(stack)).toEqual([realpathSync.native(world.projectA)]);
+  });
+
+  it("asks for every other tool, because each of them reports or needs the workspace", async () => {
+    const world = createWorld();
+    for (const toolName of ["causoryn_status", "causoryn_index_status", "causoryn_refresh_index", "causoryn_find_symbols"]) {
+      const stack = buildStack(world);
+      const outcome = await stack.binder.beforeToolCall(toolName, modernCall(toolName));
+      expect(outcome?.kind, toolName).toBe("need_roots");
+    }
+  });
+});
+
+describe("a 2025-era connection gives its roots source back when it closes", { timeout: 120_000 }, () => {
+  it("stops asking a closed connection for roots", async () => {
+    const world = createWorld();
+    const stack = buildStack(world);
+    // Only an unsafe root is listed, so the workspace stays unbound and a later sync would ask again.
+    const roots = rootsClient([fileUri(world.fakeHome)]);
+    const connection = await connectEra("legacy", stack, roots.setup);
+    await waitUntil(() => roots.listed() === 1, "the handshake roots/list");
+    await connection.close();
+
+    await stack.binder.syncFromClientRoots(true);
+    expect(roots.listed()).toBe(1);
+    expect(stack.logs.filter((line) => line.includes("could not fetch MCP roots/list"))).toEqual([]);
   });
 });
 

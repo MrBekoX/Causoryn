@@ -28,8 +28,9 @@ export interface ResolvedToolSetup {
  * Everything that must outlive one connection or one request: the context, the
  * server-wide call limiter and the resolved tool surface. A server instance is a
  * thin shell around it, because a connection may be served by several instances
- * (a discovery probe, then the real connection) and a 2026-07-28 request handler
- * builds one per request.
+ * (a discovery probe, then the real connection). Only the stdio entries serve
+ * the runtime (the test harness also builds one instance per request); there is
+ * no HTTP serving.
  */
 export interface CausorynServerRuntime {
   readonly context: CausorynContext;

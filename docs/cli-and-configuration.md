@@ -291,9 +291,9 @@ Herhangi bir dosya sistemi çağrısından önce `isUncOrDevicePath` (`packages/
 **2026-07-28 bağlantısı.** Bu dönemde `oninitialized` ve `notifications/roots/list_changed` yoktur ve sunucu istemciye roots isteği itemez; yukarıdaki 2025 dönemi yol aynen bu eski bağlantılar için kalır. Bunun yerine:
 
 - Açık kök (`--root`, `CAUSORYN_CONFIG.allowRoots`), güvenli cwd (`--allow-cwd`) veya Codex'in `_meta["codex/sandbox-state"]` durumu çalışma alanını bağladıysa roots hiç istenmez; `--root` hiçbir zaman sormaz. Codex sandbox durumundan, soru sormadan bağlanır.
-- Bağlı değilse ve istemci `roots` yeteneğini bildirdiyse sunucu, çalışma alanı gerektiren ilk araç çağrısı içinde bir kez sorar (çağrı içi girdi isteği); istemci cevabı verip çağrıyı yineler. Cevap aynı file-URI, kök güvenliği ve bağlama hattından geçer; ilk bağlama kalıcıdır, 64'ten fazla girişli cevap atılır, boş veya güvensiz bir cevap bu süreçte yeniden sorulmaz.
+- Bağlı değilse ve istemci `roots` yeteneğini bildirdiyse sunucu bir araç çağrısı içinde sorar (çağrı içi girdi isteği); istemci cevabı verip çağrıyı yineler. `causoryn_get_capabilities` dışındaki her araç sorar: o araç sabit sunucu verisi döndürür ve çalışma alanı gerektirmez (`causoryn_status` da sorar, çünkü hangi çalışma alanının bağlı olduğunu bildirir ve 2025 dönemi bir istemci el sıkışmasından sonra onu bağlı görür). Soru yalnızca ilk cevap uygulanana kadar tekrarlanır; aynı anda çalışan iki ilk çağrının her ikisine de sorulabilir. Cevap yalnızca sunucu sormuşsa ve ilk cevapsa uygulanır; sonraki veya istenmemiş bir cevap yok sayılır ve stderr'de bir kez bildirilir. Cevap aynı file-URI, kök güvenliği ve bağlama hattından geçer; ilk bağlama kalıcıdır, 64'ten fazla girişli cevap atılır, boş veya güvensiz bir cevap bu süreçte yeniden sorulmaz.
 - `roots` yeteneğini bildirmeyen bir istemciye hiç sorulmaz (`-32021` yoktur); mevcut yedek yolu veya "yetkili değil" envelope'u döner.
-- Roots yeteneği (Codex `sandbox-state` deneysel yeteneği dahil) iki dönemde de bildirilir.
+- Codex'in `sandbox-state` deneysel sunucu yeteneği iki dönemde de bildirilir.
 
 ### 3.5 Ignore keşfi ve akıllı `bin/` işleme
 

@@ -298,7 +298,7 @@ Hostlar arası parite, MCP tool şeması ve sözleşme düzeyinde tanımlanır; 
 
 Causoryn, tek bir stdio sürecinden her iki MCP protokol dönemine de yanıt verir (2025 dönemi `initialize`, 2026-07-28 `server/discover`). `agy`'nin hangi dönemi seçtiği doğrulanmadı ve bu sayfa dönemi seçmek için bir ayar belgelemez.
 
-2025 dönemi bağlantıda 2. bölümdeki roots bağlaması değişmez. 2026-07-28 bağlantısında sunucu roots isteği itemez ve `roots/list_changed` yoktur; workspace bağlı değilse ve istemci `roots` yeteneğini bildirirse Causoryn, workspace gerektiren ilk araç çağrısı içinde bir kez sorar ve cevap aynı file-URI, kök güvenliği ve bağlama hattından geçer ([CLI ve Konfigürasyon](../cli-and-configuration.md#34-dinamik-mcp-rootslist-bağlama)).
+2025 dönemi bağlantıda 2. bölümdeki roots bağlaması değişmez. 2026-07-28 bağlantısında sunucu roots isteği itemez ve `roots/list_changed` yoktur; workspace bağlı değilse ve istemci `roots` yeteneğini bildirirse Causoryn bir araç çağrısı içinde sorar (`causoryn_get_capabilities` dışındaki her araç, ilk cevap uygulanana kadar) ve cevap aynı file-URI, kök güvenliği ve bağlama hattından geçer ([CLI ve Konfigürasyon](../cli-and-configuration.md#34-dinamik-mcp-rootslist-bağlama)).
 
 **Doğrulama durumu.** NOT RUN: `agy`'nin bu build'e karşı protokol davranışı, çağrı içi bir roots isteğini cevaplayıp cevaplamadığı dahil. Yukarıda kayıtlı canlı oturumlar önceki build ile koşuldu.
 

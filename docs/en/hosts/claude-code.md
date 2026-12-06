@@ -294,7 +294,7 @@ Claude Code's v2 MCP client runtime is the default from v2.1.274 (from v2.1.232 
 
 Claude Code ignores any other value of `MCP_PROTOCOL_NEGOTIATION` and writes a warning to its debug log. These variables belong to Claude Code, not to Causoryn; the behaviour is taken from Claude Code's MCP and environment-variable documentation (read 2026-12-06).
 
-**Workspace roots on a 2026-07-28 connection.** The plugin and `setup` entries pass `--allow-cwd`, so a safe working directory binds without any roots request. If it does not and the client declares the `roots` capability, Causoryn asks once inside the first tool call that needs a workspace (details: [CLI and Configuration](../cli-and-configuration.md#34-dynamic-mcp-rootslist-binding)). Whether Claude Code declares `roots` on a 2026-07-28 connection has not been verified.
+**Workspace roots on a 2026-07-28 connection.** The plugin and `setup` entries pass `--allow-cwd`, so a safe working directory binds without any roots request. If it does not and the client declares the `roots` capability, Causoryn asks inside a tool call (any tool except `causoryn_get_capabilities`, until the first answer is applied; details: [CLI and Configuration](../cli-and-configuration.md#34-dynamic-mcp-rootslist-binding)). Whether Claude Code declares `roots` on a 2026-07-28 connection has not been verified.
 
 **Verification status.** NOT RUN: a live Claude Code session against this build in the default mode, with `MCP_PROTOCOL_NEGOTIATION=legacy` and with `MCP_SDK_GENERATION=v1`. The verification record above has no row for it; a row is added only after the run.
 
