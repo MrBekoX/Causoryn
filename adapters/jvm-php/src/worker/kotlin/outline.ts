@@ -18,6 +18,7 @@ import {
 import { readImport, readPackage } from "./imports.js";
 import { KotlinState } from "./state.js";
 import { dottedText, kidOfType, kids, nameOf } from "./shapes.js";
+import { prescanSupertypes } from "./prescan.js";
 import { maySpec } from "./tests.js";
 
 /** Longest identifier kept as a referenced name. */
@@ -159,6 +160,7 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
 export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): OutlineFile {
   const state = new KotlinState(file);
   const damaged = root.currentNode.hasError;
+  prescanSupertypes(root, limits, state);
   walkPreOrder(
     root,
     limits,

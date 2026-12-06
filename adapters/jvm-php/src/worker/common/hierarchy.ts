@@ -6,7 +6,7 @@ import type { ResponseBuilder } from "../facts.js";
 import { MAX_HERITAGE_HOPS, MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import { boundedName } from "../names.js";
 import type { HeritageDecl, OutlineFile, SymbolDecl } from "../types.js";
-import { edgeFact, externalRef } from "./edge-fact.js";
+import { INCOMPLETE_REASON, edgeFact, externalRef } from "./edge-fact.js";
 import { entryKey, NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** The direct supertypes of a type. */
@@ -35,6 +35,9 @@ const NO_CONSTRUCTORS: ConstructorLookup = { declared: false, matching: NO_SELEC
 /** Bound of the memo of member lookups; it is cleared when it is full. */
 const MAX_LOOKUP_CACHE = 100_000;
 
+/** Most types `hasOpenChain` looks at before it answers true. */
+const MAX_OPEN_CHAIN_SCAN = 512;
+
 function compareEntries(left: SymbolEntry, right: SymbolEntry): number {
   const a = entryKey(left);
   const b = entryKey(right);
@@ -46,6 +49,7 @@ export class Hierarchy {
   private readonly direct = new Map<string, Supertypes>();
   private readonly reachable = new Map<string, SymbolEntry[][]>();
   private readonly lookups = new Map<string, Selection>();
+  private readonly openChains = new Map<string, boolean>();
   private readonly constructorLookups = new Map<string, ConstructorLookup>();
   /** Heritage declarations of a file grouped by owner, built once per file, so a lookup does not scan the whole list. */
   private readonly heritageOfFile = new WeakMap<OutlineFile, Map<string, HeritageDecl[]>>();
@@ -123,6 +127,31 @@ export class Hierarchy {
       current = next;
     }
     return levels;
+  }
+
+  /**
+   * True when `start` or a supertype it reaches has a supertype outside the request, so a member
+   * that `start` inherits may in fact come from a nearer declaration that is not known. A scan of
+   * more than `MAX_OPEN_CHAIN_SCAN` types answers true.
+   */
+  hasOpenChain(start: SymbolEntry): boolean {
+    const key = entryKey(start);
+    const known = this.openChains.get(key);
+    if (known !== undefined) return known;
+    let open = false;
+    let scanned = 0;
+    scan: for (const level of this.levels(start, true)) {
+      for (const entry of level) {
+        scanned += 1;
+        if (scanned > MAX_OPEN_CHAIN_SCAN || this.supertypesOf(entry).external.length > 0) {
+          open = true;
+          break scan;
+        }
+      }
+    }
+    if (this.openChains.size >= MAX_LOOKUP_CACHE) this.openChains.clear();
+    this.openChains.set(key, open);
+    return open;
   }
 
   /** Names of the supertypes outside the request that `start` reaches, nearest first. */
@@ -240,15 +269,18 @@ export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder):
         const isInterface = target.symbol.kind === "Interface";
         const kind = decl.edge === "AUTO" ? (isInterface ? "IMPLEMENTS" : "INHERITS") : decl.edge;
         const guessed = decl.heuristic === true || (decl.edge === "AUTO" && !isInterface);
+        // A name bound through a wildcard import is the nearest only if no file that was not analyzed declares it nearer.
+        const unproven = index.settings.incomplete === true && resolved.byWildcard === true;
         const to = index.refOf(target);
         builder.addEdge(
-          edgeFact(kind, from, to, guessed ? "heuristic" : "verified", position, "declared supertype found in the request", {
-            ...(guessed
+          edgeFact(kind, from, to, guessed || unproven ? "heuristic" : "verified", position, "declared supertype found in the request", {
+            ...(guessed || unproven
               ? {
                   ambiguity: {
                     candidates: [target.symbol.qualifiedName],
-                    reason:
-                      decl.heuristic === true
+                    reason: !guessed
+                      ? INCOMPLETE_REASON
+                      : decl.heuristic === true
                         ? "the clause is only a delegation, not proof of the relation"
                         : "a bare supertype is assumed to be a class because the target is not an interface",
                   },

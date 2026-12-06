@@ -6,6 +6,9 @@ import type { Ambiguity, EdgeFact, EdgeKind, NodeRef, Resolution } from "../fact
 import { boundedName } from "../names.js";
 import type { OutlineFile } from "../types.js";
 
+/** Why a resolution is capped when the request is known to miss files. */
+export const INCOMPLETE_REASON = "the request is incomplete; a closer declaration may be in a file that was not analyzed";
+
 /** Where an edge is justified in the source. */
 export interface SourcePosition {
   readonly file: OutlineFile;

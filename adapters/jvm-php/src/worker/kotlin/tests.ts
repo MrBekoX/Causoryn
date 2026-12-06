@@ -120,29 +120,43 @@ export function annotationTest(
   return undefined;
 }
 
-/** Deepest chain of classes of one file followed while looking for a spec style. */
-const MAX_SPEC_HOPS = 8;
+/** Most types of one file looked at while following supertypes; past it the answer is `maybe`. */
+const MAX_SPEC_VISITS = 512;
+
+type Reach = "yes" | "maybe" | "no";
 
 /**
- * Whether the supertypes `names` lead to a Kotest spec style: `yes` when one of them is named like a
- * style, `no` when every one is a class of this file that does not lead to one, and `maybe` when one
- * is declared elsewhere (another file or a library), which only the request-wide hierarchy can settle.
- * A class of the file is only known once its declaration was walked; a later one counts as `maybe`.
+ * Whether the supertypes `names` of the class `root` lead to a Kotest spec style: `yes` when one of
+ * them is named like a style, `no` when every one is a class of this file that does not lead to one,
+ * and `maybe` when one is declared elsewhere (another file or a library), which only the request-wide
+ * hierarchy can settle. Each type of the file is looked at once, so a graph of any shape costs time
+ * linear in its size, and a cycle ends at the type already seen.
  */
-function reachesStyle(state: KotlinState, names: readonly string[], hops: number, seen: ReadonlySet<string>): "yes" | "maybe" | "no" {
-  let answer: "maybe" | "no" = "no";
-  for (const written of names) {
+function reachesStyle(state: KotlinState, root: string, names: readonly string[]): Reach {
+  let answer: Reach = "no";
+  const visited = new Set<string>([root]);
+  const pending = [...names];
+  for (let written = pending.pop(); written !== undefined; written = pending.pop()) {
     const simple = lastSegment(written);
     if (SPEC_STYLE_SET.has(simple)) return "yes";
+    if (visited.has(simple)) continue;
+    visited.add(simple);
     const local = state.typeSupers.get(simple);
-    if (local === undefined || local === null || hops >= MAX_SPEC_HOPS) {
+    if (local === undefined || local === null) {
       answer = "maybe";
       continue;
     }
-    if (seen.has(simple)) continue;
-    const found = reachesStyle(state, local, hops + 1, new Set([...seen, simple]));
-    if (found === "yes") return "yes";
-    if (found === "maybe") answer = "maybe";
+    const known = state.specReach.get(simple);
+    if (known === "yes") return "yes";
+    if (known !== undefined) {
+      if (known === "maybe") answer = "maybe";
+      continue;
+    }
+    if (visited.size > MAX_SPEC_VISITS) {
+      answer = "maybe";
+      continue;
+    }
+    pending.push(...local);
   }
   return answer;
 }
@@ -151,11 +165,17 @@ function reachesStyle(state: KotlinState, names: readonly string[], hops: number
  * True when a class may be a Kotest spec: it is a class with a supertype that is a spec style, or may
  * lead to one. A class whose supertypes are all classes of this file that lead to no style is not one,
  * so a builder-shaped call in its `init` block or constructor lambda stays an ordinary call. A class
- * with a supertype of another file stays a candidate; the request-wide hierarchy accepts or drops its
- * tests later.
+ * with a supertype of another file or a library stays a candidate; the request-wide hierarchy accepts
+ * or drops its tests later. The supertypes of the whole file are known before the walk, so the answer
+ * does not depend on the order of the declarations.
  */
 export function maySpec(state: KotlinState, type: TypeScope): boolean {
-  return type.keyword === "class" && type.superNames.length > 0 && reachesStyle(state, type.superNames, 0, new Set([type.name])) !== "no";
+  if (type.keyword !== "class" || type.superNames.length === 0) return false;
+  const answer = reachesStyle(state, type.name, type.superNames);
+  // A name shared by two types of the file has no single answer.
+  const own = state.typeSupers.get(type.name);
+  if (own !== undefined && own !== null) state.specReach.set(type.name, answer);
+  return answer !== "no";
 }
 
 function specClassification(state: KotlinState, type: TypeScope): "verified" | "heuristic" {

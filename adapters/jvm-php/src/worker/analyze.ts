@@ -331,7 +331,9 @@ export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext)
     if (result.aborted === true && abortedPath === undefined) abortedPath = file.path;
     outlines.push(result.outline ?? emptyOutline(file, support.language));
   }
-  assembleFacts(outlines, settingsOf(support), builder);
+  // A file the host withheld or the worker skipped is invisible: a resolution that rests on the absence of a closer declaration is not proven.
+  const incomplete = request.incomplete === true || request.skipPaths.size > 0;
+  assembleFacts(outlines, { ...settingsOf(support), ...(incomplete ? { incomplete: true } : {}) }, builder);
   if (builder.wasStopped) {
     for (const outline of outlines) {
       if (unfinished.has(outline.path) || !hasFacts(outline)) continue;

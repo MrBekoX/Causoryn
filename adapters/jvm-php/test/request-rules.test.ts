@@ -181,3 +181,86 @@ describe("a file that breaks a worker rule is not sent", () => {
     expect(result.nodes).toHaveLength(61);
   });
 });
+
+/** A stub that reports what it received: the paths and the value of the `incomplete` field. */
+const ECHO_STUB = `
+respond({
+  id: req.id,
+  protocolVersion: "1",
+  status: "ready",
+  worker: { analyzerId: language + "-worker", analyzerVersion: "0.1.0" },
+  capabilities: { astParse: true, symbolResolution: true, containsEdges: true, callEdges: true, importEdges: true, routeDetection: "stub", frameworkLinkers: false },
+  coverageRatio: 1,
+  unsupportedConstructs: [],
+  warnings: ["incomplete=" + ("incomplete" in req ? JSON.stringify(req.incomplete) : "absent"), "keys=" + Object.keys(req).sort().join(",")],
+  diagnostics: [],
+  nodes: fileNodes(req),
+  edges: [],
+  evidence: [],
+});
+`;
+
+describe("the request says when files were withheld", () => {
+  it("sends incomplete: true when at least one file was withheld", async () => {
+    const result = await analyzePhpWorkspace({
+      workspaceId: "ws",
+      files: [
+        { path: "src/Shop/helpers​.php", content: "<?php namespace Shop; function format($x) { return $x; }\n" },
+        { path: "src/global.php", content: "<?php function format($x) { return 'g'; }\n" },
+      ],
+      options: { workerPath: writeStubWorker(ECHO_STUB) },
+    });
+    expect(result.warnings).toContain("incomplete=true");
+  });
+
+  it("an oversized file is a withheld file too", async () => {
+    const result = await analyzePhpWorkspace({
+      workspaceId: "ws",
+      files: [
+        { path: "src/Big.php", content: `<?php // ${"x".repeat(2_000_000)}` },
+        { path: "src/Small.php", content: "<?php class Small {}\n" },
+      ],
+      options: { workerPath: writeStubWorker(ECHO_STUB) },
+    });
+    expect(result.warnings).toContain("incomplete=true");
+  });
+
+  it("leaves the field out when every file was sent", async () => {
+    const result = await analyzePhpWorkspace({
+      workspaceId: "ws",
+      files: [{ path: "src/Small.php", content: "<?php class Small {}\n" }],
+      options: { workerPath: writeStubWorker(ECHO_STUB) },
+    });
+    expect(result.warnings).toContain("incomplete=absent");
+    expect(result.warnings.join("\n")).not.toContain("incomplete,");
+  });
+});
+
+describe("a withheld file is never reported as an analyzed fact", () => {
+  it("adds one diagnostic that names no file, so the language stays out of the per-file cache", async () => {
+    const result = await analyzeJavaWorkspace({
+      workspaceId: "ws",
+      files: [
+        { path: "src/A.java", content: "class A {}\n" },
+        { path: "src/Note​.java", content: "class Note {}\n" },
+        { path: "src/Other​.java", content: "class Other {}\n" },
+      ],
+      options: { workerPath: writeStubWorker(STRICT_STUB) },
+    });
+    expect(result.state).toBe("partial");
+    const withheld = result.diagnostics.filter((diagnostic) => diagnostic.code === "FILES_NOT_SENT");
+    expect(withheld).toHaveLength(1);
+    expect(withheld[0]?.relativePath).toBe("");
+    expect(withheld[0]?.message).toContain("2 files were not sent to the Java worker");
+    expect(withheld[0]?.message).not.toContain("​");
+  });
+
+  it("adds no such diagnostic when every file was sent", async () => {
+    const result = await analyzeJavaWorkspace({
+      workspaceId: "ws",
+      files: [{ path: "src/A.java", content: "class A {}\n" }],
+      options: { workerPath: writeStubWorker(STRICT_STUB) },
+    });
+    expect(result.diagnostics.filter((diagnostic) => diagnostic.code === "FILES_NOT_SENT")).toEqual([]);
+  });
+});

@@ -19,6 +19,7 @@
  */
 import {
   DomainError,
+  type AdapterDiagnostic,
   sha256Hex,
   utf8Encode,
   type TreeSitterAdapterPort,
@@ -123,6 +124,26 @@ function planSend(language: TreeSitterLanguage, entries: readonly SourceEntry[])
   return { sendable, withheld, warnings };
 }
 
+/**
+ * One diagnostic that names no file when files were withheld. A withheld file keeps its File node,
+ * but it was never analyzed: its facts must not be cached as if it had been. A diagnostic without
+ * a path keeps the whole language out of the per-file fact cache, so the next incremental run
+ * analyzes the language again and reports the gap again.
+ */
+function withheldDiagnostics(language: TreeSitterLanguage, count: number): AdapterDiagnostic[] {
+  if (count === 0) return [];
+  const label = LANGUAGE_LABEL[language];
+  const files = count === 1 ? "1 file was" : `${String(count)} files were`;
+  return [
+    {
+      relativePath: "",
+      code: "FILES_NOT_SENT",
+      message: `${files} not sent to the ${label} worker (the warnings give the reason); the ${label} facts are partial`,
+      line: 0,
+    },
+  ];
+}
+
 function fileNode(language: TreeSitterLanguage, entry: SourceEntry): SnapshotNodeInput {
   return {
     kind: "File",
@@ -218,6 +239,9 @@ export async function analyzeTreeSitterWorkspace(
         language,
         files: entries.map((entry) => ({ path: entry.relativePath, content: entry.content })),
         ...(skipPaths.length > 0 ? { skipPaths } : {}),
+        // The worker cannot see the withheld files; it caps every resolution that rests on the
+        // absence of a closer candidate when the request is incomplete.
+        ...(plan.withheld.length > 0 ? { incomplete: true } : {}),
         deadlineMs: requestDeadlineMs(timeoutMs),
       },
       requestTimeoutMs: timeoutMs,
@@ -249,7 +273,7 @@ export async function analyzeTreeSitterWorkspace(
         capabilities: mapped.capabilities,
         unsupportedConstructs: mapped.unsupportedConstructs,
         warnings: [...mapped.workerWarnings, ...restarted.notes, ...skipped, ...plan.warnings],
-        diagnostics: mapped.diagnostics,
+        diagnostics: [...mapped.diagnostics, ...withheldDiagnostics(language, plan.withheld.length)],
         nodes: [...mapped.nodes, ...plan.withheld.map((entry) => fileNode(language, entry))],
         edges: mapped.edges,
         evidence: mapped.evidence,

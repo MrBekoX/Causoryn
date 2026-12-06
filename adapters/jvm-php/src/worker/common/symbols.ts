@@ -23,6 +23,11 @@ export interface ResolverSettings {
   readonly bareCallsReachMembers?: boolean;
   /** True when a constructor is inherited by the subtypes (PHP `__construct`); Java and Kotlin constructors are not. Absent means false. */
   readonly inheritedConstructors?: boolean;
+  /**
+   * True when the request is known to miss files (the host withheld some, or some were skipped): a
+   * resolution whose proof is the absence of a closer declaration is then capped at `heuristic`. Absent means false.
+   */
+  readonly incomplete?: boolean;
 }
 
 /** A declaration together with the file it is in. */
@@ -34,7 +39,13 @@ export interface SymbolEntry {
 /** What a type name written in a file stands for. */
 export type TypeResolution =
   /** A type declared in the request; `others` lists more declarations with the same qualified name. */
-  | { readonly kind: "inset"; readonly entry: SymbolEntry; readonly others: readonly SymbolEntry[] }
+  | {
+      readonly kind: "inset";
+      readonly entry: SymbolEntry;
+      readonly others: readonly SymbolEntry[];
+      /** True when the name was bound through a wildcard import: a declaration of the same name in a file that was not analyzed would win. */
+      readonly byWildcard?: true;
+    }
   /** A type outside the request. `established` is true when an import names it. */
   | { readonly kind: "external"; readonly name: string; readonly established: boolean };
 
@@ -120,8 +131,8 @@ export class SymbolIndex {
   private readonly scopes = new Map<string, FileScope>();
   private readonly testKeys = new Set<string>();
   private readonly outlines = new Map<string, OutlineFile>();
-  /** Per namespace, the files that declare a top-level name; built on the first question about the namespace. */
-  private readonly topLevelByNamespace = new Map<string, Map<string, OutlineFile[]>>();
+  /** Per namespace and name, the files that declare that top-level name in that namespace; built on the first question. */
+  private topLevelByNamespace: Map<string, Map<string, OutlineFile[]>> | undefined;
 
   constructor(
     files: readonly OutlineFile[],
@@ -230,21 +241,33 @@ export class SymbolIndex {
   }
 
   /**
-   * Files of `namespace` that declare a top-level name `name` without it being a node of that exact
+   * Files that declare, in `namespace`, a top-level name `name` without it being a node of that exact
    * qualified name: an extension function (named by its receiver), a property, a constant or a type alias.
+   * A declaration counts for its own namespace (`symbol.namespace`, which a later namespace block of a
+   * PHP file overrides), not for the first namespace of its file.
    */
   filesDeclaringTopLevel(namespace: string, name: string): readonly OutlineFile[] {
-    let table = this.topLevelByNamespace.get(namespace);
-    if (table === undefined) {
-      table = new Map();
-      for (const file of this.namespaces.get(namespace) ?? []) {
-        const names = new Set<string>(file.topLevelNames ?? []);
-        for (const symbol of file.symbols) if (symbol.parent === undefined) names.add(symbol.name);
-        for (const each of names) push(table, each, file);
+    this.topLevelByNamespace ??= this.buildTopLevelTable();
+    return this.topLevelByNamespace.get(namespace)?.get(name) ?? [];
+  }
+
+  private buildTopLevelTable(): Map<string, Map<string, OutlineFile[]>> {
+    const table = new Map<string, Map<string, OutlineFile[]>>();
+    const add = (namespace: string, name: string, file: OutlineFile): void => {
+      let names = table.get(namespace);
+      if (names === undefined) {
+        names = new Map();
+        table.set(namespace, names);
       }
-      this.topLevelByNamespace.set(namespace, table);
+      const files = names.get(name);
+      if (files === undefined) names.set(name, [file]);
+      else if (files[files.length - 1] !== file) files.push(file);
+    };
+    for (const file of this.files) {
+      for (const name of file.topLevelNames ?? []) add(file.namespace, name, file);
+      for (const symbol of file.symbols) if (symbol.parent === undefined) add(symbol.namespace ?? file.namespace, symbol.name, file);
     }
-    return table.get(name) ?? [];
+    return table;
   }
 
   /** True when some file declares `namespace` or a namespace below it. */
@@ -359,11 +382,11 @@ export class SymbolIndex {
     if (sameNamespace !== undefined) return sameNamespace;
     for (const decl of scope.wildcards) {
       const resolved = this.typeAt(`${decl.target}${separator}${name}`);
-      if (resolved !== undefined) return resolved;
+      if (resolved?.kind === "inset") return { ...resolved, byWildcard: true };
     }
     for (const decl of scope.staticWildcards) {
       const resolved = this.typeAt(`${decl.target}.${name}`);
-      if (resolved !== undefined) return resolved;
+      if (resolved?.kind === "inset") return { ...resolved, byWildcard: true };
     }
     if (separator === ".") {
       const qualified = this.typeAt(name);

@@ -34,12 +34,17 @@ export interface AnalyzeRequest {
   /** The files in path order, each with the SHA-256 of its UTF-8 content. */
   readonly files: readonly SourceFile[];
   readonly skipPaths: ReadonlySet<string>;
+  /**
+   * True when the host withheld some files of the language from the request (a path that breaks the
+   * per-file rules, a file that is too large). Absent means false; only the boolean `true` is accepted.
+   */
+  readonly incomplete?: true;
   readonly maxNodes: number;
   /** Time allowance in milliseconds from the receipt of the request; absent when the host set none. */
   readonly deadlineMs?: number;
 }
 
-const REQUEST_KEYS = new Set(["id", "type", "protocolVersion", "language", "files", "skipPaths", "maxNodes", "deadlineMs"]);
+const REQUEST_KEYS = new Set(["id", "type", "protocolVersion", "language", "files", "skipPaths", "incomplete", "maxNodes", "deadlineMs"]);
 const FILE_KEYS = new Set(["path", "content"]);
 /** In Unicode mode only an unpaired surrogate is a `Surrogate` code point. */
 const LONE_SURROGATE_PATTERN = /\p{Surrogate}/u;
@@ -127,6 +132,13 @@ function validateFiles(value: unknown, id: string | number | null): SourceFile[]
   return files.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
 }
 
+/** The `incomplete` flag of a request: absent, or the boolean `true` (every other value, `false` and `null` included, is rejected). */
+function validateIncomplete(value: Record<string, unknown>, id: string | number): true | undefined {
+  if (!("incomplete" in value)) return undefined;
+  if (value["incomplete"] !== true) throw new RequestError("INVALID_ARGUMENT", "incomplete must be the boolean true when present", id);
+  return true;
+}
+
 /** The `deadlineMs` of a request: absent, or an integer from `MIN_DEADLINE_MS` to `MAX_DEADLINE_MS` (null is not absent). */
 function validateDeadline(value: Record<string, unknown>, id: string | number): number | undefined {
   if (!("deadlineMs" in value)) return undefined;
@@ -163,6 +175,7 @@ export function validateRequest(value: unknown, processLanguage: TreeSitterLangu
     throw new RequestError("INVALID_ARGUMENT", `maxNodes must be an integer from 1 to ${MAX_RESPONSE_NODES}`, echo);
   }
   const deadlineMs = validateDeadline(value, echo);
+  const incomplete = validateIncomplete(value, echo);
   const files = validateFiles(value["files"], echo);
   const known = new Set(files.map((file) => file.path));
   const skip = value["skipPaths"] ?? [];
@@ -172,5 +185,12 @@ export function validateRequest(value: unknown, processLanguage: TreeSitterLangu
       throw new RequestError("INVALID_ARGUMENT", "every skipPaths entry must be a path of the request", echo);
     }
   }
-  return { id: echo, files, skipPaths: new Set(skip as string[]), maxNodes, ...(deadlineMs === undefined ? {} : { deadlineMs }) };
+  return {
+    id: echo,
+    files,
+    skipPaths: new Set(skip as string[]),
+    ...(incomplete === undefined ? {} : { incomplete }),
+    maxNodes,
+    ...(deadlineMs === undefined ? {} : { deadlineMs }),
+  };
 }
