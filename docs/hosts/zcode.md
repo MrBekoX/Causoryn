@@ -182,8 +182,8 @@ Profiller virgülle birleştirilir (`wiki,history`). Öncelik `--tool-profile` >
 Kaynak checkout'tan test eden katkıcılar için `integrations/zcode/`, yerel bir geliştirme pazaryeri (`integrations/zcode/.claude-plugin/marketplace.json` içinde `causoryn-dev`, plugin kaynağı `./causoryn`) ve tek yönlendirme skill'i `skills/map-system/SKILL.md` ile gelen `integrations/zcode/causoryn/.zcode-plugin/plugin.json` eklenti fikstürünü sağlar.
 
 ```bash
-# Deterministik bundle'ı derle: bundle-manifest.json (36 girdi) + mcp-server.mjs +
-# index-worker.mjs + mcp-server.mjs.LEGAL.txt + vendored node_modules/better-sqlite3/
+# Deterministik bundle'ı derle: bundle-manifest.json (41 girdi) + mcp-server.mjs +
+# index-worker.mjs + tree-sitter-worker.mjs + tree-sitter/ + mcp-server.mjs.LEGAL.txt + vendored node_modules/better-sqlite3/
 npm run build:bundle --workspace packages/mcp-server
 ```
 

@@ -151,7 +151,7 @@ npx tsc -p tsconfig.typecheck.json --noEmit
 ## Related Pages
 
 - [Architecture Overview](architecture.md) — package map, dependency rules, and bundle layout
-- [5-Language Analyzers](language-analyzers.md) — sidecar protocol, quotas, and fallbacks
+- [8-Language Analyzers](language-analyzers.md) — sidecar protocol, quotas, and fallbacks
 - [MCP Tool Contracts](tool-contracts.md) — tool catalog, envelope, and error codes
 - [Host Compatibility Matrix](compatibility-matrix.md) · [Implementation Status](implementation-status.md)
 - [SECURITY.md](../../SECURITY.md) — security policy and vulnerability reporting

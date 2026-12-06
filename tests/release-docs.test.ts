@@ -644,7 +644,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
-  it("docs/architecture.md: 5 dil adapter'ı, 4 native sidecar, 18 npm workspace paketi, 17 tsconfig referansı, sidecar-ipc, packages/causoryn ve secret-scan kapısıyla senkron; bayat ifadeler yok", () => {
+  it("docs/architecture.md: 8 dil için 6 adapter paketi, 5 native sidecar, 19 npm workspace paketi, 18 tsconfig referansı, sidecar-ipc, packages/causoryn ve secret-scan kapısıyla senkron; bayat ifadeler yok", () => {
     const text = readDoc("architecture");
     for (const adapter of [
       "`adapters/typescript`",
@@ -652,6 +652,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
       "`adapters/python`",
       "`adapters/go`",
       "`adapters/rust`",
+      "`adapters/jvm-php`",
     ]) {
       expect(text).toContain(adapter);
     }
@@ -660,6 +661,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
       "`native/python-worker`",
       "`native/go-worker`",
       "`native/rust-worker`",
+      "`native/tree-sitter-worker`",
     ]) {
       expect(text).toContain(sidecar);
     }
@@ -671,9 +673,9 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     const tsconfig = JSON.parse(readFileSync(TSCONFIG_PATH, "utf8")) as {
       references?: Array<{ path?: string }>;
     };
-    expect(tsconfig.references).toHaveLength(17);
-    expect(text).toMatch(/\b18\b[^\n]*workspace paket/i);
-    expect(text).toMatch(/tsconfig\.json[^\n]*\b17\b[^\n]*refer/i);
+    expect(tsconfig.references).toHaveLength(18);
+    expect(text).toMatch(/\b19\b[^\n]*workspace paket/i);
+    expect(text).toMatch(/tsconfig\.json[^\n]*\b18\b[^\n]*refer/i);
 
     const rootPkg = JSON.parse(readFileSync(DOC_PATHS.rootPkg, "utf8")) as {
       scripts?: Record<string, string>;
@@ -963,7 +965,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     expect(text.slice(relatedIdx)).toContain("`integrations/antigravity/causoryn/README.md`");
   });
 
-  it("TR / EN tam dokümantasyon paritesi: 17 TR dokümanın her birinin docs/en/ karşılığı mevcut, kırık yerel markdown linki yok, EN tool-contracts 29 aracı ve EN security-pass/benchmarks pinli hashleri taşır", async () => {
+  it("TR / EN tam dokümantasyon paritesi: 18 TR dokümanın her birinin docs/en/ karşılığı mevcut, kırık yerel markdown linki yok, EN tool-contracts 29 aracı ve EN security-pass/benchmarks pinli hashleri taşır", async () => {
     const bilingualPairs: ReadonlyArray<readonly [string, string]> = [
       ["docs/README.md", "docs/en/README.md"],
       ["docs/prompting-and-architecture-portals.md", "docs/en/prompting-and-architecture-portals.md"],
@@ -978,6 +980,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
       ["docs/implementation-status.md", "docs/en/implementation-status.md"],
       ["docs/BACKLOG.md", "docs/en/BACKLOG.md"],
       ["docs/adr/ADR-002-no-llm.md", "docs/en/adr/ADR-002-no-llm.md"],
+      ["docs/adr/ADR-015-tree-sitter-wasm-languages.md", "docs/en/adr/ADR-015-tree-sitter-wasm-languages.md"],
       ["docs/hosts/claude-code.md", "docs/en/hosts/claude-code.md"],
       ["docs/hosts/codex.md", "docs/en/hosts/codex.md"],
       ["docs/hosts/antigravity.md", "docs/en/hosts/antigravity.md"],
@@ -1334,9 +1337,12 @@ describe("Wave 3 Track 3B: Jargon-free public English docs, 5-minute tutorial & 
     for (const filePath of publicEnglishFiles) {
       const rel = path.relative(REPO_ROOT, filePath).replace(/\\/g, "/");
       const raw = readFileSync(filePath, "utf8");
-      // Preserve valid relative/URL links pointing to the file `adr/ADR-002-no-llm.md`
-      // without flagging the literal filename inside URLs or markdown link targets.
-      const proseForScan = raw.replace(/(?:docs\/en\/)?(?:adr\/)?ADR-002-no-llm\.md/g, "no-llm-policy.md");
+      // Preserve valid relative/URL links pointing to the decision-record files
+      // `adr/ADR-002-no-llm.md` and `adr/ADR-015-tree-sitter-wasm-languages.md` without flagging the
+      // literal filename inside URLs or markdown link targets.
+      const proseForScan = raw
+        .replace(/(?:docs\/en\/)?(?:adr\/)?ADR-002-no-llm\.md/g, "no-llm-policy.md")
+        .replace(/(?:docs\/en\/)?(?:adr\/)?ADR-015-tree-sitter-wasm-languages\.md/g, "tree-sitter-wasm-languages.md");
       for (const { label, re } of forbiddenPatterns) {
         expect(proseForScan, `${rel} contains forbidden internal jargon: ${label}`).not.toMatch(re);
       }
@@ -1863,5 +1869,239 @@ describe("Bayat sürüm/durum satırları 0.5.3 gerçeğiyle senkron (TR + EN)",
       ["`macos-26-intel`", "`macos-26`", "`agy` 1.5.20", "\n### Documentation\n", "0.4.0"],
       "CHANGELOG [Unreleased]",
     );
+  });
+});
+
+/**
+ * Java, Kotlin ve PHP (web-tree-sitter): dokümanlardaki dil satırları, iddia cümleleri ve sayımlar.
+ * Her iddia TR ve EN dokümanda birlikte aranır; iki dil birbirinden ayrışamaz.
+ */
+describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümleleri ve sayımlar (TR + EN)", () => {
+  const docRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const read = (rel: string): string => readFileSync(path.join(docRoot, ...rel.split("/")), "utf8");
+  const pair = (rel: string): ReadonlyArray<readonly [string, string]> => [
+    [rel, read(rel)],
+    [`docs/en/${rel.slice("docs/".length)}`, read(`docs/en/${rel.slice("docs/".length)}`)],
+  ];
+  const tableRow = (text: string, needle: string): string | undefined =>
+    text.split("\n").find((line) => line.startsWith("|") && line.includes(needle));
+
+  it("language-analyzers: üç dil satırı, çalışma modeli ve sidecar'sız yerleşik worker", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      for (const [id, grammar, framework] of [
+        ["java-worker", "tree-sitter-java", "junit5"],
+        ["kotlin-worker", "tree-sitter-kotlin", "kotest"],
+        ["php-worker", "tree-sitter-php", "phpunit"],
+      ] as const) {
+        const row = tableRow(text, `\`${id}\``);
+        expect(row, `${rel}: ${id} yetenek satırı`).toBeTruthy();
+        expect(row, `${rel}: ${id} sürümü`).toContain("`0.1.0`");
+        expect(row, `${rel}: ${id} çalışma modeli`).toContain("adapters/jvm-php");
+        expect(row, `${rel}: ${id} test çerçevesi`).toContain(framework);
+        expect(text, `${rel}: ${grammar}`).toContain(grammar);
+      }
+      expect(tableRow(text, "`java-worker`"), rel).toContain("Spring");
+      expect(tableRow(text, "`java-worker`"), rel).toContain("JAX-RS");
+      expect(tableRow(text, "`kotlin-worker`"), rel).toContain("Ktor");
+      expect(tableRow(text, "`php-worker`"), rel).toContain("Laravel");
+      expect(tableRow(text, "`php-worker`"), rel).toContain("Symfony");
+      for (const token of ["web-tree-sitter", "0.27.2", "native/tree-sitter-worker", "--permission"]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+    }
+  });
+
+  it("language-analyzers: zaman korumaları, kota formülleri, belirlilik notu ve V8 bayrakları", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      for (const token of [
+        "`max(30 s, 20 s + bytes / 64 KiB per s)`",
+        "`max(T/2, T - max(5 s, 20 % of T))`",
+        "`5,000 ms + bytes / 64`",
+        "`10,000 + bytes / 16`",
+        "PARSE_TIME_EXCEEDED",
+        "REQUEST_DEADLINE_EXCEEDED",
+        "PARSE_BUDGET_EXCEEDED",
+        "GRAMMAR_INTEGRITY_FAILED",
+        "RESPONSE_TRUNCATED",
+        "--liftoff-only",
+        "--max-semi-space-size=8",
+        "--max-semi-space-size=4",
+        "204",
+        "272",
+        "195",
+        "709",
+      ]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+    }
+  });
+
+  it("language-analyzers: desteklenmeyenler (Route::resource, Ktor ROUTES_TO, *.gradle.kts) ve parmak izi blokları", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      for (const token of [
+        "Route::resource",
+        "apiResource",
+        "*.gradle.kts",
+        "unsupportedConstructs",
+        "javastate=",
+        "kotlinstate=",
+        "phpstate=",
+        "javaopts=",
+        "modules2",
+        "derive=contracts2+modules2",
+        "pom.xml",
+        "composer.json",
+      ]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+      expect(text, `${rel}: eski modules1 parmak izi örneği kalmamalı`).not.toContain("derive=contracts2+modules1");
+    }
+  });
+
+  it("architecture: 6 adapter paketi, 5 native sidecar, 19 workspace paketi, 18 tsconfig referansı (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/architecture.md")) {
+      expect(text, `${rel}: adapters/jvm-php`).toContain("`adapters/jvm-php`");
+      expect(text, `${rel}: native/tree-sitter-worker`).toContain("`native/tree-sitter-worker`");
+      expect(text, `${rel}: 41 girdili manifest`).toMatch(/\*\*41[- ](?:kayıtlı|entry)\*\*/);
+      expect(text, `${rel}: eski 36 girdili manifest kalmamalı`).not.toMatch(/\b36[- ](?:kayıtlı|entry|girdi)/);
+    }
+    const en = read("docs/en/architecture.md");
+    expect(en).toMatch(/\b19\b[^\n]*workspace package/i);
+    expect(en).toMatch(/tsconfig\.json[^\n]*\b18\b[^\n]*reference/i);
+    expect(en).toMatch(/\b5\b[^\n]*native/i);
+  });
+
+  it("bundle manifest girdi sayısı 41: belgeler ve (varsa) gerçek dist/bundle-manifest.json aynı sayıyı söyler", () => {
+    const current: ReadonlyArray<readonly [string, RegExp]> = [
+      ["docs/compatibility-matrix.md", /\b41 dosya\b/],
+      ["docs/en/compatibility-matrix.md", /\b41 files\b/],
+      ["docs/adr/ADR-002-no-llm.md", /\b41\b/],
+      ["docs/en/adr/ADR-002-no-llm.md", /\b41\b/],
+      ["docs/hosts/claude-code.md", /\b41 girdili\b/],
+      ["docs/en/hosts/claude-code.md", /\b41-entry\b/],
+      ["docs/hosts/codex.md", /\b41 girdili\b/],
+      ["docs/en/hosts/codex.md", /\b41-entry\b/],
+    ];
+    for (const [rel, re] of current) {
+      expect(read(rel), `${rel}: 41 girdili manifest`).toMatch(re);
+      expect(read(rel), `${rel}: eski 36 girdili manifest kalmamalı`).not.toMatch(
+        /\b36[- ](?:girdili|girdi|kayıtlı|entry|files|dosya)\b/,
+      );
+    }
+    for (const rel of ["docs/hosts/zcode.md", "docs/hosts/antigravity.md", "docs/en/hosts/zcode.md", "docs/en/hosts/antigravity.md"]) {
+      expect(read(rel), `${rel}: eski 36 girdili manifest kalmamalı`).not.toMatch(
+        /\b36[- ](?:girdili|girdi|kayıtlı|entry|files|dosya|SHA-256 entries)\b/,
+      );
+    }
+    const manifestPath = path.join(docRoot, "packages", "mcp-server", "dist", "bundle-manifest.json");
+    if (existsSync(manifestPath)) {
+      let count: number | undefined;
+      try {
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { files?: Record<string, string> };
+        count = Object.keys(manifest.files ?? {}).length;
+      } catch {
+        count = undefined; // yarım yazılmış manifest (koşut derleme): sayım atlanır
+      }
+      if (count !== undefined) expect(count).toBe(41);
+    }
+  });
+
+  it("benchmarks: ölçülen bellek zirveleri ve zamanlamanın %50 oynadığı, belleğin kararlı olduğu cümlesi (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/benchmarks.md")) {
+      for (const token of ["204", "272", "195", "709", "583", "116", "--liftoff-only"]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+      expect(text, `${rel}: %50 zamanlama oynaklığı`).toMatch(/(?:50 %|%50|50 percent|50%)/);
+    }
+  });
+
+  it("compatibility-matrix: Java/Kotlin/PHP için canlı host satırı eklenmedi (canlı dört-host koşusu NOT RUN)", () => {
+    for (const [rel, text] of pair("docs/compatibility-matrix.md")) {
+      expect(text, `${rel}: canlı host satırı Java/Kotlin/PHP iddia etmemeli`).not.toMatch(/\|[^\n]*\b(?:Java|Kotlin|PHP)\b[^\n]*\|[^\n]*\b(?:PASS|Verified|Doğrulandı)\b/);
+    }
+  });
+
+  it("ADR-015: karar, alternatifler ve artık riskler TR ve EN çiftinde var; yerel imza doğrulaması iddia edilmez", () => {
+    const tr = read("docs/adr/ADR-015-tree-sitter-wasm-languages.md");
+    const en = read("docs/en/adr/ADR-015-tree-sitter-wasm-languages.md");
+    for (const [rel, text] of [
+      ["TR", tr],
+      ["EN", en],
+    ] as const) {
+      for (const token of [
+        "web-tree-sitter",
+        "0.27.2",
+        "tree-sitter-java",
+        "0.23.5",
+        "tree-sitter-kotlin",
+        "1.1.0",
+        "tree-sitter-php",
+        "0.25.2",
+        "adapters/jvm-php",
+        "--permission",
+        "grammars.lock.json",
+        "4fdeac4c",
+        "7009d694",
+        "48127939",
+      ]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+    }
+    expect(tr).toContain("## Karar");
+    expect(tr).toContain("## Değerlendirilen Alternatifler");
+    expect(tr).toContain("## Artık Riskler");
+    expect(en).toContain("## Decision");
+    expect(en).toContain("## Alternatives Considered");
+    expect(en).toContain("## Residual Risks");
+    expect(tr).toMatch(/imzalar[^\n]*yerel(?:de)?[^\n]*doğrulanma/i);
+    expect(en).toMatch(/signatures[^\n]*not verified locally/i);
+    expect(en).toMatch(/seat belt/i);
+    expect(read("docs/en/README.md")).toContain("adr/ADR-015-tree-sitter-wasm-languages.md");
+    expect(read("docs/README.md")).toContain("adr/ADR-015-tree-sitter-wasm-languages.md");
+  });
+
+  it("README ve doküman merkezleri: dil listeleri Java, Kotlin ve PHP'yi içerir; '5 dil' ifadesi kalmaz", () => {
+    for (const rel of ["README.md", "docs/README.md", "docs/en/README.md", "packages/causoryn/README.md", "adapters/jvm-php/README.md"]) {
+      const text = read(rel);
+      for (const language of ["Java", "Kotlin", "PHP"]) {
+        expect(text, `${rel}: ${language}`).toContain(language);
+      }
+    }
+    for (const rel of ["README.md", "docs/README.md", "docs/en/README.md", "packages/causoryn/README.md"]) {
+      expect(read(rel), `${rel}: eski 5 dil başlığı`).not.toMatch(/5-Dil Analiz|5-Language Analyzers/);
+    }
+    for (const rel of ["integrations/zcode/causoryn/skills/map-system/SKILL.md"]) {
+      expect(read(rel), `${rel}: dil listesi`).toMatch(/Java[^\n]*Kotlin[^\n]*PHP/);
+    }
+  });
+
+  it("CHANGELOG [Unreleased]: Java/Kotlin/PHP girişi sınırları, determinizm notunu, ölçümleri ve NOT RUN kalemlerini içerir", () => {
+    const text = read("CHANGELOG.md");
+    const start = text.indexOf("## [Unreleased]");
+    const end = text.indexOf("## [0.5.3]");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const unreleased = text.slice(start, end);
+    for (const token of [
+      "Java",
+      "Kotlin",
+      "PHP",
+      "web-tree-sitter",
+      "PARSE_TIME_EXCEEDED",
+      "REQUEST_DEADLINE_EXCEEDED",
+      "byte-identical",
+      "Route::resource",
+      "NOT RUN",
+      "Apple Silicon",
+      "709",
+    ]) {
+      expect(unreleased, `CHANGELOG [Unreleased]: ${token}`).toContain(token);
+    }
+  });
+
+  it("fixture'lar: Java, Kotlin ve PHP örnek uygulamaları README ile birlikte repoda", () => {
+    for (const dir of ["fixture-java-app", "fixture-kotlin-app", "fixture-php-app"]) {
+      expect(existsSync(path.join(docRoot, "examples", dir, "README.md")), dir).toBe(true);
+    }
   });
 });

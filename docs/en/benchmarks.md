@@ -174,6 +174,24 @@ The figures in this subsection come from an **independent verification run on th
 
 Re-running `node scripts/bench/real-repo-eval.mjs --json <out>` produces these breakdowns (`selfRepo.edgeBreakdown`) for the tarball under test.
 
+## Java, Kotlin and PHP analyzer (tree-sitter worker)
+
+This section records values measured on 2026-12-06 on Windows 11 x64 with Node 24.16 and generated synthetic source. Linux and macOS timings were not measured (`NOT RUN`), and no Apple Silicon run has been made. Timings vary by about 50 % between runs (the three-run ranges are given below); peak memory is stable.
+
+| Measurement | Java | Kotlin | PHP |
+|---|---|---|---|
+| 1 MB generated file: peak memory (whole process, with the worker flags) | 204 MiB | 272 MiB | 195 MiB |
+| Parse call alone, 1 MB (raw, no flags): peak memory | 97-98 MiB | 583 MiB (116 MiB with `--liftoff-only`) | 112-113 MiB |
+| 1 MB parse time (3 runs) | 355-480 ms | 505-590 ms | 390-800 ms |
+| Small file: first parse / warm median | 6.5-8.8 ms / 0.8-0.9 ms | 11.9-12.1 ms / 0.9-1.0 ms | 9.6-11.3 ms / 1.1-1.2 ms |
+| Process start to first result (median of 5) | 179-191 ms | 496-690 ms | 169-254 ms |
+| 20 MB of PHP source: peak memory | | | about 709 MiB |
+
+- **Kotlin and `--liftoff-only`:** while V8's TurboFan compiler compiles the very large generated lexer of the Kotlin grammar, memory rises to about 580 MiB regardless of file size (even for a 100 KB file). The Kotlin child process therefore starts with `--liftoff-only`: parse memory falls from 583 MiB to 116 MiB and the exit wall of a short Kotlin run falls from 1.5-1.9 s to 0.63-0.76 s; the price is about 1.5x the parse time at 1 MB (break-even is about 3.5 MB of Kotlin source per request). The flag must be on the command line; setting it from inside the process with `v8.setFlagsFromString` does not lower the peak. Java and PHP stay near 100 MiB without it and run 1.7x slower with it, so only Kotlin gets the flag.
+- **Response size:** the worker response is about 26-27 times the source size; a single 2 MB Kotlin file can reach the `RESPONSE_TRUNCATED` limit (see [Language Analyzers](language-analyzers.md)).
+- **Package cost (planning estimate at measurement time):** against the `causoryn@0.5.3` baseline, about +3.3 % packed (+583,849 bytes) and about +9.2 % unpacked (+5,281,319 bytes); gzip -9 sizes of the wasm files: core 83,337, Java 49,771, Kotlin 295,551, PHP 106,430 bytes. The worker code's own share is not yet included; it is measured again from the packed tarball at the release gate.
+- **Time guards:** the parse time budget depends on the source size (`5,000 ms + bytes / 64`); when it is exceeded the file carries `PARSE_TIME_EXCEEDED`. The request time is `max(30 s, 20 s + bytes / 64 KiB per s)`, the request deadline is `max(T/2, T - max(5 s, 20 % of T))` and the tick budget is `10,000 + bytes / 16`. Because durations depend on the machine, the output may not be byte-identical for the same input when a time guard fires; the affected files report this with a diagnostic.
+
 ## Related Pages
 
 - [Architecture Overview](architecture.md) · [Host Compatibility Matrix](compatibility-matrix.md)

@@ -151,7 +151,7 @@ npx tsc -p tsconfig.typecheck.json --noEmit
 ## İlgili sayfalar
 
 - [Mimari Genel Bakış](architecture.md) — paket haritası, bağımlılık kuralları ve bundle düzeni
-- [5 Dil Analizörleri](language-analyzers.md) — sidecar protokolü, kotalar ve geri dönüşler
+- [8 Dilli Analizörler](language-analyzers.md) — sidecar protokolü, kotalar ve geri dönüşler
 - [MCP Araç Sözleşmeleri](tool-contracts.md) — araç kataloğu, envelope ve hata kodları
 - [Host Uyumluluk Matrisi](compatibility-matrix.md) · [Uygulama Durumu](implementation-status.md)
 - [SECURITY.md](../SECURITY.md) — güvenlik politikası ve zafiyet bildirimi

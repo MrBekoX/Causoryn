@@ -174,6 +174,24 @@ Bu alt bölümdeki değerler, **2026-11-24'te paketlenmiş tarball üzerinde yap
 
 `node scripts/bench/real-repo-eval.mjs --json <out>` yeniden çalıştırıldığında, test edilen tarball için bu dağılımlar (`selfRepo.edgeBreakdown`) üretilir.
 
+## Java, Kotlin ve PHP çözümleyicisi (tree-sitter worker)
+
+Bu bölüm 2026-12-06'da Windows 11 x64 üzerinde, Node 24.16 ile ve üretilmiş sentetik kaynakla ölçülmüş değerleri kaydeder. Linux ve macOS süreleri ölçülmemiştir (`NOT RUN`); Apple Silicon koşusu da yapılmamıştır. Süreler koşular arasında yaklaşık %50 oynar (üç koşuluk aralıklar aşağıda verilmiştir); en yüksek bellek ise kararlıdır.
+
+| Ölçüm | Java | Kotlin | PHP |
+|---|---|---|---|
+| Kaynakta 1 MB üretilmiş dosya: en yüksek bellek (tüm süreç, worker bayraklarıyla) | 204 MiB | 272 MiB | 195 MiB |
+| Yalnızca ayrıştırma çağrısı, 1 MB (ham, bayraksız): en yüksek bellek | 97-98 MiB | 583 MiB (`--liftoff-only` ile 116 MiB) | 112-113 MiB |
+| 1 MB ayrıştırma süresi (3 koşu) | 355-480 ms | 505-590 ms | 390-800 ms |
+| Küçük dosya: ilk ayrıştırma / sıcak medyan | 6,5-8,8 ms / 0,8-0,9 ms | 11,9-12,1 ms / 0,9-1,0 ms | 9,6-11,3 ms / 1,1-1,2 ms |
+| Süreç başlangıcından ilk sonuca (5 koşu medyanı) | 179-191 ms | 496-690 ms | 169-254 ms |
+| 20 MB PHP kaynağı: en yüksek bellek | | | yaklaşık 709 MiB |
+
+- **Kotlin ve `--liftoff-only`:** Kotlin gramerindeki çok büyük üretilmiş sözcük çözümleyicisini V8'in TurboFan derleyicisi derlerken bellek, dosya boyutundan bağımsız olarak yaklaşık 580 MiB'a çıkar (100 KB'lık dosyada bile). Kotlin çocuk süreci bu yüzden `--liftoff-only` ile başlatılır: ayrıştırma belleği 583 MiB'tan 116 MiB'a düşer, kısa bir Kotlin koşusunun çıkış süresi 1,5-1,9 s'den 0,63-0,76 s'ye iner; bedel, 1 MB'ta yaklaşık 1,5 kat ayrıştırma süresidir (başa baş noktası istek başına yaklaşık 3,5 MB Kotlin kaynağıdır). Bayrak komut satırında olmalıdır; süreç içinden `v8.setFlagsFromString` ile ayarlamak bellek zirvesini düşürmez. Java ve PHP bayraksız yaklaşık 100 MiB'ta kalır ve bayrakla 1,7 kat yavaşlar; bu yüzden yalnızca Kotlin bayrağı alır.
+- **Yanıt boyutu:** worker yanıtı kaynak boyutunun yaklaşık 26-27 katıdır; tek bir 2 MB'lık Kotlin dosyası `RESPONSE_TRUNCATED` sınırına ulaşabilir (bkz. [Dil Analizörleri](language-analyzers.md)).
+- **Paket maliyeti (ölçüm zamanında plan tahmini):** `causoryn@0.5.3` taban çizgisine göre paketlenmiş boyutta yaklaşık +%3,3 (+583.849 bayt), açılmış boyutta yaklaşık +%9,2 (+5.281.319 bayt); wasm dosyalarının gzip -9 boyutları: çekirdek 83.337, Java 49.771, Kotlin 295.551, PHP 106.430 bayt. Worker kodunun kendi payı bu sayıya henüz eklenmemiştir; sürüm kapısında paketlenmiş tarball'dan yeniden ölçülür.
+- **Zaman koruması:** süre bütçesi kaynak boyutuna göredir (`5.000 ms + bayt / 64`); aşılırsa dosya `PARSE_TIME_EXCEEDED` taşır. İstek süresi `max(30 s, 20 s + bayt / 64 KiB/s)`, istek son tarihi `max(T/2, T - max(5 s, T'nin %20'si))` ve adım bütçesi `10.000 + bayt / 16` olarak hesaplanır. Süreler makineye bağlı olduğundan, bir süre koruması devreye girerse çıktı aynı girdi için bayt düzeyinde aynı olmayabilir; etkilenen dosyalar bu durumu tanı kaydıyla bildirir.
+
 ## İlgili sayfalar
 
 - [Mimari Genel Bakış](architecture.md) · [Host Uyumluluk Matrisi](compatibility-matrix.md)

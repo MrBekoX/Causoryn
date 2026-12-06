@@ -31,11 +31,11 @@ Causoryn motoru **hiçbir LLM, embedding, vektör veritabanı veya model API ba�
 
 ## Sonuçlar
 
-1. **Kanıt yalnızca statik kaynaklardan gelir.** Graf `Evidence` kayıtları statik analizörlerden (TypeScript Compiler API, C# Roslyn, Python `ast`, Go `go/parser`, Rust `syn` 3), sözleşme/konfigürasyon ayrıştırıcılarından ve doğrulanabilir dosya ya da Git commit aralıklarından gelir. Host modelinin yazdığı metin hiçbir zaman `verified` kanıta dönüşemez.
+1. **Kanıt yalnızca statik kaynaklardan gelir.** Graf `Evidence` kayıtları statik analizörlerden (TypeScript Compiler API, C# Roslyn, Python `ast`, Go `go/parser`, Rust `syn` 3, tree-sitter Java/Kotlin/PHP), sözleşme/konfigürasyon ayrıştırıcılarından ve doğrulanabilir dosya ya da Git commit aralıklarından gelir. Host modelinin yazdığı metin hiçbir zaman `verified` kanıta dönüşemez.
 2. **Deterministik erişim.** Arama ve konumlandırma (localization) sembol tablolarına, graf komşuluklarına ve FTS5'e dayanır — eşit girdiler için sonuçlar tekrarlanabilir.
 3. **Tek yönlü `stdio` hizmeti.** `packages/mcp-server` host'a `stdio` üzerinden hizmet verir: `stdout` yalnızca MCP JSON-RPC çerçevelerini taşır; tüm loglar `stderr`'e gider.
 4. **Küçük bağımlılık ayak izi.** 18 npm workspace paketi ve monorepo kökü (19 `package.json` manifesti) genelinde tek dış bağımlılıklar analiz, depolama, protokol ve build/test araçlarıdır: `zod`, `@modelcontextprotocol/sdk`, `better-sqlite3`, `yaml`, `typescript`, `esbuild`, `vitest`, `eslint`, `typescript-eslint` ve `@types/*`. Yayımlanan `packages/causoryn` paketi `"dependencies": {}` beyan eder.
-5. **Statik boşluklar görünür kalır.** Statik analiz bir bağlamayı kanıtlayamadığında Causoryn boşluğu bir tahminle doldurmak yerine bunu `heuristic` (+ `ambiguity`), `unresolved` (`UnknownExternal`), daha düşük `coverage` katmanları ve `warnings` olarak raporlar (bkz. [5-Dil Analizörleri](../language-analyzers.md)).
+5. **Statik boşluklar görünür kalır.** Statik analiz bir bağlamayı kanıtlayamadığında Causoryn boşluğu bir tahminle doldurmak yerine bunu `heuristic` (+ `ambiguity`), `unresolved` (`UnknownExternal`), daha düşük `coverage` katmanları ve `warnings` olarak raporlar (bkz. [8 Dilli Analizörler](../language-analyzers.md)).
 6. **Semantik sentez host'a aittir.** Modül özetleri veya rehberli turlar gibi anlatılar host ajanından gelmelidir (bkz. sonraki bölüm); Causoryn bunları yalnızca doğrular ve render eder.
 
 ### Host Tarafından Yazılan Mimari Anotasyonların Sınırı
@@ -68,7 +68,7 @@ Sınırın Causoryn tarafı:
 | Kontrol | Neyi kanıtlar | Nerede |
 |---|---|---|
 | Yasaklı bağımlılık testi | `openai`, `@anthropic-ai/sdk`, `@google/generative-ai` ve `langchain` hiçbir workspace `package.json` dosyasında (kök, tüm paketler ve adapter'lar, `packages/causoryn`, `integrations/zcode/causoryn`) yer almaz | `tests/smoke.test.ts` |
-| Bundle manifesti ve bildirimler | 36 girdili `packages/mcp-server/dist/bundle-manifest.json` (`mcp-server.mjs`, `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt`, vendored `better-sqlite3` ve prebuild'leri), `packages/causoryn/THIRD-PARTY-NOTICES.md` ve `scripts/generate-sbom.mjs` tarafından üretilen CycloneDX 1.5 SBOM hiçbir AI veya inference paketi listelemez | `packages/mcp-server/scripts/build-bundle.mjs`, `scripts/generate-sbom.mjs` |
+| Bundle manifesti ve bildirimler | 41 girdili `packages/mcp-server/dist/bundle-manifest.json` (`mcp-server.mjs`, `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt`, `tree-sitter-worker.mjs`, `tree-sitter/` wasm dosyaları, vendored `better-sqlite3` ve prebuild'leri), `packages/causoryn/THIRD-PARTY-NOTICES.md` ve `scripts/generate-sbom.mjs` tarafından üretilen CycloneDX 1.5 SBOM hiçbir AI veya inference paketi listelemez | `packages/mcp-server/scripts/build-bundle.mjs`, `scripts/generate-sbom.mjs` |
 | Statik ağ taraması | Bundle hiçbir ağ taşıma import'u veya çağrısı içermez (`node:http`, `node:https`, `node:net`, `node:tls`, `node:dgram`, `node:dns`, `fetch(`, `XMLHttpRequest`, `WebSocket`) | `tests/security-release/f6-security-release.test.ts` içindeki statik ağ grubu |
 | Davranışsal sıfır ağ oturumu | Bundle'lanmış sunucu, süreç içi `dns`, `net`, `tls`, `http`, `https`, `fetch` ve `WebSocket` kullanımını kaydedip reddeden `NODE_OPTIONS="--require …/net-guard.cjs"` ile başlatılır. Oturum `tools/list` ile 34 aracı listeler (`full` profili), `causoryn_workspace_summary` aracını ve bir HTML dışa aktarımını çağırır ve ağ logu **0 bayt** kalır | `tests/security-release/helpers/net-guard.cjs` + aynı test dosyasının ağ reddi grubu; bkz. [Güvenlik Denetimi](../security-pass.md) |
 | Sunucu yetenekleri | MCP sunucusu yalnızca `tools` yeteneğini duyurur; sampling veya elicitation işleyicisi yoktur | `packages/mcp-server/src/server.ts` |
@@ -78,4 +78,4 @@ Kapsam notu: `net-guard.cjs` süreç içi Node.js ağ API'lerine kanca atar. Alt
 ## İlgili Dokümantasyon
 
 - İlgili tasarım kararları: modelden bağımsız çekirdek, önce kanıt, varsayılan olarak salt okunur workspace ve "tamamlanmamış bir özellik asla Done olarak tanıtılmaz" (bkz. [Mimari Özeti](../architecture.md) ve [Uygulama Durumu](../implementation-status.md)).
-- [5-Dil Analizörleri](../language-analyzers.md) · [Prompt ve Mimari Portal Rehberi](../prompting-and-architecture-portals.md) · [Güvenlik Denetimi](../security-pass.md)
+- [8 Dilli Analizörler](../language-analyzers.md) · [Prompt ve Mimari Portal Rehberi](../prompting-and-architecture-portals.md) · [Güvenlik Denetimi](../security-pass.md)
