@@ -78,6 +78,8 @@ def _resolve_call(
             analyzer.evidence("ast-span", call, rationale),
             ambiguity,
         )
+        if owner_kind == "Test":
+            _add_tests_edge(analyzer, caller_ref, owner_qn, target_ref, resolution, call, rationale, ambiguity)
 
     if isinstance(func, ast.Name):
         name = func.id
@@ -183,6 +185,45 @@ def _resolve_call(
     )
 
 
+def _add_tests_edge(
+    analyzer: FileAnalyzer,
+    test_ref: Dict[str, Any],
+    test_qn: str,
+    target_ref: Dict[str, Any],
+    resolution: str,
+    call: ast.Call,
+    call_rationale: str,
+    ambiguity: Optional[Dict[str, Any]],
+) -> None:
+    """TESTS edge for a call made by a Test: same target, resolution and
+    ambiguity as the CALLS edge, for in-workspace non-Test targets only
+    (adapters/typescript convention). A heuristic TestCase classification
+    weakens a verified call."""
+    if target_ref["kind"] in ("UnknownExternal", "Test"):
+        return
+    if resolution == "unresolved":
+        return
+    if resolution == "verified" and analyzer.test_classification.get(test_qn) == "heuristic":
+        resolution = "heuristic"
+        ambiguity = {
+            "candidates": [target_ref["qualifiedName"]],
+            "reason": "the test belongs to a class classified as a unittest TestCase through an "
+                      "unverified base class name",
+        }
+    rationale = (
+        "TESTS:" + call_rationale[len("CALLS:"):]
+        if call_rationale.startswith("CALLS:")
+        else f"TESTS: {call_rationale}"
+    )
+    analyzer.collector.add_tests(
+        test_ref,
+        target_ref,
+        resolution,
+        analyzer.evidence("ast-span", call, rationale),
+        ambiguity,
+    )
+
+
 def dotted_chain(node: ast.AST) -> Optional[List[str]]:
     """Reduces an Attribute/Name chain to a root-to-leaf list of names, or None."""
     parts: List[str] = []
@@ -195,6 +236,71 @@ def dotted_chain(node: ast.AST) -> Optional[List[str]]:
     parts.append(current.id)
     parts.reverse()
     return parts
+
+
+def _resolve_imported_module(
+    analyzer: FileAnalyzer,
+    dotted: str,
+    rest: List[str],
+    binding_name: str,
+    owner_qn: str,
+    finish: Any,
+) -> None:
+    """Resolves `<module>.<rest...>` where `dotted` names the imported module."""
+    module_set = analyzer.collector.module_set
+    symbol_parts = list(rest)
+    # Package chain: dotted + rest[0] may itself be a module in the analysis set.
+    while (
+        symbol_parts
+        and len(symbol_parts) > 1
+        and f"{dotted}.{symbol_parts[0]}" in module_set
+    ):
+        dotted = f"{dotted}.{symbol_parts[0]}"
+        symbol_parts = symbol_parts[1:]
+
+    if symbol_parts:
+        symbol_name = symbol_parts[0]
+        target_qn = f"{dotted}.{symbol_name}"
+        registry_entry = analyzer.collector.symbol_registry.get(target_qn)
+        if dotted in module_set and registry_entry is not None:
+            target_kind, target_relative_path = registry_entry
+            finish(
+                "heuristic",
+                {
+                    "kind": target_kind,
+                    "qualifiedName": target_qn,
+                    "relativePath": target_relative_path,
+                },
+                f"CALLS: {owner_qn} → {target_qn} resolved through an imported "
+                "module symbol (heuristic; no full type inference).",
+                {
+                    "candidates": [target_qn],
+                    "reason": "imported module symbol; Python name binding is dynamic, "
+                              "so no definitive resolution was made",
+                },
+            )
+        else:
+            # The import name is written once but quoted by every call:
+            # the rationale and candidate use the bounded node name.
+            external = analyzer.external_ref(target_qn)
+            shown = external["qualifiedName"]
+            finish(
+                "heuristic",
+                external,
+                f"CALLS: {owner_qn} → {shown} matched as an external symbol "
+                "based on the import statement (heuristic; no semantic verification).",
+                {
+                    "candidates": [shown],
+                    "reason": "import outside the analysis set; no semantic verification",
+                },
+            )
+    else:
+        finish(
+            "unresolved",
+            analyzer.external_ref(binding_name),
+            f"CALLS: {owner_qn} → {bounded_text(binding_name)} could not be resolved (unresolved); "
+            "no fabricated target was produced.",
+        )
 
 
 def _resolve_imported(
@@ -210,66 +316,18 @@ def _resolve_imported(
     module_set = analyzer.collector.module_set
 
     if binding[0] == "module":
-        dotted = binding[1]
-        symbol_parts = list(rest)
-        # Package chain: dotted + rest[0] may itself be a module in the analysis set.
-        while (
-            symbol_parts
-            and len(symbol_parts) > 1
-            and f"{dotted}.{symbol_parts[0]}" in module_set
-        ):
-            dotted = f"{dotted}.{symbol_parts[0]}"
-            symbol_parts = symbol_parts[1:]
-
-        if symbol_parts:
-            symbol_name = symbol_parts[0]
-            target_qn = f"{dotted}.{symbol_name}"
-            registry_entry = analyzer.collector.symbol_registry.get(target_qn)
-            if dotted in module_set and registry_entry is not None:
-                target_kind, target_relative_path = registry_entry
-                finish(
-                    "heuristic",
-                    {
-                        "kind": target_kind,
-                        "qualifiedName": target_qn,
-                        "relativePath": target_relative_path,
-                    },
-                    f"CALLS: {owner_qn} → {target_qn} resolved through an imported "
-                    "module symbol (heuristic; no full type inference).",
-                    {
-                        "candidates": [target_qn],
-                        "reason": "imported module symbol; Python name binding is dynamic, "
-                                  "so no definitive resolution was made",
-                    },
-                )
-            else:
-                # The import name is written once but quoted by every call:
-                # the rationale and candidate use the bounded node name.
-                external = analyzer.external_ref(target_qn)
-                shown = external["qualifiedName"]
-                finish(
-                    "heuristic",
-                    external,
-                    f"CALLS: {owner_qn} → {shown} matched as an external symbol "
-                    "based on the import statement (heuristic; no semantic verification).",
-                    {
-                        "candidates": [shown],
-                        "reason": "import outside the analysis set; no semantic verification",
-                    },
-                )
-        else:
-            finish(
-                "unresolved",
-                analyzer.external_ref(binding_name),
-                f"CALLS: {owner_qn} → {bounded_text(binding_name)} could not be resolved (unresolved); "
-                "no fabricated target was produced.",
-            )
+        _resolve_imported_module(analyzer, binding[1], rest, binding_name, owner_qn, finish)
         return
 
     # ("symbol", module_dotted, symbol_name)
     _, dotted_module, symbol_name = binding
     symbol_qn = f"{dotted_module}.{symbol_name}" if dotted_module else symbol_name
     registry_entry = analyzer.collector.symbol_registry.get(symbol_qn)
+    if registry_entry is None and symbol_qn in module_set:
+        # `from pkg import module`: the imported name is a workspace module,
+        # not a symbol; resolve its attributes like a module binding.
+        _resolve_imported_module(analyzer, symbol_qn, rest, binding_name, owner_qn, finish)
+        return
 
     if registry_entry is not None:
         target_kind, target_relative_path = registry_entry

@@ -1,7 +1,10 @@
 import type { GraphRepository, IndexingAdaptersPort } from "@causoryn/domain/ports";
 import type { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
-import type { AdapterDispatchContext } from "./adapter-dispatch.js";
+import {
+  isPreviousFingerprintCurrent,
+  type AdapterDispatchContext,
+} from "./adapter-dispatch.js";
 import { BuildLeaseCoordinator } from "./build-lease.js";
 import {
   DEFAULT_BUILD_LEASE_HEARTBEAT_MS,
@@ -204,6 +207,8 @@ export class IndexService {
       peerPollIntervalMs,
       leaseStaleCeilingMs,
       onLeaseEvent: options.onLeaseEvent,
+      isFingerprintCurrent: (fingerprint, prepared) =>
+        isPreviousFingerprintCurrent(this.dispatch, prepared, fingerprint),
       onSequenceObserved: (sequence) => {
         this.publisher.advanceRunCountTo(sequence);
       },
@@ -330,7 +335,10 @@ export class IndexService {
     const change = analyzeInventoryChanges(this.repository, this.workspaceId, prepared.entries);
     const totalLangFiles = countLanguageEntries(prepared);
     const latestMeta = readLatestPublishedMeta(this.repository, this.workspaceId);
-    if (!change && latestMeta !== undefined) {
+    // A snapshot written by another analyzer build is neither "current" nor a source of
+    // reusable file_facts: it falls through to the full pipeline.
+    const fingerprintStale = this.isFingerprintStale(prepared, latestMeta);
+    if (!change && latestMeta !== undefined && !fingerprintStale) {
       const latest = this.repository.getLatestPublished(this.workspaceId);
       if (
         latest !== undefined &&
@@ -352,6 +360,7 @@ export class IndexService {
     }
     if (
       latestMeta !== undefined &&
+      !fingerprintStale &&
       prepared.csEntries.length === 0 &&
       prepared.pyEntries.length === 0 &&
       prepared.goEntries.length === 0 &&
@@ -402,7 +411,10 @@ export class IndexService {
     const degradedSyncSnapshot =
       latestMeta !== undefined &&
       latestMeta.analyzerFingerprint.includes("sync-run-degraded");
-    if (!change && !degradedSyncSnapshot && latestMeta !== undefined) {
+    // Another analyzer build wrote the latest snapshot: no "unchanged" shortcut, no reuse of
+    // its file_facts; the full pipeline analyses every file again under the current fingerprint.
+    const fingerprintStale = this.isFingerprintStale(prepared, latestMeta);
+    if (!change && !degradedSyncSnapshot && !fingerprintStale && latestMeta !== undefined) {
       const latest = this.repository.getLatestPublished(this.workspaceId);
       if (
         latest !== undefined &&
@@ -437,7 +449,7 @@ export class IndexService {
       return claim.result;
     }
     try {
-      if (latestMeta !== undefined && !degradedSyncSnapshot) {
+      if (latestMeta !== undefined && !degradedSyncSnapshot && !fingerprintStale) {
         const incremental = await tryRunIncrementalPipelineAsync({
           dispatch: this.dispatch,
           publisher: this.publisher,
@@ -459,6 +471,17 @@ export class IndexService {
     } finally {
       claim.lease?.release();
     }
+  }
+
+  /** True when the latest published snapshot was written by another analyzer build or settings. */
+  private isFingerprintStale(
+    prepared: PreparedRun,
+    latestMeta: { readonly analyzerFingerprint: string } | undefined,
+  ): boolean {
+    return (
+      latestMeta !== undefined &&
+      !isPreviousFingerprintCurrent(this.dispatch, prepared, latestMeta.analyzerFingerprint)
+    );
   }
 
   /** Ortak hazırlık: yetki + workspace kaydı + senkron tam envanter (Discover). */

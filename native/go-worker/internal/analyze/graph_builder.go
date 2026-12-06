@@ -75,11 +75,7 @@ func (gb *graphBuilder) ensureNodeRef(ref NodeRef) {
 }
 
 func (gb *graphBuilder) funcRef(fi *funcInfo) NodeRef {
-	kind := "Function"
-	if fi.recv != "" {
-		kind = "Method"
-	}
-	return gb.addNode(Node{Kind: kind, QualifiedName: fi.qname, Language: "go", RelativePath: fi.file.relativePath, Span: gb.nodeSpan(fi.decl.Pos(), fi.decl.End()), Attributes: map[string]any{}})
+	return gb.addNode(Node{Kind: funcKind(fi), QualifiedName: fi.qname, Language: "go", RelativePath: fi.file.relativePath, Span: gb.nodeSpan(fi.decl.Pos(), fi.decl.End()), Attributes: map[string]any{}})
 }
 
 func (gb *graphBuilder) typeRef(ti *typeInfo) NodeRef {
@@ -101,11 +97,25 @@ func (gb *graphBuilder) declSpan(ctx *fileCtx, from, to token.Pos) *Span {
 // each edge keeps the set of its evidence keys, so every evidence record is
 // marshalled once instead of re-marshalling the edge's whole list.
 func (gb *graphBuilder) addEdge(e Edge) {
+	gb.addEdgeKeyed(e, nil)
+}
+
+// addEdgeKeyed is addEdge with the canonical evidence keys of e.Evidence
+// already computed (evKeys[i] is evidenceKey(e.Evidence[i])); nil computes
+// them. One IMPORTS spec fans out to several edges that share one evidence
+// record, so its key is computed once instead of once per edge.
+func (gb *graphBuilder) addEdgeKeyed(e Edge, evKeys []string) {
+	keyOf := func(i int) string {
+		if evKeys != nil {
+			return evKeys[i]
+		}
+		return evidenceKey(e.Evidence[i])
+	}
 	key := edgeKey(e)
 	if idx, ok := gb.edgeSet[key]; ok {
 		seen := gb.edgeEvidenceKeys[idx]
-		for _, ev := range e.Evidence {
-			evKey := evidenceKey(ev)
+		for i, ev := range e.Evidence {
+			evKey := keyOf(i)
 			if _, duplicate := seen[evKey]; duplicate {
 				continue
 			}
@@ -130,8 +140,8 @@ func (gb *graphBuilder) addEdge(e Edge) {
 	}
 	cost := jsonSize(Edge{Kind: e.Kind, From: e.From, To: e.To, Resolution: e.Resolution, Ambiguity: e.Ambiguity}) + 1
 	seen := make(map[string]struct{}, len(e.Evidence))
-	for _, ev := range e.Evidence {
-		evKey := evidenceKey(ev)
+	for i := range e.Evidence {
+		evKey := keyOf(i)
 		seen[evKey] = struct{}{}
 		cost += evidenceCost(evKey)
 	}

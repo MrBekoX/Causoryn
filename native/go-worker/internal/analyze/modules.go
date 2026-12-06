@@ -147,19 +147,61 @@ func parseModuleFiles(moduleFiles []ModuleFile) []goModRoot {
 	return roots
 }
 
+// isCanonicalImportPath — a non-empty import path with no leading or trailing
+// "/" and no empty, "." or ".." element. Go rejects every other form, so such a
+// path is never mapped to a directory.
+func isCanonicalImportPath(importPath string) bool {
+	if importPath == "" {
+		return false
+	}
+	for rest := importPath; ; {
+		element, tail, more := strings.Cut(rest, "/")
+		if element == "" || element == "." || element == ".." {
+			return false
+		}
+		if !more {
+			return true
+		}
+		rest = tail
+	}
+}
+
+// ownedByDeeperModule — dir lies inside a module whose go.mod sits deeper than
+// mr's: that module owns the directory, the outer module path does not reach it.
+func ownedByDeeperModule(modRoots []goModRoot, mr goModRoot, dir string) bool {
+	for _, other := range modRoots {
+		if len(other.rootDir) > len(mr.rootDir) &&
+			dirIsUnderRoot(other.rootDir, mr.rootDir) &&
+			dirIsUnderRoot(dir, other.rootDir) {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveImportDirByGoMod(modRoots []goModRoot, importPath string) (string, bool) {
-	cleaned := strings.TrimRight(importPath, "/")
+	if !isCanonicalImportPath(importPath) {
+		return "", false
+	}
 	for _, mr := range modRoots {
-		if cleaned == mr.modulePath {
-			return mr.rootDir, true
-		}
-		if strings.HasPrefix(cleaned, mr.modulePath+"/") {
-			sub := strings.TrimPrefix(cleaned, mr.modulePath+"/")
+		var dir string
+		switch {
+		case importPath == mr.modulePath:
+			dir = mr.rootDir
+		case strings.HasPrefix(importPath, mr.modulePath+"/"):
+			sub := importPath[len(mr.modulePath)+1:]
 			if mr.rootDir == "." {
-				return path.Clean(sub), true
+				dir = sub
+			} else {
+				dir = path.Join(mr.rootDir, sub)
 			}
-			return path.Join(mr.rootDir, sub), true
+		default:
+			continue
 		}
+		if ownedByDeeperModule(modRoots, mr, dir) {
+			continue
+		}
+		return dir, true
 	}
 	return "", false
 }

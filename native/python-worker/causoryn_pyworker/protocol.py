@@ -53,6 +53,15 @@ MAX_QUALIFIED_NAME_CHARS = 512
 # each entry becomes one Endpoint carrying the route path.
 MAX_ROUTE_METHODS = 16
 
+# Per-request cap for the warnings of unresolved IMPORTS/INHERITS facts (the
+# edges themselves are not capped, only their warning texts).
+MAX_FACT_WARNINGS = 200
+
+# A dotted base-class or import chain longer than this is not resolved (it is
+# reported unresolved by its rendered text): real chains are a handful of
+# segments, and the cap keeps prefix lookups linear.
+MAX_DOTTED_PARTS = 32
+
 # Response size budget: UTF-8 bytes of the serialized nodes, edges, evidence
 # (counted twice: in its edge and in the top-level list) and warnings. Once it
 # is spent nothing more is admitted, edges never dangle, and the response gets
@@ -105,6 +114,8 @@ UNSUPPORTED_CONSTRUCTS = [
     "module-level-calls (no caller)",
     "decorator-arg-non-literal-path",
     "function-level-imports (module-level import table only)",
+    "pytest-configuration-overrides (python_files / python_classes / python_functions "
+    "of pytest.ini or pyproject.toml are not read)",
 ]
 
 

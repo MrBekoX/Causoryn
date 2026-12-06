@@ -200,7 +200,7 @@ Analiz tamamlandığında:
   "worker": { "analyzerId": "roslyn-worker", "analyzerVersion": "0.1.0" },
   "capabilities": {
     "astParse": true, "symbolResolution": true, "containsEdges": true,
-    "callEdges": true, "importEdges": false,
+    "callEdges": true, "importEdges": true,
     "routeDetection": "aspnetcore-controller-attribute-and-minimal-api-call-pattern",
     "frameworkLinkers": false
   },
@@ -261,7 +261,7 @@ Analiz tamamlandığında:
 
 - `kind` — TŞ §8 27-node kataloğuyla sınırlıdır; worker liste dışı kind
   üretemez (çıkış anında sert doğrulama). Kullanılanlar: `File`, `Class`,
-  `Interface`, `Type`, `Function`, `Method`, `Endpoint`, `UnknownExternal`.
+  `Interface`, `Type`, `Function`, `Method`, `Test`, `Endpoint`, `UnknownExternal`.
 - `qualifiedName` kuralları:
   - Tip: `AdAlani.TipAdi` (global namespace'te: `TipAdi`); nested tipler
     noktayla birleşir. `record` → `Class`, `record struct`/`struct`/`enum` →
@@ -271,13 +271,21 @@ Analiz tamamlandığında:
   - Metot: `AdAlani.Tip.MetotAdi`; kurucular `AdAlani.Tip.constructor`;
     property'ler `AdAlani.Tip.OzellikAdi`.
   - Top-level local function: `Program.<ad>` (sentetik Program sınıfı kuralı).
+  - Test: test yönteminin `qualifiedName` ve `relativePath` değerleri
+    (`AdAlani.Tip.MetotAdi`); Test düğümü yöntemin `Method` düğümünün
+    **yerine geçer** (Go/Python/Rust sidecar'larıyla aynı kural): aynı adda
+    ikinci bir `Method` düğümü yoktur, bu yüzden ada göre sembol çözümü
+    `AMBIGUOUS_SYMBOL` vermez. Aşırı yüklemeler tek Test düğümünde birleşir
+    (aynı adlı test olmayan bir aşırı yükleme `Method` düğümü olarak kalır).
   - UnknownExternal: `AdAlani.Tip.Uye` (analiz seti dışı sembol) veya çağrı
     ifadesinin kaynak metni (hiç çözümlenemeyen çağrılar).
   - Every `qualifiedName` except a File node's (its `relativePath`) and every
     Endpoint `path` is at most 1024 characters (`MaxEmittedTextLength` in
     the limits table).
 - `attributes` — File: `sourceHash` (UTF-8 SHA-256, 64 hex); Endpoint:
-  `method` + `path` (önde `/` ile, ör. `"/api/Orders/{id}"`).
+  `method` + `path` (önde `/` ile, ör. `"/api/Orders/{id}"`); Test:
+  `framework` (`xunit` | `nunit` | `mstest`; yalnızca ad kuralıyla tanınan ve
+  birden çok çerçeveye uyabilen öznitelikte `unknown`).
 
 ### Edge alanları (domain GraphEdge karşılığı — ID'siz)
 
@@ -298,9 +306,11 @@ Analiz tamamlandığında:
   üretilir. **Worker KİMLİK ÜRETMEZ** (TŞ §7.1: canonical ID merkezi
   normalizer'dadır). B2'deki TS adapter bu çıktıyı workspaceId ile
   `createSnapshot`'a besler; dangling edge bütünlüğü orada zorlanır.
-- Worker'ın ürettiği kenar türleri: `CONTAINS`, `CALLS`, `ROUTES_TO`.
-  (IMPORTS — `using` → IMPORTS kenarı — B1 kapsamında üretilmez;
-  `capabilities.importEdges: false` açık beyan).
+- Worker'ın ürettiği kenar türleri: `CONTAINS`, `CALLS`, `ROUTES_TO`,
+  `INHERITS`, `IMPLEMENTS`, `IMPORTS`, `TESTS`. Son ikisi protokol v1'e
+  **geriye uyumlu eklemedir** (bkz. "Test ve IMPORTS kenarları" altta):
+  `protocolVersion` `"1"` kalır, yeni kind'lar zaten §8 kataloğundadır ve
+  eski istemci bilinmeyen alan görmez; yalnızca kümeye yeni üyeler girer.
 
 ### Evidence alanları (domain Evidence karşılığı — ID'siz)
 
@@ -317,15 +327,82 @@ Analiz tamamlandığında:
 - `span` her zaman mevcuttur; satırlar 1 tabanlıdır ve kaynak dosya içeriği
   ile birebir eşleşir (kabul koşusu bunu dosya metninden hesaplar).
 - Kanıt türleri: `ast-span` (CONTAINS + çözümlenemeyen CALLS), `semantic-symbol`
-  (çözümlenmiş CALLS), `route-attribute` (ROUTES_TO) — TŞ §8 kanıt türleri
+  (çözümlenmiş CALLS/IMPORTS/TESTS ve öznitelik tipi bağlanan Test CONTAINS),
+  `route-attribute` (ROUTES_TO) — TŞ §8 kanıt türleri
   kümesinden.
+
+### Test ve IMPORTS kenarları (v1 geriye uyumlu ek)
+
+Kurallar TypeScript adapter'ıyla aynıdır (`adapters/typescript`: BDD `Test`
+düğümleri, `TESTS`, `IMPORTS`; CD2).
+
+- **Test düğümü.** Yönteme bağlanan bir özniteliğin tipi SemanticModel ile
+  bilinen test özniteliklerinden birine (veya onlardan türeyen bir sınıfa)
+  çözülürse yöntem bir testtir: xUnit `Xunit.FactAttribute` /
+  `Xunit.TheoryAttribute`; NUnit `NUnit.Framework.TestAttribute` /
+  `TestCaseAttribute` / `TestCaseSourceAttribute` / `TheoryAttribute`; MSTest
+  `Microsoft.VisualStudio.TestTools.UnitTesting.TestMethodAttribute` /
+  `DataTestMethodAttribute`. Öznitelik tipi bağlanamazsa (paket restore
+  edilmemiş) yalnız öznitelik **basit adı** (`Fact`, `Theory`, `Test`,
+  `TestCase`, `TestCaseSource`, `TestMethod`, `DataTestMethod`; isteğe bağlı
+  `Attribute` soneki) eşlenir ve kenarlar `heuristic` işaretlenir. Başka bir
+  tipe bağlanan aynı adlı öznitelik test sayılmaz.
+- **Test düğümü Method düğümünün yerine geçer.** Test yöntemi için `Method`
+  düğümü ve `Class → CONTAINS → Method` kenarı **üretilmez**; yerine tek bir
+  `Test` düğümü ve `Class → CONTAINS → Test` kenarı gelir: `verified` (kanıt
+  `semantic-symbol`) ya da `heuristic` (kanıt `ast-span`,
+  `ambiguity.candidates` = olası öznitelik tipleri). `partial` bir yöntem tek
+  testtir: öznitelik hangi parçada olursa olsun düğüm uygulayan (gövdeli)
+  parçanın dosyasındadır, iki parça da o düğüme çözülür.
+- Test yönteminin gövdesindeki (lambda'lar ve kayıtsız yerel fonksiyonlar
+  dahil) her `CALLS` kenarının **tek çağıranı** `Test` düğümüdür (TS'de `Test`
+  gövdenin çağıranıdır): çağrı başına tek kenar, tek kanıt, çift sayım yok.
+  `Test → TESTS → hedef` kenarı yalnızca semantic model'in **analiz seti
+  içindeki** bir sembole çözdüğü çağrı/nesne oluşturma için üretilir; hedef
+  `verified`, test `heuristic` tanındıysa kenar `heuristic` (çağrı kanıtlı,
+  "test mi" kanıtsız). Analiz seti dışı (`UnknownExternal`), çözümlenemeyen
+  veya kendisi test olan hedefler için `TESTS` üretilmez; "hedef test mi" kararı
+  **sembol kimliğiyle** verilir (adı bir testle aynı olan yardımcı aşırı
+  yükleme `Method` düğümüdür ve `TESTS` hedefi olarak kalır). Test
+  dosyasındaki yardımcı yöntemler hedef olabilir (TS'deki gibi).
+- **IMPORTS** (`capabilities.importEdges: true`): `File → IMPORTS → File`.
+  Bir dosya, semantic model'in bir tipe (ya da bir tipin üyesine → o tipe,
+  alias ise hedefine) çözdüğü her ad için, o tipin bildirildiği analiz seti
+  içindeki dosyalara kenar alır (`partial` tip: bildiren her dosya). Tek
+  başına `using` kenar üretmez; analiz seti dışı tipler (BCL, paketler)
+  kenar üretmez (TS'deki `UnknownExternal` import düğümlerinin karşılığı
+  yoktur). Kenar `verified`, kanıt `semantic-symbol`, aralık = o hedef
+  dosyaya ilk çözümlenmiş başvuru (belge sırası); (kaynak, hedef) çifti
+  başına tek kenar, kendine kenar yok. Sınırlı iş (çok derin bir ifade veya
+  tip argümanı zinciri içindeki her adı çözmek ikinci dereceden maliyetlidir):
+  dosya **bölgelere** ayrılır (bir kapsayıcının — derleme birimi, namespace,
+  tip — kapsayıcı olmayan her çocuğu: `using`, öznitelik listesi, taban
+  listesi, kısıt yan tümcesi; bir üyenin her çocuğu: imza parçaları, gövde,
+  metot gövdesinde her ifade ayrı bölge). Yüksekliği `MaxTraversalDepth`'i
+  (1000, çağrı aşamasıyla aynı sınır) aşan bölge bütünüyle atlanır, üyenin
+  imzası gibi kalan bölgeler çözülmeye devam eder. Dosya başına en çok
+  100.000 ad ve 3.000.000 iş birimi (çözülen her ad, bölgesinin yüksekliği
+  kadar) harcanır; aşılırsa kalan adlar çözülmez. Sınırlardan biri aşıldığında
+  o dosyada o zamana dek bulunan kenarlar korunur ve dosya + sınır başına tek
+  kez zorunlu bir `ADAPTER_INTERNAL` tanısı (dosya yolu ve satır) ile
+  `IMPORTS depth limit exceeded` / `IMPORTS scan limit reached` uyarısı düşer;
+  yanıt `status: "partial"` olur (eksik IMPORTS kapsamı "ready" görünmez).
+- **Yanıt bütçesi sırası (K-036).** Aşama sırası: bildirimler (Test düğümleri
+  dahil) → hiyerarşi → çağrılar/`TESTS`/minimal API rotaları → controller
+  rotaları → `IMPORTS`. `IMPORTS` bilerek en sondadır; F9 yanıt bütçesi
+  tükenirse önce bu eklenen olgular kesilir, mevcut olgular (CALLS, ROUTES_TO,
+  CONTAINS, TESTS) önceliklidir ve kesim son aşamadan sonra
+  `RESPONSE_TRUNCATED` tanısıyla duyurulur (`tests/roslyn-worker-limits.test.ts`).
+- `INHERITS` / `IMPLEMENTS` TS sözleşmesiyle uyumludur (sahip → hedef; çözülen
+  hedef `verified`, analiz dışı çözülen hedef `UnknownExternal` üzerinde
+  `verified`, çözülemeyen `unresolved`).
 
 ### Resolution kuralı (TŞ §8)
 
 | resolution | Ne zaman |
 |---|---|
 | `verified` | Semantic model kaynak sembolü çözümledi (set içinde ya da dışında — dış kaynaklar açık UnknownExternal node'da); controller/minimal API öznitelik/uzantı tipleri Microsoft.* köküne semantik çözümlendi. |
-| `heuristic` | Bilinen ad kuralı dayanağı var, semantik çözümleme yok (ör. ASP.NET ref pack'i bulunamadığında `[HttpGet]` adı); kenar `ambiguity` taşıyarak işaretlenir. |
+| `heuristic` | Bilinen ad kuralı dayanağı var (ör. çözümlenemeyen `[Fact]`/`[Test]`/`[TestMethod]` öznitelik adıyla tanınan test: `CONTAINS`/`TESTS`), semantik çözümleme yok (ör. ASP.NET ref pack'i bulunamadığında `[HttpGet]` adı); kenar `ambiguity` taşıyarak işaretlenir. |
 | `unresolved` | Hiç çözümlenemedi (hata tipi/dinamik/aşırı yükleme belirsizliği); hedef açık UnknownExternal node'dur, **uydurma hedef üretilmez**. |
 
 ### `unsupportedConstructs` (bu dilimde modellenmeyenler)

@@ -182,10 +182,10 @@ public static partial class WorkerAnalyzer
         var target = ResolveTargetRecord(context, info.Symbol);
         if (target is not null)
         {
-            context.Assembler.AddEdge("CALLS", caller, target, "verified",
+            AddCallEdges(context, caller, target, "verified",
                 SpanEvidence(context.Entry, invocation, "semantic-symbol",
                     $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified)."),
-                null);
+                null, inWorkspace: true);
             return;
         }
 
@@ -194,10 +194,10 @@ public static partial class WorkerAnalyzer
         // adapter ile aynı kural).
         var externalName = ExternalQualifiedName(info.Symbol);
         var external = context.Assembler.EnsureExternal(externalName);
-        context.Assembler.AddEdge("CALLS", caller, external, "verified",
+        AddCallEdges(context, caller, external, "verified",
             SpanEvidence(context.Entry, invocation, "semantic-symbol",
                 $"CALLS: the call in {caller.Node.QualifiedName} was resolved to symbol {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node."),
-            null);
+            null, inWorkspace: false);
     }
 
     private static void EmitCreation(CallContext context, SyntaxNode creation, NodeRecord? caller)
@@ -230,19 +230,19 @@ public static partial class WorkerAnalyzer
         var target = ResolveTargetRecord(context, containingType);
         if (target is not null)
         {
-            context.Assembler.AddEdge("CALLS", caller, target, "verified",
+            AddCallEdges(context, caller, target, "verified",
                 SpanEvidence(context.Entry, creation, "semantic-symbol",
                     $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName} (semantic-symbol, verified)."),
-                null);
+                null, inWorkspace: true);
             return;
         }
 
         var externalName = ExternalQualifiedName(containingType);
         var external = context.Assembler.EnsureExternal(externalName);
-        context.Assembler.AddEdge("CALLS", caller, external, "verified",
+        AddCallEdges(context, caller, external, "verified",
             SpanEvidence(context.Entry, creation, "semantic-symbol",
                 $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node."),
-            null);
+            null, inWorkspace: false);
     }
 
     private static void EmitUnresolvedCall(
@@ -253,12 +253,61 @@ public static partial class WorkerAnalyzer
         AmbiguityOut? ambiguity)
     {
         var target = context.Assembler.EnsureExternal(callText);
-        context.Assembler.AddEdge("CALLS", caller, target, "unresolved",
+        AddCallEdges(context, caller, target, "unresolved",
             SpanEvidence(context.Entry, callSite, "ast-span",
                 $"CALLS: the call '{callText}' in {caller.Node.QualifiedName} could not be resolved; marked unresolved on an explicit UnknownExternal node instead of a fabricated target."),
-            ambiguity);
+            ambiguity, inWorkspace: false);
         context.Assembler.AddWarning(
             $"CALLS unresolved: {context.Entry.RelativePath} '{callText}' (unresolved, UnknownExternal node emitted)");
+    }
+
+    /**
+     * Adds the CALLS edge of one call site. When the caller is a test method (its
+     * node is the Test node, see RegisterTestMethod) a verified call to an
+     * in-workspace target also adds the TESTS edge, as in the TypeScript adapter.
+     * A target that is itself a test node gets none (decided by node, which is
+     * decided by symbol identity: an overload that merely shares a test's name is
+     * a Method node and keeps its TESTS edge). A test recognised only by attribute
+     * simple name yields `heuristic` TESTS edges: the call is proven, the test
+     * status is not.
+     */
+    private static void AddCallEdges(
+        CallContext context,
+        NodeRecord caller,
+        NodeRecord target,
+        string resolution,
+        EvidenceOut evidence,
+        AmbiguityOut? ambiguity,
+        bool inWorkspace)
+    {
+        context.Assembler.AddEdge("CALLS", caller, target, resolution, evidence, ambiguity);
+        if (caller.Test is not { } test ||
+            !inWorkspace ||
+            resolution != "verified" ||
+            target.Node.RelativePath is null ||
+            target.Test is not null)
+        {
+            return;
+        }
+
+        var verifiedTest = test.Resolution == "verified";
+        var testName = caller.Node.QualifiedName;
+        context.Assembler.AddEdge(
+            "TESTS",
+            caller,
+            target,
+            verifiedTest ? "verified" : "heuristic",
+            new EvidenceOut
+            {
+                Kind = evidence.Kind,
+                Span = evidence.Span,
+                AnalyzerId = ProtocolConstants.AnalyzerId,
+                AnalyzerVersion = ProtocolConstants.AnalyzerVersion,
+                Rationale = verifiedTest
+                    ? $"TESTS: the call in test {testName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified)."
+                    : $"TESTS: the call in test {testName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but the method was recognised as a test only by its attribute simple name (heuristic).",
+            },
+            verifiedTest ? null : TestHeuristicAmbiguity(test));
     }
 
     private static NodeRecord? ResolveTargetRecord(CallContext context, ISymbol symbol)

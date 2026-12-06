@@ -84,6 +84,7 @@ weaker no-`go.mod` rules described below.
 | `MaxAmbiguityCandidates` / `MaxAmbiguityLabelBytes` | 64 candidates and 4,096 label bytes per ambiguity | Method, interface-method and package candidate lists are sorted and capped at the first 64 entries, and the listed labels together take at most 4,096 bytes (the first candidate is always listed), because every edge of an ambiguous call repeats the list. A capped list sets `candidatesTruncated: true` and `candidateCount` (the full count) on the `ambiguity`, and its `reason` ends with `Only the first <k> of <n> sorted candidates are listed (candidates truncated).`; a rationale that states the candidate count keeps the full count. |
 | `MaxHashedTextBytes` | 65,536 bytes per call-expression text | Callee texts that share a start (call chains such as `a(x)()()` or `a(x).b().c()`) are hashed in one running SHA-256 pass. A text longer than this is not hashed: its digest is taken over its file and byte range instead, so it is still identified exactly. Digests of shorter texts are unchanged. |
 | `MaxHashedBytesPerFile` | 4,000,000 hashed bytes per file | The content digests of one file's long callee texts hash at most this many bytes in total (nested callees with different starts share no running hash). Span groups are hashed in source order, so the cut is deterministic; past it every further long text gets the digest of its file and byte range. Ordinary files are far below it and their output is unchanged. |
+| `MaxImportTargetFiles` | 8 files per import | One import links at most the first 8 non-test files (sorted by path) of the imported package directory. For a longer directory every edge's evidence rationale ends with `Linked the first 8 of <n> importable files by sorted path; <n-8> omitted.`; no warning is raised, so the result stays `ready`. The cap is small because every target edge repeats the spec's evidence and shares the `MaxResponseBytes` budget with the CALLS edges. |
 | `MaxResponseBytes` | 40,000,000 bytes per response | Nodes, edges, evidence (counted twice) and warnings are charged at their serialized size. Once the budget is spent nothing more is admitted (File nodes excepted; edges never dangle; an edge keeps the evidence it has), call extraction stops, further warnings are replaced by one `further warnings were not emitted: the response size budget was reached`, and the response gets a `RESPONSE_TRUNCATED` diagnostic (`relativePath: ""`, `line: 0`, `response size budget exceeded (40000000 bytes of nodes, edges, evidence and warnings); …`) and `status: "partial"`. The budget stays below the adapters' default 64 MiB response cap. |
 | `MaxResponseLineBytes` | 60,000,000 bytes per response line | A longer line (only reachable through diagnostics on top of a spent budget) is replaced by a `LIMIT_EXCEEDED` error (`response line exceeded the 60000000 byte limit`), which the adapters still accept. |
 
@@ -102,14 +103,15 @@ file and the result becomes `partial`.
   "worker": { "analyzerId": "go-worker", "analyzerVersion": "0.1.0" },
   "capabilities": {
     "astParse": true, "symbolResolution": false, "containsEdges": true,
-    "callEdges": true, "importEdges": false,
+    "callEdges": true, "importEdges": true,
     "routeDetection": "go-http-handlefunc-and-gin-echo-chi-registration-pattern",
     "frameworkLinkers": false
   },
-  "coverageRatio": 0.6923,
+  "coverageRatio": 0.587,
   "unsupportedConstructs": [
     "semantic-type-resolution", "inline-anonymous-route-handlers",
-    "builtin-function-calls", "closure-call-attribution"
+    "builtin-function-calls", "closure-call-attribution",
+    "interface-satisfaction", "build-constraints"
   ],
   "warnings": ["..."],
   "diagnostics": [{ "relativePath": "...", "code": "GOPARSE", "message": "...", "line": 12 }],
@@ -123,7 +125,8 @@ file and the result becomes `partial`.
   is bounded at 200 bytes like call text, since a parser message can quote a token literal of
   any length) and from
   `RESPONSE_TRUNCATED` / `GO_AST_DEPTH`.
-- `coverageRatio` = verified edges / all edges (4 decimals; `1.0` when there are no edges).
+- `coverageRatio` = verified edges / all edges (4 decimals; `1.0` when there are no edges). The
+  value in the example is illustrative; the adapter's fixture golden pins the real number.
 - `evidence` = de-duplicated list of the evidence carried by the EMITTED edges; each edge also
   carries the same records in its own `evidence` field.
 - `capabilities.symbolResolution: false` is an **honesty statement**: no `go/types` semantic
@@ -156,9 +159,12 @@ file and the result becomes `partial`.
   is dropped with one warning and the node keeps its file anchor.
 - `kind` — limited to the domain node catalog; the worker cannot emit other kinds. Used kinds:
   `File`, `Class` (struct), `Interface`, `Type` (other type declarations), `Function` (top-level
-  func), `Method` (func with a receiver), `Endpoint`, `UnknownExternal`.
+  func), `Method` (func with a receiver), `Test` (Go unit tests and fuzz targets, see "Graph facts"),
+  `Endpoint`, `UnknownExternal`.
 - `qualifiedName` rules:
   - Top-level func: `<package>.<FuncName>` (e.g. `main.ordersHandler`).
+  - Test: `<package>.<FuncName>` (the same scheme as a Function; a `package foo_test` test is
+    `foo_test.TestX`). A Test node replaces the Function node of that declaration.
   - Method: `<package>.<TypeName>.<MethodName>` (pointer receiver `*T` → `T`; generic receiver
     `T[...]` → base name; e.g. `services.OrdersService.GetOrders`).
   - Type: `<package>.<TypeName>` (struct → Class, interface → Interface, other → Type).
@@ -189,8 +195,10 @@ file and the result becomes `partial`.
 - `from` / `to` use the domain **NodeRef** shape (kind + qualifiedName + relativePath); there is
   NO ID field. IDs are derived deterministically by the domain normalizer (`createSnapshot`).
   **The worker never generates identities.**
-- Edge kinds produced: `CONTAINS`, `CALLS`, `ROUTES_TO`. IMPORTS edges are not produced
-  (`capabilities.importEdges: false`); import declarations are used only to resolve calls.
+- Edge kinds produced: `CONTAINS`, `CALLS`, `ROUTES_TO`, `IMPORTS`, `INHERITS`, `TESTS`
+  (`capabilities.importEdges: true`). `IMPLEMENTS` is never produced (needs `go/types`).
+  Protocol v1 stays compatible: the new kinds are members of the domain catalog, and an older
+  client that only knows the previous three kinds skips them (the adapter maps by catalog).
 - UnknownExternal nodes carry NO `relativePath` (a symbol outside the analysis set has no file).
 - Edges with the same (kind, from, to) are merged into one edge; their evidence is merged and
   de-duplicated. Each edge keeps the set of its evidence keys, so a merge costs one key
@@ -212,7 +220,7 @@ file and the result becomes `partial`.
 ```
 
 - `span` is always present; lines are 1-based and match the source file content exactly.
-- Evidence kinds: `ast-span` (CONTAINS and CALLS) and `route-registration` (ROUTES_TO).
+- Evidence kinds: `ast-span` (CONTAINS, CALLS, TESTS, IMPORTS and INHERITS) and `route-registration` (ROUTES_TO).
   `route-registration` is the honest name for Go's route registration CALL pattern and must not
   be confused with C#'s `route-attribute` evidence; `Evidence.kind` is deliberately a free
   string in the domain schema.
@@ -266,6 +274,71 @@ shadowing cannot be told apart from the AST alone and is a documented boundary
 module-path mapping; without `go.mod`, package-qualified calls are at most `heuristic`.
 Candidate labels include the file path when two candidates share a `qualifiedName`.
 
+### Graph facts: Test/TESTS, IMPORTS, INHERITS
+
+These follow the TypeScript adapter conventions (node names, edge direction, evidence spans);
+the resolution labels stay honest because there is no `go/types`.
+
+**Test / TESTS.** A function is a Test node when `go test` would run it as a unit test
+(`cmd/go` `isTest` + `isTestFunc`): it lives in a `_test.go` file whose name does not start with
+`_` or `.`; it has no receiver, no type parameters and no results; its name is `Test` or `Fuzz`
+followed by nothing or by a rune that is not a lowercase letter (`Test`, `Test_x`, `TestÄ` yes;
+`Testfoo`, `Testé` no); and its single parameter (at most one name) is `*testing.T` (Test) or
+`*testing.F` (Fuzz), where `testing` is the local name the file binds to the import path
+`"testing"` (or the unqualified `*T` / `*F` under a dot import). `TestMain`, `BenchmarkXxx`
+(not run by a plain `go test`) and `ExampleXxx` stay Function nodes. The Test node has the
+declaration `span`, `File CONTAINS Test` is `verified`, and every call in the test body is a
+`CALLS` edge whose `from` is the Test node. When the call resolves to an in-workspace Function or
+Method (not another Test, not UnknownExternal) a `TESTS` edge Test → target is also emitted with the
+resolution and ambiguity of the CALLS edge (`verified` for rows 1 and 4, `heuristic` for the
+unique-method-name rule, ...) and the call expression as `ast-span` evidence.
+
+**IMPORTS.** One edge per import spec, from the importing File (test files included), in the
+following order of decisions (blank and dot imports are imports; `import "C"` is the cgo
+pseudo-package and is skipped):
+
+| Import path | resolution | Target |
+|---|---|---|
+| Relative (`./x`, `../x`) or not canonical (empty, `.` or `..` element, leading or trailing `/`) | `unresolved` | UnknownExternal(path) |
+| Maps through go.mod to a directory with exactly one importable package name (not `main`, not `_test`) in the analysis set | `verified` | the non-test `.go` files of that directory (sorted, at most `MaxImportTargetFiles`) |
+| Same, but the directory holds several importable package names (build-constraint variants) | `heuristic` + ambiguity (file candidates) | all those files (same cap) |
+| Maps through go.mod to a directory holding only `package main` or test files | `unresolved` | UnknownExternal(path) |
+| Maps through go.mod to a directory with no source file in the analysis set | `heuristic` + ambiguity | UnknownExternal(path) |
+| Matches no go.mod module and a go.mod governs the file: standard library (dot-less first element) or third-party | `heuristic` + ambiguity | UnknownExternal(path) |
+| No go.mod governs the file and the path ends with a workspace directory (longest wins) | `heuristic` + ambiguity (never `verified`) | files of that directory (same rules and cap) |
+| No go.mod governs the file and nothing matches | `heuristic` + ambiguity | UnknownExternal(path) |
+
+Standard-library and third-party paths cannot be `verified` because the worker cannot prove the
+package exists (the TypeScript adapter can, through the TypeChecker). `//go:build` lines and
+GOOS/GOARCH file-name suffixes are not evaluated, so every non-test file of a directory counts
+(`build-constraints` in `unsupportedConstructs`). Edges with the same (kind, from, to) merge as
+usual. A directory that holds its own go.mod belongs to that module: the outer module path does
+not reach into it. A spec repeated on the same lines (same path) is processed once.
+
+**Emission order.** The shared `MaxResponseBytes` budget is spent in priority order: CONTAINS,
+then the body edges (CALLS, ROUTES_TO, TESTS), then IMPORTS, then INHERITS. A budget cut therefore
+removes the later file-level edges, never the calls, and `RESPONSE_TRUNCATED` is checked after the
+last phase so the cut is always reported.
+
+**INHERITS.** Go has no classes; struct embedding and interface embedding are reported as
+`INHERITS` from the embedding type (Class or Interface node) to the embedded type, with the
+embedded field type as `ast-span` evidence (`T`, `*T`, `pkg.T`, `T[X]` forms; union and `~T`
+elements are not embeddings and are skipped):
+
+| Embedded type | resolution | Target |
+|---|---|---|
+| Bare name declared in the same directory and package | `verified` | the Class/Interface/Type node |
+| `pkg.T` where the import maps through go.mod to a directory with exactly one package declaring `T` | `verified` | that node |
+| Same, directory holds several packages and one declares `T` | `heuristic` + ambiguity | that node |
+| `pkg.T` through the go.mod-less suffix/name match, one package declares `T` | `heuristic` + ambiguity | that node |
+| `pkg.T` outside the analysis set (standard library, third party, go.mod directory not analyzed) | `heuristic` + ambiguity | UnknownExternal(`pkg.T`) |
+| Predeclared identifier (`error`, `any`, `comparable`; basic types in structs) | `heuristic` + ambiguity | UnknownExternal(name) |
+| Anything else (unknown name, qualifier that is not an import, type not found in the package) | `unresolved` | UnknownExternal(text) |
+
+No warning is emitted for unresolved embedding (it would turn every result with an embedded
+`error` into `partial`). Whether a type satisfies an interface (`IMPLEMENTS`) needs `go/types`
+and is not reported (`interface-satisfaction` in `unsupportedConstructs`).
+
 ### Route detection (L3)
 
 Recognized registration calls (`routes.go`): a selector call `x.Name(...)` on an identifier where
@@ -284,7 +357,9 @@ produced, and a warning is added (`inline-anonymous-route-handlers`).
 
 `semantic-type-resolution` (no `go/types` — naming and path rules only),
 `inline-anonymous-route-handlers`, `builtin-function-calls`, `closure-call-attribution` (calls
-inside a func literal are attributed to the enclosing named function).
+inside a func literal are attributed to the enclosing named function),
+`interface-satisfaction` (no `IMPLEMENTS`), `build-constraints` (`//go:build` and GOOS/GOARCH
+file-name suffixes are not evaluated by IMPORTS targets or Test detection).
 
 ## 4. Error response — `status: "error"`
 
@@ -353,8 +428,10 @@ inside a func literal are attributed to the enclosing named function).
   - **Determinism:** the same request gives a byte-identical response line in two runs.
 - **Go unit tests:** `go test ./...` in `native/go-worker` runs
   `internal/analyze/analyze_test.go` (multi-file packages, dual `package main` directories,
-  `go.mod` exact resolution and basename-ambiguity honesty) and `cmd/worker/main_test.go`
-  (`moduleFiles` request parsing).
+  `go.mod` exact resolution and basename-ambiguity honesty),
+  `test_funcs_test.go` / `imports_test.go` / `embedding_test.go` (Test and TESTS rules, IMPORTS
+  decision table, INHERITS table, caps and determinism) and `cmd/worker/main_test.go`
+  (`moduleFiles` request parsing, `importEdges` capability).
 
 When the full Causoryn indexer analyzes `examples/fixture-go-app`, it also sends the fixture's
 `go.mod` (module `causoryn.fixture.go-orders`), so the package-qualified calls

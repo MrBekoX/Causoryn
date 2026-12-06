@@ -15,6 +15,7 @@ import type {
 import {
   buildAnalyzerFingerprint,
   extractRoslynRefPackContext,
+  isFingerprintCurrent,
   type GoIndexSettings,
   type PythonIndexSettings,
   type RoslynAdapterSettings,
@@ -399,6 +400,20 @@ export function buildAsyncRunFingerprint(
           }
         : null,
   });
+}
+
+/**
+ * True when a previously published `analyzerFingerprint` was written by the analyzer build and
+ * settings this service would use for `prepared` (see `isFingerprintCurrent`). The no-change
+ * and incremental paths reuse a snapshot or its `file_facts` only when this holds; otherwise
+ * the whole workspace is analysed again by the full pipeline.
+ */
+export function isPreviousFingerprintCurrent(
+  ctx: AdapterDispatchContext,
+  prepared: PreparedRun,
+  previousFingerprint: string,
+): boolean {
+  return isFingerprintCurrent(previousFingerprint, buildSyncRunFingerprint(ctx, prepared));
 }
 
 export function buildFullRunFileFactMaps(input: {

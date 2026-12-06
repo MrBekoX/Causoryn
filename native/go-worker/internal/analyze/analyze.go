@@ -118,7 +118,14 @@ func AnalyzeWithModules(files []SourceFile, moduleFiles []ModuleFile, maxNodes i
 		addWarning:           gb.addWarning,
 		declSpan:             gb.declSpan,
 	}
+	// Phase order is a priority order: the shared response budget is spent by
+	// the body edges (CALLS / ROUTES_TO / TESTS) first, then by the file-level
+	// IMPORTS and INHERITS edges. A budget cut therefore removes the later,
+	// lower-value phase, never the calls.
 	diagnostics = extractBodyEdges(actx, gb, ws.funcs, diagnostics)
+	emitImportEdges(actx, gb, ws.fileCtxs)
+	emitInheritsEdges(actx, gb, ws.types, idx.typeIndex)
+	diagnostics = truncationDiagnostics(gb, diagnostics) // after the LAST emitting phase
 
 	// 7) Kanonik sıralama + node bütçesi + evidence birleşimi.
 	return gb.finalizeResult(diagnostics, budget)
@@ -177,16 +184,23 @@ func extractBodyEdges(
 			resolveAndAddCallEdge(actx, fi, call)
 		}
 	}
-	if gb.sizeBudget.exceeded {
-		diagnostics = append(diagnostics, Diagnostic{
-			RelativePath: "",
-			Code:         "RESPONSE_TRUNCATED",
-			Message: fmt.Sprintf(
-				"response size budget exceeded (%d bytes of nodes, edges, evidence and warnings); further nodes, edges, evidence and warnings were not emitted (no dangling edges)",
-				MaxResponseBytes,
-			),
-			Line: 0,
-		})
-	}
 	return diagnostics
+}
+
+// truncationDiagnostics appends RESPONSE_TRUNCATED when the size budget was
+// spent. It must run after the LAST emitting phase so a cut in any phase
+// (calls, imports, embedding) is reported, never silent.
+func truncationDiagnostics(gb *graphBuilder, diagnostics []Diagnostic) []Diagnostic {
+	if !gb.sizeBudget.exceeded {
+		return diagnostics
+	}
+	return append(diagnostics, Diagnostic{
+		RelativePath: "",
+		Code:         "RESPONSE_TRUNCATED",
+		Message: fmt.Sprintf(
+			"response size budget exceeded (%d bytes of nodes, edges, evidence and warnings); further nodes, edges, evidence and warnings were not emitted (no dangling edges)",
+			MaxResponseBytes,
+		),
+		Line: 0,
+	})
 }
