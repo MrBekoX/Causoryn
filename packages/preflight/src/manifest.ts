@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  isNameResolvableNode,
   type GraphNode,
   type SnapshotGraph,
 } from "@causoryn/domain";
@@ -135,6 +136,7 @@ function disambiguationCandidates(
   const suffix: PreflightDisambiguationCandidate[] = [];
   const suffixToken = `.${target}`;
   for (const node of snapshot.nodes) {
+    if (!isNameResolvableNode(node)) continue; // the derived layer is not a symbol candidate
     const candidate: PreflightDisambiguationCandidate = {
       nodeId: node.id,
       kind: node.kind,

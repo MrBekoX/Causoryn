@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import {
+  findGuardWarnings,
   findOrphanSuppressions,
   findViolations,
   parseArchitectureBaseline,
@@ -119,7 +120,8 @@ export async function checkArchitecture(
         : parseArchitectureBaseline(baselineText);
     const violations = findViolations(read.snapshot, policy, baseline);
     const orphans = findOrphanSuppressions(policy, baseline);
-    return { policy, violations, orphans };
+    const scopeWarnings = findGuardWarnings(read.snapshot, policy);
+    return { policy, violations, orphans, scopeWarnings };
   });
 
   const bySeverity = { error: 0, warning: 0, info: 0 };
@@ -130,7 +132,10 @@ export async function checkArchitecture(
   }
 
   const warnings = [...staleWarningOf(read)];
-  if (findings.violations.length === 0) {
+  // A rule whose scope holds no node was not evaluated: say so, and never present the empty
+  // finding set as a clean pass.
+  for (const scopeWarning of findings.scopeWarnings) warnings.push(scopeWarning.message);
+  if (findings.violations.length === 0 && findings.scopeWarnings.length === 0) {
     warnings.push(
       "guard evaluation completed; no rule violations found (an empty finding set is a reported result, not an error)",
     );

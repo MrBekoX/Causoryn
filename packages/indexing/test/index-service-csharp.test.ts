@@ -233,8 +233,16 @@ describe.skipIf(!workerReady)(
         (n) => n.kind === "File" && n.language === "typescript",
       ).length;
       expect(tsFileCount).toBeGreaterThan(0);
+      // Only Workspace -> File edges: the derived Module/Package layer adds its own
+      // Workspace -> Package/Module CONTAINS edges (module-layer-index.test.ts).
+      const fileIds = new Set(
+        run.snapshot.nodes.filter((n) => n.kind === "File").map((n) => n.id),
+      );
       const workspaceContains = run.snapshot.edges.filter(
-        (e) => e.kind === "CONTAINS" && e.from === workspaceNode?.id,
+        (e) =>
+          e.kind === "CONTAINS" &&
+          e.from === workspaceNode?.id &&
+          fileIds.has(e.to),
       );
       expect(workspaceContains.length).toBe(4 + tsFileCount);
     });

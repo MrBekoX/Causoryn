@@ -1,4 +1,4 @@
-import type { GraphNode, SnapshotGraph } from "@causoryn/domain";
+import { withoutDerivedLayer, type GraphNode, type SnapshotGraph } from "@causoryn/domain";
 
 import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
@@ -50,11 +50,15 @@ export type {
  * kanonik (leksik veya sayısal, tie-break leksik) sıradadır.
  */
 export function generateOnboarding(
-  snapshot: SnapshotGraph,
+  fullSnapshot: SnapshotGraph,
   input: GenerateOnboardingInput,
 ): OnboardingReport {
   assertValidProfile(input.profile);
   const { limits, clampWarnings } = resolveLimits(input.profile, input.limits);
+  // Every section but `topModules` reads the snapshot as it was before the derived Package/Module
+  // layer (degrees, entry points, learning order, flows, tests, risk areas); `topModules` reads
+  // the full snapshot.
+  const snapshot = withoutDerivedLayer(fullSnapshot);
   // Snapshot durumu: yalnızca yayımlanabilir snapshot işlenir (TŞ §9:
   // building okuma yollarında görünmez, failed yayın akışına girmez).
   // Bellek deposu bunu publish'te garanti eder; saf çekirdek doğrudan
@@ -139,24 +143,43 @@ export function generateOnboarding(
     return a.nodeId < b.nodeId ? -1 : 1;
   });
 
-  // 3) İlk N yüksek merkezili modül: derece merkeziliği, tie-break leksik.
-  const totalNodes = snapshot.nodes.length;
-  const moduleCandidates = sortedNodes
-    .filter((node) => node.kind === "Module")
-    .map((node) => {
-      const incoming = inDegree.get(node.id) ?? 0;
-      const outgoing = outDegree.get(node.id) ?? 0;
-      return {
-        node,
-        degree: incoming + outgoing,
-        inDegree: incoming,
-        outDegree: outgoing,
-      };
-    });
+  // 3) Top modules (Module nodes of the derived Package/Module layer, gap G2). Rank: dependency
+  //    degree (fan-in + fan-out over every edge except CONTAINS, i.e. the module DEPENDS_ON
+  //    graph) descending, then the number of nodes the module contains descending, then the
+  //    lexical node key. Structural containment (Package -> Module, Module -> File) is not
+  //    centrality: counting it would rank the biggest directory first whatever it depends on.
+  const totalNodes = fullSnapshot.nodes.length;
+  const moduleNodes = fullSnapshot.nodes.filter((node) => node.kind === "Module").sort(compareNodeKey);
+  const moduleIds = new Set(moduleNodes.map((node) => node.id));
+  const moduleFanIn = new Map<string, number>();
+  const moduleFanOut = new Map<string, number>();
+  const moduleContained = new Map<string, number>();
+  for (const edge of fullSnapshot.edges) {
+    if (edge.kind === "CONTAINS") {
+      if (moduleIds.has(edge.from)) {
+        moduleContained.set(edge.from, (moduleContained.get(edge.from) ?? 0) + 1);
+      }
+      continue;
+    }
+    if (moduleIds.has(edge.from)) moduleFanOut.set(edge.from, (moduleFanOut.get(edge.from) ?? 0) + 1);
+    if (moduleIds.has(edge.to)) moduleFanIn.set(edge.to, (moduleFanIn.get(edge.to) ?? 0) + 1);
+  }
+  const moduleCandidates = moduleNodes.map((node) => {
+    const incoming = moduleFanIn.get(node.id) ?? 0;
+    const outgoing = moduleFanOut.get(node.id) ?? 0;
+    return {
+      node,
+      degree: incoming + outgoing,
+      inDegree: incoming,
+      outDegree: outgoing,
+      contained: moduleContained.get(node.id) ?? 0,
+    };
+  });
   const topModules: OnboardingModuleStat[] = moduleCandidates
     .sort(
       (a, b) =>
         b.degree - a.degree ||
+        b.contained - a.contained ||
         compareNodeKey(a.node, b.node),
     )
     .slice(0, limits.topModuleCount)

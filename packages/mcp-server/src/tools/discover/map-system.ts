@@ -1,4 +1,4 @@
-import { NODE_KINDS } from "@causoryn/domain";
+import { NODE_KINDS, isDerivedLayerNode, type GraphNode } from "@causoryn/domain";
 import { z } from "zod";
 
 import { decodeCursor, encodeCursor } from "../../cursor.js";
@@ -25,12 +25,32 @@ export const MapSystemInputSchema = z.strictObject({
   cursor: z.string().min(1).optional(),
 });
 
+/**
+ * L0 is the system level: the workspace and its packages (manifest roots). L1 is the module
+ * level: modules and packages (the derived Package/Module layer), files, namespaces and configs;
+ * the CONTAINS edges between the returned nodes give the Package -> Module -> File hierarchy and
+ * the Module -> Module DEPENDS_ON edges the module dependency graph.
+ */
 const MAP_LEVEL_KINDS: Readonly<Record<"L0" | "L1" | "L2" | "L3", readonly string[]>> = {
-  L0: ["Workspace", "Repository", "Project"],
+  L0: ["Workspace", "Repository", "Project", "Package"],
   L1: ["Module", "Package", "File", "Namespace", "Config"],
   L2: ["Class", "Interface", "Type"],
   L3: ["Function", "Method", "Handler", "Endpoint", "Test"],
 };
+
+/** Listing rank of a node: Package, then Module, then every other kind (ties break by name, id). */
+function kindRank(node: GraphNode): number {
+  return node.kind === "Package" ? 0 : node.kind === "Module" ? 1 : 2;
+}
+
+/** Module and Package nodes have no file anchor; their identity path is their directory. */
+function mapRelativePath(node: GraphNode): string | undefined {
+  const fromIdentity = nodeIdentityRelativePath(node);
+  if (fromIdentity !== undefined) return fromIdentity;
+  if (!isDerivedLayerNode(node)) return undefined;
+  const directory = node.attributes["directory"];
+  return typeof directory === "string" ? directory : undefined;
+}
 
 export const MapDataSchema = z.strictObject({
   workspaceId: z.string(),
@@ -114,12 +134,16 @@ export function mapSystem(
       if (!levelKinds.has(node.kind)) return false;
       if (filterKinds !== undefined && !filterKinds.has(node.kind)) return false;
       if (pathPrefix !== undefined) {
-        const relativePath = nodeIdentityRelativePath(node);
+        const relativePath = mapRelativePath(node);
         if (relativePath === undefined || !relativePath.startsWith(pathPrefix)) return false;
       }
       return true;
     })
     .sort((a, b) => {
+      // Packages first, then modules, then the rest: with a small maxNodes the page holds the
+      // structure before any file, whatever the directory names sort like.
+      const rankGap = kindRank(a) - kindRank(b);
+      if (rankGap !== 0) return rankGap;
       if (a.qualifiedName !== b.qualifiedName) return a.qualifiedName < b.qualifiedName ? -1 : 1;
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
@@ -161,9 +185,9 @@ export function mapSystem(
                 endLine: node.location.endLine,
               },
             }),
-        ...(nodeIdentityRelativePath(node) === undefined
+        ...(mapRelativePath(node) === undefined
           ? {}
-          : { relativePath: nodeIdentityRelativePath(node) as string }),
+          : { relativePath: mapRelativePath(node) as string }),
       })),
       edges: pageEdges.map((edge) => ({
         id: edge.id,

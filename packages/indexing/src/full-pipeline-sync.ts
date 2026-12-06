@@ -12,6 +12,8 @@ import {
   type AdapterDispatchContext,
 } from "./adapter-dispatch.js";
 import type { BuildPublisher } from "./build-publisher.js";
+import { runContractLayer } from "./contract-layer.js";
+import { NO_ANALYZABLE_SOURCES_WARNING, publishEmptyLanguageRun } from "./empty-language-run.js";
 import { partitionAdapterOutputByFile } from "./file-facts.js";
 import { addAdapterGraph, appendAll } from "./graph-assembly.js";
 import {
@@ -22,10 +24,14 @@ import {
 } from "./index-service-types.js";
 import type { InventoryEntry } from "./inventory.js";
 import { countLanguageEntries } from "./inventory-planner.js";
+import { ModuleLayerCollector, type ModuleLayerSettings } from "./module-layer.js";
+import { finishModuleLayer } from "./module-layer-assembly.js";
 
 export interface PipelineRuntime {
   readonly dispatch: AdapterDispatchContext;
   readonly publisher: BuildPublisher;
+  /** Whether the derived layer is built and its bounds (internal override, see `IndexServiceOptions`). */
+  readonly moduleLayer: ModuleLayerSettings;
 }
 
 /**
@@ -61,6 +67,8 @@ export function runSyncFullPipeline(
   } = prepared;
   const warnings: string[] = [];
   const diagnostics: IndexDiagnostic[] = [];
+  /** Diagnostics without a file (the contract layer's truncation), charged to their producer. */
+  const pathlessByLanguage = new Map<string, number>();
   const contentHashByPath = new Map<string, string>(
     entries.map((entry) => [entry.relativePath, entry.contentHash]),
   );
@@ -96,18 +104,34 @@ export function runSyncFullPipeline(
         rsEntries.length === 0
       ) {
         publisher.syncInventoryRecordsForBuild(opened.buildId, entries);
-        warnings.push(
-          "the workspace contains no analyzable TypeScript/TSX/C#/Python/Go/Rust sources; coverage is zero (published as partial)",
+        warnings.push(NO_ANALYZABLE_SOURCES_WARNING);
+        // Index-time contract discovery (WP7b): a spec-only workspace still gets its contracts.
+        const emptyContractOutput = runContractLayer(
+          {
+            contracts: dispatch.adapters.contracts,
+            workspaceId: dispatch.workspaceId,
+            entries,
+            nodeSets: [],
+          },
+          { warnings, diagnostics, pathlessByLanguage },
         );
-        for (const entry of entries) {
-          warnings.push(`file is in the inventory but outside every language adapter: ${entry.relativePath}`);
-        }
+        publishEmptyLanguageRun({
+          publisher,
+          opened,
+          entries,
+          contentHashByPath,
+          contractOutput: emptyContractOutput,
+          warnings,
+        });
         emptyLanguageRun = true;
       } else {
         const nodeByKey = new Map<string, GraphNode>();
+        const layer = ModuleLayerCollector.forRun(runtime.moduleLayer);
         let tsState: "ready" | "partial" = "ready";
         let syncTsNodes: readonly SnapshotNodeInput[] = [];
         let syncTsEdges: readonly SnapshotEdgeInput[] = [];
+        /** Node lists of every language adapter of this run (attach points of the contract anchors). */
+        const symbolNodeSets: Array<readonly SnapshotNodeInput[]> = [];
         if (tsEntries.length > 0) {
           const adapterResult = dispatch.adapters.typescript.analyzeProgram({
             workspaceId: dispatch.workspaceId,
@@ -124,6 +148,7 @@ export function runSyncFullPipeline(
           tsState = adapterResult.state;
           syncTsNodes = adapterResult.nodes;
           syncTsEdges = adapterResult.edges;
+          symbolNodeSets.push(adapterResult.nodes);
           for (const diagnostic of adapterResult.diagnostics) {
             const converted: IndexDiagnostic = {
               relativePath: diagnostic.relativePath,
@@ -153,6 +178,7 @@ export function runSyncFullPipeline(
               },
               contentHashByPath,
               nodeByKey,
+              layer,
             );
           });
         }
@@ -170,6 +196,7 @@ export function runSyncFullPipeline(
             attributes: { sourceHash: entry.contentHash },
           }));
           csState = "partial";
+          symbolNodeSets.push(l0Nodes);
           addAdapterGraph(
             publisher.repository,
             publisher.workspaceId,
@@ -185,6 +212,7 @@ export function runSyncFullPipeline(
             },
             contentHashByPath,
             nodeByKey,
+            layer,
           );
         }
 
@@ -212,6 +240,7 @@ export function runSyncFullPipeline(
             attributes: { sourceHash: entry.contentHash },
           }));
           syncHasL0Language = true;
+          symbolNodeSets.push(l0Nodes);
           addAdapterGraph(
             publisher.repository,
             publisher.workspaceId,
@@ -227,8 +256,38 @@ export function runSyncFullPipeline(
             },
             contentHashByPath,
             nodeByKey,
+            layer,
           );
         }
+
+        // Index-time contract discovery (WP7b), after every adapter graph is in the build.
+        const contractOutput = runContractLayer(
+          {
+            contracts: dispatch.adapters.contracts,
+            workspaceId: dispatch.workspaceId,
+            entries,
+            nodeSets: symbolNodeSets,
+          },
+          { warnings, diagnostics, pathlessByLanguage },
+        );
+        if (contractOutput !== undefined) {
+          publisher.withTransaction(() => {
+            addAdapterGraph(
+              publisher.repository,
+              publisher.workspaceId,
+              opened.buildId,
+              opened.workspaceNode,
+              contractOutput,
+              contentHashByPath,
+              nodeByKey,
+              layer,
+            );
+          });
+        }
+
+        // Derived Package/Module layer (CD1): LAST, after every adapter graph and the contract
+        // layer are in the build (it derives from the final graph), before the inventory sync.
+        const layerTruncated = finishModuleLayer(publisher, opened, layer, entries, warnings);
 
         // Envanter mutabakatı ADAPTER KOŞUMLARINDAN SONRA (async yolun B10 sözleşmesiyle aynı sıralama).
         publisher.syncInventoryRecordsForBuild(opened.buildId, entries);
@@ -248,6 +307,7 @@ export function runSyncFullPipeline(
             new Set(tsEntries.map((e) => e.relativePath)),
             [tsFacts],
             diagnostics,
+            pathlessByLanguage,
           );
         }
 
@@ -255,6 +315,7 @@ export function runSyncFullPipeline(
           tsState === "ready" &&
           csState === "ready" &&
           !syncHasL0Language &&
+          !layerTruncated &&
           diagnostics.length === 0
             ? "ready"
             : "partial";
@@ -272,7 +333,7 @@ export function runSyncFullPipeline(
         0,
         0,
         warnings,
-        [],
+        diagnostics,
         { reanalyzedFiles: 0, cachedFiles: 0, earlyCutoffApplied: false },
       );
     }

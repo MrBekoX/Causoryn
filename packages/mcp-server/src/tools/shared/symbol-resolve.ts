@@ -1,4 +1,10 @@
-import type { Evidence, GraphNode, SnapshotGraph } from "@causoryn/domain";
+import {
+  isNameResolvableNode,
+  preferCodeNodes,
+  type Evidence,
+  type GraphNode,
+  type SnapshotGraph,
+} from "@causoryn/domain";
 import { z } from "zod";
 
 import { CausorynToolError } from "../../errors.js";
@@ -103,13 +109,17 @@ export function resolveSymbolNode(
 ): GraphNode {
   const byId = snapshot.nodes.find((node) => node.id === symbolId);
   if (byId !== undefined) return byId;
-  const byNameAll = snapshot.nodes.filter((node) => node.qualifiedName === symbolId);
+  // Name lookup never sees the derived Package/Module layer (reachable by node id above).
+  const byNameAll = snapshot.nodes.filter(
+    (node) => node.qualifiedName === symbolId && isNameResolvableNode(node),
+  );
   const hasRealDefinition = byNameAll.some((node) =>
     WORKSPACE_DEFINITION_KINDS.has(node.kind),
   );
-  const byName = hasRealDefinition
-    ? byNameAll.filter((node) => node.kind !== "UnknownExternal")
-    : byNameAll;
+  // A contract node (an operationId, a message name) never competes with a code symbol of the same name.
+  const byName = preferCodeNodes(
+    hasRealDefinition ? byNameAll.filter((node) => node.kind !== "UnknownExternal") : byNameAll,
+  );
   if (byName.length === 0) {
     throw new CausorynToolError(
       "SYMBOL_NOT_FOUND",

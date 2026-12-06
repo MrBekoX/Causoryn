@@ -3,6 +3,7 @@ import path from "node:path";
 import { readBoundedTextFile, WorkspaceAccessPolicy, type PolicyDecision } from "@causoryn/workspace";
 
 import { discoverAsyncApiContracts } from "./asyncapi-discovery.js";
+import { extensionOf, looksLikeJsonApiDocument } from "./contract-spec-select.js";
 import { ContractDiscoveryError, type ContractErrorCode } from "./errors.js";
 import { discoverGraphqlContracts } from "./graphql-discovery.js";
 import { discoverJsonSchemaContracts } from "./json-schema-discovery.js";
@@ -16,6 +17,8 @@ import {
   describeSpecParserFailure,
   describeSpecSyntaxError,
   isPlainObject,
+  prepareSpecDocument,
+  type PreparedSpecDocument,
 } from "./parse-safety.js";
 import { appendAll, compareContractCandidates, compareDiagnostics, compareStrings } from "./order.js";
 import type {
@@ -32,7 +35,8 @@ import type {
  *
  * - `discoverContractsFromTexts`: SAF çekirdek — fs/thread/saat okumaz.
  *   Uzantıya göre yönlendirir (.yaml/.yml → kök anahtar kokusuyla
- *   openapi/asyncapi/json-schema; .json → json-schema; .sql → sql;
+ *   openapi/asyncapi/json-schema; .json → json-schema (kök `openapi`/`asyncapi`
+ *   anahtarı varsa openapi/asyncapi okuyucusu; JSON, YAML'ın alt kümesidir); .sql → sql;
  *   .proto → protobuf; .graphql/.graphqls/.gql → graphql SDL). Tanınmayan uzantı →
  *   contracts/unsupported-spec-content diagnostic'ı (sözleşme üretilmez).
  *   Parse/şema hataları FAIL-FAST fırlatılır (açık reddi; TŞ §11 disiplini).
@@ -60,12 +64,13 @@ function sniffsAsJsonSchema(root: Record<string, unknown>): boolean {
   );
 }
 
-function extensionOf(relativePath: string): string {
-  return path.extname(relativePath).toLowerCase();
-}
-
 type SniffResult =
-  | { readonly ok: true; readonly root: unknown }
+  | {
+      readonly ok: true;
+      readonly root: unknown;
+      /** The parse the sniff did, handed on so the chosen reader does not parse the text again. */
+      readonly prepared: PreparedSpecDocument;
+    }
   | {
       readonly ok: false;
       /** Ön katman/parse reddinin açık kodu (ContractErrorCode). */
@@ -99,7 +104,8 @@ function sniffYamlRoot(text: string): SniffResult {
       };
     }
     // F24: the sniff conversion is bounded like parseStructuredSpec's.
-    return { ok: true, root: convertSpecDocument(document) };
+    const root = convertSpecDocument(document);
+    return { ok: true, root, prepared: { text, document, root } };
   } catch (error) {
     if (error instanceof ContractDiscoveryError) {
       return { ok: false, code: error.code, error: error.message };
@@ -113,6 +119,30 @@ function sniffYamlRoot(text: string): SniffResult {
       error: "YAML could not be parsed: " + describeSpecParserFailure(error),
     };
   }
+}
+
+/**
+ * `.json` is JSON Schema unless the document announces itself as OpenAPI / AsyncAPI by a root
+ * `openapi` / `asyncapi` string (JSON is YAML, so the YAML parser reads it). The text is parsed
+ * once, here, and the reader gets that parse; a text that does not parse (or whose root is not a
+ * mapping) fails with the very error the readers report, so no second parse is made.
+ */
+function discoverJsonDocument(workspaceId: string, relativePath: string, text: string): DiscoveryOutput {
+  if (!looksLikeJsonApiDocument(text)) {
+    return discoverJsonSchemaContracts(workspaceId, relativePath, text);
+  }
+  const prepared = prepareSpecDocument(relativePath, text);
+  const options = { prepared };
+  const root = prepared.root;
+  if (isPlainObject(root)) {
+    if (typeof root["openapi"] === "string") {
+      return discoverOpenApiContracts(workspaceId, relativePath, text, options);
+    }
+    if (typeof root["asyncapi"] === "string") {
+      return discoverAsyncApiContracts(workspaceId, relativePath, text, options);
+    }
+  }
+  return discoverJsonSchemaContracts(workspaceId, relativePath, text, options);
 }
 
 export function discoverContractsFromTexts(
@@ -152,12 +182,13 @@ export function discoverContractsFromTexts(
           file.relativePath + ": YAML root is not a mapping (object)",
         );
       }
+      const options = { prepared: sniff.prepared };
       if (typeof sniff.root["openapi"] === "string") {
-        output = discoverOpenApiContracts(workspaceId, file.relativePath, file.text);
+        output = discoverOpenApiContracts(workspaceId, file.relativePath, file.text, options);
       } else if (typeof sniff.root["asyncapi"] === "string") {
-        output = discoverAsyncApiContracts(workspaceId, file.relativePath, file.text);
+        output = discoverAsyncApiContracts(workspaceId, file.relativePath, file.text, options);
       } else if (sniffsAsJsonSchema(sniff.root)) {
-        output = discoverJsonSchemaContracts(workspaceId, file.relativePath, file.text);
+        output = discoverJsonSchemaContracts(workspaceId, file.relativePath, file.text, options);
       } else {
         diagnostics.push({
           relativePath: file.relativePath,
@@ -168,7 +199,7 @@ export function discoverContractsFromTexts(
         continue;
       }
     } else if (extension === ".json") {
-      output = discoverJsonSchemaContracts(workspaceId, file.relativePath, file.text);
+      output = discoverJsonDocument(workspaceId, file.relativePath, file.text);
     } else if (extension === ".sql") {
       output = discoverSqlContracts(workspaceId, file.relativePath, file.text);
     } else if (extension === ".proto") {

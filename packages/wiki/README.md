@@ -13,6 +13,7 @@ Pure Living Wiki projection engine transforming `GraphSnapshot` data into determ
 ### Key Modules
 
 - `src/projection.ts`, `src/projection-{context,plan,sections}.ts`, `src/taxonomy.ts` — Deterministic graph-to-wiki projection across 12 root categories and canonical content hashing (`src/content-hash.ts`).
+- `src/projection-contract-sections.ts` — The Events & Integrations, Data & Schemas and Contracts & Policies root lists and child-page sections built from indexed contract nodes and `PRODUCES_CONTRACT` / `CONSUMES_CONTRACT` edges (rows and contract pages capped, heuristic rows labelled, nothing invented for a graph without contracts).
 - `src/links.ts`, `src/overlay.ts` — 11-kind typed link resolution, backlink/broken-link diagnostics, and CAS annotation overlays.
 - `src/incremental.ts`, `src/incremental-{diff,integrity}.ts`, `src/coverage-delta.ts`, `src/contract-changes.ts` — Incremental graph diffing, coverage deltas, and contract change tracking.
 - `src/search-{query,ranking,cursor,schema,store,filters}.ts` — Escaped multi-field FTS5 query compilation, ranking, paginated search store interface, and the `kinds` / `scope` / `resolution` / page-id result filters (section evidence paths are read once per snapshot).

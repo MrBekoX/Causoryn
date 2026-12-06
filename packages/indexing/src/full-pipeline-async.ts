@@ -20,9 +20,13 @@ import {
   runPythonAdapter,
   runRustAdapter,
 } from "./adapter-dispatch.js";
+import { runContractLayer } from "./contract-layer.js";
+import { NO_ANALYZABLE_SOURCES_WARNING, publishEmptyLanguageRun } from "./empty-language-run.js";
 import { countPathlessDiagnostic } from "./file-facts.js";
 import type { PipelineRuntime } from "./full-pipeline-sync.js";
 import { addAdapterGraph, appendAll } from "./graph-assembly.js";
+import { ModuleLayerCollector } from "./module-layer.js";
+import { finishModuleLayer } from "./module-layer-assembly.js";
 import {
   isFileFactStore,
   type ActiveBuildLeaseHandle,
@@ -148,6 +152,23 @@ export async function runAsyncFullPipeline(
     collectSidecarDiagnostics("rust", rustResult, warnings, diagnostics, pathlessByLanguage);
   }
 
+  // Index-time contract discovery (WP7b): spec files + the nodes of every language adapter.
+  const contractOutput = runContractLayer(
+    {
+      contracts: dispatch.adapters.contracts,
+      workspaceId: dispatch.workspaceId,
+      entries,
+      nodeSets: [
+        tsNodes,
+        csharpResult?.nodes ?? [],
+        pythonResult?.nodes ?? [],
+        goResult?.nodes ?? [],
+        rustResult?.nodes ?? [],
+      ],
+    },
+    { warnings, diagnostics, pathlessByLanguage },
+  );
+
   const createdAt = publisher.clock();
   const fingerprint = buildAsyncRunFingerprint(dispatch, prepared, {
     csharpResult,
@@ -193,15 +214,12 @@ export async function runAsyncFullPipeline(
         goEntries.length === 0 &&
         rsEntries.length === 0
       ) {
-        warnings.push(
-          "the workspace contains no analyzable TypeScript/TSX/C#/Python/Go/Rust sources; coverage is zero (published as partial)",
-        );
-        for (const entry of entries) {
-          warnings.push(`file is in the inventory but outside every language adapter: ${entry.relativePath}`);
-        }
+        warnings.push(NO_ANALYZABLE_SOURCES_WARNING);
+        publishEmptyLanguageRun({ publisher, opened, entries, contentHashByPath, contractOutput, warnings });
         emptyLanguageRun = true;
       } else {
         const nodeByKey = new Map<string, GraphNode>();
+        const layer = ModuleLayerCollector.forRun(runtime.moduleLayer);
         let state: PublishableState = "ready";
 
         publisher.withTransaction(() => {
@@ -221,6 +239,7 @@ export async function runAsyncFullPipeline(
               },
               contentHashByPath,
               nodeByKey,
+              layer,
             );
           }
           for (const result of [csharpResult, pythonResult, goResult, rustResult]) {
@@ -240,10 +259,26 @@ export async function runAsyncFullPipeline(
               },
               contentHashByPath,
               nodeByKey,
+              layer,
             );
             if (result.state !== "ready") state = "partial";
           }
+          if (contractOutput !== undefined) {
+            addAdapterGraph(
+              publisher.repository,
+              publisher.workspaceId,
+              opened.buildId,
+              opened.workspaceNode,
+              contractOutput,
+              contentHashByPath,
+              nodeByKey,
+              layer,
+            );
+          }
         });
+        // Derived Package/Module layer (CD1): LAST, after every adapter graph and the contract
+        // layer are in the build (it derives from the final graph).
+        if (finishModuleLayer(publisher, opened, layer, entries, warnings)) state = "partial";
         if (tsState !== "ready") state = "partial";
         if (diagnostics.length > 0) state = "partial";
         finalState = state;
@@ -294,7 +329,7 @@ export async function runAsyncFullPipeline(
         0,
         0,
         warnings,
-        [],
+        diagnostics,
         { reanalyzedFiles: 0, cachedFiles: 0, earlyCutoffApplied: false },
       );
       options.onProgress?.({

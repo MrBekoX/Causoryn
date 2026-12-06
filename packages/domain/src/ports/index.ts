@@ -57,6 +57,18 @@ export type {
   WorkspaceSummaryMeta,
 } from "./graph-repository.js";
 
+export { CONTRACT_SPEC_EXTENSIONS, isContractSpecPath } from "./contract-indexing.js";
+export type {
+  ContractIndexInput,
+  ContractIndexLimits,
+  ContractIndexResult,
+  ContractIndexSourceFile,
+  ContractIndexSpecFile,
+  ContractIndexStats,
+  ContractIndexSymbol,
+  ContractIndexingPort,
+} from "./contract-indexing.js";
+
 export type {
   ExecutableResolver,
   ExecutableSearchEnv,

@@ -134,6 +134,12 @@ export type {
   GuardFinding,
   GuardFindingSuppression,
 } from "./guard.js";
+export { findGuardWarnings } from "./guard-warnings.js";
+export type { GuardWarning } from "./guard-warnings.js";
+export {
+  derivedDependencyEvidenceKind,
+  derivedDependencyKinds,
+} from "./derived-dependency.js";
 // Evidence zinciri çekirdeği — sprint-6 E4 (TŞ §16 "selection → get_evidence
 // → kaynak dosya/satır"). SAF helper; MCP zarfı mcp-server katmanındadır
 // (kardeş düzen: findViolations exportu + C8 aracı kaydı ilkesi).

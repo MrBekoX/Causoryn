@@ -1,5 +1,8 @@
 import {
   EDGE_KIND_SET,
+  isNameResolvableNode,
+  layerEdgeFilter,
+  preferCodeNodes,
   type GraphEdge,
   type GraphNode,
   type SnapshotGraph,
@@ -127,11 +130,15 @@ export function analyzeImpact(
   //    (canonical edge.id ordering for determinism).
   const nodeById = new Map<string, GraphNode>();
   for (const node of snapshot.nodes) nodeById.set(node.id, node);
+  // The derived Package/Module layer is walked only when a target is one of its nodes (a direct
+  // lookup by id); any other analysis must not climb into it through an opted-in CONTAINS edge.
+  const skipsLayerEdge = layerEdgeFilter(uniqueTargets, nodeById);
   const incomingByNode = new Map<string, GraphEdge[]>();
   const forwardContainsByNode = new Map<string, GraphEdge[]>();
   const edgeRefById = new Map<string, ImpactEdgeRef>();
   const danglingEdgeIds: string[] = [];
   for (const edge of snapshot.edges) {
+    if (skipsLayerEdge(edge)) continue;
     const isForwardContain = edge.kind === "CONTAINS" || edge.kind === "DECLARES";
     const isAllowedReverse = allowedKinds.has(edge.kind);
     if (!isAllowedReverse && !isForwardContain) continue;
@@ -189,7 +196,11 @@ export function analyzeImpact(
       });
       continue;
     }
-    const byName = snapshot.nodes.filter((node) => node.qualifiedName === target);
+    // The derived Package/Module layer is excluded first (it is structure, not a symbol); a contract node
+    // (an operationId, a message name) then never competes with a code symbol of the same name.
+    const byName = preferCodeNodes(
+      snapshot.nodes.filter((node) => node.qualifiedName === target && isNameResolvableNode(node)),
+    );
     if (byName.length === 1) {
       const node = byName[0] as GraphNode;
       targets.push({ nodeId: node.id, kind: node.kind, qualifiedName: node.qualifiedName });

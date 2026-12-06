@@ -1,9 +1,9 @@
 import { nodeId } from "@causoryn/domain";
 
 import { ContractDiscoveryError } from "./errors.js";
-import { isPlainObject, parseStructuredSpec } from "./parse-safety.js";
+import { isPlainObject, parseStructuredSpec, type StructuredSpecOptions } from "./parse-safety.js";
 import { compareStrings, sortUnique } from "./order.js";
-import { ProjectionBudget, textUnits, type ProjectionOptions } from "./projection-budget.js";
+import { ProjectionBudget, textUnits } from "./projection-budget.js";
 import {
   bodyContent,
   compareStatusCodes,
@@ -89,13 +89,13 @@ export function discoverOpenApiContracts(
   workspaceId: string,
   relativePath: string,
   text: string,
-  options: ProjectionOptions = {},
+  options: StructuredSpecOptions = {},
 ): DiscoveryOutput {
   if (typeof workspaceId !== "string" || workspaceId.trim().length === 0) {
     throw new ContractDiscoveryError("contracts/invalid-input", "workspaceId must not be empty");
   }
   const budget = options.budget ?? new ProjectionBudget();
-  const spec = parseStructuredSpec(relativePath, text, { budget });
+  const spec = parseStructuredSpec(relativePath, text, { ...options, budget });
   const root = spec.root;
 
   const version = root["openapi"];

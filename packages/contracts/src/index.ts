@@ -102,3 +102,7 @@ export {
   discoverContractsFromTexts,
   readContractFiles,
 } from "./discover.js";
+
+// Index-time contract discovery (WP7b): the ContractIndexingPort implementation that the
+// composition root injects into the indexing pipeline.
+export { contractIndexingPort } from "./contract-index.js";

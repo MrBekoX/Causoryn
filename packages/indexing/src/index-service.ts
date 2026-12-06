@@ -40,6 +40,7 @@ import {
   type RustIndexOptions,
 } from "./index-service-types.js";
 import { collectInventory, collectInventoryAsync } from "./inventory.js";
+import type { ModuleLayerSettings } from "./module-layer.js";
 import {
   analyzeInventoryChanges,
   buildNoOpResult,
@@ -120,6 +121,8 @@ export class IndexService {
   private readonly hostLabel: string | undefined;
   /** Injected inventory of the async pipeline (undefined: walk the root on disk). */
   private readonly inventorySource: InventorySource | undefined;
+  /** Internal override of the module layer's bounds (see `IndexServiceOptions`). */
+  private readonly moduleLayer: ModuleLayerSettings;
 
   constructor(options: IndexServiceOptions) {
     this.workspaceId = options.workspaceId;
@@ -136,6 +139,7 @@ export class IndexService {
     this.rawGoOptions = options.go;
     this.rawRustOptions = options.rust;
     this.inventorySource = options.inventorySource;
+    this.moduleLayer = { limits: options.moduleLayerLimits, enabled: options.moduleLayer !== false };
 
     const leaseTtlMs =
       options.leaseTtlMs !== undefined &&
@@ -281,7 +285,11 @@ export class IndexService {
   runIndex(rootPath: string): IndexRunResult {
     const prepared = this.prepareRun(rootPath);
     return runSyncFullPipeline(
-      { dispatch: this.dispatch, publisher: this.publisher },
+      {
+        dispatch: this.dispatch,
+        publisher: this.publisher,
+        moduleLayer: this.moduleLayer,
+      },
       prepared,
     );
   }
@@ -316,7 +324,11 @@ export class IndexService {
     }
     try {
       return await runAsyncFullPipeline(
-        { dispatch: this.dispatch, publisher: this.publisher },
+        {
+          dispatch: this.dispatch,
+          publisher: this.publisher,
+          moduleLayer: this.moduleLayer,
+        },
         prepared,
         options,
         claim.lease,
@@ -368,6 +380,7 @@ export class IndexService {
     ) {
       const incremental = tryRunSyncTsIncremental({
         publisher: this.publisher,
+        moduleLayer: this.moduleLayer,
         adapters: this.adapters,
         prepared,
         prevMeta: latestMeta,
@@ -377,7 +390,11 @@ export class IndexService {
       }
     }
     return runSyncFullPipeline(
-      { dispatch: this.dispatch, publisher: this.publisher },
+      {
+        dispatch: this.dispatch,
+        publisher: this.publisher,
+        moduleLayer: this.moduleLayer,
+      },
       prepared,
     );
   }
@@ -453,6 +470,7 @@ export class IndexService {
         const incremental = await tryRunIncrementalPipelineAsync({
           dispatch: this.dispatch,
           publisher: this.publisher,
+          moduleLayer: this.moduleLayer,
           prepared,
           prevMeta: latestMeta,
           options,
@@ -463,7 +481,11 @@ export class IndexService {
         }
       }
       return await runAsyncFullPipeline(
-        { dispatch: this.dispatch, publisher: this.publisher },
+        {
+          dispatch: this.dispatch,
+          publisher: this.publisher,
+          moduleLayer: this.moduleLayer,
+        },
         prepared,
         options,
         claim.lease,

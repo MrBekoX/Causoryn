@@ -5,6 +5,7 @@ import {
   escapeMarkdownTableCell,
   escapeMermaidLabel,
   markdownCodeSpan,
+  withoutDerivedLayer,
   type SnapshotGraph,
 } from "@causoryn/domain";
 
@@ -60,10 +61,12 @@ function escapeMarkdownProse(value: string): string {
 }
 
 export function prepareArchitecture(
-  snapshot: SnapshotGraph,
+  fullSnapshot: SnapshotGraph,
   options?: ArchitectureProjectionOptions,
   rawAnnotations?: ArchitectureAnnotations,
 ): PreparedArchitecture {
+  // Annotations ground themselves in what the projection shows, which has no derived layer.
+  const snapshot = withoutDerivedLayer(fullSnapshot);
   const projection = projectArchitecture(snapshot, options);
   const annotations =
     rawAnnotations === undefined

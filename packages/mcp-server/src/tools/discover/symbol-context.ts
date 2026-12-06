@@ -1,5 +1,6 @@
 import {
   EDGE_KINDS,
+  layerEdgeFilter,
   type Evidence,
   type GraphEdge,
   type GraphNode,
@@ -75,9 +76,14 @@ export function getSymbolContext(
 
   const start = resolveSymbolNode(snapshot, input.symbolId);
 
+  // The derived Package/Module layer shows only when the start is one of its nodes (a direct lookup
+  // by id); the context of any other symbol is the one it had before the layer.
+  const nodeById = new Map(snapshot.nodes.map((node) => [node.id, node] as const));
+  const skipsLayerEdge = layerEdgeFilter([start.id], nodeById);
   const incidentByNode = new Map<string, GraphEdge[]>();
   for (const edge of snapshot.edges) {
     if (allowedKinds !== null && !allowedKinds.has(edge.kind)) continue;
+    if (skipsLayerEdge(edge)) continue;
     for (const endpoint of [edge.from, edge.to]) {
       const list = incidentByNode.get(endpoint);
       if (list === undefined) {
@@ -138,7 +144,6 @@ export function getSymbolContext(
   }
   const truncated = truncatedByDepth || cappedByMaxNodes;
 
-  const nodeById = new Map(snapshot.nodes.map((node) => [node.id, node]));
   const contextNodes: GraphNode[] = [];
   for (const id of visited) {
     const node = nodeById.get(id);

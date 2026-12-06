@@ -3,13 +3,27 @@ export { utf8Encode } from "./utf8.js";
 export { sha256Hex } from "./sha256.js";
 export { canonicalJson, type JsonValue } from "./canonical-json.js";
 export {
+  INDEXED_CONTRACT_NODE_KINDS,
   EDGE_KINDS,
   NODE_KINDS,
   RESOLUTIONS,
   EDGE_KIND_SET,
   NODE_KIND_SET,
   RESOLUTION_SET,
+  isContractNodeKind,
+  preferCodeNodes,
 } from "./graph-kinds.js";
+export {
+  DERIVATION_EVIDENCE_KIND_PREFIX,
+  DERIVED_LAYER_NODE_KINDS,
+  isDerivationEvidence,
+  isDerivedLayerNode,
+  isLayerEdge,
+  isNameResolvableNode,
+  isStructuralContainment,
+  layerEdgeFilter,
+} from "./derived-layer.js";
+export { withoutDerivedLayer } from "./derived-layer-view.js";
 export type {
   EdgeKind,
   NodeKind,
@@ -121,6 +135,17 @@ export type {
   WorkspaceRecord,
   WorkspaceSummaryMeta,
 } from "./ports/graph-repository.js";
+export { CONTRACT_SPEC_EXTENSIONS, isContractSpecPath } from "./ports/contract-indexing.js";
+export type {
+  ContractIndexInput,
+  ContractIndexLimits,
+  ContractIndexResult,
+  ContractIndexSourceFile,
+  ContractIndexSpecFile,
+  ContractIndexStats,
+  ContractIndexSymbol,
+  ContractIndexingPort,
+} from "./ports/contract-indexing.js";
 export type {
   ExecutableResolver,
   ExecutableSearchEnv,
