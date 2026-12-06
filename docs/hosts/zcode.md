@@ -113,7 +113,9 @@ Pazaryeri olmadan `npx causoryn@0.5.3 setup --client zcode --yes` (bölüm 1) ZC
 | `https://github.com/MrBekoX/Causoryn/releases/latest/download/causoryn-zcode-marketplace.json` (ve `…/download/v0.3.2/…`) | Git deposu sayıldı: `System Git is required for plugin source …causoryn-zcode-marketplace.json.git` |
 | `https://github.com/MrBekoX/Causoryn` | Pazaryeri eklendi; `causoryn` kurulumu başarısız: `Plugin source is recognized but not supported in this runtime: npm` |
 
-Ölçülmeyenler: doğru `sha256` ile gerçek bir release zip'inin ZCode'da kurulması (henüz hiçbir release bu varlıkları taşımıyor; ZCode yukarıdaki yönlendirme durumundaki indiriciyi kullanır) ve masaüstü GUI'nin **+** iletişim kutusu (`NOT RUN`).
+Gerçek release'ten kurulum (2026-12-04, ZCode CLI 0.17.1, yayımlanmış 0.5.2): plugin gerçek GitHub sürüm pazar yerinden kuruldu; kurulan 265 dosya npm paketiyle bayt bayt aynıydı ve manifest biçimli sunucu `computeInvoiceTotal`'ı buldu. Daha önce 0.4.0 yerel build'inin release zip'i (216 dosya), 0.5.0 yerel build'inin zip'i ve 0.5.3 dal paketinin yerel zip'i (242 dosya, paketle aynı) de kuruldu; 0.5.3 dal paketinde manifest biçimli sunucu C# L2 ve tanı döndürdü.
+
+Ölçülmeyenler: masaüstü GUI'nin **+** iletişim kutusu (`NOT RUN`) ve bir ZCode model oturumunda araç çağrısı (model oturumu `NOT RUN`).
 
 Paketlenmiş `packages/causoryn/.zcode-plugin/plugin.json`, skill'leri taşır (`"skills": "skills"`) ve sunucuyu şöyle bağlar:
 
