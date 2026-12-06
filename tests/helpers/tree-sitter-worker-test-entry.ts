@@ -49,6 +49,12 @@ function probePermissions(workerDir: string): Record<string, string> {
   };
 }
 
+function registryOf(only: readonly string[] | undefined): ReturnType<typeof parseOnlyLanguages> {
+  const all = parseOnlyLanguages();
+  if (only === undefined) return all;
+  return Object.fromEntries(Object.entries(all).filter(([language]) => only.includes(language)));
+}
+
 const { rest, options } = takeTestOptions(process.argv.slice(2));
 const workerDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -74,7 +80,7 @@ const limits: WorkerLimits = {
 
 process.exitCode = await runWorker(rest, process.stdin, process.stdout, process.stderr, {
   limits,
-  languages: parseOnlyLanguages(),
+  languages: registryOf(options.languages),
   ...(options.observe === true
     ? {
         hooks: {

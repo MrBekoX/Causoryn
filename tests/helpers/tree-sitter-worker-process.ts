@@ -37,6 +37,8 @@ export interface TestEntryOptions {
   readonly observe?: boolean;
   /** Run the permission probes (read outside, write, spawn) before serving requests. */
   readonly probe?: boolean;
+  /** Languages the parse-only registry holds; the others have no entry. Default: all of them. */
+  readonly languages?: readonly string[];
 }
 
 export interface WorkerRunOptions {

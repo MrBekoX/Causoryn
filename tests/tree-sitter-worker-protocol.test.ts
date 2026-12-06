@@ -2,7 +2,7 @@
  * Protocol v1 of the tree-sitter worker, exercised against the built bundles with the production
  * command line: request validation and its error codes, framing, stdout discipline, limits,
  * grammar integrity, and the build outputs. Valid requests use the test-only entry, which
- * registers parse-only language supports; the production bundle ships an empty registry.
+ * registers parse-only language supports; the production bundle serves the real analyzers.
  */
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -234,13 +234,25 @@ describe("limits", () => {
 });
 
 describe("registry", () => {
-  it("answers INVALID_ARGUMENT in the production bundle, whose language registry is empty", async () => {
-    const run = await runWorkerProcess({ bundle: "production", language: "java", input: [requestLine("p", "java", [JAVA_FILE])] });
+  it("answers INVALID_ARGUMENT for a known language that has no registry entry", async () => {
+    const run = await runTest("java", [requestLine("p", "java", [JAVA_FILE])], { testOptions: { languages: ["kotlin", "php"] } });
     expect(run.exitCode).toBe(0);
     expect(run.responses).toHaveLength(1);
     expect(errorOf(run.responses[0]).code).toBe("INVALID_ARGUMENT");
     expect(errorOf(run.responses[0]).message).toContain("java");
     expect(run.stdoutLines).toHaveLength(1);
+  });
+
+  it.each([
+    ["java", "src/A.java", "package p;\nclass A { int f() { return 1; } }\n"],
+    ["kotlin", "src/A.kt", "package p\nclass A { fun f(): Int = 1 }\n"],
+    ["php", "src/A.php", "<?php\nnamespace P;\nclass A { function f() { return 1; } }\n"],
+  ])("serves %s from the production registry and answers ready for a tiny valid file", async (language, filePath, content) => {
+    const run = await runWorkerProcess({ bundle: "production", language, input: [requestLine("p", language, [{ path: filePath, content }])] });
+    expect(run.exitCode).toBe(0);
+    expect(run.responses).toHaveLength(1);
+    expect(run.responses[0]).toMatchObject({ id: "p", status: "ready", worker: { analyzerId: `${language}-worker` } });
+    expect((run.responses[0] as { nodes: { kind: string }[] }).nodes.some((node) => node.kind === "File")).toBe(true);
   });
 
   it("refuses to start for a language it does not know and for a missing language argument", async () => {
