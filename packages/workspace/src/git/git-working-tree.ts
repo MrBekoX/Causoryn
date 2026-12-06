@@ -3,11 +3,14 @@
  * for the `working-tree` revision in `@causoryn/workspace/git`.
  */
 import { constants as fsConstants } from "node:fs";
-import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { GraphRepositoryError, type GitTreeEntry } from "@causoryn/domain/ports";
 import { assertRepoRoot } from "./git-validation.js";
+
+/** Linux procfs directory of this process's open descriptors. */
+const PROC_SELF_FD = "/proc/self/fd";
 
 export function compareByPath(a: GitTreeEntry, b: GitTreeEntry): number {
   if (a.path < b.path) return -1;
@@ -82,7 +85,50 @@ export async function listWorkingTree(
   return entries;
 }
 
-/** Reads a single working-tree file with no-follow open flags and post-open TOCTOU verification. */
+/**
+ * Linux only: whether the opened handle is somewhere other than the canonical
+ * path that was verified before the open. The kernel's own path of the handle
+ * (readlink of `/proc/self/fd/<fd>`) cannot be spoofed by a directory that is
+ * toggled between a link and a real directory around the path checks, which
+ * defeats every one of them (the open and the post-open lstat then both see the
+ * outside file, the realpath calls the inside one). A readlink failure while
+ * procfs is mounted counts as a mismatch, and a file deleted after the open
+ * reads back with a suffix, so it mismatches too. Without a handle path (macOS,
+ * Windows) or without procfs the path-based checks decide alone. The platform
+ * is read at call time so tests can present a Linux host.
+ */
+async function handleIsElsewhere(fd: number, expectedPath: string): Promise<boolean> {
+  if (process.platform !== "linux") return false;
+  try {
+    return (await readlink(`${PROC_SELF_FD}/${String(fd)}`)) !== expectedPath;
+  } catch {
+    const procfs = await lstat(PROC_SELF_FD).catch(() => undefined);
+    return procfs?.isDirectory() === true;
+  }
+}
+
+/**
+ * Reads a single working-tree file with no-follow open flags and post-open
+ * TOCTOU verification. The size bound is enforced on the handle (its fstat
+ * size and the read loop), not on the earlier lstat.
+ *
+ * Node has no openat/O_RESOLVE_BENEATH, so open(2) itself still resolves
+ * whatever the path names at that instant:
+ * - Linux with procfs: the handle's own path (readlink of
+ *   `/proc/self/fd/<fd>`) must be exactly the canonical path verified before
+ *   the open, so a file outside the root is never returned, even to an attacker
+ *   who toggles a directory between a link and a real directory and wins every
+ *   path-based check.
+ * - macOS, other POSIX systems and Windows: no handle path is available to
+ *   Node, so the checks are path-based. They reject a swap that persists across
+ *   the open (a final component or a directory replaced, a file replaced around
+ *   the open), but an attacker who can toggle a directory between a link and a
+ *   real directory fast enough to win every check's timing can still have a
+ *   file outside the root read. On Windows such an open can also contact a
+ *   network share named by a junction before any rejection.
+ * The identity check assumes the filesystem reports real inodes; where it
+ * reports 0 the (device, inode) comparison is skipped.
+ */
 export async function readWorkingTreeBlob(
   repoRoot: string,
   blobPath: string,
@@ -156,6 +202,13 @@ export async function readWorkingTreeBlob(
       throw new GraphRepositoryError(
         "compare/invalid-blob-path",
         `Opened blob handle is not a regular file: ${blobPath}`,
+      );
+    }
+    // Located before the size is reported or any byte is read.
+    if (await handleIsElsewhere(handle.fd, realResolved)) {
+      throw new GraphRepositoryError(
+        "compare/invalid-blob-path",
+        `Blob path failed post-open verification (opened file is not at the verified path): ${blobPath}`,
       );
     }
     if (openStat.size > maxBytes) {
