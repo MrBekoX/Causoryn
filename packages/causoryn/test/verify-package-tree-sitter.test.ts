@@ -125,4 +125,36 @@ describe("verify-package-ready: tree-sitter worker artifacts", () => {
       /tree-sitter-php\.wasm.*embedded in tree-sitter-worker\.mjs/,
     );
   });
+
+  it("fails when a wasm holds another pinned file's bytes and the manifest is recomputed, because each wasm is checked against its OWN pin", async () => {
+    const mod = await loadVerify();
+    // The Kotlin hash is in the embedded lock, but it pins the Kotlin file, not the Java one.
+    copyFileSync(toPath(distDir, "tree-sitter/tree-sitter-kotlin.wasm"), toPath(distDir, "tree-sitter/tree-sitter-java.wasm"));
+    expect(() => mod.verifyTreeSitterWorkerArtifacts(distDir, manifestOf(distDir))).toThrow(
+      /tree-sitter-java\.wasm.*embedded in tree-sitter-worker\.mjs/,
+    );
+  });
+
+  it("fails when the worker bundle carries no readable lock", async () => {
+    const mod = await loadVerify();
+    writeFileSync(toPath(distDir, WORKER_KEY), "// a bundle that embeds no lock\n");
+    expect(() => mod.verifyTreeSitterWorkerArtifacts(distDir, manifestOf(distDir))).toThrow(/lock/);
+  });
+
+  it("fails on a leftover temporary file in dist/tree-sitter/ that no hash covers", async () => {
+    const mod = await loadVerify();
+    writeFileSync(toPath(distDir, "tree-sitter/tree-sitter-kotlin.wasm.tmp-1234-1-abcdef"), "partial");
+    expect(() => mod.verifyTreeSitterWorkerArtifacts(distDir, manifestOf(distDir))).toThrow(
+      /tree-sitter-kotlin\.wasm\.tmp-1234-1-abcdef/,
+    );
+  });
+
+  it("fails on an obsolete grammar file or a nested directory in dist/tree-sitter/", async () => {
+    const mod = await loadVerify();
+    writeFileSync(toPath(distDir, "tree-sitter/tree-sitter-ruby.wasm"), "old grammar");
+    expect(() => mod.verifyTreeSitterWorkerArtifacts(distDir, manifestOf(distDir))).toThrow(/tree-sitter-ruby\.wasm/);
+    rmSync(toPath(distDir, "tree-sitter/tree-sitter-ruby.wasm"));
+    mkdirSync(toPath(distDir, "tree-sitter/extra"));
+    expect(() => mod.verifyTreeSitterWorkerArtifacts(distDir, manifestOf(distDir))).toThrow(/extra/);
+  });
 });

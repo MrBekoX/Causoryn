@@ -1470,7 +1470,10 @@ describe(
       // their hashes the way the real bundle embeds the grammar lock.
       mkdirSync(path.join(pkgDir, "dist", "tree-sitter"), { recursive: true });
       const treeSitterManifest: Record<string, string> = {};
-      const wasmHashes: string[] = [];
+      const embeddedLock: { runtime: Record<string, unknown>; grammars: Record<string, unknown> } = {
+        runtime: {},
+        grammars: {},
+      };
       for (const wasmName of [
         "web-tree-sitter.wasm",
         "tree-sitter-java.wasm",
@@ -1480,9 +1483,11 @@ describe(
         const wasmContent = `\0asm stand-in for ${wasmName}\n`;
         writeFileSync(path.join(pkgDir, "dist", "tree-sitter", wasmName), wasmContent, "utf8");
         treeSitterManifest[`tree-sitter/${wasmName}`] = shaOf(wasmContent);
-        wasmHashes.push(shaOf(wasmContent));
+        const pin = { sha256: shaOf(wasmContent), bytes: Buffer.byteLength(wasmContent) };
+        if (wasmName === "web-tree-sitter.wasm") embeddedLock.runtime[wasmName] = pin;
+        else embeddedLock.grammars[wasmName.replace(/^tree-sitter-|\.wasm$/gu, "")] = { file: wasmName, ...pin };
       }
-      const workerBundleContent = `// worker bundle\nconst lock = ${JSON.stringify(wasmHashes)};\n`;
+      const workerBundleContent = `// worker bundle\nvar define_TREE_SITTER_LOCK_default = ${JSON.stringify(embeddedLock)};\n`;
       writeFileSync(path.join(pkgDir, "dist", "tree-sitter-worker.mjs"), workerBundleContent, "utf8");
       treeSitterManifest["tree-sitter-worker.mjs"] = shaOf(workerBundleContent);
       writeFileSync(

@@ -450,6 +450,14 @@ function parseRustCargoLockCrates(cargoLockPath) {
   );
 }
 
+/** The files the worker loads from `dist/tree-sitter/`; nothing else is staged from that directory. */
+const TREE_SITTER_ASSET_NAMES = [
+  "web-tree-sitter.wasm",
+  "tree-sitter-java.wasm",
+  "tree-sitter-kotlin.wasm",
+  "tree-sitter-php.wasm",
+];
+
 /**
  * Section 4 of THIRD-PARTY-NOTICES.md: the three Tree-sitter grammars that ship as prebuilt wasm
  * files in `dist/tree-sitter/`. Each entry has its upstream source, release tag, size, SHA-256,
@@ -691,9 +699,15 @@ export function stageVerifiedBundleArtifacts(options) {
       } else {
         rmSync(destTreeSitterWorker, { force: true });
       }
+      // Only the four pinned names are copied: a stray temporary file or an obsolete grammar in the
+      // build directory must never reach the package, where no hash would cover it.
       rmSync(destTreeSitterAssets, { recursive: true, force: true });
       if (existsSync(treeSitterAssetsSrc)) {
-        cpSync(treeSitterAssetsSrc, destTreeSitterAssets, { recursive: true });
+        mkdirSync(destTreeSitterAssets, { recursive: true });
+        for (const assetName of TREE_SITTER_ASSET_NAMES) {
+          const assetSrc = path.join(treeSitterAssetsSrc, assetName);
+          if (existsSync(assetSrc)) copyFileSync(assetSrc, path.join(destTreeSitterAssets, assetName));
+        }
       }
       copyFileSync(bundleManifestSrc, destManifest);
       rmSync(destVendorNodeModules, { recursive: true, force: true });

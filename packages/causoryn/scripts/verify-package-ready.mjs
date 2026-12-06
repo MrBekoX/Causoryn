@@ -103,11 +103,43 @@ const TREE_SITTER_ASSET_FILES = [
 /** Every file the package must carry for the Java, Kotlin and PHP worker, relative to `dist/`. */
 export const TREE_SITTER_DIST_FILES = [TREE_SITTER_WORKER_FILE, ...TREE_SITTER_ASSET_FILES];
 
+/** The lock the worker bundle embeds, as esbuild writes it: one `var define_TREE_SITTER_LOCK_default = {...};` line. */
+const EMBEDDED_LOCK_LINE = /^var define_TREE_SITTER_LOCK_default = (\{.*\});\s*$/mu;
+
+/**
+ * Reads the pins out of the grammar lock that the worker bundle embeds: a map from each wasm file
+ * name to its `{ sha256, bytes }`. The literal is turned into JSON and parsed; nothing from the bundle
+ * is evaluated.
+ */
+export function readEmbeddedTreeSitterPins(bundleText) {
+  const match = EMBEDDED_LOCK_LINE.exec(bundleText);
+  if (match === null) {
+    throw new Error(`[verify-package-ready] ${TREE_SITTER_WORKER_FILE} embeds no grammar lock that can be read`);
+  }
+  let lock;
+  try {
+    lock = JSON.parse(match[1].replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:/gu, '$1"$2":'));
+  } catch {
+    throw new Error(`[verify-package-ready] the grammar lock embedded in ${TREE_SITTER_WORKER_FILE} is not readable`);
+  }
+  const pins = new Map();
+  const add = (name, entry) => {
+    if (typeof name === "string" && typeof entry?.sha256 === "string" && Number.isInteger(entry?.bytes)) {
+      pins.set(name, { sha256: entry.sha256.toLowerCase(), bytes: entry.bytes });
+    }
+  };
+  for (const [name, entry] of Object.entries(lock?.runtime ?? {})) add(name, entry);
+  for (const entry of Object.values(lock?.grammars ?? {})) add(entry?.file, entry);
+  return pins;
+}
+
 /**
  * Checks the tree-sitter worker files of a staged `dist/`: each one exists, the manifest lists it with
- * the hash of the file on disk, and each wasm hash appears in the grammar lock that the worker bundle
- * embeds (the worker refuses a wasm that differs from that lock when it starts, so a package whose
- * wasm and bundle disagree would parse nothing).
+ * the hash of the file on disk, and each wasm equals ITS OWN pin in the grammar lock that the worker
+ * bundle embeds, keyed by file name (the worker refuses a wasm that differs from that lock when it
+ * starts, so a package whose wasm and bundle disagree would parse nothing). `dist/tree-sitter/` holds
+ * nothing but the four pinned files: a leftover temporary file or an obsolete grammar would be
+ * published without any hash covering it.
  */
 export function verifyTreeSitterWorkerArtifacts(distDir, manifestFiles) {
   const distBoundary = distDir.endsWith(path.sep) ? distDir : `${distDir}${path.sep}`;
@@ -127,13 +159,23 @@ export function verifyTreeSitterWorkerArtifacts(distDir, manifestFiles) {
         `[verify-package-ready] SHA-256 mismatch for ${relPath}: manifest ${recorded}, file ${actual}`,
       );
     }
-    hashes.set(relPath, actual);
+    hashes.set(relPath, { sha256: actual, bytes: statSync(file).size });
   }
-  const bundleText = readFileSync(path.join(distDir, TREE_SITTER_WORKER_FILE), "utf8");
+  const pins = readEmbeddedTreeSitterPins(readFileSync(path.join(distDir, TREE_SITTER_WORKER_FILE), "utf8"));
   for (const relPath of TREE_SITTER_ASSET_FILES) {
-    if (!bundleText.includes(hashes.get(relPath))) {
+    const pin = pins.get(path.posix.basename(relPath));
+    const actual = hashes.get(relPath);
+    if (pin === undefined || pin.sha256 !== actual.sha256 || pin.bytes !== actual.bytes) {
       throw new Error(
-        `[verify-package-ready] ${relPath} is not the file the lock embedded in ${TREE_SITTER_WORKER_FILE} names (SHA-256 ${hashes.get(relPath)})`,
+        `[verify-package-ready] ${relPath} is not the file the lock embedded in ${TREE_SITTER_WORKER_FILE} pins for it (SHA-256 ${actual.sha256})`,
+      );
+    }
+  }
+  const pinned = new Set(TREE_SITTER_ASSET_FILES.map((relPath) => path.posix.basename(relPath)));
+  for (const entry of readdirSync(path.join(distDir, "tree-sitter"), { withFileTypes: true })) {
+    if (!entry.isFile() || !pinned.has(entry.name)) {
+      throw new Error(
+        `[verify-package-ready] dist/tree-sitter/${entry.name} is not one of the four pinned assets; no hash covers it`,
       );
     }
   }

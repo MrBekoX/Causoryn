@@ -1,4 +1,5 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -155,5 +156,40 @@ describe("SBOM components for the grammars", () => {
     ]);
     const mod = (await import(pathToFileURL(SBOM_SCRIPT_PATH).href)) as SbomModule;
     expect(() => mod.buildCycloneDxSbom({ repoRoot: root })).toThrow(/tree-sitter-java/);
+  });
+});
+
+interface StageModule {
+  readonly stageVerifiedBundleArtifacts: (options: {
+    readonly mcpDistDir: string;
+    readonly pkgDistDir: string;
+    readonly maxRetries?: number;
+    readonly retryDelayMs?: number;
+  }) => { readonly verifiedFileCount: number };
+}
+
+describe("staging dist/tree-sitter/ into the package", () => {
+  it("copies the four pinned files and leaves a stray temporary file or obsolete grammar in the build directory behind", async () => {
+    const sandbox = makeTempDir("causoryn-stage-ts-");
+    const mcpDistDir = path.join(sandbox, "mcp-dist");
+    const pkgDistDir = path.join(sandbox, "pkg-dist");
+    const sourceAssets = path.join(mcpDistDir, "tree-sitter");
+    mkdirSync(sourceAssets, { recursive: true });
+    mkdirSync(path.join(mcpDistDir, "node_modules", "better-sqlite3"), { recursive: true });
+    writeFileSync(path.join(mcpDistDir, "node_modules", "better-sqlite3", "package.json"), "{}", "utf8");
+    writeFileSync(path.join(mcpDistDir, "mcp-server.mjs"), "// bundle\n", "utf8");
+    const bundleSha = createHash("sha256").update("// bundle\n").digest("hex");
+    writeFileSync(path.join(mcpDistDir, "bundle-manifest.json"), JSON.stringify({ files: { "mcp-server.mjs": bundleSha } }), "utf8");
+    const pinned = ["web-tree-sitter.wasm", "tree-sitter-java.wasm", "tree-sitter-kotlin.wasm", "tree-sitter-php.wasm"];
+    for (const name of pinned) writeFileSync(path.join(sourceAssets, name), `stand-in ${name}`, "utf8");
+    writeFileSync(path.join(sourceAssets, "tree-sitter-kotlin.wasm.tmp-1234-1-abcdef"), "partial", "utf8");
+    writeFileSync(path.join(sourceAssets, "tree-sitter-ruby.wasm"), "obsolete", "utf8");
+    mkdirSync(path.join(sourceAssets, "nested"), { recursive: true });
+    writeFileSync(path.join(sourceAssets, "nested", "payload.bin"), "unhashed", "utf8");
+
+    const mod = (await import(pathToFileURL(BUILD_PACKAGE_PATH).href)) as StageModule;
+    mod.stageVerifiedBundleArtifacts({ mcpDistDir, pkgDistDir, maxRetries: 0 });
+
+    expect(readdirSync(path.join(pkgDistDir, "tree-sitter")).sort()).toEqual([...pinned].sort());
   });
 });

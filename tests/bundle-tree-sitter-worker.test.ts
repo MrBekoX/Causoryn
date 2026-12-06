@@ -13,7 +13,18 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,8 +110,29 @@ describe("bundle manifest records the tree-sitter worker", () => {
 
   it("lists nothing else under tree-sitter/ and puts no file there that the manifest omits", () => {
     const keys = Object.keys(readManifest()).filter((key) => key.startsWith("tree-sitter/"));
-    expect(keys.sort()).toEqual(LOCKED_ASSETS.map((asset) => asset.key).sort());
+    const pinned = LOCKED_ASSETS.map((asset) => asset.key).sort();
+    expect(keys.sort()).toEqual(pinned);
+    // The directories themselves hold exactly those files: no leftover temporary file, no obsolete grammar.
+    for (const root of [DIST_DIR, ANTIGRAVITY_SCRIPTS_DIR]) {
+      const onDisk = readdirSync(path.join(root, "tree-sitter"), { withFileTypes: true });
+      expect(onDisk.every((entry) => entry.isFile())).toBe(true);
+      expect(onDisk.map((entry) => `tree-sitter/${entry.name}`).sort()).toEqual(pinned);
+    }
   });
+
+  it("removes a leftover temporary file, an obsolete grammar and a nested directory from tree-sitter/ when it builds", () => {
+    const strays = ["tree-sitter-kotlin.wasm.tmp-1234-1-abcdef", "tree-sitter-ruby.wasm"];
+    for (const root of [DIST_DIR, ANTIGRAVITY_SCRIPTS_DIR]) {
+      for (const name of strays) writeFileSync(path.join(root, "tree-sitter", name), "left behind");
+      mkdirSync(path.join(root, "tree-sitter", "nested"), { recursive: true });
+      writeFileSync(path.join(root, "tree-sitter", "nested", "payload.bin"), "unhashed");
+    }
+    runBuild();
+    const pinned = LOCKED_ASSETS.map((asset) => asset.key.slice("tree-sitter/".length)).sort();
+    for (const root of [DIST_DIR, ANTIGRAVITY_SCRIPTS_DIR]) {
+      expect(readdirSync(path.join(root, "tree-sitter")).sort()).toEqual(pinned);
+    }
+  }, 180_000);
 });
 
 describe("bundle build is deterministic", () => {

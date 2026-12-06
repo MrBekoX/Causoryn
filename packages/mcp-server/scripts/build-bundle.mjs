@@ -99,10 +99,10 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -111,6 +111,7 @@ import { fileURLToPath } from "node:url";
 
 import { buildTreeSitterWorker } from "../../../scripts/build-tree-sitter-worker.mjs";
 import { stageTypeScriptLib, TYPESCRIPT_LIB_DIR_NAME } from "../../../scripts/lib/stage-typescript-lib.mjs";
+import { acquireBuildLock } from "./lib/build-lock.mjs";
 import { listFiles } from "./lib/list-files.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -170,44 +171,38 @@ function writeFileIfChanged(destPath, content) {
   writeFileAtomic(destPath, content);
 }
 
+/**
+ * Removes everything from a staged `tree-sitter/` directory that is not one of the pinned assets: a
+ * temporary file left by an interrupted write, a grammar that the lock no longer names, a nested
+ * directory. Such a file would be packed without any hash, notice or SBOM entry covering it.
+ */
+function pruneTreeSitterAssets(assetsDir, pinnedAssets) {
+  if (!existsSync(assetsDir)) return;
+  for (const entry of readdirSync(assetsDir, { withFileTypes: true })) {
+    if (entry.isFile() && pinnedAssets.has(entry.name)) continue;
+    rmSync(path.join(assetsDir, entry.name), { recursive: true, force: true });
+  }
+}
+
 assertExists(path.join(PKG_DIR, "src", "stdio.ts"), "entry point src/stdio.ts");
 assertExists(SQLITE_SRC, "repo node_modules/better-sqlite3 (npm install gerekli)");
 
 // --- 0) Tek yazar: aynı dist/ dizinini eşzamanlı iki build birbirinin üstüne yazmasın ---
 // Test paketleri bu script'i paralel koşturur; vendor kopyası ve staging adımları
-// silip yeniden yazdığı için eşzamanlı iki build EPIPE/ENOENT ile çöker. Kilit,
-// geçici dizinde (repo kirlenmez) atomik mkdir ile alınır; süreç çıkışında bırakılır;
-// 10 dakikadan eski kilit ölü sayılır.
+// silip yeniden yazdığı için eşzamanlı iki build EPIPE/ENOENT ile çöker. Kilit
+// geçici dizinde (repo kirlenmez) atomik mkdir ile alınır ve içine sahibin pid'i ile
+// rastgele bir belirteç yazılır; yalnızca kendi belirtecini taşıyan kilit bırakılır.
+// Sahibi ölmüş kilit hemen bozulur (süreç sinyalle öldürülse de), yaş yalnızca son çaredir.
+// Ayrıntı: scripts/lib/build-lock.mjs.
 const BUILD_LOCK_DIR = path.join(
   os.tmpdir(),
   `causoryn-build-bundle-${createHash("sha256").update(DIST_DIR).digest("hex").slice(0, 12)}.lock`,
 );
-const BUILD_LOCK_STALE_MS = 10 * 60 * 1000;
-const BUILD_LOCK_WAIT_MS = 8 * 60 * 1000;
-{
-  const startedAt = Date.now();
-  for (;;) {
-    try {
-      mkdirSync(BUILD_LOCK_DIR);
-      break;
-    } catch (error) {
-      if (error?.code !== "EEXIST") throw error;
-      try {
-        if (Date.now() - statSync(BUILD_LOCK_DIR).mtimeMs > BUILD_LOCK_STALE_MS) {
-          rmSync(BUILD_LOCK_DIR, { recursive: true, force: true });
-          continue;
-        }
-      } catch {
-        continue; // the holder released it between the two calls
-      }
-      if (Date.now() - startedAt > BUILD_LOCK_WAIT_MS) {
-        console.error(`[build:bundle] another build holds ${BUILD_LOCK_DIR} for too long`);
-        process.exit(1);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
-  process.on("exit", () => rmSync(BUILD_LOCK_DIR, { recursive: true, force: true }));
+try {
+  await acquireBuildLock({ lockDir: BUILD_LOCK_DIR });
+} catch (error) {
+  console.error(`[build:bundle] ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
 }
 
 // --- 1) Bundle (in-memory + atomik yazım: koşut testlerde ENOENT penceresi yok) ---
@@ -347,6 +342,7 @@ writeFileIfChanged(path.join(DIST_DIR, TREE_SITTER_WORKER_FILE), treeSitterWorke
 for (const [name, bytes] of treeSitterAssets) {
   writeFileIfChanged(path.join(DIST_DIR, TREE_SITTER_ASSETS_DIR_NAME, name), bytes);
 }
+pruneTreeSitterAssets(path.join(DIST_DIR, TREE_SITTER_ASSETS_DIR_NAME), treeSitterAssets);
 
 // --- 2) Vendored better-sqlite3 çalışma zamanı ----------------------------
 mkdirSync(VENDOR_DEST, { recursive: true });
@@ -389,6 +385,7 @@ writeFileIfChanged(path.join(ANTIGRAVITY_SCRIPTS_DIR, TREE_SITTER_WORKER_FILE), 
 for (const [name, bytes] of treeSitterAssets) {
   writeFileIfChanged(path.join(ANTIGRAVITY_SCRIPTS_DIR, TREE_SITTER_ASSETS_DIR_NAME, name), bytes);
 }
+pruneTreeSitterAssets(path.join(ANTIGRAVITY_SCRIPTS_DIR, TREE_SITTER_ASSETS_DIR_NAME), treeSitterAssets);
 for (const entry of VENDOR_ENTRIES) {
   cpSync(
     path.join(VENDOR_DEST, entry),
