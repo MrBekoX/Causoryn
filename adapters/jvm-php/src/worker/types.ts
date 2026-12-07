@@ -86,6 +86,8 @@ export interface SymbolDecl {
   readonly access?: AccessLevel;
   /** True for a Java method declared `static` (a static method of an interface is not inherited) and for a PHP `static` method (which has no `$this`). */
   readonly isStatic?: true;
+  /** True for a PHP trait. The methods of a trait run in the class scope of the class that uses it, so the scope of code in a trait is not the trait itself (manual, Traits). */
+  readonly trait?: true;
   /** True for a Kotlin `inner` class: its instances hold an instance of the outer class, which is an implicit receiver in its body. */
   readonly inner?: true;
   /** True for a Kotlin `object` or companion object declaration: the single instance is available wherever the object is nested. */
@@ -183,6 +185,8 @@ export interface ImportDecl {
   readonly block?: number;
   /** Source line of the statement. */
   readonly line: number;
+  /** PHP only: the offset of the statement in the file. A `use` binds only the code written after it (manual, Namespaces, Name resolution rules). */
+  readonly at?: number;
 }
 
 /** A `extends`, `implements` or trait-use clause. */
@@ -203,6 +207,8 @@ export interface HeritageDecl {
   /** True for a PHP `use Trait { ... }` clause with an adaptation block (`insteadof`, `as`); the rules inside it are not read. */
   readonly adapted?: true;
   readonly line: number;
+  /** PHP only: the offset of the clause in the file; the names of the clause are bound with the imports written before it. */
+  readonly at?: number;
 }
 
 /** What stands in front of the method name of a call. */
@@ -240,13 +246,18 @@ export interface CallSite {
    * by something the syntax does not show: `anonymous` inside an anonymous class body or an object
    * expression (the anonymous object and its supertypes come first), `lambda` inside a lambda that may
    * have a receiver, `closure` inside a PHP closure whose `$this` and class scope may be rebound
-   * (`Closure::bind`, `bindTo`, `call`), `damaged` inside a part of the file that the parser could not read, `receiver` inside a declaration with a receiver that is not read (a context receiver, a local extension function). The resolver never proves a call without a receiver or on `this` against the
+   * (`Closure::bind`, `bindTo`, `call`), `trait` inside a method of a PHP trait, whose class scope is the class that uses it, `receiver` inside a declaration with a receiver that is not read (a context receiver, a local extension function). The resolver never proves a call without a receiver or on `this` against the
    * enclosing named type there: `this` and `super` of an anonymous body are unresolved, and a member
-   * match of the enclosing type is `heuristic`. A call on a named type or a typed receiver, and a construct, is capped in a damaged part, and in PHP in an anonymous class or a closure
+   * match of the enclosing type is `heuristic`. A call on a named type or a typed receiver, and a construct, is capped in PHP in an anonymous class, a closure or a trait
    * when the member it reaches is private or protected (its access depends on the class scope).
    */
-  readonly memberScope?: "anonymous" | "lambda" | "closure" | "damaged" | "receiver";
-  /** Offset of the call in the file (Java and Kotlin): which local types are visible at the call. */
+  readonly memberScope?: "anonymous" | "lambda" | "closure" | "trait" | "receiver";
+  /**
+   * True when the call sits in a part of the file that the parser could not read, so the declaration that holds it may be missing or
+   * misplaced. It is independent of `memberScope`: whatever the form of the call and whatever else caps it, the resolver proves nothing there.
+   */
+  readonly damaged?: true;
+  /** Offset of the call in the file: which local types are visible at the call (Java and Kotlin), and which `use` statements precede it (PHP). */
   readonly at?: number;
   /** PHP: the constructed class is named by `self` or `static`, so the class scope of the code decides which class it is. */
   readonly relative?: true;

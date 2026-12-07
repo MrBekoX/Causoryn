@@ -19,6 +19,8 @@ export interface TypeScope {
   readonly chain: readonly TypeScope[];
   /** Fields by name; `undefined` is a field without a class type (primitive, array, `var`). */
   readonly fields: Map<string, string | undefined>;
+  /** The type variables the type declares, each with its erasure (the leftmost bound, `Object` when it has none; JLS 4.6). */
+  readonly typeVariables: ReadonlyMap<string, string>;
 }
 
 /** A method or constructor body being walked: the variables a receiver may name. */
@@ -80,6 +82,8 @@ export class JavaState {
   readonly counter = new CyclomaticCounter(JAVA_DECISIONS);
   /** Members seen per qualified name, to bound the overloads of one name. */
   readonly overloads = new Map<string, number>();
+  /** Local types seen per holder and name (see `localTypeName`). */
+  readonly localCounts = new Map<string, number>();
   /** Qualified names that went over the overload bound. */
   readonly cappedOverloads: string[] = [];
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */

@@ -25,6 +25,7 @@ import {
   DAMAGED_REASON,
   EXTENSION_REASON,
   HIDDEN_RECEIVER_REASON,
+  TRAIT_SCOPE_REASON,
   UNSEEN_IMPORT_REASON,
   IMPLICIT_DECLARATION_REASON,
   IMPLICIT_MEMBER_REASON,
@@ -43,6 +44,7 @@ import { IMPLICIT_MEMBERS, NO_MEMBERS, doubtOf, type Doubt, type Hierarchy, type
 import { compareEntries } from "./lookup-order.js";
 import { unseenFunctionImport, unseenStarImport } from "./unseen-imports.js";
 import { KOTLIN_STATIC_MEMBERS, ReceiverScope, type Receiver } from "./receivers.js";
+import { sameSignature } from "./overloads.js";
 import { Shadows } from "./shadows.js";
 import { NO_SELECTION, entryKey, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
@@ -87,9 +89,10 @@ const SCOPE_REASONS: Readonly<Record<NonNullable<CallSite["memberScope"]>, strin
   anonymous: ANONYMOUS_REASON,
   lambda: LAMBDA_REASON,
   closure: CLOSURE_REASON,
-  damaged: DAMAGED_REASON,
+  trait: TRAIT_SCOPE_REASON,
   receiver: HIDDEN_RECEIVER_REASON,
 };
+const CONSTRUCTOR_ACCESS_REASON = "the constructor is private or protected and the call is made from a class scope that may not reach it, so PHP throws an Error";
 const ANONYMOUS_THIS = "this or super inside an anonymous class body or an object expression is the anonymous object, which is not a declared type";
 const IMPLICIT_NODE =
   "the call reaches a member that the language gives the type without a declaration (such as the values of an enum or the accessor of a record); it is not a graph node";
@@ -162,10 +165,14 @@ export class CallResolver {
     const ordered = target.found.first;
     const distinct = target.found.count > 1;
     const candidates = target.candidates ?? ordered.map((entry) => entry.symbol.qualifiedName);
-    const resolution: Resolution = distinct ? "heuristic" : target.base;
-    const ambiguityReason = distinct
-      ? "more than one declaration matches the name and argument count"
-      : target.ambiguityReason;
+    // A call in a part of the file that the parser could not read proves nothing, whatever else caps it.
+    const damaged = site.damaged === true;
+    const resolution: Resolution = distinct || damaged ? "heuristic" : target.base;
+    const ambiguityReason = damaged
+      ? DAMAGED_REASON
+      : distinct
+        ? "more than one declaration matches the name and argument count"
+        : target.ambiguityReason;
     return ordered.map((entry) => ({
       caller,
       targets: [entry],
@@ -199,6 +206,7 @@ export class CallResolver {
 
   private resolve(caller: SymbolEntry, site: CallSite): Target {
     if (site.form === "construct") {
+      if (this.index.settings.language === "kotlin" && site.receiver.kind === "none" && !site.name.includes(".")) return this.resolveBareConstruct(caller, site);
       const constructed = this.resolveConstruct(caller, site);
       if (constructed.kind !== "inset") return constructed;
       return site.receiver.kind === "self" || site.receiver.kind === "super" || site.relative === true ? this.boundByScope(site, constructed) : this.boundByCallerScope(site, constructed);
@@ -302,14 +310,14 @@ export class CallResolver {
 
   /**
    * A call on a named type, a typed receiver or a construct does not read the names of the enclosing type, so
-   * only two things cap it: a part of the file that the parser could not read, and, in PHP, a class scope
-   * that may differ from the one of the declaration that holds the call (an anonymous class, a closure) when
-   * the member reached is private or protected, because its access depends on that scope.
+   * only one thing caps it here: in PHP, a class scope that may differ from the one of the declaration that holds the
+   * call (an anonymous class, a closure, a trait, whose scope is the class that uses it) when the member reached is private or
+   * protected, because its access depends on that scope. A part of the file that the parser could not read caps every call
+   * (see `emit`).
    */
   private boundByCallerScope(site: CallSite, target: Target): Target {
     if (target.kind !== "inset" || site.memberScope === undefined) return target;
-    if (site.memberScope === "damaged") return this.boundByScope(site, target);
-    const scoped = this.index.settings.language === "php" && (site.memberScope === "anonymous" || site.memberScope === "closure");
+    const scoped = this.index.settings.language === "php" && (site.memberScope === "anonymous" || site.memberScope === "closure" || site.memberScope === "trait");
     return scoped && target.found.first.some((entry) => entry.symbol.access !== undefined) ? this.boundByScope(site, target) : target;
   }
 
@@ -371,6 +379,54 @@ export class CallResolver {
     return type.byWildcard === true ? this.boundByAbsence(chained) : chained;
   }
 
+  /**
+   * Kotlin `Name(...)` without a receiver is a call of a callable named `Name` or of a constructor, and the names of the
+   * enclosing scopes bind it like any other call (Kotlin specification, Overload resolution, Call without an explicit
+   * receiver): a local callable first (step 1), then the members of the implicit receivers (step 2), then the top-level
+   * callables and the constructors of classifiers (step 3). A member of a receiver is therefore the call that binds, and
+   * the constructor is proven only where nothing of those can: a local declaration, a function or import of the name that
+   * competes at the top level, an extension or a property of the name (reached through `invoke`) and a scope that may bind
+   * the name instead of the enclosing type cap it.
+   */
+  private resolveBareConstruct(caller: SymbolEntry, site: CallSite): Target {
+    const asCall: CallSite = { ...site, form: "call" };
+    const { list: receivers, opaque } = this.receivers.of(caller);
+    const constructed = this.resolveConstruct(caller, site);
+    // A local class is a local classifier: its constructor is a local callable, which binds before every receiver (step 1), so only a local callable of the same name, or a part of the file that was not read, can cap it.
+    if (constructed.kind === "inset" && constructed.found.first.some((entry) => entry.symbol.local === true)) {
+      const bound = this.boundByCallerScope(site, constructed);
+      return site.local === true ? this.boundByDoubt("local", bound) : bound;
+    }
+    if (site.local !== true && receivers.some((receiver) => this.lookupOn(receiver, asCall, caller).found.count > 0)) return this.resolveUnqualified(caller, asCall);
+    if (constructed.kind !== "inset") return constructed;
+    let target = this.boundByScope(site, constructed);
+    if (site.local === true) return this.boundByDoubt("local", target);
+    const rival = this.topLevelRival(caller, asCall);
+    if (rival !== undefined) target = this.boundByDoubt(rival === "unseen" ? "unseen" : "several", target, candidateNames(constructed.found, [rival === "unseen" ? NO_SELECTION : rival]));
+    const binding = receivers.length === 0 ? undefined : this.shadows.nearerBinding(caller, site.name, site.arity, receivers.map((receiver) => receiver.type));
+    target = this.boundByDoubt(binding?.kind, target, candidateNames(constructed.found, [binding?.candidates ?? NO_SELECTION]));
+    if (opaque) target = this.boundByDoubt("receiver", target);
+    return this.shadows.propertyBinds(caller, site.name, receivers, receivers.length - 1) ? this.boundByDoubt("property", target) : target;
+  }
+
+  /**
+   * The functions that compete with the constructor of a class at the level of the package (Kotlin specification,
+   * Overload resolution, Call without an explicit receiver, step 3): a function of the name that an explicit import brings
+   * in or that the package declares, or `unseen` when an explicit import names something the request does not declare, which
+   * may be a function. An explicit import of a class of the request is the class itself, not a rival. Star imports come after the
+   * classes of the package and are not rivals.
+   */
+  private topLevelRival(caller: SymbolEntry, site: CallSite): Selection | "unseen" | undefined {
+    const scope = this.index.scopeOf(caller.file.path, caller.symbol.block, site.at);
+    for (const decl of scope.callables.get(this.index.foldName(site.name)) ?? []) {
+      const found = this.functionsNamed(decl.target, site.arity, caller);
+      if (found.count > 0) return found;
+      if (this.index.lookupTypes(decl.target).length === 0) return "unseen";
+    }
+    const sameNamespace = this.functionsNamed(this.index.join(this.index.namespaceOf(caller), site.name), site.arity, caller);
+    return sameNamespace.count > 0 ? sameNamespace : undefined;
+  }
+
   private resolveConstruct(caller: SymbolEntry, site: CallSite): Target {
     let type: SymbolEntry | undefined;
     let byWildcard = false;
@@ -390,7 +446,10 @@ export class CallResolver {
       type = resolved.entry;
       byWildcard = resolved.byWildcard === true;
     }
-    const constructors = this.hierarchy.findConstructors(type, site.arity);
+    // Where the class scope of the call is not the one of the declaration that holds it, the caller says nothing about access: the scope cap decides.
+    const unscoped = site.memberScope === "anonymous" || site.memberScope === "closure" || site.memberScope === "trait";
+    const constructors = this.hierarchy.findConstructors(type, site.arity, unscoped ? undefined : caller);
+    if (constructors.unreachable === true) return unresolved(site, CONSTRUCTOR_ACCESS_REASON);
     const inherited = this.index.settings.inheritedConstructors === true;
     const capped = (target: Target): Target => (byWildcard ? this.boundByAbsence(target) : target);
     if (constructors.matching.count > 0) {
@@ -508,7 +567,7 @@ export class CallResolver {
   private resolveByRung(caller: SymbolEntry, site: CallSite, receivers: readonly Receiver[]): Target {
     // Every rung below is reached only because no enclosing type has the member; that proof is missing when a supertype is unknown.
     const open = receivers.some((receiver) => this.hierarchy.hasOpenChain(receiver.type));
-    const scope = this.index.scopeOf(caller.file.path, caller.symbol.block);
+    const scope = this.index.scopeOf(caller.file.path, caller.symbol.block, site.at);
     let externalImport: Target | undefined;
     const explicit = scope.callables.get(this.index.foldName(site.name)) ?? [];
     for (const decl of explicit) {
@@ -523,7 +582,8 @@ export class CallResolver {
     const imported = singles.length === 0 ? undefined : this.staticSupply(caller, site, singles);
     if (imported !== undefined && imported.found.count > 0 && !imported.implicit) {
       const target: Target = { kind: "inset", found: imported.found, base: "verified", detail: "statically imported member" };
-      return this.boundByDoubt(imported.doubt ?? (open ? "open" : undefined), this.boundByScope(site, target), candidateNames(imported.found, []));
+      const competing = this.onDemandRivals(caller, site, imported.found, scope.staticWildcards);
+      return this.boundByDoubt(imported.doubt ?? competing.doubt ?? (open ? "open" : undefined), this.boundByScope(site, target), candidateNames(imported.found, [competing.found]));
     }
     const single = singles[0];
     if (single !== undefined) {
@@ -553,6 +613,20 @@ export class CallResolver {
       if (global.count > 0) return this.bound(open, site, { kind: "inset", found: global, base: "verified", detail: "function of the global namespace" });
     }
     return unresolved(site, NOT_FOUND);
+  }
+
+  /**
+   * What the on-demand static imports supply under the name of the call that a single static import already supplies: a
+   * single-static-import shadows only the on-demand methods of the same signature (JLS 6.4.1), so every other one takes part in the
+   * choice by argument types (JLS 15.12.2.1). `doubt` is `several` when one has a signature that no imported member has, and
+   * `unseen` when an on-demand import names a type outside the request, which may supply one.
+   */
+  private onDemandRivals(caller: SymbolEntry, site: CallSite, imported: Selection, wildcards: readonly ImportDecl[]): { readonly found: Selection; readonly doubt: Bound | undefined } {
+    if (wildcards.length === 0) return { found: NO_SELECTION, doubt: undefined };
+    const supply = this.staticSupply(caller, site, wildcards);
+    const rivals = supply.found.first.filter((entry) => !imported.first.some((own) => sameSignature(this.index, own, entry)));
+    if (rivals.length > 0) return { found: selectFirst(rivals), doubt: "several" };
+    return { found: NO_SELECTION, doubt: supply.doubt === "unseen" ? "unseen" : undefined };
   }
 
   /**

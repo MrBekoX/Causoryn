@@ -179,11 +179,15 @@ export class KotlinState {
   /** Names of the top-level type aliases: classifiers of the package that have no symbol of their own. */
   readonly typeAliases = new Set<string>();
   readonly counter = new CyclomaticCounter(KOTLIN_DECISIONS);
+  /** Local types seen per holder and name (see `localTypeName`). */
+  readonly localCounts = new Map<string, number>();
   readonly frames: Frame[] = [];
   /** Walk depths of the `ERROR` nodes the walk is inside: what the parser could not read (declarations there may be missing or misplaced). */
   readonly damaged: number[] = [];
   /** Walk depths of the declarations that a `context(...)` call expression precedes: their context receivers are not read. */
   readonly contextual: number[] = [];
+  /** Walk depths of the extension properties the walk is inside: their accessors have the extension receiver as an implicit receiver. */
+  readonly receiverProperties: number[] = [];
   /** The depth of a `context(...)` call expression whose next sibling may be the declaration it belongs to. */
   contextDepth: number | undefined;
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */

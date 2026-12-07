@@ -78,6 +78,8 @@ export interface ConstructorLookup {
   readonly matching: Selection;
   /** What decides whether the constructors that were found are proven (see `Reach`; the visible declarations are the constructors of the supertype graph). */
   readonly reach: Reach;
+  /** PHP: constructors that accept the argument count exist, and the code that makes the call may reach none of them (private or protected). */
+  readonly unreachable?: true;
 }
 
 /** The NUL character, which separates the parts of a cache key. */
@@ -164,7 +166,7 @@ export class Hierarchy {
       counted += 1;
       if (counted > MAX_HERITAGE_PER_OWNER) break;
       if (decl.adapted === true) adapted = true;
-      const resolved = this.index.resolveTypeName(entry, decl.target);
+      const resolved = this.index.resolveTypeName(entry, decl.target, decl.at);
       // What the clause makes of the target: the superclass (the `extends` of a class), a trait (`use`), or an interface. Where the syntax does not say (a bare Kotlin supertype) the target decides.
       const role = decl.trait === true ? "trait" : decl.edge === "INHERITS" && entry.symbol.kind === "Class" ? "parent" : decl.edge === "AUTO" ? "either" : "interface";
       if (resolved.kind === "inset") {
@@ -363,6 +365,8 @@ export class Hierarchy {
         .filter(
           (member) =>
             member.symbol.isConstructor !== true &&
+            // A member type is not a callable: a call by its name reaches no declaration of it (a Kotlin constructor call is resolved as a construct).
+            (member.symbol.kind === "Method" || member.symbol.kind === "Function") &&
             member.symbol.receiver === undefined &&
             (!staticOnly || member.symbol.isStatic === true) &&
             this.index.accepts(member.symbol, callArity) &&
@@ -370,10 +374,11 @@ export class Hierarchy {
         );
     const hit = this.ordered.find(this.orderOf(), start, includeSelf, collect);
     const declaredHere = includeSelf && hit !== undefined && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName);
-    // A member the type declares can still be an overload of one it has without declaring it (an `Enum` or `Object` method).
+    // A member found at any level of the supertype graph can still be an overload of one the type has without declaring it
+    // (an `Enum`, `Object` or `Any` method): the call picks one by its argument types (JLS 15.12.2).
     const language = this.index.settings.language;
     const overloadsImplicit =
-      declaredHere && (language === "java" || language === "kotlin") && implicitRival(language, this.index.implicitMembersOf(start, name, callArity, staticOnly), hit.map((entry) => entry.symbol), name, callArity);
+      hit !== undefined && (language === "java" || language === "kotlin") && implicitRival(language, this.index.implicitMembersOf(start, name, callArity, staticOnly), hit.map((entry) => entry.symbol), name, callArity);
     const result: MemberLookup =
       overloadsImplicit && hit !== undefined
         ? { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity), implicit: true as const }
@@ -452,7 +457,7 @@ export class Hierarchy {
     const rivals: SymbolEntry[] = [];
     for (const level of this.levels(start, false)) {
       for (const type of level) {
-        for (const member of collect(type)) if (!hit.some((entry) => sameSignature(entry.symbol, member.symbol))) rivals.push(member);
+        for (const member of collect(type)) if (!hit.some((entry) => sameSignature(this.index, entry, member))) rivals.push(member);
       }
     }
     if (rivals.length > 0) return { ...own, own: false, visible: selectFirst([...hit, ...rivals]) };
@@ -468,16 +473,35 @@ export class Hierarchy {
   /**
    * The constructors a `new T(...)` with `callArity` arguments can reach. Java and Kotlin constructors
    * are not inherited, so only the constructors of `start` itself count; where they are inherited (PHP
-   * `__construct`) the nearest type of the supertype graph that declares any one wins, as in the language.
+   * `__construct`) the nearest type of the supertype graph that declares any one wins, as in the language, and the
+   * constructor must be visible from the class scope of the code that makes the call `from` (see `constructorReaches`).
    */
-  findConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
-    const key = JSON.stringify(["c", entryKey(start), callArity]);
+  findConstructors(start: SymbolEntry, callArity: number, from?: SymbolEntry): ConstructorLookup {
+    const inherited = this.index.settings.inheritedConstructors === true;
+    const key = JSON.stringify(["c", entryKey(start), callArity, inherited ? this.access.contextKey(from) : ""]);
     const known = this.constructorLookups.get(key);
     if (known !== undefined) return known;
-    const found = this.index.settings.inheritedConstructors === true ? this.inheritedConstructors(start, callArity) : this.ownConstructors(start, callArity);
+    const found = inherited ? this.inheritedConstructors(start, callArity, from) : this.ownConstructors(start, callArity);
     if (this.constructorLookups.size >= MAX_LOOKUP_CACHE) this.constructorLookups.clear();
     this.constructorLookups.set(key, found);
     return found;
+  }
+
+  /**
+   * PHP: whether code in `from` may run the constructor `member`. A private constructor is reached from code whose class scope is
+   * the class that declares it, or that uses the trait that declares it, and never from the global scope or from another class,
+   * a subclass included; a protected one from code whose class scope is in the same hierarchy as the declaring class (manual,
+   * Classes and Objects, Visibility; `zend_std_get_constructor`). `from` undefined asks for membership only.
+   */
+  private constructorReaches(member: SymbolEntry, from: SymbolEntry | undefined): boolean {
+    const access = member.symbol.access;
+    if (from === undefined || (access !== "private" && access !== "protected")) return true;
+    const scope = this.index.enclosingTypes(from)[0];
+    const owner = member.symbol.parent === undefined ? undefined : this.index.entryOf(member.file.path, member.symbol.parent);
+    if (scope === undefined || owner === undefined) return false;
+    if (access === "private") return this.access.reaches(member.symbol, owner, scope, from);
+    const related = (low: SymbolEntry, high: SymbolEntry): boolean => this.levels(low, true).some((level) => level.some((entry) => entryKey(entry) === entryKey(high)));
+    return related(scope, owner) || related(owner, scope);
   }
 
   private constructorsOf(types: readonly SymbolEntry[]): SymbolEntry[] {
@@ -496,11 +520,14 @@ export class Hierarchy {
     return { declared: true, matching: selectFirst(declared.filter((member) => this.index.acceptsConstructor(member.symbol, callArity))), reach: OWN_REACH(selectFirst(declared)) };
   }
 
-  private inheritedConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
+  private inheritedConstructors(start: SymbolEntry, callArity: number, from: SymbolEntry | undefined): ConstructorLookup {
     const collect: Collect = (type) => this.constructorsOf([type]);
     const hit = this.ordered.find("php", start, true, collect);
     if (hit === undefined) return NO_CONSTRUCTORS;
-    return { declared: true, matching: selectFirst(hit.filter((member) => this.index.acceptsConstructor(member.symbol, callArity))), reach: this.reachOf(start, true, hit, collect, callArity) };
+    const accepted = hit.filter((member) => this.index.acceptsConstructor(member.symbol, callArity));
+    const reached = accepted.filter((member) => this.constructorReaches(member, from));
+    const reach = this.reachOf(start, true, hit, collect, callArity);
+    return { declared: true, matching: selectFirst(reached), reach, ...(accepted.length > 0 && reached.length === 0 ? { unreachable: true as const } : {}) };
   }
 }
 
@@ -526,7 +553,7 @@ export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder):
       }
       const from = index.refOf(owner);
       const position = { file, startLine: decl.line, endLine: decl.line };
-      const resolved = index.resolveTypeName(owner, decl.target);
+      const resolved = index.resolveTypeName(owner, decl.target, decl.at);
       if (resolved.kind === "inset") {
         const target = resolved.entry;
         if (target === owner) continue;

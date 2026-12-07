@@ -245,14 +245,16 @@ export function outerScopeOf(state: KotlinState): "anonymous" | "lambda" | "rece
 function isLocalName(frame: Frame | undefined, name: string): boolean {
   let current = frame;
   // A plain primary-constructor parameter is in scope in the initializers of its class only, not in a member
-  // function or a nested type (Kotlin specification, Declarations, Classifier initialization).
+  // function or a nested type (Kotlin specification, Declarations, Classifier initialization). A local class declared
+  // in an initializer captures that scope, so leaving a local type goes back to the body that declares it, where the
+  // question starts again.
   let initializer = true;
   for (let hops = 0; current !== undefined && hops < MAX_SCOPE_HOPS; hops += 1) {
     if (current.locals?.has(name) === true) return true;
     if (current.kind !== "type" && current.vars?.has(name) === true) return true;
     if (current.kind === "type") {
       if (initializer && current.type?.plainParameters.has(name) === true) return true;
-      initializer = false;
+      initializer = current.parent !== undefined && current.parent.kind !== "type";
     } else if (current.kind === "member") initializer = false;
     current = current.parent;
   }
@@ -260,11 +262,11 @@ function isLocalName(frame: Frame | undefined, name: string): boolean {
 }
 
 function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: RawReceiver, at: number): PendingCall {
-  // A call in a part the parser could not read may sit in a declaration whose type or receiver is missing or misplaced.
+  // A call in a part the parser could not read may sit in a declaration whose type or receiver is missing or misplaced: the resolver caps it whatever else applies.
   // A declaration that a `context(...)` call precedes has implicit receivers that are not read.
-  const memberScope = memberScopeOf(state, state.top) ?? (state.contextual.length > 0 ? ("receiver" as const) : undefined) ?? (state.damaged.length > 0 ? ("damaged" as const) : undefined);
+  const memberScope = memberScopeOf(state, state.top) ?? (state.contextual.length > 0 ? ("receiver" as const) : undefined);
   const local = raw.kind === "ready" && raw.receiver.kind === "none" && isLocalName(state.top, site.name);
-  const marked = { ...site, at, ...(memberScope === undefined ? {} : { memberScope }), ...(local ? { local: true as const } : {}) };
+  const marked = { ...site, at, ...(memberScope === undefined ? {} : { memberScope }), ...(state.damaged.length > 0 ? { damaged: true as const } : {}), ...(local ? { local: true as const } : {}) };
   return { site: marked, raw, frame: state.top, type: state.currentType };
 }
 

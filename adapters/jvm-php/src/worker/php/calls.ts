@@ -91,14 +91,18 @@ function receiverOfObject(state: PhpState, object: TreeNodeLike): Pending {
  * self` and `new static` in it are not proven to be the enclosing class, and neither is the access to a
  * private or protected method that a `Name::` or `$object->` call depends on. Inside an anonymous class the
  * class scope is the anonymous class, which has no access to the private members of the enclosing class and
- * no `$this` of it. A call in a part of the file the parser could not read is capped whatever its form is.
+ * no `$this` of it. Inside a method of a trait the class scope is the class that uses the trait, so the access to
+ * a private member that a named type gives is not proven either (manual, Traits). A call in a part of the file the parser
+ * could not read is capped whatever its form and scope are: that is its own flag, see `CallSite.damaged`.
  */
-function scopeOf(state: PhpState, form: "call" | "construct", pending: Pending): Pick<CallSite, "memberScope"> {
+function scopeOf(state: PhpState, form: "call" | "construct", pending: Pending): Pick<CallSite, "memberScope" | "damaged"> {
   const kind = pending.receiver.kind;
   const named = kind === "type" || kind === "typed" || form === "construct";
-  if (state.closures > 0 && (named || kind === "self" || kind === "super" || pending.relative === true)) return { memberScope: "closure" };
-  if (state.anonymous > 0 && named) return { memberScope: "anonymous" };
-  return state.damaged.length > 0 ? { memberScope: "damaged" } : {};
+  const damaged = state.damaged.length > 0 ? { damaged: true as const } : {};
+  if (state.closures > 0 && (named || kind === "self" || kind === "super" || pending.relative === true)) return { memberScope: "closure", ...damaged };
+  if (state.anonymous > 0 && named) return { memberScope: "anonymous", ...damaged };
+  if (state.anonymous === 0 && named && currentNamedClass(state)?.kind === "trait") return { memberScope: "trait", ...damaged };
+  return damaged;
 }
 
 function push(state: PhpState, caller: string, node: TreeNodeLike, form: "call" | "construct", name: string, pending: Pending, arity: number, text: string): void {
@@ -123,6 +127,7 @@ function push(state: PhpState, caller: string, node: TreeNodeLike, form: "call" 
     text,
     line: node.startPosition.row + 1,
     endLine: node.endPosition.row + 1,
+    at: node.startIndex,
     ...scopeOf(state, form, pending),
     ...(pending.relative === true ? { relative: true as const } : {}),
   };

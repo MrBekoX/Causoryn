@@ -6,6 +6,7 @@
  * produce no node, and their calls belong to the enclosing method (or to nothing, outside a method).
  */
 import type { AccessLevel, ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
+import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
 import { readHeritage } from "./heritage.js";
 import { declareVariable, type JavaState, type TypeScope } from "./state.js";
@@ -77,20 +78,20 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   const kind = TYPE_KINDS[cursor.nodeType];
   if (name === undefined || kind === undefined) return;
   const parent = state.currentType;
-  // A type declared in a block, or in the body of an anonymous class, is visible there only (JLS 6.3): its name carries the
-  // method that declares it, so no lookup by name reaches it from outside its block. Its initializers are not in that method.
+  // A type declared in a block, or in the body of an anonymous class, is visible there only (JLS 6.3): its name comes from the
+  // body that declares it (a method, or the initializers of the type, which are not in a method) and from its place in the
+  // source, so no lookup by name reaches it from outside its block and two local types never share a name.
   const local = parent !== undefined && (!MEMBER_CONTAINERS.has(state.kinds[depth - 1] ?? "") || state.anonymousDepth > 0);
-  const holder = local ? (state.currentBody?.caller ?? `${parent.qualifiedName}.$init`) : undefined;
   const qualifiedName =
-    holder !== undefined
-      ? `${holder}.${name}`
+    local
+      ? localTypeName(state.localCounts, `${state.currentBody?.caller ?? `${parent.qualifiedName}.$init`}()`, name)
       : parent !== undefined
         ? `${parent.qualifiedName}.${name}`
         : state.namespace === ""
           ? name
           : `${state.namespace}.${name}`;
   const chain: TypeScope[] = [];
-  const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map() };
+  const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map(), typeVariables: typeVariablesOf(node.childForFieldName("type_parameters"), new Map(parent?.typeVariables)) };
   chain.push(scope, ...(parent?.chain ?? []));
   const components = cursor.nodeType === "record_declaration" ? declareRecordComponents(cursor, scope) : undefined;
   const implicitMembers = cursor.nodeType === "enum_declaration" ? ENUM_IMPLICIT_MEMBERS : components;
@@ -118,15 +119,66 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   });
 }
 
-/** The type of a parameter as written, without type arguments and spaces (`List<String>` is `List`), `?` when it cannot be read. */
-function erasedType(node: TreeNodeLike | null, spread: boolean): string {
+/**
+ * The type variables a `type_parameters` node declares, each with its erasure: the erasure of the leftmost bound, `Object` when it has none
+ * (JLS 4.6). A bound that is a type variable of the same list has its erasure.
+ */
+function typeVariablesOf(node: TreeNodeLike | null, outer: ReadonlyMap<string, string>): Map<string, string> {
+  const found = new Map<string, string>();
+  if (node === null) return found;
+  const bounds = new Map<string, string>();
+  const limit = Math.min(node.childCount, 64);
+  for (let index = 0; index < limit; index += 1) {
+    const parameter = node.child(index);
+    if (parameter?.type !== "type_parameter") continue;
+    const name = textOf(parameter.child(0));
+    if (name === undefined) continue;
+    let bound = "Object";
+    for (let at = 1; at < Math.min(parameter.childCount, 4); at += 1) {
+      const part = parameter.child(at);
+      if (part?.type !== "type_bound") continue;
+      const first = Array.from({ length: Math.min(part.childCount, 4) }, (_unused, k) => part.child(k)).find((child) => child !== null && child.isNamed);
+      const text = first === undefined || first === null ? undefined : compactText(first);
+      if (text !== undefined) bound = stripTypeArguments(text);
+    }
+    bounds.set(name, bound);
+  }
+  for (const [name, bound] of bounds) found.set(name, bounds.get(bound) ?? outer.get(bound) ?? bound);
+  return found;
+}
+
+/**
+ * The type of a parameter as written, without type arguments and spaces (`List<String>` is `List`), `?` when it cannot be read.
+ * A type variable is written as its erasure. The dims written after the parameter name (`String s[]`) belong to its type
+ * (JLS 8.4.1), as does the `...` of a variable arity parameter.
+ */
+function erasedType(node: TreeNodeLike | null, spread: boolean, declarator: TreeNodeLike | null, variables: ReadonlyMap<string, string>): string {
   const text = node === null ? undefined : compactText(node);
-  return text === undefined ? "?" : `${stripTypeArguments(text)}${spread ? "[]" : ""}`;
+  const dims = declarator === null ? undefined : kidOfDimensions(declarator);
+  const written = dims === undefined ? "" : "[]".repeat((dims.text.match(/\[/gu) ?? []).length);
+  if (text === undefined) return "?";
+  const stripped = stripTypeArguments(text);
+  const base = stripped.replace(/(\[\])+$/u, "");
+  const erased = variables.get(base);
+  return `${erased === undefined ? stripped : `${erased}${stripped.slice(base.length)}`}${written}${spread ? "[]" : ""}`;
+}
+
+/** The `dimensions` node a parameter or declarator has after its name. */
+function kidOfDimensions(node: TreeNodeLike): TreeNodeLike | undefined {
+  const limit = Math.min(node.childCount, 8);
+  for (let index = 0; index < limit; index += 1) {
+    const child = node.child(index);
+    if (child?.type === "dimensions") return child;
+  }
+  return undefined;
 }
 
 /** Parameter count, parameter types and varargs of the member under `cursor`. */
-function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readonly variadic: boolean; readonly types: readonly string[] } {
+function parametersOf(cursor: TreeCursorLike, owner: TypeScope): { readonly arity?: number; readonly variadic: boolean; readonly types: readonly string[] } {
   let result: { arity?: number; variadic: boolean; types: string[] } = { variadic: false, types: [] };
+  const inherited = new Map<string, string>();
+  for (const scope of [...owner.chain].reverse()) for (const [name, bound] of scope.typeVariables) inherited.set(name, bound);
+  const variables = new Map([...inherited, ...typeVariablesOf(cursor.currentNode.childForFieldName("type_parameters"), inherited)]);
   eachChild(cursor, (header) => {
     if (header.currentFieldName !== "parameters") return true;
     let count = 0;
@@ -135,18 +187,28 @@ function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readon
     eachChild(header, (parameter) => {
       if (parameter.nodeType === "formal_parameter") {
         count += 1;
-        types.push(erasedType(parameter.currentNode.childForFieldName("type"), false));
+        types.push(erasedType(parameter.currentNode.childForFieldName("type"), false, parameter.currentNode, variables));
       } else if (parameter.nodeType === "spread_parameter") {
         count += 1;
         variadic = true;
         const type = kidTypeOf(parameter.currentNode);
-        types.push(erasedType(type, true));
+        types.push(erasedType(type, true, kidDeclaratorOf(parameter.currentNode), variables));
       }
     });
     result = { arity: count, variadic, types };
     return false;
   });
   return result;
+}
+
+/** The `variable_declarator` of a `spread_parameter` (`int... n[]`), which holds the dims written after the name. */
+function kidDeclaratorOf(node: TreeNodeLike): TreeNodeLike | null {
+  const limit = Math.min(node.childCount, 8);
+  for (let index = 0; index < limit; index += 1) {
+    const child = node.child(index);
+    if (child?.type === "variable_declarator") return child;
+  }
+  return null;
 }
 
 /** The type child of a `spread_parameter` (`String... names`), which the grammar does not give a field name. */
@@ -211,7 +273,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     if (seen === MAX_OVERLOADS + 1) state.cappedOverloads.push(qualifiedName);
     return;
   }
-  const { arity, variadic, types } = parametersOf(cursor);
+  const { arity, variadic, types } = parametersOf(cursor, owner);
   const hasBody = node.childForFieldName("body") !== null;
   const bodyKey = hasBody ? state.nextBodyKey() : undefined;
   const { access, isStatic } = modifiersOf(cursor, owner.isInterface);

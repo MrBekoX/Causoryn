@@ -7,6 +7,8 @@
  * which the worker does not model. The signature is compared by the erased parameter types as written.
  */
 import type { ImplicitMember, SymbolDecl } from "../types.js";
+import { isPlatformType } from "./platform-types.js";
+import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** A parameter type that the outline could not read: it equals nothing, not even itself. */
 export const UNREADABLE_PARAMETER = "?";
@@ -24,19 +26,63 @@ const OBJECT_SIGNATURES: ReadonlyMap<string, readonly (readonly string[])[]> = n
   ["wait", [[], ["long"], ["long", "int"]]],
 ]);
 
-/** The members of `kotlin.Any` (Kotlin specification, Built-in types), as lists of parameter types. */
+/**
+ * The members of `kotlin.Any` (Kotlin specification, Built-in types; https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/ lists
+ * `equals`, `hashCode` and `toString`), as lists of parameter types. A record has no more: `java.lang.Record` declares `equals`,
+ * `hashCode` and `toString` only (https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html).
+ */
 const ANY_SIGNATURES: ReadonlyMap<string, readonly (readonly string[])[]> = new Map([
   ["equals", [["Any"]]],
   ["hashCode", [[]]],
   ["toString", [[]]],
 ]);
 
-/** True when both declarations have readable parameter lists that are equal: one overrides or redeclares the other. */
-export function sameSignature(left: SymbolDecl, right: SymbolDecl): boolean {
-  const first = left.parameters;
-  const second = right.parameters;
+const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "short", "int", "long", "char", "float", "double"]);
+
+/** The written type split into its name and the number of array dims (`String[][]`). */
+function splitDims(written: string): { readonly base: string; readonly dims: number } {
+  let base = written;
+  let dims = 0;
+  while (base.endsWith("[]")) {
+    base = base.slice(0, -2);
+    dims += 1;
+  }
+  return { base, dims };
+}
+
+/**
+ * True when two parameter types written in the declarations `left` and `right` are provably one type: the same primitive, or
+ * names that each resolve, in the scope of their own declaration, to the same type of the request, to the same type that an
+ * import names, or (a name no import or declaration binds) to the same type of the packages every file imports, with the same
+ * array dims. A name that is none of these (a type variable, an inherited member type, a type of a file that was not analyzed) may
+ * be two types.
+ */
+function sameType(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): boolean {
+  if (first === UNREADABLE_PARAMETER || second === UNREADABLE_PARAMETER) return false;
+  const one = splitDims(first);
+  const other = splitDims(second);
+  if (one.dims !== other.dims || one.base !== other.base) return false;
+  if (PRIMITIVES.has(one.base)) return true;
+  const a = index.resolveTypeName(left, one.base);
+  const b = index.resolveTypeName(right, other.base);
+  if (a.kind !== "external" || b.kind !== "external") {
+    return a.kind === "inset" && b.kind === "inset" && entryKey(a.entry) === entryKey(b.entry) && a.byWildcard !== true && b.byWildcard !== true;
+  }
+  if (a.name !== b.name) return false;
+  if (a.established && b.established) return true;
+  // Neither side is bound by an import or a declaration: a qualified name stands for itself, and a simple name for the type of the default imports.
+  return !a.established && !b.established && (a.name.includes(index.settings.separator) || (!index.settings.incomplete && isPlatformType(index.settings.language ?? "", a.name)));
+}
+
+/**
+ * True when both declarations have readable parameter lists whose types are provably the same, so one overrides or redeclares the
+ * other (JLS 8.4.2, 8.4.8.1). Equal text is not enough: the same simple name can stand for two types (see `sameType`).
+ */
+export function sameSignature(index: SymbolIndex, left: SymbolEntry, right: SymbolEntry): boolean {
+  const first = left.symbol.parameters;
+  const second = right.symbol.parameters;
   if (first === undefined || second === undefined || first.length !== second.length) return false;
-  return first.every((type, at) => type !== UNREADABLE_PARAMETER && type === second[at]);
+  return first.every((type, at) => sameType(index, left, type, right, second[at] as string));
 }
 
 /**

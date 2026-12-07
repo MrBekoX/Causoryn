@@ -10,6 +10,7 @@
  * constructors merge into the same symbol, as overloads do.
  */
 import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike } from "../types.js";
+import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
 import { outerScopeOf } from "./calls.js";
 import { readHeritage } from "./heritage.js";
@@ -104,7 +105,14 @@ function modifiersOf(node: TreeNodeLike): { readonly access: AccessLevel | undef
   return { access, inner, enumClass, dataClass, annotationClass };
 }
 
-/** The members of an enum class that its declaration does not show (Kotlin specification, Declarations, Enum class declaration). */
+/**
+ * The members of an enum class that its declaration does not show (Kotlin specification, Declarations, Enum class declaration):
+ * the ones of `kotlin.Enum` (`name`, `ordinal`, `compareTo`, and on the JVM the protected `clone`; the members `equals`, `hashCode`
+ * and `toString` are those of `Any`, which every class has) and the static ones of the enum class itself.
+ * Sources: https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-enum/ and, for the JVM class it maps to,
+ * https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Enum.html (`finalize`, `getDeclaringClass` and
+ * `describeConstable` are not members of `kotlin.Enum`; `declaringJavaClass` is an extension).
+ */
 const ENUM_IMPLICIT_MEMBERS: readonly ImplicitMember[] = [
   { name: "values", arity: 0, isStatic: true },
   { name: "valueOf", arity: 1, isStatic: true },
@@ -112,6 +120,7 @@ const ENUM_IMPLICIT_MEMBERS: readonly ImplicitMember[] = [
   { name: "name", arity: -1 },
   { name: "ordinal", arity: -1 },
   { name: "compareTo", arity: 1 },
+  { name: "clone", arity: 0 },
 ];
 
 /** The library supertypes of every enum class (`kotlin.Enum`, which is `Comparable` and `java.io.Serializable`) and of every annotation class (`kotlin.Annotation`); see `SymbolDecl.libraryBases`. */
@@ -204,6 +213,17 @@ function constructorSymbol(
   return { decl, body: qualifiedName };
 }
 
+/**
+ * The body that holds a local type, written as a call: the function or constructor that owns the code, or, where the code has
+ * no owner (a property initializer, an accessor, the class-level code of an object), the initializers of the enclosing type or
+ * package. A body at the top level of a package also names its file, because overloads of one function may be declared in
+ * several files.
+ */
+function localHolder(state: KotlinState, outer: TypeScope | undefined): string {
+  const base = state.caller() ?? qualify(outer?.qualified ?? state.namespace, "$init");
+  return `${base}(${outer === undefined ? state.file.path.slice(state.file.path.lastIndexOf("/") + 1) : ""})`;
+}
+
 /** Enters a class, interface, object or companion: declares it, its supertypes and its constructor. */
 export function enterType(state: KotlinState, node: TreeNodeLike, depth: number): void {
   const declared = nameOf(node.childForFieldName("name"));
@@ -220,10 +240,10 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     state.push({ depth, kind: "anonymous" });
     return;
   }
-  // A local type is named by the function that declares it, so that no lookup by name reaches it from outside its block.
+  // A local type is named by the body that declares it and by its place in the source, so that no lookup by name reaches it
+  // from outside its block and two local types never share a name (see `localTypeName`).
   const local = state.top !== undefined && state.top.kind !== "type";
-  const holder = local ? state.caller() : undefined;
-  const qualified = holder !== undefined ? `${holder}.${name}` : outer === undefined ? qualify(state.namespace, name) : `${outer.qualified}.${name}`;
+  const qualified = local ? localTypeName(state.localCounts, localHolder(state, outer), name) : outer === undefined ? qualify(state.namespace, name) : `${outer.qualified}.${name}`;
   const isInterface = node.type === "class_declaration" && hasToken(node, "interface");
   const keyword = node.type === "companion_object" ? "companion" : node.type === "object_declaration" ? "object" : isInterface ? "interface" : "class";
   const heritage = readHeritage(node, qualified, isInterface);
@@ -373,6 +393,21 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
   });
 }
 
+/**
+ * Enters an anonymous function (`fun (x: T) { }`, `fun R.(x: T) { }`): a scope of the enclosing function whose parameters are locals.
+ * One with a receiver is an extension function without a name, so its receiver binds names in its body before the enclosing type
+ * (Kotlin specification, Overload resolution, Receivers); it is not read, so the frame is `hidden` like a local extension function.
+ */
+export function enterAnonymousFunction(state: KotlinState, node: TreeNodeLike, depth: number): void {
+  const vars = parametersAsVars(readParameters(kidOfType(node, ["function_value_parameters"], 64)));
+  let receives = false;
+  for (const part of kids(node, 24)) {
+    if (part.type === "function_value_parameters") break;
+    if (RECEIVER_TYPES.has(part.type)) receives = true;
+  }
+  state.push({ depth, kind: "scope", vars, ...(receives ? { hidden: true } : {}) });
+}
+
 /** Enters a secondary constructor; it merges into the constructor symbol of its class. */
 export function enterSecondaryConstructor(state: KotlinState, node: TreeNodeLike, depth: number): void {
   const parameters = readParameters(kidOfType(node, ["function_value_parameters"], 64));
@@ -398,8 +433,11 @@ function constructedType(declaration: TreeNodeLike): string | undefined {
   return undefined;
 }
 
-/** Declares the variable of a `property_declaration` (explicit type, or the constructor that initializes it). */
-export function declareProperty(state: KotlinState, node: TreeNodeLike): void {
+/**
+ * Declares the variable of a `property_declaration` (explicit type, or the constructor that initializes it). Returns true for an
+ * extension property: the receiver is an implicit receiver in its accessors, which the worker does not read.
+ */
+export function declareProperty(state: KotlinState, node: TreeNodeLike): boolean {
   const variable = kidOfType(node, ["variable_declaration"], 12);
   const owner = state.top?.kind === "type" ? state.top.type : undefined;
   const name = variable === undefined ? undefined : nameOf(kidOfType(variable, ["identifier"], 4));
@@ -407,10 +445,11 @@ export function declareProperty(state: KotlinState, node: TreeNodeLike): void {
   if (receiver !== undefined) {
     // An extension property is no member and no variable: a call `name()` on its receiver reaches it through `invoke`.
     if (name !== undefined) state.extensionProperties.push({ name, receiver, namespace: state.namespace, ...(receiver === "Any" || typeParameterNames(node).has(receiver) ? { receiverAny: true as const } : {}) });
-    return;
+    return true;
   }
   if (owner !== undefined && name !== undefined) state.properties.push({ owner: owner.qualified, name, ...optionalAccess(modifiersOf(node).access) });
   declareVariable(state, variable, node);
+  return false;
 }
 
 /** Declares a variable written alone (a lambda parameter, a loop variable): only its explicit type is known. */

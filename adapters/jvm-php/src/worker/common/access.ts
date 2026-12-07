@@ -15,8 +15,9 @@
  *   boundaries, so the module is read from the Gradle and Maven layout (`<module>/src/<source set>/(kotlin|java)/...`,
  *   the prefix is what stands before the LAST such segment): two files with different prefixes are in different
  *   modules (the internal member is not visible); two with the same prefix are in one module when their source
- *   sets are the same or both associated with main (`main`, `test`, the Multiplatform `commonMain`, `jvmMain`,
- *   `jvmTest`...); a custom source set (`integrationTest`, a build variant) or a path without that layout leaves
+ *   sets are the same or both associated with main (`main`, `test`, the source sets of the Multiplatform default hierarchy
+ *   template: `commonMain`, `jvmMain`, `jvmTest`...); a custom source set or compilation (`integrationTest`, `jvmIntegrationTest`, a build
+ *   variant) or a path without that layout leaves
  *   the module unknown (see `moduleRelation` and `unprovenInternal`).
  * - PHP: manual, Classes and Objects, Visibility (a private method is accessible only from the class that
  *   declares it, so never from code that is not inside a class; a private method of a trait becomes a
@@ -57,16 +58,32 @@ function moduleOf(path: string): ModulePath | undefined {
   return { prefix: path.slice(0, last.index), set: last[1] as string };
 }
 
-/** Targets of Kotlin Multiplatform whose `<target>Main` and `<target>Test` source sets belong to the default hierarchy of one module. */
-const MULTIPLATFORM_TARGETS: RegExp = /^(?:common|jvm|js|wasmJs|wasmWasi|android|native|apple|ios|macos|tvos|watchos|linux|mingw|androidNative)[A-Za-z0-9]*(?:Main|Test)$/u;
+/**
+ * The source sets of the default hierarchy template of the Kotlin Gradle plugin (https://kotlinlang.org/docs/multiplatform-hierarchy.html,
+ * "Default hierarchy template"): `common`, the targets (`jvm`, `js`, `wasmJs`, `wasmWasi`, `android` and the Kotlin/Native targets) and
+ * the intermediate sets the template creates for them (`native`, `apple`, `ios`, `macos`, `tvos`, `watchos`, `linux`, `mingw`,
+ * `androidNative`), each with a `Main` and a `Test` source set. The plugin associates the test compilation of a target with its main one,
+ * so these sets are one module with `commonMain`. Android is the exception to the `Test` name: its test sets are `androidUnitTest` and
+ * `androidInstrumentedTest`. Any other name (`jvmIntegrationTest`, a build variant, an intermediate set the build declares itself) is a
+ * custom source set or compilation, which is not associated with main unless the build says so (`associateWith`, `dependsOn`).
+ */
+const DEFAULT_HIERARCHY_SETS: ReadonlySet<string> = new Set(
+  [
+    "common", "jvm", "js", "wasmJs", "wasmWasi", "native", "apple", "ios", "macos", "tvos", "watchos", "linux", "mingw", "androidNative",
+    "iosArm64", "iosX64", "iosSimulatorArm64", "macosX64", "macosArm64", "tvosArm64", "tvosX64", "tvosSimulatorArm64", "watchosArm32",
+    "watchosArm64", "watchosX64", "watchosSimulatorArm64", "watchosDeviceArm64", "linuxX64", "linuxArm64", "mingwX64", "androidNativeArm32",
+    "androidNativeArm64", "androidNativeX86", "androidNativeX64",
+  ].flatMap((name) => [`${name}Main`, `${name}Test`]).concat(["androidMain", "androidUnitTest", "androidInstrumentedTest"]),
+);
 
 /**
  * True for the source sets that the Kotlin Gradle plugin associates with the main compilation of a module, whose code sees the
  * internal declarations of main: `main` and `test`, and the Multiplatform default hierarchy (`commonMain`, `jvmMain`, `iosX64Test`...).
- * A custom source set (`integrationTest`, a build variant) is not associated unless the build says so, which the layout does not show.
+ * A custom source set or compilation (`integrationTest`, `jvmIntegrationTest`, a build variant) is not associated unless the build says
+ * so, which the layout does not show.
  */
 function associatedWithMain(set: string): boolean {
-  return set === "main" || set === "test" || MULTIPLATFORM_TARGETS.test(set);
+  return set === "main" || set === "test" || DEFAULT_HIERARCHY_SETS.has(set);
 }
 
 /** The direct traits of a type (PHP). */
@@ -170,10 +187,14 @@ export class MemberAccess {
     return chain.some((type) => entryKey(type) === entryKey(owner) || (holder !== undefined && entryKey(type) === entryKey(holder)));
   }
 
-  /** True when the class that holds the call in `from` is `start` (a private method is callable only in the scope of its class, never from the global scope). */
+  /**
+   * True when the class that holds the call in `from` is `start` (a private method is callable only in the scope of its class, never from the
+   * global scope). Code in a trait runs in the class scope of the class that uses the trait, which the trait does not tell, so it may be
+   * `start`: the call site caps what depends on it (`CallSite.memberScope` `trait`).
+   */
   private phpScopeIs(from: SymbolEntry, start: SymbolEntry): boolean {
     const scope = this.index.enclosingTypes(from)[0];
-    return scope !== undefined && entryKey(scope) === entryKey(start);
+    return scope !== undefined && (scope.symbol.trait === true || entryKey(scope) === entryKey(start));
   }
 
   /** True when `owner` is `start` or a trait that `start` uses, directly or through other traits: its private methods are private methods of `start`. */

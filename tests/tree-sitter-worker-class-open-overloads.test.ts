@@ -127,7 +127,7 @@ describe("Java: enums and records have their library supertypes modelled member 
     const response = await java({ "p/Mode.java": "package p;\npublic enum Mode {\n  A, B;\n  int compareTo(String s) { return 0; }\n  int cmp() { return compareTo(B); }\n}\n" });
     expect(javaLines(response, "CALLS")).toEqual(["p.Mode.cmp -> p.Mode.compareTo heuristic"]);
     expect(reasons(response)).toEqual([
-      "the type has this member implicitly (an enum method or a record accessor), and the declaration found is the one that member implements or overrides",
+      "the type has a member of this name and argument count that its declaration does not show (an enum method, a record accessor, or a method of Object or Any), so the declaration found may be an overload of it or the one it implements, and the call may select either",
     ]);
   });
 

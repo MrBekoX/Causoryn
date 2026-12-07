@@ -45,12 +45,12 @@ describe("Java scope chain: the code of a type's initializers is not a method bo
 
   it("a local record: the compact constructor body keeps its owner and the outer member is verified", async () => {
     const response = await java(`${HEAD}  void m() {\n    record R(int a) {\n      R { foo(); }\n    }\n  }\n}\n`);
-    expect(calls(response)).toEqual(["p.A.m.R.R -> p.A.foo verified"]);
+    expect(calls(response)).toEqual(["p.A.m().R.R -> p.A.foo verified"]);
   });
 
   it("a method of a local class keeps its own owner and resolves to the local class first", async () => {
     const response = await java(`${HEAD}  void m() {\n    class L {\n      void foo() {}\n      void q() { foo(); bar(); }\n    }\n  }\n}\n`);
-    expect(calls(response)).toEqual(["p.A.m.L.q -> p.A.bar verified", "p.A.m.L.q -> p.A.m.L.foo verified"]);
+    expect(calls(response)).toEqual(["p.A.m().L.q -> p.A.bar verified", "p.A.m().L.q -> p.A.m().L.foo verified"]);
   });
 
   it("member types: enum constant body, static and instance initializers still have no owner", async () => {
@@ -64,19 +64,19 @@ describe("Java scope chain: a type declared in an anonymous class body is reache
 
   it("a member class of the anonymous body: the outer member is capped", async () => {
     const response = await java(`${HEAD}  void go() {\n    Object o = new Object() {\n      void foo() {}\n      class Inner { void q() { foo(); } }\n    };\n  }\n}\n`);
-    expect(known(response)).toEqual(["p.A.go.Inner.q -> p.A.foo heuristic"]);
+    expect(known(response)).toEqual(["p.A.go().Inner.q -> p.A.foo heuristic"]);
     expect(reasons(response)).toEqual([ANONYMOUS]);
   });
 
   it("a local class in a method of the anonymous body: the outer member is capped", async () => {
     const response = await java(`${HEAD}  void go() {\n    Runnable r = new Runnable() {\n      void foo() {}\n      public void run() { class L { void q() { foo(); } } }\n    };\n  }\n}\n`);
-    expect(known(response)).toEqual(["p.A.go.L.q -> p.A.foo heuristic"]);
+    expect(known(response)).toEqual(["p.A.go().L.q -> p.A.foo heuristic"]);
     expect(reasons(response)).toEqual([ANONYMOUS]);
   });
 
   it("a member class of an anonymous body that only inherits the name: the outer member is capped", async () => {
     const response = await java(`${HEAD}  void go() {\n    Thread t = new Thread() {\n      class Inner { void q() { start(); } }\n    };\n  }\n}\n`);
-    expect(known(response)).toEqual(["p.A.go.Inner.q -> p.A.start heuristic"]);
+    expect(known(response)).toEqual(["p.A.go().Inner.q -> p.A.start heuristic"]);
   });
 
   it("an enum constant body: a class declared in it is reached past the constant body", async () => {
@@ -87,7 +87,7 @@ describe("Java scope chain: a type declared in an anonymous class body is reache
 
   it("a member of the nested class itself is not capped by the gap behind it", async () => {
     const response = await java(`${HEAD}  void go() {\n    Object o = new Object() {\n      class Inner {\n        void own() {}\n        void q() { own(); }\n      }\n    };\n  }\n}\n`);
-    expect(known(response)).toEqual(["p.A.go.Inner.q -> p.A.go.Inner.own verified"]);
+    expect(known(response)).toEqual(["p.A.go().Inner.q -> p.A.go().Inner.own verified"]);
   });
 
   it("a static import is capped behind the anonymous object, the top-level fallback of Java", async () => {
@@ -96,17 +96,17 @@ describe("Java scope chain: a type declared in an anonymous class body is reache
       { path: "p/A.java", content: "package p;\nimport static u.Util.helper;\nclass A {\n  void go() {\n    Object o = new Object() {\n      class Inner { void q() { helper(); } }\n    };\n  }\n}\n" },
     ];
     const response = await analyzeJava(files);
-    expect(known(response)).toEqual(["p.A.go.Inner.q -> u.Util.helper heuristic"]);
+    expect(known(response)).toEqual(["p.A.go().Inner.q -> u.Util.helper heuristic"]);
   });
 
   it("control: a local class in a plain method keeps the outer member verified", async () => {
     const response = await java(`${HEAD}  void go() {\n    class L { void q() { foo(); } }\n  }\n}\n`);
-    expect(known(response)).toEqual(["p.A.go.L.q -> p.A.foo verified"]);
+    expect(known(response)).toEqual(["p.A.go().L.q -> p.A.foo verified"]);
   });
 
   it("control: a local class in a lambda keeps the outer member verified (a Java lambda has no receiver)", async () => {
     const response = await java(`${HEAD}  void go() {\n    Runnable r = () -> {\n      class L { void q() { foo(); } }\n    };\n  }\n}\n`);
-    expect(known(response)).toEqual(["p.A.go.L.q -> p.A.foo verified"]);
+    expect(known(response)).toEqual(["p.A.go().L.q -> p.A.foo verified"]);
   });
 });
 
@@ -117,7 +117,7 @@ describe("Java scope chain: a local type is visible in its own block only", () =
       { path: "p/A.java", content: "package p;\nclass A {\n  Object a() {\n    class Local {}\n    return new Local();\n  }\n  Object b() { return new Local(); }\n}\n" },
     ];
     const response = await analyzeJava(files);
-    expect(calls(response)).toEqual(["p.A.a -> p.A.a.Local verified", "p.A.b -> p.Local verified"]);
+    expect(calls(response)).toEqual(["p.A.a -> p.A.a().Local verified", "p.A.b -> p.Local verified"]);
   });
 
   it("a local class does not hide an imported class from another method", async () => {
@@ -126,12 +126,12 @@ describe("Java scope chain: a local type is visible in its own block only", () =
       { path: "p/A.java", content: "package p;\nimport q.Local;\nclass A {\n  Object a() {\n    class Local {}\n    return new Local();\n  }\n  Object b() { return new Local(); }\n}\n" },
     ];
     const response = await analyzeJava(files);
-    expect(calls(response)).toEqual(["p.A.a -> p.A.a.Local verified", "p.A.b -> q.Local verified"]);
+    expect(calls(response)).toEqual(["p.A.a -> p.A.a().Local verified", "p.A.b -> q.Local verified"]);
   });
 
   it("two methods that declare a local class of the same name each reach their own", async () => {
     const response = await java("package p;\nclass A {\n  Object a() {\n    class Local {}\n    return new Local();\n  }\n  Object b() {\n    class Local {}\n    return new Local();\n  }\n}\n");
-    expect(calls(response)).toEqual(["p.A.a -> p.A.a.Local verified", "p.A.b -> p.A.b.Local verified"]);
+    expect(calls(response)).toEqual(["p.A.a -> p.A.a().Local verified", "p.A.b -> p.A.b().Local verified"]);
   });
 
   it("a local class is not visible after its block ends", async () => {
@@ -140,7 +140,7 @@ describe("Java scope chain: a local type is visible in its own block only", () =
       { path: "p/A.java", content: "package p;\nclass A {\n  void a(boolean x) {\n    if (x) {\n      class Local {}\n      new Local();\n    }\n    new Local();\n  }\n}\n" },
     ];
     const response = await analyzeJava(files);
-    expect(calls(response)).toEqual(["p.A.a -> p.A.a.Local verified", "p.A.a -> p.Local verified"]);
+    expect(calls(response)).toEqual(["p.A.a -> p.A.a().Local verified", "p.A.a -> p.Local verified"]);
   });
 
   it("a local class is not visible before its declaration", async () => {
@@ -149,12 +149,12 @@ describe("Java scope chain: a local type is visible in its own block only", () =
       { path: "p/A.java", content: "package p;\nclass A {\n  void a() {\n    new Local();\n    class Local {}\n    new Local();\n  }\n}\n" },
     ];
     const response = await analyzeJava(files);
-    expect(calls(response)).toEqual(["p.A.a -> p.A.a.Local verified", "p.A.a -> p.Local verified"]);
+    expect(calls(response)).toEqual(["p.A.a -> p.A.a().Local verified", "p.A.a -> p.Local verified"]);
   });
 
   it("a local class sees itself in its own body", async () => {
     const response = await java("package p;\nclass A {\n  void a() {\n    class Local {\n      Object mk() { return new Local(); }\n    }\n  }\n}\n");
-    expect(calls(response)).toEqual(["p.A.a.Local.mk -> p.A.a.Local verified"]);
+    expect(calls(response)).toEqual(["p.A.a().Local.mk -> p.A.a().Local verified"]);
   });
 
   it("a static receiver named like a local class of another method is not the local class", async () => {

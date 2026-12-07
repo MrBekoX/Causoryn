@@ -48,9 +48,10 @@ describe("Java: a static import whose target is outside the request caps the mem
     expect(reasons(response)).toEqual([UNSEEN]);
   });
 
-  it("a single import of the request and an on-demand import outside it: the single import shadows the on-demand one (JLS 6.4.1)", async () => {
+  it("a single import of the request and an on-demand import outside it: the single import shadows only the on-demand methods of its own signature (JLS 6.4.1)", async () => {
     const response = await analyzeJava([OTHER, caller("import static ext.Lib.*;\nimport static q.Other.log;")]);
-    expect(javaLines(response, "CALLS")).toEqual(["r.C.go -> q.Other.log verified"]);
+    expect(javaLines(response, "CALLS")).toEqual(["r.C.go -> q.Other.log heuristic"]);
+    expect(reasons(response)).toEqual([UNSEEN]);
   });
 
   it("a single import outside the request wins over an on-demand import of the request", async () => {

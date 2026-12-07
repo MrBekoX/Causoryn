@@ -32,9 +32,12 @@ export const LOCAL_REASON = "a local function, parameter or variable of this nam
 /** Why a Kotlin call is capped when a property of its name may bind it through `invoke`. */
 export const PROPERTY_REASON = "a property of this name may bind the call through invoke; properties are not graph nodes";
 
-/** Why a call is capped when its receiver type has the member implicitly (an enum method, a record accessor) and a supertype declares the same name. */
+/**
+ * Why a call is capped when its receiver type has a member of the name and argument count that no declaration shows (an enum method,
+ * a record accessor, a method of Object or Any) and a declaration found overloads it or implements it.
+ */
 export const IMPLICIT_DECLARATION_REASON =
-  "the type has this member implicitly (an enum method or a record accessor), and the declaration found is the one that member implements or overrides";
+  "the type has a member of this name and argument count that its declaration does not show (an enum method, a record accessor, or a method of Object or Any), so the declaration found may be an overload of it or the one it implements, and the call may select either";
 
 /** Why a Kotlin call is capped when the receiver of the extension that holds it is not a type declared in the request. */
 export const RECEIVER_REASON =
@@ -53,9 +56,13 @@ export const DAMAGED_REASON = "the call is in a part of the file that the parser
 /** Why a call inside a PHP closure is capped: the closure may be bound to another object or class scope. */
 export const CLOSURE_REASON = "the call is inside a closure, whose $this and class scope may be rebound with Closure::bind, bindTo or call";
 
-/** Why a Kotlin call is capped when it sits in a declaration with a context receiver or in a local extension function: the receiver is not read. */
+/** Why a PHP call that names a type is capped inside a trait: the class scope of a trait method is the class that uses the trait. */
+export const TRAIT_SCOPE_REASON =
+  "the call is inside a trait, whose methods run in the class scope of the class that uses it, which may differ from the class that declares the private member";
+
+/** Why a Kotlin call is capped when it sits in a declaration with a context receiver, in a local or anonymous extension function, or in a class declared in an extension function or in the accessor of an extension property: the receiver is not read. */
 export const HIDDEN_RECEIVER_REASON =
-  "the call is inside a declaration whose receiver the worker does not read (a context receiver, a local extension function, or a class declared in an extension function), and that receiver may bind the name before the enclosing type";
+  "the call is inside a declaration whose receiver the worker does not read (a context receiver, a local or anonymous extension function, or a class declared in an extension function or in the accessor of an extension property), and that receiver may bind the name before the enclosing type";
 
 /** Why a PHP call that no accessible method matches goes to a magic method. */
 export const MAGIC_REASON = "a magic __call/__callStatic may receive the call";

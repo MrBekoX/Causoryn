@@ -130,6 +130,7 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     name,
     span: spanOf(node),
     ...(kind === "enum" ? { implicitMembers: ENUM_IMPLICIT_MEMBERS } : {}),
+    ...(kind === "trait" ? { trait: true as const } : {}),
     ...namespaceOverride(state),
   });
   collectClauses(state, cursor, qualifiedName, kind);

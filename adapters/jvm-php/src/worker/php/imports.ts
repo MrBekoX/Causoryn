@@ -36,7 +36,8 @@ function addUse(state: PhpState, prefix: string, cursor: TreeCursorLike, declara
   const clause = clauseName(cursor);
   if (clause.name === "") return;
   const target = stripLeading(prefix === "" ? clause.name : `${prefix}\\${stripLeading(clause.name)}`);
-  const kind = clause.kind ?? declarationKind;
+  // The kind keywords are case-insensitive (manual, Language reference, Keywords).
+  const kind = (clause.kind ?? declarationKind)?.toLowerCase();
   const alias = clause.alias === undefined ? undefined : boundedQualifiedName(clause.alias);
   // PHP manual, Namespaces, Using namespaces: classes, functions and constants are imported into separate namespaces.
   state.imports.push({
@@ -46,6 +47,7 @@ function addUse(state: PhpState, prefix: string, cursor: TreeCursorLike, declara
     ...(kind === "function" || kind === "const" ? { importKind: kind } : {}),
     ...(state.block > 0 ? { block: state.block } : {}),
     line: cursor.startPosition.row + 1,
+    at: cursor.startIndex,
   });
   // Only class-like imports bind names for attribute and facade identification.
   if (kind === undefined) state.uses.set(alias ?? lastSegment(target), target);

@@ -27,6 +27,7 @@ function addNames(state: PhpState, clause: TreeCursorLike, owner: string, edge: 
       ...(trait ? { trait: true as const } : {}),
       ...(adapted ? { adapted: true as const } : {}),
       line,
+      at: clause.startIndex,
     });
   });
 }

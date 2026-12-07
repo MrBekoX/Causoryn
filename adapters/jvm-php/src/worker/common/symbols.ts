@@ -6,6 +6,7 @@
 import type { NodeKind, NodeRef } from "../facts.js";
 import { MAX_AMBIGUITY_CANDIDATES } from "../limits.js";
 import type { ImplicitMember, ImportDecl, OutlineFile, PropertyDecl, SymbolDecl, TestDecl, TreeSitterLanguage } from "../types.js";
+import { innermostLocalType, orderLocalTypes, type LocalRanges } from "./local-ranges.js";
 
 const NO_IMPLICIT: readonly ImplicitMember[] = [];
 
@@ -174,7 +175,11 @@ export class SymbolIndex {
   private readonly typeNames = new Map<string, TypeResolution>();
   /** The local types of each file by simple name (key: file, then name); only a name that has one takes the slower path of `resolveTypeName`. */
   private readonly localTypes = new Map<string, SymbolEntry[]>();
+  /** The same local types ordered by block, built for a key on its first question. */
+  private readonly localRanges = new Map<string, LocalRanges<SymbolEntry>>();
   private readonly scopes = new Map<string, FileScope>();
+  /** PHP: the offsets of the `use` statements of one namespace block of one file, ascending (key: file, then block). */
+  private readonly importMarks = new Map<string, number[]>();
   private readonly testKeys = new Set<string>();
   private readonly outlines = new Map<string, OutlineFile>();
   /** Per namespace and name, the files that declare that top-level name in that namespace; built on the first question. */
@@ -538,17 +543,20 @@ export class SymbolIndex {
 
   /**
    * The imports that bind names in the file `path`; in PHP those of the namespace block `block` only (each `namespace` declaration
-   * resets the import tables, so a `use` of one block does not apply to the next).
+   * resets the import tables, so a `use` of one block does not apply to the next), and, when `at` is given, only those written before
+   * that offset: PHP compiles a file top-down and a name is bound with the import table in effect where it is written.
    */
-  scopeOf(path: string, block = 0): FileScope {
+  scopeOf(path: string, block = 0, at?: number): FileScope {
     const php = this.settings.language === "php";
-    const key = php ? `${path}\u0000${String(block)}` : path;
+    const before = php && at !== undefined ? this.importsBefore(path, block, at) : undefined;
+    const key = php ? `${path}\u0000${String(block)}${before === undefined ? "" : `\u0000${String(before)}`}` : path;
     const cached = this.scopes.get(key);
     if (cached !== undefined) return cached;
     const scope: FileScope = { explicit: new Map(), callables: new Map(), wildcards: [], staticMembers: new Map(), staticWildcards: [] };
     const separate = this.settings.language === "php";
     for (const decl of this.outlines.get(path)?.imports ?? []) {
       if (php && (decl.block ?? 0) !== block) continue;
+      if (php && at !== undefined && decl.at !== undefined && decl.at >= at) continue;
       if (decl.form === "wildcard") scope.wildcards.push(decl);
       else if (decl.form === "static") {
         if (decl.member === "*") scope.staticWildcards.push(decl);
@@ -563,6 +571,24 @@ export class SymbolIndex {
     }
     this.scopes.set(key, scope);
     return scope;
+  }
+
+  /** PHP: how many `use` statements of the namespace block `block` of the file `path` are written before the offset `at`. */
+  private importsBefore(path: string, block: number, at: number): number {
+    const markKey = `${path}\u0000${String(block)}`;
+    let marks = this.importMarks.get(markKey);
+    if (marks === undefined) {
+      marks = (this.outlines.get(path)?.imports ?? []).flatMap((decl) => ((decl.block ?? 0) === block && decl.at !== undefined ? [decl.at] : [])).sort((a, b) => a - b);
+      this.importMarks.set(markKey, marks);
+    }
+    let low = 0;
+    let high = marks.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((marks[middle] as number) < at) low = middle + 1;
+      else high = middle;
+    }
+    return low;
   }
 
   /** Last segment of a qualified path. */
@@ -589,11 +615,12 @@ export class SymbolIndex {
   resolveTypeName(from: SymbolEntry, written: string, at?: number): TypeResolution {
     const local = this.localTypeAt(from, written, at);
     if (local !== undefined) return local;
-    // The answer depends on the file, the enclosing declaration chain, the namespace and the name only.
-    const key = `${from.file.path}\u0000${from.symbol.parent ?? ""}\u0000${from.symbol.namespace ?? ""}\u0000${String(from.symbol.block ?? 0)}\u0000${written}`;
+    // The answer depends on the file, the enclosing declaration chain, the namespace, the name and (PHP) the `use` statements written before it only.
+    const imports = this.settings.language === "php" && at !== undefined ? this.importsBefore(from.file.path, from.symbol.block ?? 0, at) : "";
+    const key = `${from.file.path}\u0000${from.symbol.parent ?? ""}\u0000${from.symbol.namespace ?? ""}\u0000${String(from.symbol.block ?? 0)}\u0000${String(imports)}\u0000${written}`;
     const known = this.typeNames.get(key);
     if (known !== undefined) return known;
-    const resolved = this.bindTypeName(from, written);
+    const resolved = this.bindTypeName(from, written, at);
     if (this.typeNames.size >= MAX_TYPE_NAME_CACHE) this.typeNames.clear();
     this.typeNames.set(key, resolved);
     return resolved;
@@ -608,22 +635,34 @@ export class SymbolIndex {
   private localTypeAt(from: SymbolEntry, written: string, at: number | undefined): TypeResolution | undefined {
     const separator = this.settings.separator;
     const head = written.trim().split(separator, 1)[0] ?? written;
-    const candidates = this.localTypes.get(`${from.file.path}\u0000${head}`);
+    const key = `${from.file.path}\u0000${head}`;
+    const candidates = this.localTypes.get(key);
     if (candidates === undefined) return undefined;
-    const position = at ?? from.symbol.visible?.[0];
+    const position = at ?? this.localAnchor(from);
     if (position === undefined) return undefined;
-    let best: SymbolEntry | undefined;
-    for (const candidate of candidates) {
-      const range = candidate.symbol.visible;
-      if (range === undefined || position < range[0] || position >= range[1]) continue;
-      if (best === undefined || range[0] > (best.symbol.visible?.[0] ?? 0)) best = candidate;
+    let ranges = this.localRanges.get(key);
+    if (ranges === undefined) {
+      ranges = orderLocalTypes(candidates);
+      this.localRanges.set(key, ranges);
     }
+    const best = innermostLocalType(ranges, position);
     if (best === undefined) return undefined;
     const tail = written.trim().slice(head.length);
     return tail === "" ? { kind: "inset", entry: best, others: [] } : this.typeAt(`${best.symbol.qualifiedName}${tail}`);
   }
 
-  private bindTypeName(from: SymbolEntry, written: string): TypeResolution {
+  /**
+   * Where a name written in `from` is read when the caller gives no offset: the start of the declaration itself when it is a
+   * local type, otherwise the start of the nearest local type around it (a member type of a local class sees what the local
+   * class sees, JLS 6.3, 6.4.1), or nothing.
+   */
+  private localAnchor(from: SymbolEntry): number | undefined {
+    if (from.symbol.visible !== undefined) return from.symbol.visible[0];
+    for (const outer of this.enclosingTypes(from)) if (outer.symbol.visible !== undefined) return outer.symbol.visible[0];
+    return undefined;
+  }
+
+  private bindTypeName(from: SymbolEntry, written: string, at?: number): TypeResolution {
     const separator = this.settings.separator;
     const name = written.trim();
     if (name.startsWith(separator)) {
@@ -636,7 +675,7 @@ export class SymbolIndex {
       const nested = this.typeAt(`${outer.symbol.qualifiedName}.${name}`);
       if (nested !== undefined) return nested;
     }
-    const scope = this.scopeOf(from.file.path, from.symbol.block);
+    const scope = this.scopeOf(from.file.path, from.symbol.block, at);
     let external: TypeResolution | undefined;
     for (const decl of scope.explicit.get(this.foldName(head)) ?? []) {
       const resolved = this.typeAt(`${decl.target}${tail}`);

@@ -16,7 +16,7 @@ afterAll(async () => {
 });
 
 const SEVERAL = "several declarations of this name are visible; overriding is not modelled";
-const IMPLICIT = "the type has this member implicitly (an enum method or a record accessor), and the declaration found is the one that member implements or overrides";
+const IMPLICIT = "the type has a member of this name and argument count that its declaration does not show (an enum method, a record accessor, or a method of Object or Any), so the declaration found may be an overload of it or the one it implements, and the call may select either";
 
 type Reasoned = { edges: readonly { kind: string; ambiguity?: { reason: string } }[] };
 const reasons = (response: Reasoned): string[] => response.edges.filter((edge) => edge.kind === "CALLS" && edge.ambiguity !== undefined).map((edge) => (edge.ambiguity as { reason: string }).reason);

@@ -10,6 +10,7 @@ import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, TreeNode
 import { handleCall, handleDelegationCall, settleCalls } from "./calls.js";
 import {
   declareProperty,
+  enterAnonymousFunction,
   declareVariable,
   enterFunction,
   enterSecondaryConstructor,
@@ -68,22 +69,32 @@ function enterInitializer(state: KotlinState, depth: number): void {
 }
 
 /** The nodes a `context(...)` call expression may stand in front of: the declaration it gives its receivers to. */
-const CONTEXTUAL_DECLARATIONS: ReadonlySet<string> = new Set(["class_declaration", "object_declaration", "function_declaration", "property_declaration"]);
+const CONTEXTUAL_DECLARATIONS: ReadonlySet<string> = new Set(["class_declaration", "object_declaration", "companion_object", "function_declaration", "property_declaration"]);
 
 /** Declaration words the grammar reads as the operand of an infix call when `context(...)` stands in front of them on the same line. */
 const DECLARATION_WORDS: ReadonlySet<string> = new Set(["class", "interface", "object", "fun", "val", "var"]);
 
-/** True for `context(...)` written as a call expression. */
+/** True for `context(...)` written as a call expression (or as the enum entry the grammar reads it as inside a class body). */
 function isContextCall(node: TreeNodeLike): boolean {
   const head = node.child(0);
   return head?.type === "identifier" && head.text === "context" && node.child(1)?.type === "value_arguments";
 }
 
+/** The nodes that hold a class body: a `context(...)` there is read as an error region that stands in front of the declaration. */
+const CLASS_BODIES: ReadonlySet<string> = new Set(["class_body", "enum_class_body"]);
+
+/** True when `node` is the error region that a `context(...)` written in a class body leaves in front of its declaration. */
+function isContextRegion(node: TreeNodeLike): boolean {
+  const inner = kids(node, 4)[0];
+  return node.type === "ERROR" && inner !== undefined && (inner.type === "enum_entry" || inner.type === "call_expression") && isContextCall(inner);
+}
+
 /**
- * A declaration with a context receiver (`context(Ctx) class K`): the grammar reads `context(Ctx)` as a call expression and,
- * when the declaration starts on the next line, the declaration as a plain one. Its context receivers are implicit receivers
- * that are not read, so its calls are capped (`receiver`). On the same line the grammar reads the whole declaration as an
- * infix expression, which holds no declaration: the file says so.
+ * A declaration with a context receiver (`context(Ctx) class K`): at the top level the grammar reads `context(Ctx)` as a call
+ * expression and, when the declaration starts on the next line, the declaration as a plain one; in a class body it reads it as
+ * a small error region in front of the declaration. Its context receivers are implicit receivers that are not read, so its calls
+ * are capped (`receiver`). On the same line the grammar reads the whole declaration as an infix expression, which holds no
+ * declaration: the file says so.
  */
 function noteContext(state: KotlinState, cursor: TreeCursorLike, depth: number): void {
   const type = cursor.nodeType;
@@ -92,7 +103,9 @@ function noteContext(state: KotlinState, cursor: TreeCursorLike, depth: number):
     if (depth === pending && CONTEXTUAL_DECLARATIONS.has(type)) state.contextual.push(depth);
     if (type !== "line_comment" && type !== "block_comment") state.contextDepth = undefined;
   }
-  if (type === "call_expression" && state.kinds[depth - 1] === "source_file" && isContextCall(cursor.currentNode)) state.contextDepth = depth;
+  const parent = state.kinds[depth - 1];
+  if (type === "call_expression" && parent === "source_file" && isContextCall(cursor.currentNode)) state.contextDepth = depth;
+  else if (type === "ERROR" && parent !== undefined && CLASS_BODIES.has(parent) && isContextRegion(cursor.currentNode)) state.contextDepth = depth;
   else if (type === "infix_expression" && isContextCall(cursor.currentNode.child(0) ?? cursor.currentNode)) {
     const word = cursor.currentNode.child(1);
     if (word !== null && DECLARATION_WORDS.has(word.text)) state.warn("a declaration with a context receiver was read as an expression, so it and its calls are missing");
@@ -164,7 +177,11 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
       return true;
     case "getter":
     case "setter":
-      state.push({ depth, kind: "suppressed" });
+      // The accessor of an extension property has the extension receiver as an implicit receiver, which is not read: a class declared in it is behind it.
+      state.push({ depth, kind: "suppressed", ...(state.receiverProperties[state.receiverProperties.length - 1] === depth - 1 ? { hidden: true } : {}) });
+      return true;
+    case "anonymous_function":
+      enterAnonymousFunction(state, cursor.currentNode, depth);
       return true;
     case "anonymous_initializer":
       enterInitializer(state, depth);
@@ -184,7 +201,7 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     }
     case "property_declaration":
       if (state.frames.length === 0) for (const name of propertyNames(cursor.currentNode)) state.topLevelNames.add(name);
-      declareProperty(state, cursor.currentNode);
+      if (declareProperty(state, cursor.currentNode)) state.receiverProperties.push(depth);
       return true;
     case "variable_declaration":
       if (state.kinds[depth - 1] !== "property_declaration") declareVariable(state, cursor.currentNode, undefined);
@@ -213,6 +230,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
       state.popAt(depth);
       if (state.damaged[state.damaged.length - 1] === depth) state.damaged.pop();
       if (state.contextual[state.contextual.length - 1] === depth) state.contextual.pop();
+      if (state.receiverProperties[state.receiverProperties.length - 1] === depth) state.receiverProperties.pop();
     },
   );
   state.closeAll();

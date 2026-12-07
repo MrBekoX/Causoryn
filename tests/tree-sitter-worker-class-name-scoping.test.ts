@@ -183,6 +183,31 @@ describe("Kotlin: the module of a path is read from the last source root", () =>
     expect(lines).toEqual(["Method:q.C.run -> Method:p.B.foo [heuristic]"]);
   });
 
+  it("Multiplatform: a custom compilation of a target (jvmIntegrationTest) is not associated with main", async () => {
+    const { lines, response } = await run("core/src/jvmMain/kotlin/p/B.kt", "core/src/jvmIntegrationTest/kotlin/q/C.kt");
+    expect(lines).toEqual(["Method:q.C.run -> Method:p.B.foo [heuristic]"]);
+    expect(reasons(response)).toContain(INTERNAL);
+  });
+
+  it("Multiplatform: a custom intermediate source set (desktopMain) is not part of the default hierarchy", async () => {
+    const { lines } = await run("shared/src/commonMain/kotlin/p/B.kt", "shared/src/desktopMain/kotlin/q/C.kt");
+    expect(lines).toEqual(["Method:q.C.run -> Method:p.B.foo [heuristic]"]);
+  });
+
+  it("Multiplatform: a build variant source set of a target (androidDebug, jvmBenchmark) is unknown", async () => {
+    const debug = await run("shared/src/androidMain/kotlin/p/B.kt", "shared/src/androidDebug/kotlin/q/C.kt");
+    expect(debug.lines).toEqual(["Method:q.C.run -> Method:p.B.foo [heuristic]"]);
+    const benchmark = await run("shared/src/jvmMain/kotlin/p/B.kt", "shared/src/jvmBenchmarkTest/kotlin/q/C.kt");
+    expect(benchmark.lines).toEqual(["Method:q.C.run -> Method:p.B.foo [heuristic]"]);
+  });
+
+  it("Multiplatform: every source set of the default hierarchy template is one module with commonMain", async () => {
+    for (const set of ["commonTest", "jvmTest", "nativeMain", "appleMain", "iosMain", "iosArm64Main", "iosSimulatorArm64Test", "linuxX64Main", "mingwX64Test", "androidNativeArm64Main", "watchosTest", "macosArm64Main", "tvosMain", "jsMain", "wasmJsMain", "wasmWasiTest", "androidMain", "androidUnitTest", "androidInstrumentedTest"]) {
+      const { lines } = await run("shared/src/commonMain/kotlin/p/B.kt", `shared/src/${set}/kotlin/q/C.kt`);
+      expect({ set, lines }).toEqual({ set, lines: ["Method:q.C.run -> Method:p.B.foo [verified]"] });
+    }
+  });
+
   it("a path without the layout leaves the module unknown", async () => {
     const { lines } = await run("p/B.kt", "q/C.kt");
     expect(lines).toEqual(["Method:q.C.run -> Method:p.B.foo [heuristic]"]);
