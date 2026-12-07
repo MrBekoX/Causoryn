@@ -8,7 +8,7 @@
  * path.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync, type BigIntStats } from "node:fs";
 import path from "node:path";
 
 import {
@@ -68,16 +68,6 @@ const PROBLEM_TEXT: Readonly<Record<FileProblem, string>> = {
 const NO_FOLLOW_READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
 const READ_CHUNK_BYTES = 64 * 1024;
 
-/** Why a file could not be opened: a link or another non-file at the path is not "missing". */
-function problemOfFailedOpen(filePath: string): FileProblem {
-  try {
-    const stat = lstatSync(filePath);
-    return stat.isFile() ? "missing" : "not-regular";
-  } catch {
-    return "missing";
-  }
-}
-
 /**
  * SHA-256 of the next `bytes` bytes of an open descriptor, or `null` when the file ends early or
  * has more bytes than that (it changed while it was read).
@@ -96,25 +86,34 @@ function hashDescriptor(fd: number, bytes: number): string | null {
 }
 
 /**
- * Checks one pinned file through a single descriptor: it is opened first (a link is not followed
- * where the platform allows), the descriptor must be a regular file of exactly the pinned size, the
- * path must still be that same file and not a link, and only then the bytes are hashed from the
- * descriptor. A file swapped in after the open can therefore never be the one that is hashed, and a
- * file whose size differs from the pin is never read.
+ * Checks one pinned file through a single descriptor. The path is looked at first, without being
+ * opened: a link or another non-file at the path is rejected there, so the target of a link is never
+ * opened (an open would follow it, on Windows also to a network share), and a file whose size
+ * differs from the pin is reported without being read. Only then is the file opened (a link is not
+ * followed where the platform allows), and the descriptor must be that same file (same device and
+ * file ID) of exactly the pinned size; the bytes are hashed from the descriptor. A file swapped in
+ * after the open can therefore never be the one that is hashed.
  */
 function checkPinnedFile(filePath: string, pin: TreeSitterAssetPin): FileProblem | null {
+  let atPath: BigIntStats;
+  try {
+    // bigint stats: a 64-bit NTFS file ID does not survive a double.
+    atPath = lstatSync(filePath, { bigint: true });
+  } catch {
+    return "missing";
+  }
+  if (atPath.isSymbolicLink() || !atPath.isFile()) return "not-regular";
+  if (atPath.size !== BigInt(pin.bytes)) return "size";
   let fd: number;
   try {
     fd = openSync(filePath, NO_FOLLOW_READ_FLAGS);
-  } catch {
-    return problemOfFailedOpen(filePath);
+  } catch (error) {
+    // A link swapped in after the look at the path is refused by the open (ELOOP) where the platform has O_NOFOLLOW.
+    return (error as NodeJS.ErrnoException).code === "ELOOP" ? "not-regular" : "missing";
   }
   try {
-    // bigint stats: a 64-bit NTFS file ID does not survive a double.
     const opened = fstatSync(fd, { bigint: true });
     if (!opened.isFile()) return "not-regular";
-    const atPath = lstatSync(filePath, { bigint: true });
-    if (atPath.isSymbolicLink() || !atPath.isFile()) return "not-regular";
     if (atPath.ino !== 0n && (atPath.dev !== opened.dev || atPath.ino !== opened.ino)) return "not-regular";
     if (opened.size !== BigInt(pin.bytes)) return "size";
     const digest = hashDescriptor(fd, pin.bytes);

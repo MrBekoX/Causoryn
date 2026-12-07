@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants as osConstants } from "node:os";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -26,10 +26,17 @@ import path from "node:path";
  *   release, and the marker shuts out every other breaker.
  *   Residual (very rare): for a living owner judged stale (too long, or no owner record yet) the owner
  *   can release, and a new build can take the path, in the few instructions between the second
- *   judgement and the move. The move then takes that new lock. It is put back when the path is still
- *   free; when yet another build took the path in that gap, the moved copy is left in place as a stray
- *   `.stale-*` sibling (never deleted, because it belongs to a living build) and the two builds are
- *   not serialized. A rename cannot be made conditional on the owner, so this window cannot be closed.
+ *   judgement and the move. The move then takes that new lock, and the break puts it back. The
+ *   put-back never replaces a path that exists: it first takes the path with an exclusive `mkdir`
+ *   (so a path that any build has taken, even one whose lock directory is still empty, is left alone
+ *   and the copy stays as a stray `.stale-*` sibling), then renames the copy onto that empty
+ *   directory (on POSIX a rename replaces an empty directory, and the only one here is the break's
+ *   own; on Windows a rename never replaces a directory, so the break removes its own empty
+ *   directory first). A stray copy is never deleted, because it belongs to a living build, and the
+ *   two builds are then not serialized. On Windows a build that takes the path in the instant between
+ *   the removal of the break's own directory and the rename keeps the path and the copy stays a
+ *   stray. A rename cannot be made conditional on the owner, so the window of the move itself cannot
+ *   be closed.
  * - The wait limit is longer than every stale limit, so a waiter always reaches the stale decision
  *   before it gives up.
  * - The lock lives inside the repository (`node_modules/.cache/causoryn/`, see `defaultBuildLockDir`),
@@ -100,6 +107,39 @@ function moveAway(lockDir, kind) {
 }
 
 /**
+ * Puts a moved lock copy back at `lockDir` without ever replacing a path that exists. The path is
+ * taken first with an exclusive `mkdir`, which fails when any build holds it (even one whose lock
+ * directory is still empty); the copy is then renamed onto that empty directory. Returns true when
+ * the copy is back; otherwise it stays where it is (a stray `.stale-*` sibling).
+ */
+function putBack(moved, lockDir) {
+  try {
+    mkdirSync(lockDir);
+  } catch {
+    return false;
+  }
+  try {
+    // POSIX: `rename` replaces an empty directory, and the one here is the claim made just above.
+    // Windows: `rename` never replaces a directory, so the claim goes first; a build that takes the
+    // path in that gap keeps it and the rename fails.
+    if (process.platform === "win32") rmdirSync(lockDir);
+    renameSync(moved, lockDir);
+    return true;
+  } catch {
+    // On POSIX the claim is still ours and still empty: give the path back. On Windows it was
+    // removed above, so whatever is there now belongs to another build and stays.
+    if (process.platform !== "win32") {
+      try {
+        rmdirSync(lockDir); // removes an empty directory only
+      } catch {
+        // Not empty or gone: nothing of ours to give back.
+      }
+    }
+    return false;
+  }
+}
+
+/**
  * Why the lock at `lockDir` is stale, or `undefined` when it is held by a living build.
  * Returns `{ reason, owner }`; `owner` is the record that was judged (undefined when there was none).
  */
@@ -161,13 +201,10 @@ export function breakStaleLock(lockDir, judged, limits = {}) {
     if (moved === undefined) return false;
     if (!sameOwner(readOwner(moved), judged.owner)) {
       // Only a living owner that released and a new build that took the path inside the few
-      // instructions above can get here. The moved copy belongs to a living build: put it back,
-      // and when the path was taken meanwhile leave the copy where it is. It is never deleted.
-      try {
-        renameSync(moved, lockDir);
-      } catch {
-        // Left in place on purpose (a stray `.stale-*` sibling), not deleted.
-      }
+      // instructions above can get here. The moved copy belongs to a living build: put it back
+      // where that is possible without replacing anything, and otherwise leave it where it is.
+      // It is never deleted.
+      putBack(moved, lockDir);
       return false;
     }
     rmSync(moved, { recursive: true, force: true });

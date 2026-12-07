@@ -18,6 +18,8 @@ import {
 
 /** The sources of every rename the module under test asked for (the real rename still runs). */
 const renamedSources = vi.hoisted((): string[] => []);
+/** Targets of the renames that asked to replace a path that existed. */
+const renamedOntoExisting = vi.hoisted((): string[] => []);
 /** Runs right after a real rename (a test uses it to play the race that follows a move). */
 const afterRename = vi.hoisted(() => ({ run: undefined as undefined | ((from: string, to: string) => void) }));
 
@@ -25,6 +27,7 @@ vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const renameSync: typeof actual.renameSync = (from, to) => {
     renamedSources.push(String(from));
+    if (actual.existsSync(String(to))) renamedOntoExisting.push(String(to));
     actual.renameSync(from, to);
     afterRename.run?.(String(from), String(to));
   };
@@ -357,6 +360,68 @@ describe("build lock: a live lock is never moved by an out-of-date break", () =>
     expect(moved).toHaveLength(1);
     expect(readFileSync(path.join(root, moved[0] as string, BUILD_LOCK_OWNER_FILE), "utf8")).toContain("fresh-live");
     expect(existsSync(path.join(lockDir, "taken"))).toBe(true);
+  });
+
+  it("never replaces the empty lock directory of a build that has just taken the path", () => {
+    const root = makeTempDir();
+    const lockDir = path.join(root, "claimed.lock");
+    const stale = { pid: process.pid, token: "judged-stale" };
+    writeLock(lockDir, stale);
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(lockDir, old, old);
+    // The race: the move took a live lock, and another build took the path right after with an
+    // exclusive mkdir but has not written its owner record yet.
+    afterRename.run = (from, to) => {
+      if (from !== lockDir) return;
+      afterRename.run = undefined;
+      writeFileSync(path.join(to, BUILD_LOCK_OWNER_FILE), JSON.stringify({ pid: process.pid, token: "fresh-live" }), "utf8");
+      mkdirSync(lockDir);
+    };
+    renamedSources.length = 0;
+    renamedOntoExisting.length = 0;
+
+    let broke: boolean;
+    try {
+      broke = breakStaleLock(lockDir, { reason: "owner held the lock for too long", owner: stale }, { staleMs: 1_000, ownerlessGraceMs: 60_000 });
+    } finally {
+      afterRename.run = undefined;
+    }
+
+    expect(broke).toBe(false);
+    // No rename was asked to replace a path that existed (on POSIX it would have replaced the empty directory).
+    expect(renamedOntoExisting).toEqual([]);
+    // The path is still the other build's empty lock, and the copy of the live lock is a stray sibling.
+    expect(existsSync(lockDir)).toBe(true);
+    expect(readdirSync(lockDir)).toEqual([]);
+    const moved = readdirSync(root).filter((name) => name.startsWith("claimed.lock.stale-"));
+    expect(moved).toHaveLength(1);
+    expect(readFileSync(path.join(root, moved[0] as string, BUILD_LOCK_OWNER_FILE), "utf8")).toContain("fresh-live");
+  });
+
+  it("puts a live lock it moved by mistake back when the path stayed free", () => {
+    const root = makeTempDir();
+    const lockDir = path.join(root, "restored.lock");
+    const stale = { pid: process.pid, token: "judged-stale" };
+    writeLock(lockDir, stale);
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(lockDir, old, old);
+    afterRename.run = (from, to) => {
+      if (from !== lockDir) return;
+      afterRename.run = undefined;
+      writeFileSync(path.join(to, BUILD_LOCK_OWNER_FILE), JSON.stringify({ pid: process.pid, token: "fresh-live" }), "utf8");
+    };
+    renamedOntoExisting.length = 0;
+
+    let broke: boolean;
+    try {
+      broke = breakStaleLock(lockDir, { reason: "owner held the lock for too long", owner: stale }, { staleMs: 1_000, ownerlessGraceMs: 60_000 });
+    } finally {
+      afterRename.run = undefined;
+    }
+
+    expect(broke).toBe(false);
+    expect(readFileSync(path.join(lockDir, BUILD_LOCK_OWNER_FILE), "utf8")).toContain("fresh-live");
+    expect(readdirSync(root)).toEqual(["restored.lock"]);
   });
 
   it("does not let a second breaker of the same lock in while the first one works", () => {

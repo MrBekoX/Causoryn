@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
 } from "node:fs";
@@ -18,11 +19,16 @@ import { writeTreeSitterAssets } from "../packages/causoryn/test/helpers/tree-si
 const calls = vi.hoisted((): string[] => []);
 /** The file name each opened descriptor belongs to. */
 const nameOfFd = vi.hoisted(() => new Map<number, string>());
+/** File names whose open fails (the real call is not made), as a file that exists but cannot be read. */
+const failOpenFor = vi.hoisted(() => new Set<string>());
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const openSync = ((target: unknown, flags?: unknown, mode?: unknown) => {
     calls.push(`open:${typeof target === "string" ? path.basename(target) : "fd"}:${String(flags)}`);
+    if (typeof target === "string" && failOpenFor.has(path.basename(target))) {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    }
     const fd = (actual.openSync as (...args: unknown[]) => number)(target, flags, mode);
     if (typeof target === "string") nameOfFd.set(fd, path.basename(target));
     return fd;
@@ -60,6 +66,7 @@ function makePackage(): string {
 afterEach(() => {
   calls.length = 0;
   nameOfFd.clear();
+  failOpenFor.clear();
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -121,5 +128,41 @@ describe("doctor: pinned tree-sitter files are read through one descriptor", () 
     }
     const result = inspectBuiltInLanguages(root, null);
     expect(result.php.problems).toEqual(["tree-sitter-php.wasm is not a regular file"]);
+  });
+
+  it("never opens a link in place of a grammar file, nor the file it points to", () => {
+    const root = makePackage();
+    const assets = path.join(root, "dist", "tree-sitter");
+    const target = path.join(assets, "tree-sitter-php.wasm");
+    const elsewhere = path.join(root, "elsewhere.wasm");
+    renameSync(target, elsewhere);
+    try {
+      symlinkSync(elsewhere, target, "file");
+    } catch {
+      return; // Creating a symbolic link is not permitted on this machine.
+    }
+    calls.length = 0;
+    const result = inspectBuiltInLanguages(root, null);
+    expect(result.php.problems).toEqual(["tree-sitter-php.wasm is not a regular file"]);
+    expect(result.java.status).toBe("ok");
+    expect(calls.filter((call) => call.startsWith("open:tree-sitter-php.wasm:") || call.startsWith("open:elsewhere.wasm:"))).toEqual([]);
+    expect(calls).not.toContain("readSync:tree-sitter-php.wasm");
+  });
+
+  it("reports a file of the wrong size that cannot be read as changed, not as missing", () => {
+    const root = makePackage();
+    appendFileSync(path.join(root, "dist", "tree-sitter", "tree-sitter-java.wasm"), Buffer.from([0]));
+    failOpenFor.add("tree-sitter-java.wasm");
+    const result = inspectBuiltInLanguages(root, null);
+    expect(result.java.status).toBe("warn");
+    expect(result.java.problems).toEqual(["tree-sitter-java.wasm was changed (its size differs from the pinned value)"]);
+  });
+
+  it("still reports a file of the right size that cannot be read as missing", () => {
+    const root = makePackage();
+    failOpenFor.add("tree-sitter-java.wasm");
+    const result = inspectBuiltInLanguages(root, null);
+    expect(result.java.problems).toEqual(["tree-sitter-java.wasm is missing"]);
+    expect(result.kotlin.status).toBe("ok");
   });
 });
