@@ -100,6 +100,8 @@ export interface SymbolDecl {
   readonly isAbstract?: true;
   /** PHP only: true for an enum, which cannot be instantiated with `new` (Zend `object_init_ex`: `Cannot instantiate enum`). */
   readonly isEnum?: true;
+  /** True on a type that has members the reader did not keep (more overloads of a name than the cap): a member of its graph may be one of them, so the graph is open at this type. */
+  readonly membersCut?: true;
   /** True for a PHP trait. The methods of a trait run in the class scope of the class that uses it, so the scope of code in a trait is not the trait itself (manual, Traits). */
   readonly trait?: true;
   /** True for a Kotlin `inner` class: its instances hold an instance of the outer class, which is an implicit receiver in its body. */
@@ -181,6 +183,8 @@ export interface SymbolDecl {
   readonly receiver?: string;
   /** True when the receiver of an extension is `Any` or a type parameter of the function: it applies to every type. */
   readonly receiverAny?: true;
+  /** Kotlin: true for the declaration the index makes of an extension property (it is no node of the graph, and a value, not a function). */
+  readonly extensionProperty?: true;
 }
 
 /** A Kotlin property that a call `name(...)` may reach through `invoke`; it is not a graph node. */
@@ -426,6 +430,11 @@ export interface OutlineFile {
   readonly extensionProperties?: readonly ExtensionPropertyDecl[];
   /** Distinct simple identifiers in type or expression positions (never comments or strings), sorted. */
   readonly referencedNames: string[];
+  /**
+   * True when a bound of the reader dropped data the file holds that a proof may rest on (more overloads of a name than the reader keeps, more parameters, a body
+   * with more members, types nested deeper than a name can show). The file then counts as not fully analyzed: the request is incomplete (see `analyzeRequest`).
+   */
+  readonly cut?: true;
   /** Language-level warnings, plain English, without the file path (the worker adds it). */
   readonly warnings: string[];
 }

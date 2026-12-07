@@ -3,7 +3,7 @@
  * member lookup that walks them in the order of the language, and the INHERITS and IMPLEMENTS edges.
  */
 import type { ResponseBuilder } from "../facts.js";
-import { MAX_HERITAGE_HOPS, MAX_HERITAGE_PER_OWNER } from "../limits.js";
+import { HERITAGE_CUT, MAX_HERITAGE_HOPS, MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import { boundedName } from "../names.js";
 import type { HeritageDecl, OutlineFile } from "../types.js";
 import { MemberAccess } from "./access.js";
@@ -33,6 +33,8 @@ export interface Supertypes {
   readonly unknownTrait: boolean;
   /** True when a trait `use` of the type has an adaptation block (PHP `insteadof`, `as`), whose rules are not read. */
   readonly adapted: boolean;
+  /** True when the clauses of the type were not all read (more than `MAX_HERITAGE_PER_OWNER`): the dropped ones may name any supertype, so the graph is open at this type. */
+  readonly cut: boolean;
 }
 
 /**
@@ -216,10 +218,15 @@ export class Hierarchy {
     let unknownTrait = false;
     let adapted = false;
     let counted = 0;
+    let cut = false;
     const incomplete = this.index.settings.incomplete === true;
     for (const decl of this.heritageOf(entry.file, entry.symbol.qualifiedName)) {
       counted += 1;
-      if (counted > MAX_HERITAGE_PER_OWNER) break;
+      if (counted > MAX_HERITAGE_PER_OWNER || decl.target === HERITAGE_CUT) {
+        // The clauses past the cap were dropped by the reader or here: they may name a parent, an interface or a trait.
+        cut = adapted = unknownParent = unknownInterface = unknownTrait = true;
+        break;
+      }
       if (decl.adapted === true) adapted = true;
       const resolved = this.index.resolveTypeName(entry, decl.target, decl.at);
       // What the clause makes of the target: the superclass (the `extends` of a class), a trait (`use`), or an interface. Where the syntax does not say (a bare Kotlin supertype) the target decides.
@@ -250,7 +257,7 @@ export class Hierarchy {
         }
       }
     }
-    const result: Supertypes = { inset, external, wildcard, parent, interfaces, traits, unknownParent, unknownInterface, unknownTrait, adapted };
+    const result: Supertypes = { inset, external, wildcard, parent, interfaces, traits, unknownParent, unknownInterface, unknownTrait, adapted, cut };
     this.direct.set(key, result);
     return result;
   }
@@ -313,7 +320,7 @@ export class Hierarchy {
 
   /** True when the link from `entry` to one of its supertypes is not proven: a supertype outside the request, or an unproven binding. */
   private opensAt(entry: SymbolEntry): boolean {
-    return this.hasExternal(entry) || this.unprovenBinding(entry);
+    return this.hasExternal(entry) || this.supertypesOf(entry).cut || entry.symbol.membersCut === true || this.unprovenBinding(entry);
   }
 
   /**
@@ -597,7 +604,9 @@ export class Hierarchy {
   private ownConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
     const declared = this.constructorsOf([start]);
     if (declared.length === 0) return NO_CONSTRUCTORS;
-    return { declared: true, matching: selectFirst(declared.filter((member) => this.index.acceptsConstructor(member.symbol, callArity))), reach: OWN_REACH(selectFirst(declared)) };
+    // The constructors past the cap of a class were not read: one of them may be the one that the call picks.
+    const reach = start.symbol.membersCut === true ? { ...OWN_REACH(selectFirst(declared)), own: false, open: true } : OWN_REACH(selectFirst(declared));
+    return { declared: true, matching: selectFirst(declared.filter((member) => this.index.acceptsConstructor(member.symbol, callArity))), reach };
   }
 
   private inheritedConstructors(start: SymbolEntry, callArity: number, from: SymbolEntry | undefined): ConstructorLookup {

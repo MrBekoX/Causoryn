@@ -287,7 +287,7 @@ function outlineFile(context: AnalyzeContext, builder: ResponseBuilder, file: So
       line: 0,
     });
   }
-  return { outline: bounded.outline, used: bounded.used, ...(partial || bounded.cut ? { partial: true } : {}) };
+  return { outline: bounded.outline, used: bounded.used, ...(partial || bounded.cut || outline.cut === true ? { partial: true } : {}) };
 }
 
 /** True when the outline holds anything the fact resolution turns into nodes or edges. */

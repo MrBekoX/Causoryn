@@ -91,7 +91,8 @@ function kotlinTypeParameter(index: SymbolIndex, from: SymbolEntry, name: string
     const parent: string | undefined = decl.parent;
     current = parent === undefined ? undefined : index.entryOf(current.file.path, parent);
   }
-  return undefined;
+  // Scopes beyond the search are not read: a type variable of the name there may be the one the name stands for.
+  return current === undefined ? undefined : "unknown";
 }
 
 /**

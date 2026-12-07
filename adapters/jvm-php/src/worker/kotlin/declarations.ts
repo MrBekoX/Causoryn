@@ -25,6 +25,9 @@ const MAX_NESTED_NAME_CHARS = 1_024;
 /** Most parameters read from one list. */
 const MAX_PARAMETERS = 512;
 
+/** Children of a parameter list that are inspected: the parentheses, the commas and the defaults of that many parameters. */
+const PARAMETER_CHILDREN = MAX_PARAMETERS * 2 + 4;
+
 /** One parameter of a function or constructor. */
 interface ParameterInfo {
   readonly name: string;
@@ -43,19 +46,23 @@ export interface ParameterList {
   readonly arity: number;
   readonly minArity: number;
   readonly variadic: boolean;
+  /** True when parameters past `MAX_PARAMETERS` were not read, so the arity is not the one of the declaration. */
+  readonly cut?: true;
 }
 
 /** Reads the flat parameter list of `function_value_parameters` or `class_parameters`. */
 export function readParameters(list: TreeNodeLike | undefined): ParameterList {
   const entries: ParameterInfo[] = [];
+  let cut = list !== undefined && list.childCount > PARAMETER_CHILDREN;
   if (list !== undefined) {
     let pendingVararg = false;
-    for (const part of kids(list, MAX_PARAMETERS * 2)) {
+    for (const part of kids(list, PARAMETER_CHILDREN)) {
       if (part.type === "parameter" || part.type === "class_parameter") {
         const name = nameOf(kidOfType(part, ["identifier"], 8));
         const modifiers = kidOfType(part, ["parameter_modifiers", "modifiers"], 8);
         const vararg = pendingVararg || (modifiers !== undefined && modifiers.endIndex - modifiers.startIndex < 64 && modifiers.text.includes("vararg"));
         pendingVararg = false;
+        if (name !== undefined && entries.length >= MAX_PARAMETERS) cut = true;
         if (name !== undefined && entries.length < MAX_PARAMETERS) {
           entries.push({
             name,
@@ -76,12 +83,14 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
       }
     }
   }
-  const variadic = entries.some((entry) => entry.vararg);
+  // Parameters past the cap were not read: the declaration takes any number of arguments as far as the worker can tell.
+  const variadic = cut || entries.some((entry) => entry.vararg);
   return {
     entries,
     arity: entries.length,
-    minArity: entries.filter((entry) => !entry.hasDefault && !entry.vararg).length,
+    minArity: cut ? 0 : entries.filter((entry) => !entry.hasDefault && !entry.vararg).length,
     variadic,
+    ...(cut ? { cut: true as const } : {}),
   };
 }
 
@@ -148,7 +157,7 @@ function typeParameterNames(node: TreeNodeLike): ReadonlySet<string> {
 }
 
 /** The type parameters of a class or a function as type variables (a Kotlin type parameter has no bound that identity reads, so the bound is empty). */
-function typeVariablesOf(node: TreeNodeLike): { typeVariables?: readonly TypeVariableDecl[] } {
+export function typeVariablesOf(node: TreeNodeLike): { typeVariables?: readonly TypeVariableDecl[] } {
   const names = typeParameterNames(node);
   return names.size === 0 ? {} : { typeVariables: [...names].map((name) => ({ name, bound: "" })) };
 }
@@ -162,13 +171,21 @@ const MAX_FRAME_HOPS = 256;
  */
 function enclosingVariablesOf(state: KotlinState): { enclosingVariables?: readonly TypeVariableDecl[] } {
   const found: TypeVariableDecl[] = [];
-  for (let frame = state.top, hops = 0; frame !== undefined && frame.kind !== "type" && hops < MAX_FRAME_HOPS; frame = frame.parent, hops += 1) found.push(...(frame.typeVariables ?? []));
+  let hops = 0;
+  for (let frame = state.top; frame !== undefined && frame.kind !== "type"; frame = frame.parent, hops += 1) {
+    // A function nested deeper than the search goes is not read: the type variables beyond it are not known.
+    if (hops >= MAX_FRAME_HOPS) {
+      state.cut = true;
+      break;
+    }
+    found.push(...(frame.typeVariables ?? []));
+  }
   return found.length === 0 ? {} : { enclosingVariables: found };
 }
 
 /** Records the properties a primary constructor declares with `val` or `var`. */
 function recordConstructorProperties(state: KotlinState, owner: string, list: TreeNodeLike | undefined): void {
-  for (const part of list === undefined ? [] : kids(list, MAX_PARAMETERS * 2)) {
+  for (const part of list === undefined ? [] : kids(list, PARAMETER_CHILDREN)) {
     if (part.type !== "class_parameter" || !(hasToken(part, "val") || hasToken(part, "var"))) continue;
     const name = nameOf(kidOfType(part, ["identifier"], 8));
     if (name !== undefined) state.properties.push({ owner, name, ...optionalAccess(modifiersOf(part).access) });
@@ -262,6 +279,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     // A chain of nested types this deep only makes names that are cut anyway.
     const warning = "types nested deeper than their qualified names can be kept were skipped";
     state.warn(warning);
+    state.cut = true;
     state.push({ depth, kind: "anonymous" });
     return;
   }
@@ -277,6 +295,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const primary = kidOfType(node, ["primary_constructor"], 12);
   const parameters = readParameters(primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4));
   const body = kidOfType(node, ["class_body", "enum_class_body"], 16);
+  if (parameters.cut === true || (body !== undefined && body.childCount > MAX_CHILDREN)) state.cut = true;
   const members = body === undefined ? [] : kids(body, MAX_CHILDREN);
   const hasSecondary = members.some((member) => member.type === "secondary_constructor");
   const hasProperty = members.some((member) => member.type === "property_declaration");
@@ -366,6 +385,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
   const nameNode = node.childForFieldName("name");
   const name = nameOf(nameNode);
   const parameters = readParameters(kidOfType(node, ["function_value_parameters"], 64));
+  if (parameters.cut === true) state.cut = true;
   const vars = parametersAsVars(parameters);
   const top = state.top;
   const owner = top?.kind === "type" ? top.type : undefined;
@@ -445,6 +465,7 @@ export function enterAnonymousFunction(state: KotlinState, node: TreeNodeLike, d
 /** Enters a secondary constructor; it merges into the constructor symbol of its class. */
 export function enterSecondaryConstructor(state: KotlinState, node: TreeNodeLike, depth: number): void {
   const parameters = readParameters(kidOfType(node, ["function_value_parameters"], 64));
+  if (parameters.cut === true) state.cut = true;
   const vars = parametersAsVars(parameters);
   const owner = state.top?.kind === "type" ? state.top.type : undefined;
   if (owner === undefined) {

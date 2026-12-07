@@ -127,10 +127,11 @@ export class Rivals {
   /**
    * True when a property named `name` may be called on a receiver as `receiver.name(args)` besides the members of the receiver: a property whose type is an
    * extension function type is an extension callable of the scope that declares it (Kotlin specification, Overload resolution, Call with an explicit
-   * receiver): of the package, of an explicit or a star import, of an object imported by name, or a member of an implicit receiver of the caller (local values
-   * are the call site's `localExtension`). Properties have no type in the outline, so any property of the name counts.
+   * receiver): of the package, of an explicit or a star import, of an object imported by name, a member or an extension property of an implicit receiver of the
+   * caller, or a member of the receiver of a lambda (local values are the call site's `localExtension`). Properties have no type in the outline, so any property
+   * of the name counts.
    */
-  private propertyCallable(caller: SymbolEntry, name: string, at: number | undefined): boolean {
+  private propertyCallable(caller: SymbolEntry, name: string, at: number | undefined, memberScope: CallSite["memberScope"]): boolean {
     if (this.topLevelProperty(this.index.namespaceOf(caller), name)) return true;
     const scope = this.index.scopeOf(caller.file.path, caller.symbol.block, at);
     for (const decl of scope.callables.get(this.index.foldName(name)) ?? []) {
@@ -140,8 +141,11 @@ export class Rivals {
       if (this.index.lookupTypes(holder).some((type) => this.index.propertiesOf(name, type).length > 0)) return true;
     }
     if (scope.wildcards.some((decl) => this.topLevelProperty(decl.target, name) || this.index.lookupTypes(decl.target).some((type) => this.index.propertiesOf(name, type).length > 0))) return true;
-    const list = this.receivers.of(caller).list;
-    return list.length > 0 && this.shadows.propertyBinds(caller, name, list, list.length - 1);
+    // The receiver of a lambda is not read: any property or extension property of the name may be one of its members (`with(h) { Log.d(e) }`). Nor is the receiver of an
+    // extension function on a type that is not declared in the request, which is an implicit receiver too.
+    const { list, opaque, gap } = this.receivers.of(caller);
+    if (opaque || ([memberScope, gap].includes("lambda") && (this.index.propertiesNamed(name).length > 0 || this.index.extensionsNamed(name).some((extension) => extension.symbol.extensionProperty === true)))) return true;
+    return list.length > 0 && (this.shadows.propertyBinds(caller, name, list, list.length - 1) || this.shadows.extensionValueBinds(caller, name, list));
   }
 
   /** True when a top-level property of the package of `caller` has the name: a value of the package binds before a classifier that a star import or a default import brings in. */
@@ -244,14 +248,14 @@ export class Rivals {
    * no member takes the argument types (Kotlin specification, Overload resolution, Call with an explicit receiver). A call with no argument
    * keeps its member: a member of no parameter is applicable to it.
    */
-  explicit(caller: SymbolEntry, site: Pick<CallSite, "name" | "arity" | "at" | "receiver" | "named" | "typeArguments">, selected: readonly SymbolEntry[]): Verdict {
+  explicit(caller: SymbolEntry, site: Pick<CallSite, "name" | "arity" | "at" | "receiver" | "named" | "typeArguments" | "memberScope">, selected: readonly SymbolEntry[]): Verdict {
     if (site.arity === 0) return NO_VERDICT;
     const types = this.explicitTypes(caller, site, selected);
     const supply = this.shadows.extensionSupply(caller, site.name, site.arity, types);
     const shape: CallShape = { ...(site.named === undefined ? {} : { named: site.named }), ...(site.typeArguments === undefined ? {} : { typeArguments: site.typeArguments }) };
     // A property of the receiver type (its own, an inherited one, one of its companion) that has the name is a callable of the member level: it is called through `invoke`.
     // A property of an extension function type (`val d: Log.(Throwable) -> Unit`) is a candidate after the members, wherever it is declared (see `propertyCallable`).
-    const property = this.shadows.propertyBinds(caller, site.name, types.map((type) => ({ type })), types.length - 1) || this.propertyCallable(caller, site.name, site.at);
+    const property = this.shadows.propertyBinds(caller, site.name, types.map((type) => ({ type })), types.length - 1) || this.propertyCallable(caller, site.name, site.at, site.memberScope);
     return {
       rivals: selectFirst(supply.candidates.filter((extension) => !this.sameAs(selected, extension, shape))),
       doubt: supply.unseen ? "extension" : property ? "property" : undefined,

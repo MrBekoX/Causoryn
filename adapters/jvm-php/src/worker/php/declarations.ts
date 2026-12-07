@@ -15,6 +15,7 @@ import { readAttributes } from "./attributes.js";
 import { collectAnonymousTraitUse, collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
 import { readParams, typeNameOf } from "./params.js";
 import { symfonyClassPrefix, symfonyMethodRoutes } from "./symfony.js";
+import { HERITAGE_CUT } from "../limits.js";
 import { currentClass, currentNamedClass, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
 import { NAME_TYPES, eachChild, simpleName, spanOf, compact, writtenName } from "./syntax.js";
 import { finishClass, noteMethod } from "./tests.js";
@@ -161,9 +162,13 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     candidates: [],
   };
   state.classes.push(frame);
+  // A named type declared where an anonymous class is open (a function in one of its methods) is a type of its own: its clauses and members are read as those of any named type.
+  const outer = state.anonymous;
+  state.anonymous = 0;
   state.leaves.push({
     depth,
     run: () => {
+      state.anonymous = outer;
       state.classes.pop();
       finishClass(state, frame);
     },
@@ -173,8 +178,9 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
 /** `use T1, T2;` inside a class-like body. */
 export function enterTraitUse(state: PhpState, cursor: TreeCursorLike): void {
   const frame = currentNamedClass(state);
+  // A `use` that no named type owns is the use of a class that has no declaration: the trait is capped whole (see `TraitUsers`).
   if (frame !== undefined && state.anonymous === 0) collectTraitUse(state, cursor, frame.qualifiedName);
-  else if (currentClass(state)?.kind === "anonymous") collectAnonymousTraitUse(state, cursor);
+  else collectAnonymousTraitUse(state, cursor);
 }
 
 /** Remembers the declared class type of a property (`private Repo $repo;`) for `$this->repo->m()` calls. */
@@ -313,7 +319,8 @@ export function enterAnonymousClass(state: PhpState, cursor: TreeCursorLike, dep
   const bases: string[] = [];
   eachChild(cursor, (clause) => {
     if (clause.nodeType !== "base_clause" && clause.nodeType !== "class_interface_clause") return;
-    eachChild(clause, (name) => void (NAME_TYPES.has(name.nodeType) && bases.length < MAX_ANONYMOUS_BASES && bases.push(writtenName(name.currentNode, state.namespace))));
+    // The base past the cap stands for the rest: an `instanceof` of the class is then not decided (see `runtime-validity`).
+    eachChild(clause, (name) => void (NAME_TYPES.has(name.nodeType) && bases.length <= MAX_ANONYMOUS_BASES && bases.push(bases.length < MAX_ANONYMOUS_BASES ? writtenName(name.currentNode, state.namespace) : HERITAGE_CUT)));
   });
   state.classes.push({
     qualifiedName: "",

@@ -251,6 +251,18 @@ export class Shadows {
   }
 
   /**
+   * Kotlin: true when `name`, written in `caller` as a simple name (a receiver written like a type, the property of a call `T.name(args)`), may be an extension
+   * property reached through an implicit receiver: one of the request whose receiver is the type of a receiver or one of its supertypes (a top-level one, a star-imported
+   * one, a member extension of a class), `Any` or a type parameter, or one that an import outside the request may bring. An extension of an implicit receiver is a
+   * callable of that receiver's level, which binds before a classifier of the package or an import (Kotlin specification, Overload resolution, Call without an explicit receiver).
+   */
+  extensionValueBinds(caller: SymbolEntry, name: string, receivers: readonly { readonly type: SymbolEntry }[]): boolean {
+    if (this.index.settings.language !== "kotlin" || receivers.length === 0) return false;
+    const key = JSON.stringify(["x", name, receivers.map((receiver) => entryKey(receiver.type)), caller.file.path]);
+    return this.remember(this.propertyMemo, key, () => this.applicableExtensions(name, receivers.map((receiver) => receiver.type)).some((extension) => extension.symbol.extensionProperty === true) || this.outsideImport(caller, name));
+  }
+
+  /**
    * True when a property named `name` that code in `caller` may reach is a member of one of the first
    * `through + 1` receivers (the nearer ones and the one that holds the hit): the call may then be
    * `property.invoke(...)`, which binds like a member of that receiver.

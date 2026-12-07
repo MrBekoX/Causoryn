@@ -4,6 +4,7 @@
  * to the target (`AUTO`) unless the owner is an interface, whose supertypes are always interfaces
  * (INHERITS). `Foo by expr` is a delegation, not proof of the relation: IMPLEMENTS, heuristic.
  */
+import { HERITAGE_CUT } from "../limits.js";
 import type { HeritageDecl, TreeNodeLike } from "../types.js";
 import { kids, kidOfType, startLine, typeNameOf } from "./shapes.js";
 
@@ -40,13 +41,20 @@ export function readHeritage(declaration: TreeNodeLike, owner: string, ownerIsIn
   const decls: HeritageDecl[] = [];
   const names: string[] = [];
   if (list === undefined) return { decls, names };
-  for (const specifier of kids(list, MAX_SUPERTYPES * 2)) {
+  const limit = MAX_SUPERTYPES * 2 + 4;
+  let cut = list.childCount > limit;
+  for (const specifier of kids(list, limit)) {
     if (specifier.type !== "delegation_specifier") continue;
     const found = specifierTarget(specifier, owner, ownerIsInterface);
     if (found === undefined) continue;
+    if (decls.length >= MAX_SUPERTYPES) {
+      cut = true;
+      break;
+    }
     decls.push(found.decl);
     names.push(found.name);
-    if (decls.length >= MAX_SUPERTYPES) break;
   }
+  // A supertype past the cap is not read: one clause stands for the rest and leaves the graph of the type open (see `Supertypes.cut`).
+  if (cut) decls.push({ owner, edge: "AUTO", target: HERITAGE_CUT, line: startLine(list) });
   return { decls, names };
 }

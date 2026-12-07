@@ -14,6 +14,8 @@ const NUL = "\u0000";
 export class FieldDoubts {
   /** Name and owner key -> the fields of that name the owner declares; built on the first question. */
   private table: Map<string, FieldDecl[]> | undefined;
+  /** The names of the fields of the request; built with the table. */
+  private readonly names = new Set<string>();
 
   constructor(
     private readonly index: SymbolIndex,
@@ -33,8 +35,10 @@ export class FieldDoubts {
     const staticOwners = [...(scope.staticMembers.get(head) ?? []), ...scope.staticWildcards].map((decl) => ({ decl, owner: this.index.lookupTypes(decl.target)[0] }));
     // A static import of a class outside the request may bring a field of the name in; nothing of the request shows it.
     if (staticOwners.some(({ decl, owner }) => owner === undefined && (decl.member === "*" || decl.member === head))) return true;
-    if (!anywhere) return false;
     const around = this.index.enclosingTypes(caller);
+    // A class around the call that has a supertype outside the request may inherit a field of the name, which obscures a type of the name wherever that type comes from (JLS 6.4.2, 6.5.2).
+    if (around.some((start) => this.hierarchy.hasOpenChain(start))) return true;
+    if (!anywhere) return false;
     for (const start of around) if (this.reaches(start, head, caller, false)) return true;
     for (const supertype of site.anonymousSupers ?? []) {
       const resolved = supertype === null ? undefined : this.index.resolveTypeName(caller, supertype, site.at);
@@ -45,16 +49,17 @@ export class FieldDoubts {
 
   /** True when some type of the request declares a field of the name. */
   private declared(name: string): boolean {
-    for (const key of this.fields().keys()) if (key.startsWith(`${name}${NUL}`)) return true;
-    return false;
+    this.fields();
+    return this.names.has(name);
   }
 
   /**
    * True when the type `start` has, itself or through a supertype, a field named `name` that the code of `from` may see: the type's own, any other that is not
-   * private (and, with package access, in the package of `from`); for a static import only a static one. A supertype outside the request may declare one too.
+   * private (and, with package access, in the package of `from`); for a static import only a static one. A supertype outside the request of a class around the call is
+   * asked before (see `mayBeField`); one of a class that a static import names is asked here.
    */
   private reaches(start: SymbolEntry, name: string, from: SymbolEntry, staticOnly: boolean): boolean {
-    // A supertype outside the request of a class around the call is the doubt of the name's own lookup; a class a static import names has no such lookup.
+    // A class that a static import names has no lookup of its own to hold this doubt.
     if (staticOnly && this.hierarchy.hasOpenChain(start)) return true;
     const here = this.index.namespaceOf(from);
     for (const level of this.hierarchy.levels(start, true)) {
@@ -76,6 +81,7 @@ export class FieldDoubts {
       for (const field of file.fields ?? []) {
         const owner = this.index.entryOf(file.path, field.owner);
         if (owner === undefined) continue;
+        this.names.add(field.name);
         const key = `${field.name}${NUL}${entryKey(owner)}`;
         const list = table.get(key);
         if (list === undefined) table.set(key, [field]);

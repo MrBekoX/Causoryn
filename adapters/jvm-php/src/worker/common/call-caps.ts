@@ -32,6 +32,8 @@ export type Target =
       readonly candidates?: readonly string[];
       /** PHP: the class that the call names (`Name::m()`, `new Name`), whose declaration the call depends on even when the member is declared in a supertype. */
       readonly named?: SymbolEntry;
+      /** PHP: true when `named` is the class of the code itself (`self::`, `parent::`, `$this->`): only the types above it are on the way of the call. */
+      readonly own?: true;
       /** Kotlin: true when the call is `Name(args)` of a class that declares no constructor taking arguments, so it may be an invoke operator or another callable. */
       readonly viaInvoke?: true;
     }
@@ -123,15 +125,20 @@ export class ScopeCaps {
     const isConditional = (entry: SymbolEntry): boolean => entry.symbol.conditional === true;
     const declaring = (entry: SymbolEntry): SymbolEntry | undefined => (entry.symbol.parent === undefined ? undefined : this.index.entryOf(entry.file.path, entry.symbol.parent));
     if (target.found.first.some((entry) => isConditional(entry) || (declaring(entry) !== undefined && isConditional(declaring(entry) as SymbolEntry)))) return boundByDoubt("conditional", target);
-    return target.named !== undefined && this.pathIsConditional(target.named, target.found.first.map((entry) => declaring(entry) ?? entry), isConditional) ? boundByDoubt("conditional", target) : target;
+    return target.named !== undefined && this.pathIsConditional(target.named, target.found.first.map((entry) => declaring(entry) ?? entry), isConditional, target.own === true) ? boundByDoubt("conditional", target) : target;
   }
 
-  /** True when a type from the named class up to the level of the first declaring class (all the classes of those levels, the parents and the traits) is conditional. */
-  private pathIsConditional(named: SymbolEntry, declaring: readonly SymbolEntry[], isConditional: (entry: SymbolEntry) => boolean): boolean {
+  /**
+   * True when a type from the named class up to the level of the first declaring class (all the classes of those levels, the parents and the traits) is conditional.
+   * The class of the code itself (`own`) is the code that runs, so only the types above it count: a guarded `class P` that the class extends may be another `P`.
+   */
+  private pathIsConditional(named: SymbolEntry, declaring: readonly SymbolEntry[], isConditional: (entry: SymbolEntry) => boolean, own: boolean): boolean {
     const keys = new Set(declaring.map(entryKey));
+    let first = true;
     for (const level of this.hierarchy.levels(named, true)) {
-      if (level.some(isConditional)) return true;
+      if (!(own && first) && level.some(isConditional)) return true;
       if (level.some((entry) => keys.has(entryKey(entry)))) return false;
+      first = false;
     }
     return true;
   }

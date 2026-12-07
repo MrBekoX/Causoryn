@@ -4,7 +4,7 @@
  * treats a trait as an interface). The names stay as written; the resolver binds them.
  */
 import { ANONYMOUS_OWNER, ANY_TRAIT } from "../common/trait-users.js";
-import { MAX_HERITAGE_PER_OWNER } from "../limits.js";
+import { HERITAGE_CUT, MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import type { TreeCursorLike } from "../types.js";
 import type { PhpState } from "./state.js";
 import { NAME_TYPES, eachChild, writtenName } from "./syntax.js";
@@ -19,12 +19,13 @@ function addNames(state: PhpState, clause: TreeCursorLike, owner: string, edge: 
   eachChild(clause, (name) => {
     if (!NAME_TYPES.has(name.nodeType)) return;
     const count = state.heritageCounts.get(owner) ?? 0;
-    if (count >= MAX_HERITAGE_PER_OWNER) return false;
+    if (count > MAX_HERITAGE_PER_OWNER) return false;
     state.heritageCounts.set(owner, count + 1);
     state.heritage.push({
       owner,
       edge,
-      target: writtenName(name.currentNode, state.namespace),
+      // The clause past the cap stands for the rest: the type that has it is open (see `Supertypes.cut`).
+      target: count < MAX_HERITAGE_PER_OWNER ? writtenName(name.currentNode, state.namespace) : HERITAGE_CUT,
       ...(trait ? { trait: true as const } : {}),
       ...(adapted ? { adapted: true as const } : {}),
       line,

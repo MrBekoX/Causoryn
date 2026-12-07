@@ -21,6 +21,13 @@ export interface TypeScope {
   readonly fields: Map<string, string | undefined>;
   /** The type variables the type declares, each with its leftmost bound as written (`""` when it has none; JLS 4.4). */
   readonly typeVariables: readonly TypeVariableDecl[];
+  /** The variables of the code that no method holds (field initializers, initializer blocks, enum constant arguments): lambda parameters, locals, pattern variables. */
+  readonly initializerVariables: Map<string, string | undefined>;
+  /**
+   * The variable maps of the bodies around a local type, nearest first, and, for a member type of one, those of the local type: the scope of a variable includes the bodies of the local classes
+   * declared after it (JLS 6.3), which may use it (JLS 8.1.3). The maps are read whole, wherever the variable is declared in its body, which only makes a name less certain.
+   */
+  readonly captured: readonly Map<string, string | undefined>[];
 }
 
 /** A method or constructor body being walked: the variables a receiver may name. */
@@ -31,6 +38,8 @@ export interface BodyScope {
   readonly variables: Map<string, string | undefined>;
   /** The type variables of the method or constructor itself (JLS 8.4.4, 8.8.4), which are in scope in the local types its body declares. */
   readonly typeVariables: readonly TypeVariableDecl[];
+  /** The variables of the bodies around the type that holds the method (see `TypeScope.captured`). */
+  readonly captured: readonly Map<string, string | undefined>[];
 }
 
 /** What stands in front of a call, before variables and fields are looked up. */
@@ -92,6 +101,8 @@ export class JavaState {
   readonly localCounts = new Map<string, number>();
   /** Qualified names that went over the overload bound. */
   readonly cappedOverloads: string[] = [];
+  /** The types that have a member name with overloads past the cap. */
+  readonly cappedOwners = new Set<string>();
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
   readonly kinds: string[] = [];
   /** The type written in the `new` expression at each depth of the walk (the supertype of the anonymous class its body declares). */

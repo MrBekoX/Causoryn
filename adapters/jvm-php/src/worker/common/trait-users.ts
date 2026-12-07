@@ -13,7 +13,7 @@
  * The closure of the users is bounded and linear: the direct users of every trait are indexed in one pass over the request, the walk up from the asked trait is
  * memoized and stops at `MAX_HERITAGE_HOPS` hops and `MAX_TRAIT_USERS` types, and the walk down from a user stops at the same hop cap. A cut answers "unknown", which caps.
  */
-import { MAX_HERITAGE_HOPS } from "../limits.js";
+import { HERITAGE_CUT, MAX_HERITAGE_HOPS } from "../limits.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
@@ -21,7 +21,7 @@ import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 export const ANONYMOUS_OWNER = "";
 
 /** The target of the clause that stands for the trait uses of anonymous classes that were not recorded one by one (more than `MAX_HERITAGE_PER_OWNER` in a file). */
-export const ANY_TRAIT = "*";
+export const ANY_TRAIT = HERITAGE_CUT;
 
 /** Most types the walk up from one trait visits; more users than this leave the answer unknown. */
 const MAX_TRAIT_USERS = 4096;
@@ -40,14 +40,28 @@ interface Users {
   readonly cut: boolean;
 }
 
+/** The classes that use a trait, directly or through other traits. */
+interface ClassUsers {
+  readonly keys: ReadonlySet<string>;
+  readonly enums: readonly SymbolEntry[];
+  /** True when every class and its closure of traits is read whole (see `TraitUsers.readWhole`). */
+  readonly sound: boolean;
+}
+
 export class TraitUsers {
   /** Trait key -> the types that use it directly. Built in one pass over the request. */
   private direct: Map<string, SymbolEntry[]> | undefined;
   /** The folded simple names of the traits that anonymous classes use, or `any` when a clause stands for all of them; `undefined` until it is read. */
   private anonymous: ReadonlySet<string> | "any" | undefined;
+  /** True when a type of the request has clauses that were not read (see `Supertypes.cut`): it may use any trait, so no use of a trait is known to be complete. Set by `directUsers`. */
+  private unreadUses = false;
   private readonly users = new Map<string, Users>();
   private readonly closures = new Map<string, Users>();
   private readonly answers = new Map<string, boolean>();
+  private readonly groups = new Map<string, ClassUsers>();
+  private readonly whole = new Map<string, boolean>();
+  /** Folded member name -> the types of the request that declare it; built on the first question. */
+  private declaring: Map<string, SymbolEntry[]> | undefined;
 
   constructor(
     private readonly index: SymbolIndex,
@@ -71,25 +85,68 @@ export class TraitUsers {
 
   private compute(trait: SymbolEntry, name: string, found: readonly SymbolEntry[]): boolean {
     const above = this.usersOf(trait);
-    if (above.cut || this.anonymousUses(above.list)) return false;
+    if (above.cut || this.unreadUses || this.anonymousUses(above.list)) return false;
+    const group = this.classesOf(trait, above);
+    if (!group.sound) return false;
+    // An enum has `cases`, `from` and `tryFrom` as its own methods from the moment it is compiled; a trait method of the name is never added to it (Zend `zend_add_trait_method`).
+    if (group.enums.some((user) => this.index.hasImplicitMember(user, name))) return false;
     const declarers = new Set(found.flatMap((entry) => (entry.symbol.parent === undefined ? [] : [`${entry.file.path}${NUL}${entry.symbol.parent}`])));
-    for (const user of above.list) {
-      if (user.symbol.trait === true || user.symbol.kind !== "Class") continue;
-      if (!this.resolvesTo(user, name, declarers)) return false;
+    // A class runs another method of the name when a type that declares it other than the declarers of the method found is the class or one of its traits, that is, when the class
+    // is among the users of that type. Asking from the types that declare the name keeps the work per name linear in what declares it, not in the users of the trait.
+    for (const type of this.declaringTypes(name)) {
+      if (declarers.has(entryKey(type))) continue;
+      const users = this.usersOf(type);
+      if (users.cut || users.list.some((user) => group.keys.has(entryKey(user)))) return false;
     }
     return true;
   }
 
-  /** True when the class `user` runs the method of the declarers `declarers` under `name`: nothing else in the class or its traits declares it, and nothing unseen may. */
-  private resolvesTo(user: SymbolEntry, name: string, declarers: ReadonlySet<string>): boolean {
+  /** The classes among the users of `trait`, whether each is read whole (no cut closure, no trait use of the closure that is adapted or outside the request); memoized per trait. */
+  private classesOf(trait: SymbolEntry, above: Users): ClassUsers {
+    const key = entryKey(trait);
+    const known = this.groups.get(key);
+    if (known !== undefined) return known;
+    const classes = above.list.filter((user) => user.symbol.trait !== true && user.symbol.kind === "Class");
+    const group: ClassUsers = { keys: new Set(classes.map(entryKey)), enums: classes.filter((user) => user.symbol.isEnum === true), sound: classes.every((user) => this.readWhole(user)) };
+    if (this.groups.size >= MAX_MEMO) this.groups.clear();
+    this.groups.set(key, group);
+    return group;
+  }
+
+  /** True when the class `user` and the traits it uses are read whole: nothing is cut, no `use` has an adaptation block, none uses a trait outside the request, which may declare the name; memoized per set of traits. */
+  private readWhole(user: SymbolEntry): boolean {
+    const own = this.hierarchy.supertypesOf(user);
+    if (own.unknownTrait || own.adapted) return false;
+    // Classes that use the same traits share the closure of those traits, so it is read once for all of them.
+    const signature = own.traits.map(entryKey).join(NUL);
+    const known = this.whole.get(signature);
+    if (known !== undefined) return known;
     const below = this.traitsOf(user);
-    if (below.cut) return false;
-    for (const type of [user, ...below.list]) {
-      const supertypes = this.hierarchy.supertypesOf(type);
-      if (supertypes.unknownTrait || supertypes.adapted) return false;
-      if (this.index.membersOf(type.symbol.qualifiedName, name).length > 0 && !declarers.has(entryKey(type))) return false;
+    const whole = !below.cut && below.list.every((type) => !this.hierarchy.supertypesOf(type).unknownTrait && !this.hierarchy.supertypesOf(type).adapted);
+    if (this.whole.size >= MAX_MEMO) this.whole.clear();
+    this.whole.set(signature, whole);
+    return whole;
+  }
+
+  /** The types of the request that declare a member named `name`; built once for all names. */
+  private declaringTypes(name: string): readonly SymbolEntry[] {
+    if (this.declaring === undefined) {
+      const table = new Map<string, SymbolEntry[]>();
+      for (const file of this.index.files) {
+        for (const symbol of file.symbols) {
+          if (symbol.kind !== "Class" && symbol.kind !== "Interface") continue;
+          const entry = this.index.entryOf(file.path, symbol.qualifiedName);
+          if (entry === undefined) continue;
+          for (const member of this.index.memberNamesOf(symbol.qualifiedName)) {
+            const list = table.get(member);
+            if (list === undefined) table.set(member, [entry]);
+            else list.push(entry);
+          }
+        }
+      }
+      this.declaring = table;
     }
-    return true;
+    return this.declaring.get(this.index.foldName(name)) ?? [];
   }
 
   /** The types that use `trait`, directly or through other traits, `trait` first; bounded. */
@@ -158,7 +215,9 @@ export class TraitUsers {
         if (symbol.kind !== "Class" && symbol.kind !== "Interface") continue;
         const entry = this.index.entryOf(file.path, symbol.qualifiedName);
         if (entry === undefined) continue;
-        for (const used of this.hierarchy.supertypesOf(entry).traits) {
+        const supertypes = this.hierarchy.supertypesOf(entry);
+        if (supertypes.cut) this.unreadUses = true;
+        for (const used of supertypes.traits) {
           const list = direct.get(entryKey(used));
           if (list === undefined) direct.set(entryKey(used), [entry]);
           else list.push(entry);

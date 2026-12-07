@@ -180,6 +180,8 @@ export class KotlinState {
   readonly tests: TestDecl[] = [];
   readonly routes: RouteDecl[] = [];
   readonly warnings: string[] = [];
+  /** True when a bound dropped data a proof may rest on (see `OutlineFile.cut`). */
+  cut = false;
   readonly references = new Set<string>();
   /** Names declared at the top level that have no symbol of their own (properties, constants, type aliases). */
   readonly topLevelNames = new Set<string>();
@@ -196,6 +198,8 @@ export class KotlinState {
   readonly contextual: number[] = [];
   /** Walk depths of the extension properties the walk is inside: their accessors have the extension receiver as an implicit receiver. */
   readonly receiverProperties: number[] = [];
+  /** The type parameters of the generic property declarations the walk is inside, by walk depth: they are in scope in its accessors (Kotlin specification, Declarations, Property declaration). */
+  readonly propertyVariables = new Map<number, readonly TypeVariableDecl[]>();
   /** The depth of a `context(...)` call expression whose next sibling may be the declaration it belongs to. */
   contextDepth: number | undefined;
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */

@@ -145,3 +145,30 @@ describe("1 MB generated golden through the production bundle", () => {
     expect(edges(response, "INHERITS").length).toBeGreaterThan(0);
   }, 180_000);
 });
+
+describe("java fields and static calls in one request (1 MB)", () => {
+  // The question whether a field of the name of a type may be in scope is asked for every call on a type name, and it must cost the same however many fields the
+  // request declares: 40,000 fields and 40,000 calls took 27 s when every call scanned every field.
+  const FIELDS = 40_000;
+  const CALLS = 40_000;
+  const fields = `package p;\nclass F {\n${Array.from({ length: FIELDS }, (_, at) => `  int x${String(at)};`).join("\n")}\n}\n`;
+  const caller = `package p;\nclass A {\n  void m() {\n${Array.from({ length: CALLS }, () => "    K.s();").join("\n")}\n  }\n}\n`;
+  const target = "package p;\nclass K { static void s() {} }\n";
+
+  it("is about 1 MB of source in three files", () => {
+    expect(Buffer.byteLength(fields, "utf8") + Buffer.byteLength(caller, "utf8")).toBeGreaterThan(900_000);
+    expect(Buffer.byteLength(fields, "utf8") + Buffer.byteLength(caller, "utf8")).toBeLessThan(1_100_000);
+  });
+
+  it("proves the static calls in a few seconds", async () => {
+    const started = performance.now();
+    const run = await runProductionWorker([{ path: "p/F.java", content: fields }, { path: "p/K.java", content: target }, { path: "p/A.java", content: caller }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
+    const seconds = (performance.now() - started) / 1000;
+    expect(run.exitCode, run.stderr).toBe(0);
+    const response = run.responses[0] as unknown as Awaited<ReturnType<typeof analyzeOne>>;
+    console.info(`java fields: ${String(FIELDS)} fields, ${String(CALLS)} calls, ${seconds.toFixed(2)} s`);
+    expect(response.status).toBe("ready");
+    expect(edges(response, "CALLS").filter((edge) => edge.to.qualifiedName === "p.K.s" && edge.resolution === "verified")).toHaveLength(1);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(12);
+  }, 180_000);
+});

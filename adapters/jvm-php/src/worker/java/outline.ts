@@ -142,7 +142,8 @@ export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: Walk
     language: "java",
     hash: file.hash,
     namespace: state.namespace,
-    symbols: state.symbols.map(({ symbol, bodyKey }) => {
+    symbols: state.symbols.map(({ symbol: declared, bodyKey }) => {
+      const symbol = state.cappedOwners.has(declared.qualifiedName) ? { ...declared, membersCut: true as const } : declared;
       const cyclomatic = bodyKey === undefined ? undefined : state.counter.valueOf(bodyKey);
       return cyclomatic === undefined ? symbol : { ...symbol, cyclomatic };
     }),

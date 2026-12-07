@@ -81,6 +81,9 @@ export const MAX_FACT_WARNINGS = 200;
 export const MAX_HERITAGE_HOPS = 16;
 /** Supertypes of one class that are analyzed. */
 export const MAX_HERITAGE_PER_OWNER = 256;
+
+/** The target of the clause that stands for the supertypes of a type that its reader did not record (more than `MAX_HERITAGE_PER_OWNER`); it names no type, and the type it belongs to has an open graph. */
+export const HERITAGE_CUT = "*";
 /** Candidates kept in an ambiguity and edges emitted for one ambiguous call. */
 export const MAX_AMBIGUITY_CANDIDATES = 8;
 

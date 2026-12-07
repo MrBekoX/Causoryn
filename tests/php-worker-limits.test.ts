@@ -271,3 +271,36 @@ describe("php interleaved use statements (250 KB)", () => {
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(450);
   }, 180_000);
 });
+
+describe("php trait with many users and many called names (38 KB)", () => {
+  // The answer for a name asks which classes run the trait method, and the cost of the question for one name must not grow with the users of the trait times
+  // the traits it uses: 1,000 classes, a trait that uses 200 traits, 300 names called in one method took 26 s when every name walked the whole closure of every user.
+  const USERS = 1000;
+  const NAMES = 300;
+  const source = [
+    "<?php",
+    ...Array.from({ length: 200 }, (_, at) => `trait U${String(at)} {}`),
+    `trait T { use ${Array.from({ length: 200 }, (_, at) => `U${String(at)}`).join(", ")};`,
+    ...Array.from({ length: NAMES }, (_, at) => `  public function a${String(at)}() {}`),
+    `  public function go() { ${Array.from({ length: NAMES }, (_, at) => `$this->a${String(at)}();`).join(" ")} } }`,
+    ...Array.from({ length: USERS }, (_, at) => `class C${String(at)} { use T; }`),
+    "",
+  ].join("\n");
+
+  it("is about 38 KB of source, well under the file limit", () => {
+    expect(Buffer.byteLength(source, "utf8")).toBeGreaterThan(35_000);
+    expect(Buffer.byteLength(source, "utf8")).toBeLessThan(45_000);
+  });
+
+  it("proves every call of the trait in a few seconds", async () => {
+    const started = performance.now();
+    const { response } = await analyze([{ path: "src/a.php", content: source }], 120_000);
+    const seconds = (performance.now() - started) / 1000;
+    process.stderr.write(`php trait users: ${String(USERS)} users, ${String(NAMES)} names, ${seconds.toFixed(2)} s\n`);
+    expect(response.status).toBe("ready");
+    const calls = response.edges.filter((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "T.go");
+    expect(calls).toHaveLength(NAMES);
+    expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(10);
+  }, 180_000);
+});

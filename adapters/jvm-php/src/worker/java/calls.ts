@@ -169,6 +169,12 @@ function lookupVariable(body: BodyScope, name: string): { readonly declared: boo
     const typeName = scope.fields.get(name);
     return typeName === undefined ? { declared: true } : { declared: true, typeName };
   }
+  // A local or anonymous class reads the variables of the bodies around it (JLS 6.3, 8.1.3); a variable is chosen over a type of the same name (JLS 6.4.2, 6.5.2).
+  for (const variables of body.captured) {
+    if (!variables.has(name)) continue;
+    const typeName = variables.get(name);
+    return typeName === undefined ? { declared: true } : { declared: true, typeName };
+  }
   return { declared: false };
 }
 

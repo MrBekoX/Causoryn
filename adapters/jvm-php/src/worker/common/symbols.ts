@@ -250,6 +250,9 @@ export class SymbolIndex {
     return this.membersByOwner.get(owner)?.get(this.foldName(name)) ?? [];
   }
 
+  /** The names (see `foldName`) of the members that the type with qualified name `owner` declares. */
+  memberNamesOf(owner: string): Iterable<string> { return this.membersByOwner.get(owner)?.keys() ?? []; }
+
   /** The functions with the qualified name `qualifiedName`; in PHP the namespace and the name ignore ASCII case. */
   lookupFunctions(qualifiedName: string): readonly SymbolEntry[] {
     if (this.settings.foldNames !== true) return this.lookup(qualifiedName).filter((entry) => entry.symbol.kind === "Function");
@@ -282,6 +285,7 @@ export class SymbolIndex {
             namespace: property.namespace,
             receiver: property.receiver,
             ...(property.receiverAny === true ? { receiverAny: true as const } : {}),
+            extensionProperty: true as const,
           };
           push(table, property.name, { symbol, file });
         }

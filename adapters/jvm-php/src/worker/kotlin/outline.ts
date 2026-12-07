@@ -17,6 +17,7 @@ import {
   enterFunction,
   enterSecondaryConstructor,
   enterType,
+  typeVariablesOf,
 } from "./declarations.js";
 import { readImport, readPackage } from "./imports.js";
 import { KotlinState } from "./state.js";
@@ -217,7 +218,9 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     case "getter":
     case "setter":
       // The accessor of an extension property has the extension receiver as an implicit receiver, which is not read: a class declared in it is behind it.
-      state.push({ depth, kind: "suppressed", ...(state.receiverProperties[state.receiverProperties.length - 1] === depth - 1 ? { hidden: true } : {}) });
+      // The type parameters of the property (`val <T> List<T>.prop`) are in scope in its accessors, so in the local classes they declare.
+      const propertyVariables = state.propertyVariables.get(depth - 1);
+      state.push({ depth, kind: "suppressed", ...(state.receiverProperties[state.receiverProperties.length - 1] === depth - 1 ? { hidden: true } : {}), ...(propertyVariables === undefined ? {} : { typeVariables: propertyVariables }) });
       return true;
     case "anonymous_function":
       enterAnonymousFunction(state, cursor.currentNode, depth);
@@ -240,6 +243,9 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     }
     case "property_declaration": {
       const hasReceiver = declareProperty(state, cursor.currentNode);
+      const { typeVariables } = typeVariablesOf(cursor.currentNode);
+      if (typeVariables === undefined) state.propertyVariables.delete(depth);
+      else state.propertyVariables.set(depth, typeVariables);
       if (state.frames.length === 0) {
         for (const name of propertyNames(cursor.currentNode)) {
           state.topLevelNames.add(name);
@@ -301,6 +307,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     }),
     imports: state.imports,
     heritage: state.heritage,
+    ...(state.cut ? { cut: true as const } : {}),
     callSites: settleCalls(state),
     tests: state.tests.map((test) => {
       const cyclomatic = state.counter.valueOf(test.qualifiedName);

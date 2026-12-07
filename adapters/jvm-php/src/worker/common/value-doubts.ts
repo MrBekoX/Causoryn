@@ -22,21 +22,23 @@ export class ValueDoubts {
 
   /**
    * True when the first name of a receiver written like a type may also be a value, which binds before a type of that name: a property of an implicit
-   * receiver (an enclosing type, a supertype, a companion object, an entry of an enclosing enum class), a property of the package when the type comes from a
+   * receiver (an enclosing type, a supertype, a companion object, an entry of an enclosing enum class), an extension property of one (top-level, star-imported or a
+   * member extension; `Shadows.extensionValueBinds`), a property of the package when the type comes from a
    * star import (the package is searched before the star imports), and, in an object expression or a declaration with a receiver that is not read, a member of
    * that receiver, which the syntax does not show; in a lambda, which may have a receiver too, when a type of the request declares a value of the name.
    */
   mayBeValue(caller: SymbolEntry, site: CallSite, typeName: string): boolean {
     const head = typeName.split(".", 1)[0] ?? typeName;
-    // The members of an object expression's supertypes and of a declaration's receiver are not read. A lambda may have a receiver (`with(x) { }`), which the syntax does not show: its
-    // members are known only through a type of the request that declares a value of the name (a receiver outside the request is a residual; see the analyzer's limits).
-    if (site.memberScope === "anonymous" || site.memberScope === "receiver") return true;
-    if (site.memberScope === "lambda" && (this.index.propertiesNamed(head).length > 0 || this.index.extensionsNamed(head).length > 0)) return true;
+    const { list, opaque, gap } = this.receivers.of(caller);
+    // The members of an object expression's supertypes and of a declaration's receiver are not read, and neither are those of a receiver that is not a declared type (a library type, a
+    // type parameter, `Any`) or that a local class reaches past an extension function or an anonymous body. A lambda may have a receiver (`with(x) { }`), which the syntax does not show:
+    // its members are known only through a type of the request that declares a value of the name (a receiver outside the request is a residual; see the analyzer's limits).
+    if (opaque || [site.memberScope, gap].some((scope) => scope === "anonymous" || scope === "receiver")) return true;
+    if ([site.memberScope, gap].includes("lambda") && (this.index.propertiesNamed(head).length > 0 || this.index.extensionsNamed(head).length > 0)) return true;
     const bound = this.index.resolveTypeName(caller, head, site.at);
     if (bound.kind === "inset" && bound.byWildcard === true && this.rivals.packageProperty(caller, head)) return true;
-    const list = this.receivers.of(caller).list;
     // A supertype outside the request may declare a property of the name, which no declaration of the request shows.
-    return list.length > 0 && (list.some((receiver) => this.hierarchy.hasOpenChain(receiver.type)) || this.shadows.propertyBinds(caller, head, list, list.length - 1));
+    return list.length > 0 && (list.some((receiver) => this.hierarchy.hasOpenChain(receiver.type)) || this.shadows.propertyBinds(caller, head, list, list.length - 1) || this.shadows.extensionValueBinds(caller, head, list));
   }
 
   /**

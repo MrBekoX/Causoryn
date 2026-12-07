@@ -282,7 +282,8 @@ function isLocalName(frame: Frame | undefined, name: string, valuesOnly = false)
     } else if (current.kind === "member") initializer = false;
     current = current.parent;
   }
-  return false;
+  // Scopes beyond the search are not read: a declaration of the name there may bind first, so the name counts as declared.
+  return current !== undefined;
 }
 
 /**
@@ -296,7 +297,7 @@ function isLocalExtension(frame: Frame | undefined, name: string): boolean {
     if (current.extensionLocals?.has(name) === true) return true;
     current = current.parent;
   }
-  return false;
+  return current !== undefined;
 }
 
 /**
@@ -313,7 +314,7 @@ function initializerParameter(frame: Frame | undefined, name: string): boolean {
     } else if (current.kind === "member") initializer = false;
     current = current.parent;
   }
-  return false;
+  return current !== undefined;
 }
 
 function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: RawReceiver, at: number): PendingCall {
@@ -414,7 +415,8 @@ function lookup(frame: Frame | undefined, name: string): Found {
     if (vars?.has(name) === true) return { found: true, type: vars.get(name) };
     current = current.parent;
   }
-  return NOT_FOUND;
+  // Scopes beyond the search are not read: a variable of the name there may be the receiver, of a type that is not known.
+  return current === undefined ? NOT_FOUND : { found: true, type: undefined };
 }
 
 /** A field of the enclosing type or of the types around it (`innermostOnly` for `this.name`). */
@@ -422,10 +424,10 @@ function lookupField(type: TypeScope | undefined, name: string, innermostOnly = 
   let current = type;
   for (let hops = 0; current !== undefined && hops < MAX_TYPE_HOPS; hops += 1) {
     if (current.fields.has(name)) return { found: true, type: current.fields.get(name) };
-    if (innermostOnly) break;
+    if (innermostOnly) return NOT_FOUND;
     current = current.outer;
   }
-  return NOT_FOUND;
+  return current === undefined ? NOT_FOUND : { found: true, type: undefined };
 }
 
 /** Settles a pending receiver now that every variable and field of the file is known. */

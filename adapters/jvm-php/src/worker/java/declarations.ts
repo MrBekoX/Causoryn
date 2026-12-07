@@ -97,7 +97,9 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   const memberOfAnonymousBody = local && state.anonymousDepth > 0 && MEMBER_CONTAINERS.has(state.kinds[depth - 1] ?? "");
   const enclosing = local ? state.currentBody?.typeVariables : undefined;
   const chain: TypeScope[] = [];
-  const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map(), typeVariables: typeVariablesOf(node.childForFieldName("type_parameters")) };
+  // A local type reads the variables of the body, or of the initializer code, that declares it; a member type of a local type reads the same.
+  const captured = local ? [state.currentBody?.variables ?? parent.initializerVariables, ...(state.currentBody?.captured ?? parent.captured)] : (parent?.captured ?? []);
+  const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map(), typeVariables: typeVariablesOf(node.childForFieldName("type_parameters")), initializerVariables: new Map(), captured };
   chain.push(scope, ...(parent?.chain ?? []));
   const components = cursor.nodeType === "record_declaration" ? declareRecordComponents(cursor, scope) : undefined;
   const implicitMembers = cursor.nodeType === "enum_declaration" ? ENUM_IMPLICIT_MEMBERS : components;
@@ -292,7 +294,10 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
   if (seen > MAX_OVERLOADS) {
     // Every call of the name is matched against every overload, so a hostile file with thousands of
     // overloads would make the resolution quadratic; the rest are not analyzed.
-    if (seen === MAX_OVERLOADS + 1) state.cappedOverloads.push(qualifiedName);
+    if (seen === MAX_OVERLOADS + 1) {
+      state.cappedOverloads.push(qualifiedName);
+      state.cappedOwners.add(owner.qualifiedName);
+    }
     return;
   }
   const { arity, variadic, types, typeVariables } = parametersOf(cursor);
@@ -315,7 +320,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
   state.symbols.push({ symbol, bodyKey });
   state.members.push({ symbol, bodyKey, owner, isMethod, annotations: isMethod ? annotationsOf(cursor) : [] });
   if (bodyKey === undefined) return;
-  state.bodyStack.push({ caller: qualifiedName, chain: owner.chain, variables: new Map(), typeVariables });
+  state.bodyStack.push({ caller: qualifiedName, chain: owner.chain, variables: new Map(), typeVariables, captured: owner.captured });
   state.counter.enter(bodyKey);
   state.onLeave(depth, () => {
     state.counter.exit();
@@ -335,7 +340,7 @@ export function enterAnonymousBody(state: JavaState, depth: number, supertype: s
 
 function variableMap(state: JavaState, field: boolean): Map<string, string | undefined> | undefined {
   if (field && state.anonymousDepth === 0 && state.currentType !== undefined) return state.currentType.fields;
-  return state.currentBody?.variables;
+  return state.currentBody?.variables ?? state.currentType?.initializerVariables;
 }
 
 /** Records the declarators of a field, constant or local variable declaration. */
@@ -368,7 +373,7 @@ export function enterEnumConstant(state: JavaState, cursor: TreeCursorLike): voi
  * body being walked. `kinds` is the node type of each depth, so a record header is told apart.
  */
 export function enterBinding(state: JavaState, cursor: TreeCursorLike, depth: number): void {
-  const map = state.currentBody?.variables;
+  const map = state.currentBody?.variables ?? state.currentType?.initializerVariables;
   if (map === undefined) return;
   const node = cursor.currentNode;
   switch (cursor.nodeType) {

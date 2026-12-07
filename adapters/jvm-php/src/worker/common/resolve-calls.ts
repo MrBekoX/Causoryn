@@ -266,8 +266,14 @@ export class CallResolver {
     if (lookup.implicit === true && lookup.found.count === 0) return unresolved(site, IMPLICIT_NODE);
     if (lookup.found.count === 0) return this.magicTarget(caller, site, owner, includeSelf) ?? unresolved(site, NOT_FOUND);
     const detail = includeSelf ? "member of the enclosing type or of its supertypes" : "member of a supertype";
-    const target = boundByDoubt(doubtOf(lookup), this.caps.ownScope(caller, site, { kind: "inset", found: lookup.found, base: "verified", detail }), candidateNames(lookup.found, [lookup.visible]));
+    const inset: Inset = { kind: "inset", found: lookup.found, base: "verified", detail, ...this.ownPath(owner) };
+    const target = boundByDoubt(doubtOf(lookup), this.caps.ownScope(caller, site, inset), candidateNames(lookup.found, [lookup.visible]));
     return this.refused(caller, site, lookup.found, undefined, target);
+  }
+
+  /** PHP: the call starts at the class of the code, so every conditional type on its way to the declaration caps it (see `ScopeCaps.conditional`). */
+  private ownPath(owner: SymbolEntry): { readonly named?: SymbolEntry; readonly own?: true } {
+    return this.index.settings.language === "php" ? { named: owner, own: true } : {};
   }
 
   /**
@@ -462,7 +468,9 @@ export class CallResolver {
       return { kind: "inset", found: invoke.found, base: "heuristic", detail: "invoke operator of the object", ambiguityReason: INVOKE_CALL_REASON };
     }
     // The class a `new Name` names is part of what the call depends on (see `ScopeCaps.conditional`); `self` and `parent` name the class the code runs in.
-    const named = site.receiver.kind === "self" || site.receiver.kind === "super" ? {} : { named: type };
+    const own = site.receiver.kind === "self" || site.receiver.kind === "super";
+    const origin = own ? this.index.enclosingTypes(caller)[0] : undefined;
+    const named = own ? (origin === undefined ? {} : this.ownPath(origin)) : { named: type };
     // Where the class scope of the call is not the one of the declaration that holds it, the caller says nothing about access: the scope cap decides.
     const unscoped = site.memberScope === "anonymous" || site.memberScope === "closure" || site.memberScope === "trait";
     const constructors = this.hierarchy.findConstructors(type, site.arity, unscoped ? undefined : caller);
@@ -479,7 +487,7 @@ export class CallResolver {
       const implicit = this.recordMayUseImplicit(type, site.arity, found);
       // Kotlin: the companion object of the class may take the arguments through `invoke` where the constructor does not.
       const invoke = this.index.settings.language === "kotlin" && site.receiver.kind !== "self" && site.receiver.kind !== "super" && site.arity > 0 && this.values.companionMayInvoke(caller, type, site.arity);
-      return capped(boundByDoubt(implicit ? "implicitDeclaration" : invoke ? "invoke" : inherited ? doubtOf(constructors.reach) : undefined, target, candidateNames(found, [constructors.reach.visible])));
+      return capped(boundByDoubt(implicit ? "implicitDeclaration" : invoke ? "invoke" : inherited || constructors.reach.open ? doubtOf(constructors.reach) : undefined, target, candidateNames(found, [constructors.reach.visible])));
     }
     const typeOnly = selectFirst([type]);
     // `parent::__construct()` is a call of the constructor of the class, and PHP throws when it has none (`ZEND_INIT_STATIC_METHOD_CALL`: `Cannot call constructor`).
