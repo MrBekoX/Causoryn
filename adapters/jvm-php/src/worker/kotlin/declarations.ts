@@ -216,12 +216,13 @@ function constructorSymbol(
 /**
  * The body that holds a local type, written as a call: the function or constructor that owns the code, or, where the code has
  * no owner (a property initializer, an accessor, the class-level code of an object), the initializers of the enclosing type or
- * package. A body at the top level of a package also names its file, because overloads of one function may be declared in
- * several files.
+ * package. Every holder names its file by its relative path, because overloads of one function, and the classes and the package
+ * functions of one name, may be declared in several files of the request (other modules or source sets).
  */
 function localHolder(state: KotlinState, outer: TypeScope | undefined): string {
   const base = state.caller() ?? qualify(outer?.qualified ?? state.namespace, "$init");
-  return `${base}(${outer === undefined ? state.file.path.slice(state.file.path.lastIndexOf("/") + 1) : ""})`;
+  // The whole relative path: files of one base name in other modules or source sets declare the same holder (a JVM facade clash is no clash there).
+  return `${base}(${state.file.path})`;
 }
 
 /** Enters a class, interface, object or companion: declares it, its supertypes and its constructor. */
@@ -353,8 +354,10 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
   }
   const receiver = receiverOf(node, nameNode);
   const { access } = modifiersOf(node);
-  const qualified =
-    owner !== undefined ? `${owner.qualified}.${name}` : qualify(state.namespace, receiver === undefined ? name : `${receiver}.${name}`);
+  // A member extension is a symbol of its own: it has an extension receiver that comes before the dispatch receiver (Kotlin specification,
+  // Overload resolution, Receivers), so it is not an overload of a member or of a member extension on another type that has the same name.
+  const written = receiver === undefined ? name : `${receiver}.${name}`;
+  const qualified = owner !== undefined ? `${owner.qualified}.${written}` : qualify(state.namespace, written);
   const span = spanOf(node);
   const hasBody = kidOfType(node, ["function_body"], 64) !== undefined;
   state.symbols.push({

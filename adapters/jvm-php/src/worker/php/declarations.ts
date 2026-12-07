@@ -131,6 +131,8 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     span: spanOf(node),
     ...(kind === "enum" ? { implicitMembers: ENUM_IMPLICIT_MEMBERS } : {}),
     ...(kind === "trait" ? { trait: true as const } : {}),
+    ...(kind === "enum" ? { isEnum: true as const } : {}),
+    ...(kind === "class" && modifiers.isAbstract ? { isAbstract: true as const } : {}),
     ...namespaceOverride(state),
   });
   collectClauses(state, cursor, qualifiedName, kind);
@@ -216,6 +218,7 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
     ...(params.variadic ? { variadic: true } : {}),
     ...(name.toLowerCase() === "__construct" ? { isConstructor: true } : {}),
     ...(modifiers.isStatic ? { isStatic: true as const } : {}),
+    ...(modifiers.isAbstract || !hasBody ? { isAbstract: true as const } : {}),
     // PHP manual, Classes and Objects, Visibility: a method without a modifier is public.
     ...accessOf(modifiers.visibility),
     ...namespaceOverride(state),

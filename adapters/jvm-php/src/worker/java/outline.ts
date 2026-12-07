@@ -108,7 +108,7 @@ function leaveNode(state: JavaState, depth: number): void {
 
 /** The outline of one parsed Java file. */
 export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): OutlineFile {
-  const state = new JavaState();
+  const state = new JavaState(file.path);
   const damaged = root.currentNode.hasError;
   walkPreOrder(
     root,

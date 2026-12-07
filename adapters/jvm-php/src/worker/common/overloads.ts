@@ -37,6 +37,9 @@ const ANY_SIGNATURES: ReadonlyMap<string, readonly (readonly string[])[]> = new 
   ["toString", [[]]],
 ]);
 
+/** The package of the types every Java file imports, which the erasure of a type variable is written in. */
+export const LANG = "java.lang.";
+
 const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "short", "int", "long", "char", "float", "double"]);
 
 /** The written type split into its name and the number of array dims (`String[][]`). */
@@ -50,28 +53,56 @@ function splitDims(written: string): { readonly base: string; readonly dims: num
   return { base, dims };
 }
 
+/** True when two written names are the same text, or one is a `java.lang` type written in full (the erasure of a type variable) and the other is its simple name. */
+function sameWritten(first: string, second: string): boolean {
+  return first === second || first === `${LANG}${second}` || second === `${LANG}${first}`;
+}
+
+/**
+ * The name that an unbound simple name of a platform type stands for in Java: a type of `java.lang` is the type of that package, so it is
+ * the same type as the same name written in full, which the erasure of an unbounded type variable is (JLS 4.6, 7.3, 7.5.5). Only a
+ * request that is complete can say so: a file that was not analyzed may declare the name in the package.
+ */
+function canonical(index: SymbolIndex, resolved: { readonly name: string; readonly established: boolean }): string {
+  const platform = !resolved.established && !index.settings.incomplete && index.settings.language === "java" && isPlatformType("java", resolved.name);
+  return platform ? `${LANG}${resolved.name}` : resolved.name;
+}
+
+/**
+ * True when a name with no declaration or import binding it stands for itself: a name written in full (its first segment is a package),
+ * or one whose first segment is a type of the packages every file imports. A first segment that is a type name may come from an
+ * on-demand import outside the request (`Map` of `import c.*`), and two files with different imports then name two types (JLS 7.5.2).
+ */
+function standsForItself(index: SymbolIndex, name: string): boolean {
+  const separator = index.settings.separator;
+  const head = name.split(separator, 1)[0] ?? name;
+  if (name.includes(separator) && /^[a-z]/u.test(head)) return true;
+  return !index.settings.incomplete && isPlatformType(index.settings.language ?? "", head);
+}
+
 /**
  * True when two parameter types written in the declarations `left` and `right` are provably one type: the same primitive, or
  * names that each resolve, in the scope of their own declaration, to the same type of the request, to the same type that an
  * import names, or (a name no import or declaration binds) to the same type of the packages every file imports, with the same
  * array dims. A name that is none of these (a type variable, an inherited member type, a type of a file that was not analyzed) may
- * be two types.
+ * be two types, and so is one that a supertype outside the request may hide with a member type (`open`).
  */
 function sameType(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): boolean {
   if (first === UNREADABLE_PARAMETER || second === UNREADABLE_PARAMETER) return false;
   const one = splitDims(first);
   const other = splitDims(second);
-  if (one.dims !== other.dims || one.base !== other.base) return false;
+  if (one.dims !== other.dims || !sameWritten(one.base, other.base)) return false;
   if (PRIMITIVES.has(one.base)) return true;
   const a = index.resolveTypeName(left, one.base);
   const b = index.resolveTypeName(right, other.base);
+  if (a.open === true || b.open === true) return false;
   if (a.kind !== "external" || b.kind !== "external") {
     return a.kind === "inset" && b.kind === "inset" && entryKey(a.entry) === entryKey(b.entry) && a.byWildcard !== true && b.byWildcard !== true;
   }
-  if (a.name !== b.name) return false;
+  const name = canonical(index, a);
+  if (name !== canonical(index, b)) return false;
   if (a.established && b.established) return true;
-  // Neither side is bound by an import or a declaration: a qualified name stands for itself, and a simple name for the type of the default imports.
-  return !a.established && !b.established && (a.name.includes(index.settings.separator) || (!index.settings.incomplete && isPlatformType(index.settings.language ?? "", a.name)));
+  return !a.established && !b.established && standsForItself(index, name);
 }
 
 /**

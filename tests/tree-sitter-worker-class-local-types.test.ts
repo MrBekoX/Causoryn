@@ -391,10 +391,10 @@ class A {
 }
 `);
     expect(rawFrom(javaLines(response, "CALLS"), ".run")).toEqual([
-      "p.A.$init().L$2.run -> p.A.helper verified",
-      "p.A.$init().L.run -> p.A.helper verified",
-      "p.A.m().L$2.run -> p.A.m().L$2.helper verified",
-      "p.A.m().L.run -> p.A.helper verified",
+      "p.A.$init(p/F0.java).L$2.run -> p.A.helper verified",
+      "p.A.$init(p/F0.java).L.run -> p.A.helper verified",
+      "p.A.m(p/F0.java).L$2.run -> p.A.m(p/F0.java).L$2.helper verified",
+      "p.A.m(p/F0.java).L.run -> p.A.helper verified",
     ]);
   });
 
@@ -422,9 +422,9 @@ val x: Any = run {
 }
 `);
     expect(rawFrom(kotlinLines(response, "CALLS"), ".run")).toEqual([
-      "Method:p.$init(F0.kt).L.run -> Function:p.helper [heuristic]",
-      "Method:p.a(F0.kt).L$2.run -> Method:p.a(F0.kt).L$2.helper [verified]",
-      "Method:p.a(F0.kt).L.run -> Function:p.helper [verified]",
+      "Method:p.$init(src/main/kotlin/p/F0.kt).L.run -> Function:p.helper [heuristic]",
+      "Method:p.a(src/main/kotlin/p/F0.kt).L$2.run -> Method:p.a(src/main/kotlin/p/F0.kt).L$2.helper [verified]",
+      "Method:p.a(src/main/kotlin/p/F0.kt).L.run -> Function:p.helper [verified]",
     ]);
   });
 });

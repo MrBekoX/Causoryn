@@ -29,6 +29,7 @@
  * types in a chain (a package-access member is only compared with the package of the searched type).
  */
 import type { SymbolDecl } from "../types.js";
+import { associatedWithMain, moduleOf, sourceSetSees } from "./source-sets.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** What the access rules read of a declaration. */
@@ -36,55 +37,6 @@ export type Declared = Pick<SymbolDecl, "access" | "isStatic">;
 
 /** How the modules of two files relate: unknown when a path does not follow the Gradle or Maven layout. */
 export type ModuleRelation = "same" | "different" | "unknown";
-
-/** The module and the source set of a path that follows the layout `<module>/src/<source set>/(kotlin|java)/...`. */
-interface ModulePath {
-  readonly prefix: string;
-  readonly set: string;
-}
-
-/** A source set directory: the segments `src/<name>/kotlin` or `src/<name>/java`, matched globally so that the last one is taken. */
-const SOURCE_ROOT = /(?:^|\/)src\/([^/]+)\/(?:kotlin|java)\//gu;
-
-/**
- * The module prefix of a path, and its source set: what stands before the LAST `/src/<source set>/kotlin/` (or `java/`)
- * segment, so a module kept under a `src/` folder (`src/core/src/main/kotlin/...`) is told from its sibling. `undefined` when
- * the path has no such segment.
- */
-function moduleOf(path: string): ModulePath | undefined {
-  let last: RegExpExecArray | undefined;
-  for (const match of path.matchAll(SOURCE_ROOT)) last = match;
-  if (last === undefined) return undefined;
-  return { prefix: path.slice(0, last.index), set: last[1] as string };
-}
-
-/**
- * The source sets of the default hierarchy template of the Kotlin Gradle plugin (https://kotlinlang.org/docs/multiplatform-hierarchy.html,
- * "Default hierarchy template"): `common`, the targets (`jvm`, `js`, `wasmJs`, `wasmWasi`, `android` and the Kotlin/Native targets) and
- * the intermediate sets the template creates for them (`native`, `apple`, `ios`, `macos`, `tvos`, `watchos`, `linux`, `mingw`,
- * `androidNative`), each with a `Main` and a `Test` source set. The plugin associates the test compilation of a target with its main one,
- * so these sets are one module with `commonMain`. Android is the exception to the `Test` name: its test sets are `androidUnitTest` and
- * `androidInstrumentedTest`. Any other name (`jvmIntegrationTest`, a build variant, an intermediate set the build declares itself) is a
- * custom source set or compilation, which is not associated with main unless the build says so (`associateWith`, `dependsOn`).
- */
-const DEFAULT_HIERARCHY_SETS: ReadonlySet<string> = new Set(
-  [
-    "common", "jvm", "js", "wasmJs", "wasmWasi", "native", "apple", "ios", "macos", "tvos", "watchos", "linux", "mingw", "androidNative",
-    "iosArm64", "iosX64", "iosSimulatorArm64", "macosX64", "macosArm64", "tvosArm64", "tvosX64", "tvosSimulatorArm64", "watchosArm32",
-    "watchosArm64", "watchosX64", "watchosSimulatorArm64", "watchosDeviceArm64", "linuxX64", "linuxArm64", "mingwX64", "androidNativeArm32",
-    "androidNativeArm64", "androidNativeX86", "androidNativeX64",
-  ].flatMap((name) => [`${name}Main`, `${name}Test`]).concat(["androidMain", "androidUnitTest", "androidInstrumentedTest"]),
-);
-
-/**
- * True for the source sets that the Kotlin Gradle plugin associates with the main compilation of a module, whose code sees the
- * internal declarations of main: `main` and `test`, and the Multiplatform default hierarchy (`commonMain`, `jvmMain`, `iosX64Test`...).
- * A custom source set or compilation (`integrationTest`, `jvmIntegrationTest`, a build variant) is not associated unless the build says
- * so, which the layout does not show.
- */
-function associatedWithMain(set: string): boolean {
-  return set === "main" || set === "test" || DEFAULT_HIERARCHY_SETS.has(set);
-}
 
 /** The direct traits of a type (PHP). */
 export type TraitsOf = (entry: SymbolEntry) => readonly SymbolEntry[];
@@ -129,6 +81,7 @@ export class MemberAccess {
   functionVisible(entry: SymbolEntry, from: SymbolEntry | undefined): boolean {
     if (this.index.settings.language !== "kotlin" || from === undefined) return true;
     if (entry.symbol.access === "private") return entry.file.path === from.file.path;
+    if (sourceSetSees(from.file.path, entry.file.path) === "no") return false;
     return entry.symbol.access !== "internal" || this.moduleRelation(entry.file.path, from.file.path) !== "different";
   }
 
@@ -152,6 +105,14 @@ export class MemberAccess {
       this.index.settings.language === "kotlin" &&
       entries.some((entry) => entry.symbol.access === "internal" && this.moduleRelation(entry.file.path, from.file.path) === "unknown")
     );
+  }
+
+  /**
+   * True when one of `entries` is a declaration (Kotlin) whose source set cannot be compared with the one of `from` by the layout of the
+   * paths (see `sourceSetSees`): the caller's compilation may not see it, and the language then goes on to the next candidate.
+   */
+  unprovenSourceSet(entries: readonly SymbolEntry[], from: SymbolEntry): boolean {
+    return this.index.settings.language === "kotlin" && entries.some((entry) => sourceSetSees(from.file.path, entry.file.path) === "unknown");
   }
 
   private kotlinReaches(member: Declared, owner: SymbolEntry, from: SymbolEntry | undefined, own: boolean): boolean {
@@ -198,7 +159,7 @@ export class MemberAccess {
   }
 
   /** True when `owner` is `start` or a trait that `start` uses, directly or through other traits: its private methods are private methods of `start`. */
-  private phpOwn(owner: SymbolEntry, start: SymbolEntry): boolean {
+  phpOwn(owner: SymbolEntry, start: SymbolEntry): boolean {
     const target = entryKey(owner);
     const seen = new Set<string>([entryKey(start)]);
     if (target === entryKey(start)) return true;

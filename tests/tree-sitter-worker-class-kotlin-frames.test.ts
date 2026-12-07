@@ -472,8 +472,8 @@ class Tail {
   }
 }
 `);
-    expect(from(response, "Tail.go").every((line) => line.endsWith("[heuristic]"))).toBe(true);
-    expect(from(response, "Tail.go")).not.toEqual([]);
+    expect(from(response, "Tail.Outer.go").every((line) => line.endsWith("[heuristic]"))).toBe(true);
+    expect(from(response, "Tail.Outer.go")).not.toEqual([]);
   });
 
   it("a class constructed in a lambda is capped: the receiver of the lambda may have a function of the name", async () => {

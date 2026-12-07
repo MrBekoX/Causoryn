@@ -243,3 +243,31 @@ describe("php golden workload (1 MB)", () => {
     });
   }, 180_000);
 });
+
+describe("php interleaved use statements (250 KB)", () => {
+  // One file whose `use` statements are interleaved with the functions that use them: each call is bound with the `use` statements written
+  // before it, and the number of distinct tables a file needs is the number of its calls, so a design that builds a table per
+  // position grows with the square of the file (round 10, finding 17: 5,000 pairs, 260 KB, exhausted the 1 GB heap of the worker).
+  const PAIRS = 5000;
+  const BS = String.fromCharCode(92);
+  const library = `<?php\nnamespace Lib;\n${Array.from({ length: PAIRS }, (_, i) => `class B${String(i)} { public static function m() {} }\n`).join("")}`;
+  const app = `<?php\nnamespace App;\n${Array.from({ length: PAIRS }, (_, i) => `use Lib${BS}B${String(i)}; function f${String(i)}() { return B${String(i)}::m(); }\n`).join("")}`;
+
+  it("is about 250 KB of source, well under the file limit", () => {
+    expect(Buffer.byteLength(app, "utf8")).toBeGreaterThan(240_000);
+    expect(Buffer.byteLength(app, "utf8")).toBeLessThan(300_000);
+  });
+
+  it("is analyzed in linear time and memory under the production heap limit, every call bound to its own import", async () => {
+    const run = await runGolden(requestLine("interleaved", "php", [{ path: "src/Lib.php", content: library }, { path: "src/App.php", content: app }]));
+    process.stderr.write(`interleaved use statements: ${String(PAIRS)} pairs, ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB\n`);
+    expect(run.response.status).toBe("ready");
+    const calls = run.response.edges.filter((edge) => edge.kind === "CALLS");
+    expect(calls).toHaveLength(PAIRS);
+    expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
+    const numberOf = (name: string, pattern: RegExp): string | undefined => pattern.exec(name)?.[1];
+    expect(calls.every((edge) => numberOf(edge.from.qualifiedName, /(\d+)$/u) === numberOf(edge.to.qualifiedName, /B(\d+)\.m$/u))).toBe(true);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(10);
+    expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(450);
+  }, 180_000);
+});

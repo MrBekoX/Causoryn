@@ -188,8 +188,15 @@ describe("Kotlin: imports whose target is outside the request cap the name that 
     expect(reasons(response)).toEqual([UNSEEN]);
   });
 
-  it("control: a star import of a package outside the request does not beat a function of the same package", async () => {
+  it("a star import of a package outside the request is a farther level that may hold the overload the arguments select", async () => {
     const same = [{ path: "src/main/kotlin/p/P.kt", content: "package p\nimport ext.*\nfun foo(x: Int) {}\nfun go() {\n  foo(1)\n}\n" }];
+    const response = await kotlin.analyze(same);
+    expect(kotlinLines(response, "CALLS")).toEqual(["Function:p.go -> Function:p.foo [heuristic]"]);
+    expect(reasons(response)).toEqual([UNSEEN]);
+  });
+
+  it("control: a call with no argument keeps the function of the package against a star import outside the request", async () => {
+    const same = [{ path: "src/main/kotlin/p/P.kt", content: "package p\nimport ext.*\nfun foo() {}\nfun go() {\n  foo()\n}\n" }];
     expect(kotlinLines(await kotlin.analyze(same), "CALLS")).toEqual(["Function:p.go -> Function:p.foo [verified]"]);
   });
 

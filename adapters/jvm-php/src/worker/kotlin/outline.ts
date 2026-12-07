@@ -74,10 +74,30 @@ const CONTEXTUAL_DECLARATIONS: ReadonlySet<string> = new Set(["class_declaration
 /** Declaration words the grammar reads as the operand of an infix call when `context(...)` stands in front of them on the same line. */
 const DECLARATION_WORDS: ReadonlySet<string> = new Set(["class", "interface", "object", "fun", "val", "var"]);
 
-/** True for `context(...)` written as a call expression (or as the enum entry the grammar reads it as inside a class body). */
+/**
+ * True for `context(...)` written as a call expression, or as the enum entry the grammar reads it as inside a class body; an
+ * annotation in front of it (`@Suppress("x") context(Ctx)`) is the `modifiers` of that enum entry.
+ */
 function isContextCall(node: TreeNodeLike): boolean {
+  const at = node.child(0)?.type === "modifiers" ? 1 : 0;
+  const head = node.child(at);
+  return head?.type === "identifier" && head.text === "context" && node.child(at + 1)?.type === "value_arguments";
+}
+
+/** Most annotations in front of a `context(...)` that are followed down. */
+const MAX_ANNOTATIONS = 64;
+
+/** True when `node` is annotations that end in a `context(...)` call: how the grammar reads `@A @B context(Ctx)` in front of a top-level declaration. */
+function annotatedContext(node: TreeNodeLike): boolean {
+  let current: TreeNodeLike | null = node;
+  for (let hops = 0; current !== null && current.type === "annotated_expression" && hops < MAX_ANNOTATIONS; hops += 1) current = current.namedChild(current.namedChildCount - 1);
+  return current !== null && current.type === "call_expression" && isContextCall(current);
+}
+
+/** True for an annotation whose argument list is `context(...)` (`@B context(Ctx)` in front of a class in a class body, where the grammar reads the context call as a constructor invocation of the annotation). */
+function isContextInvocation(node: TreeNodeLike): boolean {
   const head = node.child(0);
-  return head?.type === "identifier" && head.text === "context" && node.child(1)?.type === "value_arguments";
+  return head?.type === "user_type" && head.text === "context" && node.child(1)?.type === "value_arguments";
 }
 
 /** The nodes that hold a class body: a `context(...)` there is read as an error region that stands in front of the declaration. */
@@ -87,6 +107,12 @@ const CLASS_BODIES: ReadonlySet<string> = new Set(["class_body", "enum_class_bod
 function isContextRegion(node: TreeNodeLike): boolean {
   const inner = kids(node, 4)[0];
   return node.type === "ERROR" && inner !== undefined && (inner.type === "enum_entry" || inner.type === "call_expression") && isContextCall(inner);
+}
+
+/** True when an infix expression starts with `context(...)`: the call, or, after an annotation on the same line, the infix call `("x") context (Ctx)` the grammar reads it as. */
+function readsContextDeclaration(node: TreeNodeLike): boolean {
+  const first = node.child(0) ?? node;
+  return isContextCall(first) || (first.type === "infix_expression" && first.child(1)?.text === "context");
 }
 
 /**
@@ -105,8 +131,10 @@ function noteContext(state: KotlinState, cursor: TreeCursorLike, depth: number):
   }
   const parent = state.kinds[depth - 1];
   if (type === "call_expression" && parent === "source_file" && isContextCall(cursor.currentNode)) state.contextDepth = depth;
+  else if (type === "annotated_expression" && parent === "source_file" && annotatedContext(cursor.currentNode)) state.contextDepth = depth;
+  else if (type === "constructor_invocation" && parent === "annotation" && state.kinds[depth - 2] === "modifiers" && CONTEXTUAL_DECLARATIONS.has(state.kinds[depth - 3] ?? "") && isContextInvocation(cursor.currentNode)) state.contextual.push(depth - 3);
   else if (type === "ERROR" && parent !== undefined && CLASS_BODIES.has(parent) && isContextRegion(cursor.currentNode)) state.contextDepth = depth;
-  else if (type === "infix_expression" && isContextCall(cursor.currentNode.child(0) ?? cursor.currentNode)) {
+  else if (type === "infix_expression" && readsContextDeclaration(cursor.currentNode)) {
     const word = cursor.currentNode.child(1);
     if (word !== null && DECLARATION_WORDS.has(word.text)) state.warn("a declaration with a context receiver was read as an expression, so it and its calls are missing");
   }

@@ -4,9 +4,13 @@
  * which type a written name stands for. Everything is derived from outlines, in pure JavaScript.
  */
 import type { NodeKind, NodeRef } from "../facts.js";
-import { MAX_AMBIGUITY_CANDIDATES } from "../limits.js";
 import type { ImplicitMember, ImportDecl, OutlineFile, PropertyDecl, SymbolDecl, TestDecl, TreeSitterLanguage } from "../types.js";
+import { arityAccepts, entryKey, type InheritedTypes, type SymbolEntry, type TypeResolution } from "./entries.js";
+import { tableBefore, type FileScope, type MutableScope } from "./import-tables.js";
 import { innermostLocalType, orderLocalTypes, type LocalRanges } from "./local-ranges.js";
+import { sourceSetSees } from "./source-sets.js";
+
+export { NO_SELECTION, arityAccepts, entryKey, selectFirst, type InheritedTypes, type Selection, type SymbolEntry, type TypeResolution } from "./entries.js";
 
 const NO_IMPLICIT: readonly ImplicitMember[] = [];
 
@@ -58,95 +62,8 @@ export interface ResolverSettings {
   readonly incomplete?: boolean;
 }
 
-/** A declaration together with the file it is in. */
-export interface SymbolEntry {
-  readonly symbol: SymbolDecl;
-  readonly file: OutlineFile;
-}
-
-/** What a type name written in a file stands for. */
-export type TypeResolution =
-  /** A type declared in the request; `others` lists more declarations with the same qualified name. */
-  | {
-      readonly kind: "inset";
-      readonly entry: SymbolEntry;
-      readonly others: readonly SymbolEntry[];
-      /** True when the name was bound through a wildcard import: a declaration of the same name in a file that was not analyzed would win. */
-      readonly byWildcard?: true;
-    }
-  /** A type outside the request. `established` is true when an import names it. */
-  | { readonly kind: "external"; readonly name: string; readonly established: boolean };
-
-/** The imports of one file, grouped by how a name is looked up. */
-interface FileScope {
-  /** Local name (see `foldName`) -> explicit imports of a type (and, outside PHP, of a function). */
-  readonly explicit: Map<string, ImportDecl[]>;
-  /** Local name (see `foldName`) -> explicit imports that name a function: `explicit` outside PHP, `use function` in PHP (functions and classes are separate namespaces). */
-  readonly callables: Map<string, ImportDecl[]>;
-  readonly wildcards: ImportDecl[];
-  /** Imported static member name -> imports (`import static a.b.C.m`). */
-  readonly staticMembers: Map<string, ImportDecl[]>;
-  /** `import static a.b.C.*` and `import a.b.C.*` of a type. */
-  readonly staticWildcards: ImportDecl[];
-}
-
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-/** True when a call with `callArity` arguments (`-1`: not countable) fits the parameters of `symbol`. */
-export function arityAccepts(symbol: SymbolDecl, callArity: number): boolean {
-  if (callArity < 0 || symbol.arity === undefined) return true;
-  const minimum = symbol.minArity ?? (symbol.variadic === true ? Math.max(0, symbol.arity - 1) : symbol.arity);
-  return callArity >= minimum && (symbol.variadic === true || callArity <= symbol.arity);
-}
-
-/** Key of a declaration: its file and qualified name. */
-export function entryKey(entry: SymbolEntry): string {
-  return `${entry.file.path}\u0000${entry.symbol.qualifiedName}`;
-}
-
-/**
- * What a call needs to know about the declarations it can reach: how many distinct nodes there are,
- * and the first `MAX_AMBIGUITY_CANDIDATES` of them in canonical (`entryKey`) order. Overloads share
- * one node, so they count once. Holding only these keeps the result of one call site small however
- * many overloads a name has.
- */
-export interface Selection {
-  readonly count: number;
-  readonly first: readonly SymbolEntry[];
-}
-
-/** The selection of no declaration. */
-export const NO_SELECTION: Selection = { count: 0, first: [] };
-
-/**
- * Selects the canonical first declarations of `entries` in one pass: the result is the same as
- * sorting the distinct nodes by `entryKey` and slicing, without sorting them. A node that appears
- * more than once (overloads share one) is counted once and keeps its first entry.
- */
-export function selectFirst(entries: Iterable<SymbolEntry>, limit: number = MAX_AMBIGUITY_CANDIDATES): Selection {
-  const keys: string[] = [];
-  const first: SymbolEntry[] = [];
-  const seen = new Set<string>();
-  let count = 0;
-  for (const entry of entries) {
-    const key = entryKey(entry);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    count += 1;
-    if (limit <= 0) continue;
-    if (first.length === limit && key >= (keys[limit - 1] ?? "")) continue;
-    let at = first.length;
-    while (at > 0 && key < (keys[at - 1] ?? "")) at -= 1;
-    first.splice(at, 0, entry);
-    keys.splice(at, 0, key);
-    if (first.length > limit) {
-      first.pop();
-      keys.pop();
-    }
-  }
-  return count === 0 ? NO_SELECTION : { count, first };
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
@@ -173,12 +90,15 @@ export class SymbolIndex {
   /** Every namespace of a file and each of its parents, so `hasNamespace` is one lookup. */
   private readonly namespacePrefixes = new Set<string>();
   private readonly typeNames = new Map<string, TypeResolution>();
+  /** Java: the member types a class inherits (set by the hierarchy, which this index cannot import). */
+  private inheritedTypes: ((outer: SymbolEntry, name: string) => InheritedTypes) | undefined;
   /** The local types of each file by simple name (key: file, then name); only a name that has one takes the slower path of `resolveTypeName`. */
   private readonly localTypes = new Map<string, SymbolEntry[]>();
   /** The same local types ordered by block, built for a key on its first question. */
   private readonly localRanges = new Map<string, LocalRanges<SymbolEntry>>();
-  private readonly scopes = new Map<string, FileScope>();
-  /** PHP: the offsets of the `use` statements of one namespace block of one file, ascending (key: file, then block). */
+  /** The complete import tables of a file (PHP: of one namespace block of it); `at` is applied to them when a name is looked up, so the memory is one table per block whatever the number of questions. */
+  private readonly scopes = new Map<string, MutableScope>();
+  /** PHP: the offsets of the `use` statements of one namespace block of one file, ascending (key: file, then block); the key of a bound type name counts the ones before it. */
   private readonly importMarks = new Map<string, number[]>();
   private readonly testKeys = new Set<string>();
   private readonly outlines = new Map<string, OutlineFile>();
@@ -544,19 +464,34 @@ export class SymbolIndex {
   /**
    * The imports that bind names in the file `path`; in PHP those of the namespace block `block` only (each `namespace` declaration
    * resets the import tables, so a `use` of one block does not apply to the next), and, when `at` is given, only those written before
-   * that offset: PHP compiles a file top-down and a name is bound with the import table in effect where it is written.
+   * that offset: PHP compiles a file top-down and a name is bound with the import table in effect where it is written. The table of
+   * the block is built once; the offset is applied by the lookup, so a file whose `use` statements are interleaved with its code
+   * costs no more memory than one that has them at the top.
    */
   scopeOf(path: string, block = 0, at?: number): FileScope {
     const php = this.settings.language === "php";
-    const before = php && at !== undefined ? this.importsBefore(path, block, at) : undefined;
-    const key = php ? `${path}\u0000${String(block)}${before === undefined ? "" : `\u0000${String(before)}`}` : path;
-    const cached = this.scopes.get(key);
-    if (cached !== undefined) return cached;
-    const scope: FileScope = { explicit: new Map(), callables: new Map(), wildcards: [], staticMembers: new Map(), staticWildcards: [] };
+    const key = php ? `${path}\u0000${String(block)}` : path;
+    let scope = this.scopes.get(key);
+    if (scope === undefined) {
+      scope = this.buildScope(path, php ? block : undefined);
+      this.scopes.set(key, scope);
+    }
+    if (!php || at === undefined) return scope;
+    const before = (decl: ImportDecl): boolean => decl.at === undefined || decl.at < at;
+    return {
+      explicit: tableBefore(scope.explicit, at),
+      callables: tableBefore(scope.callables, at),
+      wildcards: scope.wildcards.filter(before),
+      staticMembers: tableBefore(scope.staticMembers, at),
+      staticWildcards: scope.staticWildcards.filter(before),
+    };
+  }
+
+  private buildScope(path: string, block: number | undefined): MutableScope {
+    const scope: MutableScope = { explicit: new Map(), callables: new Map(), wildcards: [], staticMembers: new Map(), staticWildcards: [] };
     const separate = this.settings.language === "php";
     for (const decl of this.outlines.get(path)?.imports ?? []) {
-      if (php && (decl.block ?? 0) !== block) continue;
-      if (php && at !== undefined && decl.at !== undefined && decl.at >= at) continue;
+      if (block !== undefined && (decl.block ?? 0) !== block) continue;
       if (decl.form === "wildcard") scope.wildcards.push(decl);
       else if (decl.form === "static") {
         if (decl.member === "*") scope.staticWildcards.push(decl);
@@ -564,12 +499,11 @@ export class SymbolIndex {
       } else if (decl.form === "type") {
         // PHP manual, Namespaces, Using namespaces: `use`, `use function` and `use const` import into three separate namespaces.
         if (decl.importKind === "const") continue;
-        const key = this.foldName(decl.alias ?? this.lastSegment(decl.target));
-        if (decl.importKind !== "function") push(scope.explicit, key, decl);
-        if (decl.importKind === "function" || !separate) push(scope.callables, key, decl);
+        const name = this.foldName(decl.alias ?? this.lastSegment(decl.target));
+        if (decl.importKind !== "function") push(scope.explicit, name, decl);
+        if (decl.importKind === "function" || !separate) push(scope.callables, name, decl);
       }
     }
-    this.scopes.set(key, scope);
     return scope;
   }
 
@@ -601,8 +535,24 @@ export class SymbolIndex {
     return namespace === "" ? name : `${namespace}${this.settings.separator}${name}`;
   }
 
-  private typeAt(qualifiedName: string): TypeResolution | undefined {
-    const found = this.lookupTypes(qualifiedName);
+  /** Registers the lookup of inherited member types (Java: JLS 8.5). */
+  useInheritedTypes(lookup: (outer: SymbolEntry, name: string) => InheritedTypes): void {
+    this.inheritedTypes = lookup;
+  }
+
+  /** The member types that `outer` inherits under `name`; none for a language whose member types are not inherited. */
+  private inheritedBy(outer: SymbolEntry, name: string): InheritedTypes | undefined {
+    return this.settings.language === "java" ? this.inheritedTypes?.(outer, name) : undefined;
+  }
+
+  /** The types with the qualified name that the compilation of `from` sees (Kotlin: `sourceSetSees`; the other languages see all of them). */
+  visibleTypes(qualifiedName: string, from: SymbolEntry | undefined): SymbolEntry[] {
+    const all = this.lookupTypes(qualifiedName);
+    return from === undefined || this.settings.language !== "kotlin" ? all : all.filter((entry) => sourceSetSees(from.file.path, entry.file.path) !== "no");
+  }
+
+  private typeAt(qualifiedName: string, from?: SymbolEntry): TypeResolution | undefined {
+    const found = this.visibleTypes(qualifiedName, from);
     const first = found[0];
     return first === undefined ? undefined : { kind: "inset", entry: first, others: found.slice(1) };
   }
@@ -647,8 +597,32 @@ export class SymbolIndex {
     }
     const best = innermostLocalType(ranges, position);
     if (best === undefined) return undefined;
+    const hiding = this.hiddenByMember(from, best, head);
+    if (hiding === "member") return undefined;
     const tail = written.trim().slice(head.length);
-    return tail === "" ? { kind: "inset", entry: best, others: [] } : this.typeAt(`${best.symbol.qualifiedName}${tail}`);
+    const found: TypeResolution | undefined = tail === "" ? { kind: "inset", entry: best, others: [] } : this.typeAt(`${best.symbol.qualifiedName}${tail}`, from);
+    return found !== undefined && hiding === "maybe" ? { ...found, open: true } : found;
+  }
+
+  /**
+   * Whether a member type of the name hides the local type `local` where `from` reads it. A local class declared inside the scope of
+   * `local` is itself in that scope, so a member type of the name that it (or a class inside it) declares or inherits hides `local`
+   * throughout its body (JLS 6.3, 6.4.1): the name is then bound by the member lookup of the enclosing classes, which comes first.
+   * `maybe` when a supertype outside the request may declare such a member type.
+   */
+  private hiddenByMember(from: SymbolEntry, local: SymbolEntry, head: string): "member" | "maybe" | undefined {
+    const start = local.symbol.visible?.[0];
+    if (start === undefined) return undefined;
+    const chain = this.enclosingTypes(from);
+    // The classes that lie inside the scope of `local`: from the innermost out to the outermost local class declared after it.
+    const inside = chain.map((outer) => (outer.symbol.visible?.[0] ?? -1) >= start).lastIndexOf(true);
+    let maybe = false;
+    for (const outer of chain.slice(0, inside + 1)) {
+      const inherited = outer === local ? undefined : this.inheritedBy(outer, head);
+      if (outer !== local && (this.typeAt(`${outer.symbol.qualifiedName}.${head}`, from) !== undefined || (inherited?.found.length ?? 0) > 0)) return "member";
+      maybe ||= inherited?.open === true;
+    }
+    return maybe ? "maybe" : undefined;
   }
 
   /**
@@ -667,38 +641,56 @@ export class SymbolIndex {
     const name = written.trim();
     if (name.startsWith(separator)) {
       const absolute = name.slice(1);
-      return this.typeAt(absolute) ?? { kind: "external", name: absolute, established: false };
+      return this.typeAt(absolute, from) ?? { kind: "external", name: absolute, established: false };
     }
     const head = name.split(separator, 1)[0] ?? name;
     const tail = name.slice(head.length);
+    // The member types of the enclosing classes, innermost first: the ones a class declares, then the ones it inherits (JLS 8.5, 6.3, 6.4.1).
+    // A supertype outside the request may declare one too, so the answer is then "maybe" (`open`).
+    let open = false;
     for (const outer of this.enclosingTypes(from)) {
-      const nested = this.typeAt(`${outer.symbol.qualifiedName}.${name}`);
-      if (nested !== undefined) return nested;
+      const nested = this.typeAt(`${outer.symbol.qualifiedName}.${name}`, from);
+      if (nested !== undefined) return open ? { ...nested, open: true } : nested;
+      const inherited = this.inheritedBy(outer, head);
+      if (inherited === undefined) continue;
+      const first = inherited.found[0];
+      if (first !== undefined) {
+        const resolved = this.typeAt(`${first.symbol.qualifiedName}${tail}`, from);
+        if (resolved !== undefined) return open || inherited.open ? { ...resolved, open: true } : resolved;
+      }
+      if (inherited.open) open = true;
     }
+    const outside = this.bindOutside(from, name, head, tail, at);
+    return open ? { ...outside, open: true } : outside;
+  }
+
+  /** The rest of `bindTypeName`: what a name stands for when no enclosing class has a member type of it. */
+  private bindOutside(from: SymbolEntry, name: string, head: string, tail: string, at: number | undefined): TypeResolution {
+    const separator = this.settings.separator;
     const scope = this.scopeOf(from.file.path, from.symbol.block, at);
     let external: TypeResolution | undefined;
     for (const decl of scope.explicit.get(this.foldName(head)) ?? []) {
-      const resolved = this.typeAt(`${decl.target}${tail}`);
+      const resolved = this.typeAt(`${decl.target}${tail}`, from);
       if (resolved !== undefined) return resolved;
       external ??= { kind: "external", name: `${decl.target}${tail}`, established: true };
     }
     // An explicit import binds the name whether or not the request declares its target, and it shadows the namespace and the wildcard imports (JLS 6.4.1; PHP manual, Name resolution rules).
     if (external !== undefined) return external;
-    const sameNamespace = this.typeAt(this.join(this.namespaceOf(from), name));
+    const sameNamespace = this.typeAt(this.join(this.namespaceOf(from), name), from);
     if (sameNamespace !== undefined) return sameNamespace;
     // A type alias is a classifier of its package: it comes before the star imports, and it stands for a type the worker does not follow (Kotlin specification, Packages and imports).
     if (this.declaresTypeAlias(this.namespaceOf(from), head)) return { kind: "external", name: this.join(this.namespaceOf(from), name), established: false };
     if (scope.wildcards.some((decl) => this.declaresTypeAlias(decl.target, head))) return { kind: "external", name, established: false };
     for (const decl of scope.wildcards) {
-      const resolved = this.typeAt(`${decl.target}${separator}${name}`);
+      const resolved = this.typeAt(`${decl.target}${separator}${name}`, from);
       if (resolved?.kind === "inset") return { ...resolved, byWildcard: true };
     }
     for (const decl of scope.staticWildcards) {
-      const resolved = this.typeAt(`${decl.target}.${name}`);
+      const resolved = this.typeAt(`${decl.target}.${name}`, from);
       if (resolved?.kind === "inset") return { ...resolved, byWildcard: true };
     }
     if (separator === ".") {
-      const qualified = this.typeAt(name);
+      const qualified = this.typeAt(name, from);
       if (qualified !== undefined) return qualified;
     }
     return external ?? { kind: "external", name, established: false };

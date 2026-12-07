@@ -7,6 +7,8 @@
  */
 import type { AccessLevel, ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
 import { localTypeName } from "../common/local-names.js";
+import { UNREADABLE_PARAMETER } from "../common/overloads.js";
+import { isPlatformType } from "../common/platform-types.js";
 import { annotationsOf } from "./annotations.js";
 import { readHeritage } from "./heritage.js";
 import { declareVariable, type JavaState, type TypeScope } from "./state.js";
@@ -84,7 +86,7 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   const local = parent !== undefined && (!MEMBER_CONTAINERS.has(state.kinds[depth - 1] ?? "") || state.anonymousDepth > 0);
   const qualifiedName =
     local
-      ? localTypeName(state.localCounts, `${state.currentBody?.caller ?? `${parent.qualifiedName}.$init`}()`, name)
+      ? localTypeName(state.localCounts, `${state.currentBody?.caller ?? `${parent.qualifiedName}.$init`}(${state.path})`, name)
       : parent !== undefined
         ? `${parent.qualifiedName}.${name}`
         : state.namespace === ""
@@ -103,6 +105,8 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
     span: spanOf(node),
     ...(implicitMembers === undefined || implicitMembers.length === 0 ? {} : { implicitMembers }),
     ...(local ? { visible: [node.startIndex, state.ends[depth - 1] ?? node.endIndex] as const } : {}),
+    // The access of a member type decides whether a subclass inherits it (JLS 8.5): private, package access, protected, or public.
+    ...(parent === undefined || local ? {} : memberTypeAccess(cursor, parent.isInterface)),
     // A type declared in an anonymous class body is reached from there past the anonymous object and its supertypes.
     ...(state.anonymousDepth > 0 ? { outerScope: "anonymous" as const } : {}),
   };
@@ -120,6 +124,14 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
 }
 
 /**
+ * The erasure that a bound written as `written` stands for: a `java.lang` type is written in full (JLS 4.6). Any other name stays as
+ * written for the caller, which replaces a type variable of the list by its own erasure and reads anything else as `?`.
+ */
+function erasureOfBound(written: string): string {
+  return isPlatformType("java", written) ? `java.lang.${written}` : written;
+}
+
+/**
  * The type variables a `type_parameters` node declares, each with its erasure: the erasure of the leftmost bound, `Object` when it has none
  * (JLS 4.6). A bound that is a type variable of the same list has its erasure.
  */
@@ -133,17 +145,23 @@ function typeVariablesOf(node: TreeNodeLike | null, outer: ReadonlyMap<string, s
     if (parameter?.type !== "type_parameter") continue;
     const name = textOf(parameter.child(0));
     if (name === undefined) continue;
-    let bound = "Object";
+    // The erasure is a type, written in full so that no scope can bind the name again (JLS 4.6): `java.lang.Object` when there is no bound.
+    let bound = "java.lang.Object";
     for (let at = 1; at < Math.min(parameter.childCount, 4); at += 1) {
       const part = parameter.child(at);
       if (part?.type !== "type_bound") continue;
       const first = Array.from({ length: Math.min(part.childCount, 4) }, (_unused, k) => part.child(k)).find((child) => child !== null && child.isNamed);
       const text = first === undefined || first === null ? undefined : compactText(first);
-      if (text !== undefined) bound = stripTypeArguments(text);
+      if (text !== undefined) bound = erasureOfBound(stripTypeArguments(text));
     }
     bounds.set(name, bound);
   }
-  for (const [name, bound] of bounds) found.set(name, bounds.get(bound) ?? outer.get(bound) ?? bound);
+  // What is left that is not a type of `java.lang` is a name that the scope of a member would bind again (the header of a class is
+  // outside its body, JLS 6.3), so it is not read: `?` equals nothing, and the member is a rival.
+  for (const [name, bound] of bounds) {
+    const erasure = bounds.get(bound) ?? outer.get(bound) ?? bound;
+    found.set(name, erasure.startsWith("java.lang.") || erasure === UNREADABLE_PARAMETER ? erasure : UNREADABLE_PARAMETER);
+  }
   return found;
 }
 
@@ -251,6 +269,12 @@ function modifiersOf(cursor: TreeCursorLike, inInterface: boolean): { readonly a
     return false;
   });
   return { access, isStatic };
+}
+
+/** The `access` field of the symbol of a member type: absent for a public one, and for any member of an interface (JLS 9.5). */
+function memberTypeAccess(cursor: TreeCursorLike, inInterface: boolean): { readonly access?: AccessLevel } {
+  const { access } = modifiersOf(cursor, inInterface);
+  return access === undefined ? {} : { access };
 }
 
 /**

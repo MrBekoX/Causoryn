@@ -86,6 +86,14 @@ export interface SymbolDecl {
   readonly access?: AccessLevel;
   /** True for a Java method declared `static` (a static method of an interface is not inherited) and for a PHP `static` method (which has no `$this`). */
   readonly isStatic?: true;
+  /**
+   * PHP only: true for an abstract class, and for a method that has no body (an abstract method, a method of an interface). The method
+   * cannot be called with `::` (Zend `zend_std_get_static_method` throws `Cannot call abstract method`), and the class cannot be instantiated
+   * (Zend `object_init_ex` throws `Cannot instantiate abstract class`).
+   */
+  readonly isAbstract?: true;
+  /** PHP only: true for an enum, which cannot be instantiated with `new` (Zend `object_init_ex`: `Cannot instantiate enum`). */
+  readonly isEnum?: true;
   /** True for a PHP trait. The methods of a trait run in the class scope of the class that uses it, so the scope of code in a trait is not the trait itself (manual, Traits). */
   readonly trait?: true;
   /** True for a Kotlin `inner` class: its instances hold an instance of the outer class, which is an implicit receiver in its body. */

@@ -47,7 +47,7 @@ describe("Java sweep: constructs that bind a name or a receiver", () => {
   });
 
   it("local class: the captured enclosing instance gives the members of the enclosing class", async () => {
-    expect(await from("p.A.anon().Local.run")).toEqual(["p.A.anon().Local.run -> p.A.bar verified", "p.A.anon().Local.run -> p.A.foo verified"]);
+    expect(await from("p.A.anon(p/A.java).Local.run")).toEqual(["p.A.anon(p/A.java).Local.run -> p.A.bar verified", "p.A.anon(p/A.java).Local.run -> p.A.foo verified"]);
   });
 
   it("static nested class: a static member of the enclosing class is reachable", async () => {

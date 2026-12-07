@@ -7,7 +7,7 @@ import { MAX_HERITAGE_HOPS, MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import { boundedName } from "../names.js";
 import type { HeritageDecl, OutlineFile } from "../types.js";
 import { MemberAccess } from "./access.js";
-import { INCOMPLETE_REASON, edgeFact, externalRef } from "./edge-fact.js";
+import { INCOMPLETE_REASON, TYPE_NAME_REASON, edgeFact, externalRef } from "./edge-fact.js";
 import { sameSignature, implicitRival } from "./overloads.js";
 import { OrderedSearch, compareEntries, type Collect, type LookupOrder } from "./lookup-order.js";
 import { entryKey, NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
@@ -129,6 +129,39 @@ export class Hierarchy {
   constructor(private readonly index: SymbolIndex) {
     this.ordered = new OrderedSearch((entry) => this.supertypesOf(entry));
     this.access = new MemberAccess(index, (entry) => this.supertypesOf(entry).traits);
+    index.useInheritedTypes((outer, name) => this.memberTypes(outer, name));
+  }
+
+  /** The classes whose inherited member types are being collected: the heritage of one of them is not in the scope of its own members (JLS 6.3), so a name read there skips them. */
+  private readonly collecting = new Set<string>();
+
+  /**
+   * Java: the member types named `name` that the class or interface `outer` inherits from its supertypes (JLS 8.5): the non-private member
+   * types of the nearest supertypes that have one (a package-access one only within its package; the member types of an interface are
+   * public), and `open` when a supertype outside the request may declare one as well, which would hide or clash with these. The search
+   * never meets a member type that `outer` declares itself, which hides every inherited one (JLS 8.5).
+   */
+  memberTypes(outer: SymbolEntry, name: string): { readonly found: readonly SymbolEntry[]; readonly open: boolean } {
+    const key = entryKey(outer);
+    if (this.collecting.has(key)) return { found: [], open: false };
+    this.collecting.add(key);
+    try {
+      const found: SymbolEntry[] = [];
+      const namespace = this.index.namespaceOf(outer);
+      for (const level of this.levels(outer, false)) {
+        for (const type of level) {
+          for (const member of this.index.lookupTypes(`${type.symbol.qualifiedName}.${name}`)) {
+            const access = member.symbol.access;
+            if (access === "private" || (access === "package" && this.index.namespaceOf(member) !== namespace)) continue;
+            found.push(member);
+          }
+        }
+        if (found.length > 0) break;
+      }
+      return { found, open: this.hasOpenChain(outer) };
+    } finally {
+      this.collecting.delete(key);
+    }
   }
 
   private heritageOf(file: OutlineFile, owner: string): readonly HeritageDecl[] {
@@ -171,7 +204,7 @@ export class Hierarchy {
       const role = decl.trait === true ? "trait" : decl.edge === "INHERITS" && entry.symbol.kind === "Class" ? "parent" : decl.edge === "AUTO" ? "either" : "interface";
       if (resolved.kind === "inset") {
         if (resolved.entry !== entry && !inset.includes(resolved.entry)) inset.push(resolved.entry);
-        const unproven = incomplete && resolved.byWildcard === true;
+        const unproven = (incomplete && resolved.byWildcard === true) || resolved.open === true;
         if (resolved.byWildcard === true) wildcard = true;
         const target = resolved.entry;
         const asParent = role === "parent" || (role === "either" && target.symbol.kind === "Class");
@@ -488,20 +521,31 @@ export class Hierarchy {
   }
 
   /**
-   * PHP: whether code in `from` may run the constructor `member`. A private constructor is reached from code whose class scope is
-   * the class that declares it, or that uses the trait that declares it, and never from the global scope or from another class,
-   * a subclass included; a protected one from code whose class scope is in the same hierarchy as the declaring class (manual,
-   * Classes and Objects, Visibility; `zend_std_get_constructor`). `from` undefined asks for membership only.
+   * PHP: whether code in `from` may run the constructor `member` of the type `start` (the class that is created, or the parent that
+   * `parent::__construct()` names). A private constructor is reached from code whose class scope is the class that owns it, and never
+   * from the global scope or from another class, a subclass included; a protected one from code whose class scope is in the same
+   * hierarchy as that class (manual, Classes and Objects, Visibility; Constructors; `zend_std_get_constructor`). A constructor that a
+   * trait declares is copied into each class that uses the trait and the copy belongs to that class (Zend `zend_fixup_trait_method`:
+   * the method is cloned with the using class as its scope), so the owner is the nearest class of the chain of `start` that uses the
+   * trait, not the trait and not another class that uses the same trait. `from` undefined asks for membership only.
    */
-  private constructorReaches(member: SymbolEntry, from: SymbolEntry | undefined): boolean {
+  private constructorReaches(member: SymbolEntry, from: SymbolEntry | undefined, start: SymbolEntry): boolean {
     const access = member.symbol.access;
     if (from === undefined || (access !== "private" && access !== "protected")) return true;
     const scope = this.index.enclosingTypes(from)[0];
-    const owner = member.symbol.parent === undefined ? undefined : this.index.entryOf(member.file.path, member.symbol.parent);
-    if (scope === undefined || owner === undefined) return false;
-    if (access === "private") return this.access.reaches(member.symbol, owner, scope, from);
+    const declaring = member.symbol.parent === undefined ? undefined : this.index.entryOf(member.file.path, member.symbol.parent);
+    if (scope === undefined || declaring === undefined) return false;
+    // Code in a trait runs in the class scope of the class that uses it, which the trait does not tell: the call site caps what depends on it.
+    if (scope.symbol.trait === true) return true;
+    const owner = declaring.symbol.trait === true ? (this.copyHolder(declaring, start) ?? declaring) : declaring;
+    if (access === "private") return entryKey(scope) === entryKey(owner);
     const related = (low: SymbolEntry, high: SymbolEntry): boolean => this.levels(low, true).some((level) => level.some((entry) => entryKey(entry) === entryKey(high)));
     return related(scope, owner) || related(owner, scope);
+  }
+
+  /** The nearest class of the chain of `start` (itself first) that uses the trait `trait`, directly or through other traits: the class that holds the copy of the trait's methods. */
+  private copyHolder(trait: SymbolEntry, start: SymbolEntry): SymbolEntry | undefined {
+    return [start, ...this.superclassesOf(start)].find((type) => this.access.phpOwn(trait, type));
   }
 
   private constructorsOf(types: readonly SymbolEntry[]): SymbolEntry[] {
@@ -525,7 +569,7 @@ export class Hierarchy {
     const hit = this.ordered.find("php", start, true, collect);
     if (hit === undefined) return NO_CONSTRUCTORS;
     const accepted = hit.filter((member) => this.index.acceptsConstructor(member.symbol, callArity));
-    const reached = accepted.filter((member) => this.constructorReaches(member, from));
+    const reached = accepted.filter((member) => this.constructorReaches(member, from, start));
     const reach = this.reachOf(start, true, hit, collect, callArity);
     return { declared: true, matching: selectFirst(reached), reach, ...(accepted.length > 0 && reached.length === 0 ? { unreachable: true as const } : {}) };
   }
@@ -561,7 +605,7 @@ export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder):
         const kind = decl.edge === "AUTO" ? (isInterface ? "IMPLEMENTS" : "INHERITS") : decl.edge;
         const guessed = decl.heuristic === true || (decl.edge === "AUTO" && !isInterface);
         // A name bound through a wildcard import is the nearest only if no file that was not analyzed declares it nearer.
-        const unproven = index.settings.incomplete === true && resolved.byWildcard === true;
+        const unproven = (index.settings.incomplete === true && resolved.byWildcard === true) || resolved.open === true;
         const to = index.refOf(target);
         builder.addEdge(
           edgeFact(kind, from, to, guessed || unproven ? "heuristic" : "verified", position, "declared supertype found in the request", {
@@ -570,7 +614,9 @@ export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder):
                   ambiguity: {
                     candidates: [target.symbol.qualifiedName],
                     reason: !guessed
-                      ? INCOMPLETE_REASON
+                      ? resolved.open === true
+                        ? TYPE_NAME_REASON
+                        : INCOMPLETE_REASON
                       : decl.heuristic === true
                         ? "the clause is only a delegation, not proof of the relation"
                         : "a bare supertype is assumed to be a class because the target is not an interface",

@@ -72,6 +72,8 @@ export function declareVariable(map: Map<string, string | undefined>, name: stri
 
 /** The state of one file's walk. */
 export class JavaState {
+  /** The relative path of the file: it names the holder of a local type, so files of one class name in other modules do not share local types. */
+  constructor(readonly path: string = "") {}
   namespace = "";
   readonly symbols: SymbolRecord[] = [];
   readonly members: MemberRecord[] = [];

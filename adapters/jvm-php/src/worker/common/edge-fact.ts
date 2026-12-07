@@ -47,6 +47,14 @@ export const RECEIVER_REASON =
 export const INTERNAL_REASON =
   "an internal declaration may belong to another module and be invisible here, and another declaration of this name could then bind the call";
 
+/** Why a Kotlin call is capped when the source set of the declaration cannot be compared with the caller's and another declaration could bind the call instead. */
+export const SOURCE_SET_REASON =
+  "the declaration may belong to a source set or a module that the compilation of the caller does not see (the layout of the paths does not tell), and another declaration of this name could then bind the call";
+
+/** Why a call or a supertype is capped when a type name may be hidden by a member type that a supertype outside the request declares. */
+export const TYPE_NAME_REASON =
+  "a supertype of an enclosing class lies outside the request and may declare a member type of this name, which would hide the type found";
+
 /** Why a call is capped when another import of the same rung has a target, or a supertype of it, that the request does not declare. */
 export const UNSEEN_IMPORT_REASON = "an import whose target, or one of whose supertypes, is outside the request may supply this name";
 
@@ -108,3 +116,20 @@ export function edgeFact(
 export function externalRef(name: string): NodeRef {
   return { kind: "UnknownExternal", qualifiedName: boundedName(name) };
 }
+
+/** Why a Kotlin or Java call that a doubt keeps from being proven is `heuristic`, by the doubt (see `boundByDoubt` in `resolve-calls.ts`). */
+export const DOUBT_REASONS = {
+  several: SEVERAL_REASON,
+  open: OPEN_CHAIN_REASON,
+  adapted: ADAPTATION_REASON,
+  extension: EXTENSION_REASON,
+  implicit: IMPLICIT_MEMBER_REASON,
+  implicitDeclaration: IMPLICIT_DECLARATION_REASON,
+  local: LOCAL_REASON,
+  property: PROPERTY_REASON,
+  receiver: RECEIVER_REASON,
+  internal: INTERNAL_REASON,
+  sourceSet: SOURCE_SET_REASON,
+  typeName: TYPE_NAME_REASON,
+  unseen: UNSEEN_IMPORT_REASON,
+} as const;

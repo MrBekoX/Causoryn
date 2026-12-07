@@ -171,9 +171,14 @@ describe("Kotlin: an extension on a nearer receiver is tried before a member of 
     expect(calls(await kt(one(source), { incomplete: true }), "p.C.run")).toEqual(["Method:p.C.run -> Method:p.C.foo [verified]"]);
   });
 
-  it("keeps a member of the first receiver verified, because a member beats an extension on the same receiver", async () => {
-    const source = "package p\nclass C {\n  fun foo() {}\n  fun run(block: () -> Unit) {}\n  fun go() {\n    foo()\n    run { }\n  }\n}\nfun C.foo() {}\n";
-    expect(calls(await kt(one(source)), "p.C.go")).toEqual(["Method:p.C.go -> Method:p.C.foo [verified]", "Method:p.C.go -> Method:p.C.run [verified]"]);
+  it("keeps a member of the first receiver verified when the call has no argument, because a member beats an extension on the same receiver", async () => {
+    const source = "package p\nclass C {\n  fun foo() {}\n  fun go() {\n    foo()\n  }\n}\nfun C.foo() {}\n";
+    expect(calls(await kt(one(source)), "p.C.go")).toEqual(["Method:p.C.go -> Method:p.C.foo [verified]"]);
+  });
+
+  it("caps a member of the first receiver that takes an argument when an extension of the name and count may take the argument types", async () => {
+    const source = "package p\nclass C {\n  fun run(block: () -> Unit) {}\n  fun go() {\n    run { }\n  }\n}\n";
+    expect(calls(await kt(one(source)), "p.C.go")).toEqual(["Method:p.C.go -> Method:p.C.run [heuristic]"]);
   });
 
   it("proves a member of an outer class when no extension of the name exists", async () => {
@@ -315,17 +320,17 @@ const INTERNAL =
 describe("Kotlin: a local class keeps the enclosing instance as an implicit receiver", () => {
   it("binds the member of the outer class through the captured instance, not the function of the package", async () => {
     const source = "package p\nfun foo() = 0\nclass Outer {\n  fun foo() = 1\n  fun make(): Any {\n    class Local {\n      fun run() = foo()\n    }\n    return Local()\n  }\n}\n";
-    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.Outer.make().Local.run")).toEqual(extra.incomplete === true ? ["Method:p.Outer.make().Local.run -> Method:p.Outer.foo [heuristic]"] : ["Method:p.Outer.make().Local.run -> Method:p.Outer.foo [verified]"]);
+    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.Outer.make(src/main/kotlin/p/A.kt).Local.run")).toEqual(extra.incomplete === true ? ["Method:p.Outer.make(src/main/kotlin/p/A.kt).Local.run -> Method:p.Outer.foo [heuristic]"] : ["Method:p.Outer.make(src/main/kotlin/p/A.kt).Local.run -> Method:p.Outer.foo [verified]"]);
   });
 
   it("keeps the inner class and its outer class as receivers of a local class declared in a method of the inner class", async () => {
     const source = "package p\nfun foo() = 0\nclass Outer {\n  fun foo() = 1\n  inner class In {\n    fun make(): Any {\n      class Local {\n        fun run() = foo()\n      }\n      return Local()\n    }\n  }\n}\n";
-    expect(calls(await kt(one(source)), "p.Outer.In.make().Local.run")).toEqual(["Method:p.Outer.In.make().Local.run -> Method:p.Outer.foo [verified]"]);
+    expect(calls(await kt(one(source)), "p.Outer.In.make(src/main/kotlin/p/A.kt).Local.run")).toEqual(["Method:p.Outer.In.make(src/main/kotlin/p/A.kt).Local.run -> Method:p.Outer.foo [verified]"]);
   });
 
   it("leaves a call unresolved when the local class and its outer class have no such member", async () => {
     const source = "package p\nclass Outer {\n  fun make(): Any {\n    class Local {\n      fun run() = foo()\n    }\n    return Local()\n  }\n}\n";
-    expect(calls(await kt(one(source)), "p.Outer.make().Local.run")).toEqual(["Method:p.Outer.make().Local.run -> UnknownExternal:foo [unresolved]"]);
+    expect(calls(await kt(one(source)), "p.Outer.make(src/main/kotlin/p/A.kt).Local.run")).toEqual(["Method:p.Outer.make(src/main/kotlin/p/A.kt).Local.run -> UnknownExternal:foo [unresolved]"]);
   });
 
   it("does not give a nested class the outer instance, although a local class has it", async () => {
@@ -358,7 +363,7 @@ describe("Kotlin: the receiver of an extension is the nearest implicit receiver"
   it("puts the receiver of a member extension before the dispatch receiver, and the dispatch receiver after it", async () => {
     const source =
       "package p\nclass C {\n  fun foo() {}\n}\nclass K {\n  fun foo() {}\n  fun bar() {}\n  fun C.ext() {\n    foo()\n    bar()\n  }\n}\n";
-    expect(calls(await kt(one(source)), "p.K.ext")).toEqual(["Method:p.K.ext -> Method:p.C.foo [verified]", "Method:p.K.ext -> Method:p.K.bar [verified]"]);
+    expect(calls(await kt(one(source)), "p.K.C.ext")).toEqual(["Method:p.K.C.ext -> Method:p.C.foo [verified]", "Method:p.K.C.ext -> Method:p.K.bar [verified]"]);
   });
 
   it("does not take a member extension for a plain member of its class, whose receiver is not available in the class", async () => {

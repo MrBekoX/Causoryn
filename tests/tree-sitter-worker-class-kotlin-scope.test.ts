@@ -37,7 +37,7 @@ describe("Kotlin scope chain: a local class keeps the receivers between it and i
   it("inside a lambda with a receiver, the outer type's member is capped (with(h) { class Local })", async () => {
     const source = "package p\nclass Helper {\n  fun foo(): Int { return 2 }\n}\nclass Outer {\n  fun foo(): Int { return 1 }\n  fun make(h: Helper) {\n    with(h) {\n      class Local {\n        fun run() { foo() }\n      }\n      Local()\n    }\n  }\n}\n";
     const response = await kt(source);
-    expect(from(response, "Local.run")).toEqual(["Method:p.Outer.make().Local.run -> Method:p.Outer.foo [heuristic]"]);
+    expect(from(response, "Local.run")).toEqual(["Method:p.Outer.make(src/main/kotlin/p/A.kt).Local.run -> Method:p.Outer.foo [heuristic]"]);
     expect(reasons(response)).toContain(LAMBDA);
   });
 
@@ -51,7 +51,7 @@ describe("Kotlin scope chain: a local class keeps the receivers between it and i
 
   it("control: in a plain function body the outer type's member stays verified", async () => {
     const source = "package p\nclass Outer {\n  fun foo() {}\n  fun make() {\n    class Local {\n      fun run() { foo() }\n    }\n  }\n}\n";
-    expect(from(await kt(source), "Local.run")).toEqual(["Method:p.Outer.make().Local.run -> Method:p.Outer.foo [verified]"]);
+    expect(from(await kt(source), "Local.run")).toEqual(["Method:p.Outer.make(src/main/kotlin/p/A.kt).Local.run -> Method:p.Outer.foo [verified]"]);
   });
 
   it("inside an apply lambda in a property initializer, the outer member is capped", async () => {
@@ -77,7 +77,7 @@ describe("Kotlin scope chain: a local class keeps the receivers between it and i
 
   it("a member of the local class itself is not capped by the gap behind it", async () => {
     const source = "package p\nclass Helper\nclass Outer {\n  fun make(h: Helper) {\n    with(h) {\n      class Local {\n        fun a() {}\n        fun run() { a() }\n      }\n    }\n  }\n}\n";
-    expect(from(await kt(source), "Local.run")).toEqual(["Method:p.Outer.make().Local.run -> Method:p.Outer.make().Local.a [verified]"]);
+    expect(from(await kt(source), "Local.run")).toEqual(["Method:p.Outer.make(src/main/kotlin/p/A.kt).Local.run -> Method:p.Outer.make(src/main/kotlin/p/A.kt).Local.a [verified]"]);
   });
 });
 
@@ -114,7 +114,7 @@ describe("Kotlin scope chain: an init block is a statement scope", () => {
     const source = "package p\nfun log(m: String) {}\nclass Worker {\n  fun log(m: String) {}\n  init {\n    class L {\n      fun r() { log(\"x\") }\n    }\n    L().r()\n  }\n}\n";
     const response = await kt(source);
     const lines = from(response, "L.r");
-    expect(lines).toEqual(["Method:p.Worker.Worker().L.r -> Method:p.Worker.log [verified]"]);
+    expect(lines).toEqual(["Method:p.Worker.Worker(src/main/kotlin/p/A.kt).L.r -> Method:p.Worker.log [verified]"]);
   });
 
   it("a local function declared in init is not a member: run() binds the top-level function", async () => {
@@ -141,7 +141,7 @@ describe("Kotlin scope chain: a local type is visible in its own block only", ()
     const source = "package p\nclass Local\nclass Outer {\n  fun a(): Any {\n    class Local\n    return Local()\n  }\n  fun b() { Local() }\n}\n";
     const response = await kt(source);
     expect(from(response, "Outer.b")).toEqual(["Method:p.Outer.b -> Class:p.Local [verified]"]);
-    expect(from(response, "Outer.a")).toEqual(["Method:p.Outer.a -> Class:p.Outer.a().Local [verified]"]);
+    expect(from(response, "Outer.a")).toEqual(["Method:p.Outer.a -> Class:p.Outer.a(src/main/kotlin/p/A.kt).Local [verified]"]);
   });
 
   it("a local class does not hide a star-imported class from another function", async () => {
@@ -151,36 +151,36 @@ describe("Kotlin scope chain: a local type is visible in its own block only", ()
     ];
     const response = await kotlin.analyze(files);
     expect(from(response, "p.b")).toEqual(["Function:p.b -> Class:q.Local [verified]"]);
-    expect(from(response, "p.a")).toEqual(["Function:p.a -> Class:p.a(A.kt).Local [verified]"]);
+    expect(from(response, "p.a")).toEqual(["Function:p.a -> Class:p.a(src/main/kotlin/p/A.kt).Local [verified]"]);
   });
 
   it("two functions that declare a local class of the same name each reach their own", async () => {
     const source = "package p\nfun a(): Any {\n  class Local\n  return Local()\n}\nfun b(): Any {\n  class Local\n  return Local()\n}\n";
     const response = await kt(source);
-    expect(from(response, "p.a")).toEqual(["Function:p.a -> Class:p.a(A.kt).Local [verified]"]);
-    expect(from(response, "p.b")).toEqual(["Function:p.b -> Class:p.b(A.kt).Local [verified]"]);
+    expect(from(response, "p.a")).toEqual(["Function:p.a -> Class:p.a(src/main/kotlin/p/A.kt).Local [verified]"]);
+    expect(from(response, "p.b")).toEqual(["Function:p.b -> Class:p.b(src/main/kotlin/p/A.kt).Local [verified]"]);
   });
 
   it("a local class is not visible after its block ends", async () => {
     const source = "package p\nclass Local\nfun a(x: Boolean) {\n  if (x) {\n    class Local\n    Local()\n  }\n  Local()\n}\n";
     const lines = from(await kt(source), "p.a");
-    expect(lines).toEqual(["Function:p.a -> Class:p.Local [verified]", "Function:p.a -> Class:p.a(A.kt).Local [verified]"]);
+    expect(lines).toEqual(["Function:p.a -> Class:p.Local [verified]", "Function:p.a -> Class:p.a(src/main/kotlin/p/A.kt).Local [verified]"]);
   });
 
   it("a local class is not visible before its declaration", async () => {
     const source = "package p\nclass Local\nfun a() {\n  Local()\n  class Local\n  Local()\n}\n";
-    expect(from(await kt(source), "p.a")).toEqual(["Function:p.a -> Class:p.Local [verified]", "Function:p.a -> Class:p.a(A.kt).Local [verified]"]);
+    expect(from(await kt(source), "p.a")).toEqual(["Function:p.a -> Class:p.Local [verified]", "Function:p.a -> Class:p.a(src/main/kotlin/p/A.kt).Local [verified]"]);
   });
 
   it("a local class sees itself inside its own body", async () => {
     const source = "package p\nfun a() {\n  class Local {\n    fun mk(): Any { return Local() }\n  }\n}\n";
-    expect(from(await kt(source), "Local.mk")).toEqual(["Method:p.a(A.kt).Local.mk -> Class:p.a(A.kt).Local [verified]"]);
+    expect(from(await kt(source), "Local.mk")).toEqual(["Method:p.a(src/main/kotlin/p/A.kt).Local.mk -> Class:p.a(src/main/kotlin/p/A.kt).Local [verified]"]);
   });
 
   it("a local class declared in a lambda is visible in that lambda only", async () => {
     const source = "package p\nclass Local\nfun a() {\n  run {\n    class Local\n    Local()\n  }\n  Local()\n}\n";
     const lines = from(await kt(source), "p.a").filter((line) => line.includes("Local"));
-    expect(lines).toEqual(["Function:p.a -> Class:p.Local [verified]", "Function:p.a -> Class:p.a(A.kt).Local [verified]"]);
+    expect(lines).toEqual(["Function:p.a -> Class:p.Local [verified]", "Function:p.a -> Class:p.a(src/main/kotlin/p/A.kt).Local [verified]"]);
   });
 
   it("a static receiver named like a local class in another function is not the local class", async () => {
