@@ -196,8 +196,9 @@ const LAMBDA_FRAMES: ReadonlySet<string> = new Set(["scope", "suite", "test"]);
 /**
  * Where the names of the enclosing type may be bound by something the syntax does not show. An object
  * expression is `anonymous`; any lambda is `lambda` (a trailing lambda such as `with(x) { }`, `apply`
- * or `buildString` may have a receiver, and the syntax cannot tell). A member or a named type ends
- * the search: its own names are the ones in force.
+ * or `buildString` may have a receiver, and the syntax cannot tell); the body of a local extension
+ * function has a `receiver` that is not read. A member or a named type ends the search: its own names
+ * are the ones in force.
  */
 function memberScopeOf(state: KotlinState, frame: Frame | undefined): MemberScope | undefined {
   const open: Frame[] = [];
@@ -218,9 +219,20 @@ function memberScopeOf(state: KotlinState, frame: Frame | undefined): MemberScop
     if (current === undefined) continue;
     if (current.kind === "anonymous") inherited = "anonymous";
     else if (inherited !== "anonymous" && LAMBDA_FRAMES.has(current.kind) && state.kinds[current.depth] === "lambda_literal") inherited = "lambda";
+    else if (current.hidden && inherited === undefined) inherited = "receiver";
     SCOPE_OF_FRAME.set(current, inherited);
   }
   return inherited;
+}
+
+/**
+ * What lies between a type declared here and the type that holds it: the scope that may bind a name before the holder (see
+ * `SymbolDecl.outerScope`). The frames of the code that declares it say which, and so does the extension function that holds it.
+ */
+export function outerScopeOf(state: KotlinState): "anonymous" | "lambda" | "receiver" | undefined {
+  const scope = memberScopeOf(state, state.top);
+  if (scope === "anonymous" || scope === "lambda" || scope === "receiver") return scope;
+  return state.top?.extension === true ? "receiver" : undefined;
 }
 
 /**
@@ -247,11 +259,12 @@ function isLocalName(frame: Frame | undefined, name: string): boolean {
   return false;
 }
 
-function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: RawReceiver): PendingCall {
+function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: RawReceiver, at: number): PendingCall {
   // A call in a part the parser could not read may sit in a declaration whose type or receiver is missing or misplaced.
-  const memberScope = memberScopeOf(state, state.top) ?? (state.damaged.length > 0 ? ("damaged" as const) : undefined);
+  // A declaration that a `context(...)` call precedes has implicit receivers that are not read.
+  const memberScope = memberScopeOf(state, state.top) ?? (state.contextual.length > 0 ? ("receiver" as const) : undefined) ?? (state.damaged.length > 0 ? ("damaged" as const) : undefined);
   const local = raw.kind === "ready" && raw.receiver.kind === "none" && isLocalName(state.top, site.name);
-  const marked = { ...site, ...(memberScope === undefined ? {} : { memberScope }), ...(local ? { local: true as const } : {}) };
+  const marked = { ...site, at, ...(memberScope === undefined ? {} : { memberScope }), ...(local ? { local: true as const } : {}) };
   return { site: marked, raw, frame: state.top, type: state.currentType };
 }
 
@@ -264,7 +277,7 @@ function emitSite(state: KotlinState, shape: CallShape, extraLambdas: number): v
   if (head.type === "identifier") {
     const name = nameOf(head) ?? head.text;
     const form = looksLikeType(name) ? "construct" : "call";
-    state.calls.push(pendingCall(state, { caller, form, name, arity, text: name, ...span }, { kind: "ready", receiver: { kind: "none" } }));
+    state.calls.push(pendingCall(state, { caller, form, name, arity, text: name, ...span }, { kind: "ready", receiver: { kind: "none" } }, node.startIndex));
     return;
   }
   if (head.type !== "navigation_expression") return;
@@ -277,11 +290,11 @@ function emitSite(state: KotlinState, shape: CallShape, extraLambdas: number): v
   if (looksLikeType(name)) {
     const chain = chainOf(head);
     if (chain !== undefined) {
-      state.calls.push(pendingCall(state, { caller, form: "construct", name: chain.join("."), arity, text, ...span }, { kind: "ready", receiver: { kind: "none" } }));
+      state.calls.push(pendingCall(state, { caller, form: "construct", name: chain.join("."), arity, text, ...span }, { kind: "ready", receiver: { kind: "none" } }, node.startIndex));
       return;
     }
   }
-  state.calls.push(pendingCall(state, { caller, form: "call", name, arity, text, ...span }, rawReceiver(parts[0])));
+  state.calls.push(pendingCall(state, { caller, form: "call", name, arity, text, ...span }, rawReceiver(parts[0]), node.startIndex));
 }
 
 /** `this(...)` and `super(...)` of a secondary constructor. */
@@ -296,6 +309,7 @@ export function handleDelegationCall(state: KotlinState, node: TreeNodeLike): vo
       state,
       { caller, form: "construct", name: keyword.type, arity: countArguments(args, 0), text: `${keyword.type}(...)`, line: startLine(node), endLine: Math.max(startLine(node), endLine(node)) },
       { kind: "ready", receiver },
+      node.startIndex,
     ),
   );
 }

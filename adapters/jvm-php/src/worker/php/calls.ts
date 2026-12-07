@@ -85,6 +85,22 @@ function receiverOfObject(state: PhpState, object: TreeNodeLike): Pending {
   return { receiver: { kind: "unknown" } };
 }
 
+/**
+ * What may make the class scope of a call differ from the class that holds the code. A closure may be bound
+ * to another object and class scope (`Closure::bind`, `bindTo`, `call`), so `$this`, `self`, `parent`, `new
+ * self` and `new static` in it are not proven to be the enclosing class, and neither is the access to a
+ * private or protected method that a `Name::` or `$object->` call depends on. Inside an anonymous class the
+ * class scope is the anonymous class, which has no access to the private members of the enclosing class and
+ * no `$this` of it. A call in a part of the file the parser could not read is capped whatever its form is.
+ */
+function scopeOf(state: PhpState, form: "call" | "construct", pending: Pending): Pick<CallSite, "memberScope"> {
+  const kind = pending.receiver.kind;
+  const named = kind === "type" || kind === "typed" || form === "construct";
+  if (state.closures > 0 && (named || kind === "self" || kind === "super" || pending.relative === true)) return { memberScope: "closure" };
+  if (state.anonymous > 0 && named) return { memberScope: "anonymous" };
+  return state.damaged.length > 0 ? { memberScope: "damaged" } : {};
+}
+
 function push(state: PhpState, caller: string, node: TreeNodeLike, form: "call" | "construct", name: string, pending: Pending, arity: number, text: string): void {
   // A function that calls one target thousands of times adds one edge, but every call site is evidence
   // the response has to carry; the repeats beyond a bound are dropped and the file says so once.
@@ -98,8 +114,6 @@ function push(state: PhpState, caller: string, node: TreeNodeLike, form: "call" 
     return;
   }
   state.callCounts.set(key, seen + 1);
-  // A closure may be bound to another object and class scope (`Closure::bind`, `bindTo`, `call`), so `$this`, `self` and `parent` in it are not proven to be the enclosing class.
-  const rebindable = state.closures > 0 && (pending.receiver.kind === "self" || pending.receiver.kind === "super" || pending.relative === true);
   const site: CallSite = {
     caller,
     form,
@@ -109,7 +123,8 @@ function push(state: PhpState, caller: string, node: TreeNodeLike, form: "call" 
     text,
     line: node.startPosition.row + 1,
     endLine: node.endPosition.row + 1,
-    ...(rebindable ? { memberScope: "closure" as const } : state.damaged.length > 0 ? { memberScope: "damaged" as const } : {}),
+    ...scopeOf(state, form, pending),
+    ...(pending.relative === true ? { relative: true as const } : {}),
   };
   const index = state.callSites.push(site) - 1;
   const owner = currentNamedClass(state);

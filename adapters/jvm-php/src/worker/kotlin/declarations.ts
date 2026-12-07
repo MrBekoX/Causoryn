@@ -9,8 +9,9 @@
  * symbol (`Type.Type`) when it has a primary constructor or property initializers; secondary
  * constructors merge into the same symbol, as overloads do.
  */
-import type { AccessLevel, SymbolDecl, SourceSpan, TreeNodeLike } from "../types.js";
+import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike } from "../types.js";
 import { annotationsOf } from "./annotations.js";
+import { outerScopeOf } from "./calls.js";
 import { readHeritage } from "./heritage.js";
 import { receiverRouteScope, recordSpringRoutes, springContext } from "./routes.js";
 import { declareVar, type KotlinState, type SymbolDraft, type TypeScope, type Vars } from "./state.js";
@@ -86,27 +87,40 @@ function parametersAsVars(parameters: ParameterList): Vars {
 }
 
 /** The visibility and the `inner` marker of a declaration, read from its modifiers (Kotlin spec, Declarations, Declaration visibility). */
-function modifiersOf(node: TreeNodeLike): { readonly access: AccessLevel | undefined; readonly inner: boolean; readonly enumClass: boolean; readonly dataClass: boolean } {
+function modifiersOf(node: TreeNodeLike): { readonly access: AccessLevel | undefined; readonly inner: boolean; readonly enumClass: boolean; readonly dataClass: boolean; readonly annotationClass: boolean } {
   const list = kidOfType(node, ["modifiers"], 4);
   let access: AccessLevel | undefined;
   let inner = false;
   let enumClass = false;
   let dataClass = false;
+  let annotationClass = false;
   for (const modifier of list === undefined ? [] : kids(list, 16)) {
     if (modifier.type === "class_modifier" && modifier.text === "inner") inner = true;
     else if (modifier.type === "class_modifier" && modifier.text === "enum") enumClass = true;
     else if (modifier.type === "class_modifier" && modifier.text === "data") dataClass = true;
+    else if (modifier.type === "class_modifier" && modifier.text === "annotation") annotationClass = true;
     else if (modifier.type === "visibility_modifier" && (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal")) access = modifier.text;
   }
-  return { access, inner, enumClass, dataClass };
+  return { access, inner, enumClass, dataClass, annotationClass };
 }
 
 /** The members of an enum class that its declaration does not show (Kotlin specification, Declarations, Enum class declaration). */
-const ENUM_IMPLICIT_MEMBERS: readonly string[] = ["values", "valueOf", "entries", "name", "ordinal", "compareTo"];
+const ENUM_IMPLICIT_MEMBERS: readonly ImplicitMember[] = [
+  { name: "values", arity: 0, isStatic: true },
+  { name: "valueOf", arity: 1, isStatic: true },
+  { name: "entries", arity: -1, isStatic: true },
+  { name: "name", arity: -1 },
+  { name: "ordinal", arity: -1 },
+  { name: "compareTo", arity: 1 },
+];
+
+/** The library supertypes of every enum class (`kotlin.Enum`, which is `Comparable` and `java.io.Serializable`) and of every annotation class (`kotlin.Annotation`); see `SymbolDecl.libraryBases`. */
+const ENUM_LIBRARY_BASES: readonly string[] = ["Enum", "Comparable", "Serializable"];
+const ANNOTATION_LIBRARY_BASES: readonly string[] = ["Annotation"];
 
 /** The members of a data class that its declaration does not show: `copy` and one `componentN` per primary-constructor parameter (Kotlin specification, Declarations, Data class declaration). */
-function dataImplicitMembers(parameters: number): readonly string[] {
-  return ["copy", ...Array.from({ length: parameters }, (_unused, at) => `component${String(at + 1)}`)];
+function dataImplicitMembers(parameters: number): readonly ImplicitMember[] {
+  return [{ name: "copy", arity: -1 }, ...Array.from({ length: parameters }, (_unused, at): ImplicitMember => ({ name: `component${String(at + 1)}`, arity: 0, replaceable: true }))];
 }
 
 /** The names of the type parameters of a function (`fun <T> T.f()`). */
@@ -206,7 +220,10 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     state.push({ depth, kind: "anonymous" });
     return;
   }
-  const qualified = outer === undefined ? qualify(state.namespace, name) : `${outer.qualified}.${name}`;
+  // A local type is named by the function that declares it, so that no lookup by name reaches it from outside its block.
+  const local = state.top !== undefined && state.top.kind !== "type";
+  const holder = local ? state.caller() : undefined;
+  const qualified = holder !== undefined ? `${holder}.${name}` : outer === undefined ? qualify(state.namespace, name) : `${outer.qualified}.${name}`;
   const isInterface = node.type === "class_declaration" && hasToken(node, "interface");
   const keyword = node.type === "companion_object" ? "companion" : node.type === "object_declaration" ? "object" : isInterface ? "interface" : "class";
   const heritage = readHeritage(node, qualified, isInterface);
@@ -220,10 +237,10 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const hasProperty = members.some((member) => member.type === "property_declaration");
   const hasConstructor = keyword === "class" && (primary !== undefined || (!hasSecondary && hasProperty));
   const span = spanOf(node);
-  const { access, inner, enumClass, dataClass } = modifiersOf(node);
+  const { access, inner, enumClass, dataClass, annotationClass } = modifiersOf(node);
   const implicitMembers = enumClass ? ENUM_IMPLICIT_MEMBERS : dataClass ? dataImplicitMembers(parameters.entries.length) : undefined;
   const singleton = keyword === "object" || keyword === "companion";
-  const local = state.top !== undefined && state.top.kind !== "type";
+  const outerScope = local ? outerScopeOf(state) : state.contextual[state.contextual.length - 1] === depth ? ("receiver" as const) : undefined;
   recordConstructorProperties(state, qualified, primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4));
   const scope: TypeScope = {
     qualified,
@@ -251,11 +268,12 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       ...optionalAccess(access),
       ...(inner ? { inner: true as const } : {}),
       ...(implicitMembers === undefined ? {} : { implicitMembers }),
+      ...(enumClass ? { libraryBases: ENUM_LIBRARY_BASES } : annotationClass ? { libraryBases: ANNOTATION_LIBRARY_BASES } : {}),
       ...(singleton ? { singleton: true as const } : {}),
       // A class declared in a function or lambda body captures the enclosing instance (Kotlin specification,
-      // Declarations, Classifier declaration), and the receiver of an extension function that holds it.
-      ...(local ? { local: true as const } : {}),
-      ...(local && state.top?.extension === true ? { opaqueReceiver: true as const } : {}),
+      // Declarations, Classifier declaration), and what lies between it and that instance is in `outerScope`.
+      ...(local ? { local: true as const, visible: [node.startIndex, state.ends[depth - 1] ?? node.endIndex] as const } : {}),
+      ...(outerScope === undefined ? {} : { outerScope }),
     },
     body: undefined,
   });
@@ -268,11 +286,21 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   state.push({ depth, kind: "type", vars: scope.fields, type: scope, ...(scope.ctor === undefined ? {} : { body: scope.ctorName }) });
 }
 
-/** The receiver type of an extension function: a type written before the function name. */
+/** The nodes that write a type before the name of a function or property: any of them makes the declaration an extension. */
+const RECEIVER_TYPES: ReadonlySet<string> = new Set(["user_type", "nullable_type", "parenthesized_type", "function_type", "non_nullable_type"]);
+
+/** The receiver the worker keeps for an extension whose receiver type it cannot read (a function type): no declaration of the request has that name, so it is an opaque receiver. */
+const OPAQUE_RECEIVER = "kotlin.Function";
+
+/**
+ * The receiver type of an extension function: a type written before the function name. A receiver the
+ * worker cannot read (a function type, a nullable or parenthesized function type) is still a receiver: the
+ * declaration is an extension, never a plain top-level function.
+ */
 function receiverOf(node: TreeNodeLike, nameNode: TreeNodeLike): string | undefined {
   for (const part of kids(node, 24)) {
     if (part.startIndex >= nameNode.startIndex) return undefined;
-    if (part.type === "user_type" || part.type === "nullable_type") return typeNameOf(part);
+    if (RECEIVER_TYPES.has(part.type)) return typeNameOf(part) ?? OPAQUE_RECEIVER;
   }
   return undefined;
 }
@@ -281,7 +309,7 @@ function receiverOf(node: TreeNodeLike, nameNode: TreeNodeLike): string | undefi
 function extensionReceiver(node: TreeNodeLike, variable: TreeNodeLike): string | undefined {
   for (const part of kids(node, 16)) {
     if (part.startIndex >= variable.startIndex) return undefined;
-    if (part.type === "user_type" || part.type === "nullable_type") return typeNameOf(part);
+    if (RECEIVER_TYPES.has(part.type)) return typeNameOf(part) ?? OPAQUE_RECEIVER;
   }
   return undefined;
 }
@@ -297,8 +325,10 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
   const topLevel = state.frames.length === 0;
   if (name === undefined || nameNode === null || (owner === undefined && !topLevel)) {
     // A local function: its name binds a later call of that name in the scope that declares it, and in its own body.
+    // A local extension function has a receiver, which binds names in its body before the enclosing type; it is not read.
     if (name !== undefined) state.declareLocal(name);
-    state.push({ depth, kind: "scope", vars });
+    const receives = nameNode !== null && receiverOf(node, nameNode) !== undefined;
+    state.push({ depth, kind: "scope", vars, ...(receives ? { hidden: true } : {}) });
     return;
   }
   const receiver = receiverOf(node, nameNode);
@@ -316,6 +346,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
       span,
       arity: parameters.arity,
       minArity: parameters.minArity,
+      parameters: parameters.entries.map((entry) => entry.type ?? "?"),
       ...(parameters.variadic ? { variadic: true } : {}),
       ...optionalAccess(access),
       ...(receiver === undefined ? {} : { receiver, ...(receiver === "Any" || typeParameterNames(node).has(receiver) ? { receiverAny: true as const } : {}) }),

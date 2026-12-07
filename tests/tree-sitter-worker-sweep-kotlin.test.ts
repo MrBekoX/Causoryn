@@ -107,7 +107,7 @@ describe("Kotlin sweep: constructs that bind a name or a receiver", () => {
   it("a local class declared inside an extension function does not prove a call that the extension receiver could bind", async () => {
     const source = "package p\nfun foo() {}\nclass C {\n  fun foo() {}\n}\nfun C.make(): Any {\n  class Local {\n    fun run() = foo()\n  }\n  return Local()\n}\n";
     const response = await kt(source);
-    expect(calls(response, "p.C.make.Local.run").concat(calls(response, "p.Local.run"))).toEqual(["Method:p.Local.run -> Function:p.foo [heuristic]"]);
-    expect(reasons(response)).toEqual(["the receiver of an extension is not a type declared in the request, so its members and its extensions may bind the name before this declaration"]);
+    expect(calls(response, "p.C.make.Local.run")).toEqual(["Method:p.C.make.Local.run -> Function:p.foo [heuristic]"]);
+    expect(reasons(response)).toEqual(["the call is inside a declaration whose receiver the worker does not read (a context receiver, a local extension function, or a class declared in an extension function), and that receiver may bind the name before the enclosing type"]);
   });
 });

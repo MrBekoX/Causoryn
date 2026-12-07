@@ -87,12 +87,12 @@ function renderReceiver(node: TreeNodeLike | null): string {
   return parts.reverse().join(".");
 }
 
-function pending(state: JavaState, body: BodyScope, site: Omit<CallSite, "receiver">, raw: RawReceiver): void {
+function pending(state: JavaState, body: BodyScope, site: Omit<CallSite, "receiver">, raw: RawReceiver, at: number): void {
   // Inside an anonymous class body the call belongs to the enclosing method, but the names (and `this`)
   // are first those of the anonymous object and its supertypes, which the request may not declare.
   // A call in a part the parser could not read may sit in a declaration that is missing or misplaced.
   const scope = state.anonymousDepth > 0 ? ("anonymous" as const) : state.damaged.length > 0 ? ("damaged" as const) : undefined;
-  state.calls.push({ site: scope === undefined ? site : { ...site, memberScope: scope }, raw, body });
+  state.calls.push({ site: { ...site, at, ...(scope === undefined ? {} : { memberScope: scope }) }, raw, body });
 }
 
 /** Records the call under `cursor` when it is inside a method or constructor body. */
@@ -109,13 +109,13 @@ export function enterCall(state: JavaState, cursor: TreeCursorLike): void {
       if (name === undefined) return;
       const object = node.childForFieldName("object");
       const text = object === null ? name : `${renderReceiver(object)}.${name}`;
-      pending(state, body, { caller: body.caller, form: "call", name, arity: argumentCount(cursor), text, line, endLine }, classifyReceiver(object));
+      pending(state, body, { caller: body.caller, form: "call", name, arity: argumentCount(cursor), text, line, endLine }, classifyReceiver(object), node.startIndex);
       return;
     }
     case "object_creation_expression": {
       const name = typeNameOf(node.childForFieldName("type"));
       if (name === undefined) return;
-      pending(state, body, { caller: body.caller, form: "construct", name, arity: argumentCount(cursor), text: name, line, endLine }, NONE);
+      pending(state, body, { caller: body.caller, form: "construct", name, arity: argumentCount(cursor), text: name, line, endLine }, NONE, node.startIndex);
       return;
     }
     default: {
@@ -123,7 +123,7 @@ export function enterCall(state: JavaState, cursor: TreeCursorLike): void {
       const keyword = node.childForFieldName("constructor")?.type;
       if (keyword !== "this" && keyword !== "super") return;
       const raw = keyword === "this" ? SELF : SUPER;
-      pending(state, body, { caller: body.caller, form: "construct", name: keyword, arity: argumentCount(cursor), text: keyword, line, endLine }, raw);
+      pending(state, body, { caller: body.caller, form: "construct", name: keyword, arity: argumentCount(cursor), text: keyword, line, endLine }, raw, node.startIndex);
     }
   }
 }

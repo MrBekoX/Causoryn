@@ -86,8 +86,11 @@ export class JavaState {
   readonly kinds: string[] = [];
   /** Work to do when the walk leaves the node at a depth. */
   readonly leaveAt: (undefined | (() => void))[] = [];
+  /** End offset of the node at each depth of the walk: where the block that holds a local type ends. */
+  readonly ends: number[] = [];
   readonly typeStack: TypeScope[] = [];
-  readonly bodyStack: BodyScope[] = [];
+  /** The method and constructor bodies being walked; a type pushes `undefined`, because the code of its initializers and field initializers belongs to no method. */
+  readonly bodyStack: (BodyScope | undefined)[] = [];
   /** Greater than zero inside an anonymous class body: its members are not declarations. */
   anonymousDepth = 0;
   /** Walk depths of the `ERROR` nodes the walk is inside: what the parser could not read. */

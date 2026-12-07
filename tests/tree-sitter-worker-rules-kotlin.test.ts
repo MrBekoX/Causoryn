@@ -315,17 +315,17 @@ const INTERNAL =
 describe("Kotlin: a local class keeps the enclosing instance as an implicit receiver", () => {
   it("binds the member of the outer class through the captured instance, not the function of the package", async () => {
     const source = "package p\nfun foo() = 0\nclass Outer {\n  fun foo() = 1\n  fun make(): Any {\n    class Local {\n      fun run() = foo()\n    }\n    return Local()\n  }\n}\n";
-    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.Outer.Local.run")).toEqual(extra.incomplete === true ? ["Method:p.Outer.Local.run -> Method:p.Outer.foo [heuristic]"] : ["Method:p.Outer.Local.run -> Method:p.Outer.foo [verified]"]);
+    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.Outer.make.Local.run")).toEqual(extra.incomplete === true ? ["Method:p.Outer.make.Local.run -> Method:p.Outer.foo [heuristic]"] : ["Method:p.Outer.make.Local.run -> Method:p.Outer.foo [verified]"]);
   });
 
   it("keeps the inner class and its outer class as receivers of a local class declared in a method of the inner class", async () => {
     const source = "package p\nfun foo() = 0\nclass Outer {\n  fun foo() = 1\n  inner class In {\n    fun make(): Any {\n      class Local {\n        fun run() = foo()\n      }\n      return Local()\n    }\n  }\n}\n";
-    expect(calls(await kt(one(source)), "p.Outer.In.Local.run")).toEqual(["Method:p.Outer.In.Local.run -> Method:p.Outer.foo [verified]"]);
+    expect(calls(await kt(one(source)), "p.Outer.In.make.Local.run")).toEqual(["Method:p.Outer.In.make.Local.run -> Method:p.Outer.foo [verified]"]);
   });
 
   it("leaves a call unresolved when the local class and its outer class have no such member", async () => {
     const source = "package p\nclass Outer {\n  fun make(): Any {\n    class Local {\n      fun run() = foo()\n    }\n    return Local()\n  }\n}\n";
-    expect(calls(await kt(one(source)), "p.Outer.Local.run")).toEqual(["Method:p.Outer.Local.run -> UnknownExternal:foo [unresolved]"]);
+    expect(calls(await kt(one(source)), "p.Outer.make.Local.run")).toEqual(["Method:p.Outer.make.Local.run -> UnknownExternal:foo [unresolved]"]);
   });
 
   it("does not give a nested class the outer instance, although a local class has it", async () => {

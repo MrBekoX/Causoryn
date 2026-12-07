@@ -44,11 +44,18 @@ export const RECEIVER_REASON =
 export const INTERNAL_REASON =
   "an internal declaration may belong to another module and be invisible here, and another declaration of this name could then bind the call";
 
+/** Why a call is capped when another import of the same rung has a target, or a supertype of it, that the request does not declare. */
+export const UNSEEN_IMPORT_REASON = "an import whose target, or one of whose supertypes, is outside the request may supply this name";
+
 /** Why a call is capped when it sits in a part of the file that the parser could not read. */
 export const DAMAGED_REASON = "the call is in a part of the file that the parser could not read, so the declaration that holds it may be missing or misplaced";
 
 /** Why a call inside a PHP closure is capped: the closure may be bound to another object or class scope. */
 export const CLOSURE_REASON = "the call is inside a closure, whose $this and class scope may be rebound with Closure::bind, bindTo or call";
+
+/** Why a Kotlin call is capped when it sits in a declaration with a context receiver or in a local extension function: the receiver is not read. */
+export const HIDDEN_RECEIVER_REASON =
+  "the call is inside a declaration whose receiver the worker does not read (a context receiver, a local extension function, or a class declared in an extension function), and that receiver may bind the name before the enclosing type";
 
 /** Why a PHP call that no accessible method matches goes to a magic method. */
 export const MAGIC_REASON = "a magic __call/__callStatic may receive the call";

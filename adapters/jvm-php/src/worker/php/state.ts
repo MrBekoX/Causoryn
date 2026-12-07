@@ -80,6 +80,8 @@ export interface PhpState {
   fileNamespace: string | undefined;
   /** The namespace the walk is currently in. */
   namespace: string;
+  /** The number of `namespace` declarations seen so far: the ordinal of the block the walk is in (0 before the first one). */
+  block: number;
   /** Local name -> imported class-like name (functions and constants are not in this map). */
   readonly uses: Map<string, string>;
   readonly classes: ClassFrame[];
@@ -118,6 +120,7 @@ export function createState(file: SourceFile): PhpState {
     warnings: [],
     fileNamespace: undefined,
     namespace: "",
+    block: 0,
     uses: new Map(),
     classes: [],
     callers: [],

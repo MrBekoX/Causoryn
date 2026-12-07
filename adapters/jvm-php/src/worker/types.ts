@@ -43,6 +43,19 @@ export type SymbolKind = "Class" | "Interface" | "Function" | "Method";
  */
 export type AccessLevel = "private" | "package" | "protected" | "internal";
 
+/** A member that the language gives a type without a declaration (see `SymbolDecl.implicitMembers`). */
+export interface ImplicitMember {
+  readonly name: string;
+  /** The number of parameters; `-1` when any number is accepted or it is not known. */
+  readonly arity: number;
+  /** True for a static member: an on-demand static import brings it in, an instance member it does not. */
+  readonly isStatic?: true;
+  /** True when a declaration of the same name and arity written in the type takes the place of the member (a record accessor, the `copy` of a data class). */
+  readonly replaceable?: true;
+  /** The parameter types, when a declaration with the same ones overrides the member. */
+  readonly parameters?: readonly string[];
+}
+
 /** A declaration that becomes a graph node (Class, Interface, Function or Method). */
 export interface SymbolDecl {
   /** Graph kind. Traits and enums are mapped by the language support (see the parity table). */
@@ -79,16 +92,44 @@ export interface SymbolDecl {
   readonly singleton?: true;
   /** True for a Kotlin class declared inside a function or lambda body: it captures the enclosing instance, which stays an implicit receiver in its body (Kotlin spec, Overload resolution, Receivers). */
   readonly local?: true;
-  /** True for a Kotlin local class declared inside an extension function: it captures that function's receiver, which the outline does not name. */
-  readonly opaqueReceiver?: true;
   /**
-   * Names of the members the language gives the type without a declaration, so that they are members of
-   * it and bind before anything farther: the `values`, `valueOf` and inherited `Enum` methods of an enum, the
-   * accessors of a record (JLS 8.9.3, 8.10.3), the `values`, `valueOf`, `entries`, `name`, `ordinal` and
-   * `compareTo` of a Kotlin enum class, the `copy` and `componentN` of a data class, the `cases`, `from` and
-   * `tryFrom` of a PHP enum. They are not graph nodes.
+   * Set on a named type that is declared inside something between its body and the type that holds it, which may bind a name before
+   * that type: an anonymous class body or an object expression (`anonymous`), a lambda that may have a receiver (`lambda`), or an
+   * extension function or a declaration with a context receiver (`receiver`). The types it is nested in, the top-level functions
+   * and everything below them are reached only past that scope, so what they supply is capped with its reason.
    */
-  readonly implicitMembers?: readonly string[];
+  readonly outerScope?: "anonymous" | "lambda" | "receiver";
+  /**
+   * Set on a local type (Java and Kotlin): the offsets in the file, from the start of its declaration to the end of the block that
+   * holds it, in which its simple name is visible (JLS 6.3, Kotlin specification, Scopes and identifiers). Its qualified name
+   * carries the function that declares it, so no lookup by name reaches it from outside that range.
+   */
+  readonly visible?: readonly [from: number, to: number];
+  /**
+   * The members the language gives the type without a declaration, so that they are members of it and bind before anything
+   * farther: the `values`, `valueOf` and inherited `Enum` methods of an enum, the accessors of a record (JLS 8.9.3, 8.10.3), the
+   * `values`, `valueOf`, `entries`, `name`, `ordinal` and `compareTo` of a Kotlin enum class, the `copy` and `componentN` of a
+   * data class, the `cases`, `from` and `tryFrom` of a PHP enum. They are not graph nodes.
+   */
+  readonly implicitMembers?: readonly ImplicitMember[];
+  /**
+   * PHP only: the ordinal of the namespace block that holds the declaration, counted from 1 over the `namespace` declarations of its
+   * file (braced or not); absent before the first one. The imports of a block bind only its own names: PHP resets the import tables
+   * at every namespace declaration (manual, Namespaces, Using namespaces).
+   */
+  readonly block?: number;
+  /**
+   * The simple names of the library supertypes the language gives the type without a heritage clause (Kotlin: an enum class is a
+   * `kotlin.Enum`, which is `Comparable` and `java.io.Serializable`; an annotation class is a `kotlin.Annotation`). An extension
+   * whose written receiver is one of them applies to the type, and the extensions of the default imports bounded by
+   * `Comparable` apply to it.
+   */
+  readonly libraryBases?: readonly string[];
+  /**
+   * The parameter types of a Java or Kotlin function or method as written, without type arguments (`?` for a type the outline cannot
+   * read): two declarations of the same name and arity with equal parameters are an override or a redeclaration, never two overloads.
+   */
+  readonly parameters?: readonly string[];
   /** The receiver type of a Kotlin extension function as written, without type arguments (a plain function has none). A member extension also has a parent. */
   readonly receiver?: string;
   /** True when the receiver of an extension is `Any` or a type parameter of the function: it applies to every type. */
@@ -138,6 +179,8 @@ export interface ImportDecl {
   readonly dynamic?: boolean;
   /** PHP only: `function` for `use function`, `const` for `use const`; absent for a class, interface or trait. The three kinds are separate namespaces. */
   readonly importKind?: "function" | "const";
+  /** PHP only: the ordinal of the namespace block that holds the statement (see `SymbolDecl.block`); absent in a file without a namespace declaration. */
+  readonly block?: number;
   /** Source line of the statement. */
   readonly line: number;
 }
@@ -197,11 +240,16 @@ export interface CallSite {
    * by something the syntax does not show: `anonymous` inside an anonymous class body or an object
    * expression (the anonymous object and its supertypes come first), `lambda` inside a lambda that may
    * have a receiver, `closure` inside a PHP closure whose `$this` and class scope may be rebound
-   * (`Closure::bind`, `bindTo`, `call`), `damaged` inside a part of the file that the parser could not read. The resolver never proves a call without a receiver or on `this` against the
+   * (`Closure::bind`, `bindTo`, `call`), `damaged` inside a part of the file that the parser could not read, `receiver` inside a declaration with a receiver that is not read (a context receiver, a local extension function). The resolver never proves a call without a receiver or on `this` against the
    * enclosing named type there: `this` and `super` of an anonymous body are unresolved, and a member
-   * match of the enclosing type is `heuristic`.
+   * match of the enclosing type is `heuristic`. A call on a named type or a typed receiver, and a construct, is capped in a damaged part, and in PHP in an anonymous class or a closure
+   * when the member it reaches is private or protected (its access depends on the class scope).
    */
-  readonly memberScope?: "anonymous" | "lambda" | "closure" | "damaged";
+  readonly memberScope?: "anonymous" | "lambda" | "closure" | "damaged" | "receiver";
+  /** Offset of the call in the file (Java and Kotlin): which local types are visible at the call. */
+  readonly at?: number;
+  /** PHP: the constructed class is named by `self` or `static`, so the class scope of the code decides which class it is. */
+  readonly relative?: true;
   /**
    * Set by the Kotlin support when a local function, parameter or local variable of the call's name was
    * declared before the call in an enclosing scope: it binds first (Kotlin spec, Overload resolution,
@@ -276,6 +324,8 @@ export interface OutlineFile {
    * and type aliases). An import of one resolves to the file instead of being reported as missing.
    */
   readonly topLevelNames?: readonly string[];
+  /** Simple names of the top-level type aliases of the file (Kotlin): classifiers of its package that have no node of their own. */
+  readonly typeAliases?: readonly string[];
   /** Properties of the types of the file that a call may reach through `invoke` (Kotlin). */
   readonly properties?: readonly PropertyDecl[];
   /** Extension properties declared in the file (Kotlin): a call may reach one through `invoke` on its receiver. They are not graph nodes. */

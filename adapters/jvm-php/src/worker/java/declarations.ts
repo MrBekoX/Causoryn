@@ -5,11 +5,11 @@
  * Members of anonymous classes, initializer blocks and enum constant bodies are not declarations: they
  * produce no node, and their calls belong to the enclosing method (or to nothing, outside a method).
  */
-import type { AccessLevel, SymbolDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
+import type { AccessLevel, ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
 import { annotationsOf } from "./annotations.js";
 import { readHeritage } from "./heritage.js";
 import { declareVariable, type JavaState, type TypeScope } from "./state.js";
-import { compactText, eachChild, spanOf, typeNameOf } from "./syntax.js";
+import { compactText, eachChild, spanOf, stripTypeArguments, typeNameOf } from "./syntax.js";
 
 /** Most overloads of one name in one type that are analyzed; the rest are reported and skipped. */
 export const MAX_OVERLOADS = 256;
@@ -33,15 +33,25 @@ function textOf(node: TreeNodeLike | null): string | undefined {
 }
 
 /**
- * The members an enum has without declaring them: the static `values` and `valueOf` (JLS 8.9.3) and the
- * methods it inherits from `java.lang.Enum` (`name`, `ordinal`, `compareTo`, `getDeclaringClass`,
- * `describeConstable`); the methods of `Object` are covered separately.
+ * The members an enum has without declaring them: the static `values` and `valueOf` (JLS 8.9.3), the static
+ * `Enum.valueOf(Class, String)` it inherits, and the methods it inherits from `java.lang.Enum` (`name`, `ordinal`,
+ * `compareTo`, `getDeclaringClass`, `describeConstable`); the methods of `Object` are covered separately. A method of the
+ * enum with the same name and number of parameters is an overload of one of them, never a replacement.
  */
-const ENUM_IMPLICIT_MEMBERS: readonly string[] = ["values", "valueOf", "name", "ordinal", "compareTo", "getDeclaringClass", "describeConstable"];
+const ENUM_IMPLICIT_MEMBERS: readonly ImplicitMember[] = [
+  { name: "values", arity: 0, isStatic: true },
+  { name: "valueOf", arity: 1, isStatic: true },
+  { name: "valueOf", arity: 2, isStatic: true },
+  { name: "name", arity: 0 },
+  { name: "ordinal", arity: 0 },
+  { name: "compareTo", arity: 1 },
+  { name: "getDeclaringClass", arity: 0 },
+  { name: "describeConstable", arity: 0 },
+];
 
-/** Registers the components of a record header as fields of the record and returns their names (each one has an accessor method, JLS 8.10.3). */
-function declareRecordComponents(cursor: TreeCursorLike, scope: TypeScope): string[] {
-  const names: string[] = [];
+/** Registers the components of a record header as fields of the record and returns their accessors (JLS 8.10.3: a declared accessor takes the place of the implicit one). */
+function declareRecordComponents(cursor: TreeCursorLike, scope: TypeScope): ImplicitMember[] {
+  const names: ImplicitMember[] = [];
   eachChild(cursor, (header) => {
     if (header.currentFieldName !== "parameters") return true;
     eachChild(header, (component) => {
@@ -49,13 +59,16 @@ function declareRecordComponents(cursor: TreeCursorLike, scope: TypeScope): stri
       const node = component.currentNode;
       const name = textOf(node.childForFieldName("name"));
       if (name === undefined) return;
-      names.push(name);
+      names.push({ name, arity: 0, replaceable: true });
       declareVariable(scope.fields, name, typeNameOf(node.childForFieldName("type")));
     });
     return false;
   });
   return names;
 }
+
+/** The nodes a member type of a class or interface stands directly in; a type declared anywhere else is a local type (JLS 14.3). */
+const MEMBER_CONTAINERS: ReadonlySet<string> = new Set(["program", "class_body", "interface_body", "enum_body_declarations", "enum_body", "annotation_type_body"]);
 
 /** Enters a type declaration: declares its symbol, its supertypes and opens its scope. */
 export function enterType(state: JavaState, cursor: TreeCursorLike, depth: number): void {
@@ -64,8 +77,18 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   const kind = TYPE_KINDS[cursor.nodeType];
   if (name === undefined || kind === undefined) return;
   const parent = state.currentType;
+  // A type declared in a block, or in the body of an anonymous class, is visible there only (JLS 6.3): its name carries the
+  // method that declares it, so no lookup by name reaches it from outside its block. Its initializers are not in that method.
+  const local = parent !== undefined && (!MEMBER_CONTAINERS.has(state.kinds[depth - 1] ?? "") || state.anonymousDepth > 0);
+  const holder = local ? (state.currentBody?.caller ?? `${parent.qualifiedName}.$init`) : undefined;
   const qualifiedName =
-    parent !== undefined ? `${parent.qualifiedName}.${name}` : state.namespace === "" ? name : `${state.namespace}.${name}`;
+    holder !== undefined
+      ? `${holder}.${name}`
+      : parent !== undefined
+        ? `${parent.qualifiedName}.${name}`
+        : state.namespace === ""
+          ? name
+          : `${state.namespace}.${name}`;
   const chain: TypeScope[] = [];
   const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map() };
   chain.push(scope, ...(parent?.chain ?? []));
@@ -78,36 +101,62 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
     ...(parent === undefined ? {} : { parent: parent.qualifiedName }),
     span: spanOf(node),
     ...(implicitMembers === undefined || implicitMembers.length === 0 ? {} : { implicitMembers }),
+    ...(local ? { visible: [node.startIndex, state.ends[depth - 1] ?? node.endIndex] as const } : {}),
+    // A type declared in an anonymous class body is reached from there past the anonymous object and its supertypes.
+    ...(state.anonymousDepth > 0 ? { outerScope: "anonymous" as const } : {}),
   };
   state.symbols.push({ symbol, bodyKey: undefined });
   state.heritage.push(...readHeritage(cursor, qualifiedName));
   state.typeStack.push(scope);
+  state.bodyStack.push(undefined);
   const savedAnonymous = state.anonymousDepth;
   state.anonymousDepth = 0;
   state.onLeave(depth, () => {
     state.typeStack.pop();
+    state.bodyStack.pop();
     state.anonymousDepth = savedAnonymous;
   });
 }
 
-/** Parameter count and varargs of the member under `cursor`. */
-function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readonly variadic: boolean } {
-  let result: { arity?: number; variadic: boolean } = { variadic: false };
+/** The type of a parameter as written, without type arguments and spaces (`List<String>` is `List`), `?` when it cannot be read. */
+function erasedType(node: TreeNodeLike | null, spread: boolean): string {
+  const text = node === null ? undefined : compactText(node);
+  return text === undefined ? "?" : `${stripTypeArguments(text)}${spread ? "[]" : ""}`;
+}
+
+/** Parameter count, parameter types and varargs of the member under `cursor`. */
+function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readonly variadic: boolean; readonly types: readonly string[] } {
+  let result: { arity?: number; variadic: boolean; types: string[] } = { variadic: false, types: [] };
   eachChild(cursor, (header) => {
     if (header.currentFieldName !== "parameters") return true;
     let count = 0;
     let variadic = false;
+    const types: string[] = [];
     eachChild(header, (parameter) => {
-      if (parameter.nodeType === "formal_parameter") count += 1;
-      else if (parameter.nodeType === "spread_parameter") {
+      if (parameter.nodeType === "formal_parameter") {
+        count += 1;
+        types.push(erasedType(parameter.currentNode.childForFieldName("type"), false));
+      } else if (parameter.nodeType === "spread_parameter") {
         count += 1;
         variadic = true;
+        const type = kidTypeOf(parameter.currentNode);
+        types.push(erasedType(type, true));
       }
     });
-    result = { arity: count, variadic };
+    result = { arity: count, variadic, types };
     return false;
   });
   return result;
+}
+
+/** The type child of a `spread_parameter` (`String... names`), which the grammar does not give a field name. */
+function kidTypeOf(node: TreeNodeLike): TreeNodeLike | null {
+  const limit = Math.min(node.childCount, 8);
+  for (let index = 0; index < limit; index += 1) {
+    const child = node.child(index);
+    if (child !== null && child.isNamed && child.type !== "modifiers" && child.type !== "variable_declarator") return child;
+  }
+  return null;
 }
 
 /**
@@ -162,7 +211,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     if (seen === MAX_OVERLOADS + 1) state.cappedOverloads.push(qualifiedName);
     return;
   }
-  const { arity, variadic } = parametersOf(cursor);
+  const { arity, variadic, types } = parametersOf(cursor);
   const hasBody = node.childForFieldName("body") !== null;
   const bodyKey = hasBody ? state.nextBodyKey() : undefined;
   const { access, isStatic } = modifiersOf(cursor, owner.isInterface);
@@ -172,7 +221,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     name,
     parent: owner.qualifiedName,
     span: spanOf(node),
-    ...(arity === undefined ? {} : { arity }),
+    ...(arity === undefined ? {} : { arity, parameters: types }),
     ...(variadic ? { variadic: true } : {}),
     ...(isMethod ? {} : { isConstructor: true }),
     ...(access === undefined ? {} : { access }),

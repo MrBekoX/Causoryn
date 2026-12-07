@@ -44,6 +44,7 @@ function addUse(state: PhpState, prefix: string, cursor: TreeCursorLike, declara
     target: boundedQualifiedName(target),
     ...(alias === undefined ? {} : { alias }),
     ...(kind === "function" || kind === "const" ? { importKind: kind } : {}),
+    ...(state.block > 0 ? { block: state.block } : {}),
     line: cursor.startPosition.row + 1,
   });
   // Only class-like imports bind names for attribute and facade identification.

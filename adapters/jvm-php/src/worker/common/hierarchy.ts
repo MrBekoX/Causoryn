@@ -8,6 +8,7 @@ import { boundedName } from "../names.js";
 import type { HeritageDecl, OutlineFile } from "../types.js";
 import { MemberAccess } from "./access.js";
 import { INCOMPLETE_REASON, edgeFact, externalRef } from "./edge-fact.js";
+import { sameSignature, implicitRival } from "./overloads.js";
 import { OrderedSearch, compareEntries, type Collect, type LookupOrder } from "./lookup-order.js";
 import { entryKey, NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
@@ -369,8 +370,14 @@ export class Hierarchy {
         );
     const hit = this.ordered.find(this.orderOf(), start, includeSelf, collect);
     const declaredHere = includeSelf && hit !== undefined && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName);
+    // A member the type declares can still be an overload of one it has without declaring it (an `Enum` or `Object` method).
+    const language = this.index.settings.language;
+    const overloadsImplicit =
+      declaredHere && (language === "java" || language === "kotlin") && implicitRival(language, this.index.implicitMembersOf(start, name, callArity, staticOnly), hit.map((entry) => entry.symbol), name, callArity);
     const result: MemberLookup =
-      includeSelf && !declaredHere && this.index.hasImplicitMember(start, name)
+      overloadsImplicit && hit !== undefined
+        ? { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect), implicit: true as const }
+        : includeSelf && !declaredHere && this.index.hasImplicitMember(start, name, callArity, staticOnly)
         ? // A Java accessor or enum method implements or overrides what a supertype declares (JLS 8.10.3, 8.4.8); in PHP a
           // trait or parent method of an enum's implicit method name would be a fatal conflict, so it never is the target.
           hit === undefined || this.index.settings.language !== "java"
@@ -414,7 +421,7 @@ export class Hierarchy {
 
   /** What decides whether `hit`, the declarations the lookup order found from `start`, is proven; `collect` finds the declarations of the supertype graph. */
   private reachOf(start: SymbolEntry, includeSelf: boolean, hit: readonly SymbolEntry[], collect: Collect): Reach {
-    if (includeSelf && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName)) return OWN_REACH(selectFirst(hit));
+    if (includeSelf && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName)) return this.ownReach(start, hit, collect);
     // A PHP `parent::` call searches the parent chain and its traits, and the uniqueness set is the same set.
     const fromParent = !includeSelf && this.index.settings.traitsOverrideInherited === true;
     const parent = this.supertypesOf(start).parent;
@@ -425,6 +432,24 @@ export class Hierarchy {
     const visible = selectFirst([...hit, ...types.flatMap((type) => collect(type))]);
     const open = fromParent ? bodies?.cut === true || this.supertypesOf(start).unknownParent || (root !== undefined && this.hasOpenChain(root)) : this.hasOpenChain(start);
     return { own: false, visible, open, adapted: root !== undefined && this.hasAdaptation(root) };
+  }
+
+  /**
+   * The reach of declarations of the start type itself. They bind first, but only when no member of the same name and argument count
+   * that the type inherits is an overload of them (an override has the same signature, `sameSignature`): then the call picks among
+   * several by argument types, which is not modelled (JLS 15.12.2). Only Java and Kotlin overload by type.
+   */
+  private ownReach(start: SymbolEntry, hit: readonly SymbolEntry[], collect: Collect): Reach {
+    const own = OWN_REACH(selectFirst(hit));
+    const language = this.index.settings.language;
+    if (language !== "java" && language !== "kotlin") return own;
+    const rivals: SymbolEntry[] = [];
+    for (const level of this.levels(start, false)) {
+      for (const type of level) {
+        for (const member of collect(type)) if (!hit.some((entry) => sameSignature(entry.symbol, member.symbol))) rivals.push(member);
+      }
+    }
+    return rivals.length === 0 ? own : { ...own, own: false, visible: selectFirst([...hit, ...rivals]) };
   }
 
   /** The members `lookupMembers` found, without the question whether they are proven. */

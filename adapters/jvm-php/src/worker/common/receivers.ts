@@ -8,8 +8,11 @@
  *   before the dispatch receiver of a member extension (Kotlin specification, Overload resolution,
  *   Receivers: "if a function or a property is an extension, this parameter of the extension is also
  *   available inside the extension declaration"). A receiver that is not a type declared in the
- *   request (a library type, a type parameter, a type alias) leaves the list `opaque`: its members and
+ *   request (a library type, a type parameter, a type alias, a function type) leaves the list `opaque`: its members and
  *   its extensions may bind the name first, so nothing below it is proven.
+ * - A type declared inside an object expression, a lambda that may have a receiver or an extension function
+ *   keeps its own receivers first; the receivers behind it, and the rungs below them, are reached past the
+ *   scope that lies between (`SymbolDecl.outerScope`), so they carry its `gap`.
  * - The instance of an outer type is a receiver only inside an `inner` class, a local class (which
  *   captures the enclosing instance) and an object, or where the outer type is an object (Kotlin
  *   specification, Declarations, Classifier declaration: nested and inner classifiers); from a
@@ -19,12 +22,18 @@
  */
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 import type { Hierarchy } from "./hierarchy.js";
+import type { SymbolDecl } from "../types.js";
+
+/** What may bind a name between a type and the type that holds it (see `SymbolDecl.outerScope`). */
+export type ScopeGap = NonNullable<SymbolDecl["outerScope"]>;
 
 /** One receiver: the type, and why it is one. */
 export interface Receiver {
   readonly type: SymbolEntry;
   /** `static`: only the static members of the type are reachable (no instance of it is available). */
   readonly kind: "type" | "companion" | "superclass-companion" | "static";
+  /** Set when something between the call and this receiver may bind a name first: a type nearer than it was declared past an anonymous body, a lambda or an extension function. */
+  readonly gap?: ScopeGap;
 }
 
 /** The receivers of a call. */
@@ -32,6 +41,8 @@ export interface ImplicitReceivers {
   readonly list: readonly Receiver[];
   /** True when a receiver is a type that the request does not declare, so the members the list cannot show may bind first. */
   readonly opaque: boolean;
+  /** The first gap on the way out: whatever is reached past the receivers (the rungs below them) is reached past it too. */
+  readonly gap?: ScopeGap;
 }
 
 const NONE: ImplicitReceivers = { list: [], opaque: false };
@@ -66,10 +77,11 @@ export class ReceiverScope {
     const kotlin = this.index.settings.language === "kotlin";
     const list: Receiver[] = [];
     const seen = new Set<string>();
+    let gap: ScopeGap | undefined;
     const add = (type: SymbolEntry | undefined, kind: Receiver["kind"]): void => {
       if (type === undefined || seen.has(entryKey(type))) return;
       seen.add(entryKey(type));
-      list.push({ type, kind });
+      list.push({ type, kind, ...(gap === undefined ? {} : { gap }) });
     };
     let opaque = false;
     const written = caller.symbol.receiver;
@@ -85,10 +97,10 @@ export class ReceiverScope {
       else if (type.symbol.implicitMembers !== undefined) add(type, "static");
       add(this.index.companionOf(type), "companion");
       for (const superclass of this.hierarchy.superclassesOf(type)) add(this.index.companionOf(superclass), "superclass-companion");
-      // A local class inside an extension function also captures that function's receiver, which is not named here.
-      if (available && type.symbol.opaqueReceiver === true) opaque = true;
+      // What lies between this type and the one that holds it may bind a name before that one (an object expression, a lambda with a receiver, an extension function).
+      gap ??= type.symbol.outerScope;
       instance = available && (type.symbol.inner === true || type.symbol.local === true);
     }
-    return { list, opaque };
+    return { list, opaque, ...(gap === undefined ? {} : { gap }) };
   }
 }

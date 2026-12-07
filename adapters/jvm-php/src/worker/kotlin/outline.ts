@@ -57,10 +57,46 @@ function enterLambda(state: KotlinState, cursor: TreeCursorLike, depth: number):
   }
 }
 
-/** An `init` block of a class that may be a spec holds builders; any other one is plain class code. */
+/**
+ * An `init` block is a statement scope that holds `this` of its class: a class declared in it is a local class, a function
+ * declared in it is a local function, and a variable is not a field. In a class that may be a spec it also holds builders.
+ */
 function enterInitializer(state: KotlinState, depth: number): void {
   const type = state.top?.kind === "type" ? state.top.type : undefined;
   if (type !== undefined && maySpec(state, type)) state.push({ depth, kind: "suite", suite: [] });
+  else state.push({ depth, kind: "scope" });
+}
+
+/** The nodes a `context(...)` call expression may stand in front of: the declaration it gives its receivers to. */
+const CONTEXTUAL_DECLARATIONS: ReadonlySet<string> = new Set(["class_declaration", "object_declaration", "function_declaration", "property_declaration"]);
+
+/** Declaration words the grammar reads as the operand of an infix call when `context(...)` stands in front of them on the same line. */
+const DECLARATION_WORDS: ReadonlySet<string> = new Set(["class", "interface", "object", "fun", "val", "var"]);
+
+/** True for `context(...)` written as a call expression. */
+function isContextCall(node: TreeNodeLike): boolean {
+  const head = node.child(0);
+  return head?.type === "identifier" && head.text === "context" && node.child(1)?.type === "value_arguments";
+}
+
+/**
+ * A declaration with a context receiver (`context(Ctx) class K`): the grammar reads `context(Ctx)` as a call expression and,
+ * when the declaration starts on the next line, the declaration as a plain one. Its context receivers are implicit receivers
+ * that are not read, so its calls are capped (`receiver`). On the same line the grammar reads the whole declaration as an
+ * infix expression, which holds no declaration: the file says so.
+ */
+function noteContext(state: KotlinState, cursor: TreeCursorLike, depth: number): void {
+  const type = cursor.nodeType;
+  const pending = state.contextDepth;
+  if (pending !== undefined && depth <= pending) {
+    if (depth === pending && CONTEXTUAL_DECLARATIONS.has(type)) state.contextual.push(depth);
+    if (type !== "line_comment" && type !== "block_comment") state.contextDepth = undefined;
+  }
+  if (type === "call_expression" && state.kinds[depth - 1] === "source_file" && isContextCall(cursor.currentNode)) state.contextDepth = depth;
+  else if (type === "infix_expression" && isContextCall(cursor.currentNode.child(0) ?? cursor.currentNode)) {
+    const word = cursor.currentNode.child(1);
+    if (word !== null && DECLARATION_WORDS.has(word.text)) state.warn("a declaration with a context receiver was read as an expression, so it and its calls are missing");
+  }
 }
 
 /** The names a top-level property declaration introduces: one, or one per part of a destructuring. */
@@ -79,6 +115,8 @@ function propertyNames(node: TreeNodeLike): string[] {
 function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): boolean {
   const type = cursor.nodeType;
   state.kinds[depth] = type;
+  state.ends[depth] = cursor.endIndex;
+  noteContext(state, cursor, depth);
   state.counter.visit(type, cursor);
   switch (type) {
     case "line_comment":
@@ -137,7 +175,10 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     case "type_alias": {
       if (state.frames.length === 0) {
         const name = nameOf(kidOfType(cursor.currentNode, ["identifier"], 4));
-        if (name !== undefined) state.topLevelNames.add(name);
+        if (name !== undefined) {
+          state.topLevelNames.add(name);
+          state.typeAliases.add(name);
+        }
       }
       return true;
     }
@@ -171,6 +212,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     (_cursor, depth) => {
       state.popAt(depth);
       if (state.damaged[state.damaged.length - 1] === depth) state.damaged.pop();
+      if (state.contextual[state.contextual.length - 1] === depth) state.contextual.pop();
     },
   );
   state.closeAll();
@@ -196,6 +238,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     }),
     routes: state.routes,
     topLevelNames: [...state.topLevelNames].sort(),
+    typeAliases: [...state.typeAliases].sort(),
     properties: state.properties,
     ...(state.extensionProperties.length === 0 ? {} : { extensionProperties: state.extensionProperties }),
     referencedNames: [...state.references].filter((name) => name !== "").sort(),

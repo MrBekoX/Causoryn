@@ -66,6 +66,22 @@ export const DEFAULT_IMPORT_EXTENSIONS: ReadonlyMap<string, number> = new Map([
   ["hashCode", 0],
 ]);
 
+/**
+ * Extension functions of the default imports of Kotlin whose receiver is bounded by `Comparable` (`T : Comparable<T>`), each with the
+ * argument counts it takes: `kotlin.ranges.coerceAtLeast`, `coerceAtMost`, `coerceIn` (a range, or two bounds), `rangeTo` and
+ * `rangeUntil`. They apply to a type that has `Comparable` among its supertypes, which an enum class always has.
+ *
+ * Source: https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.ranges/ (the function lists of `coerceAtLeast`, `coerceAtMost`,
+ * `coerceIn`, `rangeTo`, `rangeUntil`).
+ */
+export const COMPARABLE_DEFAULT_EXTENSIONS: ReadonlyMap<string, readonly number[]> = new Map([
+  ["coerceAtLeast", [1]],
+  ["coerceAtMost", [1]],
+  ["coerceIn", [1, 2]],
+  ["rangeTo", [1]],
+  ["rangeUntil", [1]],
+]);
+
 /** The methods of `java.lang.Object` that every class has (JLS 4.3.2). */
 const OBJECT_MEMBERS: ReadonlySet<string> = new Set(["equals", "hashCode", "toString", "getClass", "clone", "finalize", "notify", "notifyAll", "wait"]);
 
@@ -84,7 +100,7 @@ export class Shadows {
   private readonly nearerMemo = new Map<string, NearerBinding | null>();
   private readonly propertyMemo = new Map<string, boolean>();
   /** The extensions of one name, split by the receiver they apply to; built once per name. */
-  private readonly extensionIndex = new Map<string, { readonly universal: SymbolEntry[]; readonly byType: Map<string, SymbolEntry[]> }>();
+  private readonly extensionIndex = new Map<string, { readonly universal: SymbolEntry[]; readonly byType: Map<string, SymbolEntry[]>; readonly byLibrary: Map<string, SymbolEntry[]> }>();
 
   constructor(
     private readonly index: SymbolIndex,
@@ -116,7 +132,20 @@ export class Shadows {
   private kotlinBinding(caller: SymbolEntry, name: string, arity: number, nearer: readonly SymbolEntry[]): NearerBinding | undefined {
     const applicable = this.applicableExtensions(name, nearer).filter((extension) => this.index.accepts(extension.symbol, arity));
     if (applicable.length > 0) return { kind: "extension", candidates: selectFirst(applicable) };
-    return DEFAULT_IMPORT_EXTENSIONS.get(name) === arity || this.outsideImport(caller, name) ? { kind: "extension", candidates: selectFirst([]) } : undefined;
+    return DEFAULT_IMPORT_EXTENSIONS.get(name) === arity || this.comparableDefault(name, arity, nearer) || this.outsideImport(caller, name) ? { kind: "extension", candidates: selectFirst([]) } : undefined;
+  }
+
+  /** True when `name` with `arity` arguments is a default-import extension bounded by `Comparable` and one of `nearer` has `Comparable` among its supertypes. */
+  private comparableDefault(name: string, arity: number, nearer: readonly SymbolEntry[]): boolean {
+    if (COMPARABLE_DEFAULT_EXTENSIONS.get(name)?.includes(arity) !== true) return false;
+    return nearer.some((type) => this.libraryBasesOf(type).has("Comparable"));
+  }
+
+  /** The simple names of the library supertypes of `type` and of every type of its closure (see `SymbolDecl.libraryBases`). */
+  private libraryBasesOf(type: SymbolEntry): Set<string> {
+    const names = new Set<string>();
+    for (const level of this.hierarchy.levels(type, true)) for (const entry of level) for (const base of entry.symbol.libraryBases ?? []) names.add(base);
+    return names;
   }
 
   /**
@@ -145,6 +174,7 @@ export class Shadows {
     if (split === undefined) {
       const universal: SymbolEntry[] = [];
       const byType = new Map<string, SymbolEntry[]>();
+      const byLibrary = new Map<string, SymbolEntry[]>();
       for (const extension of this.index.extensionsNamed(name)) {
         const written = extension.symbol.receiver;
         if (extension.symbol.receiverAny === true) universal.push(extension);
@@ -154,17 +184,25 @@ export class Shadows {
             const key = entryKey(receiver.entry);
             byType.set(key, [...(byType.get(key) ?? []), extension]);
           } else if (this.index.declaresTopLevelName(written.split(".", 1)[0] ?? written)) universal.push(extension);
+          else {
+            // A library receiver applies to a type of the request that has it among its implicit supertypes (an enum class is a `kotlin.Enum`).
+            const simple = written.slice(written.lastIndexOf(".") + 1);
+            byLibrary.set(simple, [...(byLibrary.get(simple) ?? []), extension]);
+          }
         }
       }
-      split = { universal, byType };
+      split = { universal, byType, byLibrary };
       if (this.extensionIndex.size >= MAX_SHADOW_MEMO) this.extensionIndex.clear();
       this.extensionIndex.set(name, split);
     }
     const found = new Set<SymbolEntry>(split.universal);
-    if (split.byType.size > 0) {
+    if (split.byType.size > 0 || split.byLibrary.size > 0) {
       for (const type of nearer) {
         for (const level of this.hierarchy.levels(type, true)) {
-          for (const entry of level) for (const extension of split.byType.get(entryKey(entry)) ?? []) found.add(extension);
+          for (const entry of level) {
+            for (const extension of split.byType.get(entryKey(entry)) ?? []) found.add(extension);
+            for (const base of entry.symbol.libraryBases ?? []) for (const extension of split.byLibrary.get(base) ?? []) found.add(extension);
+          }
         }
       }
     }

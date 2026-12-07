@@ -101,6 +101,8 @@ export interface Frame {
   readonly bodyOwned: boolean;
   /** True when the frame is the body of an extension function: its receiver is an implicit receiver of the code declared inside. */
   readonly extension: boolean;
+  /** True for the body of a local extension function: its receiver binds names before the enclosing type, and it is not a graph node. */
+  readonly hidden: boolean;
 }
 
 /** What `push` needs to open a frame. */
@@ -117,6 +119,8 @@ export interface FrameSpec {
   readonly body?: string;
   /** True for the frame of an extension function. */
   readonly extension?: boolean;
+  /** True for the frame of a local extension function. */
+  readonly hidden?: boolean;
 }
 
 /** What stands in front of a call, before variables and fields are looked up. */
@@ -172,12 +176,20 @@ export class KotlinState {
   readonly references = new Set<string>();
   /** Names declared at the top level that have no symbol of their own (properties, constants, type aliases). */
   readonly topLevelNames = new Set<string>();
+  /** Names of the top-level type aliases: classifiers of the package that have no symbol of their own. */
+  readonly typeAliases = new Set<string>();
   readonly counter = new CyclomaticCounter(KOTLIN_DECISIONS);
   readonly frames: Frame[] = [];
   /** Walk depths of the `ERROR` nodes the walk is inside: what the parser could not read (declarations there may be missing or misplaced). */
   readonly damaged: number[] = [];
+  /** Walk depths of the declarations that a `context(...)` call expression precedes: their context receivers are not read. */
+  readonly contextual: number[] = [];
+  /** The depth of a `context(...)` call expression whose next sibling may be the declaration it belongs to. */
+  contextDepth: number | undefined;
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
   readonly kinds: string[] = [];
+  /** End offset of the node at each depth of the walk: where the block that holds a local declaration ends. */
+  readonly ends: number[] = [];
   /** Lambdas that open a frame, by the start offset of the `lambda_literal`. */
   readonly pendingLambdas = new Map<number, PendingLambda>();
   /** Inner `call_expression`s that a trailing lambda belongs to, by `start:end`, with the lambda count. */
@@ -271,6 +283,7 @@ export class KotlinState {
       route: spec.route ?? (stops ? undefined : parent?.route),
       bodyOwned: spec.body !== undefined,
       extension: spec.extension === true || (parent?.extension === true && spec.kind !== "type"),
+      hidden: spec.hidden === true,
     });
   }
 

@@ -10,7 +10,7 @@
  * enum cases are not nodes.
  */
 import { boundedQualifiedName } from "../names.js";
-import type { SymbolDecl, TreeCursorLike } from "../types.js";
+import type { ImplicitMember, SymbolDecl, TreeCursorLike } from "../types.js";
 import { readAttributes } from "./attributes.js";
 import { collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
 import { readParams, typeNameOf } from "./params.js";
@@ -27,7 +27,11 @@ const TYPE_KINDS: Readonly<Record<string, TypeKind>> = {
 };
 
 /** The static methods every enum has without declaring them (PHP manual, Enumerations: `cases`, and `from` and `tryFrom` of a backed enum). */
-const ENUM_IMPLICIT_MEMBERS: readonly string[] = ["cases", "from", "tryFrom"];
+const ENUM_IMPLICIT_MEMBERS: readonly ImplicitMember[] = [
+  { name: "cases", arity: 0, isStatic: true },
+  { name: "from", arity: 1, isStatic: true },
+  { name: "tryFrom", arity: 1, isStatic: true },
+];
 
 /** True for the node types that declare a class-like type. */
 export function isTypeDeclaration(type: string): boolean {
@@ -39,8 +43,8 @@ function join(namespace: string, name: string): string {
 }
 
 /** The namespace a symbol must carry when it differs from the one of the file. */
-function namespaceOverride(state: PhpState): { namespace?: string } {
-  return state.namespace === (state.fileNamespace ?? "") ? {} : { namespace: state.namespace };
+function namespaceOverride(state: PhpState): { namespace?: string; block?: number } {
+  return { ...(state.namespace === (state.fileNamespace ?? "") ? {} : { namespace: state.namespace }), ...(state.block > 0 ? { block: state.block } : {}) };
 }
 
 /** Body bookkeeping shared by functions and methods; registers the work for when the walk leaves the node. */
@@ -68,6 +72,7 @@ export function enterNamespace(state: PhpState, cursor: TreeCursorLike, depth: n
   const node = cursor.currentNode;
   const name = boundedQualifiedName(compact(node.childForFieldName("name")?.text ?? ""));
   state.namespace = name;
+  state.block += 1;
   state.uses.clear();
   if (name !== "") state.fileNamespace ??= name;
   if (node.childForFieldName("body") !== null) {

@@ -45,6 +45,7 @@ const CALL_NODES: ReadonlySet<string> = new Set(["method_invocation", "object_cr
 function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boolean {
   const type = cursor.nodeType;
   state.kinds[depth] = type;
+  state.ends[depth] = cursor.endIndex;
   state.counter.visit(type, cursor);
   switch (type) {
     case "line_comment":

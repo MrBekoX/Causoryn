@@ -12,11 +12,12 @@
  *   companion object are also visible in the class that holds it; protected, internal and public members
  *   are inherited; internal is visible in the same module only). A private top-level declaration is
  *   visible in its file only. A request may hold several modules, and the worker is told no module
- *   boundaries, so the module is read from the Gradle and Maven layout (`<module>/src/<source set>/...`):
- *   two files with different prefixes before `/src/` are in different modules (the internal member is not
- *   visible), two with the same prefix are in one module (every source set of it, a test source set sees
- *   the internal members of main), and a path without that layout leaves the module unknown (see
- *   `moduleRelation` and `unprovenInternal`).
+ *   boundaries, so the module is read from the Gradle and Maven layout (`<module>/src/<source set>/(kotlin|java)/...`,
+ *   the prefix is what stands before the LAST such segment): two files with different prefixes are in different
+ *   modules (the internal member is not visible); two with the same prefix are in one module when their source
+ *   sets are the same or both associated with main (`main`, `test`, the Multiplatform `commonMain`, `jvmMain`,
+ *   `jvmTest`...); a custom source set (`integrationTest`, a build variant) or a path without that layout leaves
+ *   the module unknown (see `moduleRelation` and `unprovenInternal`).
  * - PHP: manual, Classes and Objects, Visibility (a private method is accessible only from the class that
  *   declares it, so never from code that is not inside a class; a private method of a trait becomes a
  *   private method of the class that uses it).
@@ -35,11 +36,37 @@ export type Declared = Pick<SymbolDecl, "access" | "isStatic">;
 /** How the modules of two files relate: unknown when a path does not follow the Gradle or Maven layout. */
 export type ModuleRelation = "same" | "different" | "unknown";
 
-/** The module prefix of a path: what stands before `/src/`; `""` for a path that starts with `src/`; `undefined` when there is no source root. */
-function moduleOf(path: string): string | undefined {
-  if (path.startsWith("src/")) return "";
-  const at = path.indexOf("/src/");
-  return at < 0 ? undefined : path.slice(0, at);
+/** The module and the source set of a path that follows the layout `<module>/src/<source set>/(kotlin|java)/...`. */
+interface ModulePath {
+  readonly prefix: string;
+  readonly set: string;
+}
+
+/** A source set directory: the segments `src/<name>/kotlin` or `src/<name>/java`, matched globally so that the last one is taken. */
+const SOURCE_ROOT = /(?:^|\/)src\/([^/]+)\/(?:kotlin|java)\//gu;
+
+/**
+ * The module prefix of a path, and its source set: what stands before the LAST `/src/<source set>/kotlin/` (or `java/`)
+ * segment, so a module kept under a `src/` folder (`src/core/src/main/kotlin/...`) is told from its sibling. `undefined` when
+ * the path has no such segment.
+ */
+function moduleOf(path: string): ModulePath | undefined {
+  let last: RegExpExecArray | undefined;
+  for (const match of path.matchAll(SOURCE_ROOT)) last = match;
+  if (last === undefined) return undefined;
+  return { prefix: path.slice(0, last.index), set: last[1] as string };
+}
+
+/** Targets of Kotlin Multiplatform whose `<target>Main` and `<target>Test` source sets belong to the default hierarchy of one module. */
+const MULTIPLATFORM_TARGETS: RegExp = /^(?:common|jvm|js|wasmJs|wasmWasi|android|native|apple|ios|macos|tvos|watchos|linux|mingw|androidNative)[A-Za-z0-9]*(?:Main|Test)$/u;
+
+/**
+ * True for the source sets that the Kotlin Gradle plugin associates with the main compilation of a module, whose code sees the
+ * internal declarations of main: `main` and `test`, and the Multiplatform default hierarchy (`commonMain`, `jvmMain`, `iosX64Test`...).
+ * A custom source set (`integrationTest`, a build variant) is not associated unless the build says so, which the layout does not show.
+ */
+function associatedWithMain(set: string): boolean {
+  return set === "main" || set === "test" || MULTIPLATFORM_TARGETS.test(set);
 }
 
 /** The direct traits of a type (PHP). */
@@ -94,7 +121,9 @@ export class MemberAccess {
     const left = moduleOf(a);
     const right = moduleOf(b);
     if (left === undefined || right === undefined) return "unknown";
-    return left === right ? "same" : "different";
+    if (left.prefix !== right.prefix) return "different";
+    // Inside one module, source sets are one module only when the plugin associates them (a test source set sees the internal members of main).
+    return left.set === right.set || (associatedWithMain(left.set) && associatedWithMain(right.set)) ? "same" : "unknown";
   }
 
   /**
