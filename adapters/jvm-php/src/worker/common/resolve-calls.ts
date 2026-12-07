@@ -418,7 +418,8 @@ export class CallResolver {
    * The member that the first receiver with one reaches. Receivers are tried in order and each one wins
    * over every farther receiver and over every rung below the members, so only the declarations of that
    * receiver compete: a member the receiver type declares itself keeps its level, unless a nearer
-   * receiver has an open supertype graph; any other member (an inherited one) is proven only when it is
+   * receiver has an open supertype graph, or its own graph is open and the call has an argument (an
+   * outside supertype may declare an overload that the argument types select, see `Hierarchy.ownReach`); any other member (an inherited one) is proven only when it is
    * the single candidate of the receiver's supertype graph and that graph is closed. A member of a
    * farther receiver is also capped while something that is not in the lookup may bind first on a nearer
    * receiver (see `Shadows.nearerBinding`).

@@ -376,16 +376,16 @@ export class Hierarchy {
       declaredHere && (language === "java" || language === "kotlin") && implicitRival(language, this.index.implicitMembersOf(start, name, callArity, staticOnly), hit.map((entry) => entry.symbol), name, callArity);
     const result: MemberLookup =
       overloadsImplicit && hit !== undefined
-        ? { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect), implicit: true as const }
+        ? { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity), implicit: true as const }
         : includeSelf && !declaredHere && this.index.hasImplicitMember(start, name, callArity, staticOnly)
         ? // A Java accessor or enum method implements or overrides what a supertype declares (JLS 8.10.3, 8.4.8); in PHP a
           // trait or parent method of an enum's implicit method name would be a fatal conflict, so it never is the target.
           hit === undefined || this.index.settings.language !== "java"
           ? IMPLICIT_MEMBERS
-          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect), implicit: true as const }
+          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity), implicit: true as const }
         : hit === undefined
           ? NO_MEMBERS
-          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect) };
+          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity) };
     if (this.lookups.size >= MAX_LOOKUP_CACHE) this.lookups.clear();
     this.lookups.set(key, result);
     return result;
@@ -420,8 +420,8 @@ export class Hierarchy {
   }
 
   /** What decides whether `hit`, the declarations the lookup order found from `start`, is proven; `collect` finds the declarations of the supertype graph. */
-  private reachOf(start: SymbolEntry, includeSelf: boolean, hit: readonly SymbolEntry[], collect: Collect): Reach {
-    if (includeSelf && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName)) return this.ownReach(start, hit, collect);
+  private reachOf(start: SymbolEntry, includeSelf: boolean, hit: readonly SymbolEntry[], collect: Collect, callArity: number): Reach {
+    if (includeSelf && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName)) return this.ownReach(start, hit, collect, callArity);
     // A PHP `parent::` call searches the parent chain and its traits, and the uniqueness set is the same set.
     const fromParent = !includeSelf && this.index.settings.traitsOverrideInherited === true;
     const parent = this.supertypesOf(start).parent;
@@ -436,10 +436,16 @@ export class Hierarchy {
 
   /**
    * The reach of declarations of the start type itself. They bind first, but only when no member of the same name and argument count
-   * that the type inherits is an overload of them (an override has the same signature, `sameSignature`): then the call picks among
-   * several by argument types, which is not modelled (JLS 15.12.2). Only Java and Kotlin overload by type.
+   * is an overload of them: then the call picks among several by argument types, which is not modelled (JLS 15.12.2). Only Java and
+   * Kotlin overload by type. A rival is a member the type inherits within the request that is not an override (same signature, see
+   * `sameSignature`), or any member of a supertype outside the request, which the worker cannot see: the call is then not proven
+   * (`open`), unless it has no argument and the declaration has no parameter, because a method of the same signature in the supertype
+   * is overridden by it (JLS 8.4.2, 8.4.8.1; Kotlin requires `override`) and the call binds the declaration found. A declaration with
+   * a vararg or a default value does not qualify: a supertype method of no parameter is more specific for a call of no argument. The
+   * library supertypes an enum, a record or an annotation class has implicitly are not outside: their members are modelled one by
+   * one (`ImplicitMember`, JLS 8.9.3, 8.10.3; `java.lang.Record` declares only members of `Object`).
    */
-  private ownReach(start: SymbolEntry, hit: readonly SymbolEntry[], collect: Collect): Reach {
+  private ownReach(start: SymbolEntry, hit: readonly SymbolEntry[], collect: Collect, callArity: number): Reach {
     const own = OWN_REACH(selectFirst(hit));
     const language = this.index.settings.language;
     if (language !== "java" && language !== "kotlin") return own;
@@ -449,7 +455,9 @@ export class Hierarchy {
         for (const member of collect(type)) if (!hit.some((entry) => sameSignature(entry.symbol, member.symbol))) rivals.push(member);
       }
     }
-    return rivals.length === 0 ? own : { ...own, own: false, visible: selectFirst([...hit, ...rivals]) };
+    if (rivals.length > 0) return { ...own, own: false, visible: selectFirst([...hit, ...rivals]) };
+    const overridesOnly = callArity === 0 && hit.every((entry) => entry.symbol.arity === 0);
+    return !overridesOnly && this.hasOpenChain(start) ? { ...own, own: false, open: true } : own;
   }
 
   /** The members `lookupMembers` found, without the question whether they are proven. */
@@ -492,7 +500,7 @@ export class Hierarchy {
     const collect: Collect = (type) => this.constructorsOf([type]);
     const hit = this.ordered.find("php", start, true, collect);
     if (hit === undefined) return NO_CONSTRUCTORS;
-    return { declared: true, matching: selectFirst(hit.filter((member) => this.index.acceptsConstructor(member.symbol, callArity))), reach: this.reachOf(start, true, hit, collect) };
+    return { declared: true, matching: selectFirst(hit.filter((member) => this.index.acceptsConstructor(member.symbol, callArity))), reach: this.reachOf(start, true, hit, collect, callArity) };
   }
 }
 

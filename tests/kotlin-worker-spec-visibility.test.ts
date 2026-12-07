@@ -123,7 +123,10 @@ describe("the bound of the spec walk", () => {
 
   it("answers a chain of 500 interfaces that leads to no style, so the builder stays an ordinary call", async () => {
     const response = await kt([{ path: "Sample.kt", content: [...chain(500), ...BOOT.map((line) => line.replace(": Base()", ": I0")), ""].join("\n") }]);
-    expect(edgeLines(response, "CALLS")).toContain(BOOT_CALL);
+    // The call stays an ordinary call. Its level is capped: the hop cap cuts the supertype graph, so it is open, and a call with
+    // an argument to a method of the type itself may be selected against an overload that the cut part declares.
+    expect(edgeLines(response, "CALLS")).toContain(BOOT_CALL.replace("[verified]", "[heuristic]"));
+    expect(edgeLines(response, "CALLS")).not.toContain(BOOT_CALL);
   });
 
   it("counts a graph of more than 512 types of the file as a candidate, as it counts any supertype it cannot settle", async () => {
