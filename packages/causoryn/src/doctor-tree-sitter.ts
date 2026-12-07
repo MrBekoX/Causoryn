@@ -8,7 +8,7 @@
  * path.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync, type BigIntStats } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -85,35 +85,67 @@ function hashDescriptor(fd: number, bytes: number): string | null {
   return total === bytes ? hash.digest("hex") : null;
 }
 
+/** What one listing of a directory says about an entry: a plain file, or anything else (a link, a directory...). */
+type EntryKind = "file" | "other";
+
 /**
- * Checks one pinned file through a single descriptor. The path is looked at first, without being
- * opened: a link or another non-file at the path is rejected there, so the target of a link is never
- * opened (an open would follow it, on Windows also to a network share), and a file whose size
- * differs from the pin is reported without being read. Only then is the file opened (a link is not
- * followed where the platform allows), and the descriptor must be that same file (same device and
- * file ID) of exactly the pinned size; the bytes are hashed from the descriptor. A file swapped in
- * after the open can therefore never be the one that is hashed.
+ * The kind of every entry of `dir` from one directory listing, or `null` when it cannot be listed.
+ * The kind comes from the listing itself, so no path is looked at before it is opened: a link (also
+ * a Windows reparse point) is "other" and is therefore never opened.
  */
-function checkPinnedFile(filePath: string, pin: TreeSitterAssetPin): FileProblem | null {
-  let atPath: BigIntStats;
+function listEntryKinds(dir: string): ReadonlyMap<string, EntryKind> | null {
   try {
-    // bigint stats: a 64-bit NTFS file ID does not survive a double.
-    atPath = lstatSync(filePath, { bigint: true });
+    const kinds = new Map<string, EntryKind>();
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      kinds.set(entry.name, entry.isFile() && !entry.isSymbolicLink() ? "file" : "other");
+    }
+    return kinds;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Names why a file could not be opened. The path is looked at only to choose the message; it is
+ * never used afterwards. A wrong size is "changed" even though the file cannot be read.
+ */
+function classifyOpenFailure(filePath: string, pin: TreeSitterAssetPin, error: unknown): FileProblem {
+  // A link swapped in after the listing is refused by the open (ELOOP) where the platform has O_NOFOLLOW.
+  if ((error as NodeJS.ErrnoException).code === "ELOOP") return "not-regular";
+  try {
+    const atPath = lstatSync(filePath, { bigint: true });
+    if (atPath.isSymbolicLink() || !atPath.isFile()) return "not-regular";
+    return atPath.size === BigInt(pin.bytes) ? "missing" : "size";
   } catch {
     return "missing";
   }
-  if (atPath.isSymbolicLink() || !atPath.isFile()) return "not-regular";
-  if (atPath.size !== BigInt(pin.bytes)) return "size";
+}
+
+/**
+ * Checks one pinned file through a single descriptor. `kind` is the entry kind from the directory
+ * listing: a missing entry is reported as missing, and a link or another non-file is rejected
+ * without being opened (an open would follow a link, on Windows also to a network share). Only a
+ * plain file is opened (a link is not followed where the platform allows). The descriptor must be a
+ * regular file; the path is then looked at once, after the open, and must still be that same file
+ * (same device and file ID, not a link), and the descriptor must have exactly the pinned size. The
+ * bytes are hashed from the descriptor, so a file swapped in after the open is never the one that
+ * is hashed, and a link swapped in before it is rejected before any read.
+ */
+function checkPinnedFile(filePath: string, pin: TreeSitterAssetPin, kind: EntryKind | undefined): FileProblem | null {
+  if (kind === undefined) return "missing";
+  if (kind === "other") return "not-regular";
   let fd: number;
   try {
     fd = openSync(filePath, NO_FOLLOW_READ_FLAGS);
   } catch (error) {
-    // A link swapped in after the look at the path is refused by the open (ELOOP) where the platform has O_NOFOLLOW.
-    return (error as NodeJS.ErrnoException).code === "ELOOP" ? "not-regular" : "missing";
+    return classifyOpenFailure(filePath, pin, error);
   }
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (!opened.isFile()) return "not-regular";
+    // bigint stats: a 64-bit NTFS file ID does not survive a double.
+    const atPath = lstatSync(filePath, { bigint: true });
+    if (atPath.isSymbolicLink() || !atPath.isFile()) return "not-regular";
     if (atPath.ino !== 0n && (atPath.dev !== opened.dev || atPath.ino !== opened.ino)) return "not-regular";
     if (opened.size !== BigInt(pin.bytes)) return "size";
     const digest = hashDescriptor(fd, pin.bytes);
@@ -149,15 +181,17 @@ function inspectRoot(rootDir: string, suffix: string): RootProblems {
   const shared: string[] = [];
   const bundleProblem = checkPresentFile(path.join(distDir, WORKER_BUNDLE_NAME));
   if (bundleProblem !== null) shared.push(describeProblem(WORKER_BUNDLE_NAME, bundleProblem, suffix));
+  const kinds = listEntryKinds(assetsDir);
   const runtimeProblem = checkPinnedFile(
     path.join(assetsDir, "web-tree-sitter.wasm"),
     TREE_SITTER_ASSET_PINS["web-tree-sitter.wasm"],
+    kinds?.get("web-tree-sitter.wasm"),
   );
   if (runtimeProblem !== null) shared.push(describeProblem("web-tree-sitter.wasm", runtimeProblem, suffix));
   const grammar = {} as Record<BuiltInLanguageId, string | null>;
   for (const id of BUILT_IN_LANGUAGE_IDS) {
     const name = GRAMMAR_FILE[id];
-    const problem = checkPinnedFile(path.join(assetsDir, name), TREE_SITTER_ASSET_PINS[name]);
+    const problem = checkPinnedFile(path.join(assetsDir, name), TREE_SITTER_ASSET_PINS[name], kinds?.get(name));
     grammar[id] = problem === null ? null : describeProblem(name, problem, suffix);
   }
   return { shared, grammar };
