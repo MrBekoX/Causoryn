@@ -215,3 +215,34 @@ describe("java local and anonymous classes nested hundreds of levels deep (29 KB
     expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(8);
   }, 180_000);
 });
+
+describe("java anonymous bodies that each create a local class declared before, nested 36 levels (3 KB)", () => {
+  // Every level holds an anonymous creation of a local class in the initializer of the previous level, and reads a local class of the method. An anonymous supertype
+  // that was read again for every earlier level doubled the work every two levels: 36 levels took 98 s. The supertypes of the bodies around a name are checked once per
+  // list of bodies, and a name asks each body of its chain once, so the work follows the depth.
+  const chain = (depth: number): string => {
+    const supertypes = Array.from({ length: depth }, (_, at) => `class S${String(at)} { }`).join("\n");
+    const open = Array.from({ length: depth }, (_, at) => `new S${String(at)}() { void h() { class L${String(at)} { void g() { new K(); } {`).join("\n");
+    const close = Array.from({ length: depth }, () => "} } } };").join("\n");
+    return `package p; class A { void m() { class K { K() {} }\n${supertypes}\nclass L { {\n${open}\n${close}\n} } } }\n`;
+  };
+
+  it("36 levels are about 3 KB of source", () => {
+    expect(Buffer.byteLength(chain(36), "utf8")).toBeGreaterThan(2_500);
+    expect(Buffer.byteLength(chain(36), "utf8")).toBeLessThan(3_500);
+  });
+
+  it.each([36, 400])("%i levels: every call is read in 1 s at most (400 levels in 8 s), and none is proven", async (depth) => {
+    const started = performance.now();
+    const run = await runProductionWorker([{ path: "p/A.java", content: chain(depth) }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
+    const seconds = (performance.now() - started) / 1000;
+    expect(run.exitCode, run.stderr).toBe(0);
+    const response = run.responses[0] as unknown as Awaited<ReturnType<typeof analyzeOne>>;
+    console.info(`java anonymous creations of local classes: ${String(depth)} levels, ${seconds.toFixed(2)} s`);
+    const calls = edges(response, "CALLS").filter((edge) => edge.to.qualifiedName.endsWith("K.K"));
+    expect(calls).toHaveLength(depth);
+    // The supertype of each body is a local class of the method, which a name read in the body may be told from only by where the creation stands: the name is open.
+    expect(calls.filter((edge) => edge.resolution === "verified")).toHaveLength(0);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(depth === 36 ? 1 : 8);
+  }, 180_000);
+});

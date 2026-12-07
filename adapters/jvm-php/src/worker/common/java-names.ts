@@ -19,6 +19,7 @@ export interface JavaNameIndex {
   namespaceOf(entry: SymbolEntry): string;
   lookupTypes(qualifiedName: string): SymbolEntry[];
   typeAt(qualifiedName: string, from?: SymbolEntry): TypeResolution | undefined;
+  memberTypeAt(owner: SymbolEntry, name: string, from?: SymbolEntry): TypeResolution | undefined;
   inheritedMemberTypes(outer: SymbolEntry, name: string): InheritedTypes | undefined;
   scopeOf(path: string, block?: number, at?: number): FileScope;
   foldName(name: string): string;
@@ -68,7 +69,7 @@ function unknown(name: string): TypeResolution {
 
 /** What a member type `name` of `owner` stands for: the one it declares, or the one it inherits (`undefined` when it has none). */
 function memberTypeOf(index: JavaNameIndex, from: SymbolEntry, owner: SymbolEntry, name: string): TypeResolution | undefined {
-  const declared = index.typeAt(`${owner.symbol.qualifiedName}.${name}`, from);
+  const declared = index.memberTypeAt(owner, name, from);
   if (declared !== undefined) return declared;
   const inherited = index.inheritedMemberTypes(owner, name);
   const first = inherited?.found[0];
@@ -93,7 +94,7 @@ function bindHead(index: JavaNameIndex, from: SymbolEntry, head: string, at: num
   // inside the body of `from` meets the members of `from` first; the anonymous class that holds `from` lies beyond them (the loop below marks it).
   if (from.symbol.outerScope === "anonymous" && !inside) open = true;
   for (const outer of inside ? [from, ...index.enclosingTypes(from)] : index.enclosingTypes(from)) {
-    const declared = index.typeAt(`${outer.symbol.qualifiedName}.${head}`, from);
+    const declared = index.memberTypeAt(outer, head, from);
     if (declared !== undefined) return marked(declared);
     if (hasTypeVariable(outer, head)) return unknown(head);
     const inherited = index.inheritedMemberTypes(outer, head);

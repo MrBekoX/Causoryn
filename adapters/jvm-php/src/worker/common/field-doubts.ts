@@ -38,20 +38,24 @@ export class FieldDoubts {
     const around = this.index.enclosingTypes(caller);
     // A class around the call that has a supertype outside the request may inherit a field of the name, which obscures a type of the name wherever that type comes from (JLS 6.4.2, 6.5.2).
     if (around.some((start) => this.hierarchy.hasOpenChain(start))) return true;
+    // The supertype of an anonymous class around the call, or one that fails a check, may declare a field of the name whatever the request declares.
+    if (this.anonymousMayDeclare(caller, site, around[0], head)) return true;
     if (!anywhere) return false;
     for (const start of around) if (this.reaches(start, head, caller, false)) return true;
-    for (const supertype of site.anonymousSupers ?? []) {
-      const resolved = supertype === null ? undefined : this.index.resolveTypeName(caller, supertype, site.at);
-      if (resolved?.kind === "inset" && this.reaches(resolved.entry, head, caller, false)) return true;
-    }
-    // A class declared inside an anonymous class body is in the scope of the fields that the anonymous class inherits (JLS 6.3, 8.3): its supertypes are kept on the class.
-    for (const start of around) {
-      for (const supertype of start.symbol.anonymousSupers ?? []) {
-        const resolved = supertype === null ? undefined : this.index.resolveTypeName(start, supertype, start.symbol.visible?.[0]);
-        if (resolved?.kind === "inset" && this.reaches(resolved.entry, head, caller, false)) return true;
-      }
-    }
     return staticOwners.some(({ decl, owner }) => owner !== undefined && (decl.member === "*" || decl.member === head) && this.reaches(owner, head, caller, true));
+  }
+
+  /**
+   * True when the supertype of an anonymous class around the call may have a field of the name, or fails a check of `AnonymousScope`: the anonymous classes that hold the
+   * call itself, and the ones that hold any class around it (a class declared inside an anonymous class body is in the scope of the fields that class inherits, JLS 6.3, 8.3).
+   */
+  private anonymousMayDeclare(caller: SymbolEntry, site: CallSite, holder: SymbolEntry | undefined, head: string): boolean {
+    const bodies = this.index.anonymous;
+    if (site.anonymousSupers !== undefined && site.anonymousSupers.length > 0) {
+      const types = holder === undefined ? [undefined] : bodies.bodyTypes(holder, site.anonymousSupers);
+      if (types.some((type) => type === undefined || this.reaches(type, head, caller, false))) return true;
+    }
+    return holder !== undefined && bodies.opens(holder, `field${NUL}${head}${NUL}${this.index.namespaceOf(caller)}`, 0, (type) => this.reaches(type, head, caller, false));
   }
 
   /** True when some type of the request declares a field of the name. */

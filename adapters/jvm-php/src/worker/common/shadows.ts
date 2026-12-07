@@ -25,6 +25,7 @@
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 import { entryKey, selectFirst, type Selection, type TypeResolution } from "./symbols.js";
 import { unseenStarImport } from "./unseen-imports.js";
+import { nestedTypeOf } from "./member-types.js";
 import type { Hierarchy } from "./hierarchy.js";
 
 /** Bound of each memo; it is cleared when it is full. */
@@ -103,8 +104,8 @@ const IMPLICIT_SUPERTYPES: ReadonlyMap<string, string> = new Map([
   ["kotlin.Annotation", "Annotation"],
 ]);
 
-/** The receiver the worker keeps for an extension whose receiver type it cannot read (see `kotlin/declarations.ts`). */
-const OPAQUE_RECEIVER = "kotlin.Function";
+/** The receiver the worker keeps for an extension on a function type (see `kotlin/shapes.ts`). */
+const FUNCTION_RECEIVER = "kotlin.Function";
 
 /** The packages of the platform: they hold no type alias of `Any`, so a receiver named in one is the class it names. */
 const PLATFORM_PREFIXES: readonly string[] = ["kotlin.", "java.", "javax."];
@@ -115,7 +116,7 @@ const PLATFORM_PREFIXES: readonly string[] = ["kotlin.", "java.", "javax."];
  * outside the request or a qualified name gives, or a simple name that a star import outside the request may bring, may be a type alias of any type; only a classifier of the platform is known.
  */
 function libraryReceiver(written: string, resolved: TypeResolution, starOutside: boolean): string | undefined {
-  if (written === OPAQUE_RECEIVER) return "Function";
+  if (written === FUNCTION_RECEIVER) return "Function";
   const name = resolved.kind === "external" ? resolved.name : written;
   if (UNIVERSAL_LIBRARY_RECEIVERS.has(name)) return undefined;
   const implicit = IMPLICIT_SUPERTYPES.get(name);
@@ -294,7 +295,7 @@ export class Shadows {
     if (owner === undefined) return false;
     for (const level of this.hierarchy.levels(owner, true).slice(1)) {
       for (const type of level) {
-        const nested = this.index.typeAt(`${type.symbol.qualifiedName}.${written}`, extension);
+        const nested = nestedTypeOf(this.index, type, written, extension);
         if (nested?.kind !== "inset") continue;
         const key = entryKey(nested.entry);
         byType.set(key, [...(byType.get(key) ?? []), extension]);

@@ -8,7 +8,10 @@ import type { ImplicitMember, ImportDecl, OutlineFile, SymbolDecl, TestDecl, Tre
 import { AnonymousScope } from "./anonymous-scope.js";
 import { buildTopLevelTable, findTopLevel, type TopLevelKind } from "./top-level-table.js";
 import { bindJavaName, walkMemberTypes } from "./java-names.js";
-import { arityAccepts, entryKey, extensionSegment, type DeclaringTypes, type InheritedTypes, type SymbolEntry, type TypeResolution } from "./entries.js";
+import { arityAccepts, entryKey, type DeclaringTypes, type InheritedTypes, type SymbolEntry, type TypeResolution } from "./entries.js";
+import { FileTypeNames, memberTypesNamed, nestedTypeOf } from "./member-types.js";
+import { hiddenByMember } from "./local-hiding.js";
+import { buildExtensionTable } from "./extension-table.js";
 import { buildImportScope, countBefore, importMarksOf, tableBefore, type FileScope, type MutableScope } from "./import-tables.js";
 import { AliasTables } from "./alias-tables.js";
 import { buildPropertyTables, type PropertyEntry, type PropertyTables } from "./property-tables.js";
@@ -103,8 +106,11 @@ export class SymbolIndex {
   private readonly outlines = new Map<string, OutlineFile>();
   /** Per namespace and name, the files that declare that top-level name in that namespace; built on the first question. */
   private topLevelByNamespace: Map<string, Map<string, OutlineFile[]>> | undefined;
-  /** What the supertypes of the anonymous classes around a local class put in scope (Java). */
-  private readonly anonymous = new AnonymousScope(this);
+  /** What the supertypes of the anonymous classes around a name put in scope (Java). */
+  readonly anonymous = new AnonymousScope(this);
+  /** Java: whether the supertype graph of a type is closed (set by the hierarchy, which this index cannot import). */
+  private closedGraph: ((entry: SymbolEntry) => boolean) | undefined;
+  private readonly fileTypeNames = new FileTypeNames();
   /** The extension functions (Kotlin) by name; built on the first question. */
   private extensionTable: Map<string, SymbolEntry[]> | undefined;
   /** The type aliases of the request (Kotlin); built on the first question. */
@@ -301,27 +307,7 @@ export class SymbolIndex {
    * given a declaration of its own that is not a node of the graph.
    */
   extensionsNamed(name: string): readonly SymbolEntry[] {
-    if (this.extensionTable === undefined) {
-      const table = new Map<string, SymbolEntry[]>();
-      for (const file of this.files) {
-        for (const symbol of file.symbols) if (symbol.receiver !== undefined) push(table, symbol.name, { symbol, file });
-        for (const property of file.extensionProperties ?? []) {
-          const symbol: SymbolDecl = {
-            kind: "Function",
-            qualifiedName: this.join(property.namespace, extensionSegment(property.receiver, property.name)),
-            name: property.name,
-            span: { startLine: 1, endLine: 1 },
-            namespace: property.namespace,
-            receiver: property.receiver,
-            ...(property.owner === undefined ? {} : { parent: property.owner }),
-            ...(property.receiverAny === true ? { receiverAny: true as const } : {}),
-            extensionProperty: true as const,
-          };
-          push(table, property.name, { symbol, file });
-        }
-      }
-      this.extensionTable = table;
-    }
+    this.extensionTable ??= buildExtensionTable(this.files, (namespace, segment) => this.join(namespace, segment));
     return this.extensionTable.get(name) ?? [];
   }
 
@@ -542,6 +528,33 @@ export class SymbolIndex {
     this.inheritedTypes = lookup;
   }
 
+  /** Registers the test of a closed supertype graph (Java anonymous bodies). */
+  useClosedGraph(closed: (entry: SymbolEntry) => boolean): void {
+    this.closedGraph = closed;
+  }
+
+  /** True when the supertype graph of `entry` is closed; `false` when it is not known to be (no hierarchy is registered). */
+  hasClosedGraph(entry: SymbolEntry): boolean {
+    return this.closedGraph?.(entry) ?? false;
+  }
+
+  /** How many classes and interfaces the file of `from` declares under the simple name (members and local classes included), and whether a declaration of the file has a type variable of that name. */
+  declarationsOfName(from: SymbolEntry, name: string): { readonly types: number; readonly variable: boolean } {
+    return this.fileTypeNames.count(from.file, name);
+  }
+
+  /** The member types named `name` that `owner` declares (not the ones it inherits), found by their link to the owner when a cut name hides the concatenation. */
+  memberTypesNamed(owner: SymbolEntry, name: string): SymbolEntry[] {
+    return memberTypesNamed(this, owner, name);
+  }
+
+  /** The member type `name` of `owner` as `typeAt` answers it for a qualified name. */
+  memberTypeAt(owner: SymbolEntry, name: string, from?: SymbolEntry): TypeResolution | undefined {
+    const found = this.visibleOf(this.memberTypesNamed(owner, name), from);
+    const first = found[0];
+    return first === undefined ? undefined : { kind: "inset", entry: first, others: found.slice(1) };
+  }
+
   /** The member types that `outer` inherits under `name`; none for a language whose member types are not inherited. */
   inheritedMemberTypes(outer: SymbolEntry, name: string): InheritedTypes | undefined {
     return this.settings.language === "java" ? this.inheritedTypes?.(outer, name) : undefined;
@@ -554,7 +567,10 @@ export class SymbolIndex {
 
   /** The types with the qualified name that the compilation of `from` sees (Kotlin: `sourceSetSees`; the other languages see all of them). */
   visibleTypes(qualifiedName: string, from: SymbolEntry | undefined): SymbolEntry[] {
-    const all = this.lookupTypes(qualifiedName);
+    return this.visibleOf(this.lookupTypes(qualifiedName), from);
+  }
+
+  private visibleOf(all: SymbolEntry[], from: SymbolEntry | undefined): SymbolEntry[] {
     // A private top-level class of Kotlin is visible in its own file only: a star import does not bring it in, and an explicit import of it is an error.
     return from === undefined || this.settings.language !== "kotlin"
       ? all
@@ -582,7 +598,7 @@ export class SymbolIndex {
   }
 
   private resolveTypeNameIn(from: SymbolEntry, written: string, at: number | undefined, inside: boolean): TypeResolution {
-    const local = this.localTypeAt(from, written, at);
+    const local = this.localTypeAt(from, written, at, inside);
     if (local !== undefined) return local;
     // The answer depends on the file, the enclosing declaration chain, the namespace, the name and (PHP) the `use` statements written before it only.
     const imports = this.settings.language === "php" && at !== undefined ? this.importsBefore(from.file.path, from.symbol.block ?? 0, at) : "";
@@ -606,10 +622,10 @@ export class SymbolIndex {
    * outside. A declaration that is itself a local type is read at its own start. The rest of the name is a member type of it (Java: the
    * ones it declares and inherits; Kotlin: the ones it declares).
    */
-  private localTypeAt(from: SymbolEntry, written: string, at: number | undefined): TypeResolution | undefined {
+  private localTypeAt(from: SymbolEntry, written: string, at: number | undefined, inside: boolean): TypeResolution | undefined {
     const separator = this.settings.separator;
     const head = written.trim().split(separator, 1)[0] ?? written;
-    const found = this.localHeadAt(from, head, at);
+    const found = this.localHeadAt(from, head, at, inside);
     if (found?.kind !== "inset") return undefined;
     const tail = written.trim().slice(head.length);
     if (this.settings.language === "java") return walkMemberTypes(this, from, found, tail === "" ? [] : tail.slice(1).split("."));
@@ -618,7 +634,7 @@ export class SymbolIndex {
   }
 
   /** The local type `head` stands for where `from` reads it at `at` (`open` when a supertype outside the request may declare a member type that hides it). */
-  private localHeadAt(from: SymbolEntry, head: string, at: number | undefined): TypeResolution | undefined {
+  private localHeadAt(from: SymbolEntry, head: string, at: number | undefined, inside: boolean): TypeResolution | undefined {
     const key = `${from.file.path}\u0000${head}`;
     const candidates = this.localTypes.get(key);
     if (candidates === undefined) return undefined;
@@ -631,34 +647,13 @@ export class SymbolIndex {
     }
     const best = innermostLocalType(ranges, position);
     if (best === undefined) return undefined;
-    const hiding = this.hiddenByMember(from, best, head);
+    const hiding = this.hiddenByMember(from, best, head, inside);
     if (hiding === "member") return undefined;
     return { kind: "inset", entry: best, others: [], ...(hiding === "maybe" ? { open: true as const } : {}) };
   }
 
-  /**
-   * Whether a member type of the name hides the local type `local` where `from` reads it. A local class declared inside the scope of
-   * `local` is itself in that scope, so a member type of the name that it (or a class inside it) declares or inherits hides `local`
-   * throughout its body (JLS 6.3, 6.4.1): the name is then bound by the member lookup of the enclosing classes, which comes first.
-   * `maybe` when a supertype outside the request may declare such a member type.
-   */
-  private hiddenByMember(from: SymbolEntry, local: SymbolEntry, head: string): "member" | "maybe" | undefined {
-    const start = local.symbol.visible?.[0];
-    if (start === undefined) return undefined;
-    const chain = this.enclosingTypes(from);
-    // The classes that lie inside the scope of `local`: from the innermost out to the outermost local class declared after it.
-    const inside = chain.map((outer) => (outer.symbol.visible?.[0] ?? -1) >= start).lastIndexOf(true);
-    let maybe = false;
-    for (const outer of chain.slice(0, inside + 1)) {
-      const inherited = outer === local ? undefined : this.inheritedMemberTypes(outer, head);
-      if (outer !== local && (this.typeAt(`${outer.symbol.qualifiedName}.${head}`, from) !== undefined || (inherited?.found.length ?? 0) > 0)) return "member";
-      maybe ||= inherited?.open === true;
-      // An anonymous class that holds the type is nearer than the local type, and the member types of its supertype are in scope in the whole body (JLS 6.3, 6.4.1, 8.5).
-      const anonymous = outer === local ? "none" : this.anonymous.hides(outer, local, head);
-      if (anonymous === "member") return "member";
-      maybe ||= anonymous === "maybe";
-    }
-    return maybe ? "maybe" : undefined;
+  private hiddenByMember(from: SymbolEntry, local: SymbolEntry, head: string, inside: boolean): "member" | "maybe" | undefined {
+    return hiddenByMember(this, from, local, head, inside);
   }
 
   /**
@@ -683,10 +678,16 @@ export class SymbolIndex {
     const tail = name.slice(head.length);
     // The member types of the enclosing classes, innermost first (Kotlin: the nested classifiers a class declares; PHP has none).
     for (const outer of this.enclosingTypes(from)) {
-      const nested = this.typeAt(`${outer.symbol.qualifiedName}.${name}`, from);
+      const nested = nestedTypeOf(this, outer, name, from);
       if (nested !== undefined) return nested;
       // A type alias declared in the body of a type is a classifier of that type's scope: it shadows the classes of the package and the imports, and stands for a type that is not followed.
       if (this.declaresNestedAlias(outer.symbol.qualifiedName, head)) return { kind: "external", name: `${outer.symbol.qualifiedName}.${name}`, established: false };
+      // The nested classifiers of the companion object of a class are in the classifier scope of the class body, after its own and before the package (Kotlin specification, Declarations: Companion objects; Scopes and identifiers: Linked scopes).
+      const companion = this.companionOf(outer);
+      if (companion === undefined) continue;
+      const inCompanion = nestedTypeOf(this, companion, name, from);
+      if (inCompanion !== undefined) return inCompanion;
+      if (this.declaresNestedAlias(companion.symbol.qualifiedName, head)) return { kind: "external", name: `${companion.symbol.qualifiedName}.${name}`, established: false };
     }
     return this.bindOutside(from, name, head, tail, at);
   }

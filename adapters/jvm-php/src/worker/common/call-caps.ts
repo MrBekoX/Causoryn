@@ -93,25 +93,18 @@ export class ScopeCaps {
 
   /**
    * Java: a type name written in the body of an anonymous class (`new K()`, `K.f()`) is read in the scope of the anonymous class, where the member types of its
-   * supertypes hide a type of the package or an imported one (JLS 15.9.5, 8.5, 6.4.1). It is proven only when every anonymous class around the call has a supertype
-   * of the request that has no member type of the name, declared or inherited, and no supertype outside the request. The supertype of an anonymous class is
-   * written where its `new` expression stands, inside the bodies of the anonymous classes around it, so a member type that an outer supertype has under the name
-   * of the head of the inner supertype may be the one it names; an inner supertype that is not written (a qualified creation, an enum constant body) hides every name.
+   * supertypes hide a type of the package or an imported one (JLS 15.9.5, 8.5, 6.4.1). It is proven only when every anonymous class around the call passes the
+   * checks of `AnonymousScope`: its supertype, written where its creation stands, is a closed type of the request that nothing else in the file is named like, and it
+   * has no member type of the name, declared or inherited. An anonymous class whose supertype is not written (a qualified creation, an enum constant body) hides every name.
    */
   anonymousSupers(caller: SymbolEntry, site: CallSite, target: Target): Target {
     if (this.index.settings.language !== "java" || site.memberScope !== "anonymous" || target.kind !== "inset" || target.base !== "verified") return target;
     const written = site.form === "construct" ? (site.receiver.kind === "none" ? site.name : undefined) : site.receiver.kind === "type" ? site.receiver.typeName : undefined;
     if (written === undefined) return target;
-    const headOf = (name: string): string => name.split(".", 1)[0] ?? name;
-    const hides = (supertype: string | null, head: string): boolean => {
-      if (supertype === null) return true;
-      const resolved = this.index.resolveTypeName(caller, supertype, site.at);
-      if (resolved.kind !== "inset" || resolved.open === true) return true;
-      const members = this.hierarchy.memberTypes(resolved.entry, head);
-      return this.index.typeAt(`${resolved.entry.symbol.qualifiedName}.${head}`, caller) !== undefined || members.found.length > 0 || members.open;
-    };
-    const supers = site.anonymousSupers ?? [null];
-    const capped = supers.some((supertype, level) => hides(supertype, headOf(written)) || (supertype !== null && supers.slice(0, level).some((outer) => hides(outer, headOf(supertype)))));
+    const head = written.split(".", 1)[0] ?? written;
+    const holder = this.index.holderOf(caller);
+    const types = holder === undefined ? undefined : this.index.anonymous.bodyTypes(holder, site.anonymousSupers ?? [null]);
+    const capped = types === undefined || types.length === 0 || types.some((type) => type === undefined || this.index.anonymous.declaresMemberType(type, head, caller));
     return capped ? boundByDoubt("anonymousType", target) : target;
   }
 

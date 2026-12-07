@@ -461,7 +461,7 @@ export function settleReceiver(pending: PendingCall): CallReceiver {
 }
 
 /** The companion of the type a receiver names, when the file declares both: `Holder.make()` calls `Holder.Companion.make`. */
-function throughCompanion(state: KotlinState, pending: PendingCall, typeName: string): string {
+function throughCompanion(state: KotlinState, pending: PendingCall, typeName: string): string | undefined {
   const lookupCompanion = (qualified: string): string | undefined => {
     const companion = state.companions.get(qualified);
     return companion === undefined ? undefined : `${typeName}.${companion}`;
@@ -472,6 +472,8 @@ function throughCompanion(state: KotlinState, pending: PendingCall, typeName: st
     if (found !== undefined) return found;
     type = type.outer;
   }
+  // Types nested deeper than the search goes are not read: a companion of the name may be there, so the receiver is not known.
+  if (type !== undefined) return undefined;
   return lookupCompanion(state.namespace === "" ? typeName : `${state.namespace}.${typeName}`) ?? typeName;
 }
 
@@ -489,7 +491,10 @@ export function settleCalls(state: KotlinState): CallSite[] {
   }
   return state.calls.map((pending) => {
     let receiver = settleReceiver(pending);
-    if (receiver.kind === "type") receiver = { kind: "type", typeName: throughCompanion(state, pending, receiver.typeName) };
+    if (receiver.kind === "type") {
+      const through = throughCompanion(state, pending, receiver.typeName);
+      receiver = through === undefined ? { kind: "unknown" } : { kind: "type", typeName: through };
+    }
     const site = pending.site;
     const isFunction = site.form === "construct" && receiver.kind === "none" && functions.has(site.name) && !types.has(site.name);
     return { ...site, ...(isFunction ? { form: "call" as const } : {}), receiver };

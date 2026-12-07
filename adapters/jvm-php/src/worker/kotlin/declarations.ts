@@ -18,7 +18,7 @@ import { receiverRouteScope, recordSpringRoutes, springContext } from "./routes.
 import { extensionSegment } from "../common/entries.js";
 import { declareVar, type KotlinState, type SymbolDraft, type TypeScope, type Vars } from "./state.js";
 import { annotationTest, maySpec } from "./tests.js";
-import { MAX_CHILDREN, hasToken, kidOfType, kids, looksLikeType, nameOf, spanOf, typeKid, typeNameOf, typeTextOf } from "./shapes.js";
+import { MAX_CHILDREN, UNREADABLE_RECEIVER, hasToken, kidOfType, kids, looksLikeType, nameOf, receiverNameOf, spanOf, typeKid, typeNameOf, typeTextOf } from "./shapes.js";
 
 /** Longest qualified name of an enclosing type that still gets nested declarations. */
 const MAX_NESTED_NAME_CHARS = 1_024;
@@ -199,7 +199,7 @@ function typeParametersInScope(state: KotlinState): ReadonlySet<string> {
  * is not a type of the request, so the extension applies to every receiver.
  */
 function universalReceiver(state: KotlinState, node: TreeNodeLike, receiver: string): boolean {
-  return typeParametersCut(node) || receiver === "Any" || receiver === "kotlin.Any" || typeParameterNames(node).has(receiver) || typeParametersInScope(state).has(receiver);
+  return typeParametersCut(node) || receiver === "Any" || receiver === "kotlin.Any" || receiver.startsWith(UNREADABLE_RECEIVER) || typeParameterNames(node).has(receiver) || typeParametersInScope(state).has(receiver);
 }
 
 /**
@@ -393,9 +393,6 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
 /** The nodes that write a type before the name of a function or property: any of them makes the declaration an extension. */
 const RECEIVER_TYPES: ReadonlySet<string> = new Set(["user_type", "nullable_type", "parenthesized_type", "function_type", "non_nullable_type"]);
 
-/** The receiver the worker keeps for an extension whose receiver type it cannot read (a function type): no declaration of the request has that name, so it is an opaque receiver. */
-const OPAQUE_RECEIVER = "kotlin.Function";
-
 /**
  * The receiver type of an extension function: a type written before the function name. A receiver the
  * worker cannot read (a function type, a nullable or parenthesized function type) is still a receiver: the
@@ -404,7 +401,7 @@ const OPAQUE_RECEIVER = "kotlin.Function";
 function receiverOf(node: TreeNodeLike, nameNode: TreeNodeLike): string | undefined {
   for (const part of kids(node, 24)) {
     if (part.startIndex >= nameNode.startIndex) return undefined;
-    if (RECEIVER_TYPES.has(part.type)) return typeNameOf(part) ?? OPAQUE_RECEIVER;
+    if (RECEIVER_TYPES.has(part.type)) return receiverNameOf(part);
   }
   return undefined;
 }
@@ -413,7 +410,7 @@ function receiverOf(node: TreeNodeLike, nameNode: TreeNodeLike): string | undefi
 function extensionReceiver(node: TreeNodeLike, variable: TreeNodeLike): string | undefined {
   for (const part of kids(node, 16)) {
     if (part.startIndex >= variable.startIndex) return undefined;
-    if (RECEIVER_TYPES.has(part.type)) return typeNameOf(part) ?? OPAQUE_RECEIVER;
+    if (RECEIVER_TYPES.has(part.type)) return receiverNameOf(part);
   }
   return undefined;
 }

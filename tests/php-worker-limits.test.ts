@@ -423,3 +423,40 @@ describe("php trait users and parent:: lookups of the reviewers' shapes (312 KB,
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
   }, 180_000);
 });
+
+describe("php thousands of subclasses of a class that uses a large trait graph (702 KB)", () => {
+  // 256 traits that each use 32 traits (8,448 traits) are used by one class, and 8,000 subclasses of it each call a method that the class declares. The graph of each subclass is
+  // the graph of its one parent: it is built once, not once per subclass (it took 205 s and 857 MB for `$this->`; `parent::` was 80 s and 420 MB).
+  const wide = 256;
+  const deep = 32;
+  const subclasses = 8000;
+  const source = (call: string): string => {
+    const lines = ["<?php"];
+    for (let at = 0; at < wide; at += 1) {
+      lines.push(`trait T${String(at)} { use ${Array.from({ length: deep }, (_unused, inner) => `U${String(at)}_${String(inner)}`).join(", ")}; }`);
+      for (let inner = 0; inner < deep; inner += 1) lines.push(`trait U${String(at)}_${String(inner)} {}`);
+    }
+    lines.push(`class B { use ${Array.from({ length: wide }, (_unused, at) => `T${String(at)}`).join(", ")}; public function m() {} }`);
+    for (let at = 0; at < subclasses; at += 1) lines.push(`class C${String(at)} extends B { public function g() { ${call} } }`);
+    return `${lines.join("\n")}\n`;
+  };
+
+  it.each([
+    ["$this->m();", "this"],
+    ["self::m();", "self"],
+    ["parent::m();", "parent"],
+  ])("%s from each of 8,000 subclasses: 15 s at most, and no call is proven (the graph is not read to its end)", async (call, label) => {
+    const content = source(call);
+    expect(content.length).toBeGreaterThan(650_000);
+    expect(content.length).toBeLessThan(750_000);
+    const run = await runGolden(requestLine(`subclasses-${label}`, "php", [{ path: "src/a.php", content }]));
+    process.stderr.write(`php ${label} calls from ${String(subclasses)} subclasses of a class with ${String(wide * (deep + 1))} traits: ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB\n`);
+    // The response of 8,448 traits and 8,000 classes is larger than the response budget, so it ends in a notice (`partial`), as it did before; what is emitted is read.
+    expect(["ready", "partial"]).toContain(run.response.status);
+    const calls = run.response.edges.filter((edge) => edge.kind === "CALLS" && /^C\d+\.g$/u.test(edge.from.qualifiedName));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((edge) => edge.resolution === "verified")).toHaveLength(0);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(15);
+    expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
+  }, 240_000);
+});

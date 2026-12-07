@@ -1,0 +1,146 @@
+/**
+ * The supertype graph of a type grouped by distance (`levels`), kept once per declaring type. A type that extends exactly one type of the request has the graph of that
+ * type behind it, so its levels are the level of the type itself in front of the levels of that supertype, which are shared, not built again: the subclasses of a class
+ * with a large graph (PHP: a class that uses hundreds of traits, each using more) cost one pointer list each, not a copy of the graph that is sorted and kept for each.
+ *
+ * Bounds: the memo holds at most `MAX_LEVEL_MEMOS` entries and `MAX_LEVEL_CELLS` cells (a cell is one reference to a type, or one key counted by its length); when either is
+ * reached the whole memo is dropped, which costs the walk again and nothing else. Building one graph walks each type once and is cut at `MAX_HERITAGE_HOPS` hops.
+ */
+import { MAX_HERITAGE_HOPS } from "../limits.js";
+import { compareEntries } from "./lookup-order.js";
+import { entryKey, type SymbolEntry } from "./symbols.js";
+
+/** Most graphs that the memo holds. */
+const MAX_LEVEL_MEMOS = 100_000;
+
+/** Most cells that the memo holds: a reference to a type is one, a key is one and a sixteenth of its length. */
+const MAX_LEVEL_CELLS = 2_000_000;
+
+const NUL = "\u0000";
+
+export class SupertypeLevels {
+  private reachable = new Map<string, SymbolEntry[][]>();
+  /** The graphs of `reachable` that the hop cap cut (a type at the last hop still had supertypes in the request). */
+  private cut = new Set<string>();
+  /** The keys of the types of a graph that includes its start, by start; built when a subclass asks whether it is part of that graph. */
+  private keySets = new Map<string, ReadonlySet<string>>();
+  private cells = 0;
+
+  /** `insetOf` gives the supertypes in the request of a type. */
+  constructor(private readonly insetOf: (entry: SymbolEntry) => readonly SymbolEntry[]) {}
+
+  /**
+   * The types reachable from `start`, grouped by distance (at most `MAX_HERITAGE_HOPS` hops, each type once, so cycles end). Level 0 is `start` itself when `includeSelf`
+   * is true.
+   */
+  levels(start: SymbolEntry, includeSelf: boolean): SymbolEntry[][] {
+    const memo = this.memoOf(start, includeSelf);
+    const known = this.reachable.get(memo);
+    if (known !== undefined) return known;
+    this.makeRoom();
+    const shared = this.sharedParent(start);
+    const levels = shared !== undefined ? (includeSelf ? [[start], ...shared.levels] : shared.levels) : this.computeLevels(start, includeSelf, memo);
+    this.store(memo, levels, shared === undefined);
+    return levels;
+  }
+
+  /** True when the hop cap cut the supertype graph of `start`: a type at the last hop still had supertypes in the request. */
+  isCut(start: SymbolEntry, includeSelf: boolean): boolean {
+    this.levels(start, includeSelf);
+    return this.cut.has(this.memoOf(start, includeSelf));
+  }
+
+  /**
+   * The supertype whose graph `start` shares, when the type has exactly one supertype in the request, that graph was built whole (not cut, and no longer than the hop cap lets
+   * `start` reach), and `start` is not part of it (an inheritance cycle). `levels` is that graph's levels with its own type first.
+   */
+  sharedParent(start: SymbolEntry): { readonly parent: SymbolEntry; readonly levels: SymbolEntry[][] } | undefined {
+    const inset = this.insetOf(start);
+    const parent = inset.length === 1 ? inset[0] : undefined;
+    if (parent === undefined || entryKey(parent) === entryKey(start)) return undefined;
+    const levels = this.ownLevels(parent);
+    if (levels.length > MAX_HERITAGE_HOPS || this.cut.has(this.memoOf(parent, true)) || this.keysOf(parent, levels).has(entryKey(start))) return undefined;
+    return { parent, levels };
+  }
+
+  /** The number of types in the graph that starts at `start`, itself included. */
+  sizeOf(levels: readonly (readonly SymbolEntry[])[]): number {
+    return levels.reduce((total, level) => total + level.length, 0);
+  }
+
+  /**
+   * Whether the type with key `key` is in the graph of `start` (`start` itself when `includeSelf`). A type that shares the graph of its supertype asks that graph's keys,
+   * built once for the supertype; any other graph is read from its levels.
+   */
+  contains(start: SymbolEntry, includeSelf: boolean, key: string): boolean {
+    const shared = this.sharedParent(start);
+    if (shared !== undefined) return (includeSelf && key === entryKey(start)) || this.keysOf(shared.parent, shared.levels).has(key);
+    return this.levels(start, includeSelf).some((level) => level.some((entry) => entryKey(entry) === key));
+  }
+
+  /** The levels of the graph of `parent` with itself first, built by a walk of its own (never through another shared graph, so no chain of types is followed on the stack). */
+  private ownLevels(parent: SymbolEntry): SymbolEntry[][] {
+    const memo = this.memoOf(parent, true);
+    const known = this.reachable.get(memo);
+    if (known !== undefined) return known;
+    this.makeRoom();
+    const levels = this.computeLevels(parent, true, memo);
+    this.store(memo, levels, true);
+    return levels;
+  }
+
+  private keysOf(entry: SymbolEntry, levels: readonly (readonly SymbolEntry[])[]): ReadonlySet<string> {
+    const memo = entryKey(entry);
+    const known = this.keySets.get(memo);
+    if (known !== undefined) return known;
+    const keys = new Set<string>();
+    for (const level of levels) for (const member of level) keys.add(entryKey(member));
+    for (const key of keys) this.cells += 1 + (key.length >> 4);
+    this.keySets.set(memo, keys);
+    return keys;
+  }
+
+  private memoOf(start: SymbolEntry, includeSelf: boolean): string {
+    return `${entryKey(start)}${NUL}${includeSelf ? 1 : 0}`;
+  }
+
+  private store(memo: string, levels: SymbolEntry[][], owned: boolean): void {
+    this.cells += owned ? this.sizeOf(levels) + levels.length : levels.length;
+    this.reachable.set(memo, levels);
+  }
+
+  private makeRoom(): void {
+    if (this.reachable.size < MAX_LEVEL_MEMOS && this.cells < MAX_LEVEL_CELLS) return;
+    this.reachable = new Map();
+    this.cut = new Set();
+    this.keySets = new Map();
+    this.cells = 0;
+  }
+
+  private computeLevels(start: SymbolEntry, includeSelf: boolean, memo: string): SymbolEntry[][] {
+    const levels: SymbolEntry[][] = [];
+    const seen = new Set<string>([entryKey(start)]);
+    let current: SymbolEntry[] = [start];
+    if (includeSelf) levels.push(current);
+    for (let hop = 0; ; hop += 1) {
+      const next: SymbolEntry[] = [];
+      for (const entry of current) {
+        for (const supertype of this.insetOf(entry)) {
+          const key = entryKey(supertype);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          next.push(supertype);
+        }
+      }
+      if (next.length === 0) break;
+      if (hop >= MAX_HERITAGE_HOPS) {
+        this.cut.add(memo);
+        break;
+      }
+      next.sort(compareEntries);
+      levels.push(next);
+      current = next;
+    }
+    return levels;
+  }
+}

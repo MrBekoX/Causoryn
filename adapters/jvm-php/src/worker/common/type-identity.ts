@@ -117,7 +117,7 @@ function typeVariableAt(index: SymbolIndex, from: SymbolEntry, name: string): Bo
   const first = around(from);
   if (first !== undefined) return first;
   for (const outer of outers) {
-    if (index.lookupTypes(`${outer.symbol.qualifiedName}.${name}`).length > 0) return undefined;
+    if (index.memberTypesNamed(outer, name).length > 0) return undefined;
     const variable = named(outer.symbol.typeVariables);
     if (variable !== undefined) return { owner: outer, bound: variable.bound };
     const inherited = index.inheritedMemberTypes(outer, name);

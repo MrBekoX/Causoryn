@@ -52,7 +52,7 @@
  * make the parser produce an ERROR subtree. Such a file is analyzed from the parts that parsed and
  * gets a warning.
  */
-import { boundedName } from "../names.js";
+import { boundedName, digest12 } from "../names.js";
 import type { TreeNodeLike } from "../types.js";
 
 /** Most children of one node that are inspected by index (`child(i)` is linear in `i`). */
@@ -124,6 +124,32 @@ export function typeNameOf(node: TreeNodeLike | null | undefined): string | unde
     return undefined;
   }
   return undefined;
+}
+
+/** The receiver kept for an extension on a function type: no declaration of the request has that name, so only a function type reaches it. */
+export const FUNCTION_RECEIVER = "kotlin.Function";
+
+/** Starts the receiver kept for an extension whose receiver type the worker does not read: it may name any type, so the extension applies to every receiver. */
+export const UNREADABLE_RECEIVER = "unreadable#";
+
+/** The wrapper types that are followed to a receiver type, and how far. */
+const RECEIVER_WRAPPER_HOPS = 8;
+
+/**
+ * What an extension receiver type stands for, as the text that the declaration keeps: the class it names, `kotlin.Function` for a function type (found by following the
+ * wrappers to their end), and otherwise a receiver that is not read (more wrappers than are followed, or a type the reader does not know): it may be any type, never a library
+ * type (Kotlin specification, Types: parenthesized types and type nullability).
+ */
+export function receiverNameOf(node: TreeNodeLike): string {
+  const named = typeNameOf(node);
+  if (named !== undefined) return named;
+  let current: TreeNodeLike | null | undefined = node;
+  for (let hops = 0; current !== null && current !== undefined && hops < RECEIVER_WRAPPER_HOPS; hops += 1) {
+    if (current.type === "function_type") return FUNCTION_RECEIVER;
+    if (current.type !== "nullable_type" && current.type !== "parenthesized_type" && current.type !== "non_nullable_type") break;
+    current = kidOfType(current, [...TYPE_WRAPPERS, "function_type"]);
+  }
+  return `${UNREADABLE_RECEIVER}${digest12(node.text)}`;
 }
 
 /** Most nesting of type arguments that is read into a parameter type; deeper types are unreadable. */

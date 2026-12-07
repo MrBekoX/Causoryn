@@ -7,7 +7,8 @@ import type { HeritageDecl, OutlineFile } from "../types.js";
 import { MemberAccess } from "./access.js";
 import { sameSignature, implicitRival } from "./overloads.js";
 import { JAVA_LANG_ENUM_MEMBER_TYPES } from "./platform-types.js";
-import { OrderedSearch, compareEntries, type Collect, type LookupOrder } from "./lookup-order.js";
+import { OrderedSearch, type Collect, type LookupOrder } from "./lookup-order.js";
+import { SupertypeLevels } from "./graph-levels.js";
 import { entryKey, NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** The direct supertypes of a type. */
@@ -82,9 +83,6 @@ export interface ConstructorLookup {
   readonly unreachable?: true;
 }
 
-/** The NUL character, which separates the parts of a cache key. */
-const NUL = "\u0000";
-
 const NO_CONSTRUCTORS: ConstructorLookup = { declared: false, matching: NO_SELECTION, reach: OWN_REACH(NO_SELECTION) };
 
 /** The members of a name that a lookup found, and what decides whether they are proven. */
@@ -110,6 +108,9 @@ const MAX_LOOKUP_CACHE = 100_000;
 /** Most types `hasOpenChain` looks at before it answers true. */
 const MAX_OPEN_CHAIN_SCAN = 512;
 
+/** Separates the keys of the classes of a superclass chain in the key of the memo of its `parent::` graph. */
+const CHAIN_SEPARATOR = "\u0001";
+
 /** Most types the memoized `parent::` graphs of all classes hold together; the memo is cleared when it is full, which only costs the walk again. */
 const MAX_PARENT_BODY_TYPES = 1_000_000;
 
@@ -129,9 +130,7 @@ interface ParentBodies {
 /** Supertype graph over a symbol index. */
 export class Hierarchy {
   private readonly direct = new Map<string, Supertypes>();
-  private readonly reachable = new Map<string, SymbolEntry[][]>();
-  /** The graphs of `reachable` that the hop cap cut (a type at the last hop still had supertypes in the request). */
-  private readonly cut = new Set<string>();
+  private readonly graphs = new SupertypeLevels((entry) => this.supertypesOf(entry).inset);
   private readonly ordered: OrderedSearch;
   /** Which declarations are members of a type and may be called from a given place (see `MemberAccess`). */
   readonly access: MemberAccess;
@@ -149,6 +148,7 @@ export class Hierarchy {
     this.ordered = new OrderedSearch((entry) => this.supertypesOf(entry));
     this.access = new MemberAccess(index, (entry) => this.supertypesOf(entry).traits);
     index.useInheritedTypes((outer, name) => this.memberTypes(outer, name));
+    index.useClosedGraph((entry) => !this.hasOpenChain(entry));
   }
 
   /** The answers of `memberTypes` by type and name: at most one per (type, name) asked, cleared when `MAX_MEMBER_TYPE_ANSWERS` are held. */
@@ -193,7 +193,7 @@ export class Hierarchy {
         for (const supertype of direct) {
           if (seen.has(entryKey(supertype))) continue;
           seen.add(entryKey(supertype));
-          const declared = this.index.lookupTypes(`${supertype.symbol.qualifiedName}.${name}`);
+          const declared = this.index.memberTypesNamed(supertype, name);
           if (declared.length === 0) {
             visit(supertype, depth + 1);
             continue;
@@ -298,49 +298,11 @@ export class Hierarchy {
   }
 
   /**
-   * The types reachable from `start`, grouped by distance (at most `MAX_HERITAGE_HOPS` hops, each type
-   * once, so cycles end). Level 0 is `start` itself when `includeSelf` is true.
+   * The types reachable from `start`, grouped by distance (at most `MAX_HERITAGE_HOPS` hops, each type once, so cycles end). Level 0 is `start` itself when `includeSelf`
+   * is true. A type that extends exactly one type of the request shares the levels of that type (see `SupertypeLevels`).
    */
   levels(start: SymbolEntry, includeSelf: boolean): SymbolEntry[][] {
-    const memo = `${entryKey(start)}\u0000${includeSelf ? 1 : 0}`;
-    const known = this.reachable.get(memo);
-    if (known !== undefined) return known;
-    const levels = this.computeLevels(start, includeSelf, memo);
-    this.reachable.set(memo, levels);
-    return levels;
-  }
-
-  private computeLevels(start: SymbolEntry, includeSelf: boolean, memo: string): SymbolEntry[][] {
-    const levels: SymbolEntry[][] = [];
-    const seen = new Set<string>([entryKey(start)]);
-    let current: SymbolEntry[] = [start];
-    if (includeSelf) levels.push(current);
-    for (let hop = 0; ; hop += 1) {
-      const next: SymbolEntry[] = [];
-      for (const entry of current) {
-        for (const supertype of this.supertypesOf(entry).inset) {
-          const key = entryKey(supertype);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          next.push(supertype);
-        }
-      }
-      if (next.length === 0) break;
-      if (hop >= MAX_HERITAGE_HOPS) {
-        this.cut.add(memo);
-        break;
-      }
-      next.sort(compareEntries);
-      levels.push(next);
-      current = next;
-    }
-    return levels;
-  }
-
-  /** True when the hop cap cut the supertype graph of `start`: a type at the last hop still had supertypes in the request. */
-  private isCut(start: SymbolEntry, includeSelf: boolean): boolean {
-    this.levels(start, includeSelf);
-    return this.cut.has(`${entryKey(start)}${NUL}${includeSelf ? 1 : 0}`);
+    return this.graphs.levels(start, includeSelf);
   }
 
   /** True when `entry` has a supertype outside the request. */
@@ -355,7 +317,24 @@ export class Hierarchy {
 
   /** True when the link from `entry` to one of its supertypes is not proven: a supertype outside the request, or an unproven binding. */
   private opensAt(entry: SymbolEntry): boolean {
-    return this.hasExternal(entry) || this.supertypesOf(entry).cut || entry.symbol.membersCut === true || this.unprovenBinding(entry);
+    const supertypes = this.supertypesOf(entry);
+    // A clause whose target was bound but not proven (`TypeResolution.open`: a supertype outside the request may declare a nearer member type of that name) is a link that is not proven either.
+    return this.hasExternal(entry) || supertypes.cut || supertypes.unknownParent || supertypes.unknownInterface || supertypes.unknownTrait || entry.symbol.membersCut === true || this.unprovenBinding(entry);
+  }
+
+  /** The scan of `hasOpenChain`, shared with the type that `start` extends when that type has the only supertype in the request: its answer holds for `start` unless `start` itself opens or the scan would pass the cap. */
+  private scansOpen(start: SymbolEntry): boolean {
+    const shared = this.graphs.sharedParent(start);
+    if (shared !== undefined) return this.opensAt(start) || this.graphs.sizeOf(shared.levels) + 1 > MAX_OPEN_CHAIN_SCAN || this.hasOpenChain(shared.parent);
+    if (this.graphs.isCut(start, true)) return true;
+    let scanned = 0;
+    for (const level of this.levels(start, true)) {
+      for (const entry of level) {
+        scanned += 1;
+        if (scanned > MAX_OPEN_CHAIN_SCAN || this.opensAt(entry)) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -367,17 +346,7 @@ export class Hierarchy {
     const key = entryKey(start);
     const known = this.openChains.get(key);
     if (known !== undefined) return known;
-    let open = this.isCut(start, true);
-    let scanned = 0;
-    scan: for (const level of open ? [] : this.levels(start, true)) {
-      for (const entry of level) {
-        scanned += 1;
-        if (scanned > MAX_OPEN_CHAIN_SCAN || this.opensAt(entry)) {
-          open = true;
-          break scan;
-        }
-      }
-    }
+    const open = this.scansOpen(start);
     if (this.openChains.size >= MAX_LOOKUP_CACHE) this.openChains.clear();
     this.openChains.set(key, open);
     return open;
@@ -411,22 +380,26 @@ export class Hierarchy {
     return chain;
   }
 
+  /** The scan of `hasAdaptation`, shared with the type that `start` extends the way `scansOpen` is. */
+  private scansAdapted(start: SymbolEntry): boolean {
+    const shared = this.graphs.sharedParent(start);
+    if (shared !== undefined) return this.supertypesOf(start).adapted || this.graphs.sizeOf(shared.levels) + 1 > MAX_OPEN_CHAIN_SCAN || this.hasAdaptation(shared.parent);
+    let scanned = 0;
+    for (const level of this.levels(start, true)) {
+      for (const entry of level) {
+        scanned += 1;
+        if (scanned > MAX_OPEN_CHAIN_SCAN || this.supertypesOf(entry).adapted) return true;
+      }
+    }
+    return false;
+  }
+
   /** True when a trait `use` with an adaptation block lies in the supertype graph of `start` (PHP); a scan of more than `MAX_OPEN_CHAIN_SCAN` types answers true. */
   private hasAdaptation(start: SymbolEntry): boolean {
     const key = entryKey(start);
     const known = this.adaptedChains.get(key);
     if (known !== undefined) return known;
-    let adapted = false;
-    let scanned = 0;
-    scan: for (const level of this.levels(start, true)) {
-      for (const entry of level) {
-        scanned += 1;
-        if (scanned > MAX_OPEN_CHAIN_SCAN || this.supertypesOf(entry).adapted) {
-          adapted = true;
-          break scan;
-        }
-      }
-    }
+    const adapted = this.scansAdapted(start);
     if (this.adaptedChains.size >= MAX_LOOKUP_CACHE) this.adaptedChains.clear();
     this.adaptedChains.set(key, adapted);
     return adapted;
@@ -512,7 +485,9 @@ export class Hierarchy {
    * Resolution Operator). The walk is a queue, so the depth of a trait chain never grows the stack.
    */
   private parentBodies(start: SymbolEntry): ParentBodies {
-    const startKey = entryKey(start);
+    // The graph is the superclass chain and what it uses, so it is the same for every class that has the same chain: the memo is kept per chain, not per class.
+    const chain = this.superclassesOf(start);
+    const startKey = chain.map(entryKey).join(CHAIN_SEPARATOR);
     const known = this.parentGraphs.get(startKey);
     if (known !== undefined) return known;
     const types: SymbolEntry[] = [];
@@ -525,7 +500,7 @@ export class Hierarchy {
       types.push(entry);
       queue.push({ entry, hop });
     };
-    for (const parent of this.superclassesOf(start)) enqueue(parent, 0);
+    for (const parent of chain) enqueue(parent, 0);
     let cut = false;
     for (let at = 0; at < queue.length; at += 1) {
       const { entry, hop } = queue[at] as { entry: SymbolEntry; hop: number };
@@ -549,6 +524,18 @@ export class Hierarchy {
     return declaring.list.length < bodies.types.length ? declaring.list.filter((_type, at) => bodies.keys.has(declaring.ids[at] as string)) : bodies.types.filter((type) => declaring.keys.has(entryKey(type)));
   }
 
+  /**
+   * The types of the graph of `start` that declare a member named `name` (every type of the graph when no name is given): the smaller of the graph and of the declaring types of
+   * the name is walked, so a name that few types declare costs few steps, however many subclasses ask, and a class that shares its supertype's graph does not walk it.
+   */
+  private graphDeclarers(start: SymbolEntry, includeSelf: boolean, name: string | undefined): readonly SymbolEntry[] {
+    const graph = this.levels(start, includeSelf);
+    if (name === undefined) return graph.flat();
+    const declaring = this.index.typesDeclaring(name);
+    if (declaring.list.length < this.graphs.sizeOf(graph)) return declaring.list.filter((_type, at) => this.graphs.contains(start, includeSelf, declaring.ids[at] as string));
+    return graph.flat().filter((type) => declaring.keys.has(entryKey(type)));
+  }
+
   /** What decides whether `hit`, the declarations the lookup order found from `start`, is proven; `collect` finds the declarations of the supertype graph. */
   private reachOf(start: SymbolEntry, includeSelf: boolean, hit: readonly SymbolEntry[], collect: Collect, callArity: number, memberName?: string): Reach {
     if (includeSelf && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName)) return this.ownReach(start, hit, collect, callArity);
@@ -557,7 +544,7 @@ export class Hierarchy {
     const parent = this.supertypesOf(start).parent;
     const root = fromParent ? parent : start;
     const bodies = fromParent ? this.parentBodies(start) : undefined;
-    const types = bodies !== undefined ? (memberName === undefined ? bodies.types : this.parentDeclarers(bodies, memberName)) : root === undefined ? [] : this.levels(root, includeSelf).flat();
+    const types = bodies !== undefined ? (memberName === undefined ? bodies.types : this.parentDeclarers(bodies, memberName)) : root === undefined ? [] : this.graphDeclarers(root, includeSelf, memberName);
     // The hit lies in the graph unless a hop cut hid it; counting it keeps `visible` a superset of the found declarations.
     const visible = selectFirst([...hit, ...types.flatMap((type) => collect(type))]);
     const open = fromParent ? bodies?.cut === true || this.supertypesOf(start).unknownParent || (root !== undefined && this.hasOpenChain(root)) : this.hasOpenChain(start);
