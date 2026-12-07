@@ -20,7 +20,8 @@ afterAll(async () => {
 
 const OPEN_CHAIN_REASON =
   "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
-const SEVERAL_REASON = "several declarations of this name are visible; overriding and visibility are not modelled";
+const INCOMPLETE_REASON = "the request is incomplete; a closer declaration may be in a file that was not analyzed";
+const SEVERAL_REASON = "several declarations of this name are visible; overriding is not modelled";
 
 function reasons(response: { edges: readonly { kind: string; ambiguity?: { reason: string } }[] }): string[] {
   return response.edges.filter((edge) => edge.kind === "CALLS" && edge.ambiguity !== undefined).map((edge) => edge.ambiguity?.reason ?? "");
@@ -205,9 +206,11 @@ describe("Kotlin: the companion object of a class is an implicit receiver", () =
 
   it("binds an unqualified call to the member of the companion before a function of the package", async () => {
     const source = `${top}class C {\n  companion object { fun make(): Int = 1 }\n  fun run() { make() }\n}\n`;
-    for (const extra of MODES) {
-      expect(kotlinEdgeLines(await kt([{ path: "p/C.kt", content: source }], extra), "CALLS")).toEqual(["Method:p.C.run -> Method:p.C.Companion.make [verified]"]);
-    }
+    expect(kotlinEdgeLines(await kt([{ path: "p/C.kt", content: source }]), "CALLS")).toEqual(["Method:p.C.run -> Method:p.C.Companion.make [verified]"]);
+    // An extension on the class, declared in a file that was not analyzed, would come before the companion.
+    const incomplete = await kt([{ path: "p/C.kt", content: source }], { incomplete: true });
+    expect(kotlinEdgeLines(incomplete, "CALLS")).toEqual(["Method:p.C.run -> Method:p.C.Companion.make [heuristic]"]);
+    expect(reasons(incomplete)).toEqual([INCOMPLETE_REASON]);
   });
 
   it("does the same for a named companion", async () => {

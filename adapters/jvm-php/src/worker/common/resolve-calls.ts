@@ -406,16 +406,24 @@ export class CallResolver {
     const binding = at === 0 ? undefined : this.shadows.nearerBinding(caller, site.name, site.arity, nearer.map((one) => one.type));
     const candidates = candidateNames(lookup.found, [lookup.visible, binding?.candidates ?? NO_SELECTION]);
     const proven = this.boundByDoubt(binding?.kind, this.boundByDoubt(doubt, scoped, candidates), candidates);
-    return proven;
+    // A farther receiver wins only when no extension on a nearer one exists (Kotlin specification, Overload
+    // resolution): in an incomplete request such an extension may be declared in a file that was not analyzed.
+    return at > 0 && this.index.settings.language === "kotlin" ? this.boundByAbsence(proven) : proven;
   }
 
   private resolveUnqualified(caller: SymbolEntry, site: CallSite): Target {
     const receivers = this.implicitReceivers(caller);
     const lookups = receivers.map((receiver) => this.hierarchy.lookupMembers(receiver.type, site.name, site.arity, true, caller));
     const at = lookups.findIndex((lookup) => lookup.found.count > 0);
-    const target = at >= 0 ? this.resolveMember(caller, site, receivers, lookups, at) : this.resolveByRung(caller, site, receivers);
+    const target = at >= 0 ? this.resolveMember(caller, site, receivers, lookups, at) : this.pastReceivers(caller, site, receivers);
     if (site.local === true) return this.boundByDoubt("local", target);
     return this.shadows.propertyBinds(caller, site.name, receivers, at >= 0 ? at : receivers.length - 1) ? this.boundByDoubt("property", target) : target;
+  }
+
+  /** The rungs, capped in an incomplete Kotlin request when a receiver lies nearer: an extension on it, declared in a file that was not analyzed, would bind first. */
+  private pastReceivers(caller: SymbolEntry, site: CallSite, receivers: readonly Receiver[]): Target {
+    const target = this.resolveByRung(caller, site, receivers);
+    return receivers.length > 0 && this.index.settings.language === "kotlin" ? this.boundByAbsence(target) : target;
   }
 
   /** The rungs below the members: explicit and static imports, the namespace of the caller, wildcard imports and the global namespace. Reached only when no receiver has an accessible member of the name. */

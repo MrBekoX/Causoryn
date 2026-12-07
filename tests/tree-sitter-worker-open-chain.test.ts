@@ -17,6 +17,7 @@ afterAll(async () => {
   await kotlin.close();
 });
 
+const INCOMPLETE_REASON = "the request is incomplete; a closer declaration may be in a file that was not analyzed";
 const OPEN_CHAIN_REASON =
   "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
 
@@ -74,7 +75,10 @@ describe("the rungs after 'no member found' below an open supertype chain", () =
       { path: "p/Base.kt", content: "package p\nopen class Base { fun other() {} }\n" },
     ];
     expect(kotlinEdgeLines(await kt(files), "CALLS")).toEqual(["Method:p.Svc.run -> Function:p.save [verified]"]);
-    expect(kotlinEdgeLines(await kt(files, { incomplete: true }), "CALLS")).toEqual(["Method:p.Svc.run -> Function:p.save [verified]"]);
+    // An extension on the class, declared in a file that was not analyzed, would come before the function.
+    const incomplete = await kt(files, { incomplete: true });
+    expect(kotlinEdgeLines(incomplete, "CALLS")).toEqual(["Method:p.Svc.run -> Function:p.save [heuristic]"]);
+    expect(reasons(incomplete)).toEqual([INCOMPLETE_REASON]);
   });
 
   it("caps a Kotlin function of an explicit and of a wildcard import below a type outside the request", async () => {

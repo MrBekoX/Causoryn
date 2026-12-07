@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { analyzeJava, edgeLines } from "./fixtures/java/harness.js";
 
-const SEVERAL = "several declarations of this name are visible; overriding and visibility are not modelled";
+const SEVERAL = "several declarations of this name are visible; overriding is not modelled";
 const IMPLICIT = "every nearer receiver inherits a member of this name from Object or Any, which binds first";
 
 const MODES: readonly Record<string, unknown>[] = [{}, { incomplete: true }];

@@ -17,6 +17,8 @@ const EXTENSION = "an extension function of this name may bind the call on a nea
 const LOCAL = "a local function, parameter or variable of this name is in scope and binds the call first; local declarations are not graph nodes";
 const PROPERTY = "a property of this name may bind the call through invoke; properties are not graph nodes";
 
+const INCOMPLETE_REASON = "the request is incomplete; a closer declaration may be in a file that was not analyzed";
+
 const MODES: readonly Record<string, unknown>[] = [{}, { incomplete: true }];
 
 const kt = (files: { path: string; content: string }[], extra: Record<string, unknown> = {}): Promise<KotlinResponse> =>
@@ -50,7 +52,10 @@ describe("Kotlin: a private member is not inherited, and the default imports are
 
   it("binds the function of the package when the superclass member is private", async () => {
     const source = "package p\nfun foo() {}\nopen class B {\n  private fun foo() {}\n}\nclass C : B() {\n  fun run() {\n    foo()\n  }\n}\n";
-    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.C.run")).toEqual(["Method:p.C.run -> Function:p.foo [verified]"]);
+    expect(calls(await kt(one(source)), "p.C.run")).toEqual(["Method:p.C.run -> Function:p.foo [verified]"]);
+    const incomplete = await kt(one(source), { incomplete: true });
+    expect(calls(incomplete, "p.C.run")).toEqual(["Method:p.C.run -> Function:p.foo [heuristic]"]);
+    expect(reasons(incomplete)).toEqual([INCOMPLETE_REASON]);
   });
 
   it("calls the private member of the class itself, of an outer class, and of a companion from the class", async () => {
@@ -145,9 +150,25 @@ describe("Kotlin: an extension on a nearer receiver is tried before a member of 
     expect(reasons(response)).toEqual([EXTENSION]);
   });
 
-  it("counts only the extensions of the request and of imports, so an incomplete request does not cap the member of an outer class (residual: an extension in a file that was not analyzed)", async () => {
-    const source = "package p\nclass Outer {\n  fun foo() {}\n  inner class In {\n    fun run() {\n      foo()\n    }\n  }\n}\n";
-    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.Outer.In.run")).toEqual(["Method:p.Outer.In.run -> Method:p.Outer.foo [verified]"]);
+  it("caps the member of an outer class, of a companion and of a superclass companion in an incomplete request, where an extension may be in a file that was not analyzed", async () => {
+    const outer = "package p\nclass Outer {\n  fun foo() {}\n  inner class In {\n    fun run() {\n      foo()\n    }\n  }\n}\n";
+    const companion = "package p\nclass C {\n  companion object {\n    fun foo() {}\n  }\n  fun run() {\n    foo()\n  }\n}\n";
+    const inherited = "package p\nopen class B {\n  companion object {\n    fun foo() {}\n  }\n}\nclass C : B() {\n  fun run() {\n    foo()\n  }\n}\n";
+    for (const [source, from, target] of [
+      [outer, "p.Outer.In.run", "p.Outer.foo"],
+      [companion, "p.C.run", "p.C.Companion.foo"],
+      [inherited, "p.C.run", "p.B.Companion.foo"],
+    ] as const) {
+      expect(calls(await kt(one(source)), from)).toEqual([`Method:${from} -> Method:${target} [verified]`]);
+      const incomplete = await kt(one(source), { incomplete: true });
+      expect(calls(incomplete, from)).toEqual([`Method:${from} -> Method:${target} [heuristic]`]);
+      expect(reasons(incomplete)).toEqual([INCOMPLETE_REASON]);
+    }
+  });
+
+  it("does not cap the member of the first receiver in an incomplete request, because a member beats an extension on the same receiver", async () => {
+    const source = "package p\nclass C {\n  fun foo() {}\n  fun run() {\n    foo()\n  }\n}\n";
+    expect(calls(await kt(one(source), { incomplete: true }), "p.C.run")).toEqual(["Method:p.C.run -> Method:p.C.foo [verified]"]);
   });
 
   it("keeps a member of the first receiver verified, because a member beats an extension on the same receiver", async () => {

@@ -18,7 +18,8 @@ afterAll(async () => {
   await kotlin.close();
 });
 
-const SEVERAL = "several declarations of this name are visible; overriding and visibility are not modelled";
+const INCOMPLETE_REASON = "the request is incomplete; a closer declaration may be in a file that was not analyzed";
+const SEVERAL = "several declarations of this name are visible; overriding is not modelled";
 const OPEN_CHAIN =
   "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
 const ADAPTED = "a trait adaptation (insteadof/as) applies";
@@ -46,11 +47,13 @@ describe("Kotlin: the companion objects of the superclasses are implicit receive
 
   it("binds a superclass companion member that a package function of the same name does not compete with, because an implicit receiver comes first", async () => {
     const source = `${top}${base}class C : Base() {\n  fun run() { make() }\n}\n`;
-    for (const extra of MODES) {
-      const response = await kt([{ path: "p/C.kt", content: source }], extra);
-      expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [verified]"]);
-      expect(ambiguities(response)).toEqual([]);
-    }
+    const response = await kt([{ path: "p/C.kt", content: source }]);
+    expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [verified]"]);
+    expect(ambiguities(response)).toEqual([]);
+    // An extension on the class, declared in a file that was not analyzed, would come before the companion.
+    const incomplete = await kt([{ path: "p/C.kt", content: source }], { incomplete: true });
+    expect(kotlinEdgeLines(incomplete, "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [heuristic]"]);
+    expect(ambiguities(incomplete).map((entry) => entry.reason)).toEqual([INCOMPLETE_REASON]);
   });
 
   it("does the same when the superclass is in another file", async () => {
@@ -62,9 +65,10 @@ describe("Kotlin: the companion objects of the superclasses are implicit receive
 
   it("proves the member of a superclass companion that nothing else competes with", async () => {
     const source = `package p\n${base}class C : Base() {\n  fun run() { make() }\n}\n`;
-    for (const extra of MODES) {
-      expect(kotlinEdgeLines(await kt([{ path: "p/C.kt", content: source }], extra), "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [verified]"]);
-    }
+    expect(kotlinEdgeLines(await kt([{ path: "p/C.kt", content: source }]), "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [verified]"]);
+    const incomplete = await kt([{ path: "p/C.kt", content: source }], { incomplete: true });
+    expect(kotlinEdgeLines(incomplete, "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [heuristic]"]);
+    expect(ambiguities(incomplete).map((entry) => entry.reason)).toEqual([INCOMPLETE_REASON]);
   });
 
   it("caps the package function when the companion of a superclass has a supertype outside the request", async () => {
