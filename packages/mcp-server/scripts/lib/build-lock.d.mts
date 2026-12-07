@@ -8,6 +8,9 @@ export const BUILD_LOCK_STALE_MS: number;
 export const BUILD_LOCK_OWNERLESS_GRACE_MS: number;
 export const BUILD_LOCK_WAIT_MS: number;
 
+/** The lock directory of the build whose output is `distDir` (below the git-ignored node_modules/.cache of the repository). */
+export function defaultBuildLockDir(repoRoot: string, distDir: string): string;
+
 /** True while a process with this pid exists. */
 export function isProcessAlive(pid: number): boolean;
 

@@ -6,8 +6,8 @@
  * permission probes.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runWorker } from "../../adapters/jvm-php/src/worker/protocol.js";
@@ -41,10 +41,15 @@ function errorCode(action: () => unknown): string {
 
 function probePermissions(workerDir: string): Record<string, string> {
   const outside = path.join(path.dirname(workerDir), "grammars.lock.json");
-  const writeTarget = path.join(os.tmpdir(), "tree-sitter-worker-permission-probe.txt");
+  // A new, unpredictable name next to the worker bundle (a directory the permission model lets the
+  // worker read but not write), created exclusively; never a fixed file in the shared temp directory.
+  const writeTarget = path.join(workerDir, `permission-probe-${randomUUID()}.txt`);
   return {
     readOutside: errorCode(() => readFileSync(outside)),
-    write: errorCode(() => writeFileSync(writeTarget, "x")),
+    write: errorCode(() => {
+      writeFileSync(writeTarget, "x", { flag: "wx", mode: 0o600 });
+      rmSync(writeTarget, { force: true }); // reached only when the permission model is not in force
+    }),
     spawn: errorCode(() => spawnSync(process.execPath, ["--version"], { shell: false })),
   };
 }

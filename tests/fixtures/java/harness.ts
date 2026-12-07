@@ -4,7 +4,7 @@
  * queries over the response. The built production bundle is exercised separately through
  * `runProductionWorker`, which starts the worker with the production command line.
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeRequest } from "../../../adapters/jvm-php/src/worker/analyze.js";
@@ -101,10 +101,13 @@ export function loadFixture(name: string): JavaFile[] {
   const root = path.join(FIXTURE_ROOT, name);
   const files: JavaFile[] = [];
   const visit = (directory: string): void => {
-    for (const entry of readdirSync(directory).sort()) {
+    // The kind of each entry comes from the directory listing itself, so no path is checked and then read.
+    const entries = readdirSync(directory, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const dirent of entries) {
+      const entry = dirent.name;
       const full = path.join(directory, entry);
-      if (statSync(full).isDirectory()) visit(full);
-      else if (entry.endsWith(".java")) {
+      if (dirent.isDirectory()) visit(full);
+      else if (dirent.isFile() && entry.endsWith(".java")) {
         files.push({ path: path.relative(root, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
       }
     }

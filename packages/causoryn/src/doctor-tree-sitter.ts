@@ -8,7 +8,7 @@
  * path.
  */
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import path from "node:path";
 
 import {
@@ -65,22 +65,65 @@ const PROBLEM_TEXT: Readonly<Record<FileProblem, string>> = {
   hash: "was changed (its SHA-256 differs from the pinned value)",
 };
 
-/** A pinned file is read only when its size already matches the pin, so no oversized file is loaded. */
-function checkPinnedFile(filePath: string, pin: TreeSitterAssetPin): FileProblem | null {
-  let size: number;
+const NO_FOLLOW_READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+const READ_CHUNK_BYTES = 64 * 1024;
+
+/** Why a file could not be opened: a link or another non-file at the path is not "missing". */
+function problemOfFailedOpen(filePath: string): FileProblem {
   try {
     const stat = lstatSync(filePath);
-    if (!stat.isFile()) return "not-regular";
-    size = stat.size;
+    return stat.isFile() ? "missing" : "not-regular";
   } catch {
     return "missing";
   }
-  if (size !== pin.bytes) return "size";
+}
+
+/**
+ * SHA-256 of the next `bytes` bytes of an open descriptor, or `null` when the file ends early or
+ * has more bytes than that (it changed while it was read).
+ */
+function hashDescriptor(fd: number, bytes: number): string | null {
+  const hash = createHash("sha256");
+  const chunk = Buffer.allocUnsafe(Math.min(READ_CHUNK_BYTES, bytes + 1));
+  let total = 0;
+  while (total <= bytes) {
+    const read = readSync(fd, chunk, 0, Math.min(chunk.length, bytes + 1 - total), total);
+    if (read === 0) break;
+    hash.update(chunk.subarray(0, read));
+    total += read;
+  }
+  return total === bytes ? hash.digest("hex") : null;
+}
+
+/**
+ * Checks one pinned file through a single descriptor: it is opened first (a link is not followed
+ * where the platform allows), the descriptor must be a regular file of exactly the pinned size, the
+ * path must still be that same file and not a link, and only then the bytes are hashed from the
+ * descriptor. A file swapped in after the open can therefore never be the one that is hashed, and a
+ * file whose size differs from the pin is never read.
+ */
+function checkPinnedFile(filePath: string, pin: TreeSitterAssetPin): FileProblem | null {
+  let fd: number;
   try {
-    const digest = createHash("sha256").update(readFileSync(filePath)).digest("hex");
+    fd = openSync(filePath, NO_FOLLOW_READ_FLAGS);
+  } catch {
+    return problemOfFailedOpen(filePath);
+  }
+  try {
+    // bigint stats: a 64-bit NTFS file ID does not survive a double.
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile()) return "not-regular";
+    const atPath = lstatSync(filePath, { bigint: true });
+    if (atPath.isSymbolicLink() || !atPath.isFile()) return "not-regular";
+    if (atPath.ino !== 0n && (atPath.dev !== opened.dev || atPath.ino !== opened.ino)) return "not-regular";
+    if (opened.size !== BigInt(pin.bytes)) return "size";
+    const digest = hashDescriptor(fd, pin.bytes);
+    if (digest === null) return "size";
     return digest === pin.sha256 ? null : "hash";
   } catch {
     return "missing";
+  } finally {
+    closeSync(fd);
   }
 }
 

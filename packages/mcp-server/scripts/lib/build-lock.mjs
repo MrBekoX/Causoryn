@@ -32,6 +32,10 @@ import path from "node:path";
  *   not serialized. A rename cannot be made conditional on the owner, so this window cannot be closed.
  * - The wait limit is longer than every stale limit, so a waiter always reaches the stale decision
  *   before it gives up.
+ * - The lock lives inside the repository (`node_modules/.cache/causoryn/`, see `defaultBuildLockDir`),
+ *   never in the shared operating system temporary directory, where another local user could create
+ *   or swap a path with a predictable name. `node_modules/` is ignored by git and is not part of any
+ *   package file list, so a stray lock can be neither committed nor published.
  */
 
 export const BUILD_LOCK_OWNER_FILE = "owner.json";
@@ -41,6 +45,15 @@ export const BUILD_LOCK_STALE_MS = 15 * 60 * 1000;
 export const BUILD_LOCK_OWNERLESS_GRACE_MS = 5 * 1000;
 /** A waiter gives up after this long; it must exceed every stale limit. */
 export const BUILD_LOCK_WAIT_MS = 20 * 60 * 1000;
+
+/**
+ * The lock directory of the build whose output is `distDir`: one lock per dist directory, below the
+ * ignored `node_modules/.cache/causoryn/` of the repository root.
+ */
+export function defaultBuildLockDir(repoRoot, distDir) {
+  const key = createHash("sha256").update(distDir).digest("hex").slice(0, 12);
+  return path.join(repoRoot, "node_modules", ".cache", "causoryn", `build-bundle-${key}.lock`);
+}
 
 /** True while a process with this pid exists (EPERM means it exists but belongs to someone else). */
 export function isProcessAlive(pid) {
@@ -187,6 +200,7 @@ export async function acquireBuildLock(options) {
   if (waitMs <= Math.max(staleMs, ownerlessGraceMs)) {
     throw new Error("the build lock wait limit must be longer than every stale limit");
   }
+  mkdirSync(path.dirname(lockDir), { recursive: true });
   const token = randomBytes(12).toString("hex");
   const startedAt = Date.now();
   for (;;) {

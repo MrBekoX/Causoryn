@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   BUILD_LOCK_OWNER_FILE,
   breakStaleLock,
+  defaultBuildLockDir,
   BUILD_LOCK_OWNERLESS_GRACE_MS,
   BUILD_LOCK_STALE_MS,
   BUILD_LOCK_WAIT_MS,
@@ -391,5 +392,43 @@ describe("build lock: a live lock is never moved by an out-of-date break", () =>
     expect(existsSync(stand)).toBe(false);
     expect(breakStaleLock(lockDir, { reason: "owner is dead", owner: dead }, limits)).toBe(true);
     expect(readdirSync(root)).toEqual([]);
+  });
+});
+
+describe("build lock: the lock lives inside the repository, never in a shared temporary directory", () => {
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+  const distDir = path.join(repoRoot, "packages", "mcp-server", "dist");
+
+  it("puts the lock under node_modules/.cache of the repository, one lock per dist directory", () => {
+    const lockDir = defaultBuildLockDir(repoRoot, distDir);
+    const cacheDir = path.join(repoRoot, "node_modules", ".cache", "causoryn");
+    expect(path.dirname(lockDir)).toBe(cacheDir);
+    expect(path.basename(lockDir)).toMatch(/^build-bundle-[0-9a-f]{12}\.lock$/);
+    const fromTemp = path.relative(os.tmpdir(), lockDir);
+    expect(fromTemp.startsWith("..") || path.isAbsolute(fromTemp)).toBe(true);
+    expect(defaultBuildLockDir(repoRoot, path.join(repoRoot, "other", "dist"))).not.toBe(lockDir);
+  });
+
+  it("keeps the lock path out of git, so a stray lock can never be committed", () => {
+    const lockDir = defaultBuildLockDir(repoRoot, distDir);
+    const ignored = spawnSync("git", ["check-ignore", "-q", "--", lockDir], { cwd: repoRoot, shell: false });
+    expect(ignored.status, String(ignored.stderr)).toBe(0);
+  });
+
+  it("creates the missing parent directories of the lock, then takes and releases the lock", async () => {
+    const lockDir = path.join(makeTempDir(), "node_modules", ".cache", "causoryn", "fresh.lock");
+    const result = await runChild(childSource(lockDir, "", "lock.release();"));
+    expect(result.code, result.stderr).toBe(0);
+    expect(result.stdout).toContain("held");
+    expect(existsSync(lockDir)).toBe(false);
+  });
+
+  it("is used by the build script instead of a path in the operating system temporary directory", () => {
+    const source = readFileSync(
+      path.join(repoRoot, "packages", "mcp-server", "scripts", "build-bundle.mjs"),
+      "utf8",
+    );
+    expect(source).toContain("defaultBuildLockDir(REPO_ROOT, DIST_DIR)");
+    expect(source).not.toMatch(/os\.tmpdir\(\)/);
   });
 });

@@ -105,13 +105,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { buildTreeSitterWorker } from "../../../scripts/build-tree-sitter-worker.mjs";
 import { stageTypeScriptLib, TYPESCRIPT_LIB_DIR_NAME } from "../../../scripts/lib/stage-typescript-lib.mjs";
-import { acquireBuildLock } from "./lib/build-lock.mjs";
+import { acquireBuildLock, defaultBuildLockDir } from "./lib/build-lock.mjs";
 import { listFiles } from "./lib/list-files.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -190,14 +189,12 @@ assertExists(SQLITE_SRC, "repo node_modules/better-sqlite3 (npm install gerekli)
 // --- 0) Tek yazar: aynı dist/ dizinini eşzamanlı iki build birbirinin üstüne yazmasın ---
 // Test paketleri bu script'i paralel koşturur; vendor kopyası ve staging adımları
 // silip yeniden yazdığı için eşzamanlı iki build EPIPE/ENOENT ile çöker. Kilit
-// geçici dizinde (repo kirlenmez) atomik mkdir ile alınır ve içine sahibin pid'i ile
+// repo içindeki git-ignore'lu node_modules/.cache/causoryn/ altında (paylaşımlı OS geçici
+// dizininde değil; başka bir yerel kullanıcı yolu önceden oluşturamaz) atomik mkdir ile alınır ve içine sahibin pid'i ile
 // rastgele bir belirteç yazılır; yalnızca kendi belirtecini taşıyan kilit bırakılır.
 // Sahibi ölmüş kilit hemen bozulur (süreç sinyalle öldürülse de), yaş yalnızca son çaredir.
 // Ayrıntı: scripts/lib/build-lock.mjs.
-const BUILD_LOCK_DIR = path.join(
-  os.tmpdir(),
-  `causoryn-build-bundle-${createHash("sha256").update(DIST_DIR).digest("hex").slice(0, 12)}.lock`,
-);
+const BUILD_LOCK_DIR = defaultBuildLockDir(REPO_ROOT, DIST_DIR);
 try {
   await acquireBuildLock({ lockDir: BUILD_LOCK_DIR });
 } catch (error) {
