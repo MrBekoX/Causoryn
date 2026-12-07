@@ -5,6 +5,7 @@
  * code (an interpolation inside a string is code and is walked), so a raw string that contains
  * `@Test` or a commented-out route produces no fact.
  */
+import { referenceKey } from "../names.js";
 import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, TreeNodeLike, WalkLimits } from "../types.js";
 import { handleCall, handleDelegationCall, settleCalls } from "./calls.js";
@@ -26,7 +27,6 @@ import { prescanSupertypes } from "./prescan.js";
 import { maySpec } from "./tests.js";
 
 /** Longest identifier kept as a referenced name. */
-const MAX_REFERENCE_CHARS = 128;
 
 function annotationName(node: TreeNodeLike): string | undefined {
   const invocation = kidOfType(node, ["constructor_invocation"], 4);
@@ -193,13 +193,14 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     case "annotation": {
       // The annotation was read with its declaration; only its type name is a reference.
       const name = annotationName(cursor.currentNode);
-      if (name !== undefined && name.length <= MAX_REFERENCE_CHARS) state.references.add(name.slice(name.lastIndexOf(".") + 1));
+      if (name !== undefined) state.references.add(referenceKey(name.slice(name.lastIndexOf(".") + 1)));
       return false;
     }
     case "identifier": {
       const field = cursor.currentFieldName;
-      if (field !== "name" && field !== "label" && cursor.endIndex - cursor.startIndex <= MAX_REFERENCE_CHARS) {
-        state.references.add(nameOf(cursor.currentNode) ?? "");
+      if (field !== "name" && field !== "label") {
+        const written = nameOf(cursor.currentNode) ?? "";
+        state.references.add(referenceKey(written));
       }
       return true;
     }
@@ -238,7 +239,11 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
       if (name !== undefined && state.frames.length === 0) {
         state.topLevelNames.add(name);
         state.typeAliases.add(name);
-      } else if (name !== undefined) state.nestedTypeAliases.add(name);
+      } else if (name !== undefined) {
+        // The owner is the type whose body declares the alias, when a type does (an alias declared in a body has no owner a lookup can name).
+        const owner = state.top?.kind === "type" ? (state.top.type?.qualified ?? "") : "";
+        state.nestedTypeAliases.add(`${owner}\u0000${name}`);
+      }
       return true;
     }
     case "property_declaration": {

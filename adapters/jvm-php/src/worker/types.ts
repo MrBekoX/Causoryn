@@ -430,7 +430,10 @@ export interface OutlineFile {
   readonly topLevelProperties?: readonly string[];
   /** Simple names of the top-level type aliases of the file (Kotlin): classifiers of its package that have no node of their own. */
   readonly typeAliases?: readonly string[];
-  /** Simple names of the type aliases that are declared inside a type or a body (Kotlin 2.2 nested type aliases): classifiers of that scope that have no node of their own. */
+  /**
+   * The type aliases that are declared inside a type or a body (Kotlin 2.2 nested type aliases): classifiers of that scope that have no node of their own. Each entry is
+   * the qualified name of the type that declares the alias (empty for an alias declared in a body), a NUL character, and the simple name of the alias.
+   */
   readonly nestedTypeAliases?: readonly string[];
   /** Properties of the types of the file that a call may reach through `invoke` (Kotlin). */
   readonly properties?: readonly PropertyDecl[];

@@ -23,7 +23,8 @@
  * declarations share cost one scan between them.
  */
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
-import { entryKey, selectFirst, type Selection } from "./symbols.js";
+import { entryKey, selectFirst, type Selection, type TypeResolution } from "./symbols.js";
+import { unseenStarImport } from "./unseen-imports.js";
 import type { Hierarchy } from "./hierarchy.js";
 
 /** Bound of each memo; it is cleared when it is full. */
@@ -87,6 +88,42 @@ const OBJECT_MEMBERS: ReadonlySet<string> = new Set(["equals", "hashCode", "toSt
 
 /** The members of `kotlin.Any` (Kotlin specification, Built-in types, `kotlin.Any`). */
 const ANY_MEMBERS: ReadonlySet<string> = new Set(["equals", "hashCode", "toString"]);
+
+/** The classifiers outside the request that make a type `Any` (its universal receiver), by qualified name. */
+const UNIVERSAL_LIBRARY_RECEIVERS: ReadonlySet<string> = new Set(["Any", "kotlin.Any", "java.lang.Object"]);
+
+/** The library classifiers that a type of the request has as implicit supertypes (`SymbolDecl.libraryBases`), by qualified name, with the simple name they are filed under. */
+const IMPLICIT_SUPERTYPES: ReadonlyMap<string, string> = new Map([
+  ["kotlin.Enum", "Enum"],
+  ["java.lang.Enum", "Enum"],
+  ["kotlin.Comparable", "Comparable"],
+  ["java.lang.Comparable", "Comparable"],
+  ["java.io.Serializable", "Serializable"],
+  ["kotlin.io.Serializable", "Serializable"],
+  ["kotlin.Annotation", "Annotation"],
+]);
+
+/** The receiver the worker keeps for an extension whose receiver type it cannot read (see `kotlin/declarations.ts`). */
+const OPAQUE_RECEIVER = "kotlin.Function";
+
+/** The packages of the platform: they hold no type alias of `Any`, so a receiver named in one is the class it names. */
+const PLATFORM_PREFIXES: readonly string[] = ["kotlin.", "java.", "javax."];
+
+/**
+ * The simple name that an extension whose receiver is outside the request is filed under, or `undefined` when the receiver may stand for any type. A receiver stands for what
+ * it resolves to, not for its written name: `kotlin.Any` through an import alias applies to every receiver, and `kotlin.Enum` through one applies to an enum. A name that an import
+ * outside the request or a qualified name gives, or a simple name that a star import outside the request may bring, may be a type alias of any type; only a classifier of the platform is known.
+ */
+function libraryReceiver(written: string, resolved: TypeResolution, starOutside: boolean): string | undefined {
+  if (written === OPAQUE_RECEIVER) return "Function";
+  const name = resolved.kind === "external" ? resolved.name : written;
+  if (UNIVERSAL_LIBRARY_RECEIVERS.has(name)) return undefined;
+  const implicit = IMPLICIT_SUPERTYPES.get(name);
+  if (implicit !== undefined) return implicit;
+  const simple = name.slice(name.lastIndexOf(".") + 1);
+  if (resolved.kind === "external" && (resolved.established || written.includes("."))) return PLATFORM_PREFIXES.some((prefix) => name.startsWith(prefix)) ? simple : undefined;
+  return starOutside ? undefined : simple;
+}
 
 /** What may bind a call before a member of a farther receiver. */
 export interface NearerBinding {
@@ -213,9 +250,11 @@ export class Shadows {
           } else if (this.index.declaresTopLevelName(written.split(".", 1)[0] ?? written)) universal.push(extension);
           else if (this.nestedInSupertype(extension, written, byType, universal)) continue;
           else {
-            // A library receiver applies to a type of the request that has it among its implicit supertypes (an enum class is a `kotlin.Enum`).
-            const simple = written.slice(written.lastIndexOf(".") + 1);
-            byLibrary.set(simple, [...(byLibrary.get(simple) ?? []), extension]);
+            // A library receiver applies to a type of the request that has it among its implicit supertypes (an enum class is a `kotlin.Enum`), and is filed under the
+            // classifier it stands for (an import alias is not that name); a receiver that may stand for any type is filed with the ones that apply to every type.
+            const library = libraryReceiver(written, receiver, this.outsideStar(extension));
+            if (library === undefined) universal.push(extension);
+            else byLibrary.set(library, [...(byLibrary.get(library) ?? []), extension]);
           }
         }
       }
@@ -235,6 +274,12 @@ export class Shadows {
       }
     }
     return [...found];
+  }
+
+  /** True when a star import of the file of `extension` names a package outside the request: it may bring a type alias that stands for any type. */
+  private outsideStar(extension: SymbolEntry): boolean {
+    // The packages of the Java platform declare classes only; a Kotlin type alias lives in the packages of `kotlin` and of libraries.
+    return this.index.scopeOf(extension.file.path).wildcards.some((decl) => !/^javax?\./u.test(decl.target) && unseenStarImport(this.index, decl));
   }
 
   /**

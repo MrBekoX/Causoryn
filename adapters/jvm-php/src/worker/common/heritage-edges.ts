@@ -1,0 +1,76 @@
+/**
+ * The INHERITS and IMPLEMENTS edges of the request: one per declared supertype, verified when the supertype is a type of the request
+ * that nothing nearer can shadow, heuristic otherwise.
+ */
+import type { ResponseBuilder } from "../facts.js";
+import { MAX_HERITAGE_PER_OWNER } from "../limits.js";
+import { boundedName } from "../names.js";
+import { INCOMPLETE_REASON, TYPE_NAME_REASON, edgeFact, externalRef } from "./edge-fact.js";
+import type { SymbolIndex } from "./symbols.js";
+
+/** INHERITS and IMPLEMENTS edges of every class, interface and trait of the request. */
+export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder): void {
+  for (const file of index.files) {
+    if (builder.isTruncated || builder.isStopped) return;
+    const counts = new Map<string, number>();
+    const truncated = new Set<string>();
+    for (const decl of file.heritage) {
+      const owner = index.entryOf(file.path, decl.owner);
+      if (owner === undefined || (owner.symbol.kind !== "Class" && owner.symbol.kind !== "Interface")) continue;
+      const count = (counts.get(decl.owner) ?? 0) + 1;
+      counts.set(decl.owner, count);
+      if (count > MAX_HERITAGE_PER_OWNER) {
+        if (!truncated.has(decl.owner)) {
+          truncated.add(decl.owner);
+          builder.addFactWarning(
+            `${file.path}: INHERITS bases truncated: only the first ${MAX_HERITAGE_PER_OWNER} supertypes of ${boundedName(decl.owner)} were analyzed`,
+          );
+        }
+        continue;
+      }
+      const from = index.refOf(owner);
+      const position = { file, startLine: decl.line, endLine: decl.line };
+      const resolved = index.resolveTypeName(owner, decl.target, decl.at);
+      if (resolved.kind === "inset") {
+        const target = resolved.entry;
+        if (target === owner) continue;
+        const isInterface = target.symbol.kind === "Interface";
+        const kind = decl.edge === "AUTO" ? (isInterface ? "IMPLEMENTS" : "INHERITS") : decl.edge;
+        const guessed = decl.heuristic === true || (decl.edge === "AUTO" && !isInterface);
+        // A name bound through a wildcard import is the nearest only if no file that was not analyzed declares it nearer.
+        const unproven = (index.settings.incomplete === true && resolved.byWildcard === true) || resolved.open === true;
+        const to = index.refOf(target);
+        builder.addEdge(
+          edgeFact(kind, from, to, guessed || unproven ? "heuristic" : "verified", position, "declared supertype found in the request", {
+            ...(guessed || unproven
+              ? {
+                  ambiguity: {
+                    candidates: [target.symbol.qualifiedName],
+                    reason: !guessed
+                      ? resolved.open === true
+                        ? TYPE_NAME_REASON
+                        : INCOMPLETE_REASON
+                      : decl.heuristic === true
+                        ? "the clause is only a delegation, not proof of the relation"
+                        : "a bare supertype is assumed to be a class because the target is not an interface",
+                  },
+                }
+              : {}),
+          }),
+        );
+        continue;
+      }
+      const kind = decl.edge === "AUTO" ? "INHERITS" : decl.edge;
+      builder.addEdge(
+        edgeFact(kind, from, externalRef(resolved.name), "heuristic", position, "declared supertype outside the request", {
+          ambiguity: {
+            candidates: [boundedName(resolved.name)],
+            reason: resolved.established
+              ? "the supertype is imported from outside the request"
+              : "the supertype is neither declared in the request nor imported (it may come from the default imports of the language)",
+          },
+        }),
+      );
+    }
+  }
+}

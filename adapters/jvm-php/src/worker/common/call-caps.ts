@@ -37,7 +37,7 @@ export type Target =
       /** Kotlin: true when the call is `Name(args)` of a class that declares no constructor taking arguments, so it may be an invoke operator or another callable. */
       readonly viaInvoke?: true;
     }
-  | { readonly kind: "external"; readonly name: string; readonly resolution: Resolution; readonly detail: string };
+  | { readonly kind: "external"; readonly name: string; readonly resolution: Resolution; readonly detail: string; readonly ambiguityReason?: string };
 
 /** The target that is a declaration of the request. */
 export type Inset = Extract<Target, { kind: "inset" }>;

@@ -4,21 +4,23 @@
  * which type a written name stands for. Everything is derived from outlines, in pure JavaScript.
  */
 import type { NodeKind, NodeRef } from "../facts.js";
-import type { ImplicitMember, ImportDecl, OutlineFile, PropertyDecl, SymbolDecl, TestDecl, TreeSitterLanguage } from "../types.js";
+import type { ImplicitMember, ImportDecl, OutlineFile, SymbolDecl, TestDecl, TreeSitterLanguage } from "../types.js";
 import { AnonymousScope } from "./anonymous-scope.js";
-import { buildTopLevelTable } from "./top-level-table.js";
+import { buildTopLevelTable, findTopLevel, type TopLevelKind } from "./top-level-table.js";
 import { bindJavaName, walkMemberTypes } from "./java-names.js";
-import { arityAccepts, entryKey, extensionSegment, type InheritedTypes, type SymbolEntry, type TypeResolution } from "./entries.js";
-import { tableBefore, type FileScope, type MutableScope } from "./import-tables.js";
+import { arityAccepts, entryKey, extensionSegment, type DeclaringTypes, type InheritedTypes, type SymbolEntry, type TypeResolution } from "./entries.js";
+import { buildImportScope, countBefore, importMarksOf, tableBefore, type FileScope, type MutableScope } from "./import-tables.js";
+import { AliasTables } from "./alias-tables.js";
+import { buildPropertyTables, type PropertyEntry, type PropertyTables } from "./property-tables.js";
 import { innermostLocalType, orderLocalTypes, type LocalRanges } from "./local-ranges.js";
 import { sourceSetSees } from "./source-sets.js";
 
-export { NO_SELECTION, arityAccepts, entryKey, selectFirst, type InheritedTypes, type Selection, type SymbolEntry, type TypeResolution } from "./entries.js";
+export type { PropertyEntry } from "./property-tables.js";
+export { NO_SELECTION, arityAccepts, entryKey, selectFirst, type DeclaringTypes, type InheritedTypes, type Selection, type SymbolEntry, type TypeResolution } from "./entries.js";
 
 const NO_IMPLICIT: readonly ImplicitMember[] = [];
 
-/** The NUL character, which separates the parts of a key. */
-const NUL = "\u0000";
+const NO_DECLARING: DeclaringTypes = { list: [], ids: [], keys: new Set() };
 
 function isType(entry: SymbolEntry): boolean {
   return entry.symbol.kind === "Class" || entry.symbol.kind === "Interface";
@@ -75,12 +77,6 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else list.push(value);
 }
 
-/** A property together with the type that declares it. */
-export interface PropertyEntry {
-  readonly owner: SymbolEntry;
-  readonly access: PropertyDecl["access"];
-}
-
 /** The index over all outlines of a request. */
 export class SymbolIndex {
   readonly files: readonly OutlineFile[];
@@ -111,22 +107,24 @@ export class SymbolIndex {
   private readonly anonymous = new AnonymousScope(this);
   /** The extension functions (Kotlin) by name; built on the first question. */
   private extensionTable: Map<string, SymbolEntry[]> | undefined;
+  /** The type aliases of the request (Kotlin); built on the first question. */
+  private readonly aliases = new AliasTables(() => this.files);
   /** The properties of the types (Kotlin) by name; built on the first question. */
-  private propertyTable: Map<string, PropertyEntry[]> | undefined;
-  /** The same properties by name and owner key, so that one receiver asks for its own types only; built with `propertyTable`. */
-  private propertiesByOwner: Map<string, PropertyEntry[]> | undefined;
+  private propertyTable: PropertyTables | undefined;
   /** The implicit members of each declaration that has any by folded name, so that a question is one lookup (a record may have many components). */
   private readonly implicitNames = new WeakMap<readonly ImplicitMember[], Map<string, ImplicitMember[]>>();
-  /** Every simple name that a top-level property, constant or type alias of the request declares; built on the first question. */
-  private topLevelNameSet: Set<string> | undefined;
-  /** The type aliases of the request by package and name; built on the first question. */
-  private typeAliasSet: Set<string> | undefined;
+  /** The namespace of each declaration asked, by entry key: one string per declaration, so at most the number of declarations of the request. */
+  private readonly declarationNamespaces = new WeakMap<SymbolEntry, string>();
+  /** The declaration that holds each declaration asked (`parentOf`); `undefined` for none. */
+  private readonly parents = new WeakMap<SymbolEntry, SymbolEntry | undefined>();
   /** The function and method declarations by simple name (constructors and tests left out); built on the first question. */
   private callableTable: Map<string, SymbolEntry[]> | undefined;
   /** The types by their qualified name with ASCII case folded (only when `foldNames` is set); built on the first question. */
   private typesFolded: Map<string, SymbolEntry[]> | undefined;
   /** The functions by their qualified name with ASCII case folded (only when `foldNames` is set); built on the first question. */
   private functionsFolded: Map<string, SymbolEntry[]> | undefined;
+  /** The classes and interfaces that declare a member, by folded member name; built on the first question, one entry per declaration. */
+  private declaringTable: Map<string, { list: SymbolEntry[]; ids: string[]; keys: Set<string> }> | undefined;
 
   constructor(
     files: readonly OutlineFile[],
@@ -255,8 +253,34 @@ export class SymbolIndex {
     return this.membersByOwner.get(owner)?.get(this.foldName(name)) ?? [];
   }
 
-  /** The names (see `foldName`) of the members that the type with qualified name `owner` declares. */
-  memberNamesOf(owner: string): Iterable<string> { return this.membersByOwner.get(owner)?.keys() ?? []; }
+  /**
+   * The classes and interfaces of the request that declare a member named `name` (see `foldName`). The table is built once for all names, and its size is the
+   * number of member declarations, so a question is one lookup and holds no list of its own.
+   */
+  typesDeclaring(name: string): DeclaringTypes {
+    if (this.declaringTable === undefined) {
+      const table = new Map<string, { list: SymbolEntry[]; ids: string[]; keys: Set<string> }>();
+      for (const file of this.files) {
+        for (const symbol of file.symbols) {
+          if (symbol.kind !== "Class" && symbol.kind !== "Interface") continue;
+          const entry = this.entryOf(file.path, symbol.qualifiedName);
+          if (entry === undefined) continue;
+          const id = entryKey(entry);
+          for (const member of this.membersByOwner.get(symbol.qualifiedName)?.keys() ?? []) {
+            const found = table.get(member);
+            if (found === undefined) table.set(member, { list: [entry], ids: [id], keys: new Set([id]) });
+            else if (!found.keys.has(id)) {
+              found.list.push(entry);
+              found.ids.push(id);
+              found.keys.add(id);
+            }
+          }
+        }
+      }
+      this.declaringTable = table;
+    }
+    return this.declaringTable.get(this.foldName(name)) ?? NO_DECLARING;
+  }
 
   /** The functions with the qualified name `qualifiedName`; in PHP the namespace and the name ignore ASCII case. */
   lookupFunctions(qualifiedName: string): readonly SymbolEntry[] {
@@ -303,22 +327,20 @@ export class SymbolIndex {
 
   /** True when a file of the request declares a type alias `name` in the package `namespace` (Kotlin): a classifier of that package that has no node. */
   declaresTypeAlias(namespace: string, name: string): boolean {
-    if (this.typeAliasSet === undefined) {
-      const names = new Set<string>();
-      for (const file of this.files) for (const alias of file.typeAliases ?? []) names.add(`${file.namespace}${NUL}${alias}`);
-      this.typeAliasSet = names;
-    }
-    return this.typeAliasSet.has(`${namespace}${NUL}${name}`);
+    return this.aliases.inPackage(namespace, name);
   }
 
   /** True when a top-level property, constant or type alias, or a nested type alias, of the request has the simple name `name`: an extension written on it may be on a type alias. */
   declaresTopLevelName(name: string): boolean {
-    if (this.topLevelNameSet === undefined) {
-      const names = new Set<string>();
-      for (const file of this.files) for (const declared of [...(file.topLevelNames ?? []), ...(file.nestedTypeAliases ?? [])]) names.add(declared);
-      this.topLevelNameSet = names;
-    }
-    return this.topLevelNameSet.has(name);
+    return this.aliases.topLevel(name);
+  }
+
+  /**
+   * True when the type with qualified name `owner` declares a nested type alias `name` (Kotlin): a classifier of the type's own scope, which is nearer than the
+   * classifiers of its package and its imports, and stands for a type the worker does not follow.
+   */
+  declaresNestedAlias(owner: string, name: string): boolean {
+    return this.aliases.nested(owner, name);
   }
 
   /** The functions and methods of the request named `name`, constructors and tests left out. */
@@ -370,22 +392,9 @@ export class SymbolIndex {
     return this.propertyTables().byOwner.get(`${name}\u0000${entryKey(owner)}`) ?? [];
   }
 
-  private propertyTables(): { readonly byName: Map<string, PropertyEntry[]>; readonly byOwner: Map<string, PropertyEntry[]> } {
-    if (this.propertyTable === undefined || this.propertiesByOwner === undefined) {
-      const byName = new Map<string, PropertyEntry[]>();
-      const byOwner = new Map<string, PropertyEntry[]>();
-      for (const file of this.files) {
-        for (const property of file.properties ?? []) {
-          const owner = this.entryOf(file.path, property.owner);
-          if (owner === undefined) continue;
-          push(byName, property.name, { owner, access: property.access });
-          push(byOwner, `${property.name}\u0000${entryKey(owner)}`, { owner, access: property.access });
-        }
-      }
-      this.propertyTable = byName;
-      this.propertiesByOwner = byOwner;
-    }
-    return { byName: this.propertyTable, byOwner: this.propertiesByOwner };
+  private propertyTables(): PropertyTables {
+    this.propertyTable ??= buildPropertyTables(this.files, (path, owner) => this.entryOf(path, owner));
+    return this.propertyTable;
   }
 
   /** The companion object of a class, when the request declares one: its members are implicit receivers inside the class. */
@@ -409,9 +418,9 @@ export class SymbolIndex {
    * A declaration counts for its own namespace (`symbol.namespace`, which a later namespace block of a
    * PHP file overrides), not for the first namespace of its file.
    */
-  filesDeclaringTopLevel(namespace: string, name: string): readonly OutlineFile[] {
-    this.topLevelByNamespace ??= buildTopLevelTable(this.files, (name) => this.foldName(name));
-    return this.topLevelByNamespace.get(this.foldName(namespace))?.get(this.foldName(name)) ?? [];
+  filesDeclaringTopLevel(namespace: string, name: string, kind?: TopLevelKind): readonly OutlineFile[] {
+    this.topLevelByNamespace ??= buildTopLevelTable(this.files, (written) => this.foldName(written));
+    return findTopLevel(this.topLevelByNamespace, (written) => this.foldName(written), namespace, name, kind);
   }
 
   /** True when some file declares `namespace` or a namespace below it. */
@@ -426,29 +435,52 @@ export class SymbolIndex {
   /** Types that enclose a declaration, innermost first. */
   enclosingTypes(entry: SymbolEntry): SymbolEntry[] {
     const chain: SymbolEntry[] = [];
-    const seen = new Set<string>();
-    let parent = entry.symbol.parent;
-    while (parent !== undefined && !seen.has(parent)) {
-      seen.add(parent);
-      const found = this.entryOf(entry.file.path, parent);
-      if (found === undefined) break;
+    const seen = new Set<SymbolEntry>();
+    let found = this.parentOf(entry);
+    while (found !== undefined && !seen.has(found)) {
+      seen.add(found);
       if (found.symbol.kind === "Class" || found.symbol.kind === "Interface") chain.push(found);
-      parent = found.symbol.parent;
+      found = this.parentOf(found);
     }
     return chain;
   }
 
+  /** The nearest type that encloses a declaration (the type whose body holds it), whatever lies between them. */
+  holderOf(entry: SymbolEntry): SymbolEntry | undefined {
+    const seen = new Set<SymbolEntry>();
+    for (let found = this.parentOf(entry); found !== undefined && !seen.has(found); found = this.parentOf(found)) {
+      seen.add(found);
+      if (found.symbol.kind === "Class" || found.symbol.kind === "Interface") return found;
+    }
+    return undefined;
+  }
+
+  /** The declaration that holds `entry` (its `parent`), asked once per declaration: one reference per declaration of the request. */
+  private parentOf(entry: SymbolEntry): SymbolEntry | undefined {
+    if (this.parents.has(entry)) return this.parents.get(entry);
+    const parent = entry.symbol.parent;
+    const found = parent === undefined ? undefined : this.entryOf(entry.file.path, parent);
+    this.parents.set(entry, found);
+    return found;
+  }
+
   /** Namespace that names written in the scope of a declaration are relative to. */
   namespaceOf(entry: SymbolEntry): string {
+    const known = this.declarationNamespaces.get(entry);
+    if (known !== undefined) return known;
+    const namespace = this.namespaceOfUncached(entry);
+    this.declarationNamespaces.set(entry, namespace);
+    return namespace;
+  }
+
+  private namespaceOfUncached(entry: SymbolEntry): string {
     let current: SymbolEntry = entry;
-    const seen = new Set<string>();
+    const seen = new Set<SymbolEntry>();
     for (;;) {
       if (current.symbol.namespace !== undefined) return current.symbol.namespace;
-      const parent = current.symbol.parent;
-      if (parent === undefined || seen.has(parent)) return entry.file.namespace;
-      seen.add(parent);
-      const next = this.entryOf(entry.file.path, parent);
-      if (next === undefined) return entry.file.namespace;
+      const next = this.parentOf(current);
+      if (next === undefined || seen.has(next)) return entry.file.namespace;
+      seen.add(next);
       current = next;
     }
   }
@@ -481,23 +513,7 @@ export class SymbolIndex {
   }
 
   private buildScope(path: string, block: number | undefined): MutableScope {
-    const scope: MutableScope = { explicit: new Map(), callables: new Map(), wildcards: [], staticMembers: new Map(), staticWildcards: [], unreadable: this.outlines.get(path)?.unreadableImport === true };
-    const separate = this.settings.language === "php";
-    for (const decl of this.outlines.get(path)?.imports ?? []) {
-      if (block !== undefined && (decl.block ?? 0) !== block) continue;
-      if (decl.form === "wildcard") scope.wildcards.push(decl);
-      else if (decl.form === "static") {
-        if (decl.member === "*") scope.staticWildcards.push(decl);
-        else if (decl.member !== undefined) push(scope.staticMembers, decl.alias ?? decl.member, decl);
-      } else if (decl.form === "type") {
-        // PHP manual, Namespaces, Using namespaces: `use`, `use function` and `use const` import into three separate namespaces.
-        if (decl.importKind === "const") continue;
-        const name = this.foldName(decl.alias ?? this.lastSegment(decl.target));
-        if (decl.importKind !== "function") push(scope.explicit, name, decl);
-        if (decl.importKind === "function" || !separate) push(scope.callables, name, decl);
-      }
-    }
-    return scope;
+    return buildImportScope(this.outlines.get(path), block, this.settings.language === "php", (decl) => this.foldName(decl.alias ?? this.lastSegment(decl.target)));
   }
 
   /** PHP: how many `use` statements of the namespace block `block` of the file `path` are written before the offset `at`. */
@@ -505,17 +521,10 @@ export class SymbolIndex {
     const markKey = `${path}\u0000${String(block)}`;
     let marks = this.importMarks.get(markKey);
     if (marks === undefined) {
-      marks = (this.outlines.get(path)?.imports ?? []).flatMap((decl) => ((decl.block ?? 0) === block && decl.at !== undefined ? [decl.at] : [])).sort((a, b) => a - b);
+      marks = importMarksOf(this.outlines.get(path), block);
       this.importMarks.set(markKey, marks);
     }
-    let low = 0;
-    let high = marks.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if ((marks[middle] as number) < at) low = middle + 1;
-      else high = middle;
-    }
-    return low;
+    return countBefore(marks, at);
   }
 
   /** Last segment of a qualified path. */
@@ -564,16 +573,25 @@ export class SymbolIndex {
    * whose separator is a dot) the written name as a qualified name.
    */
   resolveTypeName(from: SymbolEntry, written: string, at?: number): TypeResolution {
+    return this.resolveTypeNameIn(from, written, at, false);
+  }
+
+  /** Java: what `written` stands for where it is written in the body of the type `holder` (the member types of `holder` come first). */
+  resolveTypeNameInside(holder: SymbolEntry, written: string, at?: number): TypeResolution {
+    return this.resolveTypeNameIn(holder, written, at, true);
+  }
+
+  private resolveTypeNameIn(from: SymbolEntry, written: string, at: number | undefined, inside: boolean): TypeResolution {
     const local = this.localTypeAt(from, written, at);
     if (local !== undefined) return local;
     // The answer depends on the file, the enclosing declaration chain, the namespace, the name and (PHP) the `use` statements written before it only.
     const imports = this.settings.language === "php" && at !== undefined ? this.importsBefore(from.file.path, from.symbol.block ?? 0, at) : "";
     // A Java method or constructor with type parameters binds a name its own way (a type variable is nearer than any type), so it is a key of its own.
-    const own = from.symbol.typeVariables === undefined && from.symbol.enclosingVariables === undefined && from.symbol.outerScope === undefined ? "" : from.symbol.qualifiedName;
-    const key = `${from.file.path}\u0000${from.symbol.parent ?? ""}\u0000${from.symbol.namespace ?? ""}\u0000${String(from.symbol.block ?? 0)}\u0000${String(imports)}\u0000${own}\u0000${written}`;
+    const own = inside || from.symbol.typeVariables !== undefined || from.symbol.enclosingVariables !== undefined || from.symbol.outerScope !== undefined ? from.symbol.qualifiedName : "";
+    const key = `${from.file.path}\u0000${from.symbol.parent ?? ""}\u0000${from.symbol.namespace ?? ""}\u0000${String(from.symbol.block ?? 0)}\u0000${String(imports)}\u0000${own}\u0000${inside ? "inside" : "header"}\u0000${written}`;
     const known = this.typeNames.get(key);
     if (known !== undefined) return known;
-    const bound = this.settings.language === "java" ? bindJavaName(this, from, written, at) : this.bindTypeName(from, written, at);
+    const bound = this.settings.language === "java" ? bindJavaName(this, from, written, at, inside) : this.bindTypeName(from, written, at);
     // An import that was not read may bind the name before the package and the imports on demand do: a top-level type found that way is not proven.
     const resolved: TypeResolution = bound.kind === "inset" && bound.open !== true && bound.entry.symbol.parent === undefined && this.outlines.get(from.file.path)?.unreadableImport === true ? { ...bound, open: true } : bound;
     if (this.typeNames.size >= MAX_TYPE_NAME_CACHE) this.typeNames.clear();
@@ -667,6 +685,8 @@ export class SymbolIndex {
     for (const outer of this.enclosingTypes(from)) {
       const nested = this.typeAt(`${outer.symbol.qualifiedName}.${name}`, from);
       if (nested !== undefined) return nested;
+      // A type alias declared in the body of a type is a classifier of that type's scope: it shadows the classes of the package and the imports, and stands for a type that is not followed.
+      if (this.declaresNestedAlias(outer.symbol.qualifiedName, head)) return { kind: "external", name: `${outer.symbol.qualifiedName}.${name}`, established: false };
     }
     return this.bindOutside(from, name, head, tail, at);
   }

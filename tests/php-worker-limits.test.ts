@@ -344,3 +344,82 @@ describe("php traits that each declare the name they call (607 KB and 530 KB)", 
     expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(10);
   }, 180_000);
 });
+
+describe("php trait users and parent:: lookups of the reviewers' shapes (312 KB, 278 KB and 618 KB)", () => {
+  // The answer for a name asks which classes run a trait method, and the memory of that answer must not grow with the names times the users: a trait of 3,000 methods
+  // used by 4,000 classes, with one other class that declares the same 3,000 names, kept a map of every user for every name and exhausted the 1 GB heap of the worker.
+  // A `parent::` lookup reads the trait graph of the parent chain, which does not depend on the name: it is read once per class, not once per name.
+  const names = Array.from({ length: 3000 }, (_, at) => `m${String(at)}`);
+  const users = 4000;
+  const shared = [
+    "<?php",
+    `trait T {${names.map((name) => ` public function ${name}() { $this->${name}(); }`).join("")} }`,
+    ...Array.from({ length: users }, (_, at) => `class C${String(at)} { use T; }`),
+    `class X {${names.map((name) => ` public function ${name}() {}`).join("")} }`,
+    "",
+  ].join("\n");
+  const wide = 256;
+  const deep = 16;
+  const parentNames = Array.from({ length: 4000 }, (_, at) => `m${String(at)}`);
+  const parented = [
+    "<?php",
+    ...Array.from({ length: wide }, (_, at) => `trait T${String(at)} { use ${Array.from({ length: deep }, (_unused, inner) => `U${String(at)}_${String(inner)}`).join(", ")}; }`),
+    ...Array.from({ length: wide }, (_, at) => Array.from({ length: deep }, (_unused, inner) => `trait U${String(at)}_${String(inner)} {}`).join(" ")),
+    `class B { use ${Array.from({ length: wide }, (_, at) => `T${String(at)}`).join(", ")};${parentNames.map((name) => ` public function ${name}() {}`).join("")} }`,
+    `class C extends B { public function g() {${parentNames.map((name) => ` parent::${name}();`).join("")} } }`,
+    "",
+  ].join("\n");
+  // Names that a trait and two other traits declare, 300 classes that use the first trait through lists of 22 traits of their own, and 3,000 classes that use each of the others:
+  // the question of every name costs about 6,000 steps whichever side it is asked from, so the shared budget of the request runs out after about 3,300 of the 3,500 names.
+  const budgetNames = Array.from({ length: 3500 }, (_, at) => `m${String(at)}`);
+  const budgeted = [
+    "<?php",
+    `trait T {${budgetNames.map((name) => ` public function ${name}() { $this->${name}(); }`).join("")} }`,
+    ...["Y1", "Y2"].map((trait) => `trait ${trait} {${budgetNames.map((name) => ` public function ${name}() {}`).join("")} }`),
+    ...Array.from({ length: 300 }, (_, at) => `${Array.from({ length: 20 }, (_unused, inner) => `trait S${String(at)}_${String(inner)} {}`).join(" ")} class C${String(at)} { use T, ${Array.from({ length: 20 }, (_unused, inner) => `S${String(at)}_${String(inner)}`).join(", ")}; }`),
+    ...Array.from({ length: 3000 }, (_, at) => `class D${String(at)} { use Y1; } class E${String(at)} { use Y2; }`),
+    "",
+  ].join("\n");
+
+  it("are about 312 KB, 278 KB and 618 KB of source, under the file limit", () => {
+    expect(Buffer.byteLength(shared, "utf8")).toBeGreaterThan(300_000);
+    expect(Buffer.byteLength(shared, "utf8")).toBeLessThan(330_000);
+    expect(Buffer.byteLength(parented, "utf8")).toBeGreaterThan(270_000);
+    expect(Buffer.byteLength(parented, "utf8")).toBeLessThan(310_000);
+    expect(Buffer.byteLength(budgeted, "utf8")).toBeGreaterThan(600_000);
+    expect(Buffer.byteLength(budgeted, "utf8")).toBeLessThan(650_000);
+  });
+
+  it("3,000 names, 4,000 users and a class that declares the same names: every call is proven, under the 1 GB heap, in a few seconds", async () => {
+    const run = await runGolden(requestLine("shared", "php", [{ path: "src/a.php", content: shared }]));
+    process.stderr.write(`php trait users x names: 3000 names, ${String(users)} users, ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB\n`);
+    expect(run.response.status).toBe("ready");
+    const calls = run.response.edges.filter((edge) => edge.kind === "CALLS" && edge.from.qualifiedName.startsWith("T."));
+    expect(calls).toHaveLength(3000);
+    expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(15);
+    expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
+  }, 180_000);
+
+  it("4,000 distinct names called with parent:: over 4,352 traits: the graph is read once, in 10 s at most (it took 19 s)", async () => {
+    const run = await runGolden(requestLine("parented", "php", [{ path: "src/a.php", content: parented }]));
+    process.stderr.write(`php parent:: names x traits: 4000 names, ${String(wide * (deep + 1))} traits, ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB\n`);
+    expect(run.response.status).toBe("ready");
+    expect(run.response.edges.filter((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "C.g")).toHaveLength(4000);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(10);
+    expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
+  }, 180_000);
+
+  it("the work budget: when the steps of the request are spent, the names still asked are unknown, not proven, in bounded time", async () => {
+    const run = await runGolden(requestLine("budgeted", "php", [{ path: "src/a.php", content: budgeted }]));
+    process.stderr.write(`php trait work budget: 3500 names, 300 distinct users, ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB\n`);
+    expect(run.response.status).toBe("ready");
+    const calls = run.response.edges.filter((edge) => edge.kind === "CALLS" && edge.from.qualifiedName.startsWith("T."));
+    expect(calls).toHaveLength(3500);
+    const proven = calls.filter((edge) => edge.resolution === "verified").length;
+    expect(proven, `${String(proven)} of 3500 calls were proven`).toBeGreaterThan(0);
+    expect(proven, `${String(proven)} of 3500 calls were proven`).toBeLessThan(3500);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
+    expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
+  }, 180_000);
+});

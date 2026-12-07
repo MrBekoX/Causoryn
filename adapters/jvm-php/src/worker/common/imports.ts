@@ -5,9 +5,10 @@
  * to files whose declarations the importing file refers to by simple name.
  */
 import type { ResponseBuilder } from "../facts.js";
-import { boundedName } from "../names.js";
+import { boundedName, referenceKey } from "../names.js";
 import type { ImportDecl, OutlineFile } from "../types.js";
 import { edgeFact, externalRef } from "./edge-fact.js";
+import { importedKind } from "./top-level-table.js";
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
 function fileRef(file: OutlineFile): { readonly kind: "File"; readonly qualifiedName: string; readonly relativePath: string } {
@@ -90,8 +91,9 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
       }
       const owner = parentOf(index, decl.target);
       // A top-level function (also an extension function), property, constant or type alias of a package
-      // of the request has no node under its plain name; the file that declares it is what is imported.
-      const declaring = owner === "" ? [] : index.filesDeclaringTopLevel(owner, index.lastSegment(decl.target));
+      // of the request has no node under its plain name; the file that declares it is what is imported. Where classes,
+      // functions and constants are imported separately (PHP), only a declaration of the kind of the import counts.
+      const declaring = owner === "" ? [] : index.filesDeclaringTopLevel(owner, index.lastSegment(decl.target), importedKind(decl, index.settings.foldNames === true));
       if (declaring.length > 0) {
         for (const target of declaring) link(target, "verified", "the imported name is declared in the request");
         return;
@@ -130,7 +132,7 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
       for (const candidate of inset) {
         if (builder.isStopped) return;
         const names = candidate.symbols
-          .filter((symbol) => symbol.parent === undefined && referenced.has(symbol.name))
+          .filter((symbol) => symbol.parent === undefined && (referenced.has(symbol.name) || referenced.has(referenceKey(symbol.name))))
           .map((symbol) => symbol.name);
         if (names.length === 0) continue;
         link(candidate, "heuristic", "the file declares a name the importing file refers to", [...new Set(names)].sort());

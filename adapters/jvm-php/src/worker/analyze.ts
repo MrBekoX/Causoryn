@@ -16,7 +16,7 @@ import { NO_DEADLINE, type DeadlineView } from "./deadline.js";
 import type { BuiltResponse } from "./facts.js";
 import { ResponseBuilder } from "./facts.js";
 import { MAX_OUTLINE_ITEMS, type WorkerLimits } from "./limits.js";
-import { boundedName, boundedQualifiedName } from "./names.js";
+import { boundedName, boundedQualifiedName, isCutName } from "./names.js";
 import type { ParserRuntime } from "./runtime.js";
 import type { LanguageSupport, OutlineFile, SourceFile } from "./types.js";
 import { newWalkLimits } from "./walk.js";
@@ -37,6 +37,8 @@ export interface BoundedOutline {
   readonly used: number;
   /** True when items were dropped to stay within the allowance. */
   readonly cut: boolean;
+  /** True when a name of the file was cut or rejected for being too long or unreadable (the outline is then marked `cut` and `unreadableImport`). */
+  readonly nameCut: boolean;
 }
 
 /**
@@ -76,12 +78,30 @@ export function boundOutline(outline: OutlineFile, allowance: number): BoundedOu
     ...(topLevelProperties === undefined ? {} : { topLevelProperties }),
     referencedNames,
   };
-  return { outline: boundNames(trimmed), used: total - remaining, cut };
+  const named = boundNames(trimmed);
+  return { outline: named, used: total - remaining, cut, nameCut: named.cut === true && outline.cut !== true };
+}
+
+/** True when a name that the file declares or binds with was shortened by a reader or here: lookups that take parts of it (its last segment, its namespace) cannot be trusted. */
+function hasCutName(outline: OutlineFile): boolean {
+  return (
+    isCutName(outline.namespace) ||
+    outline.symbols.some((symbol) => isCutName(symbol.qualifiedName) || isCutName(symbol.name) || (symbol.parent !== undefined && isCutName(symbol.parent)) || (symbol.namespace !== undefined && isCutName(symbol.namespace))) ||
+    outline.imports.some((decl) => isCutName(decl.target) || (decl.member !== undefined && isCutName(decl.member)) || (decl.alias !== undefined && isCutName(decl.alias))) ||
+    outline.heritage.some((decl) => isCutName(decl.owner) || isCutName(decl.target)) ||
+    outline.callSites.some((site) => isCutName(site.caller) || isCutName(site.name) || ((site.receiver.kind === "type" || site.receiver.kind === "typed") && isCutName(site.receiver.typeName))) ||
+    (outline.topLevelNames?.some(isCutName) ?? false) ||
+    (outline.topLevelProperties?.some(isCutName) ?? false)
+  );
 }
 
 function boundNames(outline: OutlineFile): OutlineFile {
+  // A name that is cut keeps a stable key, so two cut names still differ, but the parts a lookup takes from it are gone: the file is then not fully analyzed, and a name that
+  // an import or a namespace of it may have bound is not told from a name of the package (see `OutlineFile.cut` and `OutlineFile.unreadableImport`).
+  const cutName = hasCutName(outline);
   return {
     ...outline,
+    ...(cutName ? { cut: true as const, unreadableImport: true as const } : {}),
     namespace: bound(outline.namespace),
     symbols: outline.symbols.map((symbol) => ({
       ...symbol,
@@ -287,7 +307,15 @@ function outlineFile(context: AnalyzeContext, builder: ResponseBuilder, file: So
       line: 0,
     });
   }
-  return { outline: bounded.outline, used: bounded.used, ...(partial || bounded.cut || outline.cut === true ? { partial: true } : {}) };
+  if (bounded.nameCut) {
+    builder.addDiagnostic({
+      relativePath: file.path,
+      code: "ADAPTER_INTERNAL",
+      message: "a name in this file is longer than the analyzer keeps (or cannot be read), so it was cut; no proof rests on the parts of that name",
+      line: 0,
+    });
+  }
+  return { outline: bounded.outline, used: bounded.used, ...(partial || bounded.cut || bounded.nameCut || outline.cut === true ? { partial: true } : {}) };
 }
 
 /** True when the outline holds anything the fact resolution turns into nodes or edges. */

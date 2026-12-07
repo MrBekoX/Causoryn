@@ -2,12 +2,9 @@
  * Supertypes: which types a type extends or implements (inside the request and outside it), the
  * member lookup that walks them in the order of the language, and the INHERITS and IMPLEMENTS edges.
  */
-import type { ResponseBuilder } from "../facts.js";
 import { HERITAGE_CUT, MAX_HERITAGE_HOPS, MAX_HERITAGE_PER_OWNER } from "../limits.js";
-import { boundedName } from "../names.js";
 import type { HeritageDecl, OutlineFile } from "../types.js";
 import { MemberAccess } from "./access.js";
-import { INCOMPLETE_REASON, TYPE_NAME_REASON, edgeFact, externalRef } from "./edge-fact.js";
 import { sameSignature, implicitRival } from "./overloads.js";
 import { JAVA_LANG_ENUM_MEMBER_TYPES } from "./platform-types.js";
 import { OrderedSearch, compareEntries, type Collect, type LookupOrder } from "./lookup-order.js";
@@ -113,6 +110,22 @@ const MAX_LOOKUP_CACHE = 100_000;
 /** Most types `hasOpenChain` looks at before it answers true. */
 const MAX_OPEN_CHAIN_SCAN = 512;
 
+/** Most types the memoized `parent::` graphs of all classes hold together; the memo is cleared when it is full, which only costs the walk again. */
+const MAX_PARENT_BODY_TYPES = 1_000_000;
+
+/** What `Hierarchy.memberTypes` answers. */
+type MemberTypes = { readonly found: readonly SymbolEntry[]; readonly open: boolean };
+
+/** Most answers of `memberTypes` that are kept; the memo is dropped when it is full. */
+const MAX_MEMBER_TYPE_ANSWERS = 200_000;
+
+/** The types whose bodies a PHP `parent::` call can reach (see `Hierarchy.parentBodies`). */
+interface ParentBodies {
+  readonly types: readonly SymbolEntry[];
+  readonly keys: ReadonlySet<string>;
+  readonly cut: boolean;
+}
+
 /** Supertype graph over a symbol index. */
 export class Hierarchy {
   private readonly direct = new Map<string, Supertypes>();
@@ -126,6 +139,9 @@ export class Hierarchy {
   private readonly openChains = new Map<string, boolean>();
   private readonly adaptedChains = new Map<string, boolean>();
   private readonly constructorLookups = new Map<string, ConstructorLookup>();
+  /** The `parent::` graph of a class, memoized (the graph does not depend on the name asked); `parentBodyTypes` counts the types it holds. */
+  private readonly parentGraphs = new Map<string, ParentBodies>();
+  private parentBodyTypes = 0;
   /** Heritage declarations of a file grouped by owner, built once per file, so a lookup does not scan the whole list. */
   private readonly heritageOfFile = new WeakMap<OutlineFile, Map<string, HeritageDecl[]>>();
 
@@ -134,6 +150,10 @@ export class Hierarchy {
     this.access = new MemberAccess(index, (entry) => this.supertypesOf(entry).traits);
     index.useInheritedTypes((outer, name) => this.memberTypes(outer, name));
   }
+
+  /** The answers of `memberTypes` by type and name: at most one per (type, name) asked, cleared when `MAX_MEMBER_TYPE_ANSWERS` are held. */
+  private memberTypeAnswers = new WeakMap<SymbolEntry, Map<string, MemberTypes>>();
+  private memberTypeCount = 0;
 
   /** The classes whose inherited member types are being collected: the heritage of one of them is not in the scope of its own members (JLS 6.3), so a name read there skips them. */
   private readonly collecting = new Set<string>();
@@ -146,7 +166,11 @@ export class Hierarchy {
    * true when a path reaches a supertype outside the request, which may declare one as well and so hide or clash with these. The search never
    * meets a member type that `outer` declares itself, which hides every inherited one (JLS 8.5).
    */
-  memberTypes(outer: SymbolEntry, name: string): { readonly found: readonly SymbolEntry[]; readonly open: boolean } {
+  memberTypes(outer: SymbolEntry, name: string): MemberTypes {
+    // A question asked while another is being answered is cut by `collecting` and depends on it; only an answer to a question asked on its own is kept.
+    const alone = this.collecting.size === 0;
+    const known = alone ? this.memberTypeAnswers.get(outer)?.get(name) : undefined;
+    if (known !== undefined) return known;
     const key = entryKey(outer);
     if (this.collecting.has(key)) return { found: [], open: false };
     this.collecting.add(key);
@@ -182,7 +206,18 @@ export class Hierarchy {
         }
       };
       visit(outer, 0);
-      return { found: [...found.values()], open };
+      const answer = { found: [...found.values()], open };
+      if (alone) {
+        if (this.memberTypeCount >= MAX_MEMBER_TYPE_ANSWERS) {
+          this.memberTypeAnswers = new WeakMap();
+          this.memberTypeCount = 0;
+        }
+        const byName = this.memberTypeAnswers.get(outer) ?? new Map<string, MemberTypes>();
+        byName.set(name, answer);
+        this.memberTypeAnswers.set(outer, byName);
+        this.memberTypeCount += 1;
+      }
+      return answer;
     } finally {
       this.collecting.delete(key);
     }
@@ -430,16 +465,16 @@ export class Hierarchy {
       hit !== undefined && (language === "java" || language === "kotlin") && implicitRival(language, this.index.implicitMembersOf(start, name, callArity, staticOnly), hit.map((entry) => entry.symbol), name, callArity);
     const result: MemberLookup =
       overloadsImplicit && hit !== undefined
-        ? { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity), implicit: true as const }
+        ? { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity, name), implicit: true as const }
         : includeSelf && !declaredHere && this.index.hasImplicitMember(start, name, callArity, staticOnly)
         ? // A Java accessor or enum method implements or overrides what a supertype declares (JLS 8.10.3, 8.4.8); in PHP a
           // trait or parent method of an enum's implicit method name would be a fatal conflict, so it never is the target.
           hit === undefined || this.index.settings.language !== "java"
           ? IMPLICIT_MEMBERS
-          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity), implicit: true as const }
+          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity, name), implicit: true as const }
         : hit === undefined
           ? NO_MEMBERS
-          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity) };
+          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity, name) };
     if (this.lookups.size >= MAX_LOOKUP_CACHE) this.lookups.clear();
     this.lookups.set(key, result);
     return result;
@@ -476,13 +511,17 @@ export class Hierarchy {
    * method bodies, so they are not part of it (PHP manual, Classes and Objects, Static Keyword and Scope
    * Resolution Operator). The walk is a queue, so the depth of a trait chain never grows the stack.
    */
-  private parentBodies(start: SymbolEntry): { readonly types: SymbolEntry[]; readonly cut: boolean } {
+  private parentBodies(start: SymbolEntry): ParentBodies {
+    const startKey = entryKey(start);
+    const known = this.parentGraphs.get(startKey);
+    if (known !== undefined) return known;
     const types: SymbolEntry[] = [];
     const seen = new Set<string>();
     const queue: { readonly entry: SymbolEntry; readonly hop: number }[] = [];
     const enqueue = (entry: SymbolEntry, hop: number): void => {
-      if (seen.has(entryKey(entry))) return;
-      seen.add(entryKey(entry));
+      const key = entryKey(entry);
+      if (seen.has(key)) return;
+      seen.add(key);
       types.push(entry);
       queue.push({ entry, hop });
     };
@@ -494,18 +533,31 @@ export class Hierarchy {
       if (traits.length > 0 && hop >= MAX_HERITAGE_HOPS) cut = true;
       else for (const trait of traits) enqueue(trait, hop + 1);
     }
-    return { types, cut };
+    const graph: ParentBodies = { types, keys: seen, cut };
+    if (this.parentBodyTypes + types.length > MAX_PARENT_BODY_TYPES) {
+      this.parentGraphs.clear();
+      this.parentBodyTypes = 0;
+    }
+    this.parentBodyTypes += types.length;
+    this.parentGraphs.set(startKey, graph);
+    return graph;
+  }
+
+  /** The types of the `parent::` graph of `start` that declare a member named `name`: the smaller of the graph and of the declaring types of the name is walked, so a name that few types declare costs few steps. */
+  private parentDeclarers(bodies: ParentBodies, name: string): readonly SymbolEntry[] {
+    const declaring = this.index.typesDeclaring(name);
+    return declaring.list.length < bodies.types.length ? declaring.list.filter((_type, at) => bodies.keys.has(declaring.ids[at] as string)) : bodies.types.filter((type) => declaring.keys.has(entryKey(type)));
   }
 
   /** What decides whether `hit`, the declarations the lookup order found from `start`, is proven; `collect` finds the declarations of the supertype graph. */
-  private reachOf(start: SymbolEntry, includeSelf: boolean, hit: readonly SymbolEntry[], collect: Collect, callArity: number): Reach {
+  private reachOf(start: SymbolEntry, includeSelf: boolean, hit: readonly SymbolEntry[], collect: Collect, callArity: number, memberName?: string): Reach {
     if (includeSelf && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName)) return this.ownReach(start, hit, collect, callArity);
     // A PHP `parent::` call searches the parent chain and its traits, and the uniqueness set is the same set.
     const fromParent = !includeSelf && this.index.settings.traitsOverrideInherited === true;
     const parent = this.supertypesOf(start).parent;
     const root = fromParent ? parent : start;
     const bodies = fromParent ? this.parentBodies(start) : undefined;
-    const types = bodies !== undefined ? bodies.types : root === undefined ? [] : this.levels(root, includeSelf).flat();
+    const types = bodies !== undefined ? (memberName === undefined ? bodies.types : this.parentDeclarers(bodies, memberName)) : root === undefined ? [] : this.levels(root, includeSelf).flat();
     // The hit lies in the graph unless a hop cut hid it; counting it keeps `visible` a superset of the found declarations.
     const visible = selectFirst([...hit, ...types.flatMap((type) => collect(type))]);
     const open = fromParent ? bodies?.cut === true || this.supertypesOf(start).unknownParent || (root !== undefined && this.hasOpenChain(root)) : this.hasOpenChain(start);
@@ -617,72 +669,5 @@ export class Hierarchy {
     const reached = accepted.filter((member) => this.constructorReaches(member, from, start));
     const reach = this.reachOf(start, true, hit, collect, callArity);
     return { declared: true, matching: selectFirst(reached), reach, ...(accepted.length > 0 && reached.length === 0 ? { unreachable: true as const } : {}) };
-  }
-}
-
-/** INHERITS and IMPLEMENTS edges of every class, interface and trait of the request. */
-export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder): void {
-  for (const file of index.files) {
-    if (builder.isTruncated || builder.isStopped) return;
-    const counts = new Map<string, number>();
-    const truncated = new Set<string>();
-    for (const decl of file.heritage) {
-      const owner = index.entryOf(file.path, decl.owner);
-      if (owner === undefined || (owner.symbol.kind !== "Class" && owner.symbol.kind !== "Interface")) continue;
-      const count = (counts.get(decl.owner) ?? 0) + 1;
-      counts.set(decl.owner, count);
-      if (count > MAX_HERITAGE_PER_OWNER) {
-        if (!truncated.has(decl.owner)) {
-          truncated.add(decl.owner);
-          builder.addFactWarning(
-            `${file.path}: INHERITS bases truncated: only the first ${MAX_HERITAGE_PER_OWNER} supertypes of ${boundedName(decl.owner)} were analyzed`,
-          );
-        }
-        continue;
-      }
-      const from = index.refOf(owner);
-      const position = { file, startLine: decl.line, endLine: decl.line };
-      const resolved = index.resolveTypeName(owner, decl.target, decl.at);
-      if (resolved.kind === "inset") {
-        const target = resolved.entry;
-        if (target === owner) continue;
-        const isInterface = target.symbol.kind === "Interface";
-        const kind = decl.edge === "AUTO" ? (isInterface ? "IMPLEMENTS" : "INHERITS") : decl.edge;
-        const guessed = decl.heuristic === true || (decl.edge === "AUTO" && !isInterface);
-        // A name bound through a wildcard import is the nearest only if no file that was not analyzed declares it nearer.
-        const unproven = (index.settings.incomplete === true && resolved.byWildcard === true) || resolved.open === true;
-        const to = index.refOf(target);
-        builder.addEdge(
-          edgeFact(kind, from, to, guessed || unproven ? "heuristic" : "verified", position, "declared supertype found in the request", {
-            ...(guessed || unproven
-              ? {
-                  ambiguity: {
-                    candidates: [target.symbol.qualifiedName],
-                    reason: !guessed
-                      ? resolved.open === true
-                        ? TYPE_NAME_REASON
-                        : INCOMPLETE_REASON
-                      : decl.heuristic === true
-                        ? "the clause is only a delegation, not proof of the relation"
-                        : "a bare supertype is assumed to be a class because the target is not an interface",
-                  },
-                }
-              : {}),
-          }),
-        );
-        continue;
-      }
-      const kind = decl.edge === "AUTO" ? "INHERITS" : decl.edge;
-      builder.addEdge(
-        edgeFact(kind, from, externalRef(resolved.name), "heuristic", position, "declared supertype outside the request", {
-          ambiguity: {
-            candidates: [boundedName(resolved.name)],
-            reason: resolved.established
-              ? "the supertype is imported from outside the request"
-              : "the supertype is neither declared in the request nor imported (it may come from the default imports of the language)",
-          },
-        }),
-      );
-    }
   }
 }

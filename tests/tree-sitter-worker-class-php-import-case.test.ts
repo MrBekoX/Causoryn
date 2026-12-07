@@ -84,3 +84,48 @@ describe("PHP: the case of an import", () => {
     expect(notFound(response)).toEqual([]);
   });
 });
+
+describe("PHP: the fallback of an import matches the kind of the import", () => {
+  const onlyFunction = php(`namespace B;`, "function foo() {}");
+  const onlyClass = php(`namespace B;`, "class Foo {}");
+
+  it("`use const` of a name that B declares only as a function is not found", async () => {
+    const response = await run(onlyFunction, php("namespace A;", `use const B${BS}FOO;`));
+    expect(imports(response)).toEqual([`src/main.php -> B${BS}FOO unresolved`]);
+    expect(notFound(response)).toHaveLength(1);
+  });
+
+  it("`use` of a name that B declares only as a function is not found: a class is not a function", async () => {
+    const response = await run(onlyFunction, php("namespace A;", `use B${BS}FOO;`));
+    expect(imports(response)).toEqual([`src/main.php -> B${BS}FOO unresolved`]);
+    expect(notFound(response)).toHaveLength(1);
+  });
+
+  it("`use function` of a name that B declares only as a class is not found: a function is not a class", async () => {
+    const response = await run(onlyClass, php("namespace A;", `use function B${BS}FOO;`));
+    expect(imports(response)).toEqual([`src/main.php -> B${BS}FOO unresolved`]);
+    expect(notFound(response)).toHaveLength(1);
+  });
+
+  it("`use const` keeps the case: a constant written in another case is not found", async () => {
+    const response = await run(php(`namespace B;`, "const FOO = 1;"), php("namespace A;", `use const B${BS}foo;`));
+    expect(imports(response)).toEqual([`src/main.php -> B${BS}foo unresolved`]);
+  });
+
+  it("control: `use function` of the function in another case links to the file", async () => {
+    const response = await run(onlyFunction, php("namespace A;", `use function B${BS}FOO;`));
+    expect(imports(response)).toEqual(["src/main.php -> src/Lib.php verified"]);
+    expect(notFound(response)).toEqual([]);
+  });
+
+  it("control: `use` of the class in another case links to the file", async () => {
+    const response = await run(onlyClass, php("namespace A;", `use B${BS}FOO;`));
+    expect(imports(response)).toEqual(["src/main.php -> src/Lib.php verified"]);
+    expect(notFound(response)).toEqual([]);
+  });
+
+  it("control: the namespace written in another case still links, for each kind", async () => {
+    const response = await run(onlyFunction, php("namespace A;", `use function b${BS}Foo;`));
+    expect(imports(response)).toEqual(["src/main.php -> src/Lib.php verified"]);
+  });
+});

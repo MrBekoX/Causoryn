@@ -172,3 +172,46 @@ describe("java fields and static calls in one request (1 MB)", () => {
     expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(12);
   }, 180_000);
 });
+
+describe("java local and anonymous classes nested hundreds of levels deep (29 KB and 30 KB)", () => {
+  // The name of a type read inside nested bodies asks every enclosing type for the member types it declares and inherits. Each answer is asked once per type and name, and the
+  // chain of enclosing types is followed through the declaration that holds each one, so the cost of a name grows with the depth, not with its square: 600 nested local
+  // classes took 11 s and 400 classes nested in anonymous bodies took 12 s when every question walked the chain again.
+  const nested = (depth: number, open: string, close: string): string =>
+    `package p; class A { static void foo() {} void m() { class K { K() {} }\n${Array.from({ length: depth }, (_, at) => `${open.replace("%d", String(at))}\n`).join("")}${close.repeat(depth)}\n} }\n`;
+  const local = nested(600, "class C%d { void g() { new K(); } void n() {", "} }");
+  const anonymous = nested(400, "new B() { void h() { class C%d { void g() { new K(); } void n() {", "} } } };");
+  const base = { path: "p/B.java", content: "package p; class B { }\n" };
+
+  it("are about 29 KB and 30 KB of source", () => {
+    expect(Buffer.byteLength(local, "utf8")).toBeGreaterThan(25_000);
+    expect(Buffer.byteLength(local, "utf8")).toBeLessThan(35_000);
+    expect(Buffer.byteLength(anonymous, "utf8")).toBeGreaterThan(25_000);
+    expect(Buffer.byteLength(anonymous, "utf8")).toBeLessThan(35_000);
+  });
+
+  it("600 nested local classes: every constructor call of the outer local class is proven, in 8 s at most (the file is partial: its deepest names are cut)", async () => {
+    const started = performance.now();
+    const run = await runProductionWorker([base, { path: "p/A.java", content: local }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
+    const seconds = (performance.now() - started) / 1000;
+    expect(run.exitCode, run.stderr).toBe(0);
+    const response = run.responses[0] as unknown as Awaited<ReturnType<typeof analyzeOne>>;
+    console.info(`java nested local classes: 600 levels, ${seconds.toFixed(2)} s`);
+    // The qualified names of the deepest classes are longer than a name is kept, so the file is reported as not fully analyzed (a cut name), and the local class is still proven.
+    expect(response.status, JSON.stringify(response.diagnostics)).toBe("partial");
+    expect(edges(response, "CALLS").filter((edge) => edge.to.qualifiedName.endsWith("K.K") && edge.resolution === "verified")).toHaveLength(600);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(8);
+  }, 180_000);
+
+  it("400 local classes nested in anonymous bodies: the answer is read in 8 s at most", async () => {
+    const started = performance.now();
+    const run = await runProductionWorker([base, { path: "p/A.java", content: anonymous }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
+    const seconds = (performance.now() - started) / 1000;
+    expect(run.exitCode, run.stderr).toBe(0);
+    const response = run.responses[0] as unknown as Awaited<ReturnType<typeof analyzeOne>>;
+    console.info(`java local classes in anonymous bodies: 400 levels, ${seconds.toFixed(2)} s`);
+    expect(response.status, JSON.stringify(response.diagnostics)).toBe("partial");
+    expect(edges(response, "CALLS").filter((edge) => edge.to.qualifiedName.endsWith("K.K"))).toHaveLength(400);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(8);
+  }, 180_000);
+});

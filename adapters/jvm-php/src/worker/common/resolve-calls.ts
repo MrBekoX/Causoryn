@@ -17,7 +17,7 @@
  */
 import type { EdgeFact, Resolution } from "../facts.js";
 import { MAX_AMBIGUITY_CANDIDATES } from "../limits.js";
-import { boundedName } from "../names.js";
+import { boundedName, isCutName } from "../names.js";
 import type { CallSite, ImportDecl, OutlineFile } from "../types.js";
 import {
   DAMAGED_REASON,
@@ -54,6 +54,7 @@ const MAX_STATIC_MEMBER_CACHE = 100_000;
 const TYPED_REASON =
   "the receiver type comes from a declaration; the runtime type may differ and there is no type inference";
 const NOT_FOUND = "no declaration with that name and argument count was found";
+const LONG_NAME_REASON = "the name of the callee is longer than the analyzer keeps, so it was cut and no declaration is looked up under it";
 
 function unresolved(site: CallSite, detail: string): Target {
   return { kind: "external", name: site.text, resolution: "unresolved", detail };
@@ -135,7 +136,7 @@ export class CallResolver {
     if (target.kind === "external") {
       const fact = edgeFact("CALLS", from, externalRef(target.name), target.resolution, position, target.detail, {
         ...(target.resolution === "heuristic"
-          ? { ambiguity: { candidates: [boundedName(target.name)], reason: "the target is named by an import or a declared type outside the request" } }
+          ? { ambiguity: { candidates: [boundedName(target.name)], reason: target.ambiguityReason ?? "the target is named by an import or a declared type outside the request" } }
           : {}),
       });
       return [{ fact, caller, targets: [] }];
@@ -191,6 +192,8 @@ export class CallResolver {
   }
 
   private resolveBound(caller: SymbolEntry, site: CallSite): Target {
+    // A name that a reader cut is no longer the name that was written: no declaration is looked up under it, and the call is not reported as absent either.
+    if (isCutName(site.name)) return { kind: "external", name: site.text, resolution: "heuristic", detail: LONG_NAME_REASON, ambiguityReason: LONG_NAME_REASON };
     if (site.form === "construct") {
       if (this.index.settings.language === "kotlin" && site.receiver.kind === "none" && !site.name.includes(".")) return this.gate(caller, site, this.resolveBareConstruct(caller, site));
       if (this.index.settings.language === "java" && (site.receiver.kind === "typed" || site.receiver.kind === "unknown")) return this.resolveQualifiedCreation(caller, site);
@@ -651,7 +654,8 @@ export class CallResolver {
     }
     if (this.index.settings.globalFunctionFallback) {
       const global = this.functionsNamed(site.name, site.arity, caller);
-      if (global.count > 0) return this.bound(open, site, { kind: "inset", found: global, base: "verified", detail: "function of the global namespace" });
+      // The global function is the answer only when no name of the file binds the name nearer: an import that was not read may be that name.
+      if (global.count > 0) return this.bound(open, site, { kind: "inset", found: global, base: "verified", detail: "function of the global namespace" }, scope.unreadable);
     }
     return unresolved(site, NOT_FOUND);
   }

@@ -85,13 +85,14 @@ function importedOnDemand(index: JavaNameIndex, from: SymbolEntry, target: strin
 }
 
 /** The binding of the head of a name, or `undefined` when no scope binds it as a type (it may then be the first segment of a package). */
-function bindHead(index: JavaNameIndex, from: SymbolEntry, head: string, at: number | undefined): TypeResolution | undefined {
+function bindHead(index: JavaNameIndex, from: SymbolEntry, head: string, at: number | undefined, inside: boolean): TypeResolution | undefined {
   let open = false;
   const marked = (resolved: TypeResolution): TypeResolution => (open ? { ...resolved, open: true } : resolved);
   if (hasTypeVariable(from, head) || hasEnclosingVariable(from, head)) return unknown(head);
-  // A type declared in the body of an anonymous class is read past the anonymous class, whose supertypes may declare a member type of the name (JLS 15.9.5, 8.5).
-  if (from.symbol.outerScope === "anonymous") open = true;
-  for (const outer of index.enclosingTypes(from)) {
+  // A type declared in the body of an anonymous class is read past the anonymous class, whose supertypes may declare a member type of the name (JLS 15.9.5, 8.5). A name read
+  // inside the body of `from` meets the members of `from` first; the anonymous class that holds `from` lies beyond them (the loop below marks it).
+  if (from.symbol.outerScope === "anonymous" && !inside) open = true;
+  for (const outer of inside ? [from, ...index.enclosingTypes(from)] : index.enclosingTypes(from)) {
     const declared = index.typeAt(`${outer.symbol.qualifiedName}.${head}`, from);
     if (declared !== undefined) return marked(declared);
     if (hasTypeVariable(outer, head)) return unknown(head);
@@ -149,11 +150,14 @@ export function walkMemberTypes(index: JavaNameIndex, from: SymbolEntry, head: T
   return current;
 }
 
-/** What the Java type name `written` stands for where `from` reads it, except for a local class, which `SymbolIndex.resolveTypeName` has asked first. */
-export function bindJavaName(index: JavaNameIndex, from: SymbolEntry, written: string, at: number | undefined): TypeResolution {
+/**
+ * What the Java type name `written` stands for where `from` reads it, except for a local class, which `SymbolIndex.resolveTypeName` has asked first. `inside` reads the name
+ * in the body of `from` instead of in its header: the member types that `from` declares and inherits come first.
+ */
+export function bindJavaName(index: JavaNameIndex, from: SymbolEntry, written: string, at: number | undefined, inside = false): TypeResolution {
   const [head = "", ...tail] = written.trim().split(".");
   if (tail.length > MAX_NAME_SEGMENTS) return unknown(written.trim().slice(0, MAX_QUALIFIED_NAME_CHARS));
-  const bound = bindHead(index, from, head, at);
+  const bound = bindHead(index, from, head, at, inside);
   if (bound === undefined) {
     const name = written.trim();
     return index.typeAt(name, from) ?? { kind: "external", name, established: false };

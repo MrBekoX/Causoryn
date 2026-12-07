@@ -26,6 +26,13 @@ export type TypeResolution =
   /** A type outside the request. `established` is true when an import names it. */
   | { readonly kind: "external"; readonly name: string; readonly established: boolean; readonly open?: true };
 
+/** The classes and interfaces of the request that declare a member of one name: the types, and their keys (`entryKey`) in the same order and as a set. */
+export interface DeclaringTypes {
+  readonly list: readonly SymbolEntry[];
+  readonly ids: readonly string[];
+  readonly keys: ReadonlySet<string>;
+}
+
 /** The member types that a class inherits under a name, and whether a supertype outside the request may declare one too (see `Hierarchy.memberTypes`). */
 export interface InheritedTypes {
   readonly found: readonly SymbolEntry[];

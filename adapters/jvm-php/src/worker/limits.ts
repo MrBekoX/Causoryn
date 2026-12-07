@@ -72,6 +72,8 @@ export const MAX_COMPLEXITY_WORK = 4_000_000;
 
 /** Longest name built from source text (UnknownExternal names, rendered callees). */
 export const MAX_NAME_CHARS = 200;
+/** Longest identifier that is kept as a referenced name as it is; a longer one is kept as a digest (see `referenceKey`). */
+export const MAX_REFERENCE_CHARS = 128;
 /** Longest declared qualified name and literal route path. */
 export const MAX_QUALIFIED_NAME_CHARS = 512;
 

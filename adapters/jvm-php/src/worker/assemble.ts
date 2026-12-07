@@ -4,7 +4,8 @@
  * CONTAINS, routes, CALLS and TESTS, then IMPORTS, INHERITS and IMPLEMENTS.
  */
 import { edgeFact } from "./common/edge-fact.js";
-import { Hierarchy, emitHeritageEdges } from "./common/hierarchy.js";
+import { Hierarchy } from "./common/hierarchy.js";
+import { emitHeritageEdges } from "./common/heritage-edges.js";
 import { emitImportEdges } from "./common/imports.js";
 import { CallResolver } from "./common/resolve-calls.js";
 import { emitRoutes } from "./common/routes.js";

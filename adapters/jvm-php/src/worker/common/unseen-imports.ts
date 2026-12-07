@@ -8,6 +8,7 @@
  */
 import type { ImportDecl } from "../types.js";
 import type { SymbolIndex } from "./symbols.js";
+import { importedKind } from "./top-level-table.js";
 
 /** Namespaces of the Java platform: they hold classes only, so a star import of one never supplies a function. */
 const CLASS_ONLY_NAMESPACES: readonly string[] = ["java.", "javax."];
@@ -18,7 +19,10 @@ export function unseenFunctionImport(index: SymbolIndex, decl: ImportDecl): bool
   const cut = target.lastIndexOf(index.settings.separator);
   const namespace = cut < 0 ? "" : target.slice(0, cut);
   const name = cut < 0 ? target : target.slice(cut + 1);
-  return index.lookup(target).length === 0 && index.filesDeclaringTopLevel(namespace, name).length === 0;
+  const foldsNames = index.settings.foldNames === true;
+  // Where functions have a table of their own (PHP), a class of the same name is not the function the import names.
+  const declared = foldsNames ? index.lookupFunctions(target) : index.lookup(target);
+  return declared.length === 0 && index.filesDeclaringTopLevel(namespace, name, importedKind(decl, foldsNames)).length === 0;
 }
 
 /** True when the star import `decl` names a package or a type that the request does not hold, and that may hold functions. */

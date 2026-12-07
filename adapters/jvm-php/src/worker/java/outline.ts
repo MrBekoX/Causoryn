@@ -4,6 +4,7 @@
  * the whole file are settled when the walk is over. Comments and string contents are never entered,
  * so a text block that contains `@Test` or a commented-out route produces no fact.
  */
+import { referenceKey } from "../names.js";
 import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
 import { enterCall, qualifierOf, settleCalls } from "./calls.js";
@@ -26,7 +27,6 @@ import { buildTests } from "./tests.js";
 /** Most over-the-bound overload names that are named in warnings. */
 const MAX_REPORTED_CAPS = 20;
 /** Longest identifier kept as a referenced name. */
-const MAX_REFERENCE_CHARS = 128;
 
 const MEMBER_NODES: ReadonlySet<string> = new Set([
   "method_declaration",
@@ -80,7 +80,7 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
     case "annotation": {
       // The annotation itself was read with its declaration; only its type name is a reference.
       const name = cursor.currentNode.childForFieldName("name")?.text;
-      if (name !== undefined && name.length <= MAX_REFERENCE_CHARS) state.references.add(name.slice(name.lastIndexOf(".") + 1));
+      if (name !== undefined) state.references.add(referenceKey(name.slice(name.lastIndexOf(".") + 1)));
       return false;
     }
     case "identifier":
@@ -88,7 +88,7 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
       // A name that is being declared (or called) is not a reference to a type.
       if (cursor.currentFieldName !== "name") {
         const text = cursor.nodeText;
-        if (text.length <= MAX_REFERENCE_CHARS) state.references.add(text);
+        state.references.add(referenceKey(text));
       }
       return true;
     }
