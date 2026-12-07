@@ -129,10 +129,11 @@ function kindFromListing(listing: Listing, name: string): EntryKind | undefined 
 /**
  * Settles an entry the listing calls a link. Windows lists every reparse point as a link: a symlink
  * or a junction, but also a data file that carries another tag (a deduplicated file, a cloud
- * placeholder). `readlink` succeeds only for a real link (symlink or junction) and fails with EINVAL
- * for the rest; it opens the entry itself, never its target, and returns the target as text that is
- * discarded. A real link is never opened. An entry that is no link goes on to the open and the
- * identity check after it, which decide what it is.
+ * placeholder). `readlink` succeeds for a symlink and for a junction to a drive-letter path, and fails
+ * with EINVAL for the rest; it opens the entry itself, never its target, and returns the target as
+ * text that is discarded. Such a link is never opened. An EINVAL entry goes on to the open and the
+ * identity check after it, which decide what it is; that includes a mount-point junction to a volume
+ * GUID path, which the open follows (to a local volume only) before the descriptor checks reject it.
  */
 function settleListedLink(filePath: string): FileProblem | null {
   try {
@@ -163,8 +164,8 @@ function classifyOpenFailure(filePath: string, pin: TreeSitterAssetPin, error: u
 
 /**
  * Checks one pinned file through a single descriptor. `kind` is the entry kind from the directory
- * listing: a missing entry is reported as missing, and a real link or another non-file is rejected
- * without being opened (an open would follow a link, on Windows also to a network share). A plain
+ * listing: a missing entry is reported as missing, and a link that `readlink` confirms or another
+ * non-file is rejected without being opened (an open would follow a link, on Windows also to a network share). A plain
  * file, a listed link that is no real link, and any file of a directory that could not be listed
  * are opened (a link is not followed where the platform allows). The descriptor must be a
  * regular file; the path is then looked at once, after the open, and must still be that same file
