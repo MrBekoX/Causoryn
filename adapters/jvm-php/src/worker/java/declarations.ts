@@ -5,7 +5,7 @@
  * Members of anonymous classes, initializer blocks and enum constant bodies are not declarations: they
  * produce no node, and their calls belong to the enclosing method (or to nothing, outside a method).
  */
-import type { SymbolDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
+import type { AccessLevel, SymbolDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
 import { annotationsOf } from "./annotations.js";
 import { readHeritage } from "./heritage.js";
 import { declareVariable, type JavaState, type TypeScope } from "./state.js";
@@ -56,7 +56,7 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   const qualifiedName =
     parent !== undefined ? `${parent.qualifiedName}.${name}` : state.namespace === "" ? name : `${state.namespace}.${name}`;
   const chain: TypeScope[] = [];
-  const scope: TypeScope = { qualifiedName, name, annotations: annotationsOf(cursor), chain, fields: new Map() };
+  const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map() };
   chain.push(scope, ...(parent?.chain ?? []));
   const symbol: SymbolDecl = {
     kind,
@@ -98,6 +98,38 @@ function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readon
 }
 
 /**
+ * The access and `static` of a member, read from its modifiers (JLS 6.6.1, 8.4.3): no modifier is
+ * package access in a class and public in an interface (JLS 9.4), `private` and `protected` are
+ * kept, `public` is the absent access.
+ */
+function modifiersOf(cursor: TreeCursorLike, inInterface: boolean): { readonly access: AccessLevel | undefined; readonly isStatic: boolean } {
+  let access: AccessLevel | undefined = inInterface ? undefined : "package";
+  let isStatic = false;
+  eachChild(cursor, (child) => {
+    if (child.nodeType !== "modifiers") return true;
+    eachChild(child, (modifier) => {
+      switch (modifier.nodeType) {
+        case "private":
+          access = "private";
+          break;
+        case "protected":
+          access = "protected";
+          break;
+        case "public":
+          access = undefined;
+          break;
+        case "static":
+          isStatic = true;
+          break;
+        default:
+      }
+    });
+    return false;
+  });
+  return { access, isStatic };
+}
+
+/**
  * Enters a method, constructor or compact constructor. Members outside a named type, and members of
  * anonymous classes, are not declarations.
  */
@@ -120,6 +152,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
   const { arity, variadic } = parametersOf(cursor);
   const hasBody = node.childForFieldName("body") !== null;
   const bodyKey = hasBody ? state.nextBodyKey() : undefined;
+  const { access, isStatic } = modifiersOf(cursor, owner.isInterface);
   const symbol: SymbolDecl = {
     kind: "Method",
     qualifiedName,
@@ -129,6 +162,8 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     ...(arity === undefined ? {} : { arity }),
     ...(variadic ? { variadic: true } : {}),
     ...(isMethod ? {} : { isConstructor: true }),
+    ...(access === undefined ? {} : { access }),
+    ...(isStatic ? { isStatic: true as const } : {}),
   };
   state.symbols.push({ symbol, bodyKey });
   state.members.push({ symbol, bodyKey, owner, isMethod, annotations: isMethod ? annotationsOf(cursor) : [] });

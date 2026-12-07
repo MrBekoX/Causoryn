@@ -44,20 +44,20 @@ describe("Kotlin: the companion objects of the superclasses are implicit receive
   const base = "open class Base {\n  companion object {\n    fun make(): Int = 1\n  }\n}\n";
   const user = { path: "p/C.kt", content: "package p\nclass C : Base() {\n  fun run() { make() }\n}\n" };
 
-  it("does not prove a superclass companion member that a package function of the same name competes with", async () => {
+  it("binds a superclass companion member that a package function of the same name does not compete with, because an implicit receiver comes first", async () => {
     const source = `${top}${base}class C : Base() {\n  fun run() { make() }\n}\n`;
     for (const extra of MODES) {
       const response = await kt([{ path: "p/C.kt", content: source }], extra);
-      expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [heuristic]"]);
-      expect(ambiguities(response)).toEqual([{ reason: SEVERAL, candidates: ["p.Base.Companion.make", "p.make"] }]);
+      expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [verified]"]);
+      expect(ambiguities(response)).toEqual([]);
     }
   });
 
   it("does the same when the superclass is in another file", async () => {
     const other = { path: "p/Base.kt", content: `package p\n${base}` };
     const response = await kt([{ path: "p/Top.kt", content: top }, other, user]);
-    expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [heuristic]"]);
-    expect(ambiguities(response).map((entry) => entry.reason)).toEqual([SEVERAL]);
+    expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.Companion.make [verified]"]);
+    expect(ambiguities(response)).toEqual([]);
   });
 
   it("proves the member of a superclass companion that nothing else competes with", async () => {
@@ -124,10 +124,10 @@ describe("Kotlin: an abstract interface member and an implementation of the clas
   });
 });
 
-describe("Java: a private or static member, and an overridden default, do not make a verified target", () => {
+describe("Java: a private or static member is not inherited, and an overridden default does not make a verified target", () => {
   const user = { path: "p/C.java", content: "package p;\nclass C extends B implements I { void run() { foo(); } }\n" };
 
-  it("does not prove a private superclass method next to a default method of an interface", async () => {
+  it("binds the default method of an interface when the private superclass method is not a member of the subclass", async () => {
     const files = [
       { path: "p/B.java", content: "package p;\nclass B { private void foo() {} }\n" },
       { path: "p/I.java", content: "package p;\ninterface I { default void foo() {} }\n" },
@@ -135,12 +135,12 @@ describe("Java: a private or static member, and an overridden default, do not ma
     ];
     for (const extra of MODES) {
       const response = await analyzeJava(files, extra);
-      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.C.run -> p.B.foo heuristic"]);
-      expect(ambiguities(response)).toEqual([{ reason: SEVERAL, candidates: ["p.B.foo", "p.I.foo"] }]);
+      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.C.run -> p.I.foo verified"]);
+      expect(ambiguities(response)).toEqual([]);
     }
   });
 
-  it("does not prove a private superclass method next to a statically imported method", async () => {
+  it("binds the statically imported method when the private superclass method is not a member of the subclass", async () => {
     const files = [
       { path: "p/B.java", content: "package p;\nclass B { private void foo() {} }\n" },
       { path: "p/Util.java", content: "package p;\npublic class Util { public static void foo() {} }\n" },
@@ -148,8 +148,8 @@ describe("Java: a private or static member, and an overridden default, do not ma
     ];
     for (const extra of MODES) {
       const response = await analyzeJava(files, extra);
-      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.C.run -> p.B.foo heuristic"]);
-      expect(ambiguities(response)).toEqual([{ reason: SEVERAL, candidates: ["p.B.foo", "p.Util.foo"] }]);
+      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.C.run -> p.Util.foo verified"]);
+      expect(ambiguities(response)).toEqual([]);
     }
   });
 
@@ -180,7 +180,7 @@ describe("Java: a private or static member, and an overridden default, do not ma
     }
   });
 
-  it("does not prove a static interface method next to a statically imported one", async () => {
+  it("binds the statically imported method, because a static interface method is not inherited", async () => {
     const files = [
       { path: "p/I.java", content: "package p;\ninterface I { static void foo() {} }\n" },
       { path: "p/Util.java", content: "package p;\npublic class Util { public static void foo() {} }\n" },
@@ -188,20 +188,20 @@ describe("Java: a private or static member, and an overridden default, do not ma
     ];
     for (const extra of MODES) {
       const response = await analyzeJava(files, extra);
-      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.C.run -> p.I.foo heuristic"]);
-      expect(ambiguities(response)).toEqual([{ reason: SEVERAL, candidates: ["p.I.foo", "p.Util.foo"] }]);
+      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.C.run -> p.Util.foo verified"]);
+      expect(ambiguities(response)).toEqual([]);
     }
   });
 
-  it("does not prove a static interface method next to a method of the outer class", async () => {
+  it("binds the method of the outer class, because a static interface method is not inherited", async () => {
     const files = [
       { path: "p/I.java", content: "package p;\ninterface I { static void foo() {} }\n" },
       { path: "p/Outer.java", content: "package p;\nclass Outer { static void foo() {} class In implements I { void run() { foo(); } } }\n" },
     ];
     for (const extra of MODES) {
       const response = await analyzeJava(files, extra);
-      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.Outer.In.run -> p.I.foo heuristic"]);
-      expect(ambiguities(response).map((entry) => entry.reason)).toEqual([SEVERAL]);
+      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.Outer.In.run -> p.Outer.foo verified"]);
+      expect(ambiguities(response)).toEqual([]);
     }
   });
 

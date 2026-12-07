@@ -218,9 +218,28 @@ function memberScopeOf(state: KotlinState, frame: Frame | undefined): MemberScop
   return inherited;
 }
 
+/**
+ * True when a local function, a parameter or a local variable named `name` was declared before the
+ * current point in an enclosing scope: such a callable binds first (Kotlin spec, Overload resolution,
+ * Call without an explicit receiver, step 1). The fields of a type are members, not locals. Scoping
+ * by block is not modelled: a variable of an earlier sibling block counts, which only makes the
+ * result less certain.
+ */
+function isLocalName(frame: Frame | undefined, name: string): boolean {
+  let current = frame;
+  for (let hops = 0; current !== undefined && hops < MAX_SCOPE_HOPS; hops += 1) {
+    if (current.locals?.has(name) === true) return true;
+    if (current.kind !== "type" && current.vars?.has(name) === true) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
 function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: RawReceiver): PendingCall {
   const memberScope = memberScopeOf(state, state.top);
-  return { site: memberScope === undefined ? site : { ...site, memberScope }, raw, frame: state.top, type: state.currentType };
+  const local = raw.kind === "ready" && raw.receiver.kind === "none" && isLocalName(state.top, site.name);
+  const marked = { ...site, ...(memberScope === undefined ? {} : { memberScope }), ...(local ? { local: true as const } : {}) };
+  return { site: marked, raw, frame: state.top, type: state.currentType };
 }
 
 function emitSite(state: KotlinState, shape: CallShape, extraLambdas: number): void {

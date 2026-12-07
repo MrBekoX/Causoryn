@@ -14,6 +14,7 @@ import type {
   CallSite,
   HeritageDecl,
   ImportDecl,
+  PropertyDecl,
   RouteDecl,
   SourceFile,
   SymbolDecl,
@@ -83,6 +84,8 @@ export interface Frame {
   readonly kind: FrameKind;
   /** Variables declared in this frame (created on the first declaration); a type frame holds its fields. */
   vars: Vars | undefined;
+  /** Names of the local functions declared in this frame (created on the first declaration). */
+  locals: Set<string> | undefined;
   /** The type of a `type` frame. */
   readonly type: TypeScope | undefined;
   readonly owner: Owner;
@@ -152,6 +155,8 @@ export class KotlinState {
   readonly imports: ImportDecl[] = [];
   readonly heritage: HeritageDecl[] = [];
   readonly calls: PendingCall[] = [];
+  /** The properties of the types of the file (a call may reach one through `invoke`). */
+  readonly properties: PropertyDecl[] = [];
   readonly tests: TestDecl[] = [];
   readonly routes: RouteDecl[] = [];
   readonly warnings: string[] = [];
@@ -247,6 +252,7 @@ export class KotlinState {
       depth: spec.depth,
       kind: spec.kind,
       vars: spec.vars,
+      locals: undefined,
       type: spec.type,
       owner,
       enclosingType: spec.kind === "type" ? spec.type : parent?.enclosingType,
@@ -271,6 +277,14 @@ export class KotlinState {
     for (let frame = this.frames.pop(); frame !== undefined; frame = this.frames.pop()) {
       if (frame.bodyOwned) this.counter.exit();
     }
+  }
+
+  /** Remembers a local function in the innermost frame. */
+  declareLocal(name: string): void {
+    const frame = this.top;
+    if (frame === undefined) return;
+    frame.locals ??= new Set();
+    frame.locals.add(name);
   }
 
   /** Declares a variable in the innermost frame. */

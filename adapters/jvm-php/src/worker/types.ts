@@ -36,6 +36,13 @@ export interface SourceSpan {
 /** Graph kind of a declared symbol. A `Test` is a symbol that a `TestDecl` turned into a test. */
 export type SymbolKind = "Class" | "Interface" | "Function" | "Method";
 
+/**
+ * The access of a declaration when it is not public: `private` (Java: the top-level class body; Kotlin:
+ * the class, or the file for a top-level declaration; PHP: the declaring class), `package` (Java: no
+ * modifier on a member of a class), `protected`, `internal` (Kotlin: the module). Absent means public.
+ */
+export type AccessLevel = "private" | "package" | "protected" | "internal";
+
 /** A declaration that becomes a graph node (Class, Interface, Function or Method). */
 export interface SymbolDecl {
   /** Graph kind. Traits and enums are mapped by the language support (see the parity table). */
@@ -62,6 +69,26 @@ export interface SymbolDecl {
   readonly namespace?: string;
   /** True for the companion object of a Kotlin class: its members are reachable from the class without a receiver. */
   readonly companion?: true;
+  /** The access of the declaration (see `AccessLevel`); absent means public. */
+  readonly access?: AccessLevel;
+  /** True for a Java method declared `static` (a static method of an interface is not inherited). */
+  readonly isStatic?: true;
+  /** True for a Kotlin `inner` class: its instances hold an instance of the outer class, which is an implicit receiver in its body. */
+  readonly inner?: true;
+  /** True for a Kotlin `object` or companion object declaration: the single instance is available wherever the object is nested. */
+  readonly singleton?: true;
+  /** The receiver type of a Kotlin extension function as written, without type arguments (a function with no parent that is not a plain function). */
+  readonly receiver?: string;
+  /** True when the receiver of an extension is `Any` or a type parameter of the function: it applies to every type. */
+  readonly receiverAny?: true;
+}
+
+/** A Kotlin property that a call `name(...)` may reach through `invoke`; it is not a graph node. */
+export interface PropertyDecl {
+  /** Qualified name of the declaring class, interface or object. */
+  readonly owner: string;
+  readonly name: string;
+  readonly access?: AccessLevel;
 }
 
 /** How an import was written. */
@@ -86,6 +113,8 @@ export interface ImportDecl {
   readonly alias?: string;
   /** True for a `file` import whose path is not a string literal. */
   readonly dynamic?: boolean;
+  /** PHP only: `function` for `use function`, `const` for `use const`; absent for a class, interface or trait. The three kinds are separate namespaces. */
+  readonly importKind?: "function" | "const";
   /** Source line of the statement. */
   readonly line: number;
 }
@@ -149,6 +178,12 @@ export interface CallSite {
    * match of the enclosing type is `heuristic`.
    */
   readonly memberScope?: "anonymous" | "lambda";
+  /**
+   * Set by the Kotlin support when a local function, parameter or local variable of the call's name was
+   * declared before the call in an enclosing scope: it binds first (Kotlin spec, Overload resolution,
+   * Call without an explicit receiver, step 1), and local declarations are not graph nodes.
+   */
+  readonly local?: true;
 }
 
 /** A symbol that is a test. */
@@ -217,6 +252,8 @@ export interface OutlineFile {
    * and type aliases). An import of one resolves to the file instead of being reported as missing.
    */
   readonly topLevelNames?: readonly string[];
+  /** Properties of the types of the file that a call may reach through `invoke` (Kotlin). */
+  readonly properties?: readonly PropertyDecl[];
   /** Distinct simple identifiers in type or expression positions (never comments or strings), sorted. */
   readonly referencedNames: string[];
   /** Language-level warnings, plain English, without the file path (the worker adds it). */

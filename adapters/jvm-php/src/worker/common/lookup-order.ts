@@ -1,7 +1,7 @@
 /**
  * The order in which Java, Kotlin and PHP look a member up. It only chooses the target a call is
  * given; whether that target is proven is decided by the uniqueness rule of `Hierarchy.lookupMembers`
- * (the worker models neither access modifiers, nor overriding, nor trait conflict resolution).
+ * (access is modelled by `MemberAccess`; overriding, sub-interface defaults and trait conflict resolution are not).
  * A level-by-level walk is not that order: a Java class method beats an interface default method at
  * any depth of the superclass chain, and a PHP trait (also one a trait uses) beats the member the
  * class inherits from its parent.
@@ -25,7 +25,6 @@ export function compareEntries(left: SymbolEntry, right: SymbolEntry): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Which links of a type a walk follows. */
 /** The links of a type the search follows (the hierarchy supplies them; this module does not depend on it). */
 export interface SearchLinks {
   readonly parent: SymbolEntry | undefined;
@@ -122,6 +121,7 @@ export class OrderedSearch {
       const seen = new Set<string>([entryKey(type)]);
       return this.walk(this.distinct(TRAITS(supertypes), seen), seen, TRAITS, collect);
     });
-    return walked.hit ?? this.interfaces(walked.classes, collect);
+    // `parent::` (the start type excluded) reaches bodies only: an interface carries none (PHP manual, Classes and Objects, Static Keyword).
+    return walked.hit ?? (includeSelf ? this.interfaces(walked.classes, collect) : undefined);
   }
 }

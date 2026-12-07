@@ -38,10 +38,12 @@ function addUse(state: PhpState, prefix: string, cursor: TreeCursorLike, declara
   const target = stripLeading(prefix === "" ? clause.name : `${prefix}\\${stripLeading(clause.name)}`);
   const kind = clause.kind ?? declarationKind;
   const alias = clause.alias === undefined ? undefined : boundedQualifiedName(clause.alias);
+  // PHP manual, Namespaces, Using namespaces: classes, functions and constants are imported into separate namespaces.
   state.imports.push({
     form: "type",
     target: boundedQualifiedName(target),
     ...(alias === undefined ? {} : { alias }),
+    ...(kind === "function" || kind === "const" ? { importKind: kind } : {}),
     line: cursor.startPosition.row + 1,
   });
   // Only class-like imports bind names for attribute and facade identification.

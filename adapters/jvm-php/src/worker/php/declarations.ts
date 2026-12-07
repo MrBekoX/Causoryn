@@ -176,6 +176,12 @@ function rememberProperty(state: PhpState, owner: string, variable: string, type
   properties.set(variable.replace(/^\$/u, ""), type);
 }
 
+/** The access a visibility keyword gives (keywords are case-insensitive); public is the absent access. */
+function accessOf(visibility: string): { access?: "private" | "protected" } {
+  const word = visibility.toLowerCase();
+  return word === "private" || word === "protected" ? { access: word } : {};
+}
+
 /** A method of a named class-like type (methods of anonymous classes are not declarations). */
 export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: number, doc: string | undefined): void {
   const frame = currentClass(state);
@@ -199,6 +205,8 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
     minArity: params.minArity,
     ...(params.variadic ? { variadic: true } : {}),
     ...(name.toLowerCase() === "__construct" ? { isConstructor: true } : {}),
+    // PHP manual, Classes and Objects, Visibility: a method without a modifier is public.
+    ...accessOf(modifiers.visibility),
     ...namespaceOverride(state),
   };
   const index = state.symbols.push(symbol) - 1;

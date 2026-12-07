@@ -136,11 +136,22 @@ describe("the rungs after 'no member found' below an open supertype chain", () =
     const files = [
       {
         path: "p/Outer.kt",
-        content: ["package p", "class Outer {", "  fun go() {}", "  class Inner : Lib() {", "    fun run() { go() }", "  }", "}", ""].join("\n"),
+        content: ["package p", "class Outer {", "  fun go() {}", "  inner class Inner : Lib() {", "    fun run() { go() }", "  }", "}", ""].join("\n"),
       },
     ];
     const response = await kt(files);
     expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.Outer.Inner.run -> Method:p.Outer.go [heuristic]"]);
+  });
+
+  it("leaves a Kotlin call unresolved when a nested class names a member that only the outer instance has, whatever its supertypes", async () => {
+    const files = [
+      {
+        path: "p/Outer.kt",
+        content: ["package p", "class Outer {", "  fun go() {}", "  class Inner : Lib() {", "    fun run() { go() }", "  }", "}", ""].join("\n"),
+      },
+    ];
+    const response = await kt(files);
+    expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.Outer.Inner.run -> UnknownExternal:go [unresolved]"]);
   });
 });
 

@@ -12,6 +12,8 @@ import type { RouteAnnotation } from "./spring-routes.js";
 export interface TypeScope {
   readonly qualifiedName: string;
   readonly name: string;
+  /** True for an interface or annotation type: its members without a modifier are public (JLS 9.4), not package access. */
+  readonly isInterface: boolean;
   readonly annotations: readonly RouteAnnotation[];
   /** This type and its enclosing types, innermost first. */
   readonly chain: readonly TypeScope[];

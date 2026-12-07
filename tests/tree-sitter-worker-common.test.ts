@@ -902,6 +902,7 @@ describe("response builder and budgets", () => {
     });
     // PHP: a bare call is a function call only, `__construct` is inherited, a call matches by name and names ignore case.
     expect(settingsOf(parseOnlyLanguage("php"))).toEqual({
+      language: "php",
       separator: "\\",
       globalFunctionFallback: false,
       bareCallsReachMembers: false,
@@ -911,6 +912,7 @@ describe("response builder and budgets", () => {
       foldNames: true,
     });
     expect(settingsOf(parseOnlyLanguage("java"))).toEqual({
+      language: "java",
       separator: ".",
       globalFunctionFallback: false,
       bareCallsReachMembers: true,

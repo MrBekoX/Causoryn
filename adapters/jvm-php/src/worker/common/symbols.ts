@@ -5,13 +5,19 @@
  */
 import type { NodeKind, NodeRef } from "../facts.js";
 import { MAX_AMBIGUITY_CANDIDATES } from "../limits.js";
-import type { ImportDecl, OutlineFile, SymbolDecl, TestDecl } from "../types.js";
+import type { ImportDecl, OutlineFile, PropertyDecl, SymbolDecl, TestDecl, TreeSitterLanguage } from "../types.js";
 
 /** Bound of the memo of bound type names; it is cleared when it is full. */
 const MAX_TYPE_NAME_CACHE = 200_000;
 
 /** Language settings the resolvers need. */
 export interface ResolverSettings {
+  /**
+   * The language of the request. It selects the visibility and receiver rules of the language
+   * (`MemberAccess`, Kotlin receivers and extensions, PHP magic methods and import kinds). Absent means
+   * that no language rule is modelled (every declaration is accessible, imports share one namespace).
+   */
+  readonly language?: TreeSitterLanguage;
   /** Separator between namespace segments. */
   readonly separator: "." | "\\";
   /** True when an unknown function in a namespace is looked up in the global namespace (PHP). */
@@ -63,8 +69,10 @@ export type TypeResolution =
 
 /** The imports of one file, grouped by how a name is looked up. */
 interface FileScope {
-  /** Local name (see `foldName`) -> explicit imports (single-type, function, constant). */
+  /** Local name (see `foldName`) -> explicit imports of a type (and, outside PHP, of a function). */
   readonly explicit: Map<string, ImportDecl[]>;
+  /** Local name (see `foldName`) -> explicit imports that name a function: `explicit` outside PHP, `use function` in PHP (functions and classes are separate namespaces). */
+  readonly callables: Map<string, ImportDecl[]>;
   readonly wildcards: ImportDecl[];
   /** Imported static member name -> imports (`import static a.b.C.m`). */
   readonly staticMembers: Map<string, ImportDecl[]>;
@@ -137,6 +145,12 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else list.push(value);
 }
 
+/** A property together with the type that declares it. */
+export interface PropertyEntry {
+  readonly owner: SymbolEntry;
+  readonly access: PropertyDecl["access"];
+}
+
 /** The index over all outlines of a request. */
 export class SymbolIndex {
   readonly files: readonly OutlineFile[];
@@ -154,6 +168,10 @@ export class SymbolIndex {
   private readonly outlines = new Map<string, OutlineFile>();
   /** Per namespace and name, the files that declare that top-level name in that namespace; built on the first question. */
   private topLevelByNamespace: Map<string, Map<string, OutlineFile[]>> | undefined;
+  /** The extension functions (Kotlin) by name; built on the first question. */
+  private extensionTable: Map<string, SymbolEntry[]> | undefined;
+  /** The properties of the types (Kotlin) by name; built on the first question. */
+  private propertyTable: Map<string, PropertyEntry[]> | undefined;
   /** The functions by their qualified name with ASCII case folded (only when `foldNames` is set); built on the first question. */
   private functionsFolded: Map<string, SymbolEntry[]> | undefined;
 
@@ -244,6 +262,17 @@ export class SymbolIndex {
     return this.settings.matchByName === true || arityAccepts(symbol, callArity);
   }
 
+  /**
+   * True when a constructor call with `callArity` arguments can reach `symbol`. Where a call reaches the
+   * declaration of its name whatever the argument count (PHP accepts extra arguments), the call still
+   * needs the parameters that have no default: fewer arguments do not match.
+   */
+  acceptsConstructor(symbol: SymbolDecl, callArity: number): boolean {
+    if (this.settings.matchByName !== true) return arityAccepts(symbol, callArity);
+    if (callArity < 0 || symbol.arity === undefined) return true;
+    return callArity >= (symbol.minArity ?? (symbol.variadic === true ? Math.max(0, symbol.arity - 1) : symbol.arity));
+  }
+
   /** Declarations with a qualified name, in path order. */
   lookup(qualifiedName: string): readonly SymbolEntry[] {
     return this.byQualifiedName.get(qualifiedName) ?? [];
@@ -275,6 +304,33 @@ export class SymbolIndex {
       this.functionsFolded = table;
     }
     return this.functionsFolded.get(this.foldName(qualifiedName)) ?? [];
+  }
+
+  /** The extension functions named `name` that the request declares (Kotlin): a function with a receiver type and no declaring type. */
+  extensionsNamed(name: string): readonly SymbolEntry[] {
+    if (this.extensionTable === undefined) {
+      const table = new Map<string, SymbolEntry[]>();
+      for (const file of this.files) {
+        for (const symbol of file.symbols) if (symbol.receiver !== undefined) push(table, symbol.name, { symbol, file });
+      }
+      this.extensionTable = table;
+    }
+    return this.extensionTable.get(name) ?? [];
+  }
+
+  /** The properties named `name` that the types of the request declare (Kotlin); a call may reach one through `invoke`. */
+  propertiesNamed(name: string): readonly PropertyEntry[] {
+    if (this.propertyTable === undefined) {
+      const table = new Map<string, PropertyEntry[]>();
+      for (const file of this.files) {
+        for (const property of file.properties ?? []) {
+          const owner = this.entryOf(file.path, property.owner);
+          if (owner !== undefined) push(table, property.name, { owner, access: property.access });
+        }
+      }
+      this.propertyTable = table;
+    }
+    return this.propertyTable.get(name) ?? [];
   }
 
   /** The companion object of a class, when the request declares one: its members are implicit receivers inside the class. */
@@ -364,14 +420,19 @@ export class SymbolIndex {
   scopeOf(path: string): FileScope {
     const cached = this.scopes.get(path);
     if (cached !== undefined) return cached;
-    const scope: FileScope = { explicit: new Map(), wildcards: [], staticMembers: new Map(), staticWildcards: [] };
+    const scope: FileScope = { explicit: new Map(), callables: new Map(), wildcards: [], staticMembers: new Map(), staticWildcards: [] };
+    const separate = this.settings.language === "php";
     for (const decl of this.outlines.get(path)?.imports ?? []) {
       if (decl.form === "wildcard") scope.wildcards.push(decl);
       else if (decl.form === "static") {
         if (decl.member === "*") scope.staticWildcards.push(decl);
         else if (decl.member !== undefined) push(scope.staticMembers, decl.alias ?? decl.member, decl);
       } else if (decl.form === "type") {
-        push(scope.explicit, this.foldName(decl.alias ?? this.lastSegment(decl.target)), decl);
+        // PHP manual, Namespaces, Using namespaces: `use`, `use function` and `use const` import into three separate namespaces.
+        if (decl.importKind === "const") continue;
+        const key = this.foldName(decl.alias ?? this.lastSegment(decl.target));
+        if (decl.importKind !== "function") push(scope.explicit, key, decl);
+        if (decl.importKind === "function" || !separate) push(scope.callables, key, decl);
       }
     }
     this.scopes.set(path, scope);

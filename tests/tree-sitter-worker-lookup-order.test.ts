@@ -178,11 +178,11 @@ describe("a superclass chain longer than the hop cap counts as open", () => {
     }
   });
 
-  it("aims the call at the class that declares the name when the chain ends within the cap, without proving it next to the static import", async () => {
+  it("binds the class that declares the name when the chain ends within the cap, because a member of the class beats the static import", async () => {
     for (const extra of MODES) {
       const response = await analyzeJava([util, ...classes(17, "void cancel() {}")], extra);
-      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.C0.run -> p.C16.cancel heuristic"]);
-      expect(reasons(response)).toEqual([SEVERAL_REASON]);
+      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.C0.run -> p.C16.cancel verified"]);
+      expect(reasons(response)).toEqual([]);
     }
   });
 
@@ -229,11 +229,11 @@ describe("Kotlin: the companion object of a class is an implicit receiver", () =
     }
   });
 
-  it("aims the call at a member the companion inherits from a supertype of the request, without proving it next to a function of the package", async () => {
+  it("binds a member the companion inherits from a supertype of the request, because the companion is an implicit receiver that comes before the functions of the package", async () => {
     const source = `${top}open class F { fun make(): Int = 2 }\nclass C {\n  companion object : F()\n  fun run() { make() }\n}\n`;
     const response = await kt([{ path: "p/C.kt", content: source }]);
-    expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.C.run -> Method:p.F.make [heuristic]"]);
-    expect(reasons(response)).toEqual([SEVERAL_REASON]);
+    expect(kotlinEdgeLines(response, "CALLS")).toEqual(["Method:p.C.run -> Method:p.F.make [verified]"]);
+    expect(reasons(response)).toEqual([]);
   });
 
   it("proves a member the companion inherits from a supertype of the request when nothing else of the name is visible", async () => {

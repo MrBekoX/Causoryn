@@ -19,6 +19,22 @@ export const SEVERAL_REASON = "several declarations of this name are visible; ov
 /** Why a PHP member is capped when a trait adaptation (`insteadof`, `as`) applies in the supertype graph of the receiver. */
 export const ADAPTATION_REASON = "a trait adaptation (insteadof/as) applies";
 
+/** Why a Kotlin member that a farther receiver provides is capped when an extension of the name may apply to a nearer receiver. */
+export const EXTENSION_REASON =
+  "an extension function of this name may bind the call on a nearer receiver; extension resolution is not modelled";
+
+/** Why a member that a farther receiver provides is capped when every nearer receiver inherits a member of the name from Object or Any. */
+export const IMPLICIT_MEMBER_REASON = "every nearer receiver inherits a member of this name from Object or Any, which binds first";
+
+/** Why a Kotlin call is capped when a local function, parameter or variable of its name is in scope. */
+export const LOCAL_REASON = "a local function, parameter or variable of this name is in scope and binds the call first; local declarations are not graph nodes";
+
+/** Why a Kotlin call is capped when a property of its name may bind it through `invoke`. */
+export const PROPERTY_REASON = "a property of this name may bind the call through invoke; properties are not graph nodes";
+
+/** Why a PHP call that no accessible method matches goes to a magic method. */
+export const MAGIC_REASON = "a magic __call/__callStatic may receive the call";
+
 /** Where an edge is justified in the source. */
 export interface SourcePosition {
   readonly file: OutlineFile;

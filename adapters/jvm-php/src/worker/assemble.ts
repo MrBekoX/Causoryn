@@ -24,6 +24,7 @@ export function settingsOf(support: LanguageSupport): ResolverSettings {
   // and choose among overloads by argument count.
   const php = support.language === "php";
   return {
+    language: support.language,
     separator: support.separator,
     globalFunctionFallback: support.globalFunctionFallback ?? false,
     bareCallsReachMembers: !php,

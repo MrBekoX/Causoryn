@@ -6,9 +6,10 @@ import type { ResponseBuilder } from "../facts.js";
 import { MAX_HERITAGE_HOPS, MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import { boundedName } from "../names.js";
 import type { HeritageDecl, OutlineFile } from "../types.js";
+import { MemberAccess } from "./access.js";
 import { INCOMPLETE_REASON, edgeFact, externalRef } from "./edge-fact.js";
 import { OrderedSearch, compareEntries, type Collect, type LookupOrder } from "./lookup-order.js";
-import { arityAccepts, entryKey, NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+import { entryKey, NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** The direct supertypes of a type. */
 export interface Supertypes {
@@ -33,13 +34,14 @@ export interface Supertypes {
 }
 
 /**
- * What decides whether the declarations a lookup found are proven. The worker models neither access
- * modifiers, nor overriding, nor trait conflict resolution, so it proves a declaration only by
- * uniqueness: a declaration of the receiver type itself keeps its level (`own`); any other one (an
- * inherited member, a member of a trait) is proven only when it is the single declaration of its
- * name in the whole supertype graph (`visible`), that graph is closed (`open` is false: no supertype
- * outside the request, no cut, no binding that an incomplete request leaves unproven) and no trait
- * adaptation applies (`adapted`).
+ * What decides whether the declarations a lookup found are proven. Access is modelled (`MemberAccess`:
+ * only a declaration that is a member of the receiver type and that the caller may reach is a
+ * candidate), but overriding, sub-interface defaults, abstract against concrete and trait conflict
+ * resolution are not, so the worker proves a declaration only by uniqueness: a declaration of the
+ * receiver type itself keeps its level (`own`); any other one (an inherited member, a member of a
+ * trait) is proven only when it is the single candidate of its name in the whole supertype graph
+ * (`visible`), that graph is closed (`open` is false: no supertype outside the request, no cut, no
+ * binding that an incomplete request leaves unproven) and no trait adaptation applies (`adapted`).
  */
 export interface Reach {
   /** True when the declarations found belong to the start type itself (it is included in the lookup). */
@@ -102,6 +104,8 @@ export class Hierarchy {
   /** The graphs of `reachable` that the hop cap cut (a type at the last hop still had supertypes in the request). */
   private readonly cut = new Set<string>();
   private readonly ordered: OrderedSearch;
+  /** Which declarations are members of a type and may be called from a given place (see `MemberAccess`). */
+  readonly access: MemberAccess;
   private readonly lookups = new Map<string, MemberLookup>();
   private readonly openChains = new Map<string, boolean>();
   private readonly adaptedChains = new Map<string, boolean>();
@@ -111,6 +115,7 @@ export class Hierarchy {
 
   constructor(private readonly index: SymbolIndex) {
     this.ordered = new OrderedSearch((entry) => this.supertypesOf(entry));
+    this.access = new MemberAccess(index, (entry) => this.supertypesOf(entry).traits);
   }
 
   private heritageOf(file: OutlineFile, owner: string): readonly HeritageDecl[] {
@@ -323,21 +328,27 @@ export class Hierarchy {
   }
 
   /**
-   * Members named `name` that a call with `callArity` arguments can reach from `start`. The target is
-   * chosen in the lookup order of the language (Java and Kotlin: the type, its superclass chain, then the
-   * interfaces; PHP: each class of the parent chain with the traits it uses, then the interfaces): the
-   * first step that has any wins, and a step may hold several. Whether it is proven is a matter of
-   * uniqueness, not of the language rules (see `Reach`): the answer carries every declaration of the
-   * name that the supertype graph holds, whether that graph is closed and whether a trait adaptation
-   * applies. PHP matches by name whatever the argument count. It is computed once per distinct
-   * question, so many calls of one overloaded name cost one scan between them.
+   * Members named `name` that a call with `callArity` arguments can reach from `start`, for code in
+   * `from` (the declaration that holds the call; `undefined` asks for membership only). Only a declaration
+   * that is a member of `start` and that `from` may call is a candidate (see `MemberAccess`); one that is
+   * not does not stop the search. The target is chosen in the lookup order of the language (Java and
+   * Kotlin: the type, its superclass chain, then the interfaces; PHP: each class of the parent chain with
+   * the traits it uses, then the interfaces): the first step that has any wins, and a step may hold
+   * several. Whether it is proven is a matter of uniqueness, not of the language rules that are not
+   * modelled (overriding, sub-interface defaults, abstract against concrete, trait conflicts; see
+   * `Reach`): the answer carries every candidate of the name that the supertype graph holds, whether that
+   * graph is closed and whether a trait adaptation applies. PHP matches by name whatever the argument
+   * count. It is computed once per distinct question, so many calls of one overloaded name cost one scan
+   * between them.
    */
-  lookupMembers(start: SymbolEntry, name: string, callArity: number, includeSelf: boolean): MemberLookup {
-    const key = JSON.stringify(["m", entryKey(start), name, callArity, includeSelf]);
+  lookupMembers(start: SymbolEntry, name: string, callArity: number, includeSelf: boolean, from?: SymbolEntry): MemberLookup {
+    const key = JSON.stringify(["m", entryKey(start), name, callArity, includeSelf, this.access.contextKey(from)]);
     const known = this.lookups.get(key);
     if (known !== undefined) return known;
     const collect: Collect = (type) =>
-      this.index.membersOf(type.symbol.qualifiedName, name).filter((member) => member.symbol.isConstructor !== true && this.index.accepts(member.symbol, callArity));
+      this.index
+        .membersOf(type.symbol.qualifiedName, name)
+        .filter((member) => member.symbol.isConstructor !== true && this.index.accepts(member.symbol, callArity) && this.access.reaches(member.symbol, type, start, from));
     const hit = this.ordered.find(this.orderOf(), start, includeSelf, collect);
     const result: MemberLookup = hit === undefined ? NO_MEMBERS : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect) };
     if (this.lookups.size >= MAX_LOOKUP_CACHE) this.lookups.clear();
@@ -345,16 +356,34 @@ export class Hierarchy {
     return result;
   }
 
+  /**
+   * The types whose bodies a PHP `parent::` call can reach: the parent chain of `start`, with the traits
+   * each class uses (and the traits those use). Interfaces carry no method bodies, so they are not part
+   * of it (PHP manual, Classes and Objects, Static Keyword and Scope Resolution Operator).
+   */
+  private parentBodies(start: SymbolEntry): SymbolEntry[] {
+    const types: SymbolEntry[] = [];
+    const seen = new Set<string>();
+    const add = (entry: SymbolEntry): void => {
+      if (seen.has(entryKey(entry))) return;
+      seen.add(entryKey(entry));
+      types.push(entry);
+      for (const trait of this.supertypesOf(entry).traits) add(trait);
+    };
+    for (const parent of this.superclassesOf(start)) add(parent);
+    return types;
+  }
+
   /** What decides whether `hit`, the declarations the lookup order found from `start`, is proven; `collect` finds the declarations of the supertype graph. */
   private reachOf(start: SymbolEntry, includeSelf: boolean, hit: readonly SymbolEntry[], collect: Collect): Reach {
     if (includeSelf && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName)) return OWN_REACH(selectFirst(hit));
-    // A PHP `parent::` call looks in the parent chain only: the traits and interfaces of the calling class are not part of that search.
+    // A PHP `parent::` call searches the parent chain and its traits, and the uniqueness set is the same set.
     const fromParent = !includeSelf && this.index.settings.traitsOverrideInherited === true;
     const parent = this.supertypesOf(start).parent;
     const root = fromParent ? parent : start;
-    const graph = root === undefined ? [] : this.levels(root, includeSelf || fromParent);
+    const types = fromParent ? this.parentBodies(start) : root === undefined ? [] : this.levels(root, includeSelf).flat();
     // The hit lies in the graph unless a hop cut hid it; counting it keeps `visible` a superset of the found declarations.
-    const visible = selectFirst([...hit, ...graph.flatMap((level) => level.flatMap((type) => collect(type)))]);
+    const visible = selectFirst([...hit, ...types.flatMap((type) => collect(type))]);
     const open = fromParent ? this.supertypesOf(start).unknownParent || (root !== undefined && this.hasOpenChain(root)) : this.hasOpenChain(start);
     return { own: false, visible, open, adapted: root !== undefined && this.hasAdaptation(root) };
   }
@@ -392,14 +421,14 @@ export class Hierarchy {
   private ownConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
     const declared = this.constructorsOf([start]);
     if (declared.length === 0) return NO_CONSTRUCTORS;
-    return { declared: true, matching: selectFirst(declared.filter((member) => arityAccepts(member.symbol, callArity))), reach: OWN_REACH(selectFirst(declared)) };
+    return { declared: true, matching: selectFirst(declared.filter((member) => this.index.acceptsConstructor(member.symbol, callArity))), reach: OWN_REACH(selectFirst(declared)) };
   }
 
   private inheritedConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
     const collect: Collect = (type) => this.constructorsOf([type]);
     const hit = this.ordered.find("php", start, true, collect);
     if (hit === undefined) return NO_CONSTRUCTORS;
-    return { declared: true, matching: selectFirst(hit.filter((member) => arityAccepts(member.symbol, callArity))), reach: this.reachOf(start, true, hit, collect) };
+    return { declared: true, matching: selectFirst(hit.filter((member) => this.index.acceptsConstructor(member.symbol, callArity))), reach: this.reachOf(start, true, hit, collect) };
   }
 }
 

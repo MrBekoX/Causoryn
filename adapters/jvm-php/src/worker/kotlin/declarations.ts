@@ -2,12 +2,14 @@
  * Declarations: classes, interfaces, objects and companions, functions and constructors, and the
  * variables whose declared type a call receiver may use (properties, parameters, locals).
  *
- * Type aliases, properties, enum entries and anonymous objects are not nodes. A local function and a
- * lambda are scopes of the enclosing function: their calls belong to it. A class gets one constructor
+ * Type aliases, properties, enum entries and anonymous objects are not nodes (a property of a type is
+ * kept in `properties`, because a call may reach it through `invoke`). A local function and a
+ * lambda are scopes of the enclosing function: their calls belong to it, and the name of a local
+ * function is remembered in the scope that declares it (it binds a later call of that name first). A class gets one constructor
  * symbol (`Type.Type`) when it has a primary constructor or property initializers; secondary
  * constructors merge into the same symbol, as overloads do.
  */
-import type { SymbolDecl, SourceSpan, TreeNodeLike } from "../types.js";
+import type { AccessLevel, SymbolDecl, SourceSpan, TreeNodeLike } from "../types.js";
 import { annotationsOf } from "./annotations.js";
 import { readHeritage } from "./heritage.js";
 import { receiverRouteScope, recordSpringRoutes, springContext } from "./routes.js";
@@ -81,6 +83,42 @@ function parametersAsVars(parameters: ParameterList): Vars {
   const vars: Vars = new Map();
   for (const entry of parameters.entries) declareVar(vars, entry.name, entry.type);
   return vars;
+}
+
+/** The visibility and the `inner` marker of a declaration, read from its modifiers (Kotlin spec, Declarations, Declaration visibility). */
+function modifiersOf(node: TreeNodeLike): { readonly access: AccessLevel | undefined; readonly inner: boolean } {
+  const list = kidOfType(node, ["modifiers"], 4);
+  let access: AccessLevel | undefined;
+  let inner = false;
+  for (const modifier of list === undefined ? [] : kids(list, 16)) {
+    if (modifier.type === "class_modifier" && modifier.text === "inner") inner = true;
+    else if (modifier.type === "visibility_modifier" && (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal")) access = modifier.text;
+  }
+  return { access, inner };
+}
+
+/** The names of the type parameters of a function (`fun <T> T.f()`). */
+function typeParameterNames(node: TreeNodeLike): ReadonlySet<string> {
+  const list = kidOfType(node, ["type_parameters"], 8);
+  const names = new Set<string>();
+  for (const parameter of list === undefined ? [] : kids(list, 64)) {
+    const name = parameter.type === "type_parameter" ? nameOf(kidOfType(parameter, ["identifier"], 4)) : undefined;
+    if (name !== undefined) names.add(name);
+  }
+  return names;
+}
+
+/** Records the properties a primary constructor declares with `val` or `var`. */
+function recordConstructorProperties(state: KotlinState, owner: string, list: TreeNodeLike | undefined): void {
+  for (const part of list === undefined ? [] : kids(list, MAX_PARAMETERS * 2)) {
+    if (part.type !== "class_parameter" || !(hasToken(part, "val") || hasToken(part, "var"))) continue;
+    const name = nameOf(kidOfType(part, ["identifier"], 8));
+    if (name !== undefined) state.properties.push({ owner, name, ...optionalAccess(modifiersOf(part).access) });
+  }
+}
+
+function optionalAccess(access: AccessLevel | undefined): { access?: AccessLevel } {
+  return access === undefined ? {} : { access };
 }
 
 function qualify(namespace: string, name: string): string {
@@ -161,6 +199,9 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const hasProperty = members.some((member) => member.type === "property_declaration");
   const hasConstructor = keyword === "class" && (primary !== undefined || (!hasSecondary && hasProperty));
   const span = spanOf(node);
+  const { access, inner } = modifiersOf(node);
+  const singleton = keyword === "object" || keyword === "companion";
+  recordConstructorProperties(state, qualified, primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4));
   const scope: TypeScope = {
     qualified,
     name,
@@ -183,6 +224,9 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       ...(outer === undefined ? {} : { parent: outer.qualified }),
       span,
       ...(keyword === "companion" && outer !== undefined ? { companion: true as const } : {}),
+      ...optionalAccess(access),
+      ...(inner ? { inner: true as const } : {}),
+      ...(singleton ? { singleton: true as const } : {}),
     },
     body: undefined,
   });
@@ -214,10 +258,13 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
   const owner = top?.kind === "type" ? top.type : undefined;
   const topLevel = state.frames.length === 0;
   if (name === undefined || nameNode === null || (owner === undefined && !topLevel)) {
+    // A local function: its name binds a later call of that name in the scope that declares it, and in its own body.
+    if (name !== undefined) state.declareLocal(name);
     state.push({ depth, kind: "scope", vars });
     return;
   }
   const receiver = owner === undefined ? receiverOf(node, nameNode) : undefined;
+  const { access } = modifiersOf(node);
   const qualified =
     owner !== undefined ? `${owner.qualified}.${name}` : qualify(state.namespace, receiver === undefined ? name : `${receiver}.${name}`);
   const span = spanOf(node);
@@ -232,6 +279,8 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
       arity: parameters.arity,
       minArity: parameters.minArity,
       ...(parameters.variadic ? { variadic: true } : {}),
+      ...optionalAccess(access),
+      ...(receiver === undefined ? {} : { receiver, ...(receiver === "Any" || typeParameterNames(node).has(receiver) ? { receiverAny: true as const } : {}) }),
     },
     body: hasBody ? qualified : undefined,
   });
@@ -282,6 +331,9 @@ function constructedType(declaration: TreeNodeLike): string | undefined {
 /** Declares the variable of a `property_declaration` (explicit type, or the constructor that initializes it). */
 export function declareProperty(state: KotlinState, node: TreeNodeLike): void {
   const variable = kidOfType(node, ["variable_declaration"], 12);
+  const owner = state.top?.kind === "type" ? state.top.type : undefined;
+  const name = variable === undefined ? undefined : nameOf(kidOfType(variable, ["identifier"], 4));
+  if (owner !== undefined && name !== undefined) state.properties.push({ owner: owner.qualified, name, ...optionalAccess(modifiersOf(node).access) });
   declareVariable(state, variable, node);
 }
 

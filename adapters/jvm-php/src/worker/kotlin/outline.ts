@@ -190,6 +190,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     }),
     routes: state.routes,
     topLevelNames: [...state.topLevelNames].sort(),
+    properties: state.properties,
     referencedNames: [...state.references].filter((name) => name !== "").sort(),
     warnings,
   };

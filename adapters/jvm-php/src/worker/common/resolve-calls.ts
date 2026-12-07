@@ -5,18 +5,38 @@
  * name in a closed supertype graph), `heuristic` when it rests on a declared type or an import of
  * something outside the request, or when several declarations of the name are visible, and
  * `unresolved` (an `UnknownExternal` node named by the callee text, never an invented symbol)
- * otherwise. No type inference and no overload resolution beyond argument count is claimed, and
- * neither access modifiers, nor overriding, nor trait conflict resolution are modelled: a member
- * that the receiver type does not declare itself is proven only by being the single candidate.
+ * otherwise. No type inference and no overload resolution beyond argument count is claimed.
+ *
+ * The search follows the visibility and receiver rules of each language (`MemberAccess`,
+ * `implicitReceivers`): only a member of the receiver that the caller may reach is a candidate, and the
+ * rungs below the members are tried only when no receiver has one. Overriding, sub-interface defaults,
+ * abstract against concrete and trait conflicts are not modelled, so a member that the receiver type
+ * does not declare itself is proven only by being the single candidate of its receiver.
  */
 import type { EdgeFact, Resolution } from "../facts.js";
 import { MAX_AMBIGUITY_CANDIDATES } from "../limits.js";
 import { boundedName } from "../names.js";
 import type { CallSite, OutlineFile } from "../types.js";
-import { ADAPTATION_REASON, INCOMPLETE_REASON, OPEN_CHAIN_REASON, SEVERAL_REASON, edgeFact, externalRef } from "./edge-fact.js";
+import {
+  ADAPTATION_REASON,
+  EXTENSION_REASON,
+  IMPLICIT_MEMBER_REASON,
+  INCOMPLETE_REASON,
+  LOCAL_REASON,
+  MAGIC_REASON,
+  OPEN_CHAIN_REASON,
+  PROPERTY_REASON,
+  SEVERAL_REASON,
+  edgeFact,
+  externalRef,
+} from "./edge-fact.js";
 import { doubtOf, type Doubt, type Hierarchy, type MemberLookup } from "./hierarchy.js";
 import { compareEntries } from "./lookup-order.js";
-import { entryKey, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+import { Shadows } from "./shadows.js";
+import { NO_SELECTION, entryKey, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+
+/** Why a target that the search found is not proven: a `Doubt` of the lookup, or something that may bind the call first and is not a graph node. */
+type Bound = Doubt | "extension" | "implicit" | "local" | "property";
 
 /** A CALLS edge together with its caller and, when the target is declared in the request, the target. */
 export interface ResolvedCall {
@@ -56,20 +76,6 @@ const ANONYMOUS_THIS = "this or super inside an anonymous class body or an objec
 const MISMATCH_REASON =
   "the type declares constructors but none accepts this number of arguments; the call may reach a generated or inherited constructor";
 
-/** True when the selections hold more than one distinct declaration between them. */
-function holdMoreThanOne(selections: readonly Selection[]): boolean {
-  let first: string | undefined;
-  for (const selection of selections) {
-    if (selection.count > 1) return true;
-    const entry = selection.first[0];
-    if (entry === undefined) continue;
-    const key = entryKey(entry);
-    if (first === undefined) first = key;
-    else if (first !== key) return true;
-  }
-  return false;
-}
-
 /** The names of the declarations found, then those of the other visible declarations in canonical order, at most `MAX_AMBIGUITY_CANDIDATES`. */
 function candidateNames(found: Selection, others: readonly Selection[]): string[] {
   const names = found.first.map((entry) => entry.symbol.qualifiedName);
@@ -102,10 +108,14 @@ export class CallResolver {
   /** Memo of the member and function selections, by question; it is cleared when it is full. */
   private readonly selections = new Map<string, Selection>();
 
+  private readonly shadows: Shadows;
+
   constructor(
     private readonly index: SymbolIndex,
     private readonly hierarchy: Hierarchy,
-  ) {}
+  ) {
+    this.shadows = new Shadows(index, hierarchy);
+  }
 
   /**
    * Resolves the call sites of the request one by one (unknown callers are skipped) and hands each
@@ -173,9 +183,11 @@ export class CallResolver {
    * asked once per distinct question, so many calls of a name that thousands of declarations share
    * cost one scan between them.
    */
-  private functionsNamed(qualifiedName: string, arity: number): Selection {
-    return this.remember(JSON.stringify(["f", qualifiedName, arity]), () =>
-      selectFirst(this.index.lookupFunctions(qualifiedName).filter((entry) => this.index.accepts(entry.symbol, arity))),
+  private functionsNamed(qualifiedName: string, arity: number, from: SymbolEntry): Selection {
+    // A private top-level function of Kotlin is visible in its file only, so the answer depends on the file of the caller.
+    const file = this.index.settings.language === "kotlin" ? from.file.path : "";
+    return this.remember(JSON.stringify(["f", qualifiedName, arity, file]), () =>
+      selectFirst(this.index.lookupFunctions(qualifiedName).filter((entry) => this.index.accepts(entry.symbol, arity) && this.hierarchy.access.functionVisible(entry, from))),
     );
   }
 
@@ -200,10 +212,26 @@ export class CallResolver {
   private resolveOwn(caller: SymbolEntry, site: CallSite, includeSelf: boolean): Target {
     const owner = this.index.enclosingTypes(caller)[0];
     if (owner === undefined) return unresolved(site, "the call is not inside a type");
-    const lookup = this.hierarchy.lookupMembers(owner, site.name, site.arity, includeSelf);
-    if (lookup.found.count === 0) return unresolved(site, NOT_FOUND);
+    const lookup = this.hierarchy.lookupMembers(owner, site.name, site.arity, includeSelf, caller);
+    if (lookup.found.count === 0) return this.magicTarget(caller, site, owner, includeSelf) ?? unresolved(site, NOT_FOUND);
     const detail = includeSelf ? "member of the enclosing type or of its supertypes" : "member of a supertype";
     return this.boundByDoubt(doubtOf(lookup), this.boundByScope(site, { kind: "inset", found: lookup.found, base: "verified", detail }), candidateNames(lookup.found, [lookup.visible]));
+  }
+
+  /**
+   * PHP: a call that no accessible method of the type matches is received by the `__call` of the type
+   * (an instance call written `->`) or by its `__call` or `__callStatic` (a call written `::`), found in
+   * the type, its parents and its traits (PHP manual, Overloading, Method overloading). The target is that
+   * magic method and the result is `heuristic`: what it does with the name is not known.
+   */
+  private magicTarget(caller: SymbolEntry, site: CallSite, start: SymbolEntry, includeSelf: boolean): Target | undefined {
+    if (this.index.settings.language !== "php") return undefined;
+    const names = site.text.includes("->") ? ["__call"] : ["__call", "__callStatic"];
+    for (const name of names) {
+      const found = this.hierarchy.lookupMembers(start, name, site.arity, includeSelf, caller).found;
+      if (found.count > 0) return { kind: "inset", found, base: "heuristic", detail: "magic method of the type that receives calls no accessible method matches", ambiguityReason: MAGIC_REASON };
+    }
+    return undefined;
   }
 
   /** A target found where something else may bind the name is not proven (only `heuristic`): a lambda or an anonymous body. */
@@ -222,21 +250,25 @@ export class CallResolver {
   }
 
   /**
-   * A target that a doubt (see `doubtOf`) keeps from being proven is only `heuristic`, with the fixed
-   * reason of that doubt: several declarations of the name are visible (`candidates` names them), a
-   * supertype outside the request, or in an incomplete request one bound through a wildcard import,
-   * may declare the name, or a trait adaptation applies. The request being complete does not matter.
+   * A target that a doubt keeps from being proven is only `heuristic`, with the fixed reason of that
+   * doubt: several declarations of the name are visible (`candidates` names them), a supertype outside
+   * the request, or in an incomplete request one bound through a wildcard import, may declare the name,
+   * a trait adaptation applies, or something that is not a graph node may bind the call first (an
+   * extension function, a member every receiver inherits from Object or Any, a local declaration, a
+   * property). The request being complete does not matter.
    */
-  private boundByDoubt(doubt: Doubt | undefined, target: Target, candidates?: readonly string[]): Target {
+  private boundByDoubt(doubt: Bound | undefined, target: Target, candidates?: readonly string[]): Target {
     if (doubt === undefined || target.kind !== "inset" || target.base !== "verified") return target;
-    switch (doubt) {
-      case "several":
-        return { ...target, base: "heuristic", ambiguityReason: SEVERAL_REASON, ...(candidates === undefined ? {} : { candidates }) };
-      case "open":
-        return { ...target, base: "heuristic", ambiguityReason: OPEN_CHAIN_REASON };
-      case "adapted":
-        return { ...target, base: "heuristic", ambiguityReason: ADAPTATION_REASON };
-    }
+    const reason = {
+      several: SEVERAL_REASON,
+      open: OPEN_CHAIN_REASON,
+      adapted: ADAPTATION_REASON,
+      extension: EXTENSION_REASON,
+      implicit: IMPLICIT_MEMBER_REASON,
+      local: LOCAL_REASON,
+      property: PROPERTY_REASON,
+    }[doubt];
+    return { ...target, base: "heuristic", ambiguityReason: reason, ...((doubt === "several" || doubt === "extension") && candidates !== undefined ? { candidates } : {}) };
   }
 
   private resolveOnType(caller: SymbolEntry, site: CallSite, typeName: string, base: Resolution, detail: string): Target {
@@ -246,9 +278,9 @@ export class CallResolver {
         ? { kind: "external", name: `${type.name}.${site.name}`, resolution: "heuristic", detail: "the type is imported from outside the request" }
         : unresolved(site, "the type is neither declared in the request nor imported");
     }
-    const lookup = this.hierarchy.lookupMembers(type.entry, site.name, site.arity, true);
+    const lookup = this.hierarchy.lookupMembers(type.entry, site.name, site.arity, true, caller);
     if (lookup.found.count === 0) {
-      return unresolved(site, NOT_FOUND);
+      return this.magicTarget(caller, site, type.entry, true) ?? unresolved(site, NOT_FOUND);
     }
     const target: Target = {
       kind: "inset",
@@ -307,11 +339,16 @@ export class CallResolver {
   /**
    * The types whose members a call without a receiver can reach, innermost first: each enclosing type
    * followed by its companion object (Kotlin) and the companion objects of its superclasses in
-   * inheritance order. The members of these, and those of their supertypes, are implicit receivers
-   * inside the class.
+   * inheritance order (Kotlin specification, Overload resolution, Receivers: priorities). The members of
+   * these, and those of their supertypes, are implicit receivers inside the class. In Kotlin the instance
+   * of an outer type is a receiver only inside an `inner` class, or when the outer type is an object
+   * (Kotlin specification, Declarations, Classifier declaration: nested and inner classifiers); from a
+   * nested class, an object or a companion object only the companions of the outer types are reachable
+   * (the static scope).
    */
   private implicitReceivers(caller: SymbolEntry): Receiver[] {
     if (this.index.settings.bareCallsReachMembers === false) return [];
+    const kotlin = this.index.settings.language === "kotlin";
     const receivers: Receiver[] = [];
     const seen = new Set<string>();
     const add = (type: SymbolEntry | undefined, kind: Receiver["kind"]): void => {
@@ -319,37 +356,25 @@ export class CallResolver {
       seen.add(entryKey(type));
       receivers.push({ type, kind });
     };
+    let instance: boolean = true;
     for (const type of this.index.enclosingTypes(caller)) {
-      add(type, "type");
+      const available: boolean = !kotlin || instance || type.symbol.singleton === true;
+      if (available) add(type, "type");
       add(this.index.companionOf(type), "companion");
       for (const superclass of this.hierarchy.superclassesOf(type)) add(this.index.companionOf(superclass), "superclass-companion");
+      instance = available && type.symbol.inner === true;
     }
     return receivers;
   }
 
   /**
-   * The declarations the rungs below the members can bind a call without a receiver to: explicit and
-   * static imports, the namespace of the caller, wildcard imports and the global namespace. Only the
-   * ones the request declares count; the rungs themselves are tried in `resolveUnqualified`.
-   */
-  private nonMemberSelections(caller: SymbolEntry, site: CallSite): Selection[] {
-    const scope = this.index.scopeOf(caller.file.path);
-    const found: Selection[] = [];
-    for (const decl of scope.explicit.get(this.index.foldName(site.name)) ?? []) found.push(this.functionsNamed(decl.target, site.arity));
-    for (const decl of scope.staticMembers.get(site.name) ?? []) found.push(this.membersWithArity(decl.target, decl.member ?? site.name, site.arity));
-    found.push(this.functionsNamed(this.index.join(this.index.namespaceOf(caller), site.name), site.arity));
-    for (const decl of scope.wildcards) found.push(this.functionsNamed(this.index.join(decl.target, site.name), site.arity));
-    for (const decl of scope.staticWildcards) found.push(this.membersWithArity(decl.target, site.name, site.arity));
-    if (this.index.settings.globalFunctionFallback) found.push(this.functionsNamed(site.name, site.arity));
-    return found;
-  }
-
-  /**
-   * The member that the first receiver with one reaches. A member the receiver type declares itself
-   * keeps its level, unless a nearer receiver has an open supertype graph. Any other member (an
-   * inherited one, or a member of the companion of a superclass) is proven only when it is the single
-   * declaration of the name in the whole search: every receiver with its supertype graph, and the
-   * rungs below the members; and only when every graph of the search is closed.
+   * The member that the first receiver with one reaches. Receivers are tried in order and each one wins
+   * over every farther receiver and over every rung below the members, so only the declarations of that
+   * receiver compete: a member the receiver type declares itself keeps its level, unless a nearer
+   * receiver has an open supertype graph; any other member (an inherited one) is proven only when it is
+   * the single candidate of the receiver's supertype graph and that graph is closed. A member of a
+   * farther receiver is also capped while something that is not in the lookup may bind first on a nearer
+   * receiver (see `Shadows.nearerBinding`).
    */
   private resolveMember(caller: SymbolEntry, site: CallSite, receivers: readonly Receiver[], lookups: readonly MemberLookup[], at: number): Target {
     const receiver = receivers[at] as Receiver;
@@ -365,24 +390,42 @@ export class CallResolver {
             : "member of an outer type"
           : "member of the companion object of an enclosing type or of its supertypes",
     });
-    const open = (list: readonly Receiver[]): boolean => list.some((one) => this.hierarchy.hasOpenChain(one.type));
-    if (lookup.own && receiver.kind !== "superclass-companion") return this.boundByDoubt(open(receivers.slice(0, at)) ? "open" : undefined, scoped);
-    const visible = [...lookups.map((one) => one.visible), ...this.nonMemberSelections(caller, site)];
-    const doubt: Doubt | undefined = holdMoreThanOne(visible) ? "several" : open(receivers) ? "open" : lookups.some((one) => one.adapted) ? "adapted" : undefined;
-    return this.boundByDoubt(doubt, scoped, candidateNames(lookup.found, visible));
+    const nearer = receivers.slice(0, at);
+    const nearerOpen = nearer.some((one) => this.hierarchy.hasOpenChain(one.type));
+    const doubt: Bound | undefined = lookup.own
+      ? nearerOpen
+        ? "open"
+        : undefined
+      : lookup.visible.count > 1
+        ? "several"
+        : nearerOpen || lookup.open
+          ? "open"
+          : lookup.adapted
+            ? "adapted"
+            : undefined;
+    const binding = at === 0 ? undefined : this.shadows.nearerBinding(caller, site.name, site.arity, nearer.map((one) => one.type));
+    const candidates = candidateNames(lookup.found, [lookup.visible, binding?.candidates ?? NO_SELECTION]);
+    const proven = this.boundByDoubt(binding?.kind, this.boundByDoubt(doubt, scoped, candidates), candidates);
+    return proven;
   }
 
   private resolveUnqualified(caller: SymbolEntry, site: CallSite): Target {
     const receivers = this.implicitReceivers(caller);
-    const lookups = receivers.map((receiver) => this.hierarchy.lookupMembers(receiver.type, site.name, site.arity, true));
+    const lookups = receivers.map((receiver) => this.hierarchy.lookupMembers(receiver.type, site.name, site.arity, true, caller));
     const at = lookups.findIndex((lookup) => lookup.found.count > 0);
-    if (at >= 0) return this.resolveMember(caller, site, receivers, lookups, at);
+    const target = at >= 0 ? this.resolveMember(caller, site, receivers, lookups, at) : this.resolveByRung(caller, site, receivers);
+    if (site.local === true) return this.boundByDoubt("local", target);
+    return this.shadows.propertyBinds(caller, site.name, receivers, at >= 0 ? at : receivers.length - 1) ? this.boundByDoubt("property", target) : target;
+  }
+
+  /** The rungs below the members: explicit and static imports, the namespace of the caller, wildcard imports and the global namespace. Reached only when no receiver has an accessible member of the name. */
+  private resolveByRung(caller: SymbolEntry, site: CallSite, receivers: readonly Receiver[]): Target {
     // Every rung below is reached only because no enclosing type has the member; that proof is missing when a supertype is unknown.
     const open = receivers.some((receiver) => this.hierarchy.hasOpenChain(receiver.type));
     const scope = this.index.scopeOf(caller.file.path);
     let externalImport: Target | undefined;
-    for (const decl of scope.explicit.get(this.index.foldName(site.name)) ?? []) {
-      const found = this.functionsNamed(decl.target, site.arity);
+    for (const decl of scope.callables.get(this.index.foldName(site.name)) ?? []) {
+      const found = this.functionsNamed(decl.target, site.arity, caller);
       if (found.count > 0) return this.boundByDoubt(open ? "open" : undefined, this.boundByScope(site, { kind: "inset", found, base: "verified", detail: "imported function" }));
       externalImport ??= { kind: "external", name: decl.target, resolution: "heuristic", detail: "the function is imported from outside the request" };
     }
@@ -393,12 +436,12 @@ export class CallResolver {
     }
     if (externalImport !== undefined) return externalImport;
     // From here on a target is the nearest one only if no file that was not analyzed declares the name nearer.
-    const sameNamespace = this.functionsNamed(this.index.join(this.index.namespaceOf(caller), site.name), site.arity);
+    const sameNamespace = this.functionsNamed(this.index.join(this.index.namespaceOf(caller), site.name), site.arity, caller);
     if (sameNamespace.count > 0) {
       return this.boundByDoubt(open ? "open" : undefined, this.boundByScope(site, { kind: "inset", found: sameNamespace, base: "verified", detail: "function of the same namespace" }));
     }
     for (const decl of scope.wildcards) {
-      const found = this.functionsNamed(this.index.join(decl.target, site.name), site.arity);
+      const found = this.functionsNamed(this.index.join(decl.target, site.name), site.arity, caller);
       if (found.count > 0) return this.bound(open, site, { kind: "inset", found, base: "verified", detail: "function of a wildcard import" });
     }
     for (const decl of scope.staticWildcards) {
@@ -406,7 +449,7 @@ export class CallResolver {
       if (found.count > 0) return this.bound(open, site, { kind: "inset", found, base: "verified", detail: "member of a static wildcard import" });
     }
     if (this.index.settings.globalFunctionFallback) {
-      const global = this.functionsNamed(site.name, site.arity);
+      const global = this.functionsNamed(site.name, site.arity, caller);
       if (global.count > 0) return this.bound(open, site, { kind: "inset", found: global, base: "verified", detail: "function of the global namespace" });
     }
     return unresolved(site, NOT_FOUND);
