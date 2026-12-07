@@ -54,6 +54,8 @@ export interface TypeScope {
   readonly secondaryOnly: boolean;
   /** Spring controller context; absent for other types. */
   readonly spring: SpringTypeContext | undefined;
+  /** The names of the type parameters of the type: in scope in its body, where they shadow a classifier of the same name. */
+  readonly typeParameters: ReadonlySet<string>;
   /** Qualified name of the constructor symbol (types with the `class` keyword). */
   readonly ctorName: string;
   ctor: SymbolDraft | undefined;
@@ -182,12 +184,16 @@ export class KotlinState {
   readonly warnings: string[] = [];
   /** True when a bound dropped data a proof may rest on (see `OutlineFile.cut`). */
   cut = false;
+  /** True when an import or the package header of the file could not be read: a name the file writes may be bound by it (see `OutlineFile.unreadableImport`). */
+  unreadableImport = false;
   readonly references = new Set<string>();
   /** Names declared at the top level that have no symbol of their own (properties, constants, type aliases). */
   readonly topLevelNames = new Set<string>();
   readonly topLevelProperties = new Set<string>();
   /** Names of the top-level type aliases: classifiers of the package that have no symbol of their own. */
   readonly typeAliases = new Set<string>();
+  /** Names of the type aliases declared inside a type or a body: classifiers of that scope that have no symbol of their own. */
+  readonly nestedTypeAliases = new Set<string>();
   readonly counter = new CyclomaticCounter(KOTLIN_DECISIONS);
   /** Local types seen per holder and name (see `localTypeName`). */
   readonly localCounts = new Map<string, number>();

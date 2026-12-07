@@ -150,6 +150,7 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
     symbols: state.symbols,
     imports: state.imports,
     heritage: state.heritage,
+    ...(state.unreadableImport ? { cut: true as const, unreadableImport: true as const } : {}),
     callSites: state.callSites,
     tests: state.tests,
     routes: state.routes,

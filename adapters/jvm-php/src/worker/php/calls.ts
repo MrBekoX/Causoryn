@@ -50,7 +50,7 @@ function variableType(state: PhpState, name: string): string | undefined {
     const scope = state.scopes[index];
     if (scope === undefined) break;
     if (scope.vars.has(name)) return scope.vars.get(name) ?? undefined;
-    if (scope.barrier) break;
+    if (scope.overflow || scope.barrier) break;
   }
   return undefined;
 }

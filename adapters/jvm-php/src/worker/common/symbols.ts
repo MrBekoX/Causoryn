@@ -5,6 +5,8 @@
  */
 import type { NodeKind, NodeRef } from "../facts.js";
 import type { ImplicitMember, ImportDecl, OutlineFile, PropertyDecl, SymbolDecl, TestDecl, TreeSitterLanguage } from "../types.js";
+import { AnonymousScope } from "./anonymous-scope.js";
+import { buildTopLevelTable } from "./top-level-table.js";
 import { bindJavaName, walkMemberTypes } from "./java-names.js";
 import { arityAccepts, entryKey, extensionSegment, type InheritedTypes, type SymbolEntry, type TypeResolution } from "./entries.js";
 import { tableBefore, type FileScope, type MutableScope } from "./import-tables.js";
@@ -105,6 +107,8 @@ export class SymbolIndex {
   private readonly outlines = new Map<string, OutlineFile>();
   /** Per namespace and name, the files that declare that top-level name in that namespace; built on the first question. */
   private topLevelByNamespace: Map<string, Map<string, OutlineFile[]>> | undefined;
+  /** What the supertypes of the anonymous classes around a local class put in scope (Java). */
+  private readonly anonymous = new AnonymousScope(this);
   /** The extension functions (Kotlin) by name; built on the first question. */
   private extensionTable: Map<string, SymbolEntry[]> | undefined;
   /** The properties of the types (Kotlin) by name; built on the first question. */
@@ -139,8 +143,9 @@ export class SymbolIndex {
 
   private addNamespacePrefixes(namespace: string): void {
     let current = namespace;
-    while (current !== "" && !this.namespacePrefixes.has(current)) {
-      this.namespacePrefixes.add(current);
+    // A namespace name ignores ASCII case where class names do (PHP), so the prefixes are kept folded.
+    while (current !== "" && !this.namespacePrefixes.has(this.foldName(current))) {
+      this.namespacePrefixes.add(this.foldName(current));
       const cut = current.lastIndexOf(this.settings.separator);
       current = cut < 0 ? "" : current.slice(0, cut);
     }
@@ -284,6 +289,7 @@ export class SymbolIndex {
             span: { startLine: 1, endLine: 1 },
             namespace: property.namespace,
             receiver: property.receiver,
+            ...(property.owner === undefined ? {} : { parent: property.owner }),
             ...(property.receiverAny === true ? { receiverAny: true as const } : {}),
             extensionProperty: true as const,
           };
@@ -305,11 +311,11 @@ export class SymbolIndex {
     return this.typeAliasSet.has(`${namespace}${NUL}${name}`);
   }
 
-  /** True when a top-level property, constant or type alias of the request has the simple name `name`: an extension written on it may be on a type alias. */
+  /** True when a top-level property, constant or type alias, or a nested type alias, of the request has the simple name `name`: an extension written on it may be on a type alias. */
   declaresTopLevelName(name: string): boolean {
     if (this.topLevelNameSet === undefined) {
       const names = new Set<string>();
-      for (const file of this.files) for (const declared of file.topLevelNames ?? []) names.add(declared);
+      for (const file of this.files) for (const declared of [...(file.topLevelNames ?? []), ...(file.nestedTypeAliases ?? [])]) names.add(declared);
       this.topLevelNameSet = names;
     }
     return this.topLevelNameSet.has(name);
@@ -404,32 +410,13 @@ export class SymbolIndex {
    * PHP file overrides), not for the first namespace of its file.
    */
   filesDeclaringTopLevel(namespace: string, name: string): readonly OutlineFile[] {
-    this.topLevelByNamespace ??= this.buildTopLevelTable();
-    return this.topLevelByNamespace.get(namespace)?.get(name) ?? [];
-  }
-
-  private buildTopLevelTable(): Map<string, Map<string, OutlineFile[]>> {
-    const table = new Map<string, Map<string, OutlineFile[]>>();
-    const add = (namespace: string, name: string, file: OutlineFile): void => {
-      let names = table.get(namespace);
-      if (names === undefined) {
-        names = new Map();
-        table.set(namespace, names);
-      }
-      const files = names.get(name);
-      if (files === undefined) names.set(name, [file]);
-      else if (files[files.length - 1] !== file) files.push(file);
-    };
-    for (const file of this.files) {
-      for (const name of file.topLevelNames ?? []) add(file.namespace, name, file);
-      for (const symbol of file.symbols) if (symbol.parent === undefined) add(symbol.namespace ?? file.namespace, symbol.name, file);
-    }
-    return table;
+    this.topLevelByNamespace ??= buildTopLevelTable(this.files, (name) => this.foldName(name));
+    return this.topLevelByNamespace.get(this.foldName(namespace))?.get(this.foldName(name)) ?? [];
   }
 
   /** True when some file declares `namespace` or a namespace below it. */
   hasNamespace(namespace: string): boolean {
-    return this.namespacePrefixes.has(namespace);
+    return this.namespacePrefixes.has(this.foldName(namespace));
   }
 
   outlineOf(path: string): OutlineFile | undefined {
@@ -489,11 +476,12 @@ export class SymbolIndex {
       wildcards: scope.wildcards.filter(before),
       staticMembers: tableBefore(scope.staticMembers, at),
       staticWildcards: scope.staticWildcards.filter(before),
+      unreadable: scope.unreadable,
     };
   }
 
   private buildScope(path: string, block: number | undefined): MutableScope {
-    const scope: MutableScope = { explicit: new Map(), callables: new Map(), wildcards: [], staticMembers: new Map(), staticWildcards: [] };
+    const scope: MutableScope = { explicit: new Map(), callables: new Map(), wildcards: [], staticMembers: new Map(), staticWildcards: [], unreadable: this.outlines.get(path)?.unreadableImport === true };
     const separate = this.settings.language === "php";
     for (const decl of this.outlines.get(path)?.imports ?? []) {
       if (block !== undefined && (decl.block ?? 0) !== block) continue;
@@ -585,7 +573,9 @@ export class SymbolIndex {
     const key = `${from.file.path}\u0000${from.symbol.parent ?? ""}\u0000${from.symbol.namespace ?? ""}\u0000${String(from.symbol.block ?? 0)}\u0000${String(imports)}\u0000${own}\u0000${written}`;
     const known = this.typeNames.get(key);
     if (known !== undefined) return known;
-    const resolved = this.settings.language === "java" ? bindJavaName(this, from, written, at) : this.bindTypeName(from, written, at);
+    const bound = this.settings.language === "java" ? bindJavaName(this, from, written, at) : this.bindTypeName(from, written, at);
+    // An import that was not read may bind the name before the package and the imports on demand do: a top-level type found that way is not proven.
+    const resolved: TypeResolution = bound.kind === "inset" && bound.open !== true && bound.entry.symbol.parent === undefined && this.outlines.get(from.file.path)?.unreadableImport === true ? { ...bound, open: true } : bound;
     if (this.typeNames.size >= MAX_TYPE_NAME_CACHE) this.typeNames.clear();
     this.typeNames.set(key, resolved);
     return resolved;
@@ -645,6 +635,10 @@ export class SymbolIndex {
       const inherited = outer === local ? undefined : this.inheritedMemberTypes(outer, head);
       if (outer !== local && (this.typeAt(`${outer.symbol.qualifiedName}.${head}`, from) !== undefined || (inherited?.found.length ?? 0) > 0)) return "member";
       maybe ||= inherited?.open === true;
+      // An anonymous class that holds the type is nearer than the local type, and the member types of its supertype are in scope in the whole body (JLS 6.3, 6.4.1, 8.5).
+      const anonymous = outer === local ? "none" : this.anonymous.hides(outer, local, head);
+      if (anonymous === "member") return "member";
+      maybe ||= anonymous === "maybe";
     }
     return maybe ? "maybe" : undefined;
   }

@@ -17,6 +17,8 @@ export interface FileScope {
   readonly staticMembers: ImportTable;
   /** `import static a.b.C.*` and `import a.b.C.*` of a type. */
   readonly staticWildcards: readonly ImportDecl[];
+  /** True when an import of the file could not be read (`OutlineFile.unreadableImport`): a name may be bound by it before the package and the imports on demand. */
+  readonly unreadable: boolean;
 }
 
 /** A file scope as it is built: the tables are plain maps. */
@@ -26,6 +28,7 @@ export interface MutableScope {
   readonly wildcards: ImportDecl[];
   readonly staticMembers: Map<string, ImportDecl[]>;
   readonly staticWildcards: ImportDecl[];
+  readonly unreadable: boolean;
 }
 
 /** The imports of a table that are written before the offset `at` (the imports of one name are few, so the question costs its list). */

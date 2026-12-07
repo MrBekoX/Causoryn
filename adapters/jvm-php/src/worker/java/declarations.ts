@@ -8,9 +8,13 @@
 import type { AccessLevel, ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike, TypeVariableDecl } from "../types.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
+import { UNREADABLE_PARAMETER } from "../common/type-identity.js";
 import { readHeritage } from "./heritage.js";
-import { declareVariable, type JavaState, type TypeScope } from "./state.js";
+import { anonymousSupersOf, declareVariable, type JavaState, type TypeScope } from "./state.js";
 import { compactText, eachChild, spanOf, stripTypeArguments, typeNameOf } from "./syntax.js";
+
+/** Most children of a `type_parameters` node that are read. */
+const MAX_TYPE_VARIABLE_CHILDREN = 64;
 
 /** Most overloads of one name in one type that are analyzed; the rest are reported and skipped. */
 export const MAX_OVERLOADS = 256;
@@ -51,7 +55,7 @@ const ENUM_IMPLICIT_MEMBERS: readonly ImplicitMember[] = [
 ];
 
 /** Registers the components of a record header as fields of the record and returns their accessors (JLS 8.10.3: a declared accessor takes the place of the implicit one). */
-function declareRecordComponents(cursor: TreeCursorLike, scope: TypeScope): ImplicitMember[] {
+function declareRecordComponents(state: JavaState, cursor: TreeCursorLike, scope: TypeScope): ImplicitMember[] {
   const names: ImplicitMember[] = [];
   eachChild(cursor, (header) => {
     if (header.currentFieldName !== "parameters") return true;
@@ -62,13 +66,22 @@ function declareRecordComponents(cursor: TreeCursorLike, scope: TypeScope): Impl
       if (component.nodeType !== "formal_parameter" && !spread) return true;
       const declarator = spread ? kidDeclaratorOf(node) : null;
       const name = textOf(spread ? (declarator?.childForFieldName("name") ?? null) : node.childForFieldName("name"));
-      if (name === undefined) return;
+      if (name === undefined) {
+        dropMember(state, scope.qualifiedName);
+        return;
+      }
       names.push({ name, arity: 0, replaceable: true });
       declareVariable(scope.fields, name, spread ? undefined : typeNameOf(node.childForFieldName("type")));
     });
     return false;
   });
   return names;
+}
+
+/** A member of the type `owner` that the reader could not read: the type has members the worker does not know (`membersCut`), and the file is not fully analyzed. */
+function dropMember(state: JavaState, owner: string): void {
+  state.cappedOwners.add(owner);
+  state.cut = true;
 }
 
 /** The nodes a member type of a class or interface stands directly in; a type declared anywhere else is a local type (JLS 14.3). */
@@ -99,9 +112,11 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   const chain: TypeScope[] = [];
   // A local type reads the variables of the body, or of the initializer code, that declares it; a member type of a local type reads the same.
   const captured = local ? [state.currentBody?.variables ?? parent.initializerVariables, ...(state.currentBody?.captured ?? parent.captured)] : (parent?.captured ?? []);
-  const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map(), typeVariables: typeVariablesOf(node.childForFieldName("type_parameters")), initializerVariables: new Map(), captured };
+  const ownVariables = typeVariablesOf(node.childForFieldName("type_parameters"));
+  const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map(), typeVariables: ownVariables.list, initializerVariables: new Map(), captured };
+  if (ownVariables.cut) dropMember(state, qualifiedName);
   chain.push(scope, ...(parent?.chain ?? []));
-  const components = cursor.nodeType === "record_declaration" ? declareRecordComponents(cursor, scope) : undefined;
+  const components = cursor.nodeType === "record_declaration" ? declareRecordComponents(state, cursor, scope) : undefined;
   const implicitMembers = cursor.nodeType === "enum_declaration" ? ENUM_IMPLICIT_MEMBERS : components;
   const symbol: SymbolDecl = {
     kind,
@@ -120,7 +135,7 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
     // A top-level type is public or has package access: an import on demand brings in only the public ones from another package (JLS 7.5.2, 6.6.1).
     ...(local ? {} : memberTypeAccess(cursor, parent?.isInterface ?? false)),
     // A type declared in an anonymous class body is reached from there past the anonymous object and its supertypes.
-    ...(state.anonymousDepth > 0 ? { outerScope: "anonymous" as const } : {}),
+    ...(state.anonymousDepth > 0 ? { outerScope: "anonymous" as const, anonymousSupers: anonymousSupersOf(state.anonymousSupers) } : {}),
   };
   state.symbols.push({ symbol, bodyKey: undefined });
   state.heritage.push(...readHeritage(cursor, qualifiedName));
@@ -148,26 +163,33 @@ function canonicalOf(cursor: TreeCursorLike): { readonly canonicalConstructor: {
  * it has none. Nothing is rewritten here: what a name stands for (a type variable, a member type, a local class, a package type) is decided
  * where the name is read, by the scope that declares it (JLS 6.4.1, `common/type-identity.ts`), never by its spelling.
  */
-function typeVariablesOf(node: TreeNodeLike | null): TypeVariableDecl[] {
+function typeVariablesOf(node: TreeNodeLike | null): { readonly list: TypeVariableDecl[]; readonly cut: boolean } {
   const found: TypeVariableDecl[] = [];
-  if (node === null) return found;
-  const limit = Math.min(node.childCount, 64);
+  let cut = false;
+  if (node === null) return { list: found, cut };
+  // More children than are read: a name past the cap may be a type variable, so the list is marked cut.
+  if (node.childCount > MAX_TYPE_VARIABLE_CHILDREN) cut = true;
+  const limit = Math.min(node.childCount, MAX_TYPE_VARIABLE_CHILDREN);
   for (let index = 0; index < limit; index += 1) {
     const parameter = node.child(index);
     if (parameter?.type !== "type_parameter") continue;
     const name = textOf(parameter.child(0));
-    if (name === undefined) continue;
+    if (name === undefined) {
+      cut = true;
+      continue;
+    }
     let bound = "";
     for (let at = 1; at < Math.min(parameter.childCount, 4); at += 1) {
       const part = parameter.child(at);
       if (part?.type !== "type_bound") continue;
       const first = Array.from({ length: Math.min(part.childCount, 4) }, (_unused, k) => part.child(k)).find((child) => child !== null && child.isNamed);
       const text = first === undefined || first === null ? undefined : compactText(first);
-      if (text !== undefined) bound = stripTypeArguments(text);
+      // A bound that cannot be read is not "no bound": the erasure of the variable is unknown.
+      bound = text === undefined ? UNREADABLE_PARAMETER : stripTypeArguments(text);
     }
     found.push({ name, bound });
   }
-  return found;
+  return { list: found, cut };
 }
 
 /**
@@ -194,9 +216,9 @@ function kidOfDimensions(node: TreeNodeLike): TreeNodeLike | undefined {
 }
 
 /** Parameter count, parameter types, varargs and own type variables of the member under `cursor`. */
-function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readonly variadic: boolean; readonly types: readonly string[]; readonly typeVariables: readonly TypeVariableDecl[] } {
+function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readonly variadic: boolean; readonly types: readonly string[]; readonly typeVariables: readonly TypeVariableDecl[]; readonly variablesCut?: true } {
   let result: { arity?: number; variadic: boolean; types: string[] } = { variadic: false, types: [] };
-  const typeVariables = typeVariablesOf(cursor.currentNode.childForFieldName("type_parameters"));
+  const { list: typeVariables, cut: variablesCut } = typeVariablesOf(cursor.currentNode.childForFieldName("type_parameters"));
   eachChild(cursor, (header) => {
     if (header.currentFieldName !== "parameters") return true;
     let count = 0;
@@ -216,7 +238,8 @@ function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readon
     result = { arity: count, variadic, types };
     return false;
   });
-  return { ...result, typeVariables };
+  // A type variable that was not read may be the name a parameter is written with: no parameter type is told.
+  return { ...result, types: variablesCut ? result.types.map(() => UNREADABLE_PARAMETER) : result.types, typeVariables, ...(variablesCut ? { variablesCut: true as const } : {}) };
 }
 
 /** The `variable_declarator` of a `spread_parameter` (`int... n[]`), which holds the dims written after the name. */
@@ -287,7 +310,10 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
   const node = cursor.currentNode;
   const isMethod = cursor.nodeType === "method_declaration";
   const name = textOf(node.childForFieldName("name"));
-  if (name === undefined) return;
+  if (name === undefined) {
+    dropMember(state, owner.qualifiedName);
+    return;
+  }
   const qualifiedName = `${owner.qualifiedName}.${name}`;
   const seen = (state.overloads.get(qualifiedName) ?? 0) + 1;
   state.overloads.set(qualifiedName, seen);
@@ -300,7 +326,8 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     }
     return;
   }
-  const { arity, variadic, types, typeVariables } = parametersOf(cursor);
+  const { arity, variadic, types, typeVariables, variablesCut } = parametersOf(cursor);
+  if (variablesCut === true) state.cut = true;
   const hasBody = node.childForFieldName("body") !== null;
   const bodyKey = hasBody ? state.nextBodyKey() : undefined;
   const { access, isStatic } = modifiersOf(cursor, owner.isInterface);
@@ -355,7 +382,10 @@ export function enterVariables(state: JavaState, cursor: TreeCursorLike): void {
   eachChild(cursor, (child) => {
     if (child.currentFieldName !== "declarator") return true;
     const name = textOf(child.currentNode.childForFieldName("name"));
-    if (name === undefined) return;
+    if (name === undefined) {
+      if (owner !== undefined) dropMember(state, owner.qualifiedName);
+      return;
+    }
     declareVariable(map, name, typeName);
     if (owner !== undefined) state.fields.push({ owner: owner.qualifiedName, name, ...(access === undefined ? {} : { access }), ...(isStatic || owner.isInterface ? { isStatic: true as const } : {}) });
   });
@@ -365,7 +395,9 @@ export function enterVariables(state: JavaState, cursor: TreeCursorLike): void {
 export function enterEnumConstant(state: JavaState, cursor: TreeCursorLike): void {
   const name = textOf(cursor.currentNode.childForFieldName("name"));
   const owner = state.anonymousDepth === 0 ? state.currentType : undefined;
-  if (name !== undefined && owner !== undefined) state.fields.push({ owner: owner.qualifiedName, name, isStatic: true });
+  if (owner === undefined) return;
+  if (name === undefined) dropMember(state, owner.qualifiedName);
+  else state.fields.push({ owner: owner.qualifiedName, name, isStatic: true });
 }
 
 /**

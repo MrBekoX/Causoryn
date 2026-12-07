@@ -8,7 +8,7 @@
  * named; `var` and every other expression give an untyped receiver (no type inference is claimed).
  */
 import type { CallReceiver, CallSite, TreeCursorLike, TreeNodeLike } from "../types.js";
-import type { BodyScope, JavaState, PendingCall, RawReceiver } from "./state.js";
+import { anonymousSupersOf, type BodyScope, type JavaState, type PendingCall, type RawReceiver } from "./state.js";
 import { argumentCount, compactText, typeNameOf } from "./syntax.js";
 
 const NONE: RawReceiver = { kind: "ready", receiver: { kind: "none" } };
@@ -20,12 +20,6 @@ const UNKNOWN_RECEIVER: CallReceiver = { kind: "unknown" };
 /** Most links of a receiver chain that are followed (`a.b.c.d`). */
 const MAX_CHAIN = 32;
 
-/** Most anonymous supertypes kept for one call site; a call nested deeper keeps the innermost ones and an unknown supertype for the rest, which never proves a type name. */
-const MAX_ANONYMOUS_SUPERS = 16;
-
-function anonymousSupersOf(supers: readonly (string | null)[]): (string | null)[] {
-  return supers.length <= MAX_ANONYMOUS_SUPERS ? [...supers] : [null, ...supers.slice(-(MAX_ANONYMOUS_SUPERS - 1))];
-}
 /** Most links of a chain that are written into the callee text. */
 const MAX_TEXT_LINKS = 6;
 

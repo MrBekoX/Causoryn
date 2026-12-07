@@ -241,3 +241,140 @@ describe("Kotlin: the type parameters of a generic property are in scope in the 
     expect(inner(response).length).toBeGreaterThan(0);
   });
 });
+
+describe("Kotlin: a member extension reads its receiver type in the scope of its class (nested types and type parameters)", () => {
+  const value = async (caller: string, ...code: string[]): Promise<readonly string[]> => only(from(await one(...OTHER, ...code), caller), D);
+
+  it("a member extension property on an inner class of the class", async () => {
+    expect(capped(await value("Method:p.C.N.run", "class C {", "    inner class N {", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "    val N.Log: Other get() = Other()", "}"))).toBe(true);
+  });
+
+  it("a member extension property on a nested class of an object", async () => {
+    expect(capped(await value("Method:p.Holder.N.run", "object Holder {", "    class N {", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "    val N.Log: Other get() = Other()", "}"))).toBe(true);
+  });
+
+  it("a member extension property of the companion object, on a class nested in the outer class", async () => {
+    expect(capped(await value("Method:p.C.N.run", "class C {", "    inner class N {", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "    companion object {", "        val N.Log: Other get() = Other()", "    }", "}"))).toBe(true);
+  });
+
+  it("a member extension property on the class that declares it, which is itself nested", async () => {
+    expect(capped(await value("Method:p.Outer.C.run", "class Outer {", "    class C {", "        val C.Log: Other get() = Other()", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "}"))).toBe(true);
+  });
+
+  it("a member extension property of an interface and of an enum class", async () => {
+    expect(capped(await value("Method:p.I.N.run", "interface I {", "    class N {", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "    val N.Log: Other get() = Other()", "}"))).toBe(true);
+    expect(capped(await value("Method:p.E.N.run", "enum class E {", "    A;", "    inner class N {", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "    val N.Log: Other get() = Other()", "}"))).toBe(true);
+  });
+
+  it("a member extension property of a local class, on that class", async () => {
+    expect(capped(await value("Method:p.m.N.run", "fun m() {", "    class N {", "        val N.Log: Other get() = Other()", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "}"))).toBe(true);
+  });
+
+  it("a member extension property of function type, called as `Log.d(e)`", async () => {
+    const response = await one("package p", "object Log {", "    fun d(e: Throwable) {}", "}", "class C {", "    inner class N {", "        fun run(e: Throwable) {", "            Log.d(e)", "        }", "    }", "    val N.d: Log.(Throwable) -> Unit get() = {}", "}");
+    expect(capped(only(from(response, "Method:p.C.N.run"), D))).toBe(true);
+  });
+
+  it("a member extension property on the inner class, called as `g()` before a member of the outer class", async () => {
+    const response = await one("package p", "open class B {", "    fun g() {}", "}", "class Outer {", "    class C : B() {", "        inner class I {", "            fun run() {", "                g()", "            }", "        }", "        val I.g: () -> Unit get() = {}", "    }", "}");
+    expect(capped(only(from(response, "Method:p.Outer.C.I.run"), "B.g"))).toBe(true);
+  });
+
+  it("a member extension on a nested class that a supertype of the class declares", async () => {
+    expect(capped(await value("Method:p.C.M.run", "open class B {", "    open class N", "}", "class C : B() {", "    val N.Log: Other get() = Other()", "    inner class M : B.N() {", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "}"))).toBe(true);
+  });
+
+  it("a member extension on a nested class of a supertype outside the request", async () => {
+    const response = await files(
+      ["src/main/kotlin/p/A.kt", ["package p", "import q.Ext", ...OTHER.slice(1), "open class Mid : Ext()", "class C : Mid() {", "    val N.Log: Other get() = Other()", "    inner class M {", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "}"]],
+    );
+    expect(capped(only(from(response, "Method:p.C.M.run"), D))).toBe(true);
+  });
+
+  it("control: a member extension on a library type does not bind a name in an unrelated inner class", async () => {
+    expect(proven(await value("Method:p.C.M.run", "class C {", "    val String.Log: Other get() = Other()", "    inner class M {", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "}"))).toBe(true);
+  });
+
+  it("control: a member extension on a nested class does not bind a name in a class that is not that nested class", async () => {
+    expect(proven(await value("Method:p.C.Z.w", "class C {", "    class N", "    val N.Log: Other get() = Other()", "    class Z {", "        fun w() {", "            Log.d(\"y\")", "        }", "    }", "}"))).toBe(true);
+  });
+});
+
+describe("Kotlin: `kotlin.Any`, nullable or not, and a type alias of it, are universal receivers", () => {
+  const value = async (caller: string, ...code: string[]): Promise<readonly string[]> => only(from(await one(...OTHER, ...code), caller), D);
+  const NEARER = ["open class B {", "    fun g() {}", "}", "class C : B() {", "    inner class I {", "        fun run() {", "            g()", "        }", "    }", "}"];
+  const nearer = async (...extension: string[]): Promise<readonly string[]> => only(from(await one("package p", ...NEARER, ...extension), "Method:p.C.I.run"), "B.g");
+
+  it("an extension function on kotlin.Any binds before the member of a farther receiver", async () => {
+    expect(capped(await nearer("fun kotlin.Any.g() {}"))).toBe(true);
+  });
+
+  it("an extension function on kotlin.Any?", async () => {
+    expect(capped(await nearer("fun kotlin.Any?.g() {}"))).toBe(true);
+  });
+
+  it("control: an extension function on Any", async () => {
+    expect(capped(await nearer("fun Any.g() {}"))).toBe(true);
+  });
+
+  it("a member extension function on kotlin.Any of the outer class", async () => {
+    expect(capped(only(from(await one("package p", "open class B {", "    fun g() {}", "}", "class C : B() {", "    fun kotlin.Any.g() {}", "    inner class I {", "        fun run() {", "            g()", "        }", "    }", "}"), "Method:p.C.I.run"), "B.g"))).toBe(true);
+  });
+
+  it("an extension property on kotlin.Any binds a name written before a dot", async () => {
+    expect(capped(await value("Method:p.C.run", "val kotlin.Any.Log: Other get() = Other()", "class C {", "    fun run() {", "        Log.d(\"x\")", "    }", "}"))).toBe(true);
+  });
+
+  it("an extension property on kotlin.Any?", async () => {
+    expect(capped(await value("Method:p.C.run", "val kotlin.Any?.Log: Other get() = Other()", "class C {", "    fun run() {", "        Log.d(\"x\")", "    }", "}"))).toBe(true);
+  });
+
+  it("an extension property on a type alias of Any", async () => {
+    expect(capped(await value("Method:p.C.run", "typealias Anything = Any", "val Anything.Log: Other get() = Other()", "class C {", "    fun run() {", "        Log.d(\"x\")", "    }", "}"))).toBe(true);
+  });
+
+  it("an extension property on a type alias declared inside the class", async () => {
+    expect(capped(await value("Method:p.C.run", "class C {", "    typealias A = Any", "    val A.Log: Other get() = Other()", "    fun run() {", "        Log.d(\"x\")", "    }", "}"))).toBe(true);
+  });
+});
+
+describe("Kotlin: a receiver that names a type parameter in scope stands for the parameter, not for a class of that name", () => {
+  const value = async (caller: string, ...code: string[]): Promise<readonly string[]> => only(from(await one(...OTHER, "class T", ...code), caller), D);
+  const member = async (caller: string, target: string, ...code: string[]): Promise<readonly string[]> => only(from(await one("package p", "class T", "open class H {", "    fun g() {}", "}", ...code), caller), target);
+
+  it("an extension function on a type parameter of the class: the bound is a nearer receiver", async () => {
+    expect(capped(await member("Method:p.C.T;run", "C.g", "class C<T : H> {", "    fun g() {}", "    fun T.run() {", "        g()", "    }", "}"))).toBe(true);
+  });
+
+  it("the value form: a property of the bound binds a name written before a dot", async () => {
+    expect(capped(await value("Method:p.C.T;run", "open class H {", "    val Log: Other = Other()", "}", "class C<T : H> {", "    fun T.run() {", "        Log.d(\"x\")", "    }", "}"))).toBe(true);
+  });
+
+  it("a member extension property on a type parameter of the class", async () => {
+    expect(capped(await value("Method:p.C.run", "class C<T> {", "    val T.Log: Other get() = Other()", "    fun run(t: T) {", "        Log.d(\"x\")", "    }", "}"))).toBe(true);
+  });
+
+  it("a member extension property on a type parameter of the class, from an inner class", async () => {
+    expect(capped(await value("Method:p.C.N.run", "class C<T> {", "    val T.Log: Other get() = Other()", "    inner class N {", "        fun run() {", "            Log.d(\"x\")", "        }", "    }", "}"))).toBe(true);
+  });
+
+  it("an extension function on a type parameter of an interface", async () => {
+    expect(capped(await member("Method:p.I.T;run", "I.g", "interface I<T> {", "    fun g() {}", "    fun T.run() {", "        g()", "    }", "}"))).toBe(true);
+  });
+
+  it("an extension function of an inner class on a type parameter of the outer class", async () => {
+    expect(capped(await member("Method:p.C.I.T;run", "C.g", "class C<T : H> {", "    fun g() {}", "    inner class I {", "        fun T.run() {", "            g()", "        }", "    }", "}"))).toBe(true);
+  });
+
+  it("an extension function of a local class on a type parameter of the generic function around it", async () => {
+    expect(capped(await member("Method:p.C.m.L.T;q", "C.g", "class C {", "    fun g() {}", "    fun <T : H> m() {", "        class L {", "            fun T.q() {", "                g()", "            }", "        }", "    }", "}"))).toBe(true);
+  });
+
+  it("an extension property on a type parameter of its own", async () => {
+    expect(capped(await value("Method:p.C.run", "val <T> T.Log: Other get() = Other()", "class C {", "    fun run() {", "        Log.d(\"x\")", "    }", "}"))).toBe(true);
+  });
+
+  it("control: with no type parameter of that name the receiver is the class", async () => {
+    expect(proven(await value("Method:p.C.run", "class Z", "val Z.Log: Other get() = Other()", "class C {", "    fun run() {", "        Log.d(\"x\")", "    }", "}"))).toBe(true);
+  });
+});

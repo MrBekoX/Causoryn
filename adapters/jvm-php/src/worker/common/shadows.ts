@@ -211,6 +211,7 @@ export class Shadows {
             const key = entryKey(receiver.entry);
             byType.set(key, [...(byType.get(key) ?? []), extension]);
           } else if (this.index.declaresTopLevelName(written.split(".", 1)[0] ?? written)) universal.push(extension);
+          else if (this.nestedInSupertype(extension, written, byType, universal)) continue;
           else {
             // A library receiver applies to a type of the request that has it among its implicit supertypes (an enum class is a `kotlin.Enum`).
             const simple = written.slice(written.lastIndexOf(".") + 1);
@@ -234,6 +235,30 @@ export class Shadows {
       }
     }
     return [...found];
+  }
+
+  /**
+   * A member extension reads its receiver in the scope of its class, where the nested classifiers of the supertypes of the class are in scope (Kotlin specification,
+   * Declarations, Classifier declaration). Settles a receiver that is none of the nested types of the class itself: a nested type of a supertype in the request is the
+   * receiver (added to `byType`), and one that a supertype outside the request may declare makes the receiver unknown, so the extension applies to every type
+   * (`universal`). Returns true when the extension is settled this way.
+   */
+  private nestedInSupertype(extension: SymbolEntry, written: string, byType: Map<string, SymbolEntry[]>, universal: SymbolEntry[]): boolean {
+    if (extension.symbol.parent === undefined) return false;
+    const owner = this.index.enclosingTypes(extension)[0];
+    if (owner === undefined) return false;
+    for (const level of this.hierarchy.levels(owner, true).slice(1)) {
+      for (const type of level) {
+        const nested = this.index.typeAt(`${type.symbol.qualifiedName}.${written}`, extension);
+        if (nested?.kind !== "inset") continue;
+        const key = entryKey(nested.entry);
+        byType.set(key, [...(byType.get(key) ?? []), extension]);
+        return true;
+      }
+    }
+    if (!this.hierarchy.hasOpenChain(owner)) return false;
+    universal.push(extension);
+    return true;
   }
 
   /**

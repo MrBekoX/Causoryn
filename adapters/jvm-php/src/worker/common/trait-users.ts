@@ -10,7 +10,7 @@
  * - the method found is not abstract (what runs is never the abstract declaration);
  * - no anonymous class uses the trait, or a trait that uses it (an anonymous class has no declaration, its own methods are not read, so it is capped whole).
  *
- * The closure of the users is bounded and linear: the direct users of every trait are indexed in one pass over the request, the walk up from the asked trait is
+ * The closure of the users is bounded and linear (a question costs the classes that use the trait; what the types that declare the name reach is collected once per name): the direct users of every trait are indexed in one pass over the request, the walk up from the asked trait is
  * memoized and stops at `MAX_HERITAGE_HOPS` hops and `MAX_TRAIT_USERS` types, and the walk down from a user stops at the same hop cap. A cut answers "unknown", which caps.
  */
 import { HERITAGE_CUT, MAX_HERITAGE_HOPS } from "../limits.js";
@@ -48,6 +48,18 @@ interface ClassUsers {
   readonly sound: boolean;
 }
 
+/** The types of the request that declare a member of one name, and their keys. */
+interface Declaring {
+  readonly list: SymbolEntry[];
+  readonly keys: Set<string>;
+}
+
+/** What the declaring types of one name reach: see `TraitUsers.reachOf`. */
+interface NameReach {
+  readonly cut: readonly string[];
+  readonly declarers: ReadonlyMap<string, readonly string[]>;
+}
+
 export class TraitUsers {
   /** Trait key -> the types that use it directly. Built in one pass over the request. */
   private direct: Map<string, SymbolEntry[]> | undefined;
@@ -60,8 +72,9 @@ export class TraitUsers {
   private readonly answers = new Map<string, boolean>();
   private readonly groups = new Map<string, ClassUsers>();
   private readonly whole = new Map<string, boolean>();
+  private readonly reaches = new Map<string, NameReach>();
   /** Folded member name -> the types of the request that declare it; built on the first question. */
-  private declaring: Map<string, SymbolEntry[]> | undefined;
+  private declaring: Map<string, Declaring> | undefined;
 
   constructor(
     private readonly index: SymbolIndex,
@@ -92,13 +105,39 @@ export class TraitUsers {
     if (group.enums.some((user) => this.index.hasImplicitMember(user, name))) return false;
     const declarers = new Set(found.flatMap((entry) => (entry.symbol.parent === undefined ? [] : [`${entry.file.path}${NUL}${entry.symbol.parent}`])));
     // A class runs another method of the name when a type that declares it other than the declarers of the method found is the class or one of its traits, that is, when the class
-    // is among the users of that type. Asking from the types that declare the name keeps the work per name linear in what declares it, not in the users of the trait.
-    for (const type of this.declaringTypes(name)) {
-      if (declarers.has(entryKey(type))) continue;
-      const users = this.usersOf(type);
-      if (users.cut || users.list.some((user) => group.keys.has(entryKey(user)))) return false;
-    }
+    // is among the users of that type. The users of the declaring types are collected once per name, so a question costs the classes that use the trait, not the types that declare the name.
+    const declaring = this.declaringTypes(name);
+    // Every type that declares the name is a declarer of the method found: no other method of the name exists, and nothing is collected.
+    if (declaring.keys.size === [...declarers].filter((key) => declaring.keys.has(key)).length) return true;
+    const reach = this.reachOf(name);
+    if (reach.cut.some((type) => !declarers.has(type))) return false;
+    for (const key of group.keys) if (reach.declarers.get(key)?.some((type) => !declarers.has(type)) === true) return false;
     return true;
+  }
+
+  /** For a name: the declaring types whose users are cut, and for every type that is a declaring type or uses one, the declaring types it reaches; memoized per folded name. */
+  private reachOf(name: string): NameReach {
+    const declaring = this.declaringTypes(name);
+    const key = this.index.foldName(name);
+    const known = this.reaches.get(key);
+    if (known !== undefined) return known;
+    const declarers = new Map<string, string[]>();
+    const cut: string[] = [];
+    for (const type of declaring.list) {
+      const typeKey = entryKey(type);
+      const users = this.usersOf(type);
+      if (users.cut) cut.push(typeKey);
+      for (const user of users.list) {
+        const userKey = entryKey(user);
+        const list = declarers.get(userKey);
+        if (list === undefined) declarers.set(userKey, [typeKey]);
+        else list.push(typeKey);
+      }
+    }
+    const reach: NameReach = { cut, declarers };
+    if (this.reaches.size >= MAX_MEMO) this.reaches.clear();
+    this.reaches.set(key, reach);
+    return reach;
   }
 
   /** The classes among the users of `trait`, whether each is read whole (no cut closure, no trait use of the closure that is adapted or outside the request); memoized per trait. */
@@ -129,24 +168,27 @@ export class TraitUsers {
   }
 
   /** The types of the request that declare a member named `name`; built once for all names. */
-  private declaringTypes(name: string): readonly SymbolEntry[] {
+  private declaringTypes(name: string): Declaring {
     if (this.declaring === undefined) {
-      const table = new Map<string, SymbolEntry[]>();
+      const table = new Map<string, Declaring>();
       for (const file of this.index.files) {
         for (const symbol of file.symbols) {
           if (symbol.kind !== "Class" && symbol.kind !== "Interface") continue;
           const entry = this.index.entryOf(file.path, symbol.qualifiedName);
           if (entry === undefined) continue;
           for (const member of this.index.memberNamesOf(symbol.qualifiedName)) {
-            const list = table.get(member);
-            if (list === undefined) table.set(member, [entry]);
-            else list.push(entry);
+            const found = table.get(member);
+            if (found === undefined) table.set(member, { list: [entry], keys: new Set([entryKey(entry)]) });
+            else {
+              found.list.push(entry);
+              found.keys.add(entryKey(entry));
+            }
           }
         }
       }
       this.declaring = table;
     }
-    return this.declaring.get(this.index.foldName(name)) ?? [];
+    return this.declaring.get(this.index.foldName(name)) ?? { list: [], keys: new Set() };
   }
 
   /** The types that use `trait`, directly or through other traits, `trait` first; bounded. */

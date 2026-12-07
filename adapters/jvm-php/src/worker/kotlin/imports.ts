@@ -6,13 +6,13 @@
 import type { ImportDecl, TreeNodeLike } from "../types.js";
 import { dottedText, hasToken, kidOfType, startLine, unquote } from "./shapes.js";
 
-/** The package named by a `package_header`, or an empty string. */
-export function readPackage(node: TreeNodeLike): string {
+/** The package named by a `package_header`, an empty string when it names none, or `undefined` when the name is there and cannot be read. */
+export function readPackage(node: TreeNodeLike): string | undefined {
   const name = kidOfType(node, ["qualified_identifier"]);
-  return name === undefined ? "" : (dottedText(name) ?? "");
+  return name === undefined ? "" : dottedText(name);
 }
 
-/** The import a statement declares, or `undefined` when it has no name. */
+/** The import a statement declares, or `undefined` when its name cannot be read (the caller marks the file). */
 export function readImport(node: TreeNodeLike): ImportDecl | undefined {
   const name = kidOfType(node, ["qualified_identifier"]);
   const target = name === undefined ? undefined : dottedText(name);

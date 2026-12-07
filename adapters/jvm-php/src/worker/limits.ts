@@ -79,6 +79,8 @@ export const MAX_QUALIFIED_NAME_CHARS = 512;
 export const MAX_FACT_WARNINGS = 200;
 /** Supertype hops followed when a member or a test base is looked up. */
 export const MAX_HERITAGE_HOPS = 16;
+/** Most anonymous supertypes kept for one call site or type; code nested deeper keeps the innermost ones and an unknown supertype for the rest, which never proves a type name. */
+export const MAX_ANONYMOUS_SUPERS = 16;
 /** Supertypes of one class that are analyzed. */
 export const MAX_HERITAGE_PER_OWNER = 256;
 

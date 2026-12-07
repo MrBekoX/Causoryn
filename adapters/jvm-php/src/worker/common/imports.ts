@@ -8,7 +8,7 @@ import type { ResponseBuilder } from "../facts.js";
 import { boundedName } from "../names.js";
 import type { ImportDecl, OutlineFile } from "../types.js";
 import { edgeFact, externalRef } from "./edge-fact.js";
-import type { SymbolIndex } from "./symbols.js";
+import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
 function fileRef(file: OutlineFile): { readonly kind: "File"; readonly qualifiedName: string; readonly relativePath: string } {
   return { kind: "File", qualifiedName: file.path, relativePath: file.path };
@@ -17,6 +17,15 @@ function fileRef(file: OutlineFile): { readonly kind: "File"; readonly qualified
 function parentOf(index: SymbolIndex, target: string): string {
   const cut = target.lastIndexOf(index.settings.separator);
   return cut < 0 ? "" : target.slice(0, cut);
+}
+
+/**
+ * The declaration an import names. In a language whose names ignore ASCII case (PHP) the lookup follows the kind of the import: `use` names a class, interface or trait,
+ * `use function` a function, both found with the case folded (manual, Namespaces, Name resolution rules); `use const` keeps the case of the constant.
+ */
+function declaredBy(index: SymbolIndex, decl: ImportDecl): SymbolEntry | undefined {
+  if (index.settings.foldNames !== true || decl.importKind === "const") return index.lookup(decl.target)[0];
+  return (decl.importKind === "function" ? index.lookupFunctions(decl.target) : index.lookupTypes(decl.target))[0];
 }
 
 /** Emits the IMPORTS edges of every file of the request. */
@@ -74,7 +83,7 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
       return;
     }
     case "type": {
-      const declared = index.lookup(decl.target)[0];
+      const declared = declaredBy(index, decl);
       if (declared !== undefined) {
         link(declared.file, "verified", "the imported name is declared in the request");
         return;

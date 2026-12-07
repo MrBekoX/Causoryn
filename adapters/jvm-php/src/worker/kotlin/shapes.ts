@@ -96,10 +96,15 @@ export function nameOf(node: TreeNodeLike | null | undefined): string | undefine
   return node === null || node === undefined ? undefined : boundedName(unquote(node.text));
 }
 
-/** Joins the identifier children of a `qualified_identifier` or `user_type` with dots. */
+/** Most children of a name node that are read. */
+const MAX_NAME_CHILDREN = 64;
+
+/** Joins the identifier children of a `qualified_identifier` or `user_type` with dots; `undefined` for a name that is too long to be read whole. */
 export function dottedText(node: TreeNodeLike): string | undefined {
+  // A name with more children than are read is not a name the worker can give: a cut name would be another name.
+  if (node.childCount > MAX_NAME_CHILDREN) return undefined;
   const parts: string[] = [];
-  for (const child of kids(node, 64)) {
+  for (const child of kids(node, MAX_NAME_CHILDREN)) {
     if (child.type === "identifier") parts.push(unquote(child.text));
   }
   return parts.length === 0 ? undefined : parts.join(".");

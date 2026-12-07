@@ -424,6 +424,8 @@ export class CallResolver {
       if (found.count > 0) return found;
       if (this.index.lookupTypes(decl.target).length === 0) return "unseen";
     }
+    // An import that could not be read may be an explicit import of a function of the name.
+    if (scope.unreadable) return "unseen";
     const sameNamespace = this.functionsNamed(this.index.join(this.index.namespaceOf(caller), site.name), site.arity, caller);
     return sameNamespace.count > 0 ? sameNamespace : undefined;
   }
@@ -632,12 +634,12 @@ export class CallResolver {
     // From here on a target is the nearest one only if no file that was not analyzed declares the name nearer.
     const sameNamespace = this.functionsNamed(this.index.join(this.index.namespaceOf(caller), site.name), site.arity, caller);
     if (sameNamespace.count > 0) {
-      return boundByDoubt(open ? "open" : undefined, boundByScope(site, { kind: "inset", found: sameNamespace, base: "verified", detail: "function of the same namespace" }));
+      return boundByDoubt(open ? "open" : scope.unreadable ? "unseen" : undefined, boundByScope(site, { kind: "inset", found: sameNamespace, base: "verified", detail: "function of the same namespace" }));
     }
     for (const decl of scope.wildcards) {
       const found = this.functionsNamed(this.index.join(decl.target, site.name), site.arity, caller);
       if (found.count > 0) {
-        const unseen = scope.wildcards.some((other) => other !== decl && unseenStarImport(this.index, other));
+        const unseen = scope.unreadable || scope.wildcards.some((other) => other !== decl && unseenStarImport(this.index, other));
         return this.bound(open, site, { kind: "inset", found, base: "verified", detail: "function of a wildcard import" }, unseen);
       }
     }

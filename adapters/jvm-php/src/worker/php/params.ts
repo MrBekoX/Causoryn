@@ -17,6 +17,8 @@ export interface ParamInfo {
   variadic: boolean;
   /** `$name` -> declared class type as written (`\\Own\\Class` for `self`), `null` for no usable type. */
   readonly vars: Map<string, string | null>;
+  /** True when parameters past `MAX_TRACKED_PARAMETERS` were not recorded in `vars`: a variable not found there may be one of them. */
+  overflow: boolean;
   /** Constructor parameters that also declare a property. */
   readonly promoted: Array<{ readonly name: string; readonly type: string }>;
 }
@@ -36,7 +38,7 @@ export function typeNameOf(node: TreeNodeLike | null, selfName: string | undefin
 
 /** Reads the `parameters` of the declaration the cursor is on. */
 export function readParams(cursor: TreeCursorLike, selfName: string | undefined, namespace: string): ParamInfo {
-  const info: ParamInfo = { arity: 0, minArity: 0, variadic: false, vars: new Map(), promoted: [] };
+  const info: ParamInfo = { arity: 0, minArity: 0, variadic: false, vars: new Map(), overflow: false, promoted: [] };
   eachChild(cursor, (child) => {
     if (child.currentFieldName !== "parameters") return;
     eachChild(child, (param) => {
@@ -49,6 +51,7 @@ export function readParams(cursor: TreeCursorLike, selfName: string | undefined,
       const declared = kind === "variadic_parameter" ? null : typeNameOf(node.childForFieldName("type"), selfName, namespace);
       const name = node.childForFieldName("name")?.text;
       if (name !== undefined && info.vars.size < MAX_TRACKED_PARAMETERS) info.vars.set(name, declared);
+      else if (name !== undefined) info.overflow = true;
       if (kind === "property_promotion_parameter" && declared !== null && name !== undefined) {
         info.promoted.push({ name, type: declared });
       }

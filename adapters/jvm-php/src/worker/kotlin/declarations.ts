@@ -145,11 +145,20 @@ function dataImplicitMembers(parameters: number): readonly ImplicitMember[] {
   return [{ name: "copy", arity: -1 }, ...Array.from({ length: parameters }, (_unused, at): ImplicitMember => ({ name: `component${String(at + 1)}`, arity: 0, replaceable: true }))];
 }
 
+/** Most children of a `type_parameters` node that are read. */
+const MAX_TYPE_PARAMETER_CHILDREN = 64;
+
+/** True when the declaration has more type parameters than are read: a name past the cap may be a type parameter, which shadows a classifier of that name. */
+function typeParametersCut(node: TreeNodeLike): boolean {
+  const list = kidOfType(node, ["type_parameters"], 8);
+  return list !== undefined && list.childCount > MAX_TYPE_PARAMETER_CHILDREN;
+}
+
 /** The names of the type parameters of a function (`fun <T> T.f()`). */
 function typeParameterNames(node: TreeNodeLike): ReadonlySet<string> {
   const list = kidOfType(node, ["type_parameters"], 8);
   const names = new Set<string>();
-  for (const parameter of list === undefined ? [] : kids(list, 64)) {
+  for (const parameter of list === undefined ? [] : kids(list, MAX_TYPE_PARAMETER_CHILDREN)) {
     const name = parameter.type === "type_parameter" ? nameOf(kidOfType(parameter, ["identifier"], 4)) : undefined;
     if (name !== undefined) names.add(name);
   }
@@ -164,6 +173,34 @@ export function typeVariablesOf(node: TreeNodeLike): { typeVariables?: readonly 
 
 /** Most frames followed from a local class out to the type that holds it. */
 const MAX_FRAME_HOPS = 256;
+
+/**
+ * The names of the type parameters in scope where the walk is: those of the enclosing types and of the enclosing functions (Kotlin specification, Declarations,
+ * Type parameters). A name written there stands for the parameter, which shadows a classifier of the same name.
+ */
+function typeParametersInScope(state: KotlinState): ReadonlySet<string> {
+  const names = new Set<string>();
+  let hops = 0;
+  for (let frame = state.top; frame !== undefined; frame = frame.parent, hops += 1) {
+    // A declaration nested deeper than the search goes is not read: the type parameters beyond it are not known.
+    if (hops >= MAX_FRAME_HOPS) {
+      state.cut = true;
+      break;
+    }
+    for (const variable of frame.typeVariables ?? []) names.add(variable.name);
+    for (const name of frame.type?.typeParameters ?? []) names.add(name);
+  }
+  return names;
+}
+
+/**
+ * True when the receiver type of an extension, as written, stands for every type: `Any` and `kotlin.Any` (nullable or not), a type parameter of the declaration, or
+ * a type parameter of a type or function around it (it is nearer than a classifier of the same name, and its bound is not read). The receiver of such an extension
+ * is not a type of the request, so the extension applies to every receiver.
+ */
+function universalReceiver(state: KotlinState, node: TreeNodeLike, receiver: string): boolean {
+  return typeParametersCut(node) || receiver === "Any" || receiver === "kotlin.Any" || typeParameterNames(node).has(receiver) || typeParametersInScope(state).has(receiver);
+}
 
 /**
  * The type parameters of the functions around a local class, innermost first: they are in scope in the whole class (Kotlin specification, Declarations, Type
@@ -295,7 +332,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const primary = kidOfType(node, ["primary_constructor"], 12);
   const parameters = readParameters(primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4));
   const body = kidOfType(node, ["class_body", "enum_class_body"], 16);
-  if (parameters.cut === true || (body !== undefined && body.childCount > MAX_CHILDREN)) state.cut = true;
+  if (parameters.cut === true || typeParametersCut(node) || (body !== undefined && body.childCount > MAX_CHILDREN)) state.cut = true;
   const members = body === undefined ? [] : kids(body, MAX_CHILDREN);
   const hasSecondary = members.some((member) => member.type === "secondary_constructor");
   const hasProperty = members.some((member) => member.type === "property_declaration");
@@ -318,6 +355,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     superNames: heritage.names,
     secondaryOnly: hasSecondary && primary === undefined,
     spring: springContext(state.imports, annotationsOf(node)),
+    typeParameters: typeParameterNames(node),
     ctorName: `${qualified}.${name}`,
     ctor: undefined,
   };
@@ -385,7 +423,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
   const nameNode = node.childForFieldName("name");
   const name = nameOf(nameNode);
   const parameters = readParameters(kidOfType(node, ["function_value_parameters"], 64));
-  if (parameters.cut === true) state.cut = true;
+  if (parameters.cut === true || typeParametersCut(node)) state.cut = true;
   const vars = parametersAsVars(parameters);
   const top = state.top;
   const owner = top?.kind === "type" ? top.type : undefined;
@@ -422,7 +460,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
       ...typeVariablesOf(node),
       ...(parameters.variadic ? { variadic: true } : {}),
       ...optionalAccess(access),
-      ...(receiver === undefined ? {} : { receiver, ...(receiver === "Any" || typeParameterNames(node).has(receiver) ? { receiverAny: true as const } : {}) }),
+      ...(receiver === undefined ? {} : { receiver, ...(universalReceiver(state, node, receiver) ? { receiverAny: true as const } : {}) }),
     },
     body: hasBody ? qualified : undefined,
   });
@@ -499,7 +537,17 @@ export function declareProperty(state: KotlinState, node: TreeNodeLike): boolean
   const receiver = variable === undefined ? undefined : extensionReceiver(node, variable);
   if (receiver !== undefined) {
     // An extension property is no member and no variable: a call `name()` on its receiver reaches it through `invoke`.
-    if (name !== undefined) state.extensionProperties.push({ name, receiver, namespace: state.namespace, ...(receiver === "Any" || typeParameterNames(node).has(receiver) ? { receiverAny: true as const } : {}) });
+    // A member extension reads its receiver in the scope of its class (the nested types and type parameters of the class); one declared in a body has no scope the worker reads, so it applies to every receiver.
+    const local = owner === undefined && state.frames.length > 0;
+    if (name !== undefined) {
+      state.extensionProperties.push({
+        name,
+        receiver,
+        namespace: state.namespace,
+        ...(owner === undefined ? {} : { owner: owner.qualified }),
+        ...(local || universalReceiver(state, node, receiver) ? { receiverAny: true as const } : {}),
+      });
+    }
     return true;
   }
   if (owner !== undefined && name !== undefined) state.properties.push({ owner: owner.qualified, name, ...optionalAccess(modifiersOf(node).access) });

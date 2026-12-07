@@ -179,6 +179,8 @@ export class Rivals {
       const cut = decl.target.lastIndexOf(this.index.settings.separator);
       if (this.topLevelProperty(cut < 0 ? "" : decl.target.slice(0, cut), decl.target.slice(cut + 1))) explicit.doubts.push("property");
     }
+    // An import that could not be read may bring a callable of the name that binds before the package does.
+    if (scope.unreadable) explicit.doubts.push("unseen");
     levels.push(explicit);
     const namespace = this.index.namespaceOf(caller);
     const own: Level = { entries: [...this.hooks.functions(this.index.join(namespace, name), arity, caller).first], doubts: [] };

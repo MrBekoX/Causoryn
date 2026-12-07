@@ -49,6 +49,8 @@ export interface ThisFrame {
 /** Declared types of the variables of a body; `null` marks a variable that has no usable declared type. */
 export interface TypeScope {
   readonly vars: Map<string, string | null>;
+  /** True when parameters of the scope were not recorded in `vars` (more than the cap): a variable that is not there may be one of them, so it is not looked for in the scopes around. */
+  readonly overflow: boolean;
   /** A function or method body starts a new scope that does not see the variables around it. */
   readonly barrier: boolean;
 }
@@ -115,6 +117,8 @@ export interface PhpState {
   readonly kinds: string[];
   bodyCount: number;
   warningsCut: boolean;
+  /** True when a `use` declaration of the file could not be read: a name the file writes may be bound by it (see `OutlineFile.unreadableImport`). */
+  unreadableImport: boolean;
 }
 
 export function createState(file: SourceFile): PhpState {
@@ -149,6 +153,7 @@ export function createState(file: SourceFile): PhpState {
     kinds: [],
     bodyCount: 0,
     warningsCut: false,
+    unreadableImport: false,
   };
 }
 

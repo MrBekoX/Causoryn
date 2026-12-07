@@ -67,11 +67,13 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
     case "package_declaration": {
       const namespace = readPackage(cursor);
       if (namespace !== undefined && state.namespace === "") state.namespace = namespace;
+      if (namespace === undefined) state.unreadableImport = state.cut = true;
       return false;
     }
     case "import_declaration": {
       const decl = readImport(cursor);
       if (decl !== undefined) state.imports.push(decl);
+      else state.unreadableImport = state.cut = true;
       return false;
     }
     case "marker_annotation":
@@ -149,6 +151,8 @@ export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: Walk
     }),
     imports: state.imports,
     heritage: state.heritage,
+    ...(state.cut ? { cut: true as const } : {}),
+    ...(state.unreadableImport ? { unreadableImport: true as const } : {}),
     ...(state.fields.length === 0 ? {} : { fields: state.fields }),
     callSites: settleCalls(state.calls),
     tests,

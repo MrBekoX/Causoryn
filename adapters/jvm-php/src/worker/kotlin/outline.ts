@@ -180,12 +180,14 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
       return true;
     case "package_header": {
       const namespace = readPackage(cursor.currentNode);
-      if (namespace !== "" && state.namespace === "") state.namespace = namespace;
+      if (namespace === undefined) state.unreadableImport = state.cut = true;
+      else if (namespace !== "" && state.namespace === "") state.namespace = namespace;
       return false;
     }
     case "import": {
       const decl = readImport(cursor.currentNode);
       if (decl !== undefined) state.imports.push(decl);
+      else state.unreadableImport = state.cut = true;
       return false;
     }
     case "annotation": {
@@ -232,13 +234,11 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
       enterLambda(state, cursor, depth);
       return true;
     case "type_alias": {
-      if (state.frames.length === 0) {
-        const name = nameOf(kidOfType(cursor.currentNode, ["identifier"], 4));
-        if (name !== undefined) {
-          state.topLevelNames.add(name);
-          state.typeAliases.add(name);
-        }
-      }
+      const name = nameOf(kidOfType(cursor.currentNode, ["identifier"], 4));
+      if (name !== undefined && state.frames.length === 0) {
+        state.topLevelNames.add(name);
+        state.typeAliases.add(name);
+      } else if (name !== undefined) state.nestedTypeAliases.add(name);
       return true;
     }
     case "property_declaration": {
@@ -308,6 +308,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     imports: state.imports,
     heritage: state.heritage,
     ...(state.cut ? { cut: true as const } : {}),
+    ...(state.unreadableImport ? { unreadableImport: true as const } : {}),
     callSites: settleCalls(state),
     tests: state.tests.map((test) => {
       const cyclomatic = state.counter.valueOf(test.qualifiedName);
@@ -317,6 +318,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     topLevelNames: [...state.topLevelNames].sort(),
     topLevelProperties: [...state.topLevelProperties].sort(),
     typeAliases: [...state.typeAliases].sort(),
+    ...(state.nestedTypeAliases.size === 0 ? {} : { nestedTypeAliases: [...state.nestedTypeAliases].sort() }),
     properties: state.properties,
     ...(state.extensionProperties.length === 0 ? {} : { extensionProperties: state.extensionProperties }),
     referencedNames: [...state.references].filter((name) => name !== "").sort(),

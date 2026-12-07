@@ -13,7 +13,7 @@ import { boundedQualifiedName } from "../names.js";
 import type { ImplicitMember, SymbolDecl, TreeCursorLike } from "../types.js";
 import { readAttributes } from "./attributes.js";
 import { collectAnonymousTraitUse, collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
-import { readParams, typeNameOf } from "./params.js";
+import { readParams, typeNameOf, type ParamInfo } from "./params.js";
 import { symfonyClassPrefix, symfonyMethodRoutes } from "./symfony.js";
 import { HERITAGE_CUT } from "../limits.js";
 import { currentClass, currentNamedClass, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
@@ -58,13 +58,13 @@ function pushThisFrame(state: PhpState, depth: number, frame: ThisFrame): void {
 }
 
 /** Body bookkeeping shared by functions and methods; registers the work for when the walk leaves the node. */
-function startBody(state: PhpState, depth: number, qualifiedName: string, symbolIndex: number, vars: Map<string, string | null>, frame: ThisFrame): void {
+function startBody(state: PhpState, depth: number, qualifiedName: string, symbolIndex: number, params: ParamInfo, frame: ThisFrame): void {
   pushThisFrame(state, depth, frame);
   state.bodyCount += 1;
   const counterName = `${qualifiedName}#${state.bodyCount}`;
   state.counter.enter(counterName);
   state.callers.push(qualifiedName);
-  state.scopes.push({ vars, barrier: true });
+  state.scopes.push({ vars: params.vars, overflow: params.overflow, barrier: true });
   state.leaves.push({
     depth,
     run: () => {
@@ -260,7 +260,7 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
     doc,
   });
   if (frame.kind === "class") symfonyMethodRoutes(state, frame, attributes, qualifiedName);
-  if (hasBody) startBody(state, depth, qualifiedName, index, params.vars, { kind: modifiers.isStatic ? "none" : "object" });
+  if (hasBody) startBody(state, depth, qualifiedName, index, params, { kind: modifiers.isStatic ? "none" : "object" });
 }
 
 /**
@@ -292,13 +292,13 @@ export function enterFunction(state: PhpState, cursor: TreeCursorLike, depth: nu
     ...namespaceOverride(state),
   };
   const index = state.symbols.push(symbol) - 1;
-  if (node.childForFieldName("body") !== null) startBody(state, depth, qualifiedName, index, params.vars, { kind: "none" });
+  if (node.childForFieldName("body") !== null) startBody(state, depth, qualifiedName, index, params, { kind: "none" });
 }
 
 /** A closure or arrow function: its parameters shadow outer variables, everything else stays with the enclosing body. */
 export function enterClosure(state: PhpState, cursor: TreeCursorLike, depth: number): void {
   const params = readParams(cursor, currentNamedClass(state)?.qualifiedName, state.namespace);
-  state.scopes.push({ vars: params.vars, barrier: false });
+  state.scopes.push({ vars: params.vars, overflow: params.overflow, barrier: false });
   state.closures += 1;
   // A `static` closure has no `$this` and cannot be bound to one; any other closure may be rebound (`Closure::bind`).
   let isStatic = false;

@@ -44,6 +44,13 @@ export class FieldDoubts {
       const resolved = supertype === null ? undefined : this.index.resolveTypeName(caller, supertype, site.at);
       if (resolved?.kind === "inset" && this.reaches(resolved.entry, head, caller, false)) return true;
     }
+    // A class declared inside an anonymous class body is in the scope of the fields that the anonymous class inherits (JLS 6.3, 8.3): its supertypes are kept on the class.
+    for (const start of around) {
+      for (const supertype of start.symbol.anonymousSupers ?? []) {
+        const resolved = supertype === null ? undefined : this.index.resolveTypeName(start, supertype, start.symbol.visible?.[0]);
+        if (resolved?.kind === "inset" && this.reaches(resolved.entry, head, caller, false)) return true;
+      }
+    }
     return staticOwners.some(({ decl, owner }) => owner !== undefined && (decl.member === "*" || decl.member === head) && this.reaches(owner, head, caller, true));
   }
 
@@ -64,6 +71,8 @@ export class FieldDoubts {
     const here = this.index.namespaceOf(from);
     for (const level of this.hierarchy.levels(start, true)) {
       for (const type of level) {
+        // A type with members that were not read (a name the reader could not read, overloads past the cap) may declare the field.
+        if (type.symbol.membersCut === true) return true;
         for (const field of this.fields().get(`${name}${NUL}${entryKey(type)}`) ?? []) {
           if (staticOnly && field.isStatic !== true) continue;
           const own = entryKey(type) === entryKey(start) && !staticOnly;

@@ -304,3 +304,43 @@ describe("php trait with many users and many called names (38 KB)", () => {
     expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(10);
   }, 180_000);
 });
+
+describe("php traits that each declare the name they call (607 KB and 530 KB)", () => {
+  // The answer for a name asks which classes run the trait method, and that must cost the classes that use the trait, not every type of the request that declares the name:
+  // 8,000 traits that each declare `m` and call `$this->m()` took 54 s when each trait walked all 8,000 declarers (quadratic), against 2 s when the declarers of a name are read once.
+  const TRAITS = 8000;
+  const PAIRS = 4000;
+  const alone = ["<?php", ...Array.from({ length: TRAITS }, (_, at) => `trait T${String(at)} { public function m() {} public function go() { $this->m(); } }`), ""].join("\n");
+  const paired = ["<?php", ...Array.from({ length: PAIRS }, (_, at) => `trait T${String(at)} { public function label() { return 'x'; } public function show() { return $this->label(); } } class C${String(at)} { use T${String(at)}; }`), ""].join("\n");
+
+  it("are about 607 KB and 530 KB of source, under the file limit", () => {
+    expect(Buffer.byteLength(alone, "utf8")).toBeGreaterThan(600_000);
+    expect(Buffer.byteLength(alone, "utf8")).toBeLessThan(620_000);
+    expect(Buffer.byteLength(paired, "utf8")).toBeGreaterThan(520_000);
+    expect(Buffer.byteLength(paired, "utf8")).toBeLessThan(540_000);
+  });
+
+  it("8,000 traits without users: every call is proven in 10 s at most (the quadratic walk took 43 s and 31 s)", async () => {
+    const started = performance.now();
+    const { response } = await analyze([{ path: "src/a.php", content: alone }], 120_000);
+    const seconds = (performance.now() - started) / 1000;
+    process.stderr.write(`php traits without users: ${String(TRAITS)} traits, ${seconds.toFixed(2)} s\n`);
+    expect(response.status).toBe("ready");
+    const calls = response.edges.filter((edge) => edge.kind === "CALLS");
+    expect(calls).toHaveLength(TRAITS);
+    expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(10);
+  }, 180_000);
+
+  it("4,000 traits with one user each: every call is proven in 10 s at most (the quadratic walk took 8 s at 3,000 and 31 s at 6,000)", async () => {
+    const started = performance.now();
+    const { response } = await analyze([{ path: "src/a.php", content: paired }], 120_000);
+    const seconds = (performance.now() - started) / 1000;
+    process.stderr.write(`php traits with one user: ${String(PAIRS)} traits, ${seconds.toFixed(2)} s\n`);
+    expect(response.status).toBe("ready");
+    const calls = response.edges.filter((edge) => edge.kind === "CALLS");
+    expect(calls).toHaveLength(PAIRS);
+    expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(10);
+  }, 180_000);
+});

@@ -18,6 +18,7 @@ export interface Heritage {
   readonly names: string[];
 }
 
+/** The supertype a specifier names, or `undefined` when its type cannot be read (a function type, a name that is too long): the clause then stands for a supertype that is not known. */
 function specifierTarget(specifier: TreeNodeLike, owner: string, ownerIsInterface: boolean): { readonly name: string; readonly decl: HeritageDecl } | undefined {
   const line = startLine(specifier);
   const invocation = kidOfType(specifier, ["constructor_invocation"], 4);
@@ -46,7 +47,11 @@ export function readHeritage(declaration: TreeNodeLike, owner: string, ownerIsIn
   for (const specifier of kids(list, limit)) {
     if (specifier.type !== "delegation_specifier") continue;
     const found = specifierTarget(specifier, owner, ownerIsInterface);
-    if (found === undefined) continue;
+    if (found === undefined) {
+      // A supertype that is there and cannot be read is not an absent one: it may declare any member (see `Supertypes.cut`).
+      cut = true;
+      continue;
+    }
     if (decls.length >= MAX_SUPERTYPES) {
       cut = true;
       break;

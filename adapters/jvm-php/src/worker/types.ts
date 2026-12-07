@@ -118,6 +118,12 @@ export interface SymbolDecl {
    */
   readonly outerScope?: "anonymous" | "lambda" | "receiver";
   /**
+   * Java, on a type declared inside anonymous class bodies: the supertype of each anonymous class around it, outermost first, as written in its `new`
+   * expression (`null` when it is not written: an enum constant body). The member types and fields those supertypes declare or inherit are in scope in
+   * the whole body (JLS 6.3, 8.5), so they bind a name before a local type, a field or a type of the package that the type reads.
+   */
+  readonly anonymousSupers?: readonly (string | null)[];
+  /**
    * Set on a local type (Java and Kotlin): the offsets in the file, from the start of its declaration to the end of the block that
    * holds it, in which its simple name is visible (JLS 6.3, Kotlin specification, Scopes and identifiers). Its qualified name
    * carries the function that declares it, so no lookup by name reaches it from outside that range.
@@ -210,10 +216,12 @@ export interface ExtensionPropertyDecl {
   readonly name: string;
   /** The receiver type as written, without type arguments. */
   readonly receiver: string;
-  /** True when the receiver is `Any` or a type parameter: it applies to every type. */
+  /** True when the receiver is `Any` (`kotlin.Any`, nullable or not) or a type parameter in scope: it applies to every type. */
   readonly receiverAny?: true;
   /** Namespace the declaration is written in (the receiver name is resolved relative to it). */
   readonly namespace: string;
+  /** Qualified name of the type the property is declared in (a member extension); the receiver name is read in the scope of that type, where its nested types and type parameters are visible. Absent for a top-level one. */
+  readonly owner?: string;
 }
 
 /** How an import was written. */
@@ -422,6 +430,8 @@ export interface OutlineFile {
   readonly topLevelProperties?: readonly string[];
   /** Simple names of the top-level type aliases of the file (Kotlin): classifiers of its package that have no node of their own. */
   readonly typeAliases?: readonly string[];
+  /** Simple names of the type aliases that are declared inside a type or a body (Kotlin 2.2 nested type aliases): classifiers of that scope that have no node of their own. */
+  readonly nestedTypeAliases?: readonly string[];
   /** Properties of the types of the file that a call may reach through `invoke` (Kotlin). */
   readonly properties?: readonly PropertyDecl[];
   /** The fields of the types of the file (Java): a simple name that one of them declares is a variable, not a type. */
@@ -435,6 +445,11 @@ export interface OutlineFile {
    * with more members, types nested deeper than a name can show). The file then counts as not fully analyzed: the request is incomplete (see `analyzeRequest`).
    */
   readonly cut?: true;
+  /**
+   * True when an import, a `use` or the package declaration of the file could not be read: the name it declares may bind a name the file writes before a type of the
+   * package or a type that an import on demand brings in, so a type of the request that such a name stands for is not proven.
+   */
+  readonly unreadableImport?: true;
   /** Language-level warnings, plain English, without the file path (the worker adds it). */
   readonly warnings: string[];
 }

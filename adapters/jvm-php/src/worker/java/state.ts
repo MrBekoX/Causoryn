@@ -5,6 +5,7 @@
  */
 import { CyclomaticCounter } from "../common/complexity.js";
 import type { CallReceiver, CallSite, FieldDecl, HeritageDecl, ImportDecl, SymbolDecl, TypeVariableDecl } from "../types.js";
+import { MAX_ANONYMOUS_SUPERS } from "../limits.js";
 import { JAVA_DECISIONS } from "./complexity.js";
 import type { RouteAnnotation } from "./spring-routes.js";
 
@@ -101,7 +102,11 @@ export class JavaState {
   readonly localCounts = new Map<string, number>();
   /** Qualified names that went over the overload bound. */
   readonly cappedOverloads: string[] = [];
-  /** The types that have a member name with overloads past the cap. */
+  /** True when the file holds data the reader dropped that a proof may rest on: a member it could not read, a type variable list it did not read whole, an import it could not read (see `OutlineFile.cut`). */
+  cut = false;
+  /** True when an import or the package declaration of the file could not be read: a name the file writes may be bound by it (see `OutlineFile.unreadableImport`). */
+  unreadableImport = false;
+  /** The types that have a member that was not read: a member name with overloads past the cap, one the reader could not read. */
   readonly cappedOwners = new Set<string>();
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
   readonly kinds: string[] = [];
@@ -142,4 +147,8 @@ export class JavaState {
   onLeave(depth: number, action: () => void): void {
     this.leaveAt[depth] = action;
   }
+}
+
+export function anonymousSupersOf(supers: readonly (string | null)[]): (string | null)[] {
+  return supers.length <= MAX_ANONYMOUS_SUPERS ? [...supers] : [null, ...supers.slice(-(MAX_ANONYMOUS_SUPERS - 1))];
 }

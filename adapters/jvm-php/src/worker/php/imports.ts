@@ -34,7 +34,11 @@ function clauseName(cursor: TreeCursorLike): { name: string; alias: string | und
 
 function addUse(state: PhpState, prefix: string, cursor: TreeCursorLike, declarationKind: string | undefined): void {
   const clause = clauseName(cursor);
-  if (clause.name === "") return;
+  if (clause.name === "") {
+    // A clause that names nothing the worker can read still imports something.
+    state.unreadableImport = true;
+    return;
+  }
   const target = stripLeading(prefix === "" ? clause.name : `${prefix}\\${stripLeading(clause.name)}`);
   // The kind keywords are case-insensitive (manual, Language reference, Keywords).
   const kind = (clause.kind ?? declarationKind)?.toLowerCase();
