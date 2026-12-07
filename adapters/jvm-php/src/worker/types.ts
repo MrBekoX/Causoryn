@@ -105,6 +105,8 @@ export interface HeritageDecl {
   readonly heuristic?: boolean;
   /** True for a PHP `use Trait;` clause: the trait's members count as the declaring type's own, ahead of its parent's. */
   readonly trait?: true;
+  /** True for a PHP `use Trait { ... }` clause with an adaptation block (`insteadof`, `as`); the rules inside it are not read. */
+  readonly adapted?: true;
   readonly line: number;
 }
 

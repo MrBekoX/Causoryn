@@ -13,6 +13,12 @@ export const INCOMPLETE_REASON = "the request is incomplete; a closer declaratio
 export const OPEN_CHAIN_REASON =
   "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
 
+/** Why a member that is not declared by the receiver type itself is capped when another declaration of the name is visible. */
+export const SEVERAL_REASON = "several declarations of this name are visible; overriding and visibility are not modelled";
+
+/** Why a PHP member is capped when a trait adaptation (`insteadof`, `as`) applies in the supertype graph of the receiver. */
+export const ADAPTATION_REASON = "a trait adaptation (insteadof/as) applies";
+
 /** Where an edge is justified in the source. */
 export interface SourcePosition {
   readonly file: OutlineFile;

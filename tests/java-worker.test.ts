@@ -171,7 +171,8 @@ describe("CALLS", () => {
         "com.shop.model.Order.compareTo -> Long.compare unresolved",
         "com.shop.model.Order.compareTo -> com.shop.model.Order.cents heuristic",
         "com.shop.model.Order.compareTo -> com.shop.model.Order.cents verified",
-        "com.shop.model.Order.label -> com.shop.model.Entity.describe verified",
+        // `Order` implements `Comparable`, outside the request: an inherited member is proven only below a closed supertype graph.
+        "com.shop.model.Order.label -> com.shop.model.Entity.describe heuristic",
         "com.shop.model.Order.label -> status.name unresolved",
         "com.shop.model.Order.Line.cents -> com.shop.model.Priced.cents heuristic",
         "com.shop.model.Priced.free -> com.shop.model.Priced.cents verified",

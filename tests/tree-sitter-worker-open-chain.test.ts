@@ -2,9 +2,10 @@
  * Call resolution below a supertype the request does not prove. A resolution is `verified` only when
  * no declaration the worker cannot see could come first under the rules of the language: a supertype
  * outside the request (in every mode), or, in an incomplete request, a supertype bound through a
- * wildcard import or a file the worker did not receive. A member that a type itself declares, or that
- * a supertype declares with nothing unknown between the two, keeps its level. Each case feeds the
- * failure scenario to the real worker code, in Java and in Kotlin.
+ * wildcard import or a file the worker did not receive. A member that a type itself declares keeps
+ * its level; any other member needs every supertype graph of the search to be closed (no unknown link
+ * anywhere in it, above the declaring type as well), because the worker does not model overriding.
+ * Each case feeds the failure scenario to the real worker code, in Java and in Kotlin.
  */
 import { afterAll, describe, expect, it } from "vitest";
 import { KotlinSession, edgeLines as kotlinEdgeLines, type KotlinResponse } from "./fixtures/kotlin/session.js";
@@ -143,34 +144,36 @@ describe("the rungs after 'no member found' below an open supertype chain", () =
   });
 });
 
-describe("only an unknown link before the declaring type caps an inherited member", () => {
-  it("keeps a member of a direct in-request supertype verified although that supertype extends a library type", async () => {
+describe("an unknown link anywhere in the supertype graph caps an inherited member", () => {
+  it("caps a member of a direct in-request supertype that extends a library type", async () => {
     const files = [
       { path: "p/Base.java", content: "package p;\nimport org.lib.Thing;\nclass Base extends Thing { void foo() {} }\n" },
       { path: "p/C.java", content: "package p;\nclass C extends Base { void run() { foo(); this.foo(); } }\n" },
     ];
     for (const extra of [{}, { incomplete: true }]) {
-      expect(javaEdgeLines(await analyzeJava(files, extra), "CALLS")).toEqual(["p.C.run -> p.Base.foo verified"]);
+      const response = await analyzeJava(files, extra);
+      expect(javaEdgeLines(response, "CALLS")).toEqual(["p.C.run -> p.Base.foo heuristic"]);
+      expect(reasons(response)).toEqual([OPEN_CHAIN_REASON]);
     }
   });
 
-  it("keeps the same member verified in Kotlin", async () => {
+  it("caps the same member in Kotlin", async () => {
     const files = [
       { path: "p/Base.kt", content: "package p\nimport org.lib.Thing\nopen class Base : Thing() { fun foo() {} }\n" },
       { path: "p/C.kt", content: "package p\nclass C : Base() { fun run() { foo() } }\n" },
     ];
     for (const extra of [{}, { incomplete: true }]) {
-      expect(kotlinEdgeLines(await kt(files, extra), "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.foo [verified]"]);
+      expect(kotlinEdgeLines(await kt(files, extra), "CALLS")).toEqual(["Method:p.C.run -> Method:p.Base.foo [heuristic]"]);
     }
   });
 
-  it("keeps a class member verified next to an interface outside the request at the same distance (a class method beats a default method)", async () => {
+  it("caps a class member next to an interface outside the request at the same distance", async () => {
     const files = [
       { path: "p/Top.java", content: "package p;\nclass Top { void foo() {} }\n" },
       { path: "p/Mid.java", content: "package p;\nimport org.lib.Iface;\nclass Mid extends Top implements Iface {}\n" },
       { path: "p/C.java", content: "package p;\nclass C extends Mid { void run() { foo(); } }\n" },
     ];
-    expect(javaEdgeLines(await analyzeJava(files), "CALLS")).toEqual(["p.C.run -> p.Top.foo verified"]);
+    expect(javaEdgeLines(await analyzeJava(files), "CALLS")).toEqual(["p.C.run -> p.Top.foo heuristic"]);
   });
 
   it("caps a default method of an interface next to a supertype outside the request at the same distance", async () => {
@@ -190,14 +193,14 @@ describe("only an unknown link before the declaring type caps an inherited membe
     expect(phpEdgeLines(await analyzePhp(closed), "CALLS")).toEqual(["C.run -> P.foo verified"]);
   });
 
-  it("keeps a class method verified when the way to it passes an interface outside the request (a class method beats an interface method at any depth)", async () => {
+  it("caps a class method when the way to it passes an interface outside the request", async () => {
     const files = [
       { path: "p/Top.java", content: "package p;\nclass Top { void foo() {} }\n" },
       { path: "p/Mid2.java", content: "package p;\nclass Mid2 extends Top {}\n" },
       { path: "p/Mid.java", content: "package p;\nimport org.lib.Iface;\nclass Mid extends Mid2 implements Iface {}\n" },
       { path: "p/C.java", content: "package p;\nclass C extends Mid { void run() { foo(); } }\n" },
     ];
-    expect(javaEdgeLines(await analyzeJava(files), "CALLS")).toEqual(["p.C.run -> p.Top.foo verified"]);
+    expect(javaEdgeLines(await analyzeJava(files), "CALLS")).toEqual(["p.C.run -> p.Top.foo heuristic"]);
   });
 
   it("caps a default method when a class on the way to it has a superclass outside the request", async () => {
@@ -209,13 +212,13 @@ describe("only an unknown link before the declaring type caps an inherited membe
     expect(javaEdgeLines(await analyzeJava(files), "CALLS")).toEqual(["p.C.run -> p.Top.foo heuristic"]);
   });
 
-  it("keeps the call verified when the unknown supertype is only above the declaring class of the chain", async () => {
+  it("caps the call when the unknown supertype is only above the declaring class of the chain", async () => {
     const files = [
       { path: "p/Top.java", content: "package p;\nimport org.lib.Thing;\nclass Top extends Thing { void foo() {} }\n" },
       { path: "p/Mid.java", content: "package p;\nclass Mid extends Top {}\n" },
       { path: "p/C.java", content: "package p;\nclass C extends Mid { void run() { foo(); } }\n" },
     ];
-    expect(javaEdgeLines(await analyzeJava(files), "CALLS")).toEqual(["p.C.run -> p.Top.foo verified"]);
+    expect(javaEdgeLines(await analyzeJava(files), "CALLS")).toEqual(["p.C.run -> p.Top.foo heuristic"]);
   });
 
   it("keeps a member of the calling type itself verified below a library supertype", async () => {

@@ -900,13 +900,15 @@ describe("response builder and budgets", () => {
       capabilities: { astParse: true, symbolResolution: true, containsEdges: true, callEdges: true, importEdges: true, routeDetection: "test-routes", frameworkLinkers: false },
       unsupportedConstructs: ["reflection"],
     });
-    // PHP: a bare call is a function call only, and `__construct` is inherited.
+    // PHP: a bare call is a function call only, `__construct` is inherited, a call matches by name and names ignore case.
     expect(settingsOf(parseOnlyLanguage("php"))).toEqual({
       separator: "\\",
       globalFunctionFallback: false,
       bareCallsReachMembers: false,
       inheritedConstructors: true,
       traitsOverrideInherited: true,
+      matchByName: true,
+      foldNames: true,
     });
     expect(settingsOf(parseOnlyLanguage("java"))).toEqual({
       separator: ".",
@@ -914,6 +916,8 @@ describe("response builder and budgets", () => {
       bareCallsReachMembers: true,
       inheritedConstructors: false,
       traitsOverrideInherited: false,
+      matchByName: false,
+      foldNames: false,
     });
   });
 });

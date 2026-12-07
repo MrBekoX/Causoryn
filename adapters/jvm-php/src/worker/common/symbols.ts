@@ -24,10 +24,17 @@ export interface ResolverSettings {
   /** True when a constructor is inherited by the subtypes (PHP `__construct`); Java and Kotlin constructors are not. Absent means false. */
   readonly inheritedConstructors?: boolean;
   /**
-   * True when a trait a class uses beats the members the class inherits from its parent (PHP), so a
-   * supertype outside the request at the same distance as the declaring type may win. Absent means false.
+   * True when a trait a class uses beats the members the class inherits from its parent (PHP), which
+   * decides the order of the lookup that picks the target of a call. Absent means false.
    */
   readonly traitsOverrideInherited?: boolean;
+  /**
+   * True when a call reaches the declaration of its name whatever the number of arguments (PHP has no
+   * overloading and accepts extra arguments), so a candidate is chosen by name only. Absent means false.
+   */
+  readonly matchByName?: boolean;
+  /** True when method and function names are compared without regard to ASCII case (PHP). Absent means false. */
+  readonly foldNames?: boolean;
   /**
    * True when the request is known to miss files (the host withheld some, or some were skipped): a
    * resolution whose proof is the absence of a closer declaration is then capped at `heuristic`. Absent means false.
@@ -56,7 +63,7 @@ export type TypeResolution =
 
 /** The imports of one file, grouped by how a name is looked up. */
 interface FileScope {
-  /** Local name -> explicit imports (single-type, function, constant). */
+  /** Local name (see `foldName`) -> explicit imports (single-type, function, constant). */
   readonly explicit: Map<string, ImportDecl[]>;
   readonly wildcards: ImportDecl[];
   /** Imported static member name -> imports (`import static a.b.C.m`). */
@@ -67,6 +74,13 @@ interface FileScope {
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/** True when a call with `callArity` arguments (`-1`: not countable) fits the parameters of `symbol`. */
+export function arityAccepts(symbol: SymbolDecl, callArity: number): boolean {
+  if (callArity < 0 || symbol.arity === undefined) return true;
+  const minimum = symbol.minArity ?? (symbol.variadic === true ? Math.max(0, symbol.arity - 1) : symbol.arity);
+  return callArity >= minimum && (symbol.variadic === true || callArity <= symbol.arity);
 }
 
 /** Key of a declaration: its file and qualified name. */
@@ -140,6 +154,8 @@ export class SymbolIndex {
   private readonly outlines = new Map<string, OutlineFile>();
   /** Per namespace and name, the files that declare that top-level name in that namespace; built on the first question. */
   private topLevelByNamespace: Map<string, Map<string, OutlineFile[]>> | undefined;
+  /** The functions by their qualified name with ASCII case folded (only when `foldNames` is set); built on the first question. */
+  private functionsFolded: Map<string, SymbolEntry[]> | undefined;
 
   constructor(
     files: readonly OutlineFile[],
@@ -163,6 +179,11 @@ export class SymbolIndex {
     }
   }
 
+  /** The key of a method or function name: the name itself, or in a language whose names ignore case (PHP) with ASCII upper case folded. */
+  foldName(name: string): string {
+    return this.settings.foldNames === true ? name.replace(/[A-Z]+/gu, (upper) => upper.toLowerCase()) : name;
+  }
+
   private addEntry(entry: SymbolEntry): void {
     const { symbol, file } = entry;
     push(this.byQualifiedName, symbol.qualifiedName, entry);
@@ -178,7 +199,7 @@ export class SymbolIndex {
         members = new Map();
         this.membersByOwner.set(symbol.parent, members);
       }
-      push(members, symbol.name, entry);
+      push(members, this.foldName(symbol.name), entry);
       if (symbol.companion === true && !this.companions.has(symbol.parent)) this.companions.set(symbol.parent, entry);
     }
   }
@@ -218,6 +239,11 @@ export class SymbolIndex {
     return { kind: this.kindOf(entry), qualifiedName: entry.symbol.qualifiedName, relativePath: entry.file.path };
   }
 
+  /** True when a call with `callArity` arguments can reach `symbol`: its parameters fit, or the language chooses a declaration by name only (PHP). */
+  accepts(symbol: SymbolDecl, callArity: number): boolean {
+    return this.settings.matchByName === true || arityAccepts(symbol, callArity);
+  }
+
   /** Declarations with a qualified name, in path order. */
   lookup(qualifiedName: string): readonly SymbolEntry[] {
     return this.byQualifiedName.get(qualifiedName) ?? [];
@@ -233,9 +259,22 @@ export class SymbolIndex {
     return this.byFile.get(path)?.get(qualifiedName);
   }
 
-  /** Members named `name` that are declared in the type with qualified name `owner`. */
+  /** Members named `name` (see `foldName`) that are declared in the type with qualified name `owner`. */
   membersOf(owner: string, name: string): readonly SymbolEntry[] {
-    return this.membersByOwner.get(owner)?.get(name) ?? [];
+    return this.membersByOwner.get(owner)?.get(this.foldName(name)) ?? [];
+  }
+
+  /** The functions with the qualified name `qualifiedName`; in PHP the namespace and the name ignore ASCII case. */
+  lookupFunctions(qualifiedName: string): readonly SymbolEntry[] {
+    if (this.settings.foldNames !== true) return this.lookup(qualifiedName).filter((entry) => entry.symbol.kind === "Function");
+    if (this.functionsFolded === undefined) {
+      const table = new Map<string, SymbolEntry[]>();
+      for (const [name, entries] of this.byQualifiedName) {
+        for (const entry of entries) if (entry.symbol.kind === "Function") push(table, this.foldName(name), entry);
+      }
+      this.functionsFolded = table;
+    }
+    return this.functionsFolded.get(this.foldName(qualifiedName)) ?? [];
   }
 
   /** The companion object of a class, when the request declares one: its members are implicit receivers inside the class. */
@@ -332,7 +371,7 @@ export class SymbolIndex {
         if (decl.member === "*") scope.staticWildcards.push(decl);
         else if (decl.member !== undefined) push(scope.staticMembers, decl.alias ?? decl.member, decl);
       } else if (decl.form === "type") {
-        push(scope.explicit, decl.alias ?? this.lastSegment(decl.target), decl);
+        push(scope.explicit, this.foldName(decl.alias ?? this.lastSegment(decl.target)), decl);
       }
     }
     this.scopes.set(path, scope);
@@ -386,7 +425,7 @@ export class SymbolIndex {
     }
     const scope = this.scopeOf(from.file.path);
     let external: TypeResolution | undefined;
-    for (const decl of scope.explicit.get(head) ?? []) {
+    for (const decl of scope.explicit.get(this.foldName(head)) ?? []) {
       const resolved = this.typeAt(`${decl.target}${tail}`);
       if (resolved !== undefined) return resolved;
       external ??= { kind: "external", name: `${decl.target}${tail}`, established: true };

@@ -350,8 +350,8 @@ describe("an incomplete request", () => {
     expect(javaEdgeLines(await analyzeJava(files(closed), { incomplete: true }), "CALLS")).toEqual(["p.Outer.Inner.run -> p.Outer.ping verified"]);
   });
 
-  it("keeps a member that a class inherits from a class of the request verified next to an interface outside the request", async () => {
-    // A class method beats a default method of an interface, so the library interface at the same distance cannot take `foo` away.
+  it("caps a member that a class inherits next to an interface outside the request, and keeps its own member verified", async () => {
+    // The interface outside the request may declare `foo` too, and overriding is not modelled; the member of `C` itself keeps its level.
     const source = [
       "package p;",
       "class Base { void foo() {} }",
@@ -364,7 +364,7 @@ describe("an incomplete request", () => {
     const files = [{ path: "p/C.java", content: source }];
     for (const extra of [{}, { incomplete: true }]) {
       expect(javaEdgeLines(await analyzeJava(files, extra), "CALLS").filter((line) => line.startsWith("p.C.run"))).toEqual([
-        "p.C.run -> p.Base.foo verified",
+        "p.C.run -> p.Base.foo heuristic",
         "p.C.run -> p.C.own verified",
       ]);
     }

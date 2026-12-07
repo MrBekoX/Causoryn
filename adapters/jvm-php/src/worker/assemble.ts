@@ -18,8 +18,10 @@ export type { ResolverSettings } from "./common/symbols.js";
 /** The resolver settings a language support asks for. */
 export function settingsOf(support: LanguageSupport): ResolverSettings {
   // PHP binds a call without a receiver to a function only (a method needs `$this->`, `self::` or
-  // `static::`) and inherits `__construct`; Java and Kotlin bind such a call to the enclosing type
-  // first and do not inherit constructors.
+  // `static::`), inherits `__construct`, has no overloading (a call reaches the declaration of its
+  // name whatever the argument count) and compares method and function names without regard to
+  // case; Java and Kotlin bind such a call to the enclosing type first, do not inherit constructors
+  // and choose among overloads by argument count.
   const php = support.language === "php";
   return {
     separator: support.separator,
@@ -27,6 +29,8 @@ export function settingsOf(support: LanguageSupport): ResolverSettings {
     bareCallsReachMembers: !php,
     inheritedConstructors: php,
     traitsOverrideInherited: php,
+    matchByName: php,
+    foldNames: php,
   };
 }
 

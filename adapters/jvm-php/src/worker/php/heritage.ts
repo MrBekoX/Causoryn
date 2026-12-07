@@ -12,12 +12,22 @@ export type TypeKind = "class" | "interface" | "trait" | "enum";
 
 function addNames(state: PhpState, clause: TreeCursorLike, owner: string, edge: "INHERITS" | "IMPLEMENTS", trait = false): void {
   const line = clause.startPosition.row + 1;
+  // A `use T { ... }` block holds the `insteadof` and `as` rules; they are not read, only noted.
+  let adapted = false;
+  if (trait) eachChild(clause, (child) => void (adapted ||= child.nodeType === "use_list"));
   eachChild(clause, (name) => {
     if (!NAME_TYPES.has(name.nodeType)) return;
     const count = state.heritageCounts.get(owner) ?? 0;
     if (count >= MAX_HERITAGE_PER_OWNER) return false;
     state.heritageCounts.set(owner, count + 1);
-    state.heritage.push({ owner, edge, target: writtenName(name.currentNode, state.namespace), ...(trait ? { trait: true as const } : {}), line });
+    state.heritage.push({
+      owner,
+      edge,
+      target: writtenName(name.currentNode, state.namespace),
+      ...(trait ? { trait: true as const } : {}),
+      ...(adapted ? { adapted: true as const } : {}),
+      line,
+    });
   });
 }
 
@@ -30,7 +40,11 @@ export function collectClauses(state: PhpState, cursor: TreeCursorLike, owner: s
   });
 }
 
-/** A `use T1, T2;` inside a class body; the cursor is on the `use_declaration`. Rules of `insteadof` and `as` are not read. */
+/**
+ * A `use T1, T2;` inside a class body; the cursor is on the `use_declaration`. The rules of `insteadof`
+ * and `as` are not read; a clause that has such a block marks its traits as adapted, and the resolver
+ * then never proves a member that the supertype graph of the class gives it.
+ */
 export function collectTraitUse(state: PhpState, cursor: TreeCursorLike, owner: string): void {
   addNames(state, cursor, owner, "IMPLEMENTS", true);
 }
