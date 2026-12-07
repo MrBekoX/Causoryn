@@ -11,7 +11,7 @@
  * one (a nearer declaration of no parameter accepts it), so only a declaration of a NEARER level, which the call path does not
  * list (the constructor of a classifier), can take it.
  */
-import type { SymbolDecl } from "../types.js";
+import type { CallSite, SymbolDecl } from "../types.js";
 import { isDefaultImportFunction } from "./default-imports.js";
 import type { Hierarchy, MemberLookup } from "./hierarchy.js";
 import { sameSignature } from "./overloads.js";
@@ -38,6 +38,12 @@ export interface Verdict {
   readonly doubt: RivalDoubt | undefined;
   /** True when the request misses files, so a declaration of any level may be in one of them. */
   readonly incomplete: boolean;
+  /**
+   * Set when every rival is one only because the selection may not be visible to the compilation of the caller (a module or a source set the
+   * layout does not tell, `MemberAccess.unprovenInternal`, `unprovenSourceSet`): an invisible declaration is not an inapplicable one, so the
+   * call may bind the next level whatever its arguments are.
+   */
+  readonly visibility?: "internal" | "sourceSet";
 }
 
 /** What the walk needs of the resolver. */
@@ -125,24 +131,75 @@ export class Rivals {
     const levels = this.levels(caller, name, arity, at);
     const keys = new Set(selected.map(entryKey));
     const hit = levels.findIndex((level) => level.entries.some((entry) => keys.has(entryKey(entry))));
+    const unproven = this.unprovenVisibility(caller, selected);
     const rivals = new Map<string, SymbolEntry>();
+    const invisible = new Map<string, SymbolEntry>();
     const doubts = new Set<RivalDoubt>();
     levels.forEach((level, position) => {
       const nearer = hit >= 0 && position < hit;
-      // A call with no argument keeps its level against every farther one (see the header).
-      if (arity === 0 && !nearer) return;
+      // A call with no argument keeps its level against every farther one (see the header), unless the selection may be invisible to the caller.
+      if (arity === 0 && !nearer && unproven === undefined) return;
       for (const entry of level.entries) {
         if (keys.has(entryKey(entry)) || rivals.has(entryKey(entry))) continue;
-        if (!nearer && this.sameAs(selected, entry)) continue;
-        rivals.set(entryKey(entry), entry);
+        // When the nearer declaration is not applicable, one of the same signature is not either; when it is not visible, it may well be.
+        if (!nearer && (arity === 0 || this.sameAs(selected, entry))) invisible.set(entryKey(entry), entry);
+        else rivals.set(entryKey(entry), entry);
       }
       for (const doubt of level.doubts) doubts.add(doubt);
     });
+    const hidden = unproven !== undefined && rivals.size === 0 && invisible.size > 0;
+    if (unproven !== undefined) for (const [key, entry] of invisible) rivals.set(key, entry);
     return {
       rivals: selectFirst(rivals.values()),
       doubt: ORDER.find((doubt) => doubts.has(doubt)),
       incomplete: arity !== 0 && this.index.settings.incomplete === true,
+      ...(hidden ? { visibility: unproven } : {}),
     };
+  }
+
+  /** The reason the compilation of the caller may not see the selection, when the layout of the paths does not tell. */
+  private unprovenVisibility(caller: SymbolEntry, selected: readonly SymbolEntry[]): "internal" | "sourceSet" | undefined {
+    const access = this.hierarchy.access;
+    return access.unprovenInternal(selected, caller) ? "internal" : access.unprovenSourceSet(selected, caller) ? "sourceSet" : undefined;
+  }
+
+  /**
+   * The walk of a call with an explicit receiver (`this.f(x)`, `super.f(x)`, `Obj.f(x)`, `Companion.f(x)`, `Type.f(x)`): the members of the
+   * receiver type come first, and the extensions of the receiver (of the request, of an import outside it, of the default imports) bind when
+   * no member takes the argument types (Kotlin specification, Overload resolution, Call with an explicit receiver). A call with no argument
+   * keeps its member: a member of no parameter is applicable to it.
+   */
+  explicit(caller: SymbolEntry, site: Pick<CallSite, "name" | "arity" | "at" | "receiver">, selected: readonly SymbolEntry[]): Verdict {
+    if (site.arity === 0) return NO_VERDICT;
+    const supply = this.shadows.extensionSupply(caller, site.name, site.arity, this.explicitTypes(caller, site, selected));
+    return {
+      rivals: selectFirst(supply.candidates.filter((extension) => !this.sameAs(selected, extension))),
+      doubt: supply.unseen ? "extension" : undefined,
+      incomplete: this.index.settings.incomplete === true,
+    };
+  }
+
+  /** The types the receiver of a call may have: the type written, its companion, the type of `this`, and the types that declare the selection. */
+  private explicitTypes(caller: SymbolEntry, site: Pick<CallSite, "at" | "receiver">, selected: readonly SymbolEntry[]): SymbolEntry[] {
+    const types = new Map<string, SymbolEntry>();
+    const add = (entry: SymbolEntry | undefined): void => {
+      if (entry !== undefined) types.set(entryKey(entry), entry);
+    };
+    const owner = this.index.enclosingTypes(caller)[0];
+    if (site.receiver.kind === "self") add(owner);
+    // `super` is the value of a supertype of the enclosing type: an extension of the class itself does not apply to it.
+    if (site.receiver.kind === "super" && owner !== undefined) for (const supertype of this.hierarchy.levels(owner, false)[0] ?? []) add(supertype);
+    if (site.receiver.kind === "type") {
+      const resolved = this.index.resolveTypeName(caller, site.receiver.typeName, site.at);
+      if (resolved.kind === "inset") {
+        add(resolved.entry);
+        add(this.index.companionOf(resolved.entry));
+      }
+    }
+    for (const entry of selected) {
+      for (const owner of entry.symbol.parent === undefined ? [] : this.index.lookupTypes(entry.symbol.parent)) add(owner);
+    }
+    return [...types.values()];
   }
 
   /** True when `entry` has the signature of one of the selected declarations: when the nearer one is not applicable, neither is this one. */

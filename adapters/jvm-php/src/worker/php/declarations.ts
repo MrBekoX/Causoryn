@@ -15,9 +15,12 @@ import { readAttributes } from "./attributes.js";
 import { collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
 import { readParams, typeNameOf } from "./params.js";
 import { symfonyClassPrefix, symfonyMethodRoutes } from "./symfony.js";
-import { currentClass, currentNamedClass, type ClassFrame, type PhpState } from "./state.js";
-import { eachChild, simpleName, spanOf, compact } from "./syntax.js";
+import { currentClass, currentNamedClass, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
+import { NAME_TYPES, eachChild, simpleName, spanOf, compact, writtenName } from "./syntax.js";
 import { finishClass, noteMethod } from "./tests.js";
+
+/** Most supertypes of one anonymous class that are recorded. */
+const MAX_ANONYMOUS_BASES = 16;
 
 const TYPE_KINDS: Readonly<Record<string, TypeKind>> = {
   class_declaration: "class",
@@ -47,8 +50,15 @@ function namespaceOverride(state: PhpState): { namespace?: string; block?: numbe
   return { ...(state.namespace === (state.fileNamespace ?? "") ? {} : { namespace: state.namespace }), ...(state.block > 0 ? { block: state.block } : {}) };
 }
 
+/** Records what `$this` is in the function-like body the walk enters; it is dropped when the walk leaves the node. */
+function pushThisFrame(state: PhpState, depth: number, frame: ThisFrame): void {
+  state.thisFrames.push(frame);
+  state.leaves.push({ depth, run: () => void state.thisFrames.pop() });
+}
+
 /** Body bookkeeping shared by functions and methods; registers the work for when the walk leaves the node. */
-function startBody(state: PhpState, depth: number, qualifiedName: string, symbolIndex: number, vars: Map<string, string | null>): void {
+function startBody(state: PhpState, depth: number, qualifiedName: string, symbolIndex: number, vars: Map<string, string | null>, frame: ThisFrame): void {
+  pushThisFrame(state, depth, frame);
   state.bodyCount += 1;
   const counterName = `${qualifiedName}#${state.bodyCount}`;
   state.counter.enter(counterName);
@@ -197,7 +207,13 @@ function accessOf(visibility: string): { access?: "private" | "protected" } {
 /** A method of a named class-like type (methods of anonymous classes are not declarations). */
 export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: number, doc: string | undefined): void {
   const frame = currentClass(state);
-  if (frame === undefined || frame.kind === "anonymous" || state.anonymous > 0) return;
+  if (frame === undefined) return;
+  if (frame.kind === "anonymous" || state.anonymous > 0) {
+    // A method of an anonymous class is not a declaration; its `$this` is the anonymous object, and a static method has none.
+    const anonymous = [...state.classes].reverse().find((one) => one.kind === "anonymous");
+    pushThisFrame(state, depth, readModifiers(cursor).isStatic ? { kind: "none" } : { kind: "anonymous", bases: anonymous?.bases ?? [] });
+    return;
+  }
   const node = cursor.currentNode;
   const nameNode = node.childForFieldName("name");
   if (nameNode === null) return;
@@ -236,7 +252,7 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
     doc,
   });
   if (frame.kind === "class") symfonyMethodRoutes(state, frame, attributes, qualifiedName);
-  if (hasBody) startBody(state, depth, qualifiedName, index, params.vars);
+  if (hasBody) startBody(state, depth, qualifiedName, index, params.vars, { kind: modifiers.isStatic ? "none" : "object" });
 }
 
 /** A named function; nested and conditional declarations count too. */
@@ -258,7 +274,7 @@ export function enterFunction(state: PhpState, cursor: TreeCursorLike, depth: nu
     ...namespaceOverride(state),
   };
   const index = state.symbols.push(symbol) - 1;
-  if (node.childForFieldName("body") !== null) startBody(state, depth, qualifiedName, index, params.vars);
+  if (node.childForFieldName("body") !== null) startBody(state, depth, qualifiedName, index, params.vars, { kind: "none" });
 }
 
 /** A closure or arrow function: its parameters shadow outer variables, everything else stays with the enclosing body. */
@@ -266,6 +282,10 @@ export function enterClosure(state: PhpState, cursor: TreeCursorLike, depth: num
   const params = readParams(cursor, currentNamedClass(state)?.qualifiedName, state.namespace);
   state.scopes.push({ vars: params.vars, barrier: false });
   state.closures += 1;
+  // A `static` closure has no `$this` and cannot be bound to one; any other closure may be rebound (`Closure::bind`).
+  let isStatic = false;
+  eachChild(cursor, (child) => void (isStatic ||= child.nodeType === "static_modifier"));
+  pushThisFrame(state, depth, { kind: isStatic ? "none" : "bindable" });
   state.leaves.push({
     depth,
     run: () => {
@@ -276,8 +296,13 @@ export function enterClosure(state: PhpState, cursor: TreeCursorLike, depth: num
 }
 
 /** `new class { ... }`: members belong to the enclosing symbol. */
-export function enterAnonymousClass(state: PhpState, depth: number): void {
+export function enterAnonymousClass(state: PhpState, cursor: TreeCursorLike, depth: number): void {
   state.anonymous += 1;
+  const bases: string[] = [];
+  eachChild(cursor, (clause) => {
+    if (clause.nodeType !== "base_clause" && clause.nodeType !== "class_interface_clause") return;
+    eachChild(clause, (name) => void (NAME_TYPES.has(name.nodeType) && bases.length < MAX_ANONYMOUS_BASES && bases.push(writtenName(name.currentNode, state.namespace))));
+  });
   state.classes.push({
     qualifiedName: "",
     kind: "anonymous",
@@ -285,6 +310,7 @@ export function enterAnonymousClass(state: PhpState, depth: number): void {
     routePrefix: "",
     providers: new Set(),
     candidates: [],
+    bases,
   });
   state.leaves.push({
     depth,

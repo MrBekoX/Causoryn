@@ -32,6 +32,20 @@ export interface InheritedTypes {
   readonly open: boolean;
 }
 
+/**
+ * The separator between the receiver of a Kotlin extension and its name in the qualified name of the extension (`p.K.A;foo`). An extension
+ * is a symbol of its own: if it were written `p.K.A.foo` it would be the same name as the member `foo` of a class `A` nested in `K`, and
+ * the two declarations would merge. `;` is one of the characters that a name cannot contain on the JVM (JVMS 4.2.2: an unqualified name
+ * must not contain `.`, `;`, `[` or `/`; the Kotlin compiler rejects them in a name written between backticks), so no member, class or
+ * package name can spell it. The simple name of the symbol (`SymbolDecl.name`) stays `foo`, so lookups by name do not change.
+ */
+export const EXTENSION_SEPARATOR = ";";
+
+/** The qualified-name segment of an extension: the receiver as written, the separator, and the name. */
+export function extensionSegment(receiver: string, name: string): string {
+  return `${receiver}${EXTENSION_SEPARATOR}${name}`;
+}
+
 /** True when a call with `callArity` arguments (`-1`: not countable) fits the parameters of `symbol`. */
 export function arityAccepts(symbol: SymbolDecl, callArity: number): boolean {
   if (callArity < 0 || symbol.arity === undefined) return true;

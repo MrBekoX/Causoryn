@@ -56,6 +56,12 @@ export interface ImplicitMember {
   readonly parameters?: readonly string[];
 }
 
+/** A type variable of a Java declaration: its name and the leftmost bound as written, without type arguments (`""` when it has none; the erasure is then `Object`). */
+export interface TypeVariableDecl {
+  readonly name: string;
+  readonly bound: string;
+}
+
 /** A declaration that becomes a graph node (Class, Interface, Function or Method). */
 export interface SymbolDecl {
   /** Graph kind. Traits and enums are mapped by the language support (see the parity table). */
@@ -140,6 +146,12 @@ export interface SymbolDecl {
    * read): two declarations of the same name and arity with equal parameters are an override or a redeclaration, never two overloads.
    */
   readonly parameters?: readonly string[];
+  /**
+   * The type variables that a Java generic method, constructor or class declares, each with the leftmost bound as written (JLS 4.4, 4.6).
+   * A parameter type that is the name of one of them (or of one of an enclosing class) stands for its erasure, unless a member type or a
+   * local class of the same name is nearer (JLS 6.4.1); the declaring scope decides, not the spelling.
+   */
+  readonly typeVariables?: readonly TypeVariableDecl[];
   /** The receiver type of a Kotlin extension function as written, without type arguments (a plain function has none). A member extension also has a parent. */
   readonly receiver?: string;
   /** True when the receiver of an extension is `Any` or a type parameter of the function: it applies to every type. */
@@ -269,6 +281,15 @@ export interface CallSite {
   readonly at?: number;
   /** PHP: the constructed class is named by `self` or `static`, so the class scope of the code decides which class it is. */
   readonly relative?: true;
+  /**
+   * PHP: what `$this` is in the innermost function-like body that holds the call, when the declaration that holds it does not tell
+   * (`none`: a static method or a `static` closure, which have no `$this` and cannot get one; `bindable`: a closure that is not static,
+   * whose `$this` may be rebound; `anonymous`: an instance method of an anonymous class, whose `$this` is that object). Absent means the body of
+   * the declaration itself.
+   */
+  readonly thisKind?: "none" | "bindable" | "anonymous";
+  /** PHP: with `thisKind` `anonymous`, the supertypes the anonymous class names (`extends` and `implements`), as written. */
+  readonly anonymousBases?: readonly string[];
   /**
    * Set by the Kotlin support when a local function, parameter or local variable of the call's name was
    * declared before the call in an enclosing scope: it binds first (Kotlin spec, Overload resolution,

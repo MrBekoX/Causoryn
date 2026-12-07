@@ -91,7 +91,7 @@ describe("declarations", () => {
       "com.shop.decl.Shape.area",
       "com.shop.decl.Shape.describe",
       "com.shop.decl.Singleton.hello",
-      "com.shop.decl.String.shout",
+      "com.shop.decl.String;shout",
     ]);
   });
 
@@ -115,7 +115,7 @@ describe("declarations", () => {
     const response = await analyzeShop("Declarations.kt");
     const contains = edgeLines(response, "CONTAINS");
     expect(contains).toContain("File:src/main/kotlin/Declarations.kt -> Function:com.shop.decl.topLevel [verified]");
-    expect(contains).toContain("File:src/main/kotlin/Declarations.kt -> Method:com.shop.decl.String.shout [verified]");
+    expect(contains).toContain("File:src/main/kotlin/Declarations.kt -> Method:com.shop.decl.String;shout [verified]");
     expect(contains).toContain("Class:com.shop.decl.Order -> Method:com.shop.decl.Order.total [verified]");
     expect(contains).toContain("Class:com.shop.decl.Order -> Class:com.shop.decl.Order.Factory [verified]");
     expect(contains).toContain("Class:com.shop.decl.Order.Factory -> Method:com.shop.decl.Order.Factory.create [verified]");

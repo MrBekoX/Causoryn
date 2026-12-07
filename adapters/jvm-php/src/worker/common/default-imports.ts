@@ -7,8 +7,12 @@
  * imports), so a declaration of the request that takes the name and argument count of one of them is proven only when the
  * arguments cannot select the library function: that needs the types of the arguments, which the worker does not read.
  *
- * Each entry is the smallest and the largest argument count the library functions of the name take (`Infinity` for a
- * `vararg`); the classes of these packages are `isPlatformType`. The extension functions are `DEFAULT_IMPORT_EXTENSIONS`.
+ * Each entry is the smallest and the largest argument count that ANY overload of the name takes, read from the declarations of the
+ * standard library (the source files named below, at the tag `v2.1.0` of https://github.com/JetBrains/kotlin, directory
+ * `libraries/stdlib`), not from the first overload of a page: a `vararg` parameter takes zero or more arguments, so a function with
+ * one fixed parameter and a `vararg` (`maxOf(a: T, vararg other: T)`, Comparisons: since 1.4) takes one or more, and the largest count
+ * of a function with a `vararg` is `Infinity`. The classes of these packages are `isPlatformType`. The extension functions are
+ * `DEFAULT_IMPORT_EXTENSIONS`.
  *
  * Source: the function lists of the Kotlin standard library reference,
  * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/ (`TODO`, `arrayOf`, `arrayOfNulls`, `assert`, `check`, `checkNotNull`,
@@ -22,6 +26,22 @@
  * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.io/ (`print`, `println`, `readLine`, `readln`, `readlnOrNull`),
  * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.sequences/ (`sequence`, `sequenceOf`, `emptySequence`,
  * `generateSequence`, `iterator`) and https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.text/ (`buildString`).
+ *
+ * The overloads that fix each range: `src/kotlin/util/Preconditions.kt` (`require`, `requireNotNull`, `check`, `checkNotNull` take the
+ * value and an optional lazy message; `error` takes one message), `jvm/src/kotlin/util/AssertionsJVM.kt` (`assert`: one or two),
+ * `src/kotlin/util/Standard.kt` (`TODO()` and `TODO(reason)`, `run(block)`, `with(receiver, block)`, `repeat(times, action)`),
+ * `jvm/src/kotlin/util/Synchronized.kt` (`synchronized(lock, block)`), `jvm/src/kotlin/util/LazyJVM.kt` and `src/kotlin/util/Lazy.kt`
+ * (`lazy(initializer)`, `lazy(lock, initializer)`, `lazy(mode, initializer)`, `lazyOf(value)`), `src/kotlin/util/Result.kt`
+ * (`runCatching(block)`), `src/kotlin/util/Suspend.kt` (`suspend(block)`: https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/suspend.html),
+ * `src/kotlin/comparisons/Comparisons.kt` and the generated `_Comparisons.kt` (`compareBy`, `compareByDescending`, `compareValues`,
+ * `compareValuesBy`, `nullsFirst`, `nullsLast`, `naturalOrder`, `reverseOrder`, and `maxOf`/`minOf` with two, three, or one and a
+ * `vararg`), `src/kotlin/collections/Collections.kt`, `Sets.kt`, `Maps.kt` and `jvm/src/kotlin/collections/*JVM.kt` (`listOf()`,
+ * `listOf(element)`, `listOf(vararg)`, the same for the others, `sortedSetOf(comparator, vararg)`, `sortedMapOf(comparator, vararg)`,
+ * `buildList(builderAction)` and `buildList(capacity, builderAction)`), `jvm/src/kotlin/io/Console.kt` (`print(message)`,
+ * `println()`, `println(message)`, `readLine()`, `readln()`, `readlnOrNull()`), `src/kotlin/collections/Sequences.kt`
+ * (`sequenceOf(vararg)`, `emptySequence()`, `generateSequence` with one or two arguments), `src/kotlin/text/StringBuilder.kt`
+ * (`buildString(builderAction)`, `buildString(capacity, builderAction)`) and `unsigned/src/kotlin/UByteArray.kt`, `UShortArray.kt`, `UIntArray.kt`, `ULongArray.kt`
+ * (`ubyteArrayOf`, `ushortArrayOf`, `uintArrayOf`, `ulongArrayOf`: https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/uint-array-of.html and the pages of the other three).
  */
 
 const MANY = Number.POSITIVE_INFINITY;
@@ -54,6 +74,11 @@ const DEFAULT_FUNCTIONS: ReadonlyMap<string, readonly [number, number]> = new Ma
   ["intArrayOf", [0, MANY]],
   ["longArrayOf", [0, MANY]],
   ["shortArrayOf", [0, MANY]],
+  ["ubyteArrayOf", [0, MANY]],
+  ["ushortArrayOf", [0, MANY]],
+  ["uintArrayOf", [0, MANY]],
+  ["ulongArrayOf", [0, MANY]],
+  ["suspend", [1, 1]],
   ["listOf", [0, MANY]],
   ["mutableListOf", [0, MANY]],
   ["arrayListOf", [0, MANY]],
@@ -79,8 +104,8 @@ const DEFAULT_FUNCTIONS: ReadonlyMap<string, readonly [number, number]> = new Ma
   ["compareByDescending", [1, 2]],
   ["compareValues", [2, 2]],
   ["compareValuesBy", [2, MANY]],
-  ["maxOf", [2, MANY]],
-  ["minOf", [2, MANY]],
+  ["maxOf", [1, MANY]],
+  ["minOf", [1, MANY]],
   ["naturalOrder", [0, 0]],
   ["reverseOrder", [0, 0]],
   ["nullsFirst", [0, 1]],

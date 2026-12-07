@@ -116,7 +116,7 @@ describe("Kotlin: an extension on a nearer receiver is tried before a member of 
       const response = await kt(one(source), extra);
       expect(calls(response, "p.C.run")).toEqual(["Method:p.C.run -> Method:p.C.Companion.foo [heuristic]"]);
       expect(reasons(response)).toEqual([EXTENSION]);
-      expect(response.edges.find((edge) => edge.kind === "CALLS")?.ambiguity?.candidates).toEqual(["p.C.Companion.foo", "p.C.foo"]);
+      expect(response.edges.find((edge) => edge.kind === "CALLS")?.ambiguity?.candidates).toEqual(["p.C.Companion.foo", "p.C;foo"]);
     }
   });
 
@@ -342,13 +342,13 @@ describe("Kotlin: a local class keeps the enclosing instance as an implicit rece
 describe("Kotlin: the receiver of an extension is the nearest implicit receiver", () => {
   it("binds the member of the extension receiver before the function of the package", async () => {
     const source = "package p\nfun foo() {}\nclass C {\n  fun foo() {}\n}\nfun C.bar() {\n  foo()\n}\n";
-    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.C.bar")).toEqual(["Method:p.C.bar -> Method:p.C.foo [verified]"]);
+    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.C;bar")).toEqual(["Method:p.C;bar -> Method:p.C.foo [verified]"]);
   });
 
   it("does not prove the function of the package when the receiver is not declared in the request", async () => {
     const source = "package p\nfun getString(id: Int) {}\nfun Context.show() {\n  getString(1)\n}\n";
     const response = await kt(one(source));
-    expect(calls(response, "p.Context.show")).toEqual(["Method:p.Context.show -> Function:p.getString [heuristic]"]);
+    expect(calls(response, "p.Context;show")).toEqual(["Method:p.Context;show -> Function:p.getString [heuristic]"]);
     expect(reasons(response)).toEqual([RECEIVER]);
   });
 
@@ -363,7 +363,7 @@ describe("Kotlin: the receiver of an extension is the nearest implicit receiver"
   it("puts the receiver of a member extension before the dispatch receiver, and the dispatch receiver after it", async () => {
     const source =
       "package p\nclass C {\n  fun foo() {}\n}\nclass K {\n  fun foo() {}\n  fun bar() {}\n  fun C.ext() {\n    foo()\n    bar()\n  }\n}\n";
-    expect(calls(await kt(one(source)), "p.K.C.ext")).toEqual(["Method:p.K.C.ext -> Method:p.C.foo [verified]", "Method:p.K.C.ext -> Method:p.K.bar [verified]"]);
+    expect(calls(await kt(one(source)), "p.K.C;ext")).toEqual(["Method:p.K.C;ext -> Method:p.C.foo [verified]", "Method:p.K.C;ext -> Method:p.K.bar [verified]"]);
   });
 
   it("does not take a member extension for a plain member of its class, whose receiver is not available in the class", async () => {

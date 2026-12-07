@@ -88,7 +88,7 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
       enterTraitUse(state, cursor);
       return false;
     case "anonymous_class":
-      enterAnonymousClass(state, depth);
+      enterAnonymousClass(state, cursor, depth);
       return true;
     case "anonymous_function":
     case "arrow_function":

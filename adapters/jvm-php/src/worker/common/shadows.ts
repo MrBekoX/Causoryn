@@ -96,8 +96,23 @@ export interface NearerBinding {
   readonly candidates: Selection;
 }
 
+/** The extensions that may bind a call whose explicit receiver is one of some types (see `Shadows.extensionSupply`). */
+export interface ExtensionSupply {
+  /** The extensions of the request that apply to a receiver type and take the argument count. */
+  readonly candidates: readonly SymbolEntry[];
+  /** True when an extension of an import outside the request, or of the default imports, may apply and the worker does not hold it. */
+  readonly unseen: boolean;
+}
+
+/** True when a default-import extension of `name` takes `arity` arguments (`-1`: not countable, so any name of the list may). */
+function defaultExtension(name: string, arity: number): boolean {
+  const taken = DEFAULT_IMPORT_EXTENSIONS.get(name);
+  return taken !== undefined && (arity < 0 || taken === arity);
+}
+
 export class Shadows {
   private readonly nearerMemo = new Map<string, NearerBinding | null>();
+  private readonly supplyMemo = new Map<string, ExtensionSupply>();
   private readonly propertyMemo = new Map<string, boolean>();
   /** The extensions of one name, split by the receiver they apply to; built once per name. */
   private readonly extensionIndex = new Map<string, { readonly universal: SymbolEntry[]; readonly byType: Map<string, SymbolEntry[]>; readonly byLibrary: Map<string, SymbolEntry[]> }>();
@@ -130,9 +145,21 @@ export class Shadows {
   }
 
   private kotlinBinding(caller: SymbolEntry, name: string, arity: number, nearer: readonly SymbolEntry[]): NearerBinding | undefined {
-    const applicable = this.applicableExtensions(name, nearer).filter((extension) => this.index.accepts(extension.symbol, arity));
-    if (applicable.length > 0) return { kind: "extension", candidates: selectFirst(applicable) };
-    return DEFAULT_IMPORT_EXTENSIONS.get(name) === arity || this.comparableDefault(name, arity, nearer) || this.outsideImport(caller, name) ? { kind: "extension", candidates: selectFirst([]) } : undefined;
+    const { candidates, unseen } = this.extensionSupply(caller, name, arity, nearer);
+    return candidates.length > 0 || unseen ? { kind: "extension", candidates: selectFirst(candidates) } : undefined;
+  }
+
+  /**
+   * The extensions that may bind `name(...)` (`arity` arguments, written in `caller`) on a value of one of the `receivers` types, after the
+   * members of the type: the extensions of the request whose receiver is the type, a supertype of it, `Any` or a type parameter, and what
+   * the request does not hold (an extension an import outside it may bring, a default-import extension that takes the argument count).
+   */
+  extensionSupply(caller: SymbolEntry, name: string, arity: number, receivers: readonly SymbolEntry[]): ExtensionSupply {
+    const key = JSON.stringify([name, arity, caller.file.path, receivers.map(entryKey)]);
+    return this.remember(this.supplyMemo, key, () => ({
+      candidates: this.applicableExtensions(name, receivers).filter((extension) => this.index.accepts(extension.symbol, arity)),
+      unseen: defaultExtension(name, arity) || this.comparableDefault(name, arity, receivers) || this.outsideImport(caller, name),
+    }));
   }
 
   /** True when `name` with `arity` arguments is a default-import extension bounded by `Comparable` and one of `nearer` has `Comparable` among its supertypes. */
@@ -159,7 +186,7 @@ export class Shadows {
     const own = new Set(found.map(entryKey));
     if (this.index.callablesNamed(name).some((entry) => !own.has(entryKey(entry)) && this.index.accepts(entry.symbol, arity))) return true;
     if (this.index.extensionsNamed(name).length > 0 || this.index.propertiesNamed(name).length > 0) return true;
-    return DEFAULT_IMPORT_EXTENSIONS.get(name) === arity || this.outsideImport(caller, name);
+    return defaultExtension(name, arity) || this.outsideImport(caller, name);
   }
 
   /**

@@ -136,29 +136,48 @@ export class Hierarchy {
   private readonly collecting = new Set<string>();
 
   /**
-   * Java: the member types named `name` that the class or interface `outer` inherits from its supertypes (JLS 8.5): the non-private member
-   * types of the nearest supertypes that have one (a package-access one only within its package; the member types of an interface are
-   * public), and `open` when a supertype outside the request may declare one as well, which would hide or clash with these. The search
-   * never meets a member type that `outer` declares itself, which hides every inherited one (JLS 8.5).
+   * Java: the member types named `name` that the class or interface `outer` inherits (JLS 8.5), by membership along each path to a direct
+   * supertype: a supertype that declares a member type of the name has it as a member and the path ends there, whatever its access (a
+   * declaration hides every member type of the name the supertype would inherit); the type is inherited only when it is not private and, for
+   * package access, is in the package of `outer`. A supertype that declares none passes on the member types it inherits itself. `open` is
+   * true when a path reaches a supertype outside the request, which may declare one as well and so hide or clash with these. The search never
+   * meets a member type that `outer` declares itself, which hides every inherited one (JLS 8.5).
    */
   memberTypes(outer: SymbolEntry, name: string): { readonly found: readonly SymbolEntry[]; readonly open: boolean } {
     const key = entryKey(outer);
     if (this.collecting.has(key)) return { found: [], open: false };
     this.collecting.add(key);
     try {
-      const found: SymbolEntry[] = [];
+      const found = new Map<string, SymbolEntry>();
       const namespace = this.index.namespaceOf(outer);
-      for (const level of this.levels(outer, false)) {
-        for (const type of level) {
-          for (const member of this.index.lookupTypes(`${type.symbol.qualifiedName}.${name}`)) {
+      let open = false;
+      const seen = new Set<string>([key]);
+      const visit = (type: SymbolEntry, depth: number): void => {
+        // A chain longer than the heritage cap is not followed; what lies beyond it may declare the name, so the answer is open.
+        if (depth >= MAX_HERITAGE_HOPS) {
+          open = true;
+          return;
+        }
+        const supertypes = this.supertypesOf(type);
+        if (supertypes.unknownParent || supertypes.unknownInterface) open = true;
+        const direct = supertypes.parent === undefined ? supertypes.interfaces : [supertypes.parent, ...supertypes.interfaces];
+        for (const supertype of direct) {
+          if (seen.has(entryKey(supertype))) continue;
+          seen.add(entryKey(supertype));
+          const declared = this.index.lookupTypes(`${supertype.symbol.qualifiedName}.${name}`);
+          if (declared.length === 0) {
+            visit(supertype, depth + 1);
+            continue;
+          }
+          for (const member of declared) {
             const access = member.symbol.access;
             if (access === "private" || (access === "package" && this.index.namespaceOf(member) !== namespace)) continue;
-            found.push(member);
+            found.set(entryKey(member), member);
           }
         }
-        if (found.length > 0) break;
-      }
-      return { found, open: this.hasOpenChain(outer) };
+      };
+      visit(outer, 0);
+      return { found: [...found.values()], open };
     } finally {
       this.collecting.delete(key);
     }
@@ -534,10 +553,13 @@ export class Hierarchy {
     if (from === undefined || (access !== "private" && access !== "protected")) return true;
     const scope = this.index.enclosingTypes(from)[0];
     const declaring = member.symbol.parent === undefined ? undefined : this.index.entryOf(member.file.path, member.symbol.parent);
-    if (scope === undefined || declaring === undefined) return false;
+    if (declaring === undefined) return false;
+    const owner = declaring.symbol.trait === true ? (this.copyHolder(declaring, start) ?? declaring) : declaring;
+    // `use T { __construct as public; }` changes the visibility of the copy (manual, Traits, Changing Method Visibility): the adaptation is not read, so the access is not told.
+    if (declaring.symbol.trait === true && this.supertypesOf(owner).adapted) return true;
+    if (scope === undefined) return false;
     // Code in a trait runs in the class scope of the class that uses it, which the trait does not tell: the call site caps what depends on it.
     if (scope.symbol.trait === true) return true;
-    const owner = declaring.symbol.trait === true ? (this.copyHolder(declaring, start) ?? declaring) : declaring;
     if (access === "private") return entryKey(scope) === entryKey(owner);
     const related = (low: SymbolEntry, high: SymbolEntry): boolean => this.levels(low, true).some((level) => level.some((entry) => entryKey(entry) === entryKey(high)));
     return related(scope, owner) || related(owner, scope);

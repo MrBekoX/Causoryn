@@ -62,12 +62,12 @@ describe("Java: a parameter type with the same written name is the same type onl
     expect(javaLines(response, "CALLS")).toEqual(["p.Sub.go -> p.Sub.hi heuristic"]);
   });
 
-  it("control: the same type written in two ways is not shown to be one type, so the member is a rival", async () => {
+  it("the same type written in two ways (Key and Base.Key) is read to one entry in each scope, so the override is proven (JLS 6.5.5.2, 8.4.2)", async () => {
     const response = await java({
       "p/Base.java": "package p;\npublic class Base {\n  public static class Key {}\n  public void put(Key k) {}\n}\n",
       "p/Sub.java": "package p;\npublic class Sub extends Base {\n  public void put(Base.Key k) {}\n  void go() { put(null); }\n}\n",
     });
-    expect(javaLines(response, "CALLS").filter((line) => line.startsWith("p.Sub.go"))).toEqual(["p.Sub.go -> p.Sub.put heuristic"]);
+    expect(javaLines(response, "CALLS").filter((line) => line.startsWith("p.Sub.go"))).toEqual(["p.Sub.go -> p.Sub.put verified"]);
   });
 
   it("control: the same java.lang name, the same declared type, the same imported type and arrays keep the override", async () => {

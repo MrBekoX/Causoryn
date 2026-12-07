@@ -105,6 +105,13 @@ function scopeOf(state: PhpState, form: "call" | "construct", pending: Pending):
   return damaged;
 }
 
+/** What `$this` is in the innermost body that holds the call, when the declaration of the caller does not tell (see `CallSite.thisKind`). */
+function thisOf(state: PhpState): Pick<CallSite, "thisKind" | "anonymousBases"> {
+  const frame = state.thisFrames[state.thisFrames.length - 1];
+  if (frame === undefined || frame.kind === "object") return {};
+  return frame.kind === "anonymous" ? { thisKind: "anonymous", anonymousBases: frame.bases ?? [] } : { thisKind: frame.kind };
+}
+
 function push(state: PhpState, caller: string, node: TreeNodeLike, form: "call" | "construct", name: string, pending: Pending, arity: number, text: string): void {
   // A function that calls one target thousands of times adds one edge, but every call site is evidence
   // the response has to carry; the repeats beyond a bound are dropped and the file says so once.
@@ -130,6 +137,7 @@ function push(state: PhpState, caller: string, node: TreeNodeLike, form: "call" 
     at: node.startIndex,
     ...scopeOf(state, form, pending),
     ...(pending.relative === true ? { relative: true as const } : {}),
+    ...thisOf(state),
   };
   const index = state.callSites.push(site) - 1;
   const owner = currentNamedClass(state);

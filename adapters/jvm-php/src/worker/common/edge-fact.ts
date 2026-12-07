@@ -72,6 +72,10 @@ export const TRAIT_SCOPE_REASON =
 export const HIDDEN_RECEIVER_REASON =
   "the call is inside a declaration whose receiver the worker does not read (a context receiver, a local or anonymous extension function, or a class declared in an extension function or in the accessor of an extension property), and that receiver may bind the name before the enclosing type";
 
+/** Why a PHP call that names a class and a non-static method is capped when the `$this` of the code that makes it is not told. */
+export const THIS_OBJECT_REASON =
+  "the code that makes the call runs with a $this that its declaration does not tell (a closure that can be rebound, a method of a trait, an anonymous class with a supertype outside the request), and PHP accepts a non-static method called with :: only when $this is an instance of the named class";
+
 /** Why a PHP call that no accessible method matches goes to a magic method. */
 export const MAGIC_REASON = "a magic __call/__callStatic may receive the call";
 
@@ -131,5 +135,6 @@ export const DOUBT_REASONS = {
   internal: INTERNAL_REASON,
   sourceSet: SOURCE_SET_REASON,
   typeName: TYPE_NAME_REASON,
+  thisObject: THIS_OBJECT_REASON,
   unseen: UNSEEN_IMPORT_REASON,
 } as const;

@@ -87,12 +87,21 @@ function isContextCall(node: TreeNodeLike): boolean {
 /** Most annotations in front of a `context(...)` that are followed down. */
 const MAX_ANNOTATIONS = 64;
 
-/** True when `node` is annotations that end in a `context(...)` call: how the grammar reads `@A @B context(Ctx)` in front of a top-level declaration. */
+/**
+ * True when `node` is annotations that end in a `context(...)` call: how the grammar reads `@A @B context(Ctx)` in front of a declaration.
+ * With an argument list on the last annotation of the line (`@Suppress("x") context(Ctx)`) it reads the argument list and the context as
+ * one infix call, `("x") context (Ctx)`, which is the last part instead.
+ */
 function annotatedContext(node: TreeNodeLike): boolean {
   let current: TreeNodeLike | null = node;
   for (let hops = 0; current !== null && current.type === "annotated_expression" && hops < MAX_ANNOTATIONS; hops += 1) current = current.namedChild(current.namedChildCount - 1);
-  return current !== null && current.type === "call_expression" && isContextCall(current);
+  if (current === null) return false;
+  if (current.type === "infix_expression") return current.child(1)?.text === "context" && current.child(2)?.type === "parenthesized_expression";
+  return current.type === "call_expression" && isContextCall(current);
 }
+
+/** The nodes whose children are statements: a `context(...)` call in front of a local declaration stands in one of them. */
+const STATEMENT_LISTS: ReadonlySet<string> = new Set(["source_file", "block", "statements"]);
 
 /** True for an annotation whose argument list is `context(...)` (`@B context(Ctx)` in front of a class in a class body, where the grammar reads the context call as a constructor invocation of the annotation). */
 function isContextInvocation(node: TreeNodeLike): boolean {
@@ -130,8 +139,8 @@ function noteContext(state: KotlinState, cursor: TreeCursorLike, depth: number):
     if (type !== "line_comment" && type !== "block_comment") state.contextDepth = undefined;
   }
   const parent = state.kinds[depth - 1];
-  if (type === "call_expression" && parent === "source_file" && isContextCall(cursor.currentNode)) state.contextDepth = depth;
-  else if (type === "annotated_expression" && parent === "source_file" && annotatedContext(cursor.currentNode)) state.contextDepth = depth;
+  if (type === "call_expression" && parent !== undefined && STATEMENT_LISTS.has(parent) && isContextCall(cursor.currentNode)) state.contextDepth = depth;
+  else if (type === "annotated_expression" && parent !== undefined && STATEMENT_LISTS.has(parent) && annotatedContext(cursor.currentNode)) state.contextDepth = depth;
   else if (type === "constructor_invocation" && parent === "annotation" && state.kinds[depth - 2] === "modifiers" && CONTEXTUAL_DECLARATIONS.has(state.kinds[depth - 3] ?? "") && isContextInvocation(cursor.currentNode)) state.contextual.push(depth - 3);
   else if (type === "ERROR" && parent !== undefined && CLASS_BODIES.has(parent) && isContextRegion(cursor.currentNode)) state.contextDepth = depth;
   else if (type === "infix_expression" && readsContextDeclaration(cursor.currentNode)) {

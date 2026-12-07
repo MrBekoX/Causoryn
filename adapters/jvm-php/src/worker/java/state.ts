@@ -4,7 +4,7 @@
  * walk is over, from the records kept here.
  */
 import { CyclomaticCounter } from "../common/complexity.js";
-import type { CallReceiver, CallSite, HeritageDecl, ImportDecl, SymbolDecl } from "../types.js";
+import type { CallReceiver, CallSite, HeritageDecl, ImportDecl, SymbolDecl, TypeVariableDecl } from "../types.js";
 import { JAVA_DECISIONS } from "./complexity.js";
 import type { RouteAnnotation } from "./spring-routes.js";
 
@@ -19,8 +19,8 @@ export interface TypeScope {
   readonly chain: readonly TypeScope[];
   /** Fields by name; `undefined` is a field without a class type (primitive, array, `var`). */
   readonly fields: Map<string, string | undefined>;
-  /** The type variables the type declares, each with its erasure (the leftmost bound, `Object` when it has none; JLS 4.6). */
-  readonly typeVariables: ReadonlyMap<string, string>;
+  /** The type variables the type declares, each with its leftmost bound as written (`""` when it has none; JLS 4.4). */
+  readonly typeVariables: readonly TypeVariableDecl[];
 }
 
 /** A method or constructor body being walked: the variables a receiver may name. */

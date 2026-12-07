@@ -27,7 +27,7 @@ describe("Kotlin: a member extension is not an overload of a member of the same 
   it("a member and a member extension: the body of the extension binds the member of its receiver first", async () => {
     const response = await one("package p", "class A {", "    fun foo() {}", "}", "class K {", "    fun foo() {}", "    fun run() {", "        foo()", "    }", "    fun A.run() {", "        foo()", "    }", "}");
     expect(from(response, "Method:p.K.run")).toEqual(["Method:p.K.run -> Method:p.K.foo [verified]"]);
-    expect(from(response, "Method:p.K.A.run")).toEqual(["Method:p.K.A.run -> Method:p.A.foo [verified]"]);
+    expect(from(response, "Method:p.K.A;run")).toEqual(["Method:p.K.A;run -> Method:p.A.foo [verified]"]);
   });
 
   it("two member extensions of one name on different receivers keep their own receiver, in either order", async () => {
@@ -44,8 +44,8 @@ describe("Kotlin: a member extension is not an overload of a member of the same 
         ...order.flatMap((type) => [`    fun ${type}.run() {`, "        foo()", "    }"]),
         "}",
       );
-      expect(from(response, "Method:p.K.A.run")).toEqual(["Method:p.K.A.run -> Method:p.A.foo [verified]"]);
-      expect(from(response, "Method:p.K.B.run")).toEqual(["Method:p.K.B.run -> Function:p.foo [verified]"]);
+      expect(from(response, "Method:p.K.A;run")).toEqual(["Method:p.K.A;run -> Method:p.A.foo [verified]"]);
+      expect(from(response, "Method:p.K.B;run")).toEqual(["Method:p.K.B;run -> Function:p.foo [verified]"]);
     }
   });
 
@@ -66,7 +66,7 @@ describe("Kotlin: a member extension is not an overload of a member of the same 
       "}",
     );
     expect(from(response, "Method:p.Table.row")).toEqual(["Method:p.Table.row -> Method:p.Table.add [verified]"]);
-    expect(from(response, "Method:p.Table.Row.row")).toEqual(["Method:p.Table.Row.row -> Method:p.Row.add [verified]"]);
+    expect(from(response, "Method:p.Table.Row;row")).toEqual(["Method:p.Table.Row;row -> Method:p.Row.add [verified]"]);
   });
 
   it("a call on a value reaches the member, not the member extension of the same name, and the extension on its receiver", async () => {

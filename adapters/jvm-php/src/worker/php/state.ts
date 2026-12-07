@@ -36,6 +36,14 @@ export interface ClassFrame {
   readonly routePrefix: string | null;
   readonly providers: Set<string>;
   readonly candidates: TestCandidate[];
+  /** For an anonymous class: the supertypes it names (`extends`, `implements`), as written. */
+  readonly bases?: readonly string[];
+}
+
+/** What `$this` is in a function-like body the walk is inside (see `CallSite.thisKind`); `object` is the body of the declaration itself. */
+export interface ThisFrame {
+  readonly kind: "none" | "bindable" | "anonymous" | "object";
+  readonly bases?: readonly string[];
 }
 
 /** Declared types of the variables of a body; `null` marks a variable that has no usable declared type. */
@@ -99,6 +107,8 @@ export interface PhpState {
   readonly damaged: number[];
   /** Number of closures and arrow functions the walk is inside: their `$this` and class scope may be rebound. */
   closures: number;
+  /** The function-like bodies the walk is inside, innermost last. */
+  readonly thisFrames: ThisFrame[];
   /** The last doc comment and the depth of the comment node; it belongs to the next sibling. */
   pendingDoc: { readonly depth: number; readonly text: string } | undefined;
   bodyCount: number;
@@ -131,6 +141,7 @@ export function createState(file: SourceFile): PhpState {
     propertyFixes: [],
     anonymous: 0,
     closures: 0,
+    thisFrames: [],
     damaged: [],
     pendingDoc: undefined,
     bodyCount: 0,

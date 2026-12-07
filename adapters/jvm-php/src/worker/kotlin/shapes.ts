@@ -121,6 +121,49 @@ export function typeNameOf(node: TreeNodeLike | null | undefined): string | unde
   return undefined;
 }
 
+/** Most nesting of type arguments that is read into a parameter type; deeper types are unreadable. */
+const MAX_TYPE_DEPTH = 8;
+
+/**
+ * A type as it is compared in an overload: the dotted name, the type arguments in angle brackets (`Map<String,List<Int?>>`, with `in`/`out`
+ * before a projection and `*` for a star) and a `?` after a nullable type. `String?` is not `String` and `List<Int>` is not `List<String>`
+ * for the argument that selects a function (Kotlin specification, Types, Type nullability; Overload resolution, Determining function
+ * applicability), so both stay in the text. `undefined` for a type the worker does not read: a function type, `dynamic`, a definitely
+ * non-null type (`T & Any`), or a type with type arguments on a segment that is not the last (`Outer<A>.Inner`).
+ */
+export function typeTextOf(node: TreeNodeLike | null | undefined, depth: number = 0): string | undefined {
+  if (node === null || node === undefined || depth > MAX_TYPE_DEPTH) return undefined;
+  if (node.type === "nullable_type") {
+    const inner = typeTextOf(kidOfType(node, TYPE_WRAPPERS), depth);
+    return inner === undefined ? undefined : `${inner}?`;
+  }
+  if (node.type === "parenthesized_type") return typeTextOf(kidOfType(node, TYPE_WRAPPERS), depth);
+  if (node.type !== "user_type") return undefined;
+  const parts = kids(node, 64);
+  const lastIdentifier = parts.reduce((last, part, at) => (part.type === "identifier" ? at : last), -1);
+  const head = dottedText(node);
+  if (head === undefined) return undefined;
+  const argumentLists = parts.filter((part) => part.type === "type_arguments");
+  if (argumentLists.length === 0) return head;
+  const list = argumentLists[0];
+  if (argumentLists.length > 1 || list === undefined || parts.indexOf(list) < lastIdentifier) return undefined;
+  const written: string[] = [];
+  for (const projection of kids(list, 64)) {
+    if (projection.type !== "type_projection") continue;
+    const variance = kidOfType(projection, ["variance_modifier"], 4)?.text;
+    const inner = kidOfType(projection, TYPE_WRAPPERS, 8);
+    if (inner === undefined) {
+      if (!hasToken(projection, "*", 4)) return undefined;
+      written.push("*");
+      continue;
+    }
+    const text = typeTextOf(inner, depth + 1);
+    if (text === undefined) return undefined;
+    written.push(variance === undefined ? text : `${variance} ${text}`);
+  }
+  return written.length === 0 ? undefined : `${head}<${written.join(",")}>`;
+}
+
 /** The first child that is a type node. */
 export function typeKid(node: TreeNodeLike): TreeNodeLike | undefined {
   return kidOfType(node, TYPE_WRAPPERS, 24);

@@ -1,0 +1,170 @@
+/**
+ * Type identity of parameter types: two written types are the same type only when both are read, each in the scope that declares it, to the
+ * same type through a binding the worker models completely. Anything else is "maybe different", and a declaration whose parameter types
+ * are maybe different from the ones of another is a rival of it, never a replacement (JLS 8.4.2, 8.4.8.1; Kotlin specification, Overload
+ * resolution).
+ *
+ * - No spelling decides. A name is bound by the scope that declares it: a local class, a type variable, a member type declared or inherited,
+ *   a single-type or single-static import, a type of the package, an import on demand (JLS 6.4.1, 6.5.5.2, 7.5). A bound that is written
+ *   `Number` is `java.lang.Number` only when no declaration or import binds the name and the request is complete (JLS 7.5.5).
+ * - A Java type variable stands for its erasure, the erasure of its leftmost bound read in the scope of the declaration that has the
+ *   type variable (JLS 4.6): a method's own scope for a method, the scope around the class for a class. A member type that is nearer than
+ *   the type variable, or a type variable that is nearer than a member type, wins as javac's `Resolve.findType` has it: at each enclosing
+ *   class, a member type declared there beats the type variables of the class, the type variables beat the member types it inherits.
+ * - A Kotlin parameter type keeps its nullability and its type arguments (`String?` is not `String`, `List<Int>` is not `List<String>`;
+ *   Kotlin specification, Types).
+ */
+import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+import { isPlatformType } from "./platform-types.js";
+
+/** A parameter type that the outline could not read: it equals nothing, not even itself. */
+export const UNREADABLE_PARAMETER = "?";
+
+const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "short", "int", "long", "char", "float", "double"]);
+
+/** Most type variables followed from a bound to another (`<T extends U, U extends V>`); a cycle or a longer chain is unknown. */
+const MAX_BOUND_HOPS = 8;
+
+/** The written type split into its name and the number of array dims (`String[][]`). */
+function splitDims(written: string): { readonly base: string; readonly dims: number } {
+  let base = written;
+  let dims = 0;
+  while (base.endsWith("[]")) {
+    base = base.slice(0, -2);
+    dims += 1;
+  }
+  return { base, dims };
+}
+
+/**
+ * The name that an unbound simple name of a platform type stands for in Java: a type of `java.lang` is the type of that package (JLS 4.6,
+ * 7.3, 7.5.5). Only a request that is complete can say so: a file that was not analyzed may declare the name in the package.
+ */
+function canonical(index: SymbolIndex, resolved: { readonly name: string; readonly established: boolean }): string {
+  const platform = !resolved.established && !index.settings.incomplete && index.settings.language === "java" && isPlatformType("java", resolved.name);
+  return platform ? `java.lang.${resolved.name}` : resolved.name;
+}
+
+/**
+ * True when a name with no declaration or import binding it stands for itself: a name written in full (its first segment is a package),
+ * or one whose first segment is a type of the packages every file imports. A first segment that is a type name may come from an
+ * on-demand import outside the request (`Map` of `import c.*`), and two files with different imports then name two types (JLS 7.5.2).
+ */
+function standsForItself(index: SymbolIndex, name: string): boolean {
+  const separator = index.settings.separator;
+  const head = name.split(separator, 1)[0] ?? name;
+  if (name.includes(separator) && /^[a-z]/u.test(head)) return true;
+  return !index.settings.incomplete && isPlatformType(index.settings.language ?? "", head);
+}
+
+/** The type variable a name stands for where `from` reads it, with the declaration that has it; `undefined` when a type or nothing does. */
+interface BoundVariable {
+  readonly owner: SymbolEntry;
+  readonly bound: string;
+}
+
+/**
+ * The type variable that the simple name `name` stands for where `from` (a method, a constructor or a type) reads it, or `undefined` when a
+ * member type, a local class or no type variable does, or `"unknown"` when it cannot be told. The scopes, nearest first: the type variables
+ * of `from` (a method's, or a class's own in its header), then each enclosing class, where a member type it declares beats its type
+ * variables and its type variables beat the member types it inherits.
+ */
+function typeVariableAt(index: SymbolIndex, from: SymbolEntry, name: string): BoundVariable | "unknown" | undefined {
+  if (index.settings.language !== "java") return undefined;
+  const own = from.symbol.typeVariables?.find((variable) => variable.name === name);
+  if (index.declaresLocalType(from, name)) return own !== undefined || index.enclosingTypes(from).some((outer) => outer.symbol.typeVariables?.some((variable) => variable.name === name) === true) ? "unknown" : undefined;
+  if (own !== undefined) return { owner: from, bound: own.bound };
+  for (const outer of index.enclosingTypes(from)) {
+    if (index.lookupTypes(`${outer.symbol.qualifiedName}.${name}`).length > 0) return undefined;
+    const variable = outer.symbol.typeVariables?.find((candidate) => candidate.name === name);
+    if (variable !== undefined) return { owner: outer, bound: variable.bound };
+    const inherited = index.inheritedMemberTypes(outer, name);
+    if (inherited !== undefined && (inherited.found.length > 0 || inherited.open)) return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * What the name `base` (no dims) stands for where `from` reads it, as a string that is equal for the same type and for nothing else, or
+ * `undefined` when it may be two types: `T:` a type of the request, `I:` a type an import names, `N:` a type no declaration or import binds
+ * that stands for itself, `P:` a primitive.
+ */
+function identityOf(index: SymbolIndex, from: SymbolEntry, base: string, hops: number): string | undefined {
+  if (PRIMITIVES.has(base)) return `P:${base}`;
+  const variable = hops > MAX_BOUND_HOPS ? "unknown" : typeVariableAt(index, from, base);
+  if (variable === "unknown") return undefined;
+  // The erasure of a type variable is the erasure of its leftmost bound (JLS 4.6), read where the variable is declared: `Object` when it has none.
+  if (variable !== undefined) return identityOf(index, variable.owner, variable.bound === "" ? "java.lang.Object" : variable.bound, hops + 1);
+  const resolved = index.resolveTypeName(from, base);
+  if (resolved.open === true) return undefined;
+  if (resolved.kind === "inset") return resolved.byWildcard === true ? undefined : `T:${entryKey(resolved.entry)}`;
+  const name = canonical(index, resolved);
+  if (resolved.established) return `I:${name}`;
+  return standsForItself(index, name) ? `N:${name}` : undefined;
+}
+
+/** The identity of a written type with its array dims, or `undefined` when it may be two types. */
+function identityWithDims(index: SymbolIndex, from: SymbolEntry, written: string): string | undefined {
+  const { base, dims } = splitDims(written);
+  const identity = identityOf(index, from, base, 0);
+  return identity === undefined ? undefined : `${identity}${"[]".repeat(dims)}`;
+}
+
+/** A Kotlin parameter text read apart (see `typeTextOf` in the Kotlin outline): the name, whether it is nullable, and the type arguments as written. */
+interface KotlinType {
+  readonly name: string;
+  readonly nullable: boolean;
+  readonly arguments: readonly string[];
+}
+
+/** Splits `Map<String,List<Int?>>?` into its name, nullability and top-level type arguments, or `undefined` for a text it did not write. */
+function readKotlinType(text: string): KotlinType | undefined {
+  const nullable = text.endsWith("?");
+  const body = nullable ? text.slice(0, -1) : text;
+  const open = body.indexOf("<");
+  if (open < 0) return { name: body, nullable, arguments: [] };
+  if (!body.endsWith(">") || open === 0) return undefined;
+  const list: string[] = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let at = start; at < body.length - 1; at += 1) {
+    const char = body[at];
+    if (char === "<") depth += 1;
+    else if (char === ">") depth -= 1;
+    else if (char === "," && depth === 0) {
+      list.push(body.slice(start, at));
+      start = at + 1;
+    }
+  }
+  list.push(body.slice(start, body.length - 1));
+  return depth === 0 ? { name: body.slice(0, open), nullable, arguments: list } : undefined;
+}
+
+/** True when two type arguments are the same projection of provably the same type (`*` only equals `*`; `in` and `out` must agree). */
+function sameArgument(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): boolean {
+  if (first === "*" || second === "*") return first === second;
+  const variance = (text: string): string => (text.startsWith("out ") ? "out " : text.startsWith("in ") ? "in " : "");
+  const prefix = variance(first);
+  return prefix === variance(second) && sameKotlinType(index, left, first.slice(prefix.length), right, second.slice(prefix.length));
+}
+
+/** True when two Kotlin parameter types are provably the same: the same nullability, names that are provably one type, and type arguments that are pairwise the same. */
+function sameKotlinType(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): boolean {
+  const one = readKotlinType(first);
+  const other = readKotlinType(second);
+  if (one === undefined || other === undefined || one.nullable !== other.nullable || one.arguments.length !== other.arguments.length) return false;
+  const a = identityWithDims(index, left, one.name);
+  if (a === undefined || a !== identityWithDims(index, right, other.name)) return false;
+  return one.arguments.every((argument, at) => sameArgument(index, left, argument, right, other.arguments[at] as string));
+}
+
+/**
+ * True when two parameter types written in the declarations `left` and `right` are provably one type: both are read, in the scope of their
+ * own declaration, to the same type with the same array dims (see the header).
+ */
+export function sameParameterType(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): boolean {
+  if (first === UNREADABLE_PARAMETER || second === UNREADABLE_PARAMETER) return false;
+  if (index.settings.language === "kotlin") return sameKotlinType(index, left, first, right, second);
+  const a = identityWithDims(index, left, first);
+  return a !== undefined && a === identityWithDims(index, right, second);
+}

@@ -15,9 +15,10 @@ import { annotationsOf } from "./annotations.js";
 import { outerScopeOf } from "./calls.js";
 import { readHeritage } from "./heritage.js";
 import { receiverRouteScope, recordSpringRoutes, springContext } from "./routes.js";
+import { extensionSegment } from "../common/entries.js";
 import { declareVar, type KotlinState, type SymbolDraft, type TypeScope, type Vars } from "./state.js";
 import { annotationTest, maySpec } from "./tests.js";
-import { MAX_CHILDREN, hasToken, kidOfType, kids, looksLikeType, nameOf, spanOf, typeKid, typeNameOf } from "./shapes.js";
+import { MAX_CHILDREN, hasToken, kidOfType, kids, looksLikeType, nameOf, spanOf, typeKid, typeNameOf, typeTextOf } from "./shapes.js";
 
 /** Longest qualified name of an enclosing type that still gets nested declarations. */
 const MAX_NESTED_NAME_CHARS = 1_024;
@@ -28,6 +29,8 @@ const MAX_PARAMETERS = 512;
 interface ParameterInfo {
   readonly name: string;
   readonly type: string | undefined;
+  /** The type as compared in an overload, with its nullability and type arguments (`typeTextOf`); `undefined` for a `vararg` or a type that is not read. */
+  readonly text: string | undefined;
   readonly hasDefault: boolean;
   readonly vararg: boolean;
   /** A constructor parameter declared with `val` or `var`. */
@@ -57,6 +60,7 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
           entries.push({
             name,
             type: vararg ? undefined : typeNameOf(typeKid(part)),
+            text: vararg ? undefined : typeTextOf(typeKid(part)),
             // A `class_parameter` holds its default inside the node; a function `parameter` is followed by it.
             hasDefault: part.type === "class_parameter" && hasToken(part, "=", 24),
             vararg,
@@ -355,8 +359,9 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
   const receiver = receiverOf(node, nameNode);
   const { access } = modifiersOf(node);
   // A member extension is a symbol of its own: it has an extension receiver that comes before the dispatch receiver (Kotlin specification,
-  // Overload resolution, Receivers), so it is not an overload of a member or of a member extension on another type that has the same name.
-  const written = receiver === undefined ? name : `${receiver}.${name}`;
+  // Overload resolution, Receivers), so it is not an overload of a member or of a member extension on another type that has the same name; its
+  // qualified name has a separator that no member name can contain (`EXTENSION_SEPARATOR`).
+  const written = receiver === undefined ? name : extensionSegment(receiver, name);
   const qualified = owner !== undefined ? `${owner.qualified}.${written}` : qualify(state.namespace, written);
   const span = spanOf(node);
   const hasBody = kidOfType(node, ["function_body"], 64) !== undefined;
@@ -369,7 +374,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
       span,
       arity: parameters.arity,
       minArity: parameters.minArity,
-      parameters: parameters.entries.map((entry) => entry.type ?? "?"),
+      parameters: parameters.entries.map((entry) => entry.text ?? "?"),
       ...(parameters.variadic ? { variadic: true } : {}),
       ...optionalAccess(access),
       ...(receiver === undefined ? {} : { receiver, ...(receiver === "Any" || typeParameterNames(node).has(receiver) ? { receiverAny: true as const } : {}) }),
