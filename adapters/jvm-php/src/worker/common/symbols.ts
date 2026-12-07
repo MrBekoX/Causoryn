@@ -9,11 +9,13 @@ import { AnonymousScope } from "./anonymous-scope.js";
 import { buildTopLevelTable, findTopLevel, type TopLevelKind } from "./top-level-table.js";
 import { bindJavaName, walkMemberTypes } from "./java-names.js";
 import { arityAccepts, entryKey, type DeclaringTypes, type InheritedTypes, type SymbolEntry, type TypeResolution } from "./entries.js";
-import { FileTypeNames, memberTypesNamed, nestedTypeOf } from "./member-types.js";
-import { hiddenByMember } from "./local-hiding.js";
+import { FileTypeNames, MemberTypeOwners, memberTypesNamed } from "./member-types.js";
+import { bindTypeName } from "./type-binding.js";
+import { LocalHiding } from "./local-hiding.js";
 import { buildExtensionTable } from "./extension-table.js";
 import { buildImportScope, countBefore, importMarksOf, tableBefore, type FileScope, type MutableScope } from "./import-tables.js";
 import { AliasTables } from "./alias-tables.js";
+import { NamespaceTree, type NamespaceFiles } from "./namespace-tree.js";
 import { buildPropertyTables, type PropertyEntry, type PropertyTables } from "./property-tables.js";
 import { innermostLocalType, orderLocalTypes, type LocalRanges } from "./local-ranges.js";
 import { sourceSetSees } from "./source-sets.js";
@@ -91,9 +93,13 @@ export class SymbolIndex {
   private readonly namespaces = new Map<string, OutlineFile[]>();
   /** Every namespace of a file and each of its parents, so `hasNamespace` is one lookup. */
   private readonly namespacePrefixes = new Set<string>();
+  private namespaceTree: NamespaceTree | undefined;
   private readonly typeNames = new Map<string, TypeResolution>();
   /** Java: the member types a class inherits (set by the hierarchy, which this index cannot import). */
   private inheritedTypes: ((outer: SymbolEntry, name: string) => InheritedTypes) | undefined;
+  private mayInherit: ((outer: SymbolEntry) => boolean) | undefined;
+  private readonly localHiding = new LocalHiding(this);
+  private readonly memberOwners = new MemberTypeOwners(() => this.membersByOwner, (name) => this.foldName(name), () => this.settings.language);
   /** The local types of each file by simple name (key: file, then name); only a name that has one takes the slower path of `resolveTypeName`. */
   private readonly localTypes = new Map<string, SymbolEntry[]>();
   /** The same local types ordered by block, built for a key on its first question. */
@@ -409,6 +415,12 @@ export class SymbolIndex {
     return findTopLevel(this.topLevelByNamespace, (written) => this.foldName(written), namespace, name, kind);
   }
 
+  /** The files whose namespace is `namespace` or lies below it, at most `limit` (the case of the names is folded where the language ignores it). */
+  filesUnderNamespace(namespace: string, limit: number): NamespaceFiles {
+    this.namespaceTree ??= new NamespaceTree(() => this.files, (name) => this.foldName(name), this.settings.separator);
+    return this.namespaceTree.under(namespace, limit);
+  }
+
   /** True when some file declares `namespace` or a namespace below it. */
   hasNamespace(namespace: string): boolean {
     return this.namespacePrefixes.has(this.foldName(namespace));
@@ -524,8 +536,19 @@ export class SymbolIndex {
   }
 
   /** Registers the lookup of inherited member types (Java: JLS 8.5). */
-  useInheritedTypes(lookup: (outer: SymbolEntry, name: string) => InheritedTypes): void {
+  useInheritedTypes(lookup: (outer: SymbolEntry, name: string) => InheritedTypes, mayInherit: (outer: SymbolEntry) => boolean): void {
     this.inheritedTypes = lookup;
+    this.mayInherit = mayInherit;
+  }
+
+  /** True when the class or interface `outer` may inherit member types (Java): it names a supertype, or is an enum. Nothing else can make `inheritedMemberTypes` answer. */
+  mayInheritMemberTypes(outer: SymbolEntry): boolean {
+    return this.settings.language === "java" && (this.mayInherit?.(outer) ?? false);
+  }
+
+  /** The qualified names of the types that declare a member type under the simple name `name`; undefined for a name that the reader cut or rewrote, which the table cannot answer. */
+  memberTypeOwners(name: string): readonly string[] | undefined {
+    return this.memberOwners.of(name);
   }
 
   /** Registers the test of a closed supertype graph (Java anonymous bodies). */
@@ -607,7 +630,7 @@ export class SymbolIndex {
     const key = `${from.file.path}\u0000${from.symbol.parent ?? ""}\u0000${from.symbol.namespace ?? ""}\u0000${String(from.symbol.block ?? 0)}\u0000${String(imports)}\u0000${own}\u0000${inside ? "inside" : "header"}\u0000${written}`;
     const known = this.typeNames.get(key);
     if (known !== undefined) return known;
-    const bound = this.settings.language === "java" ? bindJavaName(this, from, written, at, inside) : this.bindTypeName(from, written, at);
+    const bound = this.settings.language === "java" ? bindJavaName(this, from, written, at, inside) : bindTypeName(this, from, written, at);
     // An import that was not read may bind the name before the package and the imports on demand do: a top-level type found that way is not proven.
     const resolved: TypeResolution = bound.kind === "inset" && bound.open !== true && bound.entry.symbol.parent === undefined && this.outlines.get(from.file.path)?.unreadableImport === true ? { ...bound, open: true } : bound;
     if (this.typeNames.size >= MAX_TYPE_NAME_CACHE) this.typeNames.clear();
@@ -629,8 +652,9 @@ export class SymbolIndex {
     if (found?.kind !== "inset") return undefined;
     const tail = written.trim().slice(head.length);
     if (this.settings.language === "java") return walkMemberTypes(this, from, found, tail === "" ? [] : tail.slice(1).split("."));
-    const resolved: TypeResolution | undefined = tail === "" ? found : this.typeAt(`${found.entry.symbol.qualifiedName}${tail}`, from);
-    return resolved !== undefined && found.open === true ? { ...resolved, open: true } : resolved;
+    // The head is the local class: the rest is read in it, and a rest that is not a nested type of it is a name that is not followed, never a farther head.
+    const resolved: TypeResolution = tail === "" ? found : (this.typeAt(`${found.entry.symbol.qualifiedName}${tail}`, from) ?? { kind: "external", name: `${found.entry.symbol.qualifiedName}${tail}`, established: false });
+    return resolved.kind === "inset" && found.open === true ? { ...resolved, open: true } : resolved;
   }
 
   /** The local type `head` stands for where `from` reads it at `at` (`open` when a supertype outside the request may declare a member type that hides it). */
@@ -653,7 +677,7 @@ export class SymbolIndex {
   }
 
   private hiddenByMember(from: SymbolEntry, local: SymbolEntry, head: string, inside: boolean): "member" | "maybe" | undefined {
-    return hiddenByMember(this, from, local, head, inside);
+    return this.localHiding.hiddenBy(from, local, head, inside);
   }
 
   /**
@@ -665,59 +689,5 @@ export class SymbolIndex {
     if (from.symbol.visible !== undefined) return from.symbol.visible[0];
     for (const outer of this.enclosingTypes(from)) if (outer.symbol.visible !== undefined) return outer.symbol.visible[0];
     return undefined;
-  }
-
-  private bindTypeName(from: SymbolEntry, written: string, at?: number): TypeResolution {
-    const separator = this.settings.separator;
-    const name = written.trim();
-    if (name.startsWith(separator)) {
-      const absolute = name.slice(1);
-      return this.typeAt(absolute, from) ?? { kind: "external", name: absolute, established: false };
-    }
-    const head = name.split(separator, 1)[0] ?? name;
-    const tail = name.slice(head.length);
-    // The member types of the enclosing classes, innermost first (Kotlin: the nested classifiers a class declares; PHP has none).
-    for (const outer of this.enclosingTypes(from)) {
-      const nested = nestedTypeOf(this, outer, name, from);
-      if (nested !== undefined) return nested;
-      // A type alias declared in the body of a type is a classifier of that type's scope: it shadows the classes of the package and the imports, and stands for a type that is not followed.
-      if (this.declaresNestedAlias(outer.symbol.qualifiedName, head)) return { kind: "external", name: `${outer.symbol.qualifiedName}.${name}`, established: false };
-      // The nested classifiers of the companion object of a class are in the classifier scope of the class body, after its own and before the package (Kotlin specification, Declarations: Companion objects; Scopes and identifiers: Linked scopes).
-      const companion = this.companionOf(outer);
-      if (companion === undefined) continue;
-      const inCompanion = nestedTypeOf(this, companion, name, from);
-      if (inCompanion !== undefined) return inCompanion;
-      if (this.declaresNestedAlias(companion.symbol.qualifiedName, head)) return { kind: "external", name: `${companion.symbol.qualifiedName}.${name}`, established: false };
-    }
-    return this.bindOutside(from, name, head, tail, at);
-  }
-
-  /** The rest of `bindTypeName`: what a name stands for when no enclosing class has a member type of it. */
-  private bindOutside(from: SymbolEntry, name: string, head: string, tail: string, at: number | undefined): TypeResolution {
-    const separator = this.settings.separator;
-    const scope = this.scopeOf(from.file.path, from.symbol.block, at);
-    let external: TypeResolution | undefined;
-    for (const decl of scope.explicit.get(this.foldName(head)) ?? []) {
-      const resolved = this.typeAt(`${decl.target}${tail}`, from);
-      if (resolved !== undefined) return resolved;
-      external ??= { kind: "external", name: `${decl.target}${tail}`, established: true };
-    }
-    // An explicit import binds the name whether or not the request declares its target, and it shadows the namespace and the wildcard imports (JLS 6.4.1; PHP manual, Name resolution rules).
-    if (external !== undefined) return external;
-    const sameNamespace = this.typeAt(this.join(this.namespaceOf(from), name), from);
-    if (sameNamespace !== undefined) return sameNamespace;
-    // A type alias is a classifier of its package: it comes before the star imports, and it stands for a type the worker does not follow (Kotlin specification, Packages and imports).
-    if (this.declaresTypeAlias(this.namespaceOf(from), head)) return { kind: "external", name: this.join(this.namespaceOf(from), name), established: false };
-    const aliasImport = scope.wildcards.find((decl) => this.declaresTypeAlias(decl.target, head));
-    if (aliasImport !== undefined) return { kind: "external", name: this.join(aliasImport.target, name), established: false };
-    for (const decl of scope.wildcards) {
-      const resolved = this.typeAt(`${decl.target}${separator}${name}`, from);
-      if (resolved?.kind === "inset") return { ...resolved, byWildcard: true };
-    }
-    if (separator === ".") {
-      const qualified = this.typeAt(name, from);
-      if (qualified !== undefined) return qualified;
-    }
-    return external ?? { kind: "external", name, established: false };
   }
 }

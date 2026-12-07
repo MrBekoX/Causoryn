@@ -18,6 +18,9 @@ function fileRef(file: OutlineFile): { readonly kind: "File"; readonly qualified
 /** Most names that a namespace import lists as the candidates of one file. */
 const MAX_LISTED_NAMES = 16;
 
+/** Most files that one PHP namespace import links (the namespace and the ones below it). */
+const MAX_NAMESPACE_IMPORT_FILES = 256;
+
 function parentOf(index: SymbolIndex, target: string): string {
   const cut = target.lastIndexOf(index.settings.separator);
   return cut < 0 ? "" : target.slice(0, cut);
@@ -79,17 +82,34 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
    * The files of the namespace that declare a name that the importing file refers to: one heuristic edge each (an on-demand import does not say which file a simple name
    * comes from). A language that keeps no referenced names (PHP) links every file that declares a top-level name of the namespace, naming the first ones.
    */
-  const linkNamespace = (namespace: string, anyName: boolean): void => {
+  const linkFiles = (candidates: readonly OutlineFile[], anyName: boolean): number => {
     const referenced = referencedNames();
-    for (const candidate of index.filesOfNamespace(namespace)) {
-      if (builder.isStopped) return;
+    let linked = 0;
+    for (const candidate of candidates) {
+      if (builder.isStopped) return linked;
       const names = candidate.symbols
         .filter((symbol) => symbol.parent === undefined && (anyName || referenced.has(symbol.name) || referenced.has(referenceKey(symbol.name))))
         .map((symbol) => symbol.name)
         .slice(0, MAX_LISTED_NAMES);
       if (names.length === 0) continue;
       link(candidate, "heuristic", "the file declares a name the importing file refers to", [...new Set(names)].sort());
+      linked += 1;
     }
+    return linked;
+  };
+  const linkNamespace = (namespace: string): void => {
+    linkFiles(index.filesOfNamespace(namespace), false);
+  };
+  /**
+   * PHP: the files of a namespace and of the namespaces below it, found with the case of the names folded. `use Lib;` followed by `Lib\Sub\K` names a class of a namespace
+   * below `Lib`, so a namespace that only has sub-namespaces is a namespace of the request too. The rule is the on-demand one: one heuristic edge to each file that declares a name
+   * (a namespace does not say which file a name comes from), at most `MAX_NAMESPACE_IMPORT_FILES`, and a warning when more files lie in the tree. A tree in which no file
+   * declares a name gets the external edge, so the import is never silent.
+   */
+  const linkNamespaceTree = (target: string): void => {
+    const tree = index.filesUnderNamespace(target, MAX_NAMESPACE_IMPORT_FILES);
+    if (linkFiles(tree.files, true) === 0) external(target, "heuristic", "the namespace is part of the request but no file of it declares a name");
+    if (tree.truncated) builder.addFactWarning(`${file.path}: import ${boundedName(target)} names a namespace of more than ${MAX_NAMESPACE_IMPORT_FILES} files; the later ones got no IMPORTS edge`);
   };
 
   switch (decl.form) {
@@ -121,7 +141,7 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
       // PHP: `use A\B;` imports a namespace as well as a class, and `B\C` then names a class of that namespace (manual, Namespaces, Aliasing/Importing). A namespace of the
       // request is imported the way an on-demand import is: the files that declare a name the importing file refers to are linked, heuristically, and nothing is not found.
       if (index.settings.foldNames === true && decl.importKind === undefined && index.hasNamespace(decl.target)) {
-        linkNamespace(decl.target, true);
+        linkNamespaceTree(decl.target);
         return;
       }
       if (owner !== "" && index.hasNamespace(owner)) {
@@ -154,7 +174,7 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
         external(`${decl.target}${index.settings.separator}*`, "heuristic", "the imported package is not part of the request");
         return;
       }
-      linkNamespace(decl.target, false);
+      linkNamespace(decl.target);
       return;
     }
   }

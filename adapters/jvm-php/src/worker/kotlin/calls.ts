@@ -460,21 +460,53 @@ export function settleReceiver(pending: PendingCall): CallReceiver {
   }
 }
 
-/** The companion of the type a receiver names, when the file declares both: `Holder.make()` calls `Holder.Companion.make`. */
-function throughCompanion(state: KotlinState, pending: PendingCall, typeName: string): string | undefined {
-  const lookupCompanion = (qualified: string): string | undefined => {
+/** The classifiers a file declares, which tell whether a name that a call writes stands for one of them (see `throughCompanion`). */
+interface Classifiers {
+  /** The qualified names of the classes, interfaces and objects the file declares (local ones excluded). */
+  readonly declared: ReadonlySet<string>;
+  /** The source ranges in which each local class or object of the file is in scope, by simple name. */
+  readonly locals: ReadonlyMap<string, readonly (readonly [number, number])[]>;
+}
+
+function classifiersOf(state: KotlinState): Classifiers {
+  const declared = new Set<string>();
+  const locals = new Map<string, (readonly [number, number])[]>();
+  for (const { decl } of state.symbols) {
+    if (decl.kind !== "Class" && decl.kind !== "Interface") continue;
+    if (decl.visible === undefined) declared.add(decl.qualifiedName);
+    else locals.set(decl.name, [...(locals.get(decl.name) ?? []), decl.visible]);
+  }
+  return { declared, locals };
+}
+
+/**
+ * The companion of the type a receiver names, when the file declares both: `Holder.make()` calls `Holder.Companion.make`. The name is bound as Kotlin binds it: the head
+ * is the classifier of the nearest scope that declares one of that name, a local class, then the nested classifiers of each enclosing class and of its companion object
+ * from the innermost out, then the package (Kotlin specification, Scopes and identifiers: Linked scopes; Declarations: Companion objects). The companion object that the call goes
+ * through is the one of the classifier that scope declares; a nearer classifier that has no companion object keeps the written name, which the resolver binds to it. The
+ * class of the package is never taken for a name that a nearer scope declares.
+ */
+function throughCompanion(state: KotlinState, pending: PendingCall, typeName: string, classifiers: Classifiers): string | undefined {
+  const head = typeName.split(".", 1)[0] ?? typeName;
+  const companionOf = (qualified: string): string | undefined => {
     const companion = state.companions.get(qualified);
     return companion === undefined ? undefined : `${typeName}.${companion}`;
   };
+  // A local class (or object) is the nearest classifier of its name wherever its block is read; it has no companion object.
+  const at = pending.site.at;
+  if (at !== undefined && classifiers.locals.get(head)?.some(([start, end]) => start <= at && at < end) === true) return typeName;
   let type = pending.type;
   for (let hops = 0; type !== undefined && hops < MAX_TYPE_HOPS; hops += 1) {
-    const found = lookupCompanion(`${type.qualified}.${typeName}`);
-    if (found !== undefined) return found;
+    const holder = type.qualified;
+    const companion = state.companions.get(holder);
+    const inCompanion = companion === undefined ? undefined : `${holder}.${companion}`;
+    if (classifiers.declared.has(`${holder}.${head}`) || state.nestedTypeAliases.has(`${holder}\u0000${head}`)) return companionOf(`${holder}.${typeName}`) ?? typeName;
+    if (inCompanion !== undefined && (classifiers.declared.has(`${inCompanion}.${head}`) || state.nestedTypeAliases.has(`${inCompanion}\u0000${head}`))) return companionOf(`${inCompanion}.${typeName}`) ?? typeName;
     type = type.outer;
   }
   // Types nested deeper than the search goes are not read: a companion of the name may be there, so the receiver is not known.
   if (type !== undefined) return undefined;
-  return lookupCompanion(state.namespace === "" ? typeName : `${state.namespace}.${typeName}`) ?? typeName;
+  return companionOf(state.namespace === "" ? typeName : `${state.namespace}.${typeName}`) ?? typeName;
 }
 
 /**
@@ -489,10 +521,11 @@ export function settleCalls(state: KotlinState): CallSite[] {
     if (decl.kind === "Function") functions.add(decl.name);
     else if (decl.kind === "Class" || decl.kind === "Interface") types.add(decl.name);
   }
+  const classifiers = classifiersOf(state);
   return state.calls.map((pending) => {
     let receiver = settleReceiver(pending);
     if (receiver.kind === "type") {
-      const through = throughCompanion(state, pending, receiver.typeName);
+      const through = throughCompanion(state, pending, receiver.typeName, classifiers);
       receiver = through === undefined ? { kind: "unknown" } : { kind: "type", typeName: through };
     }
     const site = pending.site;

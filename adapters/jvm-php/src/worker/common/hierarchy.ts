@@ -147,7 +147,10 @@ export class Hierarchy {
   constructor(private readonly index: SymbolIndex) {
     this.ordered = new OrderedSearch((entry) => this.supertypesOf(entry));
     this.access = new MemberAccess(index, (entry) => this.supertypesOf(entry).traits);
-    index.useInheritedTypes((outer, name) => this.memberTypes(outer, name));
+    index.useInheritedTypes(
+      (outer, name) => this.memberTypes(outer, name),
+      (outer) => (outer.symbol.isEnum === true && this.index.settings.language === "java") || this.heritageOf(outer.file, outer.symbol.qualifiedName).length > 0,
+    );
     index.useClosedGraph((entry) => !this.hasOpenChain(entry));
   }
 
@@ -322,10 +325,22 @@ export class Hierarchy {
     return this.hasExternal(entry) || supertypes.cut || supertypes.unknownParent || supertypes.unknownInterface || supertypes.unknownTrait || entry.symbol.membersCut === true || this.unprovenBinding(entry);
   }
 
-  /** The scan of `hasOpenChain`, shared with the type that `start` extends when that type has the only supertype in the request: its answer holds for `start` unless `start` itself opens or the scan would pass the cap. */
+  /**
+   * The answer of a scan over the graph of `start` that is composed of the graphs of its supertypes (see `SupertypeLevels.composition`), without walking them again: the scan
+   * answers true when `start` itself does (`own`), when a supertype's scan does, or when it would pass `MAX_OPEN_CHAIN_SCAN` types. The union of the graphs is at least as large as the
+   * largest and at most as large as the sum of the sizes, so the cap is known to be passed or not passed from those; between the two the union is counted by the scan itself (undefined).
+   */
+  private composedScan(start: SymbolEntry, own: boolean, ask: (parent: SymbolEntry) => boolean): boolean | undefined {
+    const composed = this.graphs.composition(start);
+    if (composed === undefined) return undefined;
+    if (own || composed.parents.some(ask) || composed.largest + 1 > MAX_OPEN_CHAIN_SCAN) return true;
+    return composed.bound > MAX_OPEN_CHAIN_SCAN ? undefined : false;
+  }
+
+  /** The scan of `hasOpenChain`: the answers of the supertypes' graphs, shared by every type that has them, and the type itself, or the walk of the graph when it is not composed. */
   private scansOpen(start: SymbolEntry): boolean {
-    const shared = this.graphs.sharedParent(start);
-    if (shared !== undefined) return this.opensAt(start) || this.graphs.sizeOf(shared.levels) + 1 > MAX_OPEN_CHAIN_SCAN || this.hasOpenChain(shared.parent);
+    const composed = this.composedScan(start, this.opensAt(start), (parent) => this.hasOpenChain(parent));
+    if (composed !== undefined) return composed;
     if (this.graphs.isCut(start, true)) return true;
     let scanned = 0;
     for (const level of this.levels(start, true)) {
@@ -380,10 +395,10 @@ export class Hierarchy {
     return chain;
   }
 
-  /** The scan of `hasAdaptation`, shared with the type that `start` extends the way `scansOpen` is. */
+  /** The scan of `hasAdaptation`, composed from the supertypes' answers the way `scansOpen` is. */
   private scansAdapted(start: SymbolEntry): boolean {
-    const shared = this.graphs.sharedParent(start);
-    if (shared !== undefined) return this.supertypesOf(start).adapted || this.graphs.sizeOf(shared.levels) + 1 > MAX_OPEN_CHAIN_SCAN || this.hasAdaptation(shared.parent);
+    const composed = this.composedScan(start, this.supertypesOf(start).adapted, (parent) => this.hasAdaptation(parent));
+    if (composed !== undefined) return composed;
     let scanned = 0;
     for (const level of this.levels(start, true)) {
       for (const entry of level) {
@@ -529,9 +544,12 @@ export class Hierarchy {
    * the name is walked, so a name that few types declare costs few steps, however many subclasses ask, and a class that shares its supertype's graph does not walk it.
    */
   private graphDeclarers(start: SymbolEntry, includeSelf: boolean, name: string | undefined): readonly SymbolEntry[] {
-    const graph = this.levels(start, includeSelf);
-    if (name === undefined) return graph.flat();
+    if (name === undefined) return this.levels(start, includeSelf).flat();
     const declaring = this.index.typesDeclaring(name);
+    // A graph composed of the graphs of the supertypes is not built to be measured: its size is at most the sum of theirs, and a name that fewer types declare is asked of `contains`.
+    const bound = this.graphs.composition(start)?.bound;
+    if (bound !== undefined && declaring.list.length < bound) return declaring.list.filter((_type, at) => this.graphs.contains(start, includeSelf, declaring.ids[at] as string));
+    const graph = this.levels(start, includeSelf);
     if (declaring.list.length < this.graphs.sizeOf(graph)) return declaring.list.filter((_type, at) => this.graphs.contains(start, includeSelf, declaring.ids[at] as string));
     return graph.flat().filter((type) => declaring.keys.has(entryKey(type)));
   }

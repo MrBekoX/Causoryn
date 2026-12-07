@@ -32,7 +32,7 @@ import { ScopeCaps, boundByDoubt, boundByScope, type Bound, type Inset, type Tar
 import { compareEntries } from "./lookup-order.js";
 import { unseenFunctionImport, unseenStarImport } from "./unseen-imports.js";
 import { KOTLIN_STATIC_MEMBERS, ReceiverScope, type Receiver } from "./receivers.js";
-import { sameSignature } from "./overloads.js";
+import { sameSignature, universalMember } from "./overloads.js";
 import { magicMethod } from "./php-magic.js";
 import { NO_CONSTRUCTOR_REASON, judgeCall, judgeConstruct } from "./runtime-validity.js";
 import { Rivals } from "./rivals.js";
@@ -609,6 +609,10 @@ export class CallResolver {
 
   /** The rungs below the members: explicit and static imports, the namespace of the caller, wildcard imports and the global namespace. Reached only when no receiver has an accessible member of the name. */
   private resolveByRung(caller: SymbolEntry, site: CallSite, receivers: readonly Receiver[]): Target {
+    // A method that every type has without declaring it (Java `Object`, Kotlin `Any`) is a member of the type around the call, and a member binds before every rung below: the
+    // import of a function of that name is not the callee (JLS 6.4.1, 15.12.1; Kotlin specification, Overload resolution). The members are not nodes, so the call is not proven.
+    const language = this.index.settings.language ?? "";
+    if (receivers.some((receiver) => receiver.kind !== "static" && universalMember(language, receiver.type.symbol.kind, site.name, site.arity))) return unresolved(site, IMPLICIT_NODE);
     // Every rung below is reached only because no enclosing type has the member; that proof is missing when a supertype is unknown.
     const open = receivers.some((receiver) => this.hierarchy.hasOpenChain(receiver.type));
     const scope = this.index.scopeOf(caller.file.path, caller.symbol.block, site.at);

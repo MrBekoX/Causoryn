@@ -26,6 +26,9 @@ const OBJECT_SIGNATURES: ReadonlyMap<string, readonly (readonly string[])[]> = n
   ["wait", [[], ["long"], ["long", "int"]]],
 ]);
 
+/** The methods of `java.lang.Object` that are protected: members of a class, and no members of an interface (JLS 9.2). */
+const PROTECTED_OBJECT_METHODS: ReadonlySet<string> = new Set(["clone", "finalize"]);
+
 /**
  * The members of `kotlin.Any` (Kotlin specification, Built-in types; https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/ lists
  * `equals`, `hashCode` and `toString`), as lists of parameter types. A record has no more: `java.lang.Record` declares `equals`,
@@ -36,6 +39,20 @@ const ANY_SIGNATURES: ReadonlyMap<string, readonly (readonly string[])[]> = new 
   ["hashCode", [[]]],
   ["toString", [[]]],
 ]);
+
+/**
+ * True when the language gives every type a member named `name` that takes `arity` arguments without a declaration (`arity` below zero: any number): the methods of `Object` in
+ * Java (JLS 4.3.2, 8.2: every class has them as members; JLS 9.2: an interface has the public ones, and the protected `clone` and `finalize` are no members of an interface),
+ * the members of `Any` in Kotlin. A member of the name shadows what an import supplies under it (JLS 6.4.1, 15.12.1; Kotlin specification, Overload resolution: a member of
+ * an implicit receiver binds before a top-level function), so a call that finds no declaration of the name in the type is not a call of the import. PHP has no universal
+ * root class: a class has only the members it declares, inherits or takes from a trait.
+ */
+export function universalMember(language: string, kind: SymbolDecl["kind"], name: string, arity: number): boolean {
+  const signatures = (language === "java" ? OBJECT_SIGNATURES : language === "kotlin" ? ANY_SIGNATURES : undefined)?.get(name);
+  if (signatures === undefined) return false;
+  if (language === "java" && kind === "Interface" && PROTECTED_OBJECT_METHODS.has(name)) return false;
+  return arity < 0 || signatures.some((types) => types.length === arity);
+}
 
 /**
  * True when both declarations have readable parameter lists whose types are provably the same, so one overrides or redeclares the

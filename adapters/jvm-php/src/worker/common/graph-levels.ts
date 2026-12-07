@@ -18,12 +18,21 @@ const MAX_LEVEL_CELLS = 2_000_000;
 
 const NUL = "\u0000";
 
+/** The supertypes whose graphs a type's graph is composed of (see `SupertypeLevels.composition`). */
+export interface Composition {
+  readonly parents: readonly SymbolEntry[];
+  readonly largest: number;
+  readonly bound: number;
+}
+
 export class SupertypeLevels {
   private reachable = new Map<string, SymbolEntry[][]>();
   /** The graphs of `reachable` that the hop cap cut (a type at the last hop still had supertypes in the request). */
   private cut = new Set<string>();
   /** The keys of the types of a graph that includes its start, by start; built when a subclass asks whether it is part of that graph. */
   private keySets = new Map<string, ReadonlySet<string>>();
+  /** What `composition` answered, by start (`null`: no composition), so the questions about one type that follow each other cost one lookup. */
+  private compositions = new Map<string, Composition | null>();
   private cells = 0;
 
   /** `insetOf` gives the supertypes in the request of a type. */
@@ -51,16 +60,44 @@ export class SupertypeLevels {
   }
 
   /**
-   * The supertype whose graph `start` shares, when the type has exactly one supertype in the request, that graph was built whole (not cut, and no longer than the hop cap lets
-   * `start` reach), and `start` is not part of it (an inheritance cycle). `levels` is that graph's levels with its own type first.
+   * The supertypes whose graphs `start` is composed of: the graph of `start` is `start` itself in front of the graphs of its supertypes in the request (the class it extends, the
+   * traits it uses, the interfaces it implements), each kept once for the supertype and shared by every type that has it, so a subclass that adds a trait or an interface of its own
+   * costs the size of its own list and never builds, sorts or walks the graph of its parent again. There is no composition when a supertype's graph was cut by the hop cap or
+   * is as long as the cap lets `start` reach, or when `start` is part of one (an inheritance cycle): those graphs are built by a walk of their own (`levels`).
+   * `largest` is the size of the largest of the graphs, `bound` is the sum of the sizes plus `start` itself: the size of the union is at least `largest + 1` and at most `bound`.
    */
+  composition(start: SymbolEntry): Composition | undefined {
+    const startKey = entryKey(start);
+    const known = this.compositions.get(startKey);
+    if (known !== undefined) return known ?? undefined;
+    const found = this.compose(start, startKey);
+    this.compositions.set(startKey, found ?? null);
+    this.cells += 1;
+    return found;
+  }
+
+  private compose(start: SymbolEntry, startKey: string): Composition | undefined {
+    const inset = this.insetOf(start);
+    if (inset.length === 0) return undefined;
+    let largest = 0;
+    let bound = 1;
+    for (const parent of inset) {
+      if (entryKey(parent) === startKey) return undefined;
+      const levels = this.ownLevels(parent);
+      if (levels.length > MAX_HERITAGE_HOPS || this.cut.has(this.memoOf(parent, true)) || this.keysOf(parent, levels).has(startKey)) return undefined;
+      const size = this.sizeOf(levels);
+      largest = Math.max(largest, size);
+      bound += size;
+    }
+    return { parents: inset, largest, bound };
+  }
+
+  /** The supertype whose levels `start` shares: the only supertype in the request of a type whose graph is composed (see `composition`). */
   sharedParent(start: SymbolEntry): { readonly parent: SymbolEntry; readonly levels: SymbolEntry[][] } | undefined {
     const inset = this.insetOf(start);
     const parent = inset.length === 1 ? inset[0] : undefined;
-    if (parent === undefined || entryKey(parent) === entryKey(start)) return undefined;
-    const levels = this.ownLevels(parent);
-    if (levels.length > MAX_HERITAGE_HOPS || this.cut.has(this.memoOf(parent, true)) || this.keysOf(parent, levels).has(entryKey(start))) return undefined;
-    return { parent, levels };
+    if (parent === undefined || this.composition(start) === undefined) return undefined;
+    return { parent, levels: this.ownLevels(parent) };
   }
 
   /** The number of types in the graph that starts at `start`, itself included. */
@@ -69,12 +106,12 @@ export class SupertypeLevels {
   }
 
   /**
-   * Whether the type with key `key` is in the graph of `start` (`start` itself when `includeSelf`). A type that shares the graph of its supertype asks that graph's keys,
+   * Whether the type with key `key` is in the graph of `start` (`start` itself when `includeSelf`). A type whose graph is composed asks the key set of each supertype's graph,
    * built once for the supertype; any other graph is read from its levels.
    */
   contains(start: SymbolEntry, includeSelf: boolean, key: string): boolean {
-    const shared = this.sharedParent(start);
-    if (shared !== undefined) return (includeSelf && key === entryKey(start)) || this.keysOf(shared.parent, shared.levels).has(key);
+    const composed = this.composition(start);
+    if (composed !== undefined) return (includeSelf && key === entryKey(start)) || composed.parents.some((parent) => this.keysOf(parent, this.ownLevels(parent)).has(key));
     return this.levels(start, includeSelf).some((level) => level.some((entry) => entryKey(entry) === key));
   }
 
@@ -110,10 +147,11 @@ export class SupertypeLevels {
   }
 
   private makeRoom(): void {
-    if (this.reachable.size < MAX_LEVEL_MEMOS && this.cells < MAX_LEVEL_CELLS) return;
+    if (this.reachable.size < MAX_LEVEL_MEMOS && this.compositions.size < MAX_LEVEL_MEMOS && this.cells < MAX_LEVEL_CELLS) return;
     this.reachable = new Map();
     this.cut = new Set();
     this.keySets = new Map();
+    this.compositions = new Map();
     this.cells = 0;
   }
 

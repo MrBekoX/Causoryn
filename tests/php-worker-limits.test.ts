@@ -424,6 +424,44 @@ describe("php trait users and parent:: lookups of the reviewers' shapes (312 KB,
   }, 180_000);
 });
 
+describe("php thousands of subclasses that add a trait or an interface of their own to a class with a large trait graph (750 to 870 KB)", () => {
+  // The same 8,448 traits are used by one class, and 8,000 subclasses of it each use a trait of their own, implement an interface, or both, and call a method that the class
+  // declares. The graph of a subclass is its own type in front of the graphs of its supertypes, each kept once, so the cost does not grow with the size of the parent's graph
+  // for each subclass (the shape with a trait took 181 s). The calls are not proven: the graph is larger than the scan that proves a call reads.
+  const wide = 256;
+  const deep = 32;
+  const subclasses = 8000;
+  const source = (clause: string, body: string): string => {
+    const lines = ["<?php", "trait X {}", "interface I {}"];
+    for (let at = 0; at < wide; at += 1) {
+      lines.push(`trait T${String(at)} { use ${Array.from({ length: deep }, (_unused, inner) => `U${String(at)}_${String(inner)}`).join(", ")}; }`);
+      for (let inner = 0; inner < deep; inner += 1) lines.push(`trait U${String(at)}_${String(inner)} {}`);
+    }
+    lines.push(`class B { use ${Array.from({ length: wide }, (_unused, at) => `T${String(at)}`).join(", ")}; public function m() {} }`);
+    for (let at = 0; at < subclasses; at += 1) lines.push(`class C${String(at)} extends B${clause} { ${body}public function g() { $this->m(); } }`);
+    return `${lines.join("\n")}\n`;
+  };
+
+  it.each([
+    { label: "use a trait", clause: "", body: "use X; " },
+    { label: "implement an interface", clause: " implements I", body: "" },
+    { label: "use a trait and implement an interface", clause: " implements I", body: "use X; " },
+  ])("subclasses that $label: 15 s at most, and no call is proven", async ({ label, clause, body }) => {
+    const content = source(clause, body);
+    expect(content.length).toBeGreaterThan(650_000);
+    expect(content.length).toBeLessThan(900_000);
+    const run = await runGolden(requestLine(`subclasses-extra-${label.replace(/ /gu, "-")}`, "php", [{ path: "src/a.php", content }]));
+    process.stderr.write(`php 8000 subclasses that ${label}: ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB
+`);
+    expect(["ready", "partial"]).toContain(run.response.status);
+    const calls = run.response.edges.filter((edge) => edge.kind === "CALLS" && /^C\d+\.g$/u.test(edge.from.qualifiedName));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((edge) => edge.resolution === "verified")).toHaveLength(0);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(15);
+    expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
+  }, 240_000);
+});
+
 describe("php thousands of subclasses of a class that uses a large trait graph (702 KB)", () => {
   // 256 traits that each use 32 traits (8,448 traits) are used by one class, and 8,000 subclasses of it each call a method that the class declares. The graph of each subclass is
   // the graph of its one parent: it is built once, not once per subclass (it took 205 s and 857 MB for `$this->`; `parent::` was 80 s and 420 MB).

@@ -246,3 +246,37 @@ describe("java anonymous bodies that each create a local class declared before, 
     expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(depth === 36 ? 1 : 8);
   }, 180_000);
 });
+
+describe("java thousands of reads of local classes inside local classes nested 2,000 levels deep (about 290 KB)", () => {
+  // 6,000 local classes are declared in one method, and the innermost of 2,000 nested local classes creates each of them once. Whether a member type of the name hides a local
+  // class was asked of every class around the read, one by one, for every read: 44 s. Each class keeps jump pointers and the classes that declare a member type of a name are
+  // read from an index, so a read costs a logarithm of the depth.
+  const depth = 2000;
+  const reads = 6000;
+  const source = (): string => {
+    const declarations = Array.from({ length: reads }, (_, at) => `class K${String(at)} { K${String(at)}() {} }`).join(" ");
+    const open = Array.from({ length: depth }, (_, at) => `class L${String(at)} { void g() { `).join("");
+    const close = "} } ".repeat(depth);
+    const creations = Array.from({ length: reads }, (_, at) => `new K${String(at)}();`).join(" ");
+    return `package p; class A { void m() { ${declarations} ${open}${creations} ${close}} }
+`;
+  };
+
+  it("is about 290 KB of source", () => {
+    expect(Buffer.byteLength(source(), "utf8")).toBeGreaterThan(250_000);
+    expect(Buffer.byteLength(source(), "utf8")).toBeLessThan(330_000);
+  });
+
+  it("every read is proven, in 15 s at most through the production command line (about 3 s without its size flag)", async () => {
+    const started = performance.now();
+    const run = await runProductionWorker([{ path: "p/A.java", content: source() }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
+    const seconds = (performance.now() - started) / 1000;
+    expect(run.exitCode, run.stderr).toBe(0);
+    const response = run.responses[0] as unknown as Awaited<ReturnType<typeof analyzeOne>>;
+    console.info(`java local classes read at depth ${String(depth)}: ${String(reads)} reads, ${seconds.toFixed(2)} s`);
+    const calls = edges(response, "CALLS").filter((edge) => /\.K\d+\.K\d+$/u.test(edge.to.qualifiedName));
+    expect(calls).toHaveLength(reads);
+    expect(calls.filter((edge) => edge.resolution === "verified")).toHaveLength(reads);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(15);
+  }, 180_000);
+});
