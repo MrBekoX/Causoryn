@@ -8,7 +8,16 @@
  * path.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readlinkSync,
+  readSync,
+} from "node:fs";
 import path from "node:path";
 
 import {
@@ -85,23 +94,54 @@ function hashDescriptor(fd: number, bytes: number): string | null {
   return total === bytes ? hash.digest("hex") : null;
 }
 
-/** What one listing of a directory says about an entry: a plain file, or anything else (a link, a directory...). */
-type EntryKind = "file" | "other";
+/**
+ * What one listing of a directory says about an entry: a plain file, a link (also any Windows reparse
+ * point), anything else (a directory...), or "unlisted" when the directory could not be listed.
+ */
+type EntryKind = "file" | "link" | "other" | "unlisted";
+
+/** The listing of a directory: its entries, "denied" when it exists but may not be listed, or null when it cannot be read at all. */
+type Listing = ReadonlyMap<string, EntryKind> | "denied" | null;
 
 /**
- * The kind of every entry of `dir` from one directory listing, or `null` when it cannot be listed.
- * The kind comes from the listing itself, so no path is looked at before it is opened: a link (also
- * a Windows reparse point) is "other" and is therefore never opened.
+ * The kind of every entry of `dir` from one directory listing. The kind comes from the listing
+ * itself, so no path is looked at before it is opened. A directory that may be searched but not
+ * listed (EACCES, EPERM) is "denied": its files are then opened directly, one by one.
  */
-function listEntryKinds(dir: string): ReadonlyMap<string, EntryKind> | null {
+function listEntryKinds(dir: string): Listing {
   try {
     const kinds = new Map<string, EntryKind>();
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      kinds.set(entry.name, entry.isFile() && !entry.isSymbolicLink() ? "file" : "other");
+      kinds.set(entry.name, entry.isSymbolicLink() ? "link" : entry.isFile() ? "file" : "other");
     }
     return kinds;
-  } catch {
-    return null;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "EACCES" || code === "EPERM" ? "denied" : null;
+  }
+}
+
+function kindFromListing(listing: Listing, name: string): EntryKind | undefined {
+  if (listing === null) return undefined;
+  return listing === "denied" ? "unlisted" : listing.get(name);
+}
+
+/**
+ * Settles an entry the listing calls a link. Windows lists every reparse point as a link: a symlink
+ * or a junction, but also a data file that carries another tag (a deduplicated file, a cloud
+ * placeholder). `readlink` succeeds only for a real link (symlink or junction) and fails with EINVAL
+ * for the rest; it opens the entry itself, never its target, and returns the target as text that is
+ * discarded. A real link is never opened. An entry that is no link goes on to the open and the
+ * identity check after it, which decide what it is.
+ */
+function settleListedLink(filePath: string): FileProblem | null {
+  try {
+    readlinkSync(filePath);
+    return "not-regular";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EINVAL") return null;
+    return code === "ENOENT" ? "missing" : "not-regular";
   }
 }
 
@@ -123,9 +163,10 @@ function classifyOpenFailure(filePath: string, pin: TreeSitterAssetPin, error: u
 
 /**
  * Checks one pinned file through a single descriptor. `kind` is the entry kind from the directory
- * listing: a missing entry is reported as missing, and a link or another non-file is rejected
- * without being opened (an open would follow a link, on Windows also to a network share). Only a
- * plain file is opened (a link is not followed where the platform allows). The descriptor must be a
+ * listing: a missing entry is reported as missing, and a real link or another non-file is rejected
+ * without being opened (an open would follow a link, on Windows also to a network share). A plain
+ * file, a listed link that is no real link, and any file of a directory that could not be listed
+ * are opened (a link is not followed where the platform allows). The descriptor must be a
  * regular file; the path is then looked at once, after the open, and must still be that same file
  * (same device and file ID, not a link), and the descriptor must have exactly the pinned size. The
  * bytes are hashed from the descriptor, so a file swapped in after the open is never the one that
@@ -134,6 +175,10 @@ function classifyOpenFailure(filePath: string, pin: TreeSitterAssetPin, error: u
 function checkPinnedFile(filePath: string, pin: TreeSitterAssetPin, kind: EntryKind | undefined): FileProblem | null {
   if (kind === undefined) return "missing";
   if (kind === "other") return "not-regular";
+  if (kind === "link") {
+    const linkProblem = settleListedLink(filePath);
+    if (linkProblem !== null) return linkProblem;
+  }
   let fd: number;
   try {
     fd = openSync(filePath, NO_FOLLOW_READ_FLAGS);
@@ -181,17 +226,17 @@ function inspectRoot(rootDir: string, suffix: string): RootProblems {
   const shared: string[] = [];
   const bundleProblem = checkPresentFile(path.join(distDir, WORKER_BUNDLE_NAME));
   if (bundleProblem !== null) shared.push(describeProblem(WORKER_BUNDLE_NAME, bundleProblem, suffix));
-  const kinds = listEntryKinds(assetsDir);
+  const listing = listEntryKinds(assetsDir);
   const runtimeProblem = checkPinnedFile(
     path.join(assetsDir, "web-tree-sitter.wasm"),
     TREE_SITTER_ASSET_PINS["web-tree-sitter.wasm"],
-    kinds?.get("web-tree-sitter.wasm"),
+    kindFromListing(listing, "web-tree-sitter.wasm"),
   );
   if (runtimeProblem !== null) shared.push(describeProblem("web-tree-sitter.wasm", runtimeProblem, suffix));
   const grammar = {} as Record<BuiltInLanguageId, string | null>;
   for (const id of BUILT_IN_LANGUAGE_IDS) {
     const name = GRAMMAR_FILE[id];
-    const problem = checkPinnedFile(path.join(assetsDir, name), TREE_SITTER_ASSET_PINS[name], kinds?.get(name));
+    const problem = checkPinnedFile(path.join(assetsDir, name), TREE_SITTER_ASSET_PINS[name], kindFromListing(listing, name));
     grammar[id] = problem === null ? null : describeProblem(name, problem, suffix);
   }
   return { shared, grammar };
