@@ -147,11 +147,33 @@ export interface SymbolDecl {
    */
   readonly parameters?: readonly string[];
   /**
+   * The parameter names of a Kotlin function, in order. A call that names an argument is applicable only to a declaration that has a
+   * parameter of that name (Kotlin specification, Overload resolution, Determining function applicability for a specific call), so two
+   * declarations with the same parameter types and other names are not one signature for such a call.
+   */
+  readonly parameterNames?: readonly string[];
+  /** The number of type parameters a Kotlin function declares: a call with explicit type arguments is applicable only to a function with that many (spec, Overload resolution). */
+  readonly typeParameters?: number;
+  /**
    * The type variables that a Java generic method, constructor or class declares, each with the leftmost bound as written (JLS 4.4, 4.6).
    * A parameter type that is the name of one of them (or of one of an enclosing class) stands for its erasure, unless a member type or a
    * local class of the same name is nearer (JLS 6.4.1); the declaring scope decides, not the spelling.
    */
   readonly typeVariables?: readonly TypeVariableDecl[];
+  /**
+   * Java: the type variables of the generic method or constructor whose body declares this local type; they are in scope in the whole body of the
+   * type, between its own members and the types around it (JLS 6.3, 6.4.1).
+   */
+  readonly enclosingVariables?: readonly TypeVariableDecl[];
+  /**
+   * PHP: true for a function or a class declared where it exists only when the code around it runs: inside an `if`, a function body or any statement other than a top-level
+   * declaration (manual, Functions, Conditional functions). An internal, vendor or earlier declaration of the name may bind a call instead.
+   */
+  readonly conditional?: true;
+  /** Java: true for a member type that is static, explicitly or because the language makes it so (an enum, a record, an interface, an annotation, a member of an interface; JLS 8.5.1, 8.9, 8.10, 9.5). */
+  readonly staticMember?: true;
+  /** Java record: the canonical constructor the language declares when the record declares none (JLS 8.10.4): the component count and the component types as written. */
+  readonly canonicalConstructor?: { readonly arity: number; readonly parameters: readonly string[] };
   /** The receiver type of a Kotlin extension function as written, without type arguments (a plain function has none). A member extension also has a parent. */
   readonly receiver?: string;
   /** True when the receiver of an extension is `Any` or a type parameter of the function: it applies to every type. */
@@ -273,6 +295,11 @@ export interface CallSite {
    */
   readonly memberScope?: "anonymous" | "lambda" | "closure" | "trait" | "receiver";
   /**
+   * Java, inside anonymous class bodies: the supertype of each anonymous class that holds the call, outermost first, as written in its `new`
+   * expression (`null` when it is not written: an enum constant body). The member types they inherit may hide the type a name stands for.
+   */
+  readonly anonymousSupers?: readonly (string | null)[];
+  /**
    * True when the call sits in a part of the file that the parser could not read, so the declaration that holds it may be missing or
    * misplaced. It is independent of `memberScope`: whatever the form of the call and whatever else caps it, the resolver proves nothing there.
    */
@@ -296,6 +323,16 @@ export interface CallSite {
    * Call without an explicit receiver, step 1), and local declarations are not graph nodes.
    */
   readonly local?: true;
+  /**
+   * Set by the Kotlin support on a call with an explicit receiver when a local extension function of the call's name was declared before
+   * the call in an enclosing scope: after the members of the receiver it is the next candidate (Kotlin spec, Overload resolution, Call
+   * with an explicit receiver), and local declarations are not graph nodes.
+   */
+  readonly localExtension?: true;
+  /** Kotlin: the names of the named arguments of the call, when it has any (`f(a = 1)`); a call that names an argument is applicable only to a declaration with a parameter of that name. */
+  readonly named?: readonly string[];
+  /** Kotlin: the number of explicit type arguments of the call (`f<A, B>(x)`), when it has any. */
+  readonly typeArguments?: number;
 }
 
 /** A symbol that is a test. */
@@ -364,6 +401,8 @@ export interface OutlineFile {
    * and type aliases). An import of one resolves to the file instead of being reported as missing.
    */
   readonly topLevelNames?: readonly string[];
+  /** Kotlin: the names of the top-level properties that have no receiver (an extension property is bound by its receiver, not by the name alone). */
+  readonly topLevelProperties?: readonly string[];
   /** Simple names of the top-level type aliases of the file (Kotlin): classifiers of its package that have no node of their own. */
   readonly typeAliases?: readonly string[];
   /** Properties of the types of the file that a call may reach through `invoke` (Kotlin). */

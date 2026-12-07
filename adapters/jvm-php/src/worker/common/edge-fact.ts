@@ -29,6 +29,26 @@ export const IMPLICIT_MEMBER_REASON = "every nearer receiver inherits a member o
 /** Why a Kotlin call is capped when a local function, parameter or variable of its name is in scope. */
 export const LOCAL_REASON = "a local function, parameter or variable of this name is in scope and binds the call first; local declarations are not graph nodes";
 
+/** Why a Kotlin call of an object, or of a class that declares no constructor taking arguments, is capped: it goes through an invoke operator or another callable. */
+export const INVOKE_CALL_REASON =
+  "the name is an object, or a class with no constructor that takes these arguments, so the call goes through an invoke operator (of the object or of the companion object) or through another callable of that name";
+
+/** Why a Java call that names a type is capped inside the body of an anonymous class: its supertypes may declare a member type of that name. */
+export const ANONYMOUS_TYPE_REASON =
+  "the call is inside the body of an anonymous class, and a supertype of that class that is outside the request or declares a member type of the name written may hide the type found (the member types of a supertype are in scope in the body)";
+
+/** Why a Kotlin call is capped when it names an argument or gives type arguments that the declaration found does not take. */
+export const CALL_SHAPE_REASON =
+  "the call names an argument or gives type arguments that the declaration found does not take, so another declaration of the name (an overload, an extension or an invoke operator) may be the one it binds";
+
+/** Why a Kotlin call on a name that is written like a type is capped when a property of that name is a member of an enclosing type, an inherited one or a companion one. */
+export const VALUE_RECEIVER_REASON =
+  "a property of the name written before the dot is a member of an enclosing type, of a supertype or of a companion object, and a value binds before a type of that name, so the receiver may be that property";
+
+/** Why a Kotlin call with an explicit receiver is capped when a local extension function of its name is in scope. */
+export const LOCAL_EXTENSION_REASON =
+  "a local extension function of this name is in scope and may bind the call on the receiver when no member takes the arguments; local declarations are not graph nodes";
+
 /** Why a Kotlin call is capped when a property of its name may bind it through `invoke`. */
 export const PROPERTY_REASON = "a property of this name may bind the call through invoke; properties are not graph nodes";
 
@@ -63,6 +83,14 @@ export const DAMAGED_REASON = "the call is in a part of the file that the parser
 
 /** Why a call inside a PHP closure is capped: the closure may be bound to another object or class scope. */
 export const CLOSURE_REASON = "the call is inside a closure, whose $this and class scope may be rebound with Closure::bind, bindTo or call";
+
+/** Why a PHP call to a member through `self::`, `static::` or `$this->` is capped inside a trait: the class that uses the trait may declare the member itself. */
+export const TRAIT_MEMBER_REASON =
+  "the call is inside a trait, whose methods run in the class scope of the class that uses it; a member of that class overrides the member of the trait (manual, Traits, Precedence), so the member found may not be the one that runs";
+
+/** Why a PHP call to a function or class declared at run time (inside an if, a function body or a guard) is capped: it exists only when that code runs and no other declaration of the name exists. */
+export const CONDITIONAL_REASON =
+  "the declaration is made only when the code around it runs (inside an if, a function body or a function_exists/class_exists guard), and an internal, vendor or earlier declaration of the name may bind the call instead";
 
 /** Why a PHP call that names a type is capped inside a trait: the class scope of a trait method is the class that uses the trait. */
 export const TRAIT_SCOPE_REASON =
@@ -130,6 +158,12 @@ export const DOUBT_REASONS = {
   implicit: IMPLICIT_MEMBER_REASON,
   implicitDeclaration: IMPLICIT_DECLARATION_REASON,
   local: LOCAL_REASON,
+  localExtension: LOCAL_EXTENSION_REASON,
+  valueReceiver: VALUE_RECEIVER_REASON,
+  callShape: CALL_SHAPE_REASON,
+  conditional: CONDITIONAL_REASON,
+  invoke: INVOKE_CALL_REASON,
+  anonymousType: ANONYMOUS_TYPE_REASON,
   property: PROPERTY_REASON,
   receiver: RECEIVER_REASON,
   internal: INTERNAL_REASON,

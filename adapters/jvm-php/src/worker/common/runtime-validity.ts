@@ -87,7 +87,8 @@ function thisIs(hierarchy: Hierarchy, types: readonly SymbolEntry[], named: Symb
 function inheritedConcrete(index: SymbolIndex, hierarchy: Hierarchy, caller: SymbolEntry, scope: SymbolEntry, site: CallSite, found: readonly SymbolEntry[]): readonly SymbolEntry[] {
   const inTraits = found.every((entry) => entry.symbol.parent !== undefined && index.entryOf(entry.file.path, entry.symbol.parent)?.symbol.trait === true);
   if (!inTraits) return [];
-  return hierarchy.lookupMembers(scope, site.name, site.arity, false, caller).found.first.filter((entry) => !bodiless(entry));
+  // The first level of the parent chain that holds a concrete method of the name: an abstract trait method at a nearer level does not stop the search.
+  return hierarchy.firstConcrete(scope, site.name, site.arity, caller, (entry) => !bodiless(entry));
 }
 
 /**
@@ -108,7 +109,8 @@ export function judgeCall(index: SymbolIndex, hierarchy: Hierarchy, caller: Symb
     const owner = onType ? named : scope;
     const concrete = owner === undefined ? [] : inheritedConcrete(index, hierarchy, caller, owner, site, found);
     if (concrete.length > 0) return { kind: "retarget", entries: concrete };
-    const open = owner !== undefined && hierarchy.hasOpenChain(owner) && found.every((entry) => entry.symbol.parent !== owner.symbol.qualifiedName && entry.symbol.parent !== undefined && index.entryOf(entry.file.path, entry.symbol.parent)?.symbol.trait === true);
+    // A trait or a parent outside the request may supply the method: a member that a trait inserts overrides the inherited one (manual, Traits, Precedence).
+    const open = owner !== undefined && hierarchy.hasOpenChain(owner) && found.every((entry) => entry.symbol.parent !== owner.symbol.qualifiedName && entry.symbol.parent !== undefined);
     return open ? { kind: "open" } : { kind: "rejected", reason: ABSTRACT_CALL_REASON };
   }
   if (!found.every((entry) => entry.symbol.kind === "Method" && entry.symbol.isStatic !== true)) return undefined;
@@ -129,7 +131,8 @@ export function judgeCall(index: SymbolIndex, hierarchy: Hierarchy, caller: Symb
   const answer = thisIs(hierarchy, [scope], named);
   if (answer === "yes") return undefined;
   // A subtype of the class of the code may be the object that runs it.
-  if (answer === "no" && instanceOf(hierarchy, named, scope) !== "no") return { kind: "thisObject" };
+  // A class whose supertype is outside the request may extend the class of the code as well.
+  if (answer === "no" && (instanceOf(hierarchy, named, scope) !== "no" || hierarchy.hasOpenChain(named))) return { kind: "thisObject" };
   return answer === "maybe" ? { kind: "open" } : { kind: "rejected", reason: NO_THIS_REASON };
 }
 
@@ -139,7 +142,8 @@ export function judgeConstruct(index: SymbolIndex, site: CallSite, type: SymbolE
   const closed = type.symbol.kind === "Interface" || type.symbol.isEnum === true || type.symbol.isAbstract === true;
   if (!closed) return undefined;
   // `new static` names the class of the call, which may be a concrete subtype; `new self` in a trait names the class that uses it.
-  if (site.relative === true && site.text.toLowerCase() === "new static") return undefined;
+  // An enum is final (manual, Enumerations): `static` in one is the enum itself, which no `new` can create.
+  if (site.relative === true && site.text.toLowerCase() === "new static" && type.symbol.isEnum !== true) return undefined;
   if (site.relative === true && type.symbol.trait === true) return undefined;
   return NOT_INSTANTIABLE_REASON;
 }

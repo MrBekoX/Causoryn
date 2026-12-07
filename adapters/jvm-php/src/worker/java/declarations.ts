@@ -90,6 +90,7 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
         : state.namespace === ""
           ? name
           : `${state.namespace}.${name}`;
+  const enclosing = local ? state.currentBody?.typeVariables : undefined;
   const chain: TypeScope[] = [];
   const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map(), typeVariables: typeVariablesOf(node.childForFieldName("type_parameters")) };
   chain.push(scope, ...(parent?.chain ?? []));
@@ -104,6 +105,10 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
     ...(implicitMembers === undefined || implicitMembers.length === 0 ? {} : { implicitMembers }),
     ...(scope.typeVariables.length === 0 ? {} : { typeVariables: scope.typeVariables }),
     ...(local ? { visible: [node.startIndex, state.ends[depth - 1] ?? node.endIndex] as const } : {}),
+    ...(enclosing === undefined || enclosing.length === 0 ? {} : { enclosingVariables: enclosing }),
+    ...(parent !== undefined && !local && (parent.isInterface || kind === "Interface" || cursor.nodeType === "enum_declaration" || cursor.nodeType === "record_declaration" || modifiersOf(cursor, false).isStatic) ? { staticMember: true as const } : {}),
+    ...(cursor.nodeType === "enum_declaration" ? { isEnum: true as const } : {}),
+    ...(cursor.nodeType === "record_declaration" ? canonicalOf(cursor) : {}),
     // The access of a member type decides whether a subclass inherits it (JLS 8.5): private, package access, protected, or public.
     ...(parent === undefined || local ? {} : memberTypeAccess(cursor, parent.isInterface)),
     // A type declared in an anonymous class body is reached from there past the anonymous object and its supertypes.
@@ -114,12 +119,20 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   state.typeStack.push(scope);
   state.bodyStack.push(undefined);
   const savedAnonymous = state.anonymousDepth;
+  const savedSupers = state.anonymousSupers.splice(0);
   state.anonymousDepth = 0;
   state.onLeave(depth, () => {
     state.typeStack.pop();
     state.bodyStack.pop();
     state.anonymousDepth = savedAnonymous;
+    state.anonymousSupers.push(...savedSupers);
   });
+}
+
+/** The canonical constructor an implicit declaration stands for: the record header as a parameter list (JLS 8.10.4). */
+function canonicalOf(cursor: TreeCursorLike): { readonly canonicalConstructor: { readonly arity: number; readonly parameters: readonly string[] } } {
+  const header = parametersOf(cursor);
+  return { canonicalConstructor: { arity: header.arity ?? 0, parameters: header.types } };
 }
 
 /**
@@ -296,7 +309,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
   state.symbols.push({ symbol, bodyKey });
   state.members.push({ symbol, bodyKey, owner, isMethod, annotations: isMethod ? annotationsOf(cursor) : [] });
   if (bodyKey === undefined) return;
-  state.bodyStack.push({ caller: qualifiedName, chain: owner.chain, variables: new Map() });
+  state.bodyStack.push({ caller: qualifiedName, chain: owner.chain, variables: new Map(), typeVariables });
   state.counter.enter(bodyKey);
   state.onLeave(depth, () => {
     state.counter.exit();
@@ -305,10 +318,12 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
 }
 
 /** Opens the scope of an anonymous class body (`new T() { ... }`, an enum constant body). */
-export function enterAnonymousBody(state: JavaState, depth: number): void {
+export function enterAnonymousBody(state: JavaState, depth: number, supertype: string | undefined): void {
   state.anonymousDepth += 1;
+  state.anonymousSupers.push(supertype ?? null);
   state.onLeave(depth, () => {
     state.anonymousDepth -= 1;
+    state.anonymousSupers.pop();
   });
 }
 

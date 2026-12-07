@@ -107,6 +107,10 @@ function seesInModule(caller: string, decl: string): Sight {
     return "unknown";
   }
   if (left === undefined || right === undefined) return "unknown";
+  // The Android instrumented tests do not see the common tests by default, and a build may add that relation by hand (Kotlin Multiplatform, "Android source
+  // set layout", section "Check the relationship between Android and common tests", https://kotlinlang.org/docs/multiplatform/multiplatform-android-layout.html),
+  // so what they see of a test set of another family is not told here.
+  if (left.name === "androidInstrumentedTest" && right.role === "test" && right.family !== left.family) return "unknown";
   const above = familiesAbove(left.family);
   if (!above.includes(right.family)) return "no";
   if (right.role === "main") return "yes";

@@ -89,6 +89,8 @@ export interface Frame {
   vars: Vars | undefined;
   /** Names of the local functions declared in this frame (created on the first declaration). */
   locals: Set<string> | undefined;
+  /** Names of the local extension functions declared in this frame: a call with an explicit receiver may reach one (created on the first declaration). */
+  extensionLocals: Set<string> | undefined;
   /** The type of a `type` frame. */
   readonly type: TypeScope | undefined;
   readonly owner: Owner;
@@ -176,6 +178,7 @@ export class KotlinState {
   readonly references = new Set<string>();
   /** Names declared at the top level that have no symbol of their own (properties, constants, type aliases). */
   readonly topLevelNames = new Set<string>();
+  readonly topLevelProperties = new Set<string>();
   /** Names of the top-level type aliases: classifiers of the package that have no symbol of their own. */
   readonly typeAliases = new Set<string>();
   readonly counter = new CyclomaticCounter(KOTLIN_DECISIONS);
@@ -280,6 +283,7 @@ export class KotlinState {
       kind: spec.kind,
       vars: spec.vars,
       locals: undefined,
+      extensionLocals: undefined,
       type: spec.type,
       owner,
       enclosingType: spec.kind === "type" ? spec.type : parent?.enclosingType,
@@ -309,11 +313,14 @@ export class KotlinState {
   }
 
   /** Remembers a local function in the innermost frame. */
-  declareLocal(name: string): void {
+  declareLocal(name: string, extension = false): void {
     const frame = this.top;
     if (frame === undefined) return;
     frame.locals ??= new Set();
     frame.locals.add(name);
+    if (!extension) return;
+    frame.extensionLocals ??= new Set();
+    frame.extensionLocals.add(name);
   }
 
   /** Declares a variable in the innermost frame. */

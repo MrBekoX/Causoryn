@@ -158,6 +158,20 @@ export class MemberAccess {
     return scope !== undefined && (scope.symbol.trait === true || entryKey(scope) === entryKey(start));
   }
 
+  /** The traits that `start` uses, directly or through other traits, each once. */
+  usedTraits(start: SymbolEntry): SymbolEntry[] {
+    const seen = new Set<string>([entryKey(start)]);
+    const queue: SymbolEntry[] = [start];
+    for (let at = 0; at < queue.length; at += 1) {
+      for (const trait of this.traitsOf(queue[at] as SymbolEntry)) {
+        if (seen.has(entryKey(trait))) continue;
+        seen.add(entryKey(trait));
+        queue.push(trait);
+      }
+    }
+    return queue.slice(1);
+  }
+
   /** True when `owner` is `start` or a trait that `start` uses, directly or through other traits: its private methods are private methods of `start`. */
   phpOwn(owner: SymbolEntry, start: SymbolEntry): boolean {
     const target = entryKey(owner);

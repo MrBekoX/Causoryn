@@ -236,10 +236,17 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
       }
       return true;
     }
-    case "property_declaration":
-      if (state.frames.length === 0) for (const name of propertyNames(cursor.currentNode)) state.topLevelNames.add(name);
-      if (declareProperty(state, cursor.currentNode)) state.receiverProperties.push(depth);
+    case "property_declaration": {
+      const hasReceiver = declareProperty(state, cursor.currentNode);
+      if (state.frames.length === 0) {
+        for (const name of propertyNames(cursor.currentNode)) {
+          state.topLevelNames.add(name);
+          if (!hasReceiver) state.topLevelProperties.add(name);
+        }
+      }
+      if (hasReceiver) state.receiverProperties.push(depth);
       return true;
+    }
     case "variable_declaration":
       if (state.kinds[depth - 1] !== "property_declaration") declareVariable(state, cursor.currentNode, undefined);
       return true;
@@ -293,6 +300,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     }),
     routes: state.routes,
     topLevelNames: [...state.topLevelNames].sort(),
+    topLevelProperties: [...state.topLevelProperties].sort(),
     typeAliases: [...state.typeAliases].sort(),
     properties: state.properties,
     ...(state.extensionProperties.length === 0 ? {} : { extensionProperties: state.extensionProperties }),

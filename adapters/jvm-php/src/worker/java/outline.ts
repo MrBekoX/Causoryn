@@ -17,6 +17,7 @@ import {
   MAX_OVERLOADS,
 } from "./declarations.js";
 import { readImport, readPackage } from "./imports.js";
+import { typeNameOf } from "./syntax.js";
 import { buildRoutes } from "./routes.js";
 import { JavaState } from "./state.js";
 import { buildTests } from "./tests.js";
@@ -46,6 +47,7 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
   const type = cursor.nodeType;
   state.kinds[depth] = type;
   state.ends[depth] = cursor.endIndex;
+  if (type === "object_creation_expression") state.creations[depth] = typeNameOf(cursor.currentNode.childForFieldName("type"));
   state.counter.visit(type, cursor);
   switch (type) {
     case "line_comment":
@@ -84,7 +86,7 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
     }
     case "class_body":
       if (state.kinds[depth - 1] === "object_creation_expression" || state.kinds[depth - 1] === "enum_constant") {
-        enterAnonymousBody(state, depth);
+        enterAnonymousBody(state, depth, state.kinds[depth - 1] === "object_creation_expression" ? state.creations[depth - 1] : undefined);
       }
       return true;
     default:

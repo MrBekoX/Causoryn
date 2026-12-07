@@ -37,3 +37,10 @@ const KOTLIN_NAMES: ReadonlySet<string> = new Set([...KOTLIN_DEFAULT, ...JAVA_LA
 export function isPlatformType(language: string, name: string): boolean {
   return (language === "kotlin" ? KOTLIN_NAMES : JAVA_NAMES).has(name);
 }
+
+/**
+ * The member types of the library supertypes that the language gives a type without a written supertype. Every enum extends `java.lang.Enum` (JLS 8.9),
+ * whose "Nested Class Summary" lists `Enum.EnumDesc` (since Java 12; https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Enum.html); the
+ * interfaces it implements (`Comparable`, `java.lang.constant.Constable`, `java.io.Serializable`) and `java.lang.Object` and `java.lang.Record` list none.
+ */
+export const JAVA_LANG_ENUM_MEMBER_TYPES: ReadonlySet<string> = new Set(["EnumDesc"]);

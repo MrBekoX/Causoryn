@@ -29,6 +29,8 @@ export interface BodyScope {
   readonly chain: readonly TypeScope[];
   /** Parameters and locals by name; `undefined` is a variable without a class type or with two different types. */
   readonly variables: Map<string, string | undefined>;
+  /** The type variables of the method or constructor itself (JLS 8.4.4, 8.8.4), which are in scope in the local types its body declares. */
+  readonly typeVariables: readonly TypeVariableDecl[];
 }
 
 /** What stands in front of a call, before variables and fields are looked up. */
@@ -90,6 +92,8 @@ export class JavaState {
   readonly cappedOverloads: string[] = [];
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
   readonly kinds: string[] = [];
+  /** The type written in the `new` expression at each depth of the walk (the supertype of the anonymous class its body declares). */
+  readonly creations: (string | undefined)[] = [];
   /** Work to do when the walk leaves the node at a depth. */
   readonly leaveAt: (undefined | (() => void))[] = [];
   /** End offset of the node at each depth of the walk: where the block that holds a local type ends. */
@@ -99,6 +103,8 @@ export class JavaState {
   readonly bodyStack: (BodyScope | undefined)[] = [];
   /** Greater than zero inside an anonymous class body: its members are not declarations. */
   anonymousDepth = 0;
+  /** The supertype written in the `new` expression of each anonymous class body being walked, outermost first (`null`: not written). */
+  readonly anonymousSupers: (string | null)[] = [];
   /** Walk depths of the `ERROR` nodes the walk is inside: what the parser could not read. */
   readonly damaged: number[] = [];
   private bodies = 0;

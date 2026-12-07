@@ -28,6 +28,15 @@ interface CallShape {
   readonly lambdas: TreeNodeLike[];
   /** The inner call when this node only attaches trailing lambdas to it. */
   readonly inner: TreeNodeLike | undefined;
+  /** The number of explicit type arguments of the call, when it has any. */
+  readonly typeArguments: number | undefined;
+}
+
+/** The number of type arguments in `parts` (`f<A, B>(x)`: 2), or `undefined` when the call has none. */
+function typeArgumentCount(parts: readonly TreeNodeLike[]): number | undefined {
+  const list = parts.find((part) => part.type === "type_arguments");
+  if (list === undefined) return undefined;
+  return Math.max(1, kids(list, 64).filter((part) => part.type === "type_projection").length);
 }
 
 function callShape(node: TreeNodeLike): CallShape | undefined {
@@ -36,13 +45,13 @@ function callShape(node: TreeNodeLike): CallShape | undefined {
   if (first === undefined) return undefined;
   const args = parts.find((part) => part.type === "value_arguments");
   const lambdas = parts.filter((part) => part.type === "annotated_lambda");
-  if (first.type !== "call_expression") return { node, head: first, args, lambdas, inner: undefined };
+  if (first.type !== "call_expression") return { node, head: first, args, lambdas, inner: undefined, typeArguments: typeArgumentCount(parts) };
   // `f(1) { }` and `f(1)(2)`: only the first form is a trailing lambda of the inner call.
   if (args !== undefined || lambdas.length === 0) return undefined;
   const innerParts = kids(first, 6);
   const innerHead = innerParts[0];
   if (innerHead === undefined) return undefined;
-  return { node, head: innerHead, args: innerParts.find((part) => part.type === "value_arguments"), lambdas, inner: first };
+  return { node, head: innerHead, args: innerParts.find((part) => part.type === "value_arguments"), lambdas, inner: first, typeArguments: typeArgumentCount(innerParts) };
 }
 
 function keyOf(node: TreeNodeLike): string {
@@ -120,6 +129,21 @@ function countArguments(args: TreeNodeLike | undefined, lambdas: number): number
     count += 1;
   }
   return count + lambdas;
+}
+
+/** Most named arguments that are recorded; more are cut (a name list is only compared, so the cut keeps the call "named"). */
+const MAX_NAMED_ARGUMENTS = 64;
+
+/** The names of the named arguments of a call (`f(a = 1, b = 2)`: `a`, `b`), or `undefined` when it has none. */
+function namedArguments(args: TreeNodeLike | undefined): readonly string[] | undefined {
+  if (args === undefined) return undefined;
+  const names: string[] = [];
+  for (const part of kids(args, MAX_COUNTED_ARGUMENTS)) {
+    if (part.type !== "value_argument") continue;
+    const [first, second] = kids(part, 3);
+    if (first?.type === "identifier" && second?.type === "=" && names.length < MAX_NAMED_ARGUMENTS) names.push(unquote(first.text));
+  }
+  return names.length === 0 ? undefined : names;
 }
 
 /** Receivers that are literals: a call on one never resolves to a declaration of the request. */
@@ -261,12 +285,51 @@ function isLocalName(frame: Frame | undefined, name: string): boolean {
   return false;
 }
 
+/**
+ * True when a local extension function named `name` was declared before the current point in an enclosing scope: a call with an explicit
+ * receiver reaches it after the members of the receiver (Kotlin spec, Overload resolution, Call with an explicit receiver, local extension
+ * callables). Scoping by block is not modelled, as in `isLocalName`.
+ */
+function isLocalExtension(frame: Frame | undefined, name: string): boolean {
+  let current = frame;
+  for (let hops = 0; current !== undefined && hops < MAX_SCOPE_HOPS; hops += 1) {
+    if (current.extensionLocals?.has(name) === true) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+/**
+ * True when `name` is a plain primary-constructor parameter of a class whose initializer holds the code at `frame` (a local class declared
+ * there included): a value binds before a type of the same name (Kotlin specification, Scopes and identifiers).
+ */
+function initializerParameter(frame: Frame | undefined, name: string): boolean {
+  let current = frame;
+  let initializer = true;
+  for (let hops = 0; current !== undefined && hops < MAX_SCOPE_HOPS; hops += 1) {
+    if (current.kind === "type") {
+      if (initializer && current.type?.plainParameters.has(name) === true) return true;
+      initializer = current.parent !== undefined && current.parent.kind !== "type";
+    } else if (current.kind === "member") initializer = false;
+    current = current.parent;
+  }
+  return false;
+}
+
 function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: RawReceiver, at: number): PendingCall {
   // A call in a part the parser could not read may sit in a declaration whose type or receiver is missing or misplaced: the resolver caps it whatever else applies.
   // A declaration that a `context(...)` call precedes has implicit receivers that are not read.
   const memberScope = memberScopeOf(state, state.top) ?? (state.contextual.length > 0 ? ("receiver" as const) : undefined);
   const local = raw.kind === "ready" && raw.receiver.kind === "none" && isLocalName(state.top, site.name);
-  const marked = { ...site, at, ...(memberScope === undefined ? {} : { memberScope }), ...(state.damaged.length > 0 ? { damaged: true as const } : {}), ...(local ? { local: true as const } : {}) };
+  const explicit = !(raw.kind === "ready" && raw.receiver.kind === "none") && isLocalExtension(state.top, site.name);
+  const marked = {
+    ...site,
+    at,
+    ...(memberScope === undefined ? {} : { memberScope }),
+    ...(state.damaged.length > 0 ? { damaged: true as const } : {}),
+    ...(local ? { local: true as const } : {}),
+    ...(explicit ? { localExtension: true as const } : {}),
+  };
   return { site: marked, raw, frame: state.top, type: state.currentType };
 }
 
@@ -275,7 +338,13 @@ function emitSite(state: KotlinState, shape: CallShape, extraLambdas: number): v
   if (caller === undefined) return;
   const { head, node } = shape;
   const arity = countArguments(shape.args, shape.lambdas.length + extraLambdas);
-  const span = { line: startLine(node), endLine: Math.max(startLine(node), endLine(shape.args ?? head)) };
+  const named = namedArguments(shape.args);
+  const span = {
+    line: startLine(node),
+    endLine: Math.max(startLine(node), endLine(shape.args ?? head)),
+    ...(named === undefined ? {} : { named }),
+    ...(shape.typeArguments === undefined ? {} : { typeArguments: shape.typeArguments }),
+  };
   if (head.type === "identifier") {
     const name = nameOf(head) ?? head.text;
     const form = looksLikeType(name) ? "construct" : "call";
@@ -309,7 +378,16 @@ export function handleDelegationCall(state: KotlinState, node: TreeNodeLike): vo
   state.calls.push(
     pendingCall(
       state,
-      { caller, form: "construct", name: keyword.type, arity: countArguments(args, 0), text: `${keyword.type}(...)`, line: startLine(node), endLine: Math.max(startLine(node), endLine(node)) },
+      {
+        caller,
+        form: "construct",
+        name: keyword.type,
+        arity: countArguments(args, 0),
+        text: `${keyword.type}(...)`,
+        line: startLine(node),
+        endLine: Math.max(startLine(node), endLine(node)),
+        ...(namedArguments(args) === undefined ? {} : { named: namedArguments(args) as readonly string[] }),
+      },
       { kind: "ready", receiver },
       node.startIndex,
     ),
@@ -361,6 +439,8 @@ export function settleReceiver(pending: PendingCall): CallReceiver {
       if (local.found) return typed(local.type);
       const field = lookupField(pending.type, raw.name);
       if (field.found) return typed(field.type);
+      // A constructor parameter in an initializer is a value of a type the outline did not keep.
+      if (initializerParameter(pending.frame, raw.name)) return { kind: "unknown" };
       return looksLikeType(raw.name) ? { kind: "type", typeName: raw.name } : { kind: "unknown" };
     }
     case "thisField": {
@@ -370,7 +450,7 @@ export function settleReceiver(pending: PendingCall): CallReceiver {
       return field.found ? typed(field.type) : { kind: "unknown" };
     }
     case "qualified": {
-      if (lookup(pending.frame, raw.root).found || lookupField(pending.type, raw.root).found) return { kind: "unknown" };
+      if (lookup(pending.frame, raw.root).found || lookupField(pending.type, raw.root).found || initializerParameter(pending.frame, raw.root)) return { kind: "unknown" };
       const last = raw.text.slice(raw.text.lastIndexOf(".") + 1);
       return looksLikeType(last) ? { kind: "type", typeName: raw.text } : { kind: "unknown" };
     }

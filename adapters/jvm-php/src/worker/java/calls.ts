@@ -18,6 +18,13 @@ const UNKNOWN: RawReceiver = { kind: "ready", receiver: { kind: "unknown" } };
 
 /** Most links of a receiver chain that are followed (`a.b.c.d`). */
 const MAX_CHAIN = 32;
+
+/** Most anonymous supertypes kept for one call site; a call nested deeper keeps the innermost ones and an unknown supertype for the rest, which never proves a type name. */
+const MAX_ANONYMOUS_SUPERS = 16;
+
+function anonymousSupersOf(supers: readonly (string | null)[]): (string | null)[] {
+  return supers.length <= MAX_ANONYMOUS_SUPERS ? [...supers] : [null, ...supers.slice(-(MAX_ANONYMOUS_SUPERS - 1))];
+}
 /** Most links of a chain that are written into the callee text. */
 const MAX_TEXT_LINKS = 6;
 
@@ -92,7 +99,7 @@ function pending(state: JavaState, body: BodyScope, site: Omit<CallSite, "receiv
   // are first those of the anonymous object and its supertypes, which the request may not declare.
   // A call in a part the parser could not read may sit in a declaration that is missing or misplaced: the resolver caps it whatever else applies.
   const scope = state.anonymousDepth > 0 ? ("anonymous" as const) : undefined;
-  state.calls.push({ site: { ...site, at, ...(scope === undefined ? {} : { memberScope: scope }), ...(state.damaged.length > 0 ? { damaged: true as const } : {}) }, raw, body });
+  state.calls.push({ site: { ...site, at, ...(scope === undefined ? {} : { memberScope: scope, anonymousSupers: anonymousSupersOf(state.anonymousSupers) }), ...(state.damaged.length > 0 ? { damaged: true as const } : {}) }, raw, body });
 }
 
 /** Records the call under `cursor` when it is inside a method or constructor body. */

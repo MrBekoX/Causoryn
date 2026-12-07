@@ -574,7 +574,7 @@ export class SymbolIndex {
     // The answer depends on the file, the enclosing declaration chain, the namespace, the name and (PHP) the `use` statements written before it only.
     const imports = this.settings.language === "php" && at !== undefined ? this.importsBefore(from.file.path, from.symbol.block ?? 0, at) : "";
     // A Java method or constructor with type parameters binds a name its own way (a type variable is nearer than any type), so it is a key of its own.
-    const own = from.symbol.typeVariables === undefined ? "" : from.symbol.qualifiedName;
+    const own = from.symbol.typeVariables === undefined && from.symbol.enclosingVariables === undefined && from.symbol.outerScope === undefined ? "" : from.symbol.qualifiedName;
     const key = `${from.file.path}\u0000${from.symbol.parent ?? ""}\u0000${from.symbol.namespace ?? ""}\u0000${String(from.symbol.block ?? 0)}\u0000${String(imports)}\u0000${own}\u0000${written}`;
     const known = this.typeNames.get(key);
     if (known !== undefined) return known;
@@ -686,7 +686,8 @@ export class SymbolIndex {
     if (sameNamespace !== undefined) return sameNamespace;
     // A type alias is a classifier of its package: it comes before the star imports, and it stands for a type the worker does not follow (Kotlin specification, Packages and imports).
     if (this.declaresTypeAlias(this.namespaceOf(from), head)) return { kind: "external", name: this.join(this.namespaceOf(from), name), established: false };
-    if (scope.wildcards.some((decl) => this.declaresTypeAlias(decl.target, head))) return { kind: "external", name, established: false };
+    const aliasImport = scope.wildcards.find((decl) => this.declaresTypeAlias(decl.target, head));
+    if (aliasImport !== undefined) return { kind: "external", name: this.join(aliasImport.target, name), established: false };
     for (const decl of scope.wildcards) {
       const resolved = this.typeAt(`${decl.target}${separator}${name}`, from);
       if (resolved?.kind === "inset") return { ...resolved, byWildcard: true };

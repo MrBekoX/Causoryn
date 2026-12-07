@@ -22,7 +22,7 @@ import { entryKey, selectFirst, type Selection, type SymbolEntry, type SymbolInd
 import { unseenFunctionImport, unseenStarImport } from "./unseen-imports.js";
 
 /** What a level cannot settle. */
-export type RivalDoubt = "extension" | "open" | "unseen";
+export type RivalDoubt = "extension" | "open" | "unseen" | "property" | "implicitDeclaration";
 
 /** The declarations and doubts of one level. */
 interface Level {
@@ -54,11 +54,39 @@ export interface RivalHooks {
   readonly lookupOn: (receiver: Receiver, name: string, arity: number, caller: SymbolEntry) => MemberLookup;
 }
 
-const ORDER: readonly RivalDoubt[] = ["extension", "open", "unseen"];
+const ORDER: readonly RivalDoubt[] = ["extension", "open", "unseen", "property", "implicitDeclaration"];
+
+/** Bound of the memo of top-level properties; it is cleared when it is full. */
+const MAX_PROPERTY_MEMO = 100_000;
 
 const NO_VERDICT: Verdict = { rivals: selectFirst([]), doubt: undefined, incomplete: false };
 
+/** What the call writes besides positional arguments, which tells two declarations of one parameter list apart. */
+interface CallShape {
+  /** The names of the named arguments: a call that names one is applicable only to a declaration with a parameter of that name. */
+  readonly named?: readonly string[];
+  /** The explicit type arguments: a call that has some is applicable only to a function with as many type parameters. */
+  readonly typeArguments?: number;
+}
+
+/**
+ * True when two declarations with one parameter list stand or fall together for the call: when it names an argument their parameter names
+ * must agree, and when it has type arguments they must declare as many type parameters (a name or a count the outline did not read makes
+ * them different). Spec: Overload resolution, filters by named parameters and by specified type arguments.
+ */
+function sameForCall(left: SymbolDecl, right: SymbolDecl, shape: CallShape): boolean {
+  if (shape.named !== undefined) {
+    const first = left.parameterNames;
+    const second = right.parameterNames;
+    if (first === undefined || second === undefined || first.length !== second.length || !first.every((name, at) => name === second[at])) return false;
+  }
+  return shape.typeArguments === undefined || (left.typeParameters !== undefined && left.typeParameters === right.typeParameters);
+}
+
 export class Rivals {
+  /** Whether a top-level property, constant or alias of a package has a name, by package and name (see `topLevelProperty`). */
+  private readonly topLevelProperties = new Map<string, boolean>();
+
   constructor(
     private readonly index: SymbolIndex,
     private readonly hierarchy: Hierarchy,
@@ -80,6 +108,22 @@ export class Rivals {
     for (const type of this.index.visibleTypes(qualifiedName, caller)) level.entries.push(...this.constructorsOf(type, arity, caller));
   }
 
+  /**
+   * True when a file of the package `namespace` declares a top-level property (or constant, or alias) named `name`: a call `name(...)`
+   * may reach it through `invoke`, and a property is a callable of the level of its package, as the functions are (Kotlin specification,
+   * Overload resolution, Callables and invoke convention). Properties have no node, so the worker cannot tell whether one can be called.
+   */
+  private topLevelProperty(namespace: string, name: string): boolean {
+    const key = `${namespace}\u0000${name}`;
+    let known = this.topLevelProperties.get(key);
+    if (known === undefined) {
+      known = this.index.filesDeclaringTopLevel(namespace, name).some((file) => file.topLevelProperties?.includes(name) === true);
+      if (this.topLevelProperties.size >= MAX_PROPERTY_MEMO) this.topLevelProperties.clear();
+      this.topLevelProperties.set(key, known);
+    }
+    return known;
+  }
+
   private levels(caller: SymbolEntry, name: string, arity: number, at: number | undefined): Level[] {
     const levels: Level[] = [];
     const list = this.receivers.of(caller).list;
@@ -87,6 +131,8 @@ export class Rivals {
       const lookup = this.hooks.lookupOn(receiver, name, arity, caller);
       const level: Level = { entries: [...lookup.found.first, ...lookup.visible.first], doubts: [] };
       if (this.hierarchy.hasOpenChain(receiver.type)) level.doubts.push("open");
+      // A member the language gives the receiver without a declaration (an enum's `values` and `valueOf`) is a candidate that is no graph node.
+      if (lookup.implicit === true) level.doubts.push("implicitDeclaration");
       // The members of Object and Any are members of the receiver itself (an override replaces them), so only an extension is a doubt of the level.
       const binding = this.shadows.nearerBinding(caller, name, arity, [receiver.type]);
       if (binding?.kind === "extension") {
@@ -101,12 +147,15 @@ export class Rivals {
       explicit.entries.push(...this.hooks.functions(decl.target, arity, caller).first);
       this.classifier(explicit, decl.target, arity, caller);
       if (unseenFunctionImport(this.index, decl) && this.index.lookupTypes(decl.target).length === 0) explicit.doubts.push("unseen");
+      const cut = decl.target.lastIndexOf(this.index.settings.separator);
+      if (this.topLevelProperty(cut < 0 ? "" : decl.target.slice(0, cut), decl.target.slice(cut + 1))) explicit.doubts.push("property");
     }
     levels.push(explicit);
     const namespace = this.index.namespaceOf(caller);
     const own: Level = { entries: [...this.hooks.functions(this.index.join(namespace, name), arity, caller).first], doubts: [] };
     this.classifier(own, this.index.join(namespace, name), arity, caller);
     if (this.index.declaresTypeAlias(namespace, name)) own.doubts.push("unseen");
+    if (this.topLevelProperty(namespace, name)) own.doubts.push("property");
     // A classifier of the name that a scope between the caller and the package declares (a nested or an inner class) is bound by the type name lookup.
     const nested = this.index.resolveTypeName(caller, name, at);
     if (nested.kind === "inset" && nested.byWildcard !== true) own.entries.push(...this.constructorsOf(nested.entry, arity, caller));
@@ -117,6 +166,7 @@ export class Rivals {
       stars.entries.push(...this.hooks.functions(qualified, arity, caller).first);
       this.classifier(stars, qualified, arity, caller);
       if (this.index.declaresTypeAlias(decl.target, name) || unseenStarImport(this.index, decl)) stars.doubts.push("unseen");
+      if (this.topLevelProperty(decl.target, name)) stars.doubts.push("property");
     }
     levels.push(stars);
     const defaults: Level = { entries: [], doubts: [] };
@@ -126,7 +176,7 @@ export class Rivals {
   }
 
   /** Everything a call written in `caller` could select besides `selected`, or no doubt at all when the walk holds nothing else. */
-  verdict(caller: SymbolEntry, name: string, arity: number, at: number | undefined, selected: readonly SymbolEntry[]): Verdict {
+  verdict(caller: SymbolEntry, name: string, arity: number, at: number | undefined, selected: readonly SymbolEntry[], shape: CallShape = {}): Verdict {
     if (selected.some((entry) => entry.symbol.local === true)) return NO_VERDICT;
     const levels = this.levels(caller, name, arity, at);
     const keys = new Set(selected.map(entryKey));
@@ -142,7 +192,7 @@ export class Rivals {
       for (const entry of level.entries) {
         if (keys.has(entryKey(entry)) || rivals.has(entryKey(entry))) continue;
         // When the nearer declaration is not applicable, one of the same signature is not either; when it is not visible, it may well be.
-        if (!nearer && (arity === 0 || this.sameAs(selected, entry))) invisible.set(entryKey(entry), entry);
+        if (!nearer && (arity === 0 || this.sameAs(selected, entry, shape))) invisible.set(entryKey(entry), entry);
         else rivals.set(entryKey(entry), entry);
       }
       for (const doubt of level.doubts) doubts.add(doubt);
@@ -169,12 +219,16 @@ export class Rivals {
    * no member takes the argument types (Kotlin specification, Overload resolution, Call with an explicit receiver). A call with no argument
    * keeps its member: a member of no parameter is applicable to it.
    */
-  explicit(caller: SymbolEntry, site: Pick<CallSite, "name" | "arity" | "at" | "receiver">, selected: readonly SymbolEntry[]): Verdict {
+  explicit(caller: SymbolEntry, site: Pick<CallSite, "name" | "arity" | "at" | "receiver" | "named" | "typeArguments">, selected: readonly SymbolEntry[]): Verdict {
     if (site.arity === 0) return NO_VERDICT;
-    const supply = this.shadows.extensionSupply(caller, site.name, site.arity, this.explicitTypes(caller, site, selected));
+    const types = this.explicitTypes(caller, site, selected);
+    const supply = this.shadows.extensionSupply(caller, site.name, site.arity, types);
+    const shape: CallShape = { ...(site.named === undefined ? {} : { named: site.named }), ...(site.typeArguments === undefined ? {} : { typeArguments: site.typeArguments }) };
+    // A property of the receiver type (its own, an inherited one, one of its companion) that has the name is a callable of the member level: it is called through `invoke`.
+    const property = this.shadows.propertyBinds(caller, site.name, types.map((type) => ({ type })), types.length - 1);
     return {
-      rivals: selectFirst(supply.candidates.filter((extension) => !this.sameAs(selected, extension))),
-      doubt: supply.unseen ? "extension" : undefined,
+      rivals: selectFirst(supply.candidates.filter((extension) => !this.sameAs(selected, extension, shape))),
+      doubt: supply.unseen ? "extension" : property ? "property" : undefined,
       incomplete: this.index.settings.incomplete === true,
     };
   }
@@ -202,9 +256,13 @@ export class Rivals {
     return [...types.values()];
   }
 
-  /** True when `entry` has the signature of one of the selected declarations: when the nearer one is not applicable, neither is this one. */
-  private sameAs(selected: readonly SymbolEntry[], entry: SymbolEntry): boolean {
+  /**
+   * True when `entry` has the signature of one of the selected declarations: when the nearer one is not applicable, neither is this one. A call
+   * that names an argument is applicable only to a declaration with a parameter of that name, so two declarations whose parameters have other
+   * names are not one signature for it (Kotlin specification, Overload resolution, Determining function applicability for a specific call).
+   */
+  private sameAs(selected: readonly SymbolEntry[], entry: SymbolEntry, shape: CallShape): boolean {
     const decl: SymbolDecl = entry.symbol;
-    return decl.parameters !== undefined && selected.some((one) => sameSignature(this.index, one, entry));
+    return decl.parameters !== undefined && selected.some((one) => sameSignature(this.index, one, entry) && sameForCall(one.symbol, decl, shape));
   }
 }

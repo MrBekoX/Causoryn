@@ -15,7 +15,9 @@
  *   Kotlin specification, Types).
  */
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+import type { TypeVariableDecl } from "../types.js";
 import { isPlatformType } from "./platform-types.js";
+import { unseenStarImport } from "./unseen-imports.js";
 
 /** A parameter type that the outline could not read: it equals nothing, not even itself. */
 export const UNREADABLE_PARAMETER = "?";
@@ -50,11 +52,14 @@ function canonical(index: SymbolIndex, resolved: { readonly name: string; readon
  * or one whose first segment is a type of the packages every file imports. A first segment that is a type name may come from an
  * on-demand import outside the request (`Map` of `import c.*`), and two files with different imports then name two types (JLS 7.5.2).
  */
-function standsForItself(index: SymbolIndex, name: string): boolean {
+function standsForItself(index: SymbolIndex, from: SymbolEntry, name: string): boolean {
   const separator = index.settings.separator;
   const head = name.split(separator, 1)[0] ?? name;
   if (name.includes(separator) && /^[a-z]/u.test(head)) return true;
-  return !index.settings.incomplete && isPlatformType(index.settings.language ?? "", head);
+  if (index.settings.incomplete === true || !isPlatformType(index.settings.language ?? "", head)) return false;
+  // Kotlin: an explicit star import has a higher priority than the default imports (Kotlin specification, Packages and imports), so a
+  // package outside the request that the file imports with a star may declare the name (`import q.*` and an `Error` of `q`).
+  return index.settings.language !== "kotlin" || !index.scopeOf(from.file.path, from.symbol.block).wildcards.some((decl) => unseenStarImport(index, decl));
 }
 
 /** The type variable a name stands for where `from` reads it, with the declaration that has it; `undefined` when a type or nothing does. */
@@ -64,22 +69,46 @@ interface BoundVariable {
 }
 
 /**
+ * Kotlin: a type parameter of a function or of a class shadows a classifier of the same name in the scope of the declaration (Kotlin
+ * specification, Declarations, Type parameters); the nearest declaration that has one of the name owns it. A local class of the name is
+ * not told apart from it, so the name is unknown.
+ */
+function kotlinTypeParameter(index: SymbolIndex, from: SymbolEntry, name: string): BoundVariable | "unknown" | undefined {
+  const declares = (entry: SymbolEntry): boolean => entry.symbol.typeVariables?.some((variable) => variable.name === name) === true;
+  const owner = declares(from) ? from : index.enclosingTypes(from).find(declares);
+  if (owner === undefined) return undefined;
+  return index.declaresLocalType(from, name) ? "unknown" : { owner, bound: "" };
+}
+
+/**
  * The type variable that the simple name `name` stands for where `from` (a method, a constructor or a type) reads it, or `undefined` when a
  * member type, a local class or no type variable does, or `"unknown"` when it cannot be told. The scopes, nearest first: the type variables
  * of `from` (a method's, or a class's own in its header), then each enclosing class, where a member type it declares beats its type
  * variables and its type variables beat the member types it inherits.
  */
 function typeVariableAt(index: SymbolIndex, from: SymbolEntry, name: string): BoundVariable | "unknown" | undefined {
+  if (index.settings.language === "kotlin") return kotlinTypeParameter(index, from, name);
   if (index.settings.language !== "java") return undefined;
-  const own = from.symbol.typeVariables?.find((variable) => variable.name === name);
-  if (index.declaresLocalType(from, name)) return own !== undefined || index.enclosingTypes(from).some((outer) => outer.symbol.typeVariables?.some((variable) => variable.name === name) === true) ? "unknown" : undefined;
+  const named = (variables: readonly TypeVariableDecl[] | undefined): TypeVariableDecl | undefined => variables?.find((variable) => variable.name === name);
+  const own = named(from.symbol.typeVariables);
+  const outers = index.enclosingTypes(from);
+  if (index.declaresLocalType(from, name)) return own !== undefined || named(from.symbol.enclosingVariables) !== undefined || outers.some((outer) => named(outer.symbol.typeVariables) !== undefined || named(outer.symbol.enclosingVariables) !== undefined) ? "unknown" : undefined;
   if (own !== undefined) return { owner: from, bound: own.bound };
-  for (const outer of index.enclosingTypes(from)) {
+  // The type variables of the generic method or constructor around a local class: the bound is read where that method is, which the entry does not hold, so a bounded one is unknown.
+  const around = (entry: SymbolEntry): BoundVariable | "unknown" | undefined => {
+    const variable = named(entry.symbol.enclosingVariables);
+    return variable === undefined ? undefined : variable.bound === "" ? { owner: entry, bound: "" } : "unknown";
+  };
+  const first = around(from);
+  if (first !== undefined) return first;
+  for (const outer of outers) {
     if (index.lookupTypes(`${outer.symbol.qualifiedName}.${name}`).length > 0) return undefined;
-    const variable = outer.symbol.typeVariables?.find((candidate) => candidate.name === name);
+    const variable = named(outer.symbol.typeVariables);
     if (variable !== undefined) return { owner: outer, bound: variable.bound };
     const inherited = index.inheritedMemberTypes(outer, name);
     if (inherited !== undefined && (inherited.found.length > 0 || inherited.open)) return undefined;
+    const enclosing = around(outer);
+    if (enclosing !== undefined) return enclosing;
   }
   return undefined;
 }
@@ -93,6 +122,8 @@ function identityOf(index: SymbolIndex, from: SymbolEntry, base: string, hops: n
   if (PRIMITIVES.has(base)) return `P:${base}`;
   const variable = hops > MAX_BOUND_HOPS ? "unknown" : typeVariableAt(index, from, base);
   if (variable === "unknown") return undefined;
+  // A Kotlin type parameter is one type per declaring class or function: no erasure is told.
+  if (variable !== undefined && index.settings.language === "kotlin") return `V:${entryKey(variable.owner)}:${base}`;
   // The erasure of a type variable is the erasure of its leftmost bound (JLS 4.6), read where the variable is declared: `Object` when it has none.
   if (variable !== undefined) return identityOf(index, variable.owner, variable.bound === "" ? "java.lang.Object" : variable.bound, hops + 1);
   const resolved = index.resolveTypeName(from, base);
@@ -100,7 +131,7 @@ function identityOf(index: SymbolIndex, from: SymbolEntry, base: string, hops: n
   if (resolved.kind === "inset") return resolved.byWildcard === true ? undefined : `T:${entryKey(resolved.entry)}`;
   const name = canonical(index, resolved);
   if (resolved.established) return `I:${name}`;
-  return standsForItself(index, name) ? `N:${name}` : undefined;
+  return standsForItself(index, from, name) ? `N:${name}` : undefined;
 }
 
 /** The identity of a written type with its array dims, or `undefined` when it may be two types. */

@@ -64,6 +64,7 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
   }
   const doc = state.pendingDoc?.depth === depth ? state.pendingDoc.text : undefined;
   state.pendingDoc = undefined;
+  state.kinds[depth] = type;
   state.counter.visit(type, cursor);
   switch (type) {
     case "ERROR":

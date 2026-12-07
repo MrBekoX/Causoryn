@@ -111,6 +111,8 @@ export interface PhpState {
   readonly thisFrames: ThisFrame[];
   /** The last doc comment and the depth of the comment node; it belongs to the next sibling. */
   pendingDoc: { readonly depth: number; readonly text: string } | undefined;
+  /** The node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
+  readonly kinds: string[];
   bodyCount: number;
   warningsCut: boolean;
 }
@@ -144,6 +146,7 @@ export function createState(file: SourceFile): PhpState {
     thisFrames: [],
     damaged: [],
     pendingDoc: undefined,
+    kinds: [],
     bodyCount: 0,
     warningsCut: false,
   };

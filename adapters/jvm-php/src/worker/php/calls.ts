@@ -101,7 +101,8 @@ function scopeOf(state: PhpState, form: "call" | "construct", pending: Pending):
   const damaged = state.damaged.length > 0 ? { damaged: true as const } : {};
   if (state.closures > 0 && (named || kind === "self" || kind === "super" || pending.relative === true)) return { memberScope: "closure", ...damaged };
   if (state.anonymous > 0 && named) return { memberScope: "anonymous", ...damaged };
-  if (state.anonymous === 0 && named && currentNamedClass(state)?.kind === "trait") return { memberScope: "trait", ...damaged };
+  // In a trait, `self::`, `static::` and `$this->` name the class that uses the trait, whose own members override those of the trait (manual, Traits, Precedence).
+  if (state.anonymous === 0 && (named || kind === "self" || kind === "super" || pending.relative === true) && currentNamedClass(state)?.kind === "trait") return { memberScope: "trait", ...damaged };
   return damaged;
 }
 

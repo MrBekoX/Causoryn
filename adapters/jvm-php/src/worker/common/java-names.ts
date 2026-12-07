@@ -33,6 +33,21 @@ function hasTypeVariable(entry: SymbolEntry, name: string): boolean {
   return entry.symbol.typeVariables?.some((variable) => variable.name === name) === true;
 }
 
+/** True when the declaration `entry` is a local type inside a generic method or constructor that declares a type variable of the name (JLS 6.3: its scope is the whole declaration). */
+function hasEnclosingVariable(entry: SymbolEntry, name: string): boolean {
+  return entry.symbol.enclosingVariables?.some((variable) => variable.name === name) === true;
+}
+
+/**
+ * True when the member type `found` is brought in by a single static import: it is static (JLS 8.5.1, 8.9, 8.10, 9.5) and accessible from the importing
+ * file (JLS 7.5.3, 6.6.1): the import is in no class body, so a private member type is never imported and a package or protected one only from its own package.
+ */
+function importable(index: JavaNameIndex, from: SymbolEntry, found: SymbolEntry): boolean {
+  if (found.symbol.staticMember !== true) return false;
+  const access = found.symbol.access;
+  return access === undefined || ((access === "package" || access === "protected") && index.namespaceOf(found) === index.namespaceOf(from));
+}
+
 /** An unknown binding: the name is a type variable, or a member type that the worker cannot find; it stands for no type of the request. */
 function unknown(name: string): TypeResolution {
   return { kind: "external", name, established: false, open: true };
@@ -61,16 +76,22 @@ function importedOnDemand(index: JavaNameIndex, from: SymbolEntry, target: strin
 function bindHead(index: JavaNameIndex, from: SymbolEntry, head: string, at: number | undefined): TypeResolution | undefined {
   let open = false;
   const marked = (resolved: TypeResolution): TypeResolution => (open ? { ...resolved, open: true } : resolved);
-  if (hasTypeVariable(from, head)) return unknown(head);
+  if (hasTypeVariable(from, head) || hasEnclosingVariable(from, head)) return unknown(head);
+  // A type declared in the body of an anonymous class is read past the anonymous class, whose supertypes may declare a member type of the name (JLS 15.9.5, 8.5).
+  if (from.symbol.outerScope === "anonymous") open = true;
   for (const outer of index.enclosingTypes(from)) {
     const declared = index.typeAt(`${outer.symbol.qualifiedName}.${head}`, from);
     if (declared !== undefined) return marked(declared);
     if (hasTypeVariable(outer, head)) return unknown(head);
     const inherited = index.inheritedMemberTypes(outer, head);
-    if (inherited === undefined) continue;
-    const found = memberTypeOf(index, from, outer, head);
-    if (found !== undefined && inherited.found.length > 0) return marked(found);
-    if (inherited.open) open = true;
+    if (inherited !== undefined) {
+      const found = memberTypeOf(index, from, outer, head);
+      if (found !== undefined && inherited.found.length > 0) return marked(found);
+      if (inherited.open) open = true;
+    }
+    // The type variables of the generic method or constructor around a local class lie between the class and the type that holds the method.
+    if (hasEnclosingVariable(outer, head)) return unknown(head);
+    if (outer.symbol.outerScope === "anonymous") open = true;
   }
   const scope = index.scopeOf(from.file.path, from.symbol.block, at);
   let imported: TypeResolution | undefined;
@@ -85,7 +106,9 @@ function bindHead(index: JavaNameIndex, from: SymbolEntry, head: string, at: num
     const member = decl.member ?? head;
     if (owner === undefined) return marked(unknown(`${decl.target}.${member}`));
     const found = memberTypeOf(index, from, owner, member);
-    if (found !== undefined) return marked(found);
+    if (found === undefined) continue;
+    if (found.kind === "inset" && !importable(index, from, found.entry)) continue;
+    return marked(found);
   }
   if (imported !== undefined) return marked(imported);
   const packaged = index.typeAt(index.join(index.namespaceOf(from), head), from);

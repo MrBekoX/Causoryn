@@ -9,6 +9,7 @@ import type { HeritageDecl, OutlineFile } from "../types.js";
 import { MemberAccess } from "./access.js";
 import { INCOMPLETE_REASON, TYPE_NAME_REASON, edgeFact, externalRef } from "./edge-fact.js";
 import { sameSignature, implicitRival } from "./overloads.js";
+import { JAVA_LANG_ENUM_MEMBER_TYPES } from "./platform-types.js";
 import { OrderedSearch, compareEntries, type Collect, type LookupOrder } from "./lookup-order.js";
 import { entryKey, NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
@@ -160,6 +161,8 @@ export class Hierarchy {
         }
         const supertypes = this.supertypesOf(type);
         if (supertypes.unknownParent || supertypes.unknownInterface) open = true;
+        // Every enum has `java.lang.Enum` as its superclass (JLS 8.9), which is outside the request and declares the member class `EnumDesc` (Java 12 and later).
+        if (type.symbol.isEnum === true && this.index.settings.language === "java" && JAVA_LANG_ENUM_MEMBER_TYPES.has(name)) open = true;
         const direct = supertypes.parent === undefined ? supertypes.interfaces : [supertypes.parent, ...supertypes.interfaces];
         for (const supertype of direct) {
           if (seen.has(entryKey(supertype))) continue;
@@ -410,20 +413,7 @@ export class Hierarchy {
     const key = JSON.stringify(["m", entryKey(start), name, callArity, includeSelf, staticOnly, this.access.contextKey(from)]);
     const known = this.lookups.get(key);
     if (known !== undefined) return known;
-    // A Kotlin extension declared in a class is not a member the class can be called on: it needs its receiver.
-    const collect: Collect = (type) =>
-      this.index
-        .membersOf(type.symbol.qualifiedName, name)
-        .filter(
-          (member) =>
-            member.symbol.isConstructor !== true &&
-            // A member type is not a callable: a call by its name reaches no declaration of it (a Kotlin constructor call is resolved as a construct).
-            (member.symbol.kind === "Method" || member.symbol.kind === "Function") &&
-            member.symbol.receiver === undefined &&
-            (!staticOnly || member.symbol.isStatic === true) &&
-            this.index.accepts(member.symbol, callArity) &&
-            this.access.reaches(member.symbol, type, start, from),
-        );
+    const collect = this.memberCollector(start, name, callArity, from, staticOnly);
     const hit = this.ordered.find(this.orderOf(), start, includeSelf, collect);
     const declaredHere = includeSelf && hit !== undefined && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName);
     // A member found at any level of the supertype graph can still be an overload of one the type has without declaring it
@@ -446,6 +436,30 @@ export class Hierarchy {
     if (this.lookups.size >= MAX_LOOKUP_CACHE) this.lookups.clear();
     this.lookups.set(key, result);
     return result;
+  }
+
+  /** What each type of the graph of `start` contributes to a lookup: its callable members of the name that take the argument count and that `from` may reach. */
+  private memberCollector(start: SymbolEntry, name: string, callArity: number, from: SymbolEntry | undefined, staticOnly: boolean, keep?: (member: SymbolEntry) => boolean): Collect {
+    // A Kotlin extension declared in a class is not a member the class can be called on: it needs its receiver.
+    return (type) =>
+      this.index
+        .membersOf(type.symbol.qualifiedName, name)
+        .filter(
+          (member) =>
+            member.symbol.isConstructor !== true &&
+            // A member type is not a callable: a call by its name reaches no declaration of it (a Kotlin constructor call is resolved as a construct).
+            (member.symbol.kind === "Method" || member.symbol.kind === "Function") &&
+            member.symbol.receiver === undefined &&
+            (!staticOnly || member.symbol.isStatic === true) &&
+            this.index.accepts(member.symbol, callArity) &&
+            this.access.reaches(member.symbol, type, start, from) &&
+            (keep === undefined || keep(member)),
+        );
+  }
+
+  /** PHP: the members of the first level of the supertypes of `start` (itself left out) that has one `keep` accepts, past the levels that hold only others. */
+  firstConcrete(start: SymbolEntry, name: string, callArity: number, from: SymbolEntry | undefined, keep: (member: SymbolEntry) => boolean): readonly SymbolEntry[] {
+    return this.ordered.find(this.orderOf(), start, false, this.memberCollector(start, name, callArity, from, false, keep)) ?? [];
   }
 
   /**

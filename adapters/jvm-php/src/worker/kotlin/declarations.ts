@@ -9,7 +9,7 @@
  * symbol (`Type.Type`) when it has a primary constructor or property initializers; secondary
  * constructors merge into the same symbol, as overloads do.
  */
-import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike } from "../types.js";
+import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike, TypeVariableDecl } from "../types.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
 import { outerScopeOf } from "./calls.js";
@@ -147,6 +147,12 @@ function typeParameterNames(node: TreeNodeLike): ReadonlySet<string> {
   return names;
 }
 
+/** The type parameters of a class or a function as type variables (a Kotlin type parameter has no bound that identity reads, so the bound is empty). */
+function typeVariablesOf(node: TreeNodeLike): { typeVariables?: readonly TypeVariableDecl[] } {
+  const names = typeParameterNames(node);
+  return names.size === 0 ? {} : { typeVariables: [...names].map((name) => ({ name, bound: "" })) };
+}
+
 /** Records the properties a primary constructor declares with `val` or `var`. */
 function recordConstructorProperties(state: KotlinState, owner: string, list: TreeNodeLike | undefined): void {
   for (const part of list === undefined ? [] : kids(list, MAX_PARAMETERS * 2)) {
@@ -212,6 +218,7 @@ function constructorSymbol(
     arity: parameters.arity,
     minArity: parameters.minArity,
     isConstructor: true,
+    parameterNames: parameters.entries.map((entry) => entry.name),
     ...(parameters.variadic ? { variadic: true } : {}),
   };
   return { decl, body: qualifiedName };
@@ -295,6 +302,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       ...(implicitMembers === undefined ? {} : { implicitMembers }),
       ...(enumClass ? { libraryBases: ENUM_LIBRARY_BASES } : annotationClass ? { libraryBases: ANNOTATION_LIBRARY_BASES } : {}),
       ...(singleton ? { singleton: true as const } : {}),
+      ...typeVariablesOf(node),
       // A class declared in a function or lambda body captures the enclosing instance (Kotlin specification,
       // Declarations, Classifier declaration), and what lies between it and that instance is in `outerScope`.
       ...(local ? { local: true as const, visible: [node.startIndex, state.ends[depth - 1] ?? node.endIndex] as const } : {}),
@@ -351,8 +359,8 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
   if (name === undefined || nameNode === null || (owner === undefined && !topLevel)) {
     // A local function: its name binds a later call of that name in the scope that declares it, and in its own body.
     // A local extension function has a receiver, which binds names in its body before the enclosing type; it is not read.
-    if (name !== undefined) state.declareLocal(name);
     const receives = nameNode !== null && receiverOf(node, nameNode) !== undefined;
+    if (name !== undefined) state.declareLocal(name, receives);
     state.push({ depth, kind: "scope", vars, ...(receives ? { hidden: true } : {}) });
     return;
   }
@@ -375,6 +383,9 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
       arity: parameters.arity,
       minArity: parameters.minArity,
       parameters: parameters.entries.map((entry) => entry.text ?? "?"),
+      parameterNames: parameters.entries.map((entry) => entry.name),
+      typeParameters: typeParameterNames(node).size,
+      ...typeVariablesOf(node),
       ...(parameters.variadic ? { variadic: true } : {}),
       ...optionalAccess(access),
       ...(receiver === undefined ? {} : { receiver, ...(receiver === "Any" || typeParameterNames(node).has(receiver) ? { receiverAny: true as const } : {}) }),

@@ -143,6 +143,7 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     ...(kind === "trait" ? { trait: true as const } : {}),
     ...(kind === "enum" ? { isEnum: true as const } : {}),
     ...(kind === "class" && modifiers.isAbstract ? { isAbstract: true as const } : {}),
+    ...(isConditional(state, depth) ? { conditional: true as const } : {}),
     ...namespaceOverride(state),
   });
   collectClauses(state, cursor, qualifiedName, kind);
@@ -255,6 +256,15 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
   if (hasBody) startBody(state, depth, qualifiedName, index, params.vars, { kind: modifiers.isStatic ? "none" : "object" });
 }
 
+/**
+ * True when the declaration at `depth` is not a statement of the file or of a braced namespace: it is inside an `if`, a function body, a `try`, a block, and so on, so it exists
+ * only if that code runs (and not at all when another declaration of the name exists: `function_exists` and `class_exists` guards, polyfills).
+ */
+function isConditional(state: PhpState, depth: number): boolean {
+  const parent = state.kinds[depth - 1];
+  return !(parent === "program" || (parent === "compound_statement" && state.kinds[depth - 2] === "namespace_definition"));
+}
+
 /** A named function; nested and conditional declarations count too. */
 export function enterFunction(state: PhpState, cursor: TreeCursorLike, depth: number): void {
   const node = cursor.currentNode;
@@ -271,6 +281,7 @@ export function enterFunction(state: PhpState, cursor: TreeCursorLike, depth: nu
     arity: params.arity,
     minArity: params.minArity,
     ...(params.variadic ? { variadic: true } : {}),
+    ...(isConditional(state, depth) ? { conditional: true as const } : {}),
     ...namespaceOverride(state),
   };
   const index = state.symbols.push(symbol) - 1;
