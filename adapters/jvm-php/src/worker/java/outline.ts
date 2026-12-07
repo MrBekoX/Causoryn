@@ -6,10 +6,11 @@
  */
 import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
-import { enterCall, settleCalls } from "./calls.js";
+import { enterCall, qualifierOf, settleCalls } from "./calls.js";
 import {
   enterAnonymousBody,
   enterBinding,
+  enterEnumConstant,
   enterMember,
   enterType,
   enterVariables,
@@ -40,6 +41,9 @@ const BINDING_NODES: ReadonlySet<string> = new Set([
   "instanceof_expression",
   "enhanced_for_statement",
   "resource",
+  "lambda_expression",
+  "type_pattern",
+  "record_pattern_component",
 ]);
 const CALL_NODES: ReadonlySet<string> = new Set(["method_invocation", "object_creation_expression", "explicit_constructor_invocation"]);
 
@@ -47,7 +51,9 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
   const type = cursor.nodeType;
   state.kinds[depth] = type;
   state.ends[depth] = cursor.endIndex;
-  if (type === "object_creation_expression") state.creations[depth] = typeNameOf(cursor.currentNode.childForFieldName("type"));
+  state.starts[depth] = cursor.startIndex;
+  // The supertype of the anonymous class of a qualified creation is a member type of its qualifier, which is not read: it is not written (JLS 15.9.1).
+  if (type === "object_creation_expression") state.creations[depth] = qualifierOf(cursor.currentNode) === null ? typeNameOf(cursor.currentNode.childForFieldName("type")) : undefined;
   state.counter.visit(type, cursor);
   switch (type) {
     case "line_comment":
@@ -95,6 +101,7 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
   if (isTypeDeclaration(type)) enterType(state, cursor, depth);
   else if (MEMBER_NODES.has(type)) enterMember(state, cursor, depth);
   else if (VARIABLE_NODES.has(type)) enterVariables(state, cursor);
+  else if (type === "enum_constant") enterEnumConstant(state, cursor);
   else if (BINDING_NODES.has(type)) enterBinding(state, cursor, depth);
   else if (CALL_NODES.has(type)) enterCall(state, cursor);
   return true;
@@ -141,6 +148,7 @@ export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: Walk
     }),
     imports: state.imports,
     heritage: state.heritage,
+    ...(state.fields.length === 0 ? {} : { fields: state.fields }),
     callSites: settleCalls(state.calls),
     tests,
     routes,

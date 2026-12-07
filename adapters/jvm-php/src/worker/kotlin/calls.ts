@@ -266,7 +266,7 @@ export function outerScopeOf(state: KotlinState): "anonymous" | "lambda" | "rece
  * by block is not modelled: a variable of an earlier sibling block counts, which only makes the
  * result less certain.
  */
-function isLocalName(frame: Frame | undefined, name: string): boolean {
+function isLocalName(frame: Frame | undefined, name: string, valuesOnly = false): boolean {
   let current = frame;
   // A plain primary-constructor parameter is in scope in the initializers of its class only, not in a member
   // function or a nested type (Kotlin specification, Declarations, Classifier initialization). A local class declared
@@ -274,7 +274,7 @@ function isLocalName(frame: Frame | undefined, name: string): boolean {
   // question starts again.
   let initializer = true;
   for (let hops = 0; current !== undefined && hops < MAX_SCOPE_HOPS; hops += 1) {
-    if (current.locals?.has(name) === true) return true;
+    if (!valuesOnly && current.locals?.has(name) === true) return true;
     if (current.kind !== "type" && current.vars?.has(name) === true) return true;
     if (current.kind === "type") {
       if (initializer && current.type?.plainParameters.has(name) === true) return true;
@@ -321,7 +321,8 @@ function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: 
   // A declaration that a `context(...)` call precedes has implicit receivers that are not read.
   const memberScope = memberScopeOf(state, state.top) ?? (state.contextual.length > 0 ? ("receiver" as const) : undefined);
   const local = raw.kind === "ready" && raw.receiver.kind === "none" && isLocalName(state.top, site.name);
-  const explicit = !(raw.kind === "ready" && raw.receiver.kind === "none") && isLocalExtension(state.top, site.name);
+  // A local value of an extension function type (`val d: Log.(Throwable) -> Unit`, a parameter, a lambda parameter) is called on a receiver like a local extension function (spec, Overload resolution, Call with an explicit receiver); a call with no argument is taken by a member of no parameter first.
+  const explicit = !(raw.kind === "ready" && raw.receiver.kind === "none") && (isLocalExtension(state.top, site.name) || (site.arity !== 0 && isLocalName(state.top, site.name, true)));
   const marked = {
     ...site,
     at,

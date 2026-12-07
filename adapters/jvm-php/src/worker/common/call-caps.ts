@@ -13,10 +13,12 @@ import {
   TRAIT_SCOPE_REASON,
 } from "./edge-fact.js";
 import type { Doubt, Hierarchy } from "./hierarchy.js";
+import { TraitUsers } from "./trait-users.js";
+import { FieldDoubts } from "./field-doubts.js";
 import { entryKey, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** Why a target that the search found is not proven: a `Doubt` of the lookup, or something that may bind the call first and is not a graph node. */
-export type Bound = Doubt | "unseen" | "extension" | "implicit" | "local" | "localExtension" | "valueReceiver" | "callShape" | "anonymousType" | "invoke" | "conditional" | "property" | "receiver" | "internal" | "sourceSet" | "typeName" | "thisObject";
+export type Bound = Doubt | "unseen" | "extension" | "implicit" | "local" | "localExtension" | "valueReceiver" | "callShape" | "anonymousType" | "invoke" | "conditional" | "property" | "receiver" | "internal" | "sourceSet" | "typeName" | "thisObject" | "fieldReceiver";
 
 /** The outcome of resolving one call site. */
 export type Target =
@@ -28,6 +30,8 @@ export type Target =
       readonly ambiguityReason?: string;
       /** The candidates an ambiguity names, when they are more than the declarations found (the other visible declarations). */
       readonly candidates?: readonly string[];
+      /** PHP: the class that the call names (`Name::m()`, `new Name`), whose declaration the call depends on even when the member is declared in a supertype. */
+      readonly named?: SymbolEntry;
       /** Kotlin: true when the call is `Name(args)` of a class that declares no constructor taking arguments, so it may be an invoke operator or another callable. */
       readonly viaInvoke?: true;
     }
@@ -68,69 +72,77 @@ export function boundByDoubt(doubt: Bound | undefined, target: Target, candidate
 
 /** The caps that read the symbol index and the hierarchy. */
 export class ScopeCaps {
-  private traitUsers: Map<string, SymbolEntry[]> | undefined;
+  private readonly traitUsers: TraitUsers;
+  private readonly fields: FieldDoubts;
 
   constructor(
     private readonly index: SymbolIndex,
     private readonly hierarchy: Hierarchy,
-  ) {}
+  ) {
+    this.traitUsers = new TraitUsers(index, hierarchy);
+    this.fields = new FieldDoubts(index, hierarchy);
+  }
+
+  /** Java: a call on a name written like a type is not proven when a field of that name may be in scope, which obscures the type (JLS 6.4.2; see `FieldDoubts`). */
+  fieldReceiver(caller: SymbolEntry, site: CallSite, target: Target): Target {
+    if (site.receiver.kind !== "type" || target.kind !== "inset" || target.base !== "verified") return target;
+    return this.fields.mayBeField(caller, site, site.receiver.typeName) ? boundByDoubt("fieldReceiver", target) : target;
+  }
 
   /**
    * Java: a type name written in the body of an anonymous class (`new K()`, `K.f()`) is read in the scope of the anonymous class, where the member types of its
    * supertypes hide a type of the package or an imported one (JLS 15.9.5, 8.5, 6.4.1). It is proven only when every anonymous class around the call has a supertype
-   * of the request that has no member type of the name, declared or inherited, and no supertype outside the request.
+   * of the request that has no member type of the name, declared or inherited, and no supertype outside the request. The supertype of an anonymous class is
+   * written where its `new` expression stands, inside the bodies of the anonymous classes around it, so a member type that an outer supertype has under the name
+   * of the head of the inner supertype may be the one it names; an inner supertype that is not written (a qualified creation, an enum constant body) hides every name.
    */
   anonymousSupers(caller: SymbolEntry, site: CallSite, target: Target): Target {
     if (this.index.settings.language !== "java" || site.memberScope !== "anonymous" || target.kind !== "inset" || target.base !== "verified") return target;
     const written = site.form === "construct" ? (site.receiver.kind === "none" ? site.name : undefined) : site.receiver.kind === "type" ? site.receiver.typeName : undefined;
     if (written === undefined) return target;
-    const head = written.split(".", 1)[0] ?? written;
-    const hides = (supertype: string | null): boolean => {
+    const headOf = (name: string): string => name.split(".", 1)[0] ?? name;
+    const hides = (supertype: string | null, head: string): boolean => {
       if (supertype === null) return true;
       const resolved = this.index.resolveTypeName(caller, supertype, site.at);
       if (resolved.kind !== "inset" || resolved.open === true) return true;
       const members = this.hierarchy.memberTypes(resolved.entry, head);
       return this.index.typeAt(`${resolved.entry.symbol.qualifiedName}.${head}`, caller) !== undefined || members.found.length > 0 || members.open;
     };
-    return (site.anonymousSupers ?? [null]).some(hides) ? boundByDoubt("anonymousType", target) : target;
+    const supers = site.anonymousSupers ?? [null];
+    const capped = supers.some((supertype, level) => hides(supertype, headOf(written)) || (supertype !== null && supers.slice(0, level).some((outer) => hides(outer, headOf(supertype)))));
+    return capped ? boundByDoubt("anonymousType", target) : target;
   }
 
-  /** PHP: a declaration made at run time (see `SymbolDecl.conditional`) is not proven to be the one the call binds. The class of a member counts. */
+  /**
+   * PHP: a declaration made at run time (see `SymbolDecl.conditional`) is not proven to be the one the call binds, and nothing that lies on its way is either:
+   * the member found, the class that declares it, the class the call names, and every type between them (a guarded `class C extends P` makes `new C()` reach the
+   * constructor of `P` only when no other `C` exists).
+   */
   conditional(target: Target): Target {
     if (this.index.settings.language !== "php" || target.kind !== "inset" || target.base !== "verified") return target;
-    const isConditional = (entry: SymbolEntry): boolean => entry.symbol.conditional === true || (entry.symbol.parent !== undefined && this.index.entryOf(entry.file.path, entry.symbol.parent)?.symbol.conditional === true);
-    return target.found.first.some(isConditional) ? boundByDoubt("conditional", target) : target;
+    const isConditional = (entry: SymbolEntry): boolean => entry.symbol.conditional === true;
+    const declaring = (entry: SymbolEntry): SymbolEntry | undefined => (entry.symbol.parent === undefined ? undefined : this.index.entryOf(entry.file.path, entry.symbol.parent));
+    if (target.found.first.some((entry) => isConditional(entry) || (declaring(entry) !== undefined && isConditional(declaring(entry) as SymbolEntry)))) return boundByDoubt("conditional", target);
+    return target.named !== undefined && this.pathIsConditional(target.named, target.found.first.map((entry) => declaring(entry) ?? entry), isConditional) ? boundByDoubt("conditional", target) : target;
+  }
+
+  /** True when a type from the named class up to the level of the first declaring class (all the classes of those levels, the parents and the traits) is conditional. */
+  private pathIsConditional(named: SymbolEntry, declaring: readonly SymbolEntry[], isConditional: (entry: SymbolEntry) => boolean): boolean {
+    const keys = new Set(declaring.map(entryKey));
+    for (const level of this.hierarchy.levels(named, true)) {
+      if (level.some(isConditional)) return true;
+      if (level.some((entry) => keys.has(entryKey(entry)))) return false;
+    }
+    return true;
   }
 
   /**
    * The scope cap of a call through `self::`, `parent::` or `$this->`. Inside a trait these name the class that uses the trait, whose own method of the name overrides the
-   * trait's (manual, Traits, Precedence; Zend `zend_add_trait_method` keeps the method the class declares), so the trait's method is proven only when the request is complete
-   * and no class that uses the trait, directly or through another trait, declares a method of the name itself.
+   * trait's, so the trait's method is proven only when the request is complete and `TraitUsers` proves that every class that uses it runs that method.
    */
   ownScope(caller: SymbolEntry, site: CallSite, target: Inset): Target {
     if (site.memberScope !== "trait" || this.index.settings.incomplete === true) return boundByScope(site, target);
     const trait = this.index.enclosingTypes(caller)[0];
-    const overridden = trait === undefined || trait.symbol.trait !== true || this.usersOfTrait(trait).some((user) => this.index.membersOf(user.symbol.qualifiedName, site.name).length > 0);
-    return overridden ? boundByScope(site, target) : target;
-  }
-
-  /** The classes and traits of the request that use the trait, directly or through other traits. The users of every trait are collected in one pass over the request. */
-  private usersOfTrait(trait: SymbolEntry): readonly SymbolEntry[] {
-    if (this.traitUsers === undefined) {
-      const users = new Map<string, SymbolEntry[]>();
-      for (const file of this.index.files) {
-        for (const symbol of file.symbols) {
-          const entry = symbol.kind === "Class" || symbol.kind === "Interface" ? this.index.entryOf(file.path, symbol.qualifiedName) : undefined;
-          if (entry === undefined) continue;
-          for (const used of this.hierarchy.access.usedTraits(entry)) {
-            const list = users.get(entryKey(used));
-            if (list === undefined) users.set(entryKey(used), [entry]);
-            else list.push(entry);
-          }
-        }
-      }
-      this.traitUsers = users;
-    }
-    return this.traitUsers.get(entryKey(trait)) ?? [];
+    return trait !== undefined && trait.symbol.trait === true && this.traitUsers.runs(trait, site.name, target.found.first) ? target : boundByScope(site, target);
   }
 }

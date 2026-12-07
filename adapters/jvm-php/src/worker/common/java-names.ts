@@ -48,6 +48,19 @@ function importable(index: JavaNameIndex, from: SymbolEntry, found: SymbolEntry)
   return access === undefined || ((access === "package" || access === "protected") && index.namespaceOf(found) === index.namespaceOf(from));
 }
 
+/**
+ * True when the type `found`, which an import on demand of `owner` (a type; `undefined` for a package) brings in, may be imported by the file of `from`:
+ * the import brings in the accessible types only (JLS 7.5.2), and a static import on demand only the static ones (JLS 7.5.4). A private type is never
+ * accessible there, a package or protected one only from its own package (the import is no class body), and the type is accessible only when every type that
+ * encloses it, and the type `owner` named, are (JLS 6.6.1).
+ */
+function accessibleOnDemand(index: JavaNameIndex, from: SymbolEntry, found: SymbolEntry, owner: SymbolEntry | undefined, staticImport: boolean): boolean {
+  if (staticImport && found.symbol.staticMember !== true) return false;
+  const here = index.namespaceOf(from);
+  const reaches = (entry: SymbolEntry): boolean => entry.symbol.access === undefined || (entry.symbol.access !== "private" && index.namespaceOf(entry) === here);
+  return reaches(found) && (owner === undefined || [owner, ...index.enclosingTypes(owner)].every(reaches));
+}
+
 /** An unknown binding: the name is a type variable, or a member type that the worker cannot find; it stands for no type of the request. */
 function unknown(name: string): TypeResolution {
   return { kind: "external", name, established: false, open: true };
@@ -65,11 +78,10 @@ function memberTypeOf(index: JavaNameIndex, from: SymbolEntry, owner: SymbolEntr
 }
 
 /** The type that an import on demand or a static import on demand of `target` brings in under `name`: a member of the package or the type. */
-function importedOnDemand(index: JavaNameIndex, from: SymbolEntry, target: string, name: string): TypeResolution | undefined {
-  const declared = index.typeAt(`${target}.${name}`, from);
-  if (declared !== undefined) return declared;
+function importedOnDemand(index: JavaNameIndex, from: SymbolEntry, target: string, name: string, staticImport: boolean): TypeResolution | undefined {
   const owner = index.lookupTypes(target)[0];
-  return owner === undefined ? undefined : memberTypeOf(index, from, owner, name);
+  const found = index.typeAt(`${target}.${name}`, from) ?? (owner === undefined ? undefined : memberTypeOf(index, from, owner, name));
+  return found?.kind === "inset" && !accessibleOnDemand(index, from, found.entry, owner, staticImport) ? undefined : found;
 }
 
 /** The binding of the head of a name, or `undefined` when no scope binds it as a type (it may then be the first segment of a package). */
@@ -113,9 +125,11 @@ function bindHead(index: JavaNameIndex, from: SymbolEntry, head: string, at: num
   if (imported !== undefined) return marked(imported);
   const packaged = index.typeAt(index.join(index.namespaceOf(from), head), from);
   if (packaged !== undefined) return marked(packaged);
-  for (const decl of [...scope.wildcards, ...scope.staticWildcards]) {
-    const resolved = importedOnDemand(index, from, decl.target, head);
-    if (resolved?.kind === "inset") return marked({ ...resolved, byWildcard: true });
+  for (const [decls, staticImport] of [[scope.wildcards, false], [scope.staticWildcards, true]] as const) {
+    for (const decl of decls) {
+      const resolved = importedOnDemand(index, from, decl.target, head, staticImport);
+      if (resolved?.kind === "inset") return marked({ ...resolved, byWildcard: true });
+    }
   }
   return open ? unknown(head) : undefined;
 }

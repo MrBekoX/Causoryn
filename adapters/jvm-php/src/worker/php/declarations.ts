@@ -12,7 +12,7 @@
 import { boundedQualifiedName } from "../names.js";
 import type { ImplicitMember, SymbolDecl, TreeCursorLike } from "../types.js";
 import { readAttributes } from "./attributes.js";
-import { collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
+import { collectAnonymousTraitUse, collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
 import { readParams, typeNameOf } from "./params.js";
 import { symfonyClassPrefix, symfonyMethodRoutes } from "./symfony.js";
 import { currentClass, currentNamedClass, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
@@ -174,6 +174,7 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
 export function enterTraitUse(state: PhpState, cursor: TreeCursorLike): void {
   const frame = currentNamedClass(state);
   if (frame !== undefined && state.anonymous === 0) collectTraitUse(state, cursor, frame.qualifiedName);
+  else if (currentClass(state)?.kind === "anonymous") collectAnonymousTraitUse(state, cursor);
 }
 
 /** Remembers the declared class type of a property (`private Repo $repo;`) for `$this->repo->m()` calls. */

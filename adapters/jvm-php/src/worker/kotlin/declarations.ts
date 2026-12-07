@@ -153,6 +153,19 @@ function typeVariablesOf(node: TreeNodeLike): { typeVariables?: readonly TypeVar
   return names.size === 0 ? {} : { typeVariables: [...names].map((name) => ({ name, bound: "" })) };
 }
 
+/** Most frames followed from a local class out to the type that holds it. */
+const MAX_FRAME_HOPS = 256;
+
+/**
+ * The type parameters of the functions around a local class, innermost first: they are in scope in the whole class (Kotlin specification, Declarations, Type
+ * parameters) and shadow a classifier of the same name. The search ends at the type that holds the code, whose own type parameters are found through its symbol.
+ */
+function enclosingVariablesOf(state: KotlinState): { enclosingVariables?: readonly TypeVariableDecl[] } {
+  const found: TypeVariableDecl[] = [];
+  for (let frame = state.top, hops = 0; frame !== undefined && frame.kind !== "type" && hops < MAX_FRAME_HOPS; frame = frame.parent, hops += 1) found.push(...(frame.typeVariables ?? []));
+  return found.length === 0 ? {} : { enclosingVariables: found };
+}
+
 /** Records the properties a primary constructor declares with `val` or `var`. */
 function recordConstructorProperties(state: KotlinState, owner: string, list: TreeNodeLike | undefined): void {
   for (const part of list === undefined ? [] : kids(list, MAX_PARAMETERS * 2)) {
@@ -306,6 +319,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       // A class declared in a function or lambda body captures the enclosing instance (Kotlin specification,
       // Declarations, Classifier declaration), and what lies between it and that instance is in `outerScope`.
       ...(local ? { local: true as const, visible: [node.startIndex, state.ends[depth - 1] ?? node.endIndex] as const } : {}),
+      ...(local ? enclosingVariablesOf(state) : {}),
       ...(outerScope === undefined ? {} : { outerScope }),
     },
     body: undefined,
@@ -361,7 +375,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     // A local extension function has a receiver, which binds names in its body before the enclosing type; it is not read.
     const receives = nameNode !== null && receiverOf(node, nameNode) !== undefined;
     if (name !== undefined) state.declareLocal(name, receives);
-    state.push({ depth, kind: "scope", vars, ...(receives ? { hidden: true } : {}) });
+    state.push({ depth, kind: "scope", vars, ...(receives ? { hidden: true } : {}), ...typeVariablesOf(node) });
     return;
   }
   const receiver = receiverOf(node, nameNode);
@@ -409,6 +423,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     ...(receiver === undefined ? {} : { extension: true }),
     ...(route === undefined ? {} : { route }),
     ...(hasBody ? { body: qualified } : {}),
+    ...typeVariablesOf(node),
   });
 }
 
@@ -469,6 +484,23 @@ export function declareProperty(state: KotlinState, node: TreeNodeLike): boolean
   if (owner !== undefined && name !== undefined) state.properties.push({ owner: owner.qualified, name, ...optionalAccess(modifiersOf(node).access) });
   declareVariable(state, variable, node);
   return false;
+}
+
+/** Declares the parameter of a `catch` block: a value of its name binds in the block before a type of that name (Kotlin specification, Scopes and identifiers). */
+export function declareCatchParameter(state: KotlinState, node: TreeNodeLike): void {
+  if (state.frames.length === 0) return;
+  const name = nameOf(kidOfType(node, ["identifier"], 8));
+  if (name !== undefined) state.declare(name, typeNameOf(typeKid(node)));
+}
+
+/**
+ * Records an entry of an enum class as a property of the class: it is a value in the static scope of the class (Kotlin specification, Declarations,
+ * Enum class declaration), so a name written inside the class binds it before a classifier of the same name, and it may be called through `invoke`.
+ */
+export function declareEnumEntry(state: KotlinState, node: TreeNodeLike): void {
+  const owner = state.top?.kind === "type" ? state.top.type : undefined;
+  const name = nameOf(kidOfType(node, ["identifier"], 4));
+  if (owner !== undefined && name !== undefined) state.properties.push({ owner: owner.qualified, name });
 }
 
 /** Declares a variable written alone (a lambda parameter, a loop variable): only its explicit type is known. */

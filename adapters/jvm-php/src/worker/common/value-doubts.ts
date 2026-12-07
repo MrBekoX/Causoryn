@@ -1,0 +1,56 @@
+/**
+ * Kotlin: what may bind a name that is written like a type before the classifier it names, and what may take the arguments of `Name(args)` besides the
+ * constructors of the class. The members of the receiver of a lambda, of an object expression and of a declaration with a receiver are not read, a value
+ * binds before a type of the same name at every level of the scope, and the constructors of a classifier are callables of the same level as the `invoke`
+ * operators of its companion object (Kotlin specification, Scopes and identifiers; Overload resolution, Callables and invoke convention).
+ */
+import type { CallSite } from "../types.js";
+import type { Hierarchy } from "./hierarchy.js";
+import type { ReceiverScope } from "./receivers.js";
+import type { Rivals } from "./rivals.js";
+import type { Shadows } from "./shadows.js";
+import type { SymbolEntry, SymbolIndex } from "./symbols.js";
+
+export class ValueDoubts {
+  constructor(
+    private readonly index: SymbolIndex,
+    private readonly hierarchy: Hierarchy,
+    private readonly shadows: Shadows,
+    private readonly receivers: ReceiverScope,
+    private readonly rivals: Rivals,
+  ) {}
+
+  /**
+   * True when the first name of a receiver written like a type may also be a value, which binds before a type of that name: a property of an implicit
+   * receiver (an enclosing type, a supertype, a companion object, an entry of an enclosing enum class), a property of the package when the type comes from a
+   * star import (the package is searched before the star imports), and, in an object expression or a declaration with a receiver that is not read, a member of
+   * that receiver, which the syntax does not show; in a lambda, which may have a receiver too, when a type of the request declares a value of the name.
+   */
+  mayBeValue(caller: SymbolEntry, site: CallSite, typeName: string): boolean {
+    const head = typeName.split(".", 1)[0] ?? typeName;
+    // The members of an object expression's supertypes and of a declaration's receiver are not read. A lambda may have a receiver (`with(x) { }`), which the syntax does not show: its
+    // members are known only through a type of the request that declares a value of the name (a receiver outside the request is a residual; see the analyzer's limits).
+    if (site.memberScope === "anonymous" || site.memberScope === "receiver") return true;
+    if (site.memberScope === "lambda" && (this.index.propertiesNamed(head).length > 0 || this.index.extensionsNamed(head).length > 0)) return true;
+    const bound = this.index.resolveTypeName(caller, head, site.at);
+    if (bound.kind === "inset" && bound.byWildcard === true && this.rivals.packageProperty(caller, head)) return true;
+    const list = this.receivers.of(caller).list;
+    // A supertype outside the request may declare a property of the name, which no declaration of the request shows.
+    return list.length > 0 && (list.some((receiver) => this.hierarchy.hasOpenChain(receiver.type)) || this.shadows.propertyBinds(caller, head, list, list.length - 1));
+  }
+
+  /**
+   * True when `Name(args)` may call an invoke operator of the companion object of the class instead of one of its constructors: a member of the companion
+   * (an inherited one included), an extension on it, or something an open supertype or an import outside the request may declare. An inapplicable constructor
+   * does not end the walk.
+   */
+  companionMayInvoke(caller: SymbolEntry, type: SymbolEntry, arity: number): boolean {
+    const companion = this.index.companionOf(type);
+    if (companion === undefined) return false;
+    if (this.hierarchy.hasOpenChain(companion)) return true;
+    const lookup = this.hierarchy.lookupMembers(companion, "invoke", arity, true, caller);
+    if (lookup.found.count > 0 || lookup.visible.count > 0) return true;
+    const supply = this.shadows.extensionSupply(caller, "invoke", arity, [companion]);
+    return supply.candidates.length > 0 || supply.unseen;
+  }
+}

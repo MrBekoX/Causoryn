@@ -4,7 +4,7 @@
  * walk is over, from the records kept here.
  */
 import { CyclomaticCounter } from "../common/complexity.js";
-import type { CallReceiver, CallSite, HeritageDecl, ImportDecl, SymbolDecl, TypeVariableDecl } from "../types.js";
+import type { CallReceiver, CallSite, FieldDecl, HeritageDecl, ImportDecl, SymbolDecl, TypeVariableDecl } from "../types.js";
 import { JAVA_DECISIONS } from "./complexity.js";
 import type { RouteAnnotation } from "./spring-routes.js";
 
@@ -81,6 +81,8 @@ export class JavaState {
   readonly members: MemberRecord[] = [];
   readonly imports: ImportDecl[] = [];
   readonly heritage: HeritageDecl[] = [];
+  /** The fields, interface constants and enum constants of the types of the file. */
+  readonly fields: FieldDecl[] = [];
   readonly calls: PendingCall[] = [];
   readonly references = new Set<string>();
   readonly counter = new CyclomaticCounter(JAVA_DECISIONS);
@@ -98,6 +100,8 @@ export class JavaState {
   readonly leaveAt: (undefined | (() => void))[] = [];
   /** End offset of the node at each depth of the walk: where the block that holds a local type ends. */
   readonly ends: number[] = [];
+  /** Start offset of the node at each depth of the walk: where the body that holds a member type of an anonymous class begins. */
+  readonly starts: number[] = [];
   readonly typeStack: TypeScope[] = [];
   /** The method and constructor bodies being walked; a type pushes `undefined`, because the code of its initializers and field initializers belongs to no method. */
   readonly bodyStack: (BodyScope | undefined)[] = [];

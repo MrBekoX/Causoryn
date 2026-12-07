@@ -3,6 +3,7 @@
  * `extends` of an interface and `use Trait;` inside a class body (all IMPLEMENTS, the parity table
  * treats a trait as an interface). The names stay as written; the resolver binds them.
  */
+import { ANONYMOUS_OWNER, ANY_TRAIT } from "../common/trait-users.js";
 import { MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import type { TreeCursorLike } from "../types.js";
 import type { PhpState } from "./state.js";
@@ -48,4 +49,27 @@ export function collectClauses(state: PhpState, cursor: TreeCursorLike, owner: s
  */
 export function collectTraitUse(state: PhpState, cursor: TreeCursorLike, owner: string): void {
   addNames(state, cursor, owner, "IMPLEMENTS", true);
+}
+
+/**
+ * A `use T1, T2;` inside the body of an anonymous class. The class has no declaration, but it is a class that uses the traits: its own methods override the
+ * trait's (manual, Traits, Precedence), so a call through `self::` or `$this->` inside such a trait is not proven (see `TraitUsers`). The clause is kept under
+ * `ANONYMOUS_OWNER`; no edge is made of it. Past the cap one clause for any trait stands for the rest.
+ */
+export function collectAnonymousTraitUse(state: PhpState, cursor: TreeCursorLike): void {
+  const line = cursor.startPosition.row + 1;
+  eachChild(cursor, (name) => {
+    if (!NAME_TYPES.has(name.nodeType)) return;
+    const count = state.heritageCounts.get(ANONYMOUS_OWNER) ?? 0;
+    if (count > MAX_HERITAGE_PER_OWNER) return false;
+    state.heritageCounts.set(ANONYMOUS_OWNER, count + 1);
+    state.heritage.push({
+      owner: ANONYMOUS_OWNER,
+      edge: "IMPLEMENTS",
+      target: count < MAX_HERITAGE_PER_OWNER ? writtenName(name.currentNode, state.namespace) : ANY_TRAIT,
+      trait: true as const,
+      line,
+      at: cursor.startIndex,
+    });
+  });
 }

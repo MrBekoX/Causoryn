@@ -20,6 +20,7 @@ import type {
   SourceFile,
   SymbolDecl,
   TestDecl,
+  TypeVariableDecl,
 } from "../types.js";
 import { KOTLIN_DECISIONS } from "./complexity.js";
 
@@ -105,6 +106,8 @@ export interface Frame {
   readonly extension: boolean;
   /** True for the body of a local extension function: its receiver binds names before the enclosing type, and it is not a graph node. */
   readonly hidden: boolean;
+  /** The type parameters of the function whose body this frame is (a member or a local function); they are in scope in the local classes the body declares. */
+  readonly typeVariables: readonly TypeVariableDecl[] | undefined;
 }
 
 /** What `push` needs to open a frame. */
@@ -123,6 +126,8 @@ export interface FrameSpec {
   readonly extension?: boolean;
   /** True for the frame of a local extension function. */
   readonly hidden?: boolean;
+  /** The type parameters of the function of the frame. */
+  readonly typeVariables?: readonly TypeVariableDecl[];
 }
 
 /** What stands in front of a call, before variables and fields are looked up. */
@@ -292,6 +297,7 @@ export class KotlinState {
       bodyOwned: spec.body !== undefined,
       extension: spec.extension === true || (parent?.extension === true && spec.kind !== "type"),
       hidden: spec.hidden === true,
+      typeVariables: spec.typeVariables,
     });
   }
 

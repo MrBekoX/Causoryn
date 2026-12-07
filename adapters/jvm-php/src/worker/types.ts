@@ -172,8 +172,11 @@ export interface SymbolDecl {
   readonly conditional?: true;
   /** Java: true for a member type that is static, explicitly or because the language makes it so (an enum, a record, an interface, an annotation, a member of an interface; JLS 8.5.1, 8.9, 8.10, 9.5). */
   readonly staticMember?: true;
-  /** Java record: the canonical constructor the language declares when the record declares none (JLS 8.10.4): the component count and the component types as written. */
-  readonly canonicalConstructor?: { readonly arity: number; readonly parameters: readonly string[] };
+  /**
+   * Java record: the canonical constructor the language declares when the record declares none (JLS 8.10.4): the component count and the component types as
+   * written. It is a variable arity constructor when the last component is (`variadic`), and then it takes every number of arguments from one less than the count up.
+   */
+  readonly canonicalConstructor?: { readonly arity: number; readonly parameters: readonly string[]; readonly variadic?: true };
   /** The receiver type of a Kotlin extension function as written, without type arguments (a plain function has none). A member extension also has a parent. */
   readonly receiver?: string;
   /** True when the receiver of an extension is `Any` or a type parameter of the function: it applies to every type. */
@@ -186,6 +189,16 @@ export interface PropertyDecl {
   readonly owner: string;
   readonly name: string;
   readonly access?: AccessLevel;
+}
+
+/** A Java field, interface constant or enum constant: a variable that a simple name may stand for, and which then obscures a type of the same name (JLS 6.4.2). */
+export interface FieldDecl {
+  /** Qualified name of the declaring class, interface or enum. */
+  readonly owner: string;
+  readonly name: string;
+  /** Absent for a public one (an interface constant included). */
+  readonly access?: AccessLevel;
+  readonly isStatic?: true;
 }
 
 /** A Kotlin extension property (`val C.name: () -> Unit`); a call `name()` on a `C` may reach it through `invoke`. */
@@ -407,6 +420,8 @@ export interface OutlineFile {
   readonly typeAliases?: readonly string[];
   /** Properties of the types of the file that a call may reach through `invoke` (Kotlin). */
   readonly properties?: readonly PropertyDecl[];
+  /** The fields of the types of the file (Java): a simple name that one of them declares is a variable, not a type. */
+  readonly fields?: readonly FieldDecl[];
   /** Extension properties declared in the file (Kotlin): a call may reach one through `invoke` on its receiver. They are not graph nodes. */
   readonly extensionProperties?: readonly ExtensionPropertyDecl[];
   /** Distinct simple identifiers in type or expression positions (never comments or strings), sorted. */

@@ -37,6 +37,7 @@ import { magicMethod } from "./php-magic.js";
 import { NO_CONSTRUCTOR_REASON, judgeCall, judgeConstruct } from "./runtime-validity.js";
 import { Rivals } from "./rivals.js";
 import { Shadows } from "./shadows.js";
+import { ValueDoubts } from "./value-doubts.js";
 import { staticSupply } from "./static-supply.js";
 import { NO_SELECTION, entryKey, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
@@ -95,6 +96,9 @@ export class CallResolver {
   private readonly rivals: Rivals;
   private readonly caps: ScopeCaps;
 
+  /** Kotlin: the values and the invoke operators that may bind a name written like a type (see `ValueDoubts`). */
+  private readonly values: ValueDoubts;
+
   constructor(
     private readonly index: SymbolIndex,
     private readonly hierarchy: Hierarchy,
@@ -106,6 +110,7 @@ export class CallResolver {
       functions: (qualifiedName, arity, from) => this.functionsNamed(qualifiedName, arity, from),
       lookupOn: (receiver, name, arity, from) => this.lookupOn(receiver, name, arity, from),
     });
+    this.values = new ValueDoubts(index, hierarchy, this.shadows, this.receivers, this.rivals);
   }
 
   /**
@@ -180,7 +185,7 @@ export class CallResolver {
   }
 
   private resolve(caller: SymbolEntry, site: CallSite): Target {
-    const target = this.caps.conditional(this.caps.anonymousSupers(caller, site, this.resolveBound(caller, site)));
+    const target = this.caps.conditional(this.caps.fieldReceiver(caller, site, this.caps.anonymousSupers(caller, site, this.resolveBound(caller, site))));
     // The last doubt: a call of a class without a constructor taking arguments is proven by the absence of every other callable of the name, which the doubts before this one ask.
     return target.kind === "inset" && target.viaInvoke === true ? boundByDoubt("invoke", target) : target;
   }
@@ -188,6 +193,7 @@ export class CallResolver {
   private resolveBound(caller: SymbolEntry, site: CallSite): Target {
     if (site.form === "construct") {
       if (this.index.settings.language === "kotlin" && site.receiver.kind === "none" && !site.name.includes(".")) return this.gate(caller, site, this.resolveBareConstruct(caller, site));
+      if (this.index.settings.language === "java" && (site.receiver.kind === "typed" || site.receiver.kind === "unknown")) return this.resolveQualifiedCreation(caller, site);
       const constructed = this.resolveConstruct(caller, site);
       if (constructed.kind !== "inset") return constructed;
       return site.receiver.kind === "self" || site.receiver.kind === "super" || site.relative === true ? boundByScope(site, constructed) : this.boundByCallerScope(site, constructed);
@@ -209,7 +215,7 @@ export class CallResolver {
     if (this.shapeMismatch(site, target.found.first)) return boundByDoubt("callShape", target);
     // After the members of the receiver the next candidate is a local extension function (spec, Overload resolution, Call with an explicit receiver).
     if (kind !== "none" && site.localExtension === true) return boundByDoubt("localExtension", target);
-    if (kind === "type" && this.mayBeValue(caller, site.receiver.typeName)) return boundByDoubt("valueReceiver", target);
+    if (kind === "type" && this.values.mayBeValue(caller, site, site.receiver.typeName)) return boundByDoubt("valueReceiver", target);
     const verdict = kind === "none" ? this.rivals.verdict(caller, site.name, site.arity, site.at, target.found.first, { ...(site.named === undefined ? {} : { named: site.named }), ...(site.typeArguments === undefined ? {} : { typeArguments: site.typeArguments }) }) : this.rivals.explicit(caller, site, target.found.first);
     if (verdict.rivals.count > 0) return boundByDoubt(verdict.visibility ?? "several", target, candidateNames(target.found, [verdict.rivals]));
     if (verdict.doubt !== undefined) return boundByDoubt(verdict.doubt, target);
@@ -272,7 +278,7 @@ export class CallResolver {
   private magicTarget(caller: SymbolEntry, site: CallSite, start: SymbolEntry, includeSelf: boolean): Target | undefined {
     if (this.index.settings.language !== "php") return undefined;
     const found = magicMethod(this.index, this.hierarchy, caller, site, start, includeSelf);
-    return found === undefined ? undefined : { kind: "inset", found, base: "heuristic", detail: "magic method of the type that receives calls no accessible method matches", ambiguityReason: MAGIC_REASON };
+    return found === undefined ? undefined : { kind: "inset", found, base: "heuristic", detail: "magic method of the type that receives calls no accessible method matches", ambiguityReason: MAGIC_REASON, named: start };
   }
 
   /**
@@ -316,6 +322,7 @@ export class CallResolver {
       found: lookup.found,
       base,
       detail,
+      named: type.entry,
       ...(base === "heuristic" ? { ambiguityReason: TYPED_REASON } : {}),
     };
     const chained = this.boundByCallerScope(site, boundByDoubt(enumStatic ? "implicitDeclaration" : doubtOf(lookup), target, candidateNames(lookup.found, [lookup.visible])));
@@ -341,18 +348,11 @@ export class CallResolver {
   /** Java: true when `type` is a record whose implicit canonical constructor takes `arity` arguments and none of the constructors `found` is the canonical one or a compact one. */
   private recordMayUseImplicit(type: SymbolEntry, arity: number, found: Selection): boolean {
     const canonical = type.symbol.canonicalConstructor;
-    if (this.index.settings.language !== "java" || canonical === undefined || canonical.arity !== arity) return false;
+    if (this.index.settings.language !== "java" || canonical === undefined || (canonical.variadic === true ? arity < canonical.arity - 1 : canonical.arity !== arity)) return false;
     return !found.first.some((entry) => {
       const parameters = entry.symbol.parameters;
       return entry.symbol.arity === undefined || (parameters !== undefined && parameters.length === canonical.parameters.length && parameters.every((text, at) => text === canonical.parameters[at]));
     });
-  }
-
-  /** Kotlin: true when the first name of a receiver written like a type is also a property of an implicit receiver (an enclosing type, a supertype, a companion object): a value binds before a type (spec, Scopes and identifiers). */
-  private mayBeValue(caller: SymbolEntry, typeName: string): boolean {
-    const list = this.receivers.of(caller).list;
-    // A supertype outside the request may declare a property of the name, which no declaration of the request shows.
-    return list.length > 0 && (list.some((receiver) => this.hierarchy.hasOpenChain(receiver.type)) || this.shadows.propertyBinds(caller, typeName.split(".", 1)[0] ?? typeName, list, list.length - 1));
   }
 
   /** Kotlin: true when `type` is the companion of an enum class that has an implicit static member of the call's name, which `Enum.name(...)` reaches next to the members of the companion. */
@@ -422,6 +422,16 @@ export class CallResolver {
     return sameNamespace.count > 0 ? sameNamespace : undefined;
   }
 
+  /**
+   * Java `primary.new Inner()`: `Inner` is a member type of the compile-time type of the primary (JLS 15.9.1), declared or inherited, so it is read as the member
+   * of the declared type of the qualifier; with no declared type the call binds nothing. The declared type is not the runtime type, so a target is only `heuristic`.
+   */
+  private resolveQualifiedCreation(caller: SymbolEntry, site: CallSite): Target {
+    if (site.receiver.kind !== "typed") return unresolved(site, "the qualifier of the creation has no declared type, and the class it creates is a member type of that type");
+    const constructed = this.resolveConstruct(caller, { ...site, name: `${site.receiver.typeName}.${site.name}`, receiver: { kind: "none" } });
+    return constructed.kind === "inset" ? { ...constructed, base: "heuristic", ambiguityReason: TYPED_REASON } : constructed;
+  }
+
   private resolveConstruct(caller: SymbolEntry, site: CallSite): Target {
     let type: SymbolEntry | undefined;
     let byWildcard = false;
@@ -451,6 +461,8 @@ export class CallResolver {
       if (invoke.found.count === 0) return unresolved(site, INVOKE_CALL_REASON);
       return { kind: "inset", found: invoke.found, base: "heuristic", detail: "invoke operator of the object", ambiguityReason: INVOKE_CALL_REASON };
     }
+    // The class a `new Name` names is part of what the call depends on (see `ScopeCaps.conditional`); `self` and `parent` name the class the code runs in.
+    const named = site.receiver.kind === "self" || site.receiver.kind === "super" ? {} : { named: type };
     // Where the class scope of the call is not the one of the declaration that holds it, the caller says nothing about access: the scope cap decides.
     const unscoped = site.memberScope === "anonymous" || site.memberScope === "closure" || site.memberScope === "trait";
     const constructors = this.hierarchy.findConstructors(type, site.arity, unscoped ? undefined : caller);
@@ -462,20 +474,22 @@ export class CallResolver {
     };
     if (constructors.matching.count > 0) {
       const found = constructors.matching;
-      const target: Target = { kind: "inset", found, base: "verified", detail: "constructor of the named type" };
+      const target: Target = { kind: "inset", found, base: "verified", detail: "constructor of the named type", ...named };
       // A record that declares no canonical or compact constructor has the implicit one (JLS 8.10.4), which a call of its arity may reach instead of the declared ones.
       const implicit = this.recordMayUseImplicit(type, site.arity, found);
-      return capped(boundByDoubt(implicit ? "implicitDeclaration" : inherited ? doubtOf(constructors.reach) : undefined, target, candidateNames(found, [constructors.reach.visible])));
+      // Kotlin: the companion object of the class may take the arguments through `invoke` where the constructor does not.
+      const invoke = this.index.settings.language === "kotlin" && site.receiver.kind !== "self" && site.receiver.kind !== "super" && site.arity > 0 && this.values.companionMayInvoke(caller, type, site.arity);
+      return capped(boundByDoubt(implicit ? "implicitDeclaration" : invoke ? "invoke" : inherited ? doubtOf(constructors.reach) : undefined, target, candidateNames(found, [constructors.reach.visible])));
     }
     const typeOnly = selectFirst([type]);
     // `parent::__construct()` is a call of the constructor of the class, and PHP throws when it has none (`ZEND_INIT_STATIC_METHOD_CALL`: `Cannot call constructor`).
     if (inherited && site.receiver.kind === "super" && !constructors.declared && site.memberScope === undefined && !this.hierarchy.hasOpenChain(type)) return unresolved(site, NO_CONSTRUCTOR_REASON);
     if (constructors.declared) {
-      return { kind: "inset", found: typeOnly, base: "heuristic", detail: "the named type declares constructors, none matches the argument count", ambiguityReason: MISMATCH_REASON };
+      return { kind: "inset", found: typeOnly, base: "heuristic", detail: "the named type declares constructors, none matches the argument count", ambiguityReason: MISMATCH_REASON, ...named };
     }
     // A Kotlin class with no constructor has the implicit one without parameters: a call with arguments is no call of it (it may be a companion `invoke` or a function).
     if (this.index.settings.language === "kotlin" && site.receiver.kind !== "self" && site.receiver.kind !== "super" && site.arity > 0 && type.symbol.kind === "Class") {
-      return { kind: "inset", found: typeOnly, base: "verified", detail: "the named type declares no constructor that takes arguments", viaInvoke: true };
+      return { kind: "inset", found: typeOnly, base: "verified", detail: "the named type declares no constructor that takes arguments", viaInvoke: true, ...named };
     }
     return capped(
       boundByDoubt(inherited && this.hierarchy.hasOpenChain(type) ? "open" : undefined, {
@@ -485,6 +499,7 @@ export class CallResolver {
         detail: inherited
           ? "the named type and its supertypes in the request declare no constructor"
           : "the named type declares no constructor, so the call reaches its implicit constructor",
+        ...named,
       }),
     );
   }

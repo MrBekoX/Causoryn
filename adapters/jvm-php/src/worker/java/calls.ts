@@ -15,6 +15,7 @@ const NONE: RawReceiver = { kind: "ready", receiver: { kind: "none" } };
 const SELF: RawReceiver = { kind: "ready", receiver: { kind: "self" } };
 const SUPER: RawReceiver = { kind: "ready", receiver: { kind: "super" } };
 const UNKNOWN: RawReceiver = { kind: "ready", receiver: { kind: "unknown" } };
+const UNKNOWN_RECEIVER: CallReceiver = { kind: "unknown" };
 
 /** Most links of a receiver chain that are followed (`a.b.c.d`). */
 const MAX_CHAIN = 32;
@@ -66,6 +67,23 @@ function classifyReceiver(node: TreeNodeLike | null): RawReceiver {
     default:
       return UNKNOWN;
   }
+}
+
+/** The primary of a qualified class instance creation (`o.new Inner()`), which comes before the `new` keyword; `null` for a plain creation. */
+export function qualifierOf(node: TreeNodeLike): TreeNodeLike | null {
+  const first = node.child(0);
+  return first === null || first.type === "new" ? null : first;
+}
+
+/** `this.new Inner()`: `Inner` is a member type of the class around the call, which stands for `this`; in an anonymous class `this` is a class that has no name. */
+function thisCreation(state: JavaState, body: BodyScope): RawReceiver {
+  const type = body.chain[0];
+  return type === undefined || state.anonymousDepth > 0 ? UNKNOWN : { kind: "ready", receiver: { kind: "typed", typeName: type.qualifiedName } };
+}
+
+/** The receiver of a qualified creation: a plain name that no variable declares is no type (a type cannot be a primary), and `this` is not a call of a constructor of this class. */
+function qualifiedCreation(raw: RawReceiver): RawReceiver {
+  return raw.kind === "ready" ? UNKNOWN : raw;
 }
 
 /** The callee written out for names and rationales: `repo.save`, `this.repo.save`, `foo().bar`. */
@@ -122,7 +140,12 @@ export function enterCall(state: JavaState, cursor: TreeCursorLike): void {
     case "object_creation_expression": {
       const name = typeNameOf(node.childForFieldName("type"));
       if (name === undefined) return;
-      pending(state, body, { caller: body.caller, form: "construct", name, arity: argumentCount(cursor), text: name, line, endLine }, NONE, node.startIndex);
+      // `primary.new Inner()`: the name is a member type of the type of the primary (JLS 15.9.1), never read in the scope around the expression. The qualifier is kept
+      // as the receiver of the construct, so the resolver reads the type from it; a qualifier that is not a variable of a declared type stands for no type.
+      const qualifier = qualifierOf(node);
+      const raw = qualifier === null ? NONE : qualifier.type === "this" ? thisCreation(state, body) : qualifiedCreation(classifyReceiver(qualifier));
+      const text = qualifier === null ? name : `${renderReceiver(qualifier)}.new ${name}`;
+      pending(state, body, { caller: body.caller, form: "construct", name, arity: argumentCount(cursor), text, line, endLine }, raw, node.startIndex);
       return;
     }
     default: {
@@ -174,5 +197,9 @@ function settle(raw: RawReceiver, body: BodyScope, anonymous: boolean): CallRece
 
 /** The call sites of the file with their receivers settled. */
 export function settleCalls(calls: readonly PendingCall[]): CallSite[] {
-  return calls.map((call) => ({ ...call.site, receiver: settle(call.raw, call.body, call.site.memberScope === "anonymous") }));
+  return calls.map((call) => {
+    const receiver = settle(call.raw, call.body, call.site.memberScope === "anonymous");
+    // The qualifier of a creation is an expression: a name that no variable declares stands for no type.
+    return { ...call.site, receiver: call.site.form === "construct" && call.raw.kind !== "ready" && receiver.kind === "type" ? UNKNOWN_RECEIVER : receiver };
+  });
 }

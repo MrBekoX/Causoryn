@@ -554,7 +554,10 @@ export class SymbolIndex {
   /** The types with the qualified name that the compilation of `from` sees (Kotlin: `sourceSetSees`; the other languages see all of them). */
   visibleTypes(qualifiedName: string, from: SymbolEntry | undefined): SymbolEntry[] {
     const all = this.lookupTypes(qualifiedName);
-    return from === undefined || this.settings.language !== "kotlin" ? all : all.filter((entry) => sourceSetSees(from.file.path, entry.file.path) !== "no");
+    // A private top-level class of Kotlin is visible in its own file only: a star import does not bring it in, and an explicit import of it is an error.
+    return from === undefined || this.settings.language !== "kotlin"
+      ? all
+      : all.filter((entry) => sourceSetSees(from.file.path, entry.file.path) !== "no" && !(entry.symbol.access === "private" && entry.symbol.parent === undefined && entry.file.path !== from.file.path));
   }
 
   typeAt(qualifiedName: string, from?: SymbolEntry): TypeResolution | undefined {

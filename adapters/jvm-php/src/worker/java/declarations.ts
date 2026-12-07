@@ -56,12 +56,15 @@ function declareRecordComponents(cursor: TreeCursorLike, scope: TypeScope): Impl
   eachChild(cursor, (header) => {
     if (header.currentFieldName !== "parameters") return true;
     eachChild(header, (component) => {
-      if (component.nodeType !== "formal_parameter") return true;
       const node = component.currentNode;
-      const name = textOf(node.childForFieldName("name"));
+      // A variable arity component (`int... xs`) is a component like the others: a field of the array type and an accessor (JLS 8.10.3).
+      const spread = component.nodeType === "spread_parameter";
+      if (component.nodeType !== "formal_parameter" && !spread) return true;
+      const declarator = spread ? kidDeclaratorOf(node) : null;
+      const name = textOf(spread ? (declarator?.childForFieldName("name") ?? null) : node.childForFieldName("name"));
       if (name === undefined) return;
       names.push({ name, arity: 0, replaceable: true });
-      declareVariable(scope.fields, name, typeNameOf(node.childForFieldName("type")));
+      declareVariable(scope.fields, name, spread ? undefined : typeNameOf(node.childForFieldName("type")));
     });
     return false;
   });
@@ -90,6 +93,8 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
         : state.namespace === ""
           ? name
           : `${state.namespace}.${name}`;
+  // A member type of an anonymous class body or of an enum constant body is a member of that class: its scope is the entire body, the code before the declaration included (JLS 6.3).
+  const memberOfAnonymousBody = local && state.anonymousDepth > 0 && MEMBER_CONTAINERS.has(state.kinds[depth - 1] ?? "");
   const enclosing = local ? state.currentBody?.typeVariables : undefined;
   const chain: TypeScope[] = [];
   const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map(), typeVariables: typeVariablesOf(node.childForFieldName("type_parameters")) };
@@ -104,13 +109,14 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
     span: spanOf(node),
     ...(implicitMembers === undefined || implicitMembers.length === 0 ? {} : { implicitMembers }),
     ...(scope.typeVariables.length === 0 ? {} : { typeVariables: scope.typeVariables }),
-    ...(local ? { visible: [node.startIndex, state.ends[depth - 1] ?? node.endIndex] as const } : {}),
+    ...(local ? { visible: [memberOfAnonymousBody ? (state.starts[depth - 1] ?? node.startIndex) : node.startIndex, state.ends[depth - 1] ?? node.endIndex] as const } : {}),
     ...(enclosing === undefined || enclosing.length === 0 ? {} : { enclosingVariables: enclosing }),
     ...(parent !== undefined && !local && (parent.isInterface || kind === "Interface" || cursor.nodeType === "enum_declaration" || cursor.nodeType === "record_declaration" || modifiersOf(cursor, false).isStatic) ? { staticMember: true as const } : {}),
     ...(cursor.nodeType === "enum_declaration" ? { isEnum: true as const } : {}),
     ...(cursor.nodeType === "record_declaration" ? canonicalOf(cursor) : {}),
     // The access of a member type decides whether a subclass inherits it (JLS 8.5): private, package access, protected, or public.
-    ...(parent === undefined || local ? {} : memberTypeAccess(cursor, parent.isInterface)),
+    // A top-level type is public or has package access: an import on demand brings in only the public ones from another package (JLS 7.5.2, 6.6.1).
+    ...(local ? {} : memberTypeAccess(cursor, parent?.isInterface ?? false)),
     // A type declared in an anonymous class body is reached from there past the anonymous object and its supertypes.
     ...(state.anonymousDepth > 0 ? { outerScope: "anonymous" as const } : {}),
   };
@@ -130,9 +136,9 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
 }
 
 /** The canonical constructor an implicit declaration stands for: the record header as a parameter list (JLS 8.10.4). */
-function canonicalOf(cursor: TreeCursorLike): { readonly canonicalConstructor: { readonly arity: number; readonly parameters: readonly string[] } } {
+function canonicalOf(cursor: TreeCursorLike): { readonly canonicalConstructor: { readonly arity: number; readonly parameters: readonly string[]; readonly variadic?: true } } {
   const header = parametersOf(cursor);
-  return { canonicalConstructor: { arity: header.arity ?? 0, parameters: header.types } };
+  return { canonicalConstructor: { arity: header.arity ?? 0, parameters: header.types, ...(header.variadic ? { variadic: true as const } : {}) } };
 }
 
 /**
@@ -338,11 +344,23 @@ export function enterVariables(state: JavaState, cursor: TreeCursorLike): void {
   const map = variableMap(state, field);
   if (map === undefined) return;
   const typeName = typeNameOf(cursor.currentNode.childForFieldName("type"));
+  // A field of a named type is a member of it: a subclass, an implementing class and a static import may see it (JLS 8.3, 9.3, 7.5.3).
+  const owner = field && state.anonymousDepth === 0 ? state.currentType : undefined;
+  const { access, isStatic } = owner === undefined ? { access: undefined, isStatic: false } : modifiersOf(cursor, owner.isInterface);
   eachChild(cursor, (child) => {
     if (child.currentFieldName !== "declarator") return true;
     const name = textOf(child.currentNode.childForFieldName("name"));
-    if (name !== undefined) declareVariable(map, name, typeName);
+    if (name === undefined) return;
+    declareVariable(map, name, typeName);
+    if (owner !== undefined) state.fields.push({ owner: owner.qualifiedName, name, ...(access === undefined ? {} : { access }), ...(isStatic || owner.isInterface ? { isStatic: true as const } : {}) });
   });
+}
+
+/** Records an enum constant: a public static field of the enum (JLS 8.9.1) that obscures a type of its name in the enum body. */
+export function enterEnumConstant(state: JavaState, cursor: TreeCursorLike): void {
+  const name = textOf(cursor.currentNode.childForFieldName("name"));
+  const owner = state.anonymousDepth === 0 ? state.currentType : undefined;
+  if (name !== undefined && owner !== undefined) state.fields.push({ owner: owner.qualifiedName, name, isStatic: true });
 }
 
 /**
@@ -384,6 +402,35 @@ export function enterBinding(state: JavaState, cursor: TreeCursorLike, depth: nu
         return false;
       });
       declareVariable(map, name, count === 1 ? typeNameOf(single ?? null) : undefined);
+      return;
+    }
+    case "lambda_expression": {
+      // The parameters whose types are inferred: `K -> ...` and `(a, K) -> ...`. Typed ones are `formal_parameter` nodes and are read as such (JLS 15.27.1).
+      eachChild(cursor, (child) => {
+        if (child.nodeType === "identifier") {
+          const name = textOf(child.currentNode);
+          if (name !== undefined) declareVariable(map, name, undefined);
+          return false;
+        }
+        if (child.nodeType !== "inferred_parameters") return child.nodeType !== "->";
+        eachChild(child, (parameter) => {
+          const name = parameter.nodeType === "identifier" ? textOf(parameter.currentNode) : undefined;
+          if (name !== undefined) declareVariable(map, name, undefined);
+        });
+        return false;
+      });
+      return;
+    }
+    case "type_pattern":
+    case "record_pattern_component": {
+      // A variable of a pattern: a type and a name (`case Helper K`, `Box(Helper K)`); a component that is itself a record pattern declares no name of its own.
+      let name: string | undefined;
+      let type: TreeNodeLike | null = null;
+      eachChild(cursor, (child) => {
+        if (child.nodeType === "identifier") name = textOf(child.currentNode);
+        else if (child.nodeIsNamed && type === null && child.nodeType !== "modifiers") type = child.currentNode;
+      });
+      if (name !== undefined) declareVariable(map, name, type === null ? undefined : typeNameOf(type));
       return;
     }
     case "instanceof_expression": {

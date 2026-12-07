@@ -124,6 +124,31 @@ export class Rivals {
     return known;
   }
 
+  /**
+   * True when a property named `name` may be called on a receiver as `receiver.name(args)` besides the members of the receiver: a property whose type is an
+   * extension function type is an extension callable of the scope that declares it (Kotlin specification, Overload resolution, Call with an explicit
+   * receiver): of the package, of an explicit or a star import, of an object imported by name, or a member of an implicit receiver of the caller (local values
+   * are the call site's `localExtension`). Properties have no type in the outline, so any property of the name counts.
+   */
+  private propertyCallable(caller: SymbolEntry, name: string, at: number | undefined): boolean {
+    if (this.topLevelProperty(this.index.namespaceOf(caller), name)) return true;
+    const scope = this.index.scopeOf(caller.file.path, caller.symbol.block, at);
+    for (const decl of scope.callables.get(this.index.foldName(name)) ?? []) {
+      const cut = decl.target.lastIndexOf(this.index.settings.separator);
+      const holder = cut < 0 ? "" : decl.target.slice(0, cut);
+      if (this.topLevelProperty(holder, decl.target.slice(cut + 1))) return true;
+      if (this.index.lookupTypes(holder).some((type) => this.index.propertiesOf(name, type).length > 0)) return true;
+    }
+    if (scope.wildcards.some((decl) => this.topLevelProperty(decl.target, name) || this.index.lookupTypes(decl.target).some((type) => this.index.propertiesOf(name, type).length > 0))) return true;
+    const list = this.receivers.of(caller).list;
+    return list.length > 0 && this.shadows.propertyBinds(caller, name, list, list.length - 1);
+  }
+
+  /** True when a top-level property of the package of `caller` has the name: a value of the package binds before a classifier that a star import or a default import brings in. */
+  packageProperty(caller: SymbolEntry, name: string): boolean {
+    return this.topLevelProperty(this.index.namespaceOf(caller), name);
+  }
+
   private levels(caller: SymbolEntry, name: string, arity: number, at: number | undefined): Level[] {
     const levels: Level[] = [];
     const list = this.receivers.of(caller).list;
@@ -225,7 +250,8 @@ export class Rivals {
     const supply = this.shadows.extensionSupply(caller, site.name, site.arity, types);
     const shape: CallShape = { ...(site.named === undefined ? {} : { named: site.named }), ...(site.typeArguments === undefined ? {} : { typeArguments: site.typeArguments }) };
     // A property of the receiver type (its own, an inherited one, one of its companion) that has the name is a callable of the member level: it is called through `invoke`.
-    const property = this.shadows.propertyBinds(caller, site.name, types.map((type) => ({ type })), types.length - 1);
+    // A property of an extension function type (`val d: Log.(Throwable) -> Unit`) is a candidate after the members, wherever it is declared (see `propertyCallable`).
+    const property = this.shadows.propertyBinds(caller, site.name, types.map((type) => ({ type })), types.length - 1) || this.propertyCallable(caller, site.name, site.at);
     return {
       rivals: selectFirst(supply.candidates.filter((extension) => !this.sameAs(selected, extension, shape))),
       doubt: supply.unseen ? "extension" : property ? "property" : undefined,

@@ -15,7 +15,7 @@
  *   Kotlin specification, Types).
  */
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
-import type { TypeVariableDecl } from "../types.js";
+import type { SymbolDecl, TypeVariableDecl } from "../types.js";
 import { isPlatformType } from "./platform-types.js";
 import { unseenStarImport } from "./unseen-imports.js";
 
@@ -68,16 +68,30 @@ interface BoundVariable {
   readonly bound: string;
 }
 
+/** Most declarations followed from a declaration out to the ones around it. */
+const MAX_SCOPE_HOPS = 64;
+
 /**
  * Kotlin: a type parameter of a function or of a class shadows a classifier of the same name in the scope of the declaration (Kotlin
- * specification, Declarations, Type parameters); the nearest declaration that has one of the name owns it. A local class of the name is
- * not told apart from it, so the name is unknown.
+ * specification, Declarations, Type parameters); the nearest declaration that has one of the name owns it. The scope of a declaration is
+ * its own body and what the code inside it sees: a member function sees the type parameters of its class, and a local class sees the type
+ * parameters of the functions it is declared in (`enclosingVariables`) and of the class around them. A nested class that is not `inner`, an
+ * object and a companion object have no instance of the class around them, so they do not see its type parameters (Kotlin specification,
+ * Declarations, Classifier declaration: nested and inner classifiers): the name there is a classifier. A local class of the name is not
+ * told apart from a type parameter, so the name is unknown.
  */
 function kotlinTypeParameter(index: SymbolIndex, from: SymbolEntry, name: string): BoundVariable | "unknown" | undefined {
-  const declares = (entry: SymbolEntry): boolean => entry.symbol.typeVariables?.some((variable) => variable.name === name) === true;
-  const owner = declares(from) ? from : index.enclosingTypes(from).find(declares);
-  if (owner === undefined) return undefined;
-  return index.declaresLocalType(from, name) ? "unknown" : { owner, bound: "" };
+  const named = (variables: readonly TypeVariableDecl[] | undefined): boolean => variables?.some((variable) => variable.name === name) === true;
+  let current: SymbolEntry | undefined = from;
+  for (let hops = 0; current !== undefined && hops < MAX_SCOPE_HOPS; hops += 1) {
+    if (named(current.symbol.typeVariables) || named(current.symbol.enclosingVariables)) return index.declaresLocalType(from, name) ? "unknown" : { owner: current, bound: "" };
+    const decl: SymbolDecl = current.symbol;
+    // The instance of the class around a type is reachable from an inner class and from a local class only.
+    if ((decl.kind === "Class" || decl.kind === "Interface") && decl.inner !== true && decl.local !== true) return undefined;
+    const parent: string | undefined = decl.parent;
+    current = parent === undefined ? undefined : index.entryOf(current.file.path, parent);
+  }
+  return undefined;
 }
 
 /**

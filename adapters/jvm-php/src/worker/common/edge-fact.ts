@@ -29,9 +29,9 @@ export const IMPLICIT_MEMBER_REASON = "every nearer receiver inherits a member o
 /** Why a Kotlin call is capped when a local function, parameter or variable of its name is in scope. */
 export const LOCAL_REASON = "a local function, parameter or variable of this name is in scope and binds the call first; local declarations are not graph nodes";
 
-/** Why a Kotlin call of an object, or of a class that declares no constructor taking arguments, is capped: it goes through an invoke operator or another callable. */
+/** Why a Kotlin call of an object, of a class that declares no constructor taking arguments, or of a class whose companion object may take them is capped: it may go through an invoke operator or another callable. */
 export const INVOKE_CALL_REASON =
-  "the name is an object, or a class with no constructor that takes these arguments, so the call goes through an invoke operator (of the object or of the companion object) or through another callable of that name";
+  "the name is an object, a class with no constructor that takes these arguments, or a class whose companion object, or an extension on it, may declare an invoke operator that takes them, so the call may go through an invoke operator (of the object or of the companion object) or through another callable of that name";
 
 /** Why a Java call that names a type is capped inside the body of an anonymous class: its supertypes may declare a member type of that name. */
 export const ANONYMOUS_TYPE_REASON =
@@ -41,13 +41,17 @@ export const ANONYMOUS_TYPE_REASON =
 export const CALL_SHAPE_REASON =
   "the call names an argument or gives type arguments that the declaration found does not take, so another declaration of the name (an overload, an extension or an invoke operator) may be the one it binds";
 
-/** Why a Kotlin call on a name that is written like a type is capped when a property of that name is a member of an enclosing type, an inherited one or a companion one. */
+/** Why a Kotlin call on a name that is written like a type is capped when a value of that name may bind first: a property of an enclosing type, of a supertype or of the package, an enum entry, a catch parameter, or a member of the receiver of a lambda or of an object expression. */
 export const VALUE_RECEIVER_REASON =
-  "a property of the name written before the dot is a member of an enclosing type, of a supertype or of a companion object, and a value binds before a type of that name, so the receiver may be that property";
+  "a value of the name written before the dot may bind first (a property of an enclosing type, of a supertype, of a companion object or of the package, an entry of an enclosing enum class, or a member of the receiver of a lambda or of an object expression), and a value binds before a type of that name, so the receiver may be that value";
 
-/** Why a Kotlin call with an explicit receiver is capped when a local extension function of its name is in scope. */
+/** Why a Java call on a name that is written like a type is capped when a field of that name may be in scope. */
+export const FIELD_RECEIVER_REASON =
+  "a field of the name written before the dot may be in scope (one the class inherits, an interface constant, an enum constant, or one a static import brings in), and a variable obscures a type of that name, so the receiver may be that field";
+
+/** Why a Kotlin call with an explicit receiver is capped when a local extension function, or a local value, of its name is in scope. */
 export const LOCAL_EXTENSION_REASON =
-  "a local extension function of this name is in scope and may bind the call on the receiver when no member takes the arguments; local declarations are not graph nodes";
+  "a local extension function, or a local value of an extension function type, of this name is in scope and may bind the call on the receiver when no member takes the arguments; local declarations are not graph nodes";
 
 /** Why a Kotlin call is capped when a property of its name may bind it through `invoke`. */
 export const PROPERTY_REASON = "a property of this name may bind the call through invoke; properties are not graph nodes";
@@ -160,6 +164,7 @@ export const DOUBT_REASONS = {
   local: LOCAL_REASON,
   localExtension: LOCAL_EXTENSION_REASON,
   valueReceiver: VALUE_RECEIVER_REASON,
+  fieldReceiver: FIELD_RECEIVER_REASON,
   callShape: CALL_SHAPE_REASON,
   conditional: CONDITIONAL_REASON,
   invoke: INVOKE_CALL_REASON,

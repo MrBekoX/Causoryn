@@ -9,6 +9,8 @@ import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, TreeNodeLike, WalkLimits } from "../types.js";
 import { handleCall, handleDelegationCall, settleCalls } from "./calls.js";
 import {
+  declareCatchParameter,
+  declareEnumEntry,
   declareProperty,
   enterAnonymousFunction,
   declareVariable,
@@ -249,6 +251,12 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     }
     case "variable_declaration":
       if (state.kinds[depth - 1] !== "property_declaration") declareVariable(state, cursor.currentNode, undefined);
+      return true;
+    case "catch_block":
+      declareCatchParameter(state, cursor.currentNode);
+      return true;
+    case "enum_entry":
+      declareEnumEntry(state, cursor.currentNode);
       return true;
     case "call_expression":
       handleCall(state, cursor);
