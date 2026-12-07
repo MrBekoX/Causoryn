@@ -84,6 +84,9 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     case "line_comment":
     case "block_comment":
       return false;
+    case "ERROR":
+      state.damaged.push(depth);
+      return true;
     case "package_header": {
       const namespace = readPackage(cursor.currentNode);
       if (namespace !== "" && state.namespace === "") state.namespace = namespace;
@@ -165,7 +168,10 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     root,
     limits,
     (cursor, depth) => enterNode(state, cursor, depth),
-    (_cursor, depth) => state.popAt(depth),
+    (_cursor, depth) => {
+      state.popAt(depth);
+      if (state.damaged[state.damaged.length - 1] === depth) state.damaged.pop();
+    },
   );
   state.closeAll();
   const warnings = [
@@ -191,6 +197,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     routes: state.routes,
     topLevelNames: [...state.topLevelNames].sort(),
     properties: state.properties,
+    ...(state.extensionProperties.length === 0 ? {} : { extensionProperties: state.extensionProperties }),
     referencedNames: [...state.references].filter((name) => name !== "").sort(),
     warnings,
   };

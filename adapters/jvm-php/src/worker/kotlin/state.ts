@@ -14,6 +14,7 @@ import type {
   CallSite,
   HeritageDecl,
   ImportDecl,
+  ExtensionPropertyDecl,
   PropertyDecl,
   RouteDecl,
   SourceFile,
@@ -40,6 +41,8 @@ export interface TypeScope {
   readonly span: { readonly startLine: number; readonly endLine: number };
   /** Fields and constructor parameters by name. */
   readonly fields: Vars;
+  /** Primary-constructor parameters without `val` or `var`: names visible in the initializers of the class only. */
+  readonly plainParameters: ReadonlySet<string>;
   /** The type this one is declared in. */
   readonly outer: TypeScope | undefined;
   /** True for a type declared at the top level of its file (not nested in a type and not inside a function). */
@@ -96,6 +99,8 @@ export interface Frame {
   readonly route: RouteScope | undefined;
   /** True when the frame entered a body of the complexity counter. */
   readonly bodyOwned: boolean;
+  /** True when the frame is the body of an extension function: its receiver is an implicit receiver of the code declared inside. */
+  readonly extension: boolean;
 }
 
 /** What `push` needs to open a frame. */
@@ -110,6 +115,8 @@ export interface FrameSpec {
   readonly route?: RouteScope;
   /** Complexity counter body this frame enters. */
   readonly body?: string;
+  /** True for the frame of an extension function. */
+  readonly extension?: boolean;
 }
 
 /** What stands in front of a call, before variables and fields are looked up. */
@@ -157,6 +164,8 @@ export class KotlinState {
   readonly calls: PendingCall[] = [];
   /** The properties of the types of the file (a call may reach one through `invoke`). */
   readonly properties: PropertyDecl[] = [];
+  /** The extension properties of the file (a call may reach one through `invoke` on its receiver). */
+  readonly extensionProperties: ExtensionPropertyDecl[] = [];
   readonly tests: TestDecl[] = [];
   readonly routes: RouteDecl[] = [];
   readonly warnings: string[] = [];
@@ -165,6 +174,8 @@ export class KotlinState {
   readonly topLevelNames = new Set<string>();
   readonly counter = new CyclomaticCounter(KOTLIN_DECISIONS);
   readonly frames: Frame[] = [];
+  /** Walk depths of the `ERROR` nodes the walk is inside: what the parser could not read (declarations there may be missing or misplaced). */
+  readonly damaged: number[] = [];
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
   readonly kinds: string[] = [];
   /** Lambdas that open a frame, by the start offset of the `lambda_literal`. */
@@ -259,6 +270,7 @@ export class KotlinState {
       suite,
       route: spec.route ?? (stops ? undefined : parent?.route),
       bodyOwned: spec.body !== undefined,
+      extension: spec.extension === true || (parent?.extension === true && spec.kind !== "type"),
     });
   }
 

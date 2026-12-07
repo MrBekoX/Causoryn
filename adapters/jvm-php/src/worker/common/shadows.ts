@@ -12,13 +12,22 @@
  * - Kotlin properties, which a call reaches through `invoke`.
  *
  * Extensions in the request are counted when their receiver type is a nearer receiver or one of its
- * supertypes (or is `Any` or a type parameter). Extensions the request does not hold may come from an
- * explicit import or a star import whose target is outside it, and from the default imports of the
- * language: of those, the ones that apply to an unconstrained receiver are the list below.
+ * supertypes (or is `Any` or a type parameter), or when it is a type alias, which may stand for any type.
+ * That covers extension functions and extension properties (a property of function type is called through
+ * `invoke`: Kotlin specification, Overload resolution, Call without an explicit receiver, step 2) and the
+ * member extensions of a class. Extensions the request does not hold may come from an explicit import or a
+ * star import whose target is outside it, and from the default imports of the language: of those, the ones
+ * that apply to an unconstrained receiver are the list below.
+ *
+ * Both questions below are asked once per distinct question, so many calls of a name that thousands of
+ * declarations share cost one scan between them.
  */
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 import { entryKey, selectFirst, type Selection } from "./symbols.js";
 import type { Hierarchy } from "./hierarchy.js";
+
+/** Bound of each memo; it is cleared when it is full. */
+const MAX_SHADOW_MEMO = 100_000;
 
 /**
  * Extension functions of the default imports of Kotlin (`kotlin.*`, `kotlin.annotation.*`,
@@ -72,10 +81,24 @@ export interface NearerBinding {
 }
 
 export class Shadows {
+  private readonly nearerMemo = new Map<string, NearerBinding | null>();
+  private readonly propertyMemo = new Map<string, boolean>();
+  /** The extensions of one name, split by the receiver they apply to; built once per name. */
+  private readonly extensionIndex = new Map<string, { readonly universal: SymbolEntry[]; readonly byType: Map<string, SymbolEntry[]> }>();
+
   constructor(
     private readonly index: SymbolIndex,
     private readonly hierarchy: Hierarchy,
   ) {}
+
+  private remember<V>(memo: Map<string, V>, key: string, compute: () => V): V {
+    const known = memo.get(key);
+    if (known !== undefined) return known;
+    const found = compute();
+    if (memo.size >= MAX_SHADOW_MEMO) memo.clear();
+    memo.set(key, found);
+    return found;
+  }
 
   /**
    * What may bind the call `name(...)` (`arity` arguments, written in `caller`) on one of the `nearer`
@@ -86,19 +109,66 @@ export class Shadows {
     if (language !== "java" && language !== "kotlin") return undefined;
     if ((language === "java" ? OBJECT_MEMBERS : ANY_MEMBERS).has(name)) return { kind: "implicit", candidates: selectFirst([]) };
     if (language !== "kotlin") return undefined;
-    const applicable = this.index.extensionsNamed(name).filter((extension) => this.index.accepts(extension.symbol, arity) && nearer.some((type) => this.applies(extension, type)));
+    const key = JSON.stringify([name, arity, caller.file.path, nearer.map(entryKey)]);
+    return this.remember(this.nearerMemo, key, () => this.kotlinBinding(caller, name, arity, nearer) ?? null) ?? undefined;
+  }
+
+  private kotlinBinding(caller: SymbolEntry, name: string, arity: number, nearer: readonly SymbolEntry[]): NearerBinding | undefined {
+    const applicable = this.applicableExtensions(name, nearer).filter((extension) => this.index.accepts(extension.symbol, arity));
     if (applicable.length > 0) return { kind: "extension", candidates: selectFirst(applicable) };
     return DEFAULT_IMPORT_EXTENSIONS.get(name) === arity || this.outsideImport(caller, name) ? { kind: "extension", candidates: selectFirst([]) } : undefined;
   }
 
-  /** True when an extension of `extension` may be called on a value of `type`: its receiver is the type or a supertype of it, or `Any`, or a type parameter. */
-  private applies(extension: SymbolEntry, type: SymbolEntry): boolean {
-    if (extension.symbol.receiverAny === true) return true;
-    const written = extension.symbol.receiver;
-    if (written === undefined) return false;
-    const receiver = this.index.resolveTypeName(extension, written);
-    if (receiver.kind !== "inset") return false;
-    return this.hierarchy.levels(type, true).some((level) => level.some((entry) => entryKey(entry) === entryKey(receiver.entry)));
+  /**
+   * True when a call `name(...)` of `arity` arguments written in `caller` has a declaration other than
+   * `found` that could bind it if `found` were not visible: another function or method of the name, an
+   * extension (function or property), a property reached through `invoke`, or an extension that an import
+   * outside the request or the default imports may bring. The language goes on to such a declaration when an
+   * internal member of another module is not visible (Kotlin specification, Declaration visibility).
+   */
+  hasAlternative(caller: SymbolEntry, name: string, arity: number, found: readonly SymbolEntry[]): boolean {
+    const own = new Set(found.map(entryKey));
+    if (this.index.callablesNamed(name).some((entry) => !own.has(entryKey(entry)) && this.index.accepts(entry.symbol, arity))) return true;
+    if (this.index.extensionsNamed(name).length > 0 || this.index.propertiesNamed(name).length > 0) return true;
+    return DEFAULT_IMPORT_EXTENSIONS.get(name) === arity || this.outsideImport(caller, name);
+  }
+
+  /**
+   * The extensions named `name` that may be called on a value of one of the `nearer` types: the extension whose
+   * receiver is the type or a supertype of it, one on `Any` or a type parameter, and one on a type alias (which may
+   * stand for any type; a written receiver that is neither a declared type nor a type alias of the request is a
+   * library type, which applies only through a supertype outside the request, and that leaves the receiver's graph
+   * open anyway).
+   */
+  private applicableExtensions(name: string, nearer: readonly SymbolEntry[]): SymbolEntry[] {
+    let split = this.extensionIndex.get(name);
+    if (split === undefined) {
+      const universal: SymbolEntry[] = [];
+      const byType = new Map<string, SymbolEntry[]>();
+      for (const extension of this.index.extensionsNamed(name)) {
+        const written = extension.symbol.receiver;
+        if (extension.symbol.receiverAny === true) universal.push(extension);
+        else if (written !== undefined) {
+          const receiver = this.index.resolveTypeName(extension, written);
+          if (receiver.kind === "inset") {
+            const key = entryKey(receiver.entry);
+            byType.set(key, [...(byType.get(key) ?? []), extension]);
+          } else if (this.index.declaresTopLevelName(written.split(".", 1)[0] ?? written)) universal.push(extension);
+        }
+      }
+      split = { universal, byType };
+      if (this.extensionIndex.size >= MAX_SHADOW_MEMO) this.extensionIndex.clear();
+      this.extensionIndex.set(name, split);
+    }
+    const found = new Set<SymbolEntry>(split.universal);
+    if (split.byType.size > 0) {
+      for (const type of nearer) {
+        for (const level of this.hierarchy.levels(type, true)) {
+          for (const entry of level) for (const extension of split.byType.get(entryKey(entry)) ?? []) found.add(extension);
+        }
+      }
+    }
+    return [...found];
   }
 
   /**
@@ -124,12 +194,20 @@ export class Shadows {
     if (this.index.settings.language !== "kotlin") return false;
     const properties = this.index.propertiesNamed(name);
     if (properties.length === 0) return false;
-    for (const receiver of receivers.slice(0, through + 1)) {
-      const closure = new Set(this.hierarchy.levels(receiver.type, true).flat().map(entryKey));
-      for (const property of properties) {
-        if (closure.has(entryKey(property.owner)) && this.hierarchy.access.reaches(property.access === undefined ? {} : { access: property.access }, property.owner, receiver.type, caller)) return true;
+    const scope = receivers.slice(0, through + 1);
+    const key = JSON.stringify([name, scope.map((receiver) => entryKey(receiver.type)), this.hierarchy.access.contextKey(caller)]);
+    return this.remember(this.propertyMemo, key, () => {
+      for (const receiver of scope) {
+        // Each type of the receiver's closure is asked for its own properties, so the cost does not grow with the number of properties of the name.
+        for (const level of this.hierarchy.levels(receiver.type, true)) {
+          for (const type of level) {
+            for (const property of this.index.propertiesOf(name, type)) {
+              if (this.hierarchy.access.reaches(property.access === undefined ? {} : { access: property.access }, property.owner, receiver.type, caller)) return true;
+            }
+          }
+        }
       }
-    }
-    return false;
+      return false;
+    });
   }
 }

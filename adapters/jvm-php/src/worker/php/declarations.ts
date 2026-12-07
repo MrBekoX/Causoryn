@@ -26,6 +26,9 @@ const TYPE_KINDS: Readonly<Record<string, TypeKind>> = {
   enum_declaration: "enum",
 };
 
+/** The static methods every enum has without declaring them (PHP manual, Enumerations: `cases`, and `from` and `tryFrom` of a backed enum). */
+const ENUM_IMPLICIT_MEMBERS: readonly string[] = ["cases", "from", "tryFrom"];
+
 /** True for the node types that declare a class-like type. */
 export function isTypeDeclaration(type: string): boolean {
   return Object.hasOwn(TYPE_KINDS, type);
@@ -121,6 +124,7 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     qualifiedName,
     name,
     span: spanOf(node),
+    ...(kind === "enum" ? { implicitMembers: ENUM_IMPLICIT_MEMBERS } : {}),
     ...namespaceOverride(state),
   });
   collectClauses(state, cursor, qualifiedName, kind);
@@ -205,6 +209,7 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
     minArity: params.minArity,
     ...(params.variadic ? { variadic: true } : {}),
     ...(name.toLowerCase() === "__construct" ? { isConstructor: true } : {}),
+    ...(modifiers.isStatic ? { isStatic: true as const } : {}),
     // PHP manual, Classes and Objects, Visibility: a method without a modifier is public.
     ...accessOf(modifiers.visibility),
     ...namespaceOverride(state),
@@ -251,7 +256,14 @@ export function enterFunction(state: PhpState, cursor: TreeCursorLike, depth: nu
 export function enterClosure(state: PhpState, cursor: TreeCursorLike, depth: number): void {
   const params = readParams(cursor, currentNamedClass(state)?.qualifiedName, state.namespace);
   state.scopes.push({ vars: params.vars, barrier: false });
-  state.leaves.push({ depth, run: () => void state.scopes.pop() });
+  state.closures += 1;
+  state.leaves.push({
+    depth,
+    run: () => {
+      state.scopes.pop();
+      state.closures -= 1;
+    },
+  });
 }
 
 /** `new class { ... }`: members belong to the enclosing symbol. */

@@ -142,3 +142,116 @@ describe("PHP: a constructor accepts extra arguments", () => {
     expect(reasons(response)).toEqual([MISMATCH]);
   });
 });
+
+describe("PHP: a private method is never accessible from outside a class (manual, Visibility)", () => {
+  const privateStatic = "<?php\nclass C { private static function make() { return 1; } %MAGIC% }\n";
+
+  it("sends C::make() from a top-level function to __callStatic, not to the private method", async () => {
+    const files = [
+      { path: "src/C.php", content: privateStatic.replace("%MAGIC%", "public static function __callStatic($n, $a) { return 2; }") },
+      { path: "src/helpers.php", content: "<?php\nfunction build() { return C::make(); }\n" },
+    ];
+    for (const extra of MODES) {
+      const response = await analyzePhp(files, extra);
+      expect(edgeLines(response, "CALLS")).toEqual(["build -> C.__callStatic heuristic"]);
+      expect(reasons(response)).toEqual([MAGIC]);
+    }
+  });
+
+  it("leaves C::make() from a top-level function unresolved when the class has no magic method", async () => {
+    const files = [
+      { path: "src/C.php", content: privateStatic.replace("%MAGIC%", "") },
+      { path: "src/helpers.php", content: "<?php\nfunction build() { return C::make(); }\n" },
+    ];
+    expect(edgeLines(await analyzePhp(files), "CALLS")).toEqual(["build -> C::make unresolved"]);
+  });
+
+  it("sends a call on a typed receiver in a top-level function to __call, not to the private method", async () => {
+    const files = [
+      { path: "src/C.php", content: "<?php\nclass C { private function priv() {} function __call($n, $a) {} }\n" },
+      { path: "src/helpers.php", content: "<?php\nfunction build(C $c) { return $c->priv(); }\n" },
+    ];
+    expect(edgeLines(await analyzePhp(files), "CALLS")).toEqual(["build -> C.__call heuristic"]);
+  });
+});
+
+describe("PHP: __call or __callStatic receives a :: call by the rule of the engine (manual, Overloading; Zend get_static_method_fallback)", () => {
+  const model = { path: "src/Model.php", content: "<?php\nclass Model { public function __call($m, $a) {} public static function __callStatic($m, $a) {} }\n" };
+  const user = { path: "src/User.php", content: "<?php\nclass User extends Model {}\n" };
+
+  it("sends User::where() from a class that is not a subtype of User to __callStatic", async () => {
+    const files = [model, user, { path: "src/UserController.php", content: "<?php\nclass UserController { function index() { return User::where('a', 1); } }\n" }];
+    const response = await analyzePhp(files);
+    expect(edgeLines(response, "CALLS")).toEqual(["UserController.index -> Model.__callStatic heuristic"]);
+    expect(reasons(response)).toEqual([MAGIC]);
+  });
+
+  it("sends self::missing() in a static method to __callStatic, and in an instance method to __call", async () => {
+    const files = [{ path: "src/A.php", content: "<?php\nclass A {\n  function __call($m, $a) {}\n  static function __callStatic($m, $a) {}\n  static function s() { self::missing(); }\n  function i() { self::missing(); }\n}\n" }];
+    expect(edgeLines(await analyzePhp(files), "CALLS")).toEqual(["A.i -> A.__call heuristic", "A.s -> A.__callStatic heuristic"]);
+  });
+
+  it("sends Model::where() from an instance method of a subtype to __call, and from a static method to __callStatic", async () => {
+    const files = [
+      model,
+      { path: "src/Child.php", content: "<?php\nclass Child extends Model { function i() { Model::where(); } static function s() { Model::where(); } }\n" },
+    ];
+    expect(edgeLines(await analyzePhp(files), "CALLS")).toEqual(["Child.i -> Model.__call heuristic", "Child.s -> Model.__callStatic heuristic"]);
+  });
+
+  it("sends parent::missing() to the __call of the calling class in an instance method", async () => {
+    const files = [
+      model,
+      { path: "src/Child.php", content: "<?php\nclass Child extends Model { function __call($m, $a) {} function i() { parent::missing(); } }\n" },
+    ];
+    expect(edgeLines(await analyzePhp(files), "CALLS")).toEqual(["Child.i -> Child.__call heuristic"]);
+  });
+
+  it("leaves a :: call unresolved when only __call exists and the call is static", async () => {
+    const files = [{ path: "src/A.php", content: "<?php\nclass A { function __call($m, $a) {} }\nclass B { static function s() { A::missing(); } }\n" }];
+    expect(edgeLines(await analyzePhp(files), "CALLS")).toEqual(["B.s -> A::missing unresolved"]);
+  });
+});
+
+describe("PHP: the trait chain behind parent:: is walked with a bound", () => {
+  function chain(length: number): string {
+    const traits = Array.from({ length }, (_, index) => `trait T${index + 1} { ${index + 1 < length ? `use T${index + 2};` : ""} }`);
+    return `<?php\n${traits.join("\n")}\nclass P { use T1; function g() {} }\nclass C extends P { function f() { parent::g(); } }\n`;
+  }
+  const OPEN = "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
+
+  it("answers heuristic, with the open-chain reason, when the trait chain is longer than the hop cap", async () => {
+    const response = await analyzePhp([{ path: "src/chain.php", content: chain(40) }]);
+    expect(edgeLines(response, "CALLS")).toEqual(["C.f -> P.g heuristic"]);
+    expect(reasons(response)).toEqual([OPEN]);
+  });
+
+  it("does not overflow the stack on a very long trait chain", async () => {
+    const response = await analyzePhp([{ path: "src/chain.php", content: chain(30_000) }]);
+    expect(edgeLines(response, "CALLS")).toEqual(["C.f -> P.g heuristic"]);
+  });
+
+  it("keeps parent::g() verified when the trait chain is short", async () => {
+    const response = await analyzePhp([{ path: "src/chain.php", content: chain(3) }]);
+    expect(edgeLines(response, "CALLS")).toEqual(["C.f -> P.g verified"]);
+  });
+});
+
+describe("PHP: an enum has the implicit static methods cases, from and tryFrom (manual, Enumerations)", () => {
+  it("binds self::cases() inside an enum to the implicit method, not to a function or a parent", async () => {
+    const files = [
+      { path: "src/Suit.php", content: "<?php\nenum Suit: string { case H = 'h'; static function all() { return self::cases(); } static function parse($v) { return self::from($v); } }\n" },
+    ];
+    for (const extra of MODES) {
+      expect(edgeLines(await analyzePhp(files, extra), "CALLS")).toEqual(["Suit.all -> self::cases unresolved", "Suit.parse -> self::from unresolved"]);
+    }
+  });
+
+  it("binds Suit::tryFrom() to the implicit method, never to a method that a used trait declares", async () => {
+    const files = [
+      { path: "src/T.php", content: "<?php\ntrait T { static function tryFrom($v) {} }\n" },
+      { path: "src/Suit.php", content: "<?php\nenum Suit: string { use T; case H = 'h'; }\nclass U { function run() { return Suit::tryFrom('h'); } }\n" },
+    ];
+    expect(edgeLines(await analyzePhp(files), "CALLS")).toEqual(["U.run -> Suit::tryFrom unresolved"]);
+  });
+});

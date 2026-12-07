@@ -66,6 +66,9 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
   state.pendingDoc = undefined;
   state.counter.visit(type, cursor);
   switch (type) {
+    case "ERROR":
+      state.damaged.push(depth);
+      return true;
     case "namespace_definition":
       enterNamespace(state, cursor, depth);
       return true;
@@ -130,7 +133,10 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
     root,
     limits,
     (cursor, depth) => enter(state, cursor, depth),
-    (_cursor, depth) => runLeaves(state, depth),
+    (_cursor, depth) => {
+      runLeaves(state, depth);
+      if (state.damaged[state.damaged.length - 1] === depth) state.damaged.pop();
+    },
   );
   // A walk stopped by the work budget leaves nodes open: close them so the facts so far are consistent.
   runLeaves(state, undefined);

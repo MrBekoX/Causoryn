@@ -93,6 +93,10 @@ export interface PhpState {
   readonly propertyFixes: PropertyFix[];
   /** Number of anonymous classes the walk is inside. */
   anonymous: number;
+  /** Walk depths of the `ERROR` nodes the walk is inside: what the parser could not read. */
+  readonly damaged: number[];
+  /** Number of closures and arrow functions the walk is inside: their `$this` and class scope may be rebound. */
+  closures: number;
   /** The last doc comment and the depth of the comment node; it belongs to the next sibling. */
   pendingDoc: { readonly depth: number; readonly text: string } | undefined;
   bodyCount: number;
@@ -123,6 +127,8 @@ export function createState(file: SourceFile): PhpState {
     propertyTypes: new Map(),
     propertyFixes: [],
     anonymous: 0,
+    closures: 0,
+    damaged: [],
     pendingDoc: undefined,
     bodyCount: 0,
     warningsCut: false,

@@ -306,3 +306,183 @@ describe("Kotlin: a top-level function comes after the extensions of every impli
     expect(calls(await kt(one(source)), "p.main")).toEqual(["Function:p.main -> Function:p.foo [verified]"]);
   });
 });
+
+const RECEIVER =
+  "the receiver of an extension is not a type declared in the request, so its members and its extensions may bind the name before this declaration";
+const INTERNAL =
+  "an internal declaration may belong to another module and be invisible here, and another declaration of this name could then bind the call";
+
+describe("Kotlin: a local class keeps the enclosing instance as an implicit receiver", () => {
+  it("binds the member of the outer class through the captured instance, not the function of the package", async () => {
+    const source = "package p\nfun foo() = 0\nclass Outer {\n  fun foo() = 1\n  fun make(): Any {\n    class Local {\n      fun run() = foo()\n    }\n    return Local()\n  }\n}\n";
+    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.Outer.Local.run")).toEqual(extra.incomplete === true ? ["Method:p.Outer.Local.run -> Method:p.Outer.foo [heuristic]"] : ["Method:p.Outer.Local.run -> Method:p.Outer.foo [verified]"]);
+  });
+
+  it("keeps the inner class and its outer class as receivers of a local class declared in a method of the inner class", async () => {
+    const source = "package p\nfun foo() = 0\nclass Outer {\n  fun foo() = 1\n  inner class In {\n    fun make(): Any {\n      class Local {\n        fun run() = foo()\n      }\n      return Local()\n    }\n  }\n}\n";
+    expect(calls(await kt(one(source)), "p.Outer.In.Local.run")).toEqual(["Method:p.Outer.In.Local.run -> Method:p.Outer.foo [verified]"]);
+  });
+
+  it("leaves a call unresolved when the local class and its outer class have no such member", async () => {
+    const source = "package p\nclass Outer {\n  fun make(): Any {\n    class Local {\n      fun run() = foo()\n    }\n    return Local()\n  }\n}\n";
+    expect(calls(await kt(one(source)), "p.Outer.Local.run")).toEqual(["Method:p.Outer.Local.run -> UnknownExternal:foo [unresolved]"]);
+  });
+
+  it("does not give a nested class the outer instance, although a local class has it", async () => {
+    const source = "package p\nfun foo() = 0\nclass Outer {\n  fun foo() = 1\n  class Nested {\n    fun run() = foo()\n  }\n}\n";
+    expect(calls(await kt(one(source)), "p.Outer.Nested.run")).toEqual(["Method:p.Outer.Nested.run -> Function:p.foo [verified]"]);
+  });
+});
+
+describe("Kotlin: the receiver of an extension is the nearest implicit receiver", () => {
+  it("binds the member of the extension receiver before the function of the package", async () => {
+    const source = "package p\nfun foo() {}\nclass C {\n  fun foo() {}\n}\nfun C.bar() {\n  foo()\n}\n";
+    for (const extra of MODES) expect(calls(await kt(one(source), extra), "p.C.bar")).toEqual(["Method:p.C.bar -> Method:p.C.foo [verified]"]);
+  });
+
+  it("does not prove the function of the package when the receiver is not declared in the request", async () => {
+    const source = "package p\nfun getString(id: Int) {}\nfun Context.show() {\n  getString(1)\n}\n";
+    const response = await kt(one(source));
+    expect(calls(response, "p.Context.show")).toEqual(["Method:p.Context.show -> Function:p.getString [heuristic]"]);
+    expect(reasons(response)).toEqual([RECEIVER]);
+  });
+
+  it("does the same for a receiver that is a type parameter, a type alias, or a generic type", async () => {
+    for (const header of ["fun <T> T.show() {", "typealias X = String\nfun X.show() {", "fun List<String>.show() {"]) {
+      const source = `package p\nfun foo(id: Int) {}\n${header}\n  foo(1)\n}\n`;
+      const response = await kt(one(source));
+      expect(reasons(response)).toEqual([RECEIVER]);
+    }
+  });
+
+  it("puts the receiver of a member extension before the dispatch receiver, and the dispatch receiver after it", async () => {
+    const source =
+      "package p\nclass C {\n  fun foo() {}\n}\nclass K {\n  fun foo() {}\n  fun bar() {}\n  fun C.ext() {\n    foo()\n    bar()\n  }\n}\n";
+    expect(calls(await kt(one(source)), "p.K.ext")).toEqual(["Method:p.K.ext -> Method:p.C.foo [verified]", "Method:p.K.ext -> Method:p.K.bar [verified]"]);
+  });
+
+  it("does not take a member extension for a plain member of its class, whose receiver is not available in the class", async () => {
+    const source = "package p\nfun ext() {}\nclass C\nclass K {\n  fun C.ext() {}\n  fun run() {\n    ext()\n  }\n}\n";
+    expect(calls(await kt(one(source)), "p.K.run")).toEqual(["Method:p.K.run -> Function:p.ext [verified]"]);
+  });
+});
+
+describe("Kotlin: a plain primary-constructor parameter is a local name in initializers (Classifier initialization)", () => {
+  it("does not prove the function of the package or a member when an init block calls the parameter", async () => {
+    const top = "package p\nfun log(m: String) {}\nclass Worker(log: (String) -> Unit) {\n  init {\n    log(\"start\")\n  }\n}\n";
+    const member = "package p\nclass Worker(log: (String) -> Unit) {\n  fun log(m: String) {}\n  init {\n    log(\"start\")\n  }\n}\n";
+    for (const [source, target] of [[top, "Function:p.log"], [member, "Method:p.Worker.log"]] as const) {
+      const response = await kt(one(source));
+      expect(calls(response, "p.Worker.Worker")).toEqual([`Method:p.Worker.Worker -> ${target} [heuristic]`]);
+      expect(reasons(response)).toEqual([LOCAL]);
+    }
+  });
+
+  it("does the same in a property initializer", async () => {
+    const source = "package p\nfun log(m: String) {}\nclass Worker(log: (String) -> Unit) {\n  val first = log(\"a\")\n}\n";
+    const response = await kt(one(source));
+    expect(calls(response, "p.Worker.Worker")).toEqual(["Method:p.Worker.Worker -> Function:p.log [heuristic]"]);
+    expect(reasons(response)).toEqual([LOCAL]);
+  });
+
+  it("does not see the parameter in a member function or in a nested class", async () => {
+    const source = "package p\nfun log(m: String) {}\nclass Worker(log: (String) -> Unit) {\n  fun run() {\n    log(\"x\")\n  }\n  class Nested {\n    init {\n      log(\"y\")\n    }\n  }\n}\n";
+    const response = await kt(one(source));
+    expect(calls(response, "p.Worker.run")).toEqual(["Method:p.Worker.run -> Function:p.log [verified]"]);
+    expect(calls(response, "p.Worker.Nested.Nested")).toEqual(["Method:p.Worker.Nested.Nested -> Function:p.log [verified]"]);
+  });
+});
+
+describe("Kotlin: extension properties and extensions on a type alias count as extensions", () => {
+  it("does not prove a companion member when an extension property of the class has the name", async () => {
+    const source = "package p\nclass C {\n  companion object {\n    fun foo() {}\n  }\n  fun run() {\n    foo()\n  }\n}\nval C.foo: () -> Unit get() = {}\n";
+    const response = await kt(one(source));
+    expect(calls(response, "p.C.run")).toEqual(["Method:p.C.run -> Method:p.C.Companion.foo [heuristic]"]);
+    expect(reasons(response)).toEqual([EXTENSION]);
+  });
+
+  it("does not prove a companion member when an extension on a type alias may apply to the class", async () => {
+    const source = "package p\nclass C {\n  companion object {\n    fun foo() {}\n  }\n  fun run() {\n    foo()\n  }\n}\ntypealias X = C\nfun X.foo() {}\n";
+    const response = await kt(one(source));
+    expect(calls(response, "p.C.run")).toEqual(["Method:p.C.run -> Method:p.C.Companion.foo [heuristic]"]);
+    expect(reasons(response)).toEqual([EXTENSION]);
+  });
+
+  it("keeps the companion member verified when the extension property is on an unrelated type", async () => {
+    const source = "package p\nclass C {\n  companion object {\n    fun foo() {}\n  }\n  fun run() {\n    foo()\n  }\n}\nclass D\nval D.foo: () -> Unit get() = {}\n";
+    expect(calls(await kt(one(source)), "p.C.run")).toEqual(["Method:p.C.run -> Method:p.C.Companion.foo [verified]"]);
+  });
+});
+
+describe("Kotlin: internal means the same module (Declaration visibility)", () => {
+  const core = { path: "core/src/main/kotlin/p/B.kt", content: "package p\nopen class B {\n  internal fun foo() {}\n}\n" };
+
+  it("does not inherit an internal member of another Gradle module, and binds the function of the package", async () => {
+    const app = { path: "app/src/main/kotlin/q/C.kt", content: "package q\nimport p.B\nfun foo() {}\nclass C : B() {\n  fun run() {\n    foo()\n  }\n}\n" };
+    for (const extra of MODES) {
+      const response = await kotlin.analyze([core, app], extra);
+      expect(calls(response, "q.C.run")).toEqual([extra.incomplete === true ? "Method:q.C.run -> Function:q.foo [heuristic]" : "Method:q.C.run -> Function:q.foo [verified]"]);
+    }
+  });
+
+  it("inherits an internal member of the same module, whatever its source set", async () => {
+    const test = { path: "core/src/test/kotlin/p/T.kt", content: "package p\nclass T : B() {\n  fun run() {\n    foo()\n  }\n}\n" };
+    for (const extra of MODES) expect(calls(await kotlin.analyze([core, test], extra), "p.T.run")).toEqual(["Method:p.T.run -> Method:p.B.foo [verified]"]);
+  });
+
+  it("does not prove an internal member of a module that the layout does not tell when another declaration could bind", async () => {
+    const base = { path: "core/p/B.kt", content: "package p\nopen class B {\n  internal fun foo() {}\n}\n" };
+    const app = { path: "app/q/C.kt", content: "package q\nimport p.B\nfun foo() {}\nclass C : B() {\n  fun run() {\n    foo()\n  }\n}\n" };
+    const response = await kotlin.analyze([base, app]);
+    expect(calls(response, "q.C.run")).toEqual(["Method:q.C.run -> Method:p.B.foo [heuristic]"]);
+    expect(reasons(response)).toEqual([INTERNAL]);
+  });
+
+  it("keeps an internal member of a module that the layout does not tell verified when nothing else could bind", async () => {
+    const base = { path: "core/p/B.kt", content: "package p\nopen class B {\n  internal fun foo() {}\n}\n" };
+    const app = { path: "app/q/C.kt", content: "package q\nimport p.B\nclass C : B() {\n  fun run() {\n    foo()\n  }\n}\n" };
+    expect(calls(await kotlin.analyze([base, app]), "q.C.run")).toEqual(["Method:q.C.run -> Method:p.B.foo [verified]"]);
+  });
+});
+
+describe("Kotlin: many same-name properties and extensions are answered per question, not per call", () => {
+  it("caps every call of a name that thousands of classes declare as a property, and one extension of the name", async () => {
+    const classes: string[] = ["package p"];
+    for (let index = 0; index < 1500; index += 1) classes.push(`class C${String(index)} {\n  val onClick: () -> Unit = {}\n  fun run() {\n    onClick()\n  }\n}`);
+    classes.push("fun onClick() {}", "fun C0.tap() {}");
+    const response = await kt(one(classes.join("\n") + "\n"));
+    const lines = edgeLines(response, "CALLS").filter((line) => line.includes("onClick"));
+    expect(lines).toHaveLength(1500);
+    expect(lines.every((line) => line.endsWith("[heuristic]"))).toBe(true);
+    expect(new Set(reasons(response))).toEqual(new Set([PROPERTY]));
+  });
+});
+
+describe("Kotlin: the implicit members of an enum class and of a data class bind before a function of the package", () => {
+  it("binds values(), valueOf() and entries of an enum class inside it, not the function of the package", async () => {
+    const source = "package p\nfun values() = 0\nfun valueOf(s: String) = 0\nenum class Mode {\n  A, B;\n  fun all() = values()\n  fun parse(s: String) = valueOf(s)\n}\n";
+    for (const extra of MODES) {
+      const response = await kt(one(source), extra);
+      expect(calls(response, "p.Mode.all")).toEqual(["Method:p.Mode.all -> UnknownExternal:values [unresolved]"]);
+      expect(calls(response, "p.Mode.parse")).toEqual(["Method:p.Mode.parse -> UnknownExternal:valueOf [unresolved]"]);
+    }
+  });
+
+  it("binds values() of the enum from a class nested in it, although its instance is not available there", async () => {
+    const source = "package p\nfun values() = 0\nenum class Mode {\n  A;\n  class Helper {\n    fun all() = values()\n  }\n}\n";
+    expect(calls(await kt(one(source)), "p.Mode.Helper.all")).toEqual(["Method:p.Mode.Helper.all -> UnknownExternal:values [unresolved]"]);
+  });
+
+  it("binds copy() and componentN() of a data class inside it, not the function of the package", async () => {
+    const source = "package p\nfun copy() = 0\nfun component1() = 0\nfun component3() = 0\ndata class D(val a: Int, val b: Int) {\n  fun dup() = copy()\n  fun first() = component1()\n  fun third() = component3()\n}\n";
+    const response = await kt(one(source));
+    expect(calls(response, "p.D.dup")).toEqual(["Method:p.D.dup -> UnknownExternal:copy [unresolved]"]);
+    expect(calls(response, "p.D.first")).toEqual(["Method:p.D.first -> UnknownExternal:component1 [unresolved]"]);
+    expect(calls(response, "p.D.third")).toEqual(["Method:p.D.third -> Function:p.component3 [verified]"]);
+  });
+
+  it("keeps a plain class's values() bound to the function of the package", async () => {
+    const source = "package p\nfun values() = 0\nclass K {\n  fun all() = values()\n}\n";
+    expect(calls(await kt(one(source)), "p.K.all")).toEqual(["Method:p.K.all -> Function:p.values [verified]"]);
+  });
+});

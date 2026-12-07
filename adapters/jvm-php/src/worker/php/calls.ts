@@ -65,6 +65,8 @@ interface Pending {
   receiver: CallReceiver;
   /** `$this->property` receivers, resolved after the class is complete. */
   property?: string;
+  /** True for `new self` and `new static`: they name the class of the scope, which a closure may rebind. */
+  relative?: true;
 }
 
 function receiverOfObject(state: PhpState, object: TreeNodeLike): Pending {
@@ -96,6 +98,8 @@ function push(state: PhpState, caller: string, node: TreeNodeLike, form: "call" 
     return;
   }
   state.callCounts.set(key, seen + 1);
+  // A closure may be bound to another object and class scope (`Closure::bind`, `bindTo`, `call`), so `$this`, `self` and `parent` in it are not proven to be the enclosing class.
+  const rebindable = state.closures > 0 && (pending.receiver.kind === "self" || pending.receiver.kind === "super" || pending.relative === true);
   const site: CallSite = {
     caller,
     form,
@@ -105,6 +109,7 @@ function push(state: PhpState, caller: string, node: TreeNodeLike, form: "call" 
     text,
     line: node.startPosition.row + 1,
     endLine: node.endPosition.row + 1,
+    ...(rebindable ? { memberScope: "closure" as const } : state.damaged.length > 0 ? { memberScope: "damaged" as const } : {}),
   };
   const index = state.callSites.push(site) - 1;
   const owner = currentNamedClass(state);
@@ -185,7 +190,7 @@ function enterConstruct(state: PhpState, caller: string, cursor: TreeCursorLike)
     const owner = currentNamedClass(state);
     // `new parent` has no class of its own to point at, and inside an anonymous class `self` is not the enclosing class.
     if (text === "parent" || owner === undefined || state.anonymous > 0) return;
-    push(state, caller, node, "construct", `\\${owner.qualifiedName}`, { receiver: { kind: "none" } }, arity, `new ${text}`);
+    push(state, caller, node, "construct", `\\${owner.qualifiedName}`, { receiver: { kind: "none" }, relative: true }, arity, `new ${text}`);
     return;
   }
   push(state, caller, node, "construct", writtenName(written, state.namespace), { receiver: { kind: "none" } }, arity, `new ${boundedName(text)}`);

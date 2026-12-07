@@ -10,10 +10,16 @@
  * - Kotlin: Kotlin specification, Declarations, Declaration visibility (private in a class: visible
  *   inside that class, nested classes included, and not inherited for resolution; the private members of a
  *   companion object are also visible in the class that holds it; protected, internal and public members
- *   are inherited; internal is the same module, which one request is). A private top-level declaration is
- *   visible in its file only.
+ *   are inherited; internal is visible in the same module only). A private top-level declaration is
+ *   visible in its file only. A request may hold several modules, and the worker is told no module
+ *   boundaries, so the module is read from the Gradle and Maven layout (`<module>/src/<source set>/...`):
+ *   two files with different prefixes before `/src/` are in different modules (the internal member is not
+ *   visible), two with the same prefix are in one module (every source set of it, a test source set sees
+ *   the internal members of main), and a path without that layout leaves the module unknown (see
+ *   `moduleRelation` and `unprovenInternal`).
  * - PHP: manual, Classes and Objects, Visibility (a private method is accessible only from the class that
- *   declares it; a private method of a trait becomes a private method of the class that uses it).
+ *   declares it, so never from code that is not inside a class; a private method of a trait becomes a
+ *   private method of the class that uses it).
  *
  * What is not modelled stays visible to the uniqueness rule of `Hierarchy.lookupMembers`: overriding,
  * sub-interface defaults, abstract against concrete, trait conflicts. Protected access from a type that is
@@ -25,6 +31,16 @@ import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** What the access rules read of a declaration. */
 export type Declared = Pick<SymbolDecl, "access" | "isStatic">;
+
+/** How the modules of two files relate: unknown when a path does not follow the Gradle or Maven layout. */
+export type ModuleRelation = "same" | "different" | "unknown";
+
+/** The module prefix of a path: what stands before `/src/`; `""` for a path that starts with `src/`; `undefined` when there is no source root. */
+function moduleOf(path: string): string | undefined {
+  if (path.startsWith("src/")) return "";
+  const at = path.indexOf("/src/");
+  return at < 0 ? undefined : path.slice(0, at);
+}
 
 /** The direct traits of a type (PHP). */
 export type TraitsOf = (entry: SymbolEntry) => readonly SymbolEntry[];
@@ -57,7 +73,7 @@ export class MemberAccess {
       case "java":
         return this.javaReaches(member, owner, start, from, own);
       case "kotlin":
-        return member.access !== "private" || (own && (from === undefined || this.kotlinInside(from, owner)));
+        return this.kotlinReaches(member, owner, from, own);
       case "php":
         return member.access !== "private" || (this.phpOwn(owner, start) && (from === undefined || this.phpScopeIs(from, start)));
       default:
@@ -65,10 +81,36 @@ export class MemberAccess {
     }
   }
 
-  /** True when a top-level function may be called from `from`: a private one of Kotlin is visible in its file only. */
+  /** True when a top-level function may be called from `from`: a private one of Kotlin is visible in its file only, an internal one in its module. */
   functionVisible(entry: SymbolEntry, from: SymbolEntry | undefined): boolean {
-    if (this.index.settings.language !== "kotlin" || entry.symbol.access !== "private" || from === undefined) return true;
-    return entry.file.path === from.file.path;
+    if (this.index.settings.language !== "kotlin" || from === undefined) return true;
+    if (entry.symbol.access === "private") return entry.file.path === from.file.path;
+    return entry.symbol.access !== "internal" || this.moduleRelation(entry.file.path, from.file.path) !== "different";
+  }
+
+  /** How the modules of the files `a` and `b` relate (see the header). */
+  moduleRelation(a: string, b: string): ModuleRelation {
+    if (a === b) return "same";
+    const left = moduleOf(a);
+    const right = moduleOf(b);
+    if (left === undefined || right === undefined) return "unknown";
+    return left === right ? "same" : "different";
+  }
+
+  /**
+   * True when one of `entries` is an internal declaration (Kotlin) whose module cannot be told from the layout
+   * of the paths: it may be invisible to code in `from`, so that the language goes on to the next candidate.
+   */
+  unprovenInternal(entries: readonly SymbolEntry[], from: SymbolEntry): boolean {
+    return (
+      this.index.settings.language === "kotlin" &&
+      entries.some((entry) => entry.symbol.access === "internal" && this.moduleRelation(entry.file.path, from.file.path) === "unknown")
+    );
+  }
+
+  private kotlinReaches(member: Declared, owner: SymbolEntry, from: SymbolEntry | undefined, own: boolean): boolean {
+    if (member.access === "private") return own && (from === undefined || this.kotlinInside(from, owner));
+    return member.access !== "internal" || from === undefined || this.moduleRelation(owner.file.path, from.file.path) !== "different";
   }
 
   private javaReaches(decl: Declared, owner: SymbolEntry, start: SymbolEntry, from: SymbolEntry | undefined, own: boolean): boolean {
@@ -99,10 +141,10 @@ export class MemberAccess {
     return chain.some((type) => entryKey(type) === entryKey(owner) || (holder !== undefined && entryKey(type) === entryKey(holder)));
   }
 
-  /** True when the class that holds the call in `from` is `start` (a private method is callable only in the scope of its class). */
+  /** True when the class that holds the call in `from` is `start` (a private method is callable only in the scope of its class, never from the global scope). */
   private phpScopeIs(from: SymbolEntry, start: SymbolEntry): boolean {
     const scope = this.index.enclosingTypes(from)[0];
-    return scope === undefined || entryKey(scope) === entryKey(start);
+    return scope !== undefined && entryKey(scope) === entryKey(start);
   }
 
   /** True when `owner` is `start` or a trait that `start` uses, directly or through other traits: its private methods are private methods of `start`. */

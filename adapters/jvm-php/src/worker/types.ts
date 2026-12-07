@@ -71,13 +71,25 @@ export interface SymbolDecl {
   readonly companion?: true;
   /** The access of the declaration (see `AccessLevel`); absent means public. */
   readonly access?: AccessLevel;
-  /** True for a Java method declared `static` (a static method of an interface is not inherited). */
+  /** True for a Java method declared `static` (a static method of an interface is not inherited) and for a PHP `static` method (which has no `$this`). */
   readonly isStatic?: true;
   /** True for a Kotlin `inner` class: its instances hold an instance of the outer class, which is an implicit receiver in its body. */
   readonly inner?: true;
   /** True for a Kotlin `object` or companion object declaration: the single instance is available wherever the object is nested. */
   readonly singleton?: true;
-  /** The receiver type of a Kotlin extension function as written, without type arguments (a function with no parent that is not a plain function). */
+  /** True for a Kotlin class declared inside a function or lambda body: it captures the enclosing instance, which stays an implicit receiver in its body (Kotlin spec, Overload resolution, Receivers). */
+  readonly local?: true;
+  /** True for a Kotlin local class declared inside an extension function: it captures that function's receiver, which the outline does not name. */
+  readonly opaqueReceiver?: true;
+  /**
+   * Names of the members the language gives the type without a declaration, so that they are members of
+   * it and bind before anything farther: the `values`, `valueOf` and inherited `Enum` methods of an enum, the
+   * accessors of a record (JLS 8.9.3, 8.10.3), the `values`, `valueOf`, `entries`, `name`, `ordinal` and
+   * `compareTo` of a Kotlin enum class, the `copy` and `componentN` of a data class, the `cases`, `from` and
+   * `tryFrom` of a PHP enum. They are not graph nodes.
+   */
+  readonly implicitMembers?: readonly string[];
+  /** The receiver type of a Kotlin extension function as written, without type arguments (a plain function has none). A member extension also has a parent. */
   readonly receiver?: string;
   /** True when the receiver of an extension is `Any` or a type parameter of the function: it applies to every type. */
   readonly receiverAny?: true;
@@ -89,6 +101,17 @@ export interface PropertyDecl {
   readonly owner: string;
   readonly name: string;
   readonly access?: AccessLevel;
+}
+
+/** A Kotlin extension property (`val C.name: () -> Unit`); a call `name()` on a `C` may reach it through `invoke`. */
+export interface ExtensionPropertyDecl {
+  readonly name: string;
+  /** The receiver type as written, without type arguments. */
+  readonly receiver: string;
+  /** True when the receiver is `Any` or a type parameter: it applies to every type. */
+  readonly receiverAny?: true;
+  /** Namespace the declaration is written in (the receiver name is resolved relative to it). */
+  readonly namespace: string;
 }
 
 /** How an import was written. */
@@ -173,11 +196,12 @@ export interface CallSite {
    * Set by the language support when the call sits where the names of the enclosing type may be bound
    * by something the syntax does not show: `anonymous` inside an anonymous class body or an object
    * expression (the anonymous object and its supertypes come first), `lambda` inside a lambda that may
-   * have a receiver. The resolver never proves a call without a receiver or on `this` against the
+   * have a receiver, `closure` inside a PHP closure whose `$this` and class scope may be rebound
+   * (`Closure::bind`, `bindTo`, `call`), `damaged` inside a part of the file that the parser could not read. The resolver never proves a call without a receiver or on `this` against the
    * enclosing named type there: `this` and `super` of an anonymous body are unresolved, and a member
    * match of the enclosing type is `heuristic`.
    */
-  readonly memberScope?: "anonymous" | "lambda";
+  readonly memberScope?: "anonymous" | "lambda" | "closure" | "damaged";
   /**
    * Set by the Kotlin support when a local function, parameter or local variable of the call's name was
    * declared before the call in an enclosing scope: it binds first (Kotlin spec, Overload resolution,
@@ -254,6 +278,8 @@ export interface OutlineFile {
   readonly topLevelNames?: readonly string[];
   /** Properties of the types of the file that a call may reach through `invoke` (Kotlin). */
   readonly properties?: readonly PropertyDecl[];
+  /** Extension properties declared in the file (Kotlin): a call may reach one through `invoke` on its receiver. They are not graph nodes. */
+  readonly extensionProperties?: readonly ExtensionPropertyDecl[];
   /** Distinct simple identifiers in type or expression positions (never comments or strings), sorted. */
   readonly referencedNames: string[];
   /** Language-level warnings, plain English, without the file path (the worker adds it). */

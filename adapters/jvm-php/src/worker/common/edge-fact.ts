@@ -32,6 +32,24 @@ export const LOCAL_REASON = "a local function, parameter or variable of this nam
 /** Why a Kotlin call is capped when a property of its name may bind it through `invoke`. */
 export const PROPERTY_REASON = "a property of this name may bind the call through invoke; properties are not graph nodes";
 
+/** Why a call is capped when its receiver type has the member implicitly (an enum method, a record accessor) and a supertype declares the same name. */
+export const IMPLICIT_DECLARATION_REASON =
+  "the type has this member implicitly (an enum method or a record accessor), and the declaration found is the one that member implements or overrides";
+
+/** Why a Kotlin call is capped when the receiver of the extension that holds it is not a type declared in the request. */
+export const RECEIVER_REASON =
+  "the receiver of an extension is not a type declared in the request, so its members and its extensions may bind the name before this declaration";
+
+/** Why a Kotlin internal declaration is capped when its module cannot be told and another declaration could bind the call instead. */
+export const INTERNAL_REASON =
+  "an internal declaration may belong to another module and be invisible here, and another declaration of this name could then bind the call";
+
+/** Why a call is capped when it sits in a part of the file that the parser could not read. */
+export const DAMAGED_REASON = "the call is in a part of the file that the parser could not read, so the declaration that holds it may be missing or misplaced";
+
+/** Why a call inside a PHP closure is capped: the closure may be bound to another object or class scope. */
+export const CLOSURE_REASON = "the call is inside a closure, whose $this and class scope may be rebound with Closure::bind, bindTo or call";
+
 /** Why a PHP call that no accessible method matches goes to a magic method. */
 export const MAGIC_REASON = "a magic __call/__callStatic may receive the call";
 

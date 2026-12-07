@@ -52,6 +52,9 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
     case "string_literal":
     case "module_declaration":
       return false;
+    case "ERROR":
+      state.damaged.push(depth);
+      return true;
     case "package_declaration": {
       const namespace = readPackage(cursor);
       if (namespace !== undefined && state.namespace === "") state.namespace = namespace;
@@ -95,6 +98,7 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
 }
 
 function leaveNode(state: JavaState, depth: number): void {
+  if (state.damaged[state.damaged.length - 1] === depth) state.damaged.pop();
   const action = state.leaveAt[depth];
   if (action === undefined) return;
   state.leaveAt[depth] = undefined;

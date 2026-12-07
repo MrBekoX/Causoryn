@@ -141,7 +141,7 @@ function shopWorkspace(extraCalls: readonly CallSite[] = [], extraImports: reado
   const strings = outline("com/shop/util/Strings.java", "com.shop.util", {
     symbols: [
       symbol("Class", "com.shop.util.Strings"),
-      symbol("Method", "com.shop.util.Strings.trim", { parent: "com.shop.util.Strings", arity: 1 }),
+      symbol("Method", "com.shop.util.Strings.trim", { parent: "com.shop.util.Strings", arity: 1, isStatic: true }),
     ],
   });
   const service = outline("com/shop/OrderService.java", "com.shop", {

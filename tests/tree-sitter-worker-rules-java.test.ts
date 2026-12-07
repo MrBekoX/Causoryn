@@ -136,3 +136,88 @@ describe("Java: a member of an enclosing type beats an import, and what is still
     expect(reasons(response)).toEqual([IMPLICIT]);
   });
 });
+
+describe("Java: a static import brings in only the accessible static members of its type (JLS 7.5.3, 7.5.4, 6.6)", () => {
+  const SEVERAL_MATCHES = "more than one declaration matches the name and argument count";
+  const other = { path: "q/Other.java", content: "package q;\npublic class Other { public static void log() {} }\n" };
+  const user = { path: "r/C.java", content: "package r;\nimport static p.Util.*;\nimport static q.Other.*;\nclass C { void go() { log(); } }\n" };
+
+  it("does not take a private member of the first on-demand import, and binds the next import", async () => {
+    const util = { path: "p/Util.java", content: "package p;\npublic class Util { private static void log() {} public static void run() { log(); } }\n" };
+    for (const extra of MODES) {
+      const response = await analyzeJava([util, other, user], extra);
+      // An on-demand import is the nearest declaration only if no file that was not analyzed declares one nearer.
+      expect(edgeLines(response, "CALLS").filter((line) => line.startsWith("r.C"))).toEqual([`r.C.go -> q.Other.log ${extra.incomplete === true ? "heuristic" : "verified"}`]);
+    }
+  });
+
+  it("does not take a package-access member of another package", async () => {
+    const util = { path: "p/Util.java", content: "package p;\npublic class Util { static void log() {} }\n" };
+    expect(edgeLines(await analyzeJava([util, other, user]), "CALLS")).toEqual(["r.C.go -> q.Other.log verified"]);
+  });
+
+  it("does not take an instance member, because only static members are imported", async () => {
+    const util = { path: "p/Util.java", content: "package p;\npublic class Util { public void log() {} }\n" };
+    const caller = { path: "r/C.java", content: "package r;\nimport static p.Util.*;\nclass C { void go() { log(); } }\n" };
+    expect(edgeLines(await analyzeJava([util, caller]), "CALLS")).toEqual(["r.C.go -> log unresolved"]);
+  });
+
+  it("imports an inherited static member", async () => {
+    const files = [
+      { path: "p/Base.java", content: "package p;\npublic class Base { public static void hi() {} }\n" },
+      { path: "p/Sub.java", content: "package p;\npublic class Sub extends Base {}\n" },
+      { path: "r/C.java", content: "package r;\nimport static p.Sub.*;\nclass C { void go() { hi(); } }\n" },
+    ];
+    for (const extra of MODES) expect(edgeLines(await analyzeJava(files, extra), "CALLS")).toEqual([`r.C.go -> p.Base.hi ${extra.incomplete === true ? "heuristic" : "verified"}`]);
+  });
+
+  it("does not prove either member when two on-demand imports both supply an accessible one", async () => {
+    const util = { path: "p/Util.java", content: "package p;\npublic class Util { public static void log() {} }\n" };
+    const response = await analyzeJava([util, other, user]);
+    expect(edgeLines(response, "CALLS")).toEqual(["r.C.go -> p.Util.log heuristic", "r.C.go -> q.Other.log heuristic"]);
+    expect(reasons(response)).toEqual([SEVERAL_MATCHES, SEVERAL_MATCHES]);
+  });
+
+  it("does not bind a single static import of a private member, and leaves the call to the import outside the request", async () => {
+    const util = { path: "p/Util.java", content: "package p;\npublic class Util { private static void log() {} }\n" };
+    const caller = { path: "r/C.java", content: "package r;\nimport static p.Util.log;\nclass C { void go() { log(); } }\n" };
+    expect(edgeLines(await analyzeJava([util, caller]), "CALLS")).toEqual(["r.C.go -> p.Util.log heuristic"]);
+  });
+});
+
+describe("Java: the implicit members of an enum and of a record bind before an outer member (JLS 8.9.3, 8.10.3, 15.12.1)", () => {
+  const lines = (response: Awaited<ReturnType<typeof analyzeJava>>, from: string): string[] => edgeLines(response, "CALLS").filter((line) => line.startsWith(`${from} `));
+
+  it("binds the implicit values() of an enum, not a method of the outer class with that name", async () => {
+    const source = "package p;\nimport java.util.List;\nclass Config {\n  List<String> values() { return null; }\n  enum Mode { A, B; static Mode first() { return values()[0]; } }\n}\n";
+    for (const extra of MODES) expect(lines(await analyzeJava([{ path: "p/Config.java", content: source }], extra), "p.Config.Mode.first")).toEqual(["p.Config.Mode.first -> values unresolved"]);
+  });
+
+  it("binds the name() that an enum inherits from java.lang.Enum", async () => {
+    const source = "package p;\nclass Outer {\n  String name() { return \"\"; }\n  enum E { A; String label() { return name(); } }\n}\n";
+    expect(lines(await analyzeJava([{ path: "p/Outer.java", content: source }]), "p.Outer.E.label")).toEqual(["p.Outer.E.label -> name unresolved"]);
+  });
+
+  it("binds the accessor of a record component, not a method of the outer class with that name", async () => {
+    const source = "package p;\nclass Outer {\n  int x() { return 0; }\n  record P(int x) { int twice() { return 2 * x(); } }\n}\n";
+    expect(lines(await analyzeJava([{ path: "p/Outer.java", content: source }]), "p.Outer.P.twice")).toEqual(["p.Outer.P.twice -> x unresolved"]);
+  });
+
+  it("binds a record accessor that the record declares itself to that declaration", async () => {
+    const source = "package p;\nclass Outer {\n  int x() { return 0; }\n  record P(int x) { public int x() { return 1; } int twice() { return 2 * x(); } }\n}\n";
+    expect(lines(await analyzeJava([{ path: "p/Outer.java", content: source }]), "p.Outer.P.twice")).toEqual(["p.Outer.P.twice -> p.Outer.P.x verified"]);
+  });
+
+  it("binds the implicit valueOf of an enum before a static import of that name", async () => {
+    const files = [
+      { path: "p/Util.java", content: "package p;\npublic class Util { public static int valueOf(String s) { return 0; } }\n" },
+      { path: "p/E.java", content: "package p;\nimport static p.Util.valueOf;\nenum E { A; static E parse(String s) { return valueOf(s); } }\n" },
+    ];
+    expect(lines(await analyzeJava(files), "p.E.parse")).toEqual(["p.E.parse -> valueOf unresolved"]);
+  });
+
+  it("does not give a plain class the implicit members of an enum", async () => {
+    const source = "package p;\nclass Outer {\n  int values() { return 0; }\n  class In { int run() { return values(); } }\n}\n";
+    expect(lines(await analyzeJava([{ path: "p/Outer.java", content: source }]), "p.Outer.In.run")).toEqual(["p.Outer.In.run -> p.Outer.values verified"]);
+  });
+});

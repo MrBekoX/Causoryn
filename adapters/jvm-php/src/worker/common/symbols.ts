@@ -172,6 +172,14 @@ export class SymbolIndex {
   private extensionTable: Map<string, SymbolEntry[]> | undefined;
   /** The properties of the types (Kotlin) by name; built on the first question. */
   private propertyTable: Map<string, PropertyEntry[]> | undefined;
+  /** The same properties by name and owner key, so that one receiver asks for its own types only; built with `propertyTable`. */
+  private propertiesByOwner: Map<string, PropertyEntry[]> | undefined;
+  /** The folded implicit member names of each declaration that has any, so that a question is one lookup (a record may have many components). */
+  private readonly implicitNames = new WeakMap<readonly string[], Set<string>>();
+  /** Every simple name that a top-level property, constant or type alias of the request declares; built on the first question. */
+  private topLevelNameSet: Set<string> | undefined;
+  /** The function and method declarations by simple name (constructors and tests left out); built on the first question. */
+  private callableTable: Map<string, SymbolEntry[]> | undefined;
   /** The functions by their qualified name with ASCII case folded (only when `foldNames` is set); built on the first question. */
   private functionsFolded: Map<string, SymbolEntry[]> | undefined;
 
@@ -306,31 +314,96 @@ export class SymbolIndex {
     return this.functionsFolded.get(this.foldName(qualifiedName)) ?? [];
   }
 
-  /** The extension functions named `name` that the request declares (Kotlin): a function with a receiver type and no declaring type. */
+  /**
+   * The extensions named `name` that the request declares (Kotlin): the extension functions (a function with a
+   * receiver type) and the extension properties, which a call reaches through `invoke`. An extension property is
+   * given a declaration of its own that is not a node of the graph.
+   */
   extensionsNamed(name: string): readonly SymbolEntry[] {
     if (this.extensionTable === undefined) {
       const table = new Map<string, SymbolEntry[]>();
       for (const file of this.files) {
         for (const symbol of file.symbols) if (symbol.receiver !== undefined) push(table, symbol.name, { symbol, file });
+        for (const property of file.extensionProperties ?? []) {
+          const symbol: SymbolDecl = {
+            kind: "Function",
+            qualifiedName: this.join(property.namespace, `${property.receiver}.${property.name}`),
+            name: property.name,
+            span: { startLine: 1, endLine: 1 },
+            namespace: property.namespace,
+            receiver: property.receiver,
+            ...(property.receiverAny === true ? { receiverAny: true as const } : {}),
+          };
+          push(table, property.name, { symbol, file });
+        }
       }
       this.extensionTable = table;
     }
     return this.extensionTable.get(name) ?? [];
   }
 
+  /** True when a top-level property, constant or type alias of the request has the simple name `name`: an extension written on it may be on a type alias. */
+  declaresTopLevelName(name: string): boolean {
+    if (this.topLevelNameSet === undefined) {
+      const names = new Set<string>();
+      for (const file of this.files) for (const declared of file.topLevelNames ?? []) names.add(declared);
+      this.topLevelNameSet = names;
+    }
+    return this.topLevelNameSet.has(name);
+  }
+
+  /** The functions and methods of the request named `name`, constructors and tests left out. */
+  callablesNamed(name: string): readonly SymbolEntry[] {
+    if (this.callableTable === undefined) {
+      const table = new Map<string, SymbolEntry[]>();
+      for (const file of this.files) {
+        for (const symbol of file.symbols) {
+          if ((symbol.kind === "Function" || symbol.kind === "Method") && symbol.isConstructor !== true) push(table, symbol.name, { symbol, file });
+        }
+      }
+      this.callableTable = table;
+    }
+    return this.callableTable.get(name) ?? [];
+  }
+
+  /** True when the type `entry` has a member named `name` that it does not declare (see `SymbolDecl.implicitMembers`). */
+  hasImplicitMember(entry: SymbolEntry, name: string): boolean {
+    const implicit = entry.symbol.implicitMembers;
+    if (implicit === undefined) return false;
+    let folded = this.implicitNames.get(implicit);
+    if (folded === undefined) {
+      folded = new Set(implicit.map((member) => this.foldName(member)));
+      this.implicitNames.set(implicit, folded);
+    }
+    return folded.has(this.foldName(name));
+  }
+
   /** The properties named `name` that the types of the request declare (Kotlin); a call may reach one through `invoke`. */
   propertiesNamed(name: string): readonly PropertyEntry[] {
-    if (this.propertyTable === undefined) {
-      const table = new Map<string, PropertyEntry[]>();
+    return this.propertyTables().byName.get(name) ?? [];
+  }
+
+  /** The properties named `name` that the type `owner` itself declares (Kotlin). */
+  propertiesOf(name: string, owner: SymbolEntry): readonly PropertyEntry[] {
+    return this.propertyTables().byOwner.get(`${name}\u0000${entryKey(owner)}`) ?? [];
+  }
+
+  private propertyTables(): { readonly byName: Map<string, PropertyEntry[]>; readonly byOwner: Map<string, PropertyEntry[]> } {
+    if (this.propertyTable === undefined || this.propertiesByOwner === undefined) {
+      const byName = new Map<string, PropertyEntry[]>();
+      const byOwner = new Map<string, PropertyEntry[]>();
       for (const file of this.files) {
         for (const property of file.properties ?? []) {
           const owner = this.entryOf(file.path, property.owner);
-          if (owner !== undefined) push(table, property.name, { owner, access: property.access });
+          if (owner === undefined) continue;
+          push(byName, property.name, { owner, access: property.access });
+          push(byOwner, `${property.name}\u0000${entryKey(owner)}`, { owner, access: property.access });
         }
       }
-      this.propertyTable = table;
+      this.propertyTable = byName;
+      this.propertiesByOwner = byOwner;
     }
-    return this.propertyTable.get(name) ?? [];
+    return { byName: this.propertyTable, byOwner: this.propertiesByOwner };
   }
 
   /** The companion object of a class, when the request declares one: its members are implicit receivers inside the class. */

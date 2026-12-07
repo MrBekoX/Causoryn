@@ -55,10 +55,11 @@ export interface Reach {
 }
 
 /** Why a declaration that is not the receiver's own is not proven; checked in this order. */
-export type Doubt = "several" | "open" | "adapted";
+export type Doubt = "implicitDeclaration" | "several" | "open" | "adapted";
 
 /** The first reason (if any) that keeps the declarations of `reach` from being proven. */
-export function doubtOf(reach: Reach): Doubt | undefined {
+export function doubtOf(reach: Reach & { readonly implicit?: true }): Doubt | undefined {
+  if (reach.implicit === true) return "implicitDeclaration";
   if (reach.own) return undefined;
   if (reach.visible.count > 1) return "several";
   if (reach.open) return "open";
@@ -87,9 +88,18 @@ const NO_CONSTRUCTORS: ConstructorLookup = { declared: false, matching: NO_SELEC
 export interface MemberLookup extends Reach {
   /** The declarations of the first step of the lookup order of the language that has any: the target a call is given. */
   readonly found: Selection;
+  /**
+   * True when the start type has a member of the name that it does not declare (an enum's `values`, a record's
+   * accessor, see `SymbolDecl.implicitMembers`) and declares none of that name itself: the call binds that member,
+   * which is not a graph node, and nothing in another receiver is a candidate (JLS 15.12.1, 8.9.3, 8.10.3). `found`
+   * then holds only what a supertype declares under the name (the declaration the implicit member implements or
+   * overrides), which is a candidate that is never proven.
+   */
+  readonly implicit?: true;
 }
 
-const NO_MEMBERS: MemberLookup = { found: NO_SELECTION, ...OWN_REACH(NO_SELECTION), own: false };
+export const NO_MEMBERS: MemberLookup = { found: NO_SELECTION, ...OWN_REACH(NO_SELECTION), own: false };
+export const IMPLICIT_MEMBERS: MemberLookup = { ...NO_MEMBERS, implicit: true };
 
 /** Bound of the memo of member lookups; it is cleared when it is full. */
 const MAX_LOOKUP_CACHE = 100_000;
@@ -341,16 +351,34 @@ export class Hierarchy {
    * count. It is computed once per distinct question, so many calls of one overloaded name cost one scan
    * between them.
    */
-  lookupMembers(start: SymbolEntry, name: string, callArity: number, includeSelf: boolean, from?: SymbolEntry): MemberLookup {
-    const key = JSON.stringify(["m", entryKey(start), name, callArity, includeSelf, this.access.contextKey(from)]);
+  lookupMembers(start: SymbolEntry, name: string, callArity: number, includeSelf: boolean, from?: SymbolEntry, staticOnly = false): MemberLookup {
+    const key = JSON.stringify(["m", entryKey(start), name, callArity, includeSelf, staticOnly, this.access.contextKey(from)]);
     const known = this.lookups.get(key);
     if (known !== undefined) return known;
+    // A Kotlin extension declared in a class is not a member the class can be called on: it needs its receiver.
     const collect: Collect = (type) =>
       this.index
         .membersOf(type.symbol.qualifiedName, name)
-        .filter((member) => member.symbol.isConstructor !== true && this.index.accepts(member.symbol, callArity) && this.access.reaches(member.symbol, type, start, from));
+        .filter(
+          (member) =>
+            member.symbol.isConstructor !== true &&
+            member.symbol.receiver === undefined &&
+            (!staticOnly || member.symbol.isStatic === true) &&
+            this.index.accepts(member.symbol, callArity) &&
+            this.access.reaches(member.symbol, type, start, from),
+        );
     const hit = this.ordered.find(this.orderOf(), start, includeSelf, collect);
-    const result: MemberLookup = hit === undefined ? NO_MEMBERS : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect) };
+    const declaredHere = includeSelf && hit !== undefined && hit.every((entry) => entry.symbol.parent === start.symbol.qualifiedName);
+    const result: MemberLookup =
+      includeSelf && !declaredHere && this.index.hasImplicitMember(start, name)
+        ? // A Java accessor or enum method implements or overrides what a supertype declares (JLS 8.10.3, 8.4.8); in PHP a
+          // trait or parent method of an enum's implicit method name would be a fatal conflict, so it never is the target.
+          hit === undefined || this.index.settings.language !== "java"
+          ? IMPLICIT_MEMBERS
+          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect), implicit: true as const }
+        : hit === undefined
+          ? NO_MEMBERS
+          : { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect) };
     if (this.lookups.size >= MAX_LOOKUP_CACHE) this.lookups.clear();
     this.lookups.set(key, result);
     return result;
@@ -358,20 +386,30 @@ export class Hierarchy {
 
   /**
    * The types whose bodies a PHP `parent::` call can reach: the parent chain of `start`, with the traits
-   * each class uses (and the traits those use). Interfaces carry no method bodies, so they are not part
-   * of it (PHP manual, Classes and Objects, Static Keyword and Scope Resolution Operator).
+   * each class uses (and the traits those use, at most `MAX_HERITAGE_HOPS` trait hops from the class; `cut`
+   * is true when a trait beyond that was left out, which leaves the graph open). Interfaces carry no
+   * method bodies, so they are not part of it (PHP manual, Classes and Objects, Static Keyword and Scope
+   * Resolution Operator). The walk is a queue, so the depth of a trait chain never grows the stack.
    */
-  private parentBodies(start: SymbolEntry): SymbolEntry[] {
+  private parentBodies(start: SymbolEntry): { readonly types: SymbolEntry[]; readonly cut: boolean } {
     const types: SymbolEntry[] = [];
     const seen = new Set<string>();
-    const add = (entry: SymbolEntry): void => {
+    const queue: { readonly entry: SymbolEntry; readonly hop: number }[] = [];
+    const enqueue = (entry: SymbolEntry, hop: number): void => {
       if (seen.has(entryKey(entry))) return;
       seen.add(entryKey(entry));
       types.push(entry);
-      for (const trait of this.supertypesOf(entry).traits) add(trait);
+      queue.push({ entry, hop });
     };
-    for (const parent of this.superclassesOf(start)) add(parent);
-    return types;
+    for (const parent of this.superclassesOf(start)) enqueue(parent, 0);
+    let cut = false;
+    for (let at = 0; at < queue.length; at += 1) {
+      const { entry, hop } = queue[at] as { entry: SymbolEntry; hop: number };
+      const traits = this.supertypesOf(entry).traits;
+      if (traits.length > 0 && hop >= MAX_HERITAGE_HOPS) cut = true;
+      else for (const trait of traits) enqueue(trait, hop + 1);
+    }
+    return { types, cut };
   }
 
   /** What decides whether `hit`, the declarations the lookup order found from `start`, is proven; `collect` finds the declarations of the supertype graph. */
@@ -381,10 +419,11 @@ export class Hierarchy {
     const fromParent = !includeSelf && this.index.settings.traitsOverrideInherited === true;
     const parent = this.supertypesOf(start).parent;
     const root = fromParent ? parent : start;
-    const types = fromParent ? this.parentBodies(start) : root === undefined ? [] : this.levels(root, includeSelf).flat();
+    const bodies = fromParent ? this.parentBodies(start) : undefined;
+    const types = bodies !== undefined ? bodies.types : root === undefined ? [] : this.levels(root, includeSelf).flat();
     // The hit lies in the graph unless a hop cut hid it; counting it keeps `visible` a superset of the found declarations.
     const visible = selectFirst([...hit, ...types.flatMap((type) => collect(type))]);
-    const open = fromParent ? this.supertypesOf(start).unknownParent || (root !== undefined && this.hasOpenChain(root)) : this.hasOpenChain(start);
+    const open = fromParent ? bodies?.cut === true || this.supertypesOf(start).unknownParent || (root !== undefined && this.hasOpenChain(root)) : this.hasOpenChain(start);
     return { own: false, visible, open, adapted: root !== undefined && this.hasAdaptation(root) };
   }
 

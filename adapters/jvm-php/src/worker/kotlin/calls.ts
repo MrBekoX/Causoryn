@@ -72,10 +72,15 @@ function rawReceiver(expression: TreeNodeLike | undefined): RawReceiver {
   const unknown: RawReceiver = { kind: "ready", receiver: { kind: "unknown" } };
   if (expression === undefined) return unknown;
   switch (expression.type) {
-    case "this_expression":
+    case "this_expression": {
+      // `this@Label` is the receiver of the labelled declaration (Kotlin specification, Expressions, This-expressions):
+      // an enclosing type, an extension function, or a lambda. Only the type is looked for, and what it finds is a typed receiver.
+      const label = /^this@(\w+)$/.exec(expression.text)?.[1];
+      if (expression.text.includes("@")) return label === undefined ? unknown : { kind: "ready", receiver: { kind: "typed", typeName: label } };
       return { kind: "ready", receiver: { kind: "self" } };
+    }
     case "super_expression":
-      return { kind: "ready", receiver: { kind: "super" } };
+      return expression.text.includes("@") || expression.text.includes("<") ? unknown : { kind: "ready", receiver: { kind: "super" } };
     case "identifier":
       return { kind: "variable", name: unquote(expression.text) };
     case "call_expression": {
@@ -227,16 +232,24 @@ function memberScopeOf(state: KotlinState, frame: Frame | undefined): MemberScop
  */
 function isLocalName(frame: Frame | undefined, name: string): boolean {
   let current = frame;
+  // A plain primary-constructor parameter is in scope in the initializers of its class only, not in a member
+  // function or a nested type (Kotlin specification, Declarations, Classifier initialization).
+  let initializer = true;
   for (let hops = 0; current !== undefined && hops < MAX_SCOPE_HOPS; hops += 1) {
     if (current.locals?.has(name) === true) return true;
     if (current.kind !== "type" && current.vars?.has(name) === true) return true;
+    if (current.kind === "type") {
+      if (initializer && current.type?.plainParameters.has(name) === true) return true;
+      initializer = false;
+    } else if (current.kind === "member") initializer = false;
     current = current.parent;
   }
   return false;
 }
 
 function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: RawReceiver): PendingCall {
-  const memberScope = memberScopeOf(state, state.top);
+  // A call in a part the parser could not read may sit in a declaration whose type or receiver is missing or misplaced.
+  const memberScope = memberScopeOf(state, state.top) ?? (state.damaged.length > 0 ? ("damaged" as const) : undefined);
   const local = raw.kind === "ready" && raw.receiver.kind === "none" && isLocalName(state.top, site.name);
   const marked = { ...site, ...(memberScope === undefined ? {} : { memberScope }), ...(local ? { local: true as const } : {}) };
   return { site: marked, raw, frame: state.top, type: state.currentType };

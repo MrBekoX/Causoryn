@@ -86,15 +86,27 @@ function parametersAsVars(parameters: ParameterList): Vars {
 }
 
 /** The visibility and the `inner` marker of a declaration, read from its modifiers (Kotlin spec, Declarations, Declaration visibility). */
-function modifiersOf(node: TreeNodeLike): { readonly access: AccessLevel | undefined; readonly inner: boolean } {
+function modifiersOf(node: TreeNodeLike): { readonly access: AccessLevel | undefined; readonly inner: boolean; readonly enumClass: boolean; readonly dataClass: boolean } {
   const list = kidOfType(node, ["modifiers"], 4);
   let access: AccessLevel | undefined;
   let inner = false;
+  let enumClass = false;
+  let dataClass = false;
   for (const modifier of list === undefined ? [] : kids(list, 16)) {
     if (modifier.type === "class_modifier" && modifier.text === "inner") inner = true;
+    else if (modifier.type === "class_modifier" && modifier.text === "enum") enumClass = true;
+    else if (modifier.type === "class_modifier" && modifier.text === "data") dataClass = true;
     else if (modifier.type === "visibility_modifier" && (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal")) access = modifier.text;
   }
-  return { access, inner };
+  return { access, inner, enumClass, dataClass };
+}
+
+/** The members of an enum class that its declaration does not show (Kotlin specification, Declarations, Enum class declaration). */
+const ENUM_IMPLICIT_MEMBERS: readonly string[] = ["values", "valueOf", "entries", "name", "ordinal", "compareTo"];
+
+/** The members of a data class that its declaration does not show: `copy` and one `componentN` per primary-constructor parameter (Kotlin specification, Declarations, Data class declaration). */
+function dataImplicitMembers(parameters: number): readonly string[] {
+  return ["copy", ...Array.from({ length: parameters }, (_unused, at) => `component${String(at + 1)}`)];
 }
 
 /** The names of the type parameters of a function (`fun <T> T.f()`). */
@@ -123,6 +135,15 @@ function optionalAccess(access: AccessLevel | undefined): { access?: AccessLevel
 
 function qualify(namespace: string, name: string): string {
   return namespace === "" ? name : `${namespace}.${name}`;
+}
+
+/**
+ * Primary-constructor parameters that are not properties: they are in scope in the initializer blocks and the
+ * property initializers of the class, not in its member functions (Kotlin specification, Declarations, Classifier
+ * initialization).
+ */
+function plainParameters(parameters: ParameterList): ReadonlySet<string> {
+  return new Set(parameters.entries.filter((entry) => !entry.property).map((entry) => entry.name));
 }
 
 /** Fields of a constructor body: a primary constructor parameter declared with `val` or `var`. */
@@ -199,8 +220,10 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const hasProperty = members.some((member) => member.type === "property_declaration");
   const hasConstructor = keyword === "class" && (primary !== undefined || (!hasSecondary && hasProperty));
   const span = spanOf(node);
-  const { access, inner } = modifiersOf(node);
+  const { access, inner, enumClass, dataClass } = modifiersOf(node);
+  const implicitMembers = enumClass ? ENUM_IMPLICIT_MEMBERS : dataClass ? dataImplicitMembers(parameters.entries.length) : undefined;
   const singleton = keyword === "object" || keyword === "companion";
+  const local = state.top !== undefined && state.top.kind !== "type";
   recordConstructorProperties(state, qualified, primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4));
   const scope: TypeScope = {
     qualified,
@@ -208,6 +231,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     keyword,
     span,
     fields: propertyFields(parameters),
+    plainParameters: plainParameters(parameters),
     outer,
     topLevel: state.frames.length === 0,
     superNames: heritage.names,
@@ -226,7 +250,12 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       ...(keyword === "companion" && outer !== undefined ? { companion: true as const } : {}),
       ...optionalAccess(access),
       ...(inner ? { inner: true as const } : {}),
+      ...(implicitMembers === undefined ? {} : { implicitMembers }),
       ...(singleton ? { singleton: true as const } : {}),
+      // A class declared in a function or lambda body captures the enclosing instance (Kotlin specification,
+      // Declarations, Classifier declaration), and the receiver of an extension function that holds it.
+      ...(local ? { local: true as const } : {}),
+      ...(local && state.top?.extension === true ? { opaqueReceiver: true as const } : {}),
     },
     body: undefined,
   });
@@ -248,6 +277,15 @@ function receiverOf(node: TreeNodeLike, nameNode: TreeNodeLike): string | undefi
   return undefined;
 }
 
+/** The receiver type written before the name of an extension property (`val C.name`), or `undefined` for a plain property. */
+function extensionReceiver(node: TreeNodeLike, variable: TreeNodeLike): string | undefined {
+  for (const part of kids(node, 16)) {
+    if (part.startIndex >= variable.startIndex) return undefined;
+    if (part.type === "user_type" || part.type === "nullable_type") return typeNameOf(part);
+  }
+  return undefined;
+}
+
 /** Enters a function: a top-level function, a member, or (inside another body) a local scope. */
 export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: number): void {
   const nameNode = node.childForFieldName("name");
@@ -263,7 +301,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     state.push({ depth, kind: "scope", vars });
     return;
   }
-  const receiver = owner === undefined ? receiverOf(node, nameNode) : undefined;
+  const receiver = receiverOf(node, nameNode);
   const { access } = modifiersOf(node);
   const qualified =
     owner !== undefined ? `${owner.qualified}.${name}` : qualify(state.namespace, receiver === undefined ? name : `${receiver}.${name}`);
@@ -298,6 +336,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     kind: "member",
     vars,
     caller: qualified,
+    ...(receiver === undefined ? {} : { extension: true }),
     ...(route === undefined ? {} : { route }),
     ...(hasBody ? { body: qualified } : {}),
   });
@@ -333,6 +372,12 @@ export function declareProperty(state: KotlinState, node: TreeNodeLike): void {
   const variable = kidOfType(node, ["variable_declaration"], 12);
   const owner = state.top?.kind === "type" ? state.top.type : undefined;
   const name = variable === undefined ? undefined : nameOf(kidOfType(variable, ["identifier"], 4));
+  const receiver = variable === undefined ? undefined : extensionReceiver(node, variable);
+  if (receiver !== undefined) {
+    // An extension property is no member and no variable: a call `name()` on its receiver reaches it through `invoke`.
+    if (name !== undefined) state.extensionProperties.push({ name, receiver, namespace: state.namespace, ...(receiver === "Any" || typeParameterNames(node).has(receiver) ? { receiverAny: true as const } : {}) });
+    return;
+  }
   if (owner !== undefined && name !== undefined) state.properties.push({ owner: owner.qualified, name, ...optionalAccess(modifiersOf(node).access) });
   declareVariable(state, variable, node);
 }

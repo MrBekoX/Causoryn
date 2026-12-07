@@ -90,7 +90,9 @@ function renderReceiver(node: TreeNodeLike | null): string {
 function pending(state: JavaState, body: BodyScope, site: Omit<CallSite, "receiver">, raw: RawReceiver): void {
   // Inside an anonymous class body the call belongs to the enclosing method, but the names (and `this`)
   // are first those of the anonymous object and its supertypes, which the request may not declare.
-  state.calls.push({ site: state.anonymousDepth > 0 ? { ...site, memberScope: "anonymous" } : site, raw, body });
+  // A call in a part the parser could not read may sit in a declaration that is missing or misplaced.
+  const scope = state.anonymousDepth > 0 ? ("anonymous" as const) : state.damaged.length > 0 ? ("damaged" as const) : undefined;
+  state.calls.push({ site: scope === undefined ? site : { ...site, memberScope: scope }, raw, body });
 }
 
 /** Records the call under `cursor` when it is inside a method or constructor body. */

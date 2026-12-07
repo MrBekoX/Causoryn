@@ -32,18 +32,29 @@ function textOf(node: TreeNodeLike | null): string | undefined {
   return node === null ? undefined : compactText(node);
 }
 
-/** Registers the components of a record header as fields of the record. */
-function declareRecordComponents(cursor: TreeCursorLike, scope: TypeScope): void {
+/**
+ * The members an enum has without declaring them: the static `values` and `valueOf` (JLS 8.9.3) and the
+ * methods it inherits from `java.lang.Enum` (`name`, `ordinal`, `compareTo`, `getDeclaringClass`,
+ * `describeConstable`); the methods of `Object` are covered separately.
+ */
+const ENUM_IMPLICIT_MEMBERS: readonly string[] = ["values", "valueOf", "name", "ordinal", "compareTo", "getDeclaringClass", "describeConstable"];
+
+/** Registers the components of a record header as fields of the record and returns their names (each one has an accessor method, JLS 8.10.3). */
+function declareRecordComponents(cursor: TreeCursorLike, scope: TypeScope): string[] {
+  const names: string[] = [];
   eachChild(cursor, (header) => {
     if (header.currentFieldName !== "parameters") return true;
     eachChild(header, (component) => {
       if (component.nodeType !== "formal_parameter") return true;
       const node = component.currentNode;
       const name = textOf(node.childForFieldName("name"));
-      if (name !== undefined) declareVariable(scope.fields, name, typeNameOf(node.childForFieldName("type")));
+      if (name === undefined) return;
+      names.push(name);
+      declareVariable(scope.fields, name, typeNameOf(node.childForFieldName("type")));
     });
     return false;
   });
+  return names;
 }
 
 /** Enters a type declaration: declares its symbol, its supertypes and opens its scope. */
@@ -58,16 +69,18 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   const chain: TypeScope[] = [];
   const scope: TypeScope = { qualifiedName, name, isInterface: kind === "Interface", annotations: annotationsOf(cursor), chain, fields: new Map() };
   chain.push(scope, ...(parent?.chain ?? []));
+  const components = cursor.nodeType === "record_declaration" ? declareRecordComponents(cursor, scope) : undefined;
+  const implicitMembers = cursor.nodeType === "enum_declaration" ? ENUM_IMPLICIT_MEMBERS : components;
   const symbol: SymbolDecl = {
     kind,
     qualifiedName,
     name,
     ...(parent === undefined ? {} : { parent: parent.qualifiedName }),
     span: spanOf(node),
+    ...(implicitMembers === undefined || implicitMembers.length === 0 ? {} : { implicitMembers }),
   };
   state.symbols.push({ symbol, bodyKey: undefined });
   state.heritage.push(...readHeritage(cursor, qualifiedName));
-  if (cursor.nodeType === "record_declaration") declareRecordComponents(cursor, scope);
   state.typeStack.push(scope);
   const savedAnonymous = state.anonymousDepth;
   state.anonymousDepth = 0;

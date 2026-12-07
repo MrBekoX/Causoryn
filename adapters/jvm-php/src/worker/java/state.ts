@@ -90,6 +90,8 @@ export class JavaState {
   readonly bodyStack: BodyScope[] = [];
   /** Greater than zero inside an anonymous class body: its members are not declarations. */
   anonymousDepth = 0;
+  /** Walk depths of the `ERROR` nodes the walk is inside: what the parser could not read. */
+  readonly damaged: number[] = [];
   private bodies = 0;
 
   get currentType(): TypeScope | undefined {
