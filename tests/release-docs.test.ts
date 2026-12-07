@@ -2306,13 +2306,56 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     expect(tr).toContain("sınıfın ulaştığı üst tür grafiği dosyanın 512'den fazla türünü içeriyorsa (sınıfın kendisi sayılır; cevap hangi sınıfın önce karara bağlandığına bağlı değildir)");
     expect(changelog).toContain("a supertype graph that reaches more than 512 types of the file (the class included; the answer does not depend on which class is decided first)");
     // Kotlin: a call without a receiver reaches the companion object; `parent::foo()` skips the calling class and its traits.
-    expect(en).toContain("A call without a receiver also reaches the companion object of the class and its supertypes, after the class's own members and before outer types and top-level functions; `this.f()` does not reach the companion.");
-    expect(tr).toContain("`this.f()` companion'a ulaşmaz.");
+    expect(en).toContain("A call without a receiver also reaches the companion object of the class and its supertypes, then the companion objects of its superclasses in inheritance order (each with its supertypes), after the class's own members and before outer types and top-level functions; `this.f()` does not reach the companion.");
+    expect(tr).toContain("ardından üst sınıflarının companion nesnelerine (kalıtım sırasıyla, her biri kendi üst türleriyle) de ulaşır; `this.f()` companion'a ulaşmaz.");
+    expect(changelog).toContain("then the companion objects of its superclasses in inheritance order, after the class's own members and before outer classes and top-level functions; `this.f()` does not reach the companion.");
     expect(en).toContain("`parent::foo()` skips the calling class and its traits");
     expect(tr).toContain("`parent::foo()` çağıran sınıfı ve onun trait'lerini atlar");
-    // The doctor never opens a link; its one residual is named where its tree-sitter check is documented.
-    expect(readFileSync(path.join(docRoot, "docs/en/cli-and-configuration.md"), "utf8")).toContain("Residual: on Windows, a swap between the examination and the open can still open the target of a link once; the identity check on the descriptor then rejects it before any read.");
-    expect(readFileSync(path.join(docRoot, "docs/cli-and-configuration.md"), "utf8")).toContain("Artık risk: Windows'ta inceleme ile açma arasındaki bir değişim, bir bağlantının hedefini yine de bir kez açabilir");
+    // The doctor takes each file's kind from one listing and never opens a link; its one residual is named where its tree-sitter check is documented.
+    const doctorEn = readFileSync(path.join(docRoot, "docs/en/cli-and-configuration.md"), "utf8");
+    const doctorTr = readFileSync(path.join(docRoot, "docs/cli-and-configuration.md"), "utf8");
+    const residualEn = "On Windows, a swap of the file for a link between the directory listing and the open can open the link target once. The identity check made after the open (device and file ID, not a link) rejects the file before any read.";
+    const residualTr = "Windows'ta, dizin listelemesi ile açma arasında bir dosyanın bağlantıyla değiştirilmesi, bağlantının hedefinin bir kez açılmasına yol açabilir. Açılıştan sonra yapılan kimlik denetimi (aygıt ve dosya kimliği, bağlantı olmaması) dosyayı herhangi bir okuma yapılmadan reddeder.";
+    expect(doctorEn).toContain(residualEn);
+    expect(doctorTr).toContain(residualTr);
+    expect(doctorEn).toContain("comes from one listing of `dist/tree-sitter`");
+    expect(doctorTr).toContain("`dist/tree-sitter` dizininin tek bir listelenmesinden gelir");
+    expect(changelog).toContain(residualEn);
+    expect(changelog).toContain("comes from one listing of `dist/tree-sitter`");
+    for (const text of [doctorEn, doctorTr, changelog]) {
+      expect(text).not.toContain("between the examination and the open");
+      expect(text).not.toContain("reported as changed before any open");
+      expect(text).not.toContain("inceleme ile açma arasındaki");
+    }
+    // A call is verified only when its target is proven by uniqueness; the language order only chooses the target.
+    const protocol = readFileSync(path.join(docRoot, "native/tree-sitter-worker/PROTOCOL.md"), "utf8");
+    const uniquenessEn = "A call is `verified` only when its target is proven by uniqueness.";
+    for (const text of [en, changelog, protocol]) expect(text).toContain(uniquenessEn);
+    expect(tr).toContain("Bir çağrı yalnızca hedefi tekillikle kanıtlanabiliyorsa `verified` olur.");
+    for (const text of [en, changelog, protocol]) {
+      expect(text).toContain("is `verified` only when it is the only candidate of that name in the whole search, every supertype graph of the search is closed (no supertype outside the request, no cut by a hop or scan cap, no unproven binding in an incomplete request), and, in PHP, no trait `use` has an `insteadof`/`as` adaptation.");
+      expect(text).toContain("`several declarations of this name are visible; overriding and visibility are not modelled`");
+      expect(text).toContain("`a trait adaptation (insteadof/as) applies`");
+      expect(text).toContain("The worker models neither access modifiers, nor overriding, nor trait conflict resolution.");
+      expect(text).toContain("In PHP, methods and functions are matched by name at any arity (there is no overloading) and without regard to ASCII case; constructors keep the argument-count check for the existing mismatch downgrade.");
+    }
+    expect(tr).toContain("ancak şu üç koşul birlikte sağlanırsa `verified` olur: o isimde tüm aramadaki tek aday olması, aramadaki her üst tip grafiğinin kapalı olması (istek dışında üst tip yok, hop veya tarama sınırıyla kesilmemiş, eksik istekte kanıtlanmamış bağ yok) ve PHP'de hiçbir trait `use` ifadesinde `insteadof`/`as` uyarlaması bulunmaması.");
+    expect(tr).toContain("Worker erişim belirleyicilerini, override'ı ve trait çakışma çözümünü modellemez.");
+    expect(tr).toContain("PHP'de metot ve fonksiyonlar aşırı yükleme olmadığı için her argüman sayısında ve ASCII büyük/küçük harf ayrımı yapılmadan ada göre eşleşir; kurucular mevcut uyuşmazlık düşürmesi için argüman sayısı denetimini korur.");
+    // The precision cost is stated: inherited calls of a class with a supertype outside the request are heuristic, its own members stay verified.
+    expect(en).toContain("gets `heuristic` for every inherited call, but its own members stay `verified`. Example: with `Order implements Comparable`, the call `Order.label -> Entity.describe` is `heuristic`.");
+    expect(tr).toContain("miras alınan her çağrı `heuristic` olur, ama sınıfın kendi üyeleri `verified` kalır. Örnek: `Order implements Comparable` ise `Order.label -> Entity.describe` çağrısı `heuristic` olur.");
+    expect(changelog).toContain("gets `heuristic` for every inherited call, but its own members stay `verified`; with `Order implements Comparable`, the call `Order.label -> Entity.describe` is `heuristic`.");
+    // The retired lookup-order claims are gone.
+    for (const text of [en, changelog, protocol]) {
+      expect(text).not.toContain("only above the declaring type does not cap");
+      expect(text).not.toContain("lies between the calling type");
+      expect(text).not.toContain("or at the same distance");
+      expect(text).not.toContain("a class method beats a default method");
+      expect(text).not.toContain("a trait beats the parent class");
+    }
+    expect(tr).not.toContain("yalnızca bildiren türün üstünde kalan bir kütüphane üst türü sınırlamaz");
+    expect(tr).not.toContain("aynı uzaklıkta ve kazanabiliyorsa");
     // An unknown supertype caps a call in every mode, and the incomplete request covers the files the worker did not finish.
     const openChain = "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
     for (const text of [en, tr, changelog]) expect(text).toContain(openChain);
