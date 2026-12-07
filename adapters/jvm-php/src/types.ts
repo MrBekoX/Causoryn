@@ -55,14 +55,22 @@ export const MAX_ABORT_RESTARTS = 3;
 export const WORKER_HEAP_FLAG = "--max-old-space-size=1024";
 
 /**
+ * Makes V8 favour memory over speed (smaller heap growth steps, less code kept around). Every
+ * language gets it: measured on a node:24 container (Linux x64, 4 CPUs) it lowers the peak resident
+ * memory of the 1 MB generated inputs by 20-30 MiB and of a Kotlin plus a PHP request at the same
+ * time by about 35 MiB, for 5-15 % more time on the same inputs.
+ */
+export const WORKER_SIZE_FLAG = "--optimize-for-size";
+
+/**
  * V8 flags that go on the command line of each language's process, in front of the fixed
  * arguments. Every language caps the young generation (`--max-semi-space-size`: 8 for Java and
  * PHP, 4 for Kotlin): measured on the production bundle it lowers the peak resident memory of the
  * 1 MB generated inputs from 250 to 204 MiB (Java), from 384 to 272 MiB (Kotlin) and from 267 to
- * 195 MiB (PHP), and of 20 MB of source by 100-140 MiB, with no change in time beyond the
- * run-to-run noise. Kotlin takes 4 because a Kotlin and a PHP request at the same time then stay
- * about 20 MiB under the 450 MiB ceiling of the memory test (8: 439-458 MiB); PHP does not,
- * because 4 makes 20 MB of PHP about 25 % slower. Kotlin's generated
+ * 195 MiB (PHP) on Windows, before the response writer and `WORKER_SIZE_FLAG` below, and of 20 MB
+ * of source by 100-140 MiB, with no change in time beyond the run-to-run noise. Kotlin takes 4
+ * because 8 made a parallel Kotlin and PHP request exceed the 450 MiB ceiling of the memory test
+ * at the time; PHP does not, because 4 makes 20 MB of PHP about 25 % slower. Kotlin's generated
  * lexer also makes V8 compile for a long time and use about 580 MiB without `--liftoff-only`;
  * setting a flag from inside the process does not help. A test pins these values against the
  * flags of the registered language supports of the worker.

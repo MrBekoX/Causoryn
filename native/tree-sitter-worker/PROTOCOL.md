@@ -19,7 +19,7 @@ The host starts the worker as a child process. The command and arguments are fix
 | Part | Rule |
 |---|---|
 | Executable | The absolute path of the running Node binary (`process.execPath`). It is never looked up through the current directory or the analyzed workspace. The adapter reports the worker unavailable when the host runtime is not Node. |
-| V8 flags | Per language. Every language starts with `--max-semi-space-size`, which caps the young generation: 8 for Java and PHP, 4 for Kotlin (measured peak resident memory on a generated 1 MB input without and with the flag: Java 250 and 204 MiB, Kotlin 384 and 272 MiB, PHP 267 and 195 MiB; on 20 MB of source it saves 100-140 MiB, with no change in time beyond the run-to-run noise). Kotlin also starts with `--liftoff-only` (the grammar's generated lexer otherwise makes V8 compile for a long time and use about 580 MiB; with the flag the parse alone peaks at about 116 MiB). The flags have to be on the command line: setting them from inside the process does not help. |
+| V8 flags | Per language. Every language starts with `--max-semi-space-size`, which caps the young generation: 8 for Java and PHP, 4 for Kotlin (measured on Windows, peak resident memory on a generated 1 MB input without and with the flag: Java 250 and 204 MiB, Kotlin 384 and 272 MiB, PHP 267 and 195 MiB; on 20 MB of source it saves 100-140 MiB, with no change in time beyond the run-to-run noise). Every language also starts with `--max-old-space-size=1024` and `--optimize-for-size`; on a `node:24` Linux container the latter together with the chunked response writer below lowers the 1 MB peaks to Java 156-161 MiB, Kotlin 176-177 MiB and PHP 142-149 MiB (Windows: 154, 175 and 128 MiB; the Windows figures above are from before that change). Kotlin also starts with `--liftoff-only` (the grammar's generated lexer otherwise makes V8 compile for a long time and use about 580 MiB; with the flag the parse alone peaks at about 116 MiB). The flags have to be on the command line: setting them from inside the process does not help. |
 | Heap | `--max-old-space-size=1024`. A crash from heap exhaustion is reported as an unavailable worker. |
 | Permission model | `--permission` with read access to the worker directory only. Writing files, spawning processes, worker threads and native addons are denied (`ERR_ACCESS_DENIED`) while parsing keeps working. The permission model is a seat belt, not a sandbox: it does not cover the network on Node 24. The worker imports no network module. |
 | Environment | Only `SystemRoot`, `TEMP` and `TMP` of the host environment reach the worker (those that are set). There is no `PATH`, no `NODE_OPTIONS` and no secret: the host starts the runtime by its absolute path and the worker starts nothing. |
@@ -32,7 +32,7 @@ The worker reads no environment variable and no flag for its limits; the constan
 ## 2. Framing and lifecycle
 
 ```
-stdout <- {"id":...,"protocolVersion":"1","status":"ready",...}\n   (one line per request)
+stdout <- {"id":...,"protocolVersion":"1","status":"ready",...}\n   (one line per request; the process may write it in several consecutive pieces, so a reader joins the bytes up to the newline before it parses and decodes UTF-8 across piece boundaries)
 stderr <- [tree-sitter-worker] ...                                     (logs, not part of the protocol)
 ```
 

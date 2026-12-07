@@ -24,6 +24,7 @@ import {
   LANGUAGE_V8_FLAGS,
   WORKER_ENV_ALLOWLIST,
   WORKER_HEAP_FLAG,
+  WORKER_SIZE_FLAG,
   type SpawnFunction,
 } from "./types.js";
 
@@ -95,6 +96,7 @@ export function workerCommandLine(
     args: [
       ...LANGUAGE_V8_FLAGS[language],
       WORKER_HEAP_FLAG,
+      WORKER_SIZE_FLAG,
       "--permission",
       `--allow-fs-read=${path.dirname(workerPath)}`,
       workerPath,

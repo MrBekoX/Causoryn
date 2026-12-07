@@ -228,8 +228,10 @@ describe("1 MB generated golden through the production bundle", () => {
 
     expect(response.status).toBe("ready");
     expect(response.diagnostics).toEqual([]);
-    // The parse alone peaks at about 116 MiB; the rest is the 26 MB response and the young generation of the
-    // heap. Without --max-semi-space-size the same run peaks at 384-398 MiB; with --max-semi-space-size=4, at about 272 MiB.
+    // The parse alone peaks at about 116 MiB; the rest is the facts, the encoded 26 MB response and the young
+    // generation of the heap. Without --max-semi-space-size the same run peaks at 384-398 MiB; with it, at about
+    // 272 MiB (Windows, before the chunked response writer); with the writer and --optimize-for-size, 175 MiB on
+    // Windows and 176-177 MiB on Linux.
     expect(rssMiB).toBeLessThan(300);
     expect(wallMs).toBeLessThan(30_000);
     for (const kind of ["TESTS", "ROUTES_TO", "INHERITS", "IMPLEMENTS", "CALLS", "CONTAINS"]) {

@@ -206,7 +206,8 @@ function evidenceOf(fact: EdgeFact, analyzerId: string, analyzerVersion: string)
 /** Collects the facts of one request and builds the response. */
 export class ResponseBuilder {
   private readonly nodes = new Map<string, NodeRecord>();
-  private readonly edges = new Map<string, { record: EdgeRecord; evidenceKeys: Set<string> }>();
+  /** `evidenceKeys` is created when an edge gets its second evidence; until then the one evidence of `record` is the whole set. */
+  private readonly edges = new Map<string, { record: EdgeRecord; evidenceKeys?: Set<string> }>();
   private readonly warnings: string[] = [];
   private readonly diagnostics: Diagnostic[] = [];
   private readonly analyzerVersion: string;
@@ -290,10 +291,11 @@ export class ResponseBuilder {
     const evidenceKey = canonical(evidence);
     const existing = this.edges.get(key);
     if (existing !== undefined) {
-      if (existing.evidenceKeys.has(evidenceKey)) return;
+      const keys = (existing.evidenceKeys ??= new Set(existing.record.evidence.map(canonical)));
+      if (keys.has(evidenceKey)) return;
       // Charged twice: in the edge and in the top-level evidence list.
       if (!this.charge(2 * (utf8Size(evidenceKey) + 1))) return;
-      existing.evidenceKeys.add(evidenceKey);
+      keys.add(evidenceKey);
       existing.record.evidence.push(evidence);
       return;
     }
@@ -314,7 +316,7 @@ export class ResponseBuilder {
     };
     if (!this.charge(utf8Size(canonical(record)) + 2 * (utf8Size(evidenceKey) + 1))) return;
     record.evidence.push(evidence);
-    this.edges.set(key, { record, evidenceKeys: new Set([evidenceKey]) });
+    this.edges.set(key, { record });
   }
 
   /** Adds a warning; once the budget is spent one notice replaces all later warnings. */

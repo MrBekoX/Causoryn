@@ -156,6 +156,7 @@ function runGolden(requestJson: string): Promise<GoldenRun> {
   const args = [
     "--max-semi-space-size=8",
     "--max-old-space-size=1024",
+    "--optimize-for-size",
     "--permission",
     `--allow-fs-read=${WORKER_DIST_DIR}`,
     `--allow-fs-read=${path.dirname(driver)}`,

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { EmbeddedLock } from "../../../adapters/jvm-php/src/worker/integrity.js";
 import { runWorker } from "../../../adapters/jvm-php/src/worker/protocol.js";
 import { kotlinSupport } from "../../../adapters/jvm-php/src/worker/kotlin/outline.js";
+import { LineSink } from "../../helpers/line-sink.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const LOCK_PATH = path.join(REPO_ROOT, "native", "tree-sitter-worker", "grammars.lock.json");
@@ -73,21 +74,21 @@ export class KotlinSession {
   private readonly waiting = new Map<string, (response: KotlinResponse) => void>();
   private readonly finished: Promise<number>;
   private counter = 0;
+  private readonly stdout: LineSink;
+
+  /** Number of chunks the worker has written so far. */
+  get chunksWritten(): number {
+    return this.stdout.chunks;
+  }
 
   constructor() {
-    const stdout = {
-      write: (chunk: string, callback: (error?: Error | null) => void): boolean => {
-        for (const line of chunk.split("\n")) {
-          if (line === "") continue;
-          const response = JSON.parse(line) as KotlinResponse;
-          this.waiting.get(response.id)?.(response);
-          this.waiting.delete(response.id);
-        }
-        callback();
-        return true;
-      },
-      on: (): void => undefined,
-    };
+    // A response line arrives as several chunks; the sink joins them before the line is parsed.
+    const stdout = new LineSink((line) => {
+      const response = JSON.parse(line) as KotlinResponse;
+      this.waiting.get(response.id)?.(response);
+      this.waiting.delete(response.id);
+    });
+    this.stdout = stdout;
     const stderr = { write: (_chunk: string, callback: (error?: Error | null) => void): boolean => (callback(), true), on: (): void => undefined };
     this.finished = runWorker(["--language", "kotlin"], this.input(), stdout, stderr, {
       languages: { kotlin: kotlinSupport },

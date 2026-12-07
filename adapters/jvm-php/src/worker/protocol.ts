@@ -17,6 +17,7 @@ import {
   type WorkerLimits,
 } from "./limits.js";
 import { ParserRuntime, type WorkerHooks } from "./runtime.js";
+import { encodeResponseLine, encodeText, type EncodedLine } from "./serialize.js";
 import type { LanguageSupport, TreeSitterLanguage } from "./types.js";
 import { RequestError, parseRequestLine, validateRequest } from "./validate.js";
 
@@ -29,7 +30,7 @@ export type ByteSource = AsyncIterable<Uint8Array | string>;
 
 /** Where the process writes: stdout and stderr both look like this. */
 export interface TextSink {
-  write(chunk: string, callback: (error?: Error | null) => void): unknown;
+  write(chunk: string | Uint8Array, callback: (error?: Error | null) => void): unknown;
   on(event: "error", listener: (error: Error) => void): unknown;
 }
 
@@ -101,8 +102,8 @@ async function* readInput(source: ByteSource, maxLineBytes: number): AsyncGenera
   }
 }
 
-function errorLine(id: string | number | null, code: string, message: string): string {
-  return `${JSON.stringify({ id, protocolVersion: PROTOCOL_VERSION, status: "error", error: { code, message } })}\n`;
+function errorLine(id: string | number | null, code: string, message: string): EncodedLine {
+  return encodeText(`${JSON.stringify({ id, protocolVersion: PROTOCOL_VERSION, status: "error", error: { code, message } })}\n`);
 }
 
 /**
@@ -137,12 +138,22 @@ export async function runWorker(
   stdout.on("error", () => {
     broken = true;
   });
-  const send = (line: string): Promise<boolean> =>
+  /** Writes every chunk of a line in order; resolves once the last one is flushed, `false` when any write failed. */
+  const send = (line: EncodedLine): Promise<boolean> =>
     new Promise((resolve) => {
-      stdout.write(line, (error) => {
-        if (error) broken = true;
-        resolve(error === undefined || error === null);
-      });
+      let pending = line.chunks.length;
+      let ok = true;
+      if (pending === 0) resolve(true);
+      for (const chunk of line.chunks) {
+        stdout.write(chunk, (error) => {
+          if (error !== undefined && error !== null) {
+            broken = true;
+            ok = false;
+          }
+          pending -= 1;
+          if (pending === 0) resolve(ok);
+        });
+      }
     });
 
   let runtime: ParserRuntime | undefined;
@@ -170,7 +181,7 @@ export async function runWorker(
     return runtime;
   };
 
-  const answer = async (bytes: Buffer): Promise<string> => {
+  const answer = async (bytes: Buffer): Promise<EncodedLine> => {
     let id: string | number | null = null;
     // The request deadline counts from here: validation and the start of the runtime are part of it.
     const receivedAt = clock();
@@ -182,17 +193,19 @@ export async function runWorker(
       if (active === undefined) {
         return errorLine(id, startFailure?.code ?? "ADAPTER_INTERNAL", startFailure?.message ?? "the parser runtime is not available");
       }
-      const response = analyzeRequest(request, {
-        support,
-        runtime: active,
-        limits,
-        analyzerVersion: ANALYZER_VERSION,
-        maxResponseBytes: limits.maxResponseBytes,
-        deadline: new RequestDeadline(request.deadlineMs, clock, receivedAt),
-        log,
-      });
-      const line = `${JSON.stringify(response)}\n`;
-      if (Buffer.byteLength(line, "utf8") > MAX_RESPONSE_LINE_BYTES) {
+      // The response object is a temporary: only its encoded chunks stay alive while the line is checked and sent.
+      const line = encodeResponseLine(
+        analyzeRequest(request, {
+          support,
+          runtime: active,
+          limits,
+          analyzerVersion: ANALYZER_VERSION,
+          maxResponseBytes: limits.maxResponseBytes,
+          deadline: new RequestDeadline(request.deadlineMs, clock, receivedAt),
+          log,
+        }),
+      );
+      if (line.bytes > MAX_RESPONSE_LINE_BYTES) {
         return errorLine(id, "LIMIT_EXCEEDED", `the response is larger than ${MAX_RESPONSE_LINE_BYTES} bytes`);
       }
       return line;

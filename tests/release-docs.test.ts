@@ -1926,10 +1926,11 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
         "--liftoff-only",
         "--max-semi-space-size=8",
         "--max-semi-space-size=4",
-        "204",
-        "272",
-        "195",
-        "709",
+        "--optimize-for-size",
+        "154",
+        "175",
+        "128",
+        "507",
       ]) {
         expect(text, `${rel}: ${token}`).toContain(token);
       }
@@ -2008,7 +2009,7 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
 
   it("benchmarks: ölçülen bellek zirveleri ve zamanlamanın %50 oynadığı, belleğin kararlı olduğu cümlesi (TR + EN)", () => {
     for (const [rel, text] of pair("docs/benchmarks.md")) {
-      for (const token of ["204", "272", "195", "709", "583", "116", "--liftoff-only"]) {
+      for (const token of ["154", "175", "128", "507", "583", "116", "--liftoff-only", "VmHWM", "node:24"]) {
         expect(text, `${rel}: ${token}`).toContain(token);
       }
       expect(text, `${rel}: %50 zamanlama oynaklığı`).toMatch(/(?:50 %|%50|50 percent|50%)/);
@@ -2093,7 +2094,7 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
       "Route::resource",
       "NOT RUN",
       "Apple Silicon",
-      "709",
+      "507",
     ]) {
       expect(unreleased, `CHANGELOG [Unreleased]: ${token}`).toContain(token);
     }

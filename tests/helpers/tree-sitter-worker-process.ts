@@ -6,6 +6,7 @@
  * into native/tree-sitter-worker/dist; the assets directory `tree-sitter/` sits next to them.
  */
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,7 +77,8 @@ export interface WorkerRun {
 export function workerArgs(options: WorkerRunOptions): string[] {
   const dir = options.distDir ?? WORKER_DIST_DIR;
   const bundlePath = path.join(dir, BUNDLE_FILES[options.bundle]);
-  const args: string[] = [...(options.v8Flags ?? []), "--max-old-space-size=1024"];
+  // The heap limit and the size flag are on every production command line (WORKER_HEAP_FLAG, WORKER_SIZE_FLAG).
+  const args: string[] = [...(options.v8Flags ?? []), "--max-old-space-size=1024", "--optimize-for-size"];
   if (options.permission !== false) {
     args.push("--permission", `--allow-fs-read=${dir}`);
   }
@@ -101,6 +103,8 @@ export function runWorkerProcess(options: WorkerRunOptions): Promise<WorkerRun> 
     const stderrChunks: Buffer[] = [];
     const responseTimesMs: number[] = [];
     let pending = "";
+    // A multi-byte character can be split between two chunks of a pipe.
+    const stdoutDecoder = new StringDecoder("utf8");
     const lines: string[] = [];
     const timer = setTimeout(() => {
       child.kill();
@@ -109,7 +113,7 @@ export function runWorkerProcess(options: WorkerRunOptions): Promise<WorkerRun> 
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdoutChunks.push(chunk);
-      pending += chunk.toString("utf8");
+      pending += stdoutDecoder.write(chunk);
       let newline = pending.indexOf("\n");
       while (newline !== -1) {
         lines.push(pending.slice(0, newline));
