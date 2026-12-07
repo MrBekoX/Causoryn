@@ -136,22 +136,25 @@ function topLevelName(state: KotlinState, written: string): string | undefined {
   return state.namespace !== "" && written.startsWith(prefix) && !isQualified(written.slice(prefix.length)) ? written.slice(prefix.length) : undefined;
 }
 
+/** The outcome of one walk over the supertypes of a class: the answer, the types it looked at, and how many types of the file the class reaches (a bound when answers were reused). */
+interface StyleWalk {
+  readonly answer: Reach;
+  readonly visited: ReadonlySet<string>;
+  readonly weight: number;
+}
+
 /**
- * Whether the supertypes `names` of the top-level class `root` lead to a Kotest spec style: `yes` when
- * one of them is named like a style, `no` when every one is a top-level class of this file that does
- * not lead to one, and `maybe` when one is declared elsewhere (another file, a library, a nested or
- * qualified name) or is ambiguous, which only the request-wide hierarchy can settle. Each type of the
- * file is looked at once per call, so a graph of any shape costs time linear in its size (at most
- * `MAX_SPEC_VISITS` types and their supertype lists), a cycle ends at the type already seen, and a
- * `no` answer is kept for every type it looked at, so the next class that reaches them is answered
- * without a walk.
+ * One walk. With `reuse` an answer `no` kept for a type stands for the types it reached and counts
+ * `state.specSize` of them; the walk then gives up (`undefined`) as soon as that bound passes the cap,
+ * because a bound is not the number. Without `reuse` the walk looks at every type itself and counts exactly.
  */
-function reachesStyle(state: KotlinState, root: string, names: readonly string[]): Reach {
+function walkStyle(state: KotlinState, root: string, names: readonly string[], reuse: boolean): StyleWalk | undefined {
   let answer: Reach = "no";
+  let weight = 1;
   const visited = new Set<string>([root]);
   const pending = [...names];
   for (let written = pending.pop(); written !== undefined; written = pending.pop()) {
-    if (SPEC_STYLE_SET.has(lastSegment(written))) return "yes";
+    if (SPEC_STYLE_SET.has(lastSegment(written))) return { answer: "yes", visited, weight };
     const simple = topLevelName(state, written);
     const local = simple === undefined ? undefined : state.typeSupers.get(simple);
     if (simple === undefined || local === undefined || local === null) {
@@ -160,20 +163,46 @@ function reachesStyle(state: KotlinState, root: string, names: readonly string[]
     }
     if (visited.has(simple)) continue;
     visited.add(simple);
-    const known = state.specReach.get(simple);
-    if (known === "yes") return "yes";
-    if (known !== undefined) {
-      if (known === "maybe") answer = "maybe";
-      continue;
-    }
-    if (visited.size > MAX_SPEC_VISITS) {
+    const known = reuse ? state.specReach.get(simple) : undefined;
+    if (known === "yes") return { answer: "yes", visited, weight };
+    if (known === "maybe") {
       answer = "maybe";
       continue;
     }
-    pending.push(...local);
+    weight += known === "no" ? (state.specSize.get(simple) ?? MAX_SPEC_VISITS + 1) : 1;
+    if (weight > MAX_SPEC_VISITS) {
+      if (reuse) return undefined;
+      answer = "maybe";
+      continue;
+    }
+    if (known === undefined) pending.push(...local);
   }
-  if (answer === "no") for (const simple of visited) state.specReach.set(simple, "no");
-  return answer;
+  return { answer, visited, weight };
+}
+
+/**
+ * Whether the supertypes `names` of the top-level class `root` lead to a Kotest spec style: `yes` when
+ * one of them is named like a style, `no` when every one is a top-level class of this file that does
+ * not lead to one, and `maybe` when one is declared elsewhere (another file, a library, a nested or
+ * qualified name) or is ambiguous, which only the request-wide hierarchy can settle, or when the
+ * classes it reaches (itself included) are more than `MAX_SPEC_VISITS`. The answer `no` is a property
+ * of the set of types the class reaches alone, so it does not depend on which class was decided
+ * first: a `no` is kept for every type the walk looked at, with a bound of the types it reaches, and
+ * a later class that reaches them is answered without a walk while that bound stays within the cap;
+ * when it does not, the class is walked again without the kept answers, which counts exactly. A
+ * graph of any shape costs time linear in its size (at most twice `MAX_SPEC_VISITS` types and their
+ * supertype lists), and a cycle ends at the type already seen.
+ */
+function reachesStyle(state: KotlinState, root: string, names: readonly string[]): Reach {
+  const walk = walkStyle(state, root, names, true) ?? walkStyle(state, root, names, false);
+  if (walk === undefined) return "maybe";
+  if (walk.answer === "no") {
+    for (const simple of walk.visited) {
+      state.specReach.set(simple, "no");
+      state.specSize.set(simple, walk.weight);
+    }
+  }
+  return walk.answer;
 }
 
 /**

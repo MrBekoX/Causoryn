@@ -190,17 +190,26 @@ describe("only an unknown link before the declaring type caps an inherited membe
     expect(phpEdgeLines(await analyzePhp(closed), "CALLS")).toEqual(["C.run -> P.foo verified"]);
   });
 
-  it("caps a member whose way to the declaring type passes a type with an unknown supertype", async () => {
+  it("keeps a class method verified when the way to it passes an interface outside the request (a class method beats an interface method at any depth)", async () => {
     const files = [
       { path: "p/Top.java", content: "package p;\nclass Top { void foo() {} }\n" },
       { path: "p/Mid2.java", content: "package p;\nclass Mid2 extends Top {}\n" },
       { path: "p/Mid.java", content: "package p;\nimport org.lib.Iface;\nclass Mid extends Mid2 implements Iface {}\n" },
       { path: "p/C.java", content: "package p;\nclass C extends Mid { void run() { foo(); } }\n" },
     ];
+    expect(javaEdgeLines(await analyzeJava(files), "CALLS")).toEqual(["p.C.run -> p.Top.foo verified"]);
+  });
+
+  it("caps a default method when a class on the way to it has a superclass outside the request", async () => {
+    const files = [
+      { path: "p/Top.java", content: "package p;\ninterface Top { default void foo() {} }\n" },
+      { path: "p/Mid.java", content: "package p;\nimport org.lib.Base;\nclass Mid extends Base {}\n" },
+      { path: "p/C.java", content: "package p;\nclass C extends Mid implements Top { void run() { foo(); } }\n" },
+    ];
     expect(javaEdgeLines(await analyzeJava(files), "CALLS")).toEqual(["p.C.run -> p.Top.foo heuristic"]);
   });
 
-  it("keeps the call verified when the unknown supertype is only above the declaring type", async () => {
+  it("keeps the call verified when the unknown supertype is only above the declaring class of the chain", async () => {
     const files = [
       { path: "p/Top.java", content: "package p;\nimport org.lib.Thing;\nclass Top extends Thing { void foo() {} }\n" },
       { path: "p/Mid.java", content: "package p;\nclass Mid extends Top {}\n" },

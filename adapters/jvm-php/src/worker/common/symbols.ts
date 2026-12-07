@@ -128,6 +128,8 @@ export class SymbolIndex {
   readonly files: readonly OutlineFile[];
   private readonly byQualifiedName = new Map<string, SymbolEntry[]>();
   private readonly membersByOwner = new Map<string, Map<string, SymbolEntry[]>>();
+  /** The companion object of a class by the qualified name of the class (Kotlin). */
+  private readonly companions = new Map<string, SymbolEntry>();
   private readonly byFile = new Map<string, Map<string, SymbolEntry>>();
   private readonly namespaces = new Map<string, OutlineFile[]>();
   /** Every namespace of a file and each of its parents, so `hasNamespace` is one lookup. */
@@ -177,6 +179,7 @@ export class SymbolIndex {
         this.membersByOwner.set(symbol.parent, members);
       }
       push(members, symbol.name, entry);
+      if (symbol.companion === true && !this.companions.has(symbol.parent)) this.companions.set(symbol.parent, entry);
     }
   }
 
@@ -233,6 +236,11 @@ export class SymbolIndex {
   /** Members named `name` that are declared in the type with qualified name `owner`. */
   membersOf(owner: string, name: string): readonly SymbolEntry[] {
     return this.membersByOwner.get(owner)?.get(name) ?? [];
+  }
+
+  /** The companion object of a class, when the request declares one: its members are implicit receivers inside the class. */
+  companionOf(type: SymbolEntry): SymbolEntry | undefined {
+    return this.companions.get(type.symbol.qualifiedName);
   }
 
   /** Every member declared in the type with qualified name `owner`. */

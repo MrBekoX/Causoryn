@@ -182,6 +182,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       name,
       ...(outer === undefined ? {} : { parent: outer.qualified }),
       span,
+      ...(keyword === "companion" && outer !== undefined ? { companion: true as const } : {}),
     },
     body: undefined,
   });

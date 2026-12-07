@@ -281,10 +281,10 @@ describe("call resolution ladder", () => {
     const outlines = [
       outline("p/A.java", "p", {
         symbols: [symbol("Class", "p.A"), symbol("Method", "p.A.run", { parent: "p.A", arity: 0 })],
-        heritage: [heritage("p.A", "INHERITS", "B"), heritage("p.A", "IMPLEMENTS", "I")],
+        heritage: [heritage("p.A", "IMPLEMENTS", "B"), heritage("p.A", "IMPLEMENTS", "I")],
         callSites: [call("p.A.run", "go")],
       }),
-      outline("p/B.java", "p", { symbols: [symbol("Class", "p.B"), symbol("Method", "p.B.go", { parent: "p.B", arity: 0 })] }),
+      outline("p/B.java", "p", { symbols: [symbol("Interface", "p.B"), symbol("Method", "p.B.go", { parent: "p.B", arity: 0 })] }),
       outline("p/I.java", "p", { symbols: [symbol("Interface", "p.I"), symbol("Method", "p.I.go", { parent: "p.I", arity: 0 })] }),
     ];
     const built = run(outlines);

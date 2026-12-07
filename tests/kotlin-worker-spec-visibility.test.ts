@@ -163,3 +163,37 @@ describe("the reuse of the spec walk", () => {
     expect(lookups.mock.calls.length).toBeLessThan(5);
   });
 });
+
+describe("the bound of the spec walk does not depend on the order in which the classes are decided", () => {
+  /** `I0 : I1 ... : I510` (511 interfaces, 512 types of the file with a class on top of them), a base on top of the chain and a class on top of that. */
+  const source = (baseFirst: boolean): string => {
+    const lines = ["package p"];
+    for (let index = 0; index < 511; index += 1) lines.push(index + 1 < 511 ? `interface I${index} : I${index + 1}` : `interface I${index}`);
+    const base = ["abstract class X : I0"];
+    const boot = BOOT.map((line) => line.replace(": Base()", ": X()"));
+    return [...lines, ...(baseFirst ? [...base, ...boot] : [...boot, ...base]), ""].join("\n");
+  };
+
+  it("answers the class on top of a 512-type graph the same in both orders of its declaration", async () => {
+    for (const baseFirst of [true, false]) {
+      const response = await kt([{ path: "Sample.kt", content: source(baseFirst) }]);
+      expect(edgeLines(response, "CALLS")).not.toContain(BOOT_CALL);
+    }
+  });
+
+  it("answers the base and the class above it the same whichever is decided first", () => {
+    const decide = (order: readonly string[]): Record<string, boolean> => {
+      const state = new KotlinState({ path: "A.kt", content: "", hash: "0".repeat(64) });
+      for (let index = 0; index < 511; index += 1) state.typeSupers.set(`I${index}`, index + 1 < 511 ? [`I${index + 1}`] : []);
+      state.typeSupers.set("X", ["I0"]);
+      state.typeSupers.set("Boot", ["X"]);
+      const supers: Record<string, string[]> = { X: ["I0"], Boot: ["X"] };
+      const answers: Record<string, boolean> = {};
+      for (const name of order) answers[name] = maySpec(state, classOf(name, supers[name] ?? []));
+      return answers;
+    };
+    const classOf = (name: string, superNames: string[]): TypeScope => ({ keyword: "class", name, superNames, topLevel: true }) as unknown as TypeScope;
+    expect(decide(["X", "Boot"])).toEqual({ X: false, Boot: true });
+    expect(decide(["Boot", "X"])).toEqual({ X: false, Boot: true });
+  });
+});

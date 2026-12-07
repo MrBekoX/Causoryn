@@ -174,6 +174,8 @@ export class KotlinState {
   readonly typeSupers = new Map<string, readonly string[] | null>();
   /** Whether a top-level type of this file reaches a Kotest spec style, by simple name: the answers `maySpec` has settled. */
   readonly specReach = new Map<string, "yes" | "maybe" | "no">();
+  /** For every type whose answer is `no`: a bound of the number of types of the file its supertypes reach (itself included). */
+  readonly specSize = new Map<string, number>();
 
   constructor(readonly file: SourceFile) {}
 

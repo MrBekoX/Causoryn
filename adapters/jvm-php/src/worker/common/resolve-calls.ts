@@ -11,7 +11,7 @@ import { boundedName } from "../names.js";
 import type { CallSite, OutlineFile } from "../types.js";
 import { INCOMPLETE_REASON, OPEN_CHAIN_REASON, edgeFact, externalRef } from "./edge-fact.js";
 import { arityAccepts, type Hierarchy } from "./hierarchy.js";
-import { selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+import { entryKey, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** A CALLS edge together with its caller and, when the target is declared in the request, the target. */
 export interface ResolvedCall {
@@ -230,7 +230,7 @@ export class CallResolver {
     if (constructors.matching.count > 0) {
       const found = constructors.matching;
       const target: Target = { kind: "inset", found, base: "verified", detail: "constructor of the named type" };
-      return capped(this.boundByChain(inherited && this.hierarchy.openBefore(type, true, constructors.level, this.index.settings.traitsOverrideInherited === true), target));
+      return capped(this.boundByChain(inherited && constructors.open, target));
     }
     const typeOnly = selectFirst([type]);
     if (constructors.declared) {
@@ -248,23 +248,46 @@ export class CallResolver {
     );
   }
 
+  /**
+   * The types whose members a call without a receiver can reach, innermost first: each enclosing type
+   * followed by its companion object (Kotlin), whose members, and those of its supertypes, are
+   * implicit receivers inside the class.
+   */
+  private implicitReceivers(caller: SymbolEntry): { readonly type: SymbolEntry; readonly companion: boolean }[] {
+    if (this.index.settings.bareCallsReachMembers === false) return [];
+    const receivers: { type: SymbolEntry; companion: boolean }[] = [];
+    const seen = new Set<string>();
+    for (const type of this.index.enclosingTypes(caller)) {
+      for (const receiver of [{ type, companion: false }, { type: this.index.companionOf(type), companion: true }]) {
+        if (receiver.type === undefined || seen.has(entryKey(receiver.type))) continue;
+        seen.add(entryKey(receiver.type));
+        receivers.push({ type: receiver.type, companion: receiver.companion });
+      }
+    }
+    return receivers;
+  }
+
   private resolveUnqualified(caller: SymbolEntry, site: CallSite): Target {
-    const enclosing = this.index.settings.bareCallsReachMembers !== false ? this.index.enclosingTypes(caller) : [];
-    for (const [position, owner] of enclosing.entries()) {
-      const { found, open } = this.hierarchy.lookupMembers(owner, site.name, site.arity, true);
+    const enclosing = this.implicitReceivers(caller);
+    for (const [position, receiver] of enclosing.entries()) {
+      const { found, open } = this.hierarchy.lookupMembers(receiver.type, site.name, site.arity, true);
       if (found.count > 0) {
         const scoped = this.boundByScope(site, {
           kind: "inset",
           found,
           base: "verified",
-          detail: position === 0 ? "member of the enclosing type or of its supertypes" : "member of an outer type",
+          detail: receiver.companion
+            ? "member of the companion object of an enclosing type or of its supertypes"
+            : position === 0
+              ? "member of the enclosing type or of its supertypes"
+              : "member of an outer type",
         });
         // A nearer type with a supertype outside the request may declare the name itself.
-        return this.boundByChain(open || enclosing.slice(0, position).some((nearer) => this.hierarchy.hasOpenChain(nearer)), scoped);
+        return this.boundByChain(open || enclosing.slice(0, position).some((nearer) => this.hierarchy.hasOpenChain(nearer.type)), scoped);
       }
     }
     // Every rung below is reached only because no enclosing type has the member; that proof is missing when a supertype is unknown.
-    const open = enclosing.some((type) => this.hierarchy.hasOpenChain(type));
+    const open = enclosing.some((receiver) => this.hierarchy.hasOpenChain(receiver.type));
     const scope = this.index.scopeOf(caller.file.path);
     let externalImport: Target | undefined;
     for (const decl of scope.explicit.get(site.name) ?? []) {

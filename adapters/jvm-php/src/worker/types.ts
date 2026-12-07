@@ -60,6 +60,8 @@ export interface SymbolDecl {
   readonly cyclomatic?: number;
   /** Overrides the namespace of the file for scope resolution (bracketed PHP namespaces). */
   readonly namespace?: string;
+  /** True for the companion object of a Kotlin class: its members are reachable from the class without a receiver. */
+  readonly companion?: true;
 }
 
 /** How an import was written. */
@@ -101,6 +103,8 @@ export interface HeritageDecl {
   readonly target: string;
   /** True when the language support knows the clause is only a guess (Kotlin `: Foo by x`). */
   readonly heuristic?: boolean;
+  /** True for a PHP `use Trait;` clause: the trait's members count as the declaring type's own, ahead of its parent's. */
+  readonly trait?: true;
   readonly line: number;
 }
 
