@@ -6,7 +6,7 @@
 >
 > **Threat model in one paragraph:** Causoryn analyzes repositories it does not trust. Source files, comments, configuration files, Git metadata, and toolchain configuration inside an analyzed workspace are treated as data, never as instructions or executable configuration. Causoryn makes no model or telemetry calls, writes nothing into the workspace, keeps its own database in a separate data directory, and returns results only over MCP `stdio`.
 
-**Bundle identity:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `7aeb71e04fc7d025bbb2bfca85c1e135bcfb7b9025f26cbf44344ef3277fa973`. `dist/bundle-manifest.json` records this digest together with `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt`, and the vendored native SQLite runtime, the tree-sitter worker bundle and its four wasm files (41 entries). The digest identifies one local build; the dated results below describe the test sessions listed in the matrix.
+**Bundle identity:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `fbe34e6408aebaf030bcc75b262edc0f415bc5e9c57d5f032bfc4033ab1b07b4`. `dist/bundle-manifest.json` records this digest together with `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt`, and the vendored native SQLite runtime, the tree-sitter worker bundle and its four wasm files (41 entries). The digest identifies one local build; the dated results below describe the test sessions listed in the matrix.
 
 ## 1. Runtime Security Boundaries
 
@@ -80,7 +80,7 @@ Tested scenarios in `tests/toolchain-isolation.test.ts`: spawn options (`shell:f
 
 The matrix targets the **packaged bundle** and its vendored native SQLite runtime, not the TypeScript sources.
 
-- **Build:** `node packages/mcp-server/scripts/build-bundle.mjs` (same as `npm run build:bundle --workspace packages/mcp-server`). Two builds produce identical manifests; atomic writes avoid partial-file windows during parallel test runs.
+- **Build:** `node packages/mcp-server/scripts/build-bundle.mjs` (same as `npm run build:bundle --workspace packages/mcp-server`). Two builds produce identical manifests; atomic writes avoid partial-file windows during parallel test runs, and a single-writer lock directory (`packages/mcp-server/scripts/lib/build-lock.mjs`) keeps two builds from rewriting `dist/` at once. The lock lives in `node_modules/.cache/causoryn/` inside the repository (ignored by git and never packed), never in the shared operating system temporary directory; breaking a stale lock never replaces a path that exists, and a copy that cannot be put back stays as a stray `.stale-*` sibling.
 - **Real child process:** behavioral tests spawn the bundle as a real process (`tests/security-release/helpers/bundle-client.ts`), perform the MCP `initialize` + `notifications/initialized` handshake over line-delimited JSON-RPC, and expose every `stdout`/`stderr` line to the scanners. Sessions use the `full` tool profile (`CAUSORYN_TOOL_PROFILE=full`) so all 32 tools are reachable.
 - **Protected clone:** the file that is spawned and the file that is scanned are one protected copy (`cloneBundleTo`: `mcp-server.mjs`, `mcp-server.mjs.LEGAL.txt`, `node_modules`, `bundle-manifest.json`; up to 5 attempts against concurrent rebuilds, `CLONE_MAX_ATTEMPTS = 5`). The identity-binding group (`K0`) checks every manifest SHA-256 against the clone byte for byte, so a torn copy fails immediately.
 - **Detector honesty:** every static scanner first proves it can catch a planted synthetic specimen (canary). Behavioral tests plant bait markers that must stay absent.

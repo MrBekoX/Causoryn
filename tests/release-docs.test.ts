@@ -2302,9 +2302,17 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     expect(en).not.toContain("is not prescanned and counts as a candidate");
     expect(tr).not.toContain("ön taramaya girmez ve aday sayılır");
     // The spec walk has a bound: a supertype graph over 512 types of the file is a candidate, as the builder rule says.
-    expect(en).toContain("when the supertype graph holds more than 512 types of the file");
-    expect(tr).toContain("üst tür grafiği dosyanın 512'den fazla türünü içeriyorsa");
-    expect(changelog).toContain("a supertype graph of more than 512 types of the file");
+    expect(en).toContain("when the supertype graph the class reaches holds more than 512 types of the file (the class itself counted; the answer does not depend on which class is decided first)");
+    expect(tr).toContain("sınıfın ulaştığı üst tür grafiği dosyanın 512'den fazla türünü içeriyorsa (sınıfın kendisi sayılır; cevap hangi sınıfın önce karara bağlandığına bağlı değildir)");
+    expect(changelog).toContain("a supertype graph that reaches more than 512 types of the file (the class included; the answer does not depend on which class is decided first)");
+    // Kotlin: a call without a receiver reaches the companion object; `parent::foo()` skips the calling class and its traits.
+    expect(en).toContain("A call without a receiver also reaches the companion object of the class and its supertypes, after the class's own members and before outer types and top-level functions; `this.f()` does not reach the companion.");
+    expect(tr).toContain("`this.f()` companion'a ulaşmaz.");
+    expect(en).toContain("`parent::foo()` skips the calling class and its traits");
+    expect(tr).toContain("`parent::foo()` çağıran sınıfı ve onun trait'lerini atlar");
+    // The doctor never opens a link; its one residual is named where its tree-sitter check is documented.
+    expect(readFileSync(path.join(docRoot, "docs/en/cli-and-configuration.md"), "utf8")).toContain("Residual: on Windows, a swap between the examination and the open can still open the target of a link once; the identity check on the descriptor then rejects it before any read.");
+    expect(readFileSync(path.join(docRoot, "docs/cli-and-configuration.md"), "utf8")).toContain("Artık risk: Windows'ta inceleme ile açma arasındaki bir değişim, bir bağlantının hedefini yine de bir kez açabilir");
     // An unknown supertype caps a call in every mode, and the incomplete request covers the files the worker did not finish.
     const openChain = "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
     for (const text of [en, tr, changelog]) expect(text).toContain(openChain);
