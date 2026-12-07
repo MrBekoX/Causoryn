@@ -23,14 +23,39 @@ import type { Hierarchy } from "./hierarchy.js";
 /**
  * Extension functions of the default imports of Kotlin (`kotlin.*`, `kotlin.annotation.*`,
  * `kotlin.collections.*`, `kotlin.comparisons.*`, `kotlin.io.*`, `kotlin.ranges.*`, `kotlin.sequences.*`,
- * `kotlin.text.*`, `java.lang.*`, `kotlin.jvm.*`) whose receiver is unconstrained (`T`, `Any`, `Any?`), so
- * that they apply to every implicit receiver: the scope functions `let`, `run`, `apply`, `also`, the
- * filters `takeIf` and `takeUnless`, `to`, and `toString`, `hashCode` and `equals` on `Any?`. Source: the
- * Kotlin standard library reference, package `kotlin` (Extension Functions of `T` and of `Any?`).
- * Constrained receivers (`Comparable<T>`, `Iterable<T>`, `String`, `Closeable`) cannot apply to a
- * declared type of the request unless it names them as supertypes, which makes its graph open anyway.
+ * `kotlin.text.*`, `java.lang.*`, `kotlin.jvm.*`) whose receiver is an unconstrained type parameter or
+ * `Any?`, so that they apply to every implicit receiver, each with the number of arguments it takes (a
+ * trailing lambda counts as one). The scope functions `let`, `run`, `apply`, `also`, `runCatching`, the
+ * filters `takeIf` and `takeUnless` and `to` take one argument; `toString` and `hashCode` on `Any?` take none.
+ *
+ * Source: the Kotlin standard library reference, the function lists of
+ * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/ (`also`, `apply`, `let`, `run`, `runCatching`,
+ * `takeIf`, `takeUnless`, `to`, `Any?.toString`, `Any?.hashCode`) and of the packages
+ * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/,
+ * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.comparisons/,
+ * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.io/,
+ * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.ranges/,
+ * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.sequences/,
+ * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.text/ and
+ * https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/, which hold none: their extension receivers are
+ * containers (`Iterable<T>`, `Sequence<T>`, `CharSequence`, `Comparator<T>`), bounded type parameters
+ * (`T : Closeable?`, `T : Comparable<T>`, `C : CharSequence`) or concrete types. `Any?.equals` is not an
+ * extension; `equals` is a member of `Any` and is covered by the implicit members. Constrained receivers
+ * cannot apply to a declared type of the request unless it names them as supertypes, which makes its
+ * graph open anyway.
  */
-export const DEFAULT_IMPORT_EXTENSIONS: ReadonlySet<string> = new Set(["let", "run", "apply", "also", "takeIf", "takeUnless", "to", "toString", "hashCode", "equals"]);
+export const DEFAULT_IMPORT_EXTENSIONS: ReadonlyMap<string, number> = new Map([
+  ["let", 1],
+  ["run", 1],
+  ["apply", 1],
+  ["also", 1],
+  ["runCatching", 1],
+  ["takeIf", 1],
+  ["takeUnless", 1],
+  ["to", 1],
+  ["toString", 0],
+  ["hashCode", 0],
+]);
 
 /** The methods of `java.lang.Object` that every class has (JLS 4.3.2). */
 const OBJECT_MEMBERS: ReadonlySet<string> = new Set(["equals", "hashCode", "toString", "getClass", "clone", "finalize", "notify", "notifyAll", "wait"]);
@@ -63,7 +88,7 @@ export class Shadows {
     if (language !== "kotlin") return undefined;
     const applicable = this.index.extensionsNamed(name).filter((extension) => this.index.accepts(extension.symbol, arity) && nearer.some((type) => this.applies(extension, type)));
     if (applicable.length > 0) return { kind: "extension", candidates: selectFirst(applicable) };
-    return DEFAULT_IMPORT_EXTENSIONS.has(name) || this.outsideImport(caller, name) ? { kind: "extension", candidates: selectFirst([]) } : undefined;
+    return DEFAULT_IMPORT_EXTENSIONS.get(name) === arity || this.outsideImport(caller, name) ? { kind: "extension", candidates: selectFirst([]) } : undefined;
   }
 
   /** True when an extension of `extension` may be called on a value of `type`: its receiver is the type or a supertype of it, or `Any`, or a type parameter. */

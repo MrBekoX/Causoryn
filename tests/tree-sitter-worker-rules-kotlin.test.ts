@@ -236,3 +236,73 @@ describe("Kotlin: a property that a call reaches through invoke may bind it", ()
     expect(reasons(await kt(one(source)))).toEqual([PROPERTY]);
   });
 });
+
+describe("Kotlin: a top-level function comes after the extensions of every implicit receiver", () => {
+  const top = "package p\nfun foo() {}\n";
+
+  it("does not prove the top-level function when an extension of the calling class has the name", async () => {
+    const source = `${top}fun C.foo() {}\nclass C {\n  fun run() {\n    foo()\n  }\n}\n`;
+    for (const extra of MODES) {
+      const response = await kt(one(source), extra);
+      expect(calls(response, "p.C.run")).toEqual(["Method:p.C.run -> Function:p.foo [heuristic]"]);
+      expect(reasons(response)).toEqual([EXTENSION]);
+    }
+  });
+
+  it("does the same when the extension is declared on a supertype of the calling class", async () => {
+    const source = `${top}open class B\nfun B.foo() {}\nclass C : B() {\n  fun run() {\n    foo()\n  }\n}\n`;
+    const response = await kt(one(source));
+    expect(calls(response, "p.C.run")).toEqual(["Method:p.C.run -> Function:p.foo [heuristic]"]);
+    expect(reasons(response)).toEqual([EXTENSION]);
+  });
+
+  it("does the same when the extension is declared on an outer type that an inner class reaches", async () => {
+    const source = `${top}class Outer {\n  inner class In {\n    fun run() {\n      foo()\n    }\n  }\n}\nfun Outer.foo() {}\n`;
+    const response = await kt(one(source));
+    expect(calls(response, "p.Outer.In.run")).toEqual(["Method:p.Outer.In.run -> Function:p.foo [heuristic]"]);
+    expect(reasons(response)).toEqual([EXTENSION]);
+  });
+
+  it("does the same for an extension on Any or on a type parameter", async () => {
+    for (const receiver of ["Any", "T"]) {
+      const generic = receiver === "T" ? "<T> " : "";
+      const source = `${top}fun ${generic}${receiver}.foo() {}\nclass C {\n  fun run() {\n    foo()\n  }\n}\n`;
+      expect(reasons(await kt(one(source)))).toEqual([EXTENSION]);
+    }
+  });
+
+  it("does not prove the top-level function of the package when a default-import extension of the same name and arity applies", async () => {
+    const source = "package p\nfun runCatching(block: () -> Unit) {}\nclass C {\n  fun run() {\n    runCatching { }\n  }\n}\n";
+    const response = await kt(one(source));
+    expect(calls(response, "p.C.run")).toEqual(["Method:p.C.run -> Function:p.runCatching [heuristic]"]);
+    expect(reasons(response)).toEqual([EXTENSION]);
+  });
+
+  it("does not prove the top-level function when a star import outside the request may bring an extension", async () => {
+    const source = `package p\nimport org.lib.*\nfun foo() {}\nclass C {\n  fun run() {\n    foo()\n  }\n}\n`;
+    const response = await kt(one(source));
+    expect(calls(response, "p.C.run")).toEqual(["Method:p.C.run -> Function:p.foo [heuristic]"]);
+    expect(reasons(response)).toEqual([EXTENSION]);
+  });
+
+  it("binds an explicit import outside the request before the function of the package", async () => {
+    const source = `package p\nimport org.lib.foo\nfun foo() {}\nclass C {\n  fun run() {\n    foo()\n  }\n}\n`;
+    expect(calls(await kt(one(source)), "p.C.run")).toEqual(["Method:p.C.run -> UnknownExternal:org.lib.foo [heuristic]"]);
+  });
+
+  it("keeps the top-level function verified when no extension of that name and arity applies", async () => {
+    const unrelated = `${top}fun String.foo() {}\nclass C {\n  fun run() {\n    foo()\n  }\n}\n`;
+    const otherArity = `${top}fun C.foo(a: Int) {}\nclass C {\n  fun run() {\n    foo()\n  }\n}\n`;
+    const otherName = "package p\nfun bar() {}\nfun C.foo() {}\nclass C {\n  fun run() {\n    bar()\n  }\n}\n";
+    const noArgument = "package p\nfun run() {}\nclass C {\n  fun go() {\n    run()\n  }\n}\n";
+    expect(calls(await kt(one(unrelated)), "p.C.run")).toEqual(["Method:p.C.run -> Function:p.foo [verified]"]);
+    expect(calls(await kt(one(otherArity)), "p.C.run")).toEqual(["Method:p.C.run -> Function:p.foo [verified]"]);
+    expect(calls(await kt(one(otherName)), "p.C.run")).toEqual(["Method:p.C.run -> Function:p.bar [verified]"]);
+    expect(calls(await kt(one(noArgument)), "p.C.go")).toEqual(["Method:p.C.go -> Function:p.run [verified]"]);
+  });
+
+  it("keeps the top-level function verified outside any type", async () => {
+    const source = `${top}fun C.foo() {}\nclass C\nfun main() {\n  foo()\n}\n`;
+    expect(calls(await kt(one(source)), "p.main")).toEqual(["Function:p.main -> Function:p.foo [verified]"]);
+  });
+});

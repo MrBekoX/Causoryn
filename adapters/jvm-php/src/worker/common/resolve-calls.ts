@@ -420,10 +420,25 @@ export class CallResolver {
     return this.shadows.propertyBinds(caller, site.name, receivers, at >= 0 ? at : receivers.length - 1) ? this.boundByDoubt("property", target) : target;
   }
 
-  /** The rungs, capped in an incomplete Kotlin request when a receiver lies nearer: an extension on it, declared in a file that was not analyzed, would bind first. */
+  /**
+   * The rungs below the members. In Kotlin they come after the extensions of every implicit receiver
+   * (Kotlin specification, Overload resolution, Call without an explicit receiver: a callable of an
+   * implicit receiver, member or extension, beats a top-level non-extension function), so a result is
+   * not proven while an extension of the name and arity may apply to one of the receivers (see
+   * `Shadows.nearerBinding`), and, in an incomplete request, while an extension may be declared in a file
+   * that was not analyzed.
+   */
   private pastReceivers(caller: SymbolEntry, site: CallSite, receivers: readonly Receiver[]): Target {
     const target = this.resolveByRung(caller, site, receivers);
-    return receivers.length > 0 && this.index.settings.language === "kotlin" ? this.boundByAbsence(target) : target;
+    if (receivers.length === 0 || this.index.settings.language !== "kotlin") return target;
+    const binding = this.shadows.nearerBinding(
+      caller,
+      site.name,
+      site.arity,
+      receivers.map((receiver) => receiver.type),
+    );
+    const shadowed = binding === undefined || target.kind !== "inset" ? target : this.boundByDoubt(binding.kind, target, candidateNames(target.found, [binding.candidates]));
+    return this.boundByAbsence(shadowed);
   }
 
   /** The rungs below the members: explicit and static imports, the namespace of the caller, wildcard imports and the global namespace. Reached only when no receiver has an accessible member of the name. */
