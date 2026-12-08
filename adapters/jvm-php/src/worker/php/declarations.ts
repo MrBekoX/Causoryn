@@ -15,7 +15,7 @@ import type { ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike } from ".
 import { readAttributes } from "./attributes.js";
 import { collectAnonymousTraitUse, collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
 import { readParams, typeNameOf, type ParamInfo } from "./params.js";
-import { symfonyClassPrefix, symfonyMethodRoutes } from "./symfony.js";
+import { symfonyClassRoute, symfonyMethodRoutes } from "./symfony.js";
 import { HERITAGE_CUT } from "../limits.js";
 import { currentClass, currentNamedClass, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
 import { NAME_TYPES, eachChild, simpleName, spanOf, compact, writtenName } from "./syntax.js";
@@ -133,9 +133,15 @@ function readModifiers(cursor: TreeCursorLike): Modifiers {
  */
 export function noteDamagedHeader(state: PhpState, node: TreeNodeLike): void {
   const nameNode = node.childForFieldName("name");
-  if (nameNode === null) unnamedDamage();
-  else state.damagedNames.add(simpleName(nameNode));
   const owner = currentNamedClass(state);
+  if (nameNode === null) unnamedDamage();
+  else {
+    const name = simpleName(nameNode);
+    state.damagedNames.add(name);
+    // A constructor with a damaged header (`__construct(readonly int $x)`, which php 8.3 accepts and tree-sitter-php 0.24 does not) is called by the name of its class: `new C(1)` is a call
+    // into it, so the name of the class is a damaged name as well.
+    if (name.toLowerCase() === "__construct" && owner !== undefined) state.damagedNames.add(owner.qualifiedName.slice(owner.qualifiedName.lastIndexOf("\\") + 1));
+  }
   if (owner !== undefined) state.openTypes.add(owner.qualifiedName);
 }
 
@@ -165,12 +171,14 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
   eachChild(cursor, (child) => {
     if (child.nodeType === "base_clause") clauses.base = true;
   });
-  const prefix = kind === "class" ? symfonyClassPrefix(state, readAttributes(cursor)) : "";
+  const route = kind === "class" ? symfonyClassRoute(state, readAttributes(cursor)) : undefined;
   const frame: ClassFrame = {
     qualifiedName,
     kind,
     hasBase: kind === "class" && clauses.base && !modifiers.isAbstract,
-    routePrefix: prefix,
+    routePrefix: route === undefined ? "" : route.prefix,
+    ...(route === undefined ? {} : { routeVerbs: route.verbs }),
+    ...(kind === "class" && modifiers.isAbstract ? { isAbstract: true as const } : {}),
     providers: new Set(),
     candidates: [],
   };

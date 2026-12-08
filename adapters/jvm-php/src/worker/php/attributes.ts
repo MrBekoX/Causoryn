@@ -11,6 +11,9 @@ import { eachChild, lastSegment, nameOf } from "./syntax.js";
 const MAX_ATTRIBUTES = 32;
 const MAX_ARGUMENTS = 16;
 
+/** The written name of the entry that ends the attributes of a declaration that has more than `MAX_ATTRIBUTES`: the attributes past the cap were not read, so they are unknown, never absent. */
+export const UNREAD_ATTRIBUTE = "\u0000unread";
+
 /** One argument of an attribute: `path: '/x'` has the label `path`, `'/x'` has none. */
 export interface AttributeArg {
   readonly label: string | undefined;
@@ -62,7 +65,12 @@ function readAttribute(cursor: TreeCursorLike): AttributeInfo {
   return { written: read.written, line: node.startPosition.row + 1, endLine: node.endPosition.row + 1, args: read.args, ...(read.cut ? { argsCut: true as const } : {}) };
 }
 
-/** The attributes of the declaration the cursor is on (empty when it has none). */
+/** True when the attributes of a declaration end with the entry of an unread part. */
+export function hasUnreadAttributes(attributes: readonly AttributeInfo[]): boolean {
+  return attributes.some((attribute) => attribute.written === UNREAD_ATTRIBUTE);
+}
+
+/** The attributes of the declaration the cursor is on (empty when it has none); a declaration with more than the cap ends with an entry named `UNREAD_ATTRIBUTE`. */
 export function readAttributes(cursor: TreeCursorLike): AttributeInfo[] {
   const found: AttributeInfo[] = [];
   let overflow = false;
@@ -83,6 +91,7 @@ export function readAttributes(cursor: TreeCursorLike): AttributeInfo[] {
     });
     return false;
   });
+  if (overflow) found.push({ written: UNREAD_ATTRIBUTE, line: 0, endLine: 0, args: [] });
   return found;
 }
 

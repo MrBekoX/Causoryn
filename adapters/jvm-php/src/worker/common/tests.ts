@@ -46,7 +46,9 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
           .some((name) => wanted.has(stripLeading(name, index.settings.separator)));
         if (!reached) continue;
       }
-      accepted.push({ file, test: testWithHead(index, file, test) });
+      // A test that an unreadable file declares may have been recognized from a misread annotation: it is never stronger than `heuristic`.
+      const head = testWithHead(index, file, test);
+      accepted.push({ file, test: file.unreadable === true && head.classification === "verified" ? { ...head, classification: "heuristic" } : head });
     }
   }
   return accepted;

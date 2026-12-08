@@ -8,7 +8,7 @@ import { joinRoutePaths, springMemberRoutes, springTypeContext, type SpringTypeC
 import type { ImportDecl, TreeNodeLike } from "../types.js";
 import { routeAnnotations, literalText, type AnnotationInfo } from "./annotations.js";
 import type { KotlinState, RouteScope, TypeScope } from "./state.js";
-import { endLine, kids, startLine } from "./shapes.js";
+import { endLine, kids, kidsScan, startLine } from "./shapes.js";
 
 const KTOR_VERBS: ReadonlySet<string> = new Set(["get", "post", "put", "delete", "patch", "head", "options"]);
 /** Longest composed route path; nested `route` blocks cannot grow a path without bound. */
@@ -67,9 +67,15 @@ export interface RouteCallShape {
   readonly lambdaCount: number;
 }
 
-function firstArgument(args: TreeNodeLike | undefined): TreeNodeLike | undefined {
-  const argument = args === undefined ? undefined : kids(args, 8).find((part) => part.type === "value_argument");
-  return argument === undefined ? undefined : kids(argument, 4).find((part) => part.isNamed);
+/** The first argument of a call: its value, `undefined` when the call has none, and `null` when the argument may stand where the reader did not look (a scan that ended in a flood of comments). */
+function firstArgument(args: TreeNodeLike | undefined): TreeNodeLike | undefined | null {
+  if (args === undefined) return undefined;
+  const list = kidsScan(args, 8);
+  const argument = list.kids.find((part) => part.type === "value_argument");
+  if (argument === undefined) return list.complete ? undefined : null;
+  const parts = kidsScan(argument, 4);
+  const value = parts.kids.find((part) => part.isNamed);
+  return value === undefined ? (parts.complete ? undefined : null) : value;
 }
 
 function argumentCount(args: TreeNodeLike | undefined): number {
@@ -106,9 +112,10 @@ export function handleRouteCall(state: KotlinState, shape: RouteCallShape): bool
   // Inside a skipped block the routes have no known prefix; the warning of the block says so.
   if (scope.blocked) return skipBlock(state, shape, scope, isRoute);
   const argument = firstArgument(shape.args);
-  const written = argument === undefined ? "" : literalText(argument);
+  // No argument is the route of the block itself; an argument that may stand past what was read is unknown, never the empty path.
+  const written = argument === undefined ? "" : argument === null ? undefined : literalText(argument);
   if (written === undefined) {
-    state.warn(`line ${startLine(shape.node)}: the path of this ${name} route is not a string literal, so no route was emitted`);
+    state.warn(`line ${startLine(shape.node)}: the path of this ${name} route is not a string literal or was not read completely, so no route was emitted`);
     return skipBlock(state, shape, scope, isRoute);
   }
   if (scope.prefix.length + written.length > MAX_ROUTE_PATH_CHARS) {

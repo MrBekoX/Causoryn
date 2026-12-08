@@ -34,6 +34,13 @@ export const LOCAL_REASON = "a local function, parameter or variable of this nam
 export const INVOKE_CALL_REASON =
   "the name is an object, a class with no constructor that takes these arguments, or a class whose companion object, or an extension on it, may declare an invoke operator that takes them, so the call may go through an invoke operator (of the object or of the companion object) or through another callable of that name";
 
+/**
+ * Why a Kotlin call `name(args)` of a function is capped when a classifier of that name is in scope: its constructor, or the invoke operator of the object, is a callable of the same
+ * name that a nearer scope, or the same scope, may bind first (Kotlin specification, Overload resolution, Call without an explicit receiver). The case of the name does not matter.
+ */
+export const CLASSIFIER_RIVAL_REASON =
+  "a classifier of this name (a class, an object or a type alias) is in scope, and its constructor or invoke operator is a callable of the same name that may bind the call before the function";
+
 /** Why a Java call that names a type is capped inside the body of an anonymous class: its supertypes may declare a member type of that name. */
 export const ANONYMOUS_TYPE_REASON =
   "the call is inside the body of an anonymous class, and a supertype of that class that is outside the request or declares a member type of the name written may hide the type found (the member types of a supertype are in scope in the body)";
@@ -186,6 +193,7 @@ export const DOUBT_REASONS = {
   internal: INTERNAL_REASON,
   sourceSet: SOURCE_SET_REASON,
   typeName: TYPE_NAME_REASON,
+  classifier: CLASSIFIER_RIVAL_REASON,
   thisObject: THIS_OBJECT_REASON,
   unseen: UNSEEN_IMPORT_REASON,
 } as const;

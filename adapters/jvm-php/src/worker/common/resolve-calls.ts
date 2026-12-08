@@ -190,6 +190,7 @@ export class CallResolver {
       if (this.index.settings.language === "java" && (site.receiver.kind === "typed" || site.receiver.kind === "unknown")) return this.resolveQualifiedCreation(caller, site);
       const constructed = this.resolveConstruct(caller, site);
       if (constructed.kind !== "inset") return constructed;
+      if (this.index.settings.language === "kotlin" && site.receiver.kind === "none" && this.rivals.classifiers.staticFunction(caller, site)) return boundByDoubt("classifier", constructed);
       return site.receiver.kind === "self" || site.receiver.kind === "super" || site.relative === true ? boundByScope(site, constructed) : this.boundByCallerScope(site, constructed);
     }
     return this.gate(caller, site, this.capInternal(caller, site, this.resolveCall(caller, site)));
@@ -213,6 +214,8 @@ export class CallResolver {
     const verdict = kind === "none" ? this.rivals.verdict(caller, site.name, site.arity, site.at, target.found.first, { ...(site.named === undefined ? {} : { named: site.named }), ...(site.typeArguments === undefined ? {} : { typeArguments: site.typeArguments }) }) : this.rivals.explicit(caller, site, target.found.first);
     if (verdict.rivals.count > 0) return boundByDoubt(verdict.visibility ?? "several", target, candidateNames(target.found, [verdict.rivals]));
     if (verdict.doubt !== undefined) return boundByDoubt(verdict.doubt, target);
+    // A classifier of the called name has a callable of that name: in any scope, whatever the case of the name (a class, an object, a type alias), or nested under `Type` for `Type.name(args)`.
+    if (this.rivals.classifiers.rival(caller, site)) return boundByDoubt("classifier", target);
     return verdict.incomplete ? this.boundByAbsence(target) : target;
   }
 
@@ -650,7 +653,8 @@ export class CallResolver {
     for (const decl of this.index.budget.charge(scope.wildcards.length) ? scope.wildcards : []) {
       const found = this.functionsNamed(this.index.join(decl.target, site.name), site.arity, caller);
       if (found.count > 0) {
-        const unseen = scope.unreadable || otherUnseenStar(this.index, scope.wildcards, decl);
+        // A function that a file of the package of the caller that was not read completely may hide binds before an import on demand.
+        const unseen = scope.unreadable || otherUnseenStar(this.index, scope.wildcards, decl) || this.index.openNamespaces.has(this.index.namespaceOf(caller));
         return this.bound(open, site, { kind: "inset", found, base: "verified", detail: "function of a wildcard import" }, unseen);
       }
     }
@@ -663,7 +667,8 @@ export class CallResolver {
     if (this.index.settings.globalFunctionFallback) {
       const global = this.functionsNamed(site.name, site.arity, caller);
       // The global function is the answer only when no name of the file binds the name nearer: an import that was not read may be that name.
-      if (global.count > 0) return this.bound(open, site, { kind: "inset", found: global, base: "verified", detail: "function of the global namespace" }, scope.unreadable);
+      // A function of the namespace of the caller that an unreadable file hides is found before the global one (PHP manual, Namespaces, Fallback to global function).
+      if (global.count > 0) return this.bound(open, site, { kind: "inset", found: global, base: "verified", detail: "function of the global namespace" }, scope.unreadable || this.index.openNamespaces.has(this.index.namespaceOf(caller)));
     }
     return unresolved(site, NOT_FOUND);
   }

@@ -10,7 +10,7 @@
  * constructors merge into the same symbol, as overloads do.
  */
 import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike, TypeVariableDecl } from "../types.js";
-import { nthChild } from "../extras.js";
+import { nthChild, scanLedger } from "../extras.js";
 import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
@@ -101,7 +101,9 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
       }
     }
   }
-  // Parameters past the cap were not read: the declaration takes any number of arguments as far as the worker can tell.
+  // Parameters past the cap were not read: the arity, the types and the names in scope of the declaration are unknown (never a value). The file is unreadable (see `markUnreadable`): no
+  // call of it is proven, and no call written in the body or around it rests on the names that the list declares. `variadic` and `minArity` below only keep the symbol applicable.
+  if (cut) scanLedger.unreadScans += 1;
   const variadic = cut || unread || entries.some((entry) => entry.vararg);
   return {
     entries,
@@ -219,7 +221,10 @@ const MAX_TYPE_PARAMETER_CHILDREN = 64;
 /** True when the declaration has more type parameters than are read: a name past the cap may be a type parameter, which shadows a classifier of that name. */
 function typeParametersCut(node: TreeNodeLike): boolean {
   const list = kidOfType(node, ["type_parameters"], 8);
-  return list !== undefined && kids(list, MAX_TYPE_PARAMETER_CHILDREN + 1).length > MAX_TYPE_PARAMETER_CHILDREN;
+  const cut = list !== undefined && kids(list, MAX_TYPE_PARAMETER_CHILDREN + 1).length > MAX_TYPE_PARAMETER_CHILDREN;
+  // A type parameter past the bound shadows a classifier of its name in the whole declaration: what the names of it stand for is unknown (the file is unreadable).
+  if (cut) scanLedger.unreadScans += 1;
+  return cut;
 }
 
 /** The names of the type parameters of a function (`fun <T> T.f()`). */
@@ -253,6 +258,7 @@ function typeParametersInScope(state: KotlinState): ReadonlySet<string> {
     // A declaration nested deeper than the search goes is not read: the type parameters beyond it are not known.
     if (hops >= MAX_FRAME_HOPS) {
       state.cut = true;
+      scanLedger.unreadScans += 1;
       break;
     }
     for (const variable of frame.typeVariables ?? []) names.add(variable.name);
@@ -281,6 +287,7 @@ function enclosingVariablesOf(state: KotlinState): { enclosingVariables?: readon
     // A function nested deeper than the search goes is not read: the type variables beyond it are not known.
     if (hops >= MAX_FRAME_HOPS) {
       state.cut = true;
+      scanLedger.unreadScans += 1;
       break;
     }
     found.push(...(frame.typeVariables ?? []));
@@ -388,6 +395,8 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     const warning = "types nested deeper than their qualified names can be kept were skipped";
     state.warn(warning);
     state.cut = true;
+    // The type that was skipped declares members and types that the file hides: the rest of the file is unknown.
+    scanLedger.unreadScans += 1;
     state.push({ depth, kind: "anonymous" });
     return;
   }
@@ -405,6 +414,8 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const body = kidOfType(node, ["class_body", "enum_class_body"], 16);
   const bodyKids = body === undefined ? [] : kids(body, MAX_CHILDREN + 1);
   if (parameters.cut === true || typeParametersCut(node) || bodyKids.length > MAX_CHILDREN) state.cut = true;
+  // A body with more children than the reader keeps may hold a constructor or a property past them: whether the class has a constructor symbol is unknown, so the class is open and its name is unread.
+  if (bodyKids.length > MAX_CHILDREN) noteUnread(state, name, qualified);
   const members = bodyKids.slice(0, MAX_CHILDREN);
   const hasSecondary = members.some((member) => member.type === "secondary_constructor");
   const hasProperty = members.some((member) => member.type === "property_declaration");

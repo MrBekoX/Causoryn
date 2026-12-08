@@ -9,6 +9,7 @@ import { AnonymousScope } from "./anonymous-scope.js";
 import { buildTopLevelTable, findTopLevel, type TopLevelKind } from "./top-level-table.js";
 import { bindJavaName, walkMemberTypes } from "./java-names.js";
 import { arityAccepts, entryKey, type DeclaringTypes, type InheritedTypes, type SymbolEntry, type TypeResolution } from "./entries.js";
+import { OpenNamespaces } from "./open-namespaces.js";
 import { WorkBudget } from "./work-budget.js";
 import { FileTypeNames, MemberTypeOwners, memberTypesNamed } from "./member-types.js";
 import { bindTypeName } from "./type-binding.js";
@@ -119,6 +120,8 @@ export class SymbolIndex {
   private readonly damagedNames = new Set<string>();
   /** The names of the declarations that a file did not read completely (`OutlineFile.unreadNames`), of the whole request. */
   private readonly unreadNames = new Set<string>();
+  /** The namespaces in which a file that was not read completely may declare more than it was seen to (see `OpenNamespaces`). */
+  readonly openNamespaces = new OpenNamespaces((name) => this.foldName(name), () => this.settings.language === "php");
   /** Per namespace and name, the files that declare that top-level name in that namespace; built on the first question. */
   private topLevelByNamespace: Map<string, Map<string, OutlineFile[]>> | undefined;
   /** What the supertypes of the anonymous classes around a name put in scope (Java). */
@@ -129,7 +132,7 @@ export class SymbolIndex {
   /** The extension functions (Kotlin) by name; built on the first question. */
   private extensionTable: Map<string, SymbolEntry[]> | undefined;
   /** The type aliases of the request (Kotlin); built on the first question. */
-  private readonly aliases = new AliasTables(() => this.files);
+  readonly aliases = new AliasTables(() => this.files);
   /** The properties of the types (Kotlin) by name; built on the first question. */
   private propertyTable: PropertyTables | undefined;
   /** The implicit members of each declaration that has any by folded name, so that a question is one lookup (a record may have many components). */
@@ -158,6 +161,7 @@ export class SymbolIndex {
       for (const name of file.damagedNames ?? []) this.damagedNames.add(this.foldName(name));
       for (const name of file.unreadNames ?? []) this.unreadNames.add(this.foldName(name));
       push(this.namespaces, file.namespace, file);
+      if (file.unreadable === true) this.openNamespaces.note(file);
       this.addNamespacePrefixes(file.namespace);
       for (const symbol of file.symbols) this.addEntry({ symbol, file });
     }
@@ -688,7 +692,9 @@ export class SymbolIndex {
     if (known !== undefined) return known;
     const bound = this.settings.language === "java" ? bindJavaName(this, from, written, at, inside) : bindTypeName(this, from, written, at);
     // An import that was not read may bind the name before the package and the imports on demand do: a top-level type found that way is not proven.
-    const resolved: TypeResolution = bound.kind === "inset" && bound.open !== true && bound.entry.symbol.parent === undefined && this.outlines.get(from.file.path)?.unreadableImport === true ? { ...bound, open: true } : bound;
+    const unreadImport: TypeResolution = bound.kind === "inset" && bound.open !== true && bound.entry.symbol.parent === undefined && this.outlines.get(from.file.path)?.unreadableImport === true ? { ...bound, open: true } : bound;
+    // A top-level type that an unreadable file of the package hides binds before an import on demand: a type found past the package is not proven.
+    const resolved: TypeResolution = this.openNamespaces.hides(this.namespaceOf(from), unreadImport, written) ? { ...unreadImport, open: true } : unreadImport;
     if (this.typeNames.size >= MAX_TYPE_NAME_CACHE) this.typeNames.clear();
     this.typeNames.set(key, resolved);
     return resolved;

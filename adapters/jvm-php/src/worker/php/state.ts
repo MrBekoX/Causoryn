@@ -34,6 +34,10 @@ export interface ClassFrame {
   readonly hasBase: boolean;
   /** Symfony class-level route path (`""` when there is none); `null` when it is not a literal. */
   readonly routePrefix: string | null;
+  /** Symfony class-level verbs (`methods:` of the first `Route` attribute of the class); a method route has them too. */
+  readonly routeVerbs?: { readonly verbs: readonly string[]; readonly read: boolean };
+  /** True for an abstract class: Symfony registers the routes of its methods for each concrete subclass, never for the class itself. */
+  readonly isAbstract?: boolean;
   readonly providers: Set<string>;
   readonly candidates: TestCandidate[];
   /** For an anonymous class: the supertypes it names (`extends`, `implements`), as written. */
@@ -53,6 +57,12 @@ export interface TypeScope {
   readonly overflow: boolean;
   /** A function or method body starts a new scope that does not see the variables around it. */
   readonly barrier: boolean;
+}
+
+/** What the member calls above a route verb change: the prefixes they add (outermost first), and whether one of them is not read. */
+export interface AboveVerb {
+  readonly prefixes: string[];
+  unknown: boolean;
 }
 
 /** One `Route::...->group(...)` level. */
@@ -99,6 +109,8 @@ export interface PhpState {
   readonly callers: string[];
   readonly scopes: TypeScope[];
   readonly groups: RouteGroup[];
+  /** Modifiers written above a route verb (`Route::get(...)->prefix('api')`), by the verb call they apply to: they are read before the verb call is, because the outer call is entered first. */
+  readonly aboveVerbs: Map<string, AboveVerb>;
   readonly leaves: LeaveEntry[];
   /** Class qualified name -> property name -> declared class type. */
   readonly propertyTypes: Map<string, Map<string, string>>;
@@ -148,6 +160,7 @@ export function createState(file: SourceFile): PhpState {
     callers: [],
     scopes: [],
     groups: [],
+    aboveVerbs: new Map(),
     leaves: [],
     propertyTypes: new Map(),
     propertyFixes: [],

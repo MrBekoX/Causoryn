@@ -12,6 +12,7 @@
  * list (the constructor of a classifier), can take it.
  */
 import type { CallSite, SymbolDecl } from "../types.js";
+import { ClassifierRivals } from "./classifier-rivals.js";
 import { isDefaultImportFunction } from "./default-imports.js";
 import type { Hierarchy, MemberLookup } from "./hierarchy.js";
 import { sameSignature } from "./overloads.js";
@@ -90,13 +91,18 @@ export class Rivals {
   /** Whether a property or an extension property has a name anywhere in the request, by name (see `propertyNamed`). */
   private readonly propertiesOfName = new Map<string, boolean>();
 
+  /** The classifiers whose constructors compete with a function or a static member of the called name. */
+  readonly classifiers: ClassifierRivals;
+
   constructor(
     private readonly index: SymbolIndex,
     private readonly hierarchy: Hierarchy,
     private readonly shadows: Shadows,
     private readonly receivers: ReceiverScope,
     private readonly hooks: RivalHooks,
-  ) {}
+  ) {
+    this.classifiers = new ClassifierRivals(index, hierarchy, hooks.functions);
+  }
 
   /** The constructors a call with `arity` arguments can reach in the classifier `type`; a class with none declared has the implicit one of no parameter. */
   private constructorsOf(type: SymbolEntry, arity: number, caller: SymbolEntry): SymbolEntry[] {

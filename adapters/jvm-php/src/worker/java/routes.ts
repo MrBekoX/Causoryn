@@ -14,6 +14,7 @@ import {
   pathArgument,
   springMemberRoutes,
   springTypeContext,
+  hasUnreadAnnotations,
   headsOf,
   type FrameworkPackages,
   type RouteAnnotation,
@@ -38,17 +39,20 @@ interface JaxrsClass {
   readonly prefixes: readonly string[];
   readonly verified: boolean;
   readonly blocked: boolean;
+  /** True when `blocked` is because the annotations of the class were not read completely. */
+  readonly unread?: boolean;
   /** The first segments of the qualified annotation names that proved the class-level `@Path` (see `RouteDecl.qualifiedHeads`). */
   readonly heads: readonly string[];
 }
 
 function jaxrsClass(imports: readonly ImportDecl[], annotations: readonly RouteAnnotation[]): JaxrsClass | undefined {
+  const unread = hasUnreadAnnotations(annotations);
   for (const annotation of annotations) {
     if (simpleName(annotation.name) !== "Path") continue;
     const evidence = jaxrsEvidence(imports, annotation.name);
     if (evidence === "foreign") continue;
     const { paths, dynamic } = literalPaths(pathArgument(annotation));
-    return { prefixes: paths.length === 0 ? [""] : paths, verified: evidence === "verified", blocked: dynamic, heads: headsOf([], annotation.name, evidence) };
+    return { prefixes: paths.length === 0 ? [""] : paths, verified: evidence === "verified", blocked: dynamic || unread, ...(unread ? { unread } : {}), heads: headsOf([], annotation.name, evidence) };
   }
   return undefined;
 }
@@ -61,6 +65,11 @@ function jaxrsRoutes(
   const routes: RouteDecl[] = [];
   const warnings: string[] = [];
   const handler = member.symbol.qualifiedName;
+  // A path or a verb that was not read may change the ones that were: the member has no route.
+  if (hasUnreadAnnotations(member.annotations)) {
+    warnings.push(`the annotations of ${handler} were not read completely, so its routes were not emitted`);
+    return { routes, warnings };
+  }
   const verbs: { readonly verb: string; readonly annotation: RouteAnnotation; readonly verified: boolean; readonly evidence: AnnotationEvidence }[] = [];
   let methodPath: RouteAnnotation | undefined;
   for (const annotation of member.annotations) {
@@ -74,7 +83,11 @@ function jaxrsRoutes(
   }
   if (verbs.length === 0) return { routes, warnings };
   if (resource.blocked) {
-    warnings.push(`the class-level path of ${handler} is not a string literal, so its routes were not emitted`);
+    warnings.push(
+      resource.unread === true
+        ? `the annotations of the class that holds ${handler} were not read completely, so its routes were not emitted`
+        : `the class-level path of ${handler} is not a string literal, so its routes were not emitted`,
+    );
     return { routes, warnings };
   }
   const own = methodPath === undefined ? { paths: [""], dynamic: false } : literalPaths(pathArgument(methodPath));

@@ -64,42 +64,80 @@ export function eachChild(cursor: TreeCursorLike, visit: (cursor: TreeCursorLike
   }
 }
 
-/** Value of a PHP escape sequence inside a string literal, for the sequences that can occur in a path. */
-function unescape(text: string): string {
-  switch (text) {
-    case "\\'":
-      return "'";
-    case '\\"':
-      return '"';
-    case "\\\\":
-      return "\\";
-    case "\\$":
-      return "$";
-    default:
-      return text;
+/** The escape sequences of a double-quoted string that stand for one fixed character (PHP manual, Language reference, Types, Strings, Double quoted). */
+const DOUBLE_QUOTED_ESCAPES: Readonly<Record<string, string>> = {
+  "\\n": "\n",
+  "\\r": "\r",
+  "\\t": "\t",
+  "\\v": "\u000b",
+  "\\e": "\u001b",
+  "\\f": "\u000c",
+  "\\\\": "\\",
+  "\\$": "$",
+  '\\"': '"',
+};
+
+/** The largest code point that `\u{...}` accepts (PHP manual: a larger one is a parse error). */
+const MAX_CODE_POINT = 0x10ffff;
+
+/**
+ * The value of one escape sequence of a double-quoted string, or `undefined` when its value is not one character of the text: a byte of 0x80 or more (`\xE9`, `\351`) is a part of a
+ * UTF-8 sequence that only the neighbouring bytes complete, a NUL byte ends no path, and a code point that is no scalar value (a surrogate, or past U+10FFFF) is no text.
+ */
+function doubleQuotedEscape(text: string): string | undefined {
+  const fixed = DOUBLE_QUOTED_ESCAPES[text];
+  if (fixed !== undefined) return fixed;
+  const octal = /^\\([0-7]{1,3})$/u.exec(text);
+  const hex = /^\\x([0-9A-Fa-f]{1,2})$/u.exec(text);
+  if (octal !== null || hex !== null) {
+    // An octal escape that is larger than \377 wraps to one byte (PHP manual: `"\400" === "\000"`).
+    const byte = octal !== null ? Number.parseInt(octal[1] as string, 8) & 0xff : Number.parseInt((hex as RegExpExecArray)[1] as string, 16);
+    return byte === 0 || byte >= 0x80 ? undefined : String.fromCharCode(byte);
   }
+  const unicode = /^\\u\{([0-9A-Fa-f]{1,8})\}$/u.exec(text);
+  if (unicode !== null) {
+    const point = Number.parseInt(unicode[1] as string, 16);
+    return point === 0 || point > MAX_CODE_POINT || (point >= 0xd800 && point <= 0xdfff) ? undefined : String.fromCodePoint(point);
+  }
+  return undefined;
 }
+
+/** The value of one escape sequence of a single-quoted string: only `\'` and `\\` are escapes there (PHP manual, Strings, Single quoted); any other backslash is itself. */
+function singleQuotedEscape(text: string): string | undefined {
+  return text === "\\'" ? "'" : text === "\\\\" ? "\\" : undefined;
+}
+
+/** A C0 control character or DEL. */
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/u;
 
 /** Longest literal read from source (a route path or an include path). */
 const MAX_LITERAL_PARTS = 64;
 
 /**
- * The value of a string literal without interpolation, or `undefined` for anything else (a variable,
- * a concatenation, a string with `$name` or `{$expr}` parts, a very long literal).
+ * The value of a string literal without interpolation, or `undefined` for anything else (a variable, a concatenation, a string with `$name` or `{$expr}` parts, a very long literal,
+ * an escape sequence that is not decoded). Every escape of the PHP manual is decoded (`\n \r \t \v \e \f \\ \$ \"`, octal `\[0-7]{1,3}`, `\xH{1,2}`, `\u{H+}`); one whose value is
+ * not a character of the text (a byte of 0x80 or more, NUL) makes the value unknown, never the written text: `"pre\x66ix"` is `prefix`. A backslash that starts no escape stays
+ * (`"\{"`, `'\n'`): the parser leaves it in the text of the literal.
  */
 export function literalString(node: TreeNodeLike | null | undefined): string | undefined {
   if (node === null || node === undefined) return undefined;
   if (node.type !== "string" && node.type !== "encapsed_string") return undefined;
   if (node.namedChildCount > MAX_LITERAL_PARTS) return undefined;
+  // `'...'` (and `b'...'`) has the escapes of a single-quoted string, anything else the ones of a double-quoted string.
+  const single = /^[bB]?'/u.test(node.text);
   let value = "";
   for (let index = 0; index < node.namedChildCount; index += 1) {
     const part = node.namedChild(index);
     if (part === null) continue;
     if (part.type === "string_content") value += part.text;
-    else if (part.type === "escape_sequence") value += unescape(part.text);
-    else return undefined;
+    else if (part.type === "escape_sequence") {
+      const decoded = single ? singleQuotedEscape(part.text) : doubleQuotedEscape(part.text);
+      if (decoded === undefined) return undefined;
+      value += decoded;
+    } else return undefined;
   }
-  return value;
+  // A control character is no character of a name or a path (the graph drops it, which would make two different literals one name): the value is unknown.
+  return CONTROL_CHARACTER.test(value) ? undefined : value;
 }
 
 /** True for the PHP names that stand for the class itself or its parent in type and call positions. */

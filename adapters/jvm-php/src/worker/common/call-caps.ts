@@ -18,7 +18,7 @@ import { FieldDoubts } from "./field-doubts.js";
 import { entryKey, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** Why a target that the search found is not proven: a `Doubt` of the lookup, or something that may bind the call first and is not a graph node. */
-export type Bound = Doubt | "unseen" | "extension" | "implicit" | "local" | "localExtension" | "valueReceiver" | "callShape" | "anonymousType" | "invoke" | "conditional" | "property" | "receiver" | "internal" | "sourceSet" | "typeName" | "thisObject" | "fieldReceiver";
+export type Bound = Doubt | "unseen" | "extension" | "implicit" | "local" | "localExtension" | "valueReceiver" | "callShape" | "anonymousType" | "invoke" | "conditional" | "property" | "receiver" | "internal" | "sourceSet" | "typeName" | "classifier" | "thisObject" | "fieldReceiver";
 
 /** The outcome of resolving one call site. */
 export type Target =

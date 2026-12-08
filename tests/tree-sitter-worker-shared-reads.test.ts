@@ -242,8 +242,8 @@ function findNode(source: ts.SourceFile, position: number): ts.Node {
 
 const PAYS: Record<How, (text: string, reader: Reader) => boolean> = {
   charged: (text) => text.includes("budget.charge("),
-  // A memo is written: `remember(`, or a `get` or `has` followed by a `set` of the same map. A word (`memo`, `MAX_PROPERTY_MEMO`) is no memo.
-  memoized: (text) => /remember\(|\.(?:has|get)\([^)]*\)[\s\S]*\.set\(/.test(text),
+  // A memo is written: `remember(`, or a `get` or `has` followed by a `set` of the same map (the receiver of the `set` is the one of the `get`: a back-reference). A word (`memo`, `MAX_PROPERTY_MEMO`) is no memo.
+  memoized: (text) => /remember\(|(\b[\w.]+)\.(?:has|get)\([^)]*\)[\s\S]*\1\.set\(/.test(text),
   delegated: (text, reader) => text.includes(reader.through ?? "\u0000"),
   output: (text) => text.includes("isStopped"),
   // The walk is the outer loop of a request: it ends when the one that asked for it says so (`visit` returns false, `shouldStop()` is true), so it costs the calls it was asked to make.
@@ -394,6 +394,8 @@ describe("the guards read code, not comments, and the files of the request are a
     expect(PAYS.memoized(textOf("const limit = MAX_PROPERTY_MEMO;\nfor (const file of this.index.files) {}"), MEMOIZED)).toBe(false);
     expect(PAYS.memoized(textOf("const cached = this.answers.get(key);\nif (cached !== undefined) return cached;\nthis.answers.set(key, 1);"), MEMOIZED)).toBe(true);
     expect(PAYS.memoized(textOf("return remember(key, () => 1);"), MEMOIZED)).toBe(true);
+    // The map that is read and the map that is written are one: a `get` of an option map and a `set` of another map is no memo of a walk.
+    expect(PAYS.memoized(textOf("const mode = this.settings.get(\"x\");\nfor (const file of this.index.files) {}\nresult.set(key, 1);"), MEMOIZED)).toBe(false);
   });
 
   it("a charge in code pays, and the request-sized list `index.files` is a read of its own collection (this.files() is not)", () => {

@@ -11,6 +11,9 @@ import type { Hierarchy } from "./hierarchy.js";
 import { QUALIFIED_HEAD_REASON, routeWithHeads } from "./qualified-heads.js";
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
+/** Why the routes of an unreadable file are not emitted. */
+const UNREADABLE_ROUTES_REASON = "a part of the file could not be read completely, so the path or the verb of a route may have been misread";
+
 function endpointName(route: RouteDecl): { readonly name: string; readonly path: string } {
   const path = boundedQualifiedName(route.path.startsWith("/") ? route.path : `/${route.path}`);
   return { name: `${route.verb} ${path}`, path };
@@ -47,7 +50,12 @@ function findHandler(
 export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: ResponseBuilder): void {
   for (const file of index.files) {
     if (builder.isStopped) return;
-    for (const written of file.routes) {
+    // A file with an unread part may have misread the path, the verb or the prefix of any of its routes: unknown is not a value, so such a route is not emitted (the treatment of a
+    // route whose argument is not a literal, `spring-routes.ts`). The reader that knows which input it did not read has already skipped that route, or capped it with a doubt of its
+    // own (`RouteDecl.doubt`: a route whose verbs were not read is `heuristic`, and stays so); this is the backstop for every other route of the file.
+    const routes = file.unreadable === true ? file.routes.filter((route) => route.doubt !== undefined) : file.routes;
+    if (routes.length < file.routes.length) builder.addWarning(`${file.path}: ${String(file.routes.length - routes.length)} route(s) were not emitted: ${UNREADABLE_ROUTES_REASON}`);
+    for (const written of routes) {
       const route = routeWithHeads(index, file, written);
       const { name, path } = endpointName(route);
       builder.addNode({

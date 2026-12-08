@@ -4,9 +4,9 @@
  * path or an HTTP method; all other annotations keep just their name.
  */
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
-import { codeKids, scanKids, scanLedger } from "../extras.js";
+import { scanKids, scanLedger } from "../extras.js";
 import { compactText, eachChild, scopedName } from "./syntax.js";
-import type { AnnotationItem, RouteAnnotation } from "./spring-routes.js";
+import { UNREAD_ANNOTATION, type AnnotationItem, type RouteAnnotation } from "./spring-routes.js";
 
 /** Annotations whose arguments are read: Spring mappings and JAX-RS `@Path`. */
 const ARGUMENT_ANNOTATIONS: ReadonlySet<string> = new Set([
@@ -55,10 +55,15 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
       return text === undefined ? DYNAMIC : [{ kind: "name", value: text }];
     }
     case "element_value_array_initializer": {
-      const children = depth > MAX_ARRAY_DEPTH ? [] : codeKids(node, MAX_ARGUMENT_ENTRIES * 2 + 1);
-      if (depth > MAX_ARRAY_DEPTH || children.length > MAX_ARGUMENT_ENTRIES * 2) return DYNAMIC;
+      if (depth > MAX_ARRAY_DEPTH) return DYNAMIC;
+      // A list that was read only in part (more items than are kept, or a scan that ended in a flood of comments) is unknown: it is not a shorter list.
+      const scan = scanKids(node, MAX_ARGUMENT_ENTRIES * 2 + 1);
+      if (!scan.complete || scan.kids.length > MAX_ARGUMENT_ENTRIES * 2) {
+        scanLedger.unreadScans += 1;
+        return DYNAMIC;
+      }
       const items: AnnotationItem[] = [];
-      for (const child of children) {
+      for (const child of scan.kids) {
         if (!child.isNamed) continue;
         items.push(...itemsOf(child, depth + 1));
       }
@@ -111,6 +116,7 @@ export function readAnnotation(node: TreeNodeLike): RouteAnnotation | undefined 
 export function annotationsOf(cursor: TreeCursorLike): RouteAnnotation[] {
   const found: RouteAnnotation[] = [];
   let overflow = false;
+  let unnamed = false;
   const take = (child: TreeCursorLike): boolean => {
     if (child.nodeType !== "marker_annotation" && child.nodeType !== "annotation") return true;
     if (found.length >= MAX_ANNOTATIONS) {
@@ -120,7 +126,9 @@ export function annotationsOf(cursor: TreeCursorLike): RouteAnnotation[] {
       return false;
     }
     const annotation = readAnnotation(child.currentNode);
+    // An annotation whose name cannot be read (too long, or not a name) is an annotation that was not read, not an absent one.
     if (annotation !== undefined) found.push(annotation);
+    else unnamed = true;
     return true;
   };
   eachChild(cursor, (child) => {
@@ -130,5 +138,7 @@ export function annotationsOf(cursor: TreeCursorLike): RouteAnnotation[] {
     }
     return take(child);
   });
+  // The annotations past the cap are not absent: the list ends with the marker of an unread part (see `UNREAD_ANNOTATION`).
+  if (overflow || unnamed) found.push({ name: UNREAD_ANNOTATION, arguments: NO_ARGUMENTS, line: 0, endLine: 0 });
   return found;
 }

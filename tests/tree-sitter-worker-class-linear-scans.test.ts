@@ -19,6 +19,9 @@ const MAX_RATIO = 9;
 /** The shortest time that is measured (a time below it is the timer, not the scan). */
 const FLOOR_MS = 3;
 
+/** The shortest time of a whole request that is measured: a request has a fixed cost (the parse of a small file, the response), and a collection pause is about as long as the scan. */
+const REQUEST_FLOOR_MS = 40;
+
 function best(work: () => void, runs = 3): number {
   let low = Number.POSITIVE_INFINITY;
   for (let run = 0; run < runs; run += 1) {
@@ -46,13 +49,24 @@ describe("the unicode escape scan reads a run of backslashes once", () => {
     expect(t4, `n=${small}: ${t1.toFixed(1)} ms, 4n: ${t4.toFixed(1)} ms`).toBeLessThanOrEqual(MAX_RATIO * Math.max(t1, FLOOR_MS));
   });
 
-  it("a request with a string of 320 000 backslashes is answered at once, and the file is read (the run is no escape, the other one is harmless)", async () => {
-    const started = performance.now();
-    const response = await analyzeJava([{ path: "p/C.java", content: `package p;\nclass C {\n  String s = "${"\\".repeat(320_000)}x";\n  String t = "\\u0041";\n  void f() { }\n  void g() { f(); }\n}\n` }]);
-    const elapsed = performance.now() - started;
-    expect(elapsed).toBeLessThan(5_000);
-    expect(response.edges.filter((edge) => edge.kind === "CALLS").map((edge) => edge.resolution)).toEqual(["verified"]);
-  }, 60_000);
+  it("a request with a string of 320 000 backslashes costs about four times the one with 80 000, and the file is read (the run is no escape, the other one is harmless)", async () => {
+    const request = (run: number): string => `package p;\nclass C {\n  String s = "${"\\".repeat(run)}x";\n  String t = "\\u0041";\n  void f() { }\n  void g() { f(); }\n}\n`;
+    const timed = async (run: number): Promise<number> => {
+      let low = Number.POSITIVE_INFINITY;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const started = performance.now();
+        const response = await analyzeJava([{ path: "p/C.java", content: request(run) }]);
+        low = Math.min(low, performance.now() - started);
+        expect(response.edges.filter((edge) => edge.kind === "CALLS").map((edge) => edge.resolution)).toEqual(["verified"]);
+      }
+      return low;
+    };
+    await timed(1_000);
+    const small = await timed(80_000);
+    const large = await timed(320_000);
+    // The bound is read from the same run: the request of four times the size, against the request of one fourth, with the floor of a time that is the timer and the fixed cost of a request.
+    expect(large, `n=80000: ${small.toFixed(1)} ms, 4n: ${large.toFixed(1)} ms`).toBeLessThanOrEqual(MAX_RATIO * Math.max(small, REQUEST_FLOOR_MS));
+  }, 120_000);
 });
 
 describe("the head of a qualified annotation name is looked up once for each distinct head of a file", () => {

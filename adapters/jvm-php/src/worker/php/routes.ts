@@ -12,6 +12,13 @@
  * and arrow functions (an Endpoint without a handler); `prefix('p')` and `Route::group(['prefix' =>
  * 'p'], ...)` groups, nested groups added up. Not supported: `match`, `view`, `redirect`,
  * `fallback`, `resource`, groups loaded from other files, routes built in loops.
+ *
+ * What changes the path of a route, and how it is read. A modifier of a chain is `prefix` (read: `Illuminate\Routing\Route::prefix` rewrites the URI as
+ * `rtrim($prefix, '/') . '/' . ltrim($uri, '/')`, so a prefix written on the route is outside the one of its group), `controller` (read), or one of the modifiers that change
+ * neither path, verb nor handler (`NEUTRAL_MODIFIERS`). Any other call in a chain (`setUri`, `uses`, a macro, a method of a class that is not the router) may change them: the
+ * path is unknown, the route is not emitted, with a warning. The chain is read both ways from the verb: below it (`Route::prefix('a')->get(...)`) and above it
+ * (`Route::get(...)->prefix('a')`). A group that is not reached through the facade (`$router->group(...)`, `app('router')->prefix('v2')->group(...)`) has a prefix that is not known:
+ * the routes inside it are skipped, never placed at the outer path.
  */
 import { boundedName, boundedQualifiedName } from "../names.js";
 import type { RouteDecl, RouteHandler, TreeCursorLike, TreeNodeLike } from "../types.js";
@@ -31,6 +38,33 @@ const VERBS: ReadonlyMap<string, string> = new Map([
   ["any", "ANY"],
 ]);
 const MAX_CHAIN = 32;
+/**
+ * The calls of a route chain that change neither the path, the verb nor the handler of the route (the Laravel 11 router: `Illuminate\Routing\Route`, `RouteRegistrar`). Names are
+ * lower-cased (a PHP method name is not case-sensitive).
+ */
+const NEUTRAL_MODIFIERS: ReadonlySet<string> = new Set([
+  "name",
+  "as",
+  "middleware",
+  "withoutmiddleware",
+  "where",
+  "wherenumber",
+  "wherealpha",
+  "wherealphanumeric",
+  "whereuuid",
+  "whereulid",
+  "wherein",
+  "domain",
+  "can",
+  "scopebindings",
+  "withoutscopedbindings",
+  "withtrashed",
+  "withouttrashed",
+  "missing",
+  "defaults",
+  "withoutbindings",
+  "block",
+]);
 /** Elements of a group array that are read (`['prefix' => ..., 'middleware' => ...]`); a longer array is unknown (`arrayPrefix`). */
 const MAX_ARRAY_ELEMENTS = 64;
 
@@ -58,7 +92,7 @@ function facadeClassification(state: PhpState, scope: TreeNodeLike): "verified" 
   return written === "\\Route" ? "heuristic" : undefined;
 }
 
-function readChain(state: PhpState, top: TreeNodeLike): Chain | undefined {
+function readChain(state: PhpState, top: TreeNodeLike, quiet = false): Chain | undefined {
   const members: TreeNodeLike[] = [];
   let current: TreeNodeLike | null = top;
   for (let hops = 0; current !== null && hops <= MAX_CHAIN; hops += 1) {
@@ -72,7 +106,7 @@ function readChain(state: PhpState, top: TreeNodeLike): Chain | undefined {
     current = current.childForFieldName("object");
   }
   // A chain that goes on past the links that are followed may start at the facade: the route is not read, and that is said (never a route that is silently absent).
-  if (current !== null) warn(state, `line ${top.startPosition.row + 1}: a call chain of more than ${MAX_CHAIN} links was not followed to its start, so a route in it was not read`);
+  if (current !== null && !quiet) warn(state, `line ${top.startPosition.row + 1}: a call chain of more than ${MAX_CHAIN} links was not followed to its start, so a route in it was not read`);
   return undefined;
 }
 
@@ -115,6 +149,9 @@ function applyModifier(state: PhpState, call: TreeNodeLike, into: Modifiers): vo
     else into.prefix = joinPath([into.prefix, value]);
   } else if (name === "controller") {
     into.controller = classConstant(state, argument(call, 0)) ?? into.controller;
+  } else if (name === undefined || (!NEUTRAL_MODIFIERS.has(name) && !VERBS.has(name) && name !== "group")) {
+    // A call that may change the path or the handler and is not read: the route is not placed.
+    into.unknown = true;
   }
 }
 
@@ -174,12 +211,14 @@ function registerVerb(state: PhpState, node: TreeNodeLike, chain: Chain, verb: s
   const line = node.startPosition.row + 1;
   const group = currentGroup(state);
   const own = modifiersOf(state, chain);
+  const above = state.aboveVerbs.get(nodeKey(node));
+  state.aboveVerbs.delete(nodeKey(node));
   const path = literalString(argument(node, 0));
   if (path === undefined) {
     warn(state, `line ${line}: route path is not a string literal; the route was skipped`);
     return;
   }
-  if (group?.unknownPrefix === true || own.unknown) {
+  if (group?.unknownPrefix === true || own.unknown || above?.unknown === true) {
     warn(state, `line ${line}: a route prefix is not a string literal; the route was skipped`);
     return;
   }
@@ -190,7 +229,7 @@ function registerVerb(state: PhpState, node: TreeNodeLike, chain: Chain, verb: s
   }
   const route: RouteDecl = {
     verb,
-    path: joinPath([group?.prefix ?? "", own.prefix, path]),
+    path: joinPath([...(above?.prefixes ?? []), group?.prefix ?? "", own.prefix, path]),
     ...(handler.kind === "handler" ? { handler: handler.handler } : {}),
     framework: "laravel",
     classification: chain.classification,
@@ -253,15 +292,65 @@ function enterGroup(state: PhpState, node: TreeNodeLike, chain: Chain, depth: nu
   state.leaves.push({ depth, run: () => void state.groups.pop() });
 }
 
+/** The key of a call node among the calls of a file. */
+function nodeKey(node: TreeNodeLike): string {
+  return `${String(node.startIndex)}:${String(node.endIndex)}`;
+}
+
+/**
+ * A member call above a route verb (`Route::get('/u', ...)->prefix('api')`): the verb call is found below it, and what the call changes is kept for the verb (see `registerVerb`).
+ * The outer call is entered before the verb call is, so the modifiers arrive outermost first, which is the order of the prefixes in the path (the last `prefix` applied comes first).
+ */
+function noteAboveVerb(state: PhpState, node: TreeNodeLike): void {
+  // Quiet: the chain is read from every call above the verb, and the verb itself says when its chain is too long.
+  const top = readChain(state, node, true);
+  if (top === undefined) return;
+  // The verb is the lowest call of the chain that has a verb name; the calls above it are the modifiers of the route.
+  const calls = [...top.members, top.root];
+  let verbAt = -1;
+  for (let index = 0; index < calls.length; index += 1) {
+    const name = methodName(calls[index] as TreeNodeLike);
+    if (name !== undefined && VERBS.has(name)) {
+      verbAt = index;
+      break;
+    }
+  }
+  // Only the call right above the verb notes it: every call above the verb is entered, and each one is a modifier of that verb.
+  if (verbAt < 1) return;
+  const verb = calls[verbAt] as TreeNodeLike;
+  const key = nodeKey(verb);
+  let above = state.aboveVerbs.get(key);
+  if (above === undefined) state.aboveVerbs.set(key, (above = { prefixes: [], unknown: false }));
+  // Only the topmost call of the chain is `node` for itself; a call between is noted when it is entered, so this call notes its own modifier only.
+  const own: Modifiers = { prefix: "", unknown: false, controller: undefined };
+  applyModifier(state, node, own);
+  if (own.unknown) above.unknown = true;
+  else if (own.prefix !== "") above.prefixes.push(own.prefix);
+}
+
 /** Called for every static and instance call: registers a Laravel route or opens a route group. */
 export function enterRoute(state: PhpState, cursor: TreeCursorLike, depth: number): void {
   const node = cursor.currentNode;
   const name = methodName(node);
   if (name === undefined) return;
   const verb = VERBS.get(name);
-  if (verb === undefined && name !== "group") return;
+  if (verb === undefined && name !== "group") {
+    if (node.type !== "scoped_call_expression") noteAboveVerb(state, node);
+    return;
+  }
   const chain = readChain(state, node);
-  if (chain === undefined) return;
+  if (chain === undefined) {
+    // A `group` that is not reached through the facade (`$router->group(...)`, `app('router')->prefix('v2')->group(...)`): its prefix is not known, so the routes inside it are not placed.
+    if (verb === undefined && node.type !== "scoped_call_expression") enterUnknownGroup(state, node, depth);
+    return;
+  }
   if (verb !== undefined) registerVerb(state, node, chain, verb);
   else enterGroup(state, node, chain, depth);
+}
+
+function enterUnknownGroup(state: PhpState, node: TreeNodeLike, depth: number): void {
+  const parent = currentGroup(state);
+  if (parent?.unknownPrefix !== true) warn(state, `line ${node.startPosition.row + 1}: a route group that is not reached through the Route facade has a prefix that is not known; the routes inside were skipped`);
+  state.groups.push({ prefix: parent?.prefix ?? "", unknownPrefix: true, ...(parent?.controller === undefined ? {} : { controller: parent.controller }) });
+  state.leaves.push({ depth, run: () => void state.groups.pop() });
 }

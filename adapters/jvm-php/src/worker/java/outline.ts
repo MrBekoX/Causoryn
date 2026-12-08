@@ -9,6 +9,7 @@ import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
 import { headerDamaged } from "../common/damaged-headers.js";
 import { hasDangerousEscape } from "../common/java-escapes.js";
+import { hidesAfterLoneCarriageReturn } from "../comments.js";
 import { scanLedger } from "../extras.js";
 import { enterCall, qualifierOf, settleCalls } from "./calls.js";
 import {
@@ -137,7 +138,8 @@ export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: Walk
     (_cursor, depth) => leaveNode(state, depth),
   );
   // A unicode escape that may change a token makes the text the parser read another text than the one Java reads (JLS 3.3): the file is unreadable (see `common/java-escapes.ts`).
-  if (hasDangerousEscape(file.content)) scanLedger.unreadScans += 1;
+  // A lone CR ends a line comment for Java (JLS 3.4, 3.7) and not for the parser: what follows it on the line is code that the parser read as a comment (see `comments.ts`).
+  if (hasDangerousEscape(file.content) || hidesAfterLoneCarriageReturn(file.content, "java")) scanLedger.unreadScans += 1;
   // A walk cut by a budget leaves scopes open; closing them keeps the counted bodies.
   for (let depth = state.leaveAt.length - 1; depth >= 0; depth -= 1) leaveNode(state, depth);
 

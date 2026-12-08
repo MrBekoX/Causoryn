@@ -30,6 +30,18 @@ export interface RouteAnnotation {
   readonly endLine: number;
 }
 
+/**
+ * The name of the annotation that stands for the annotations of a declaration that were not read: an annotation list past the cap, or a modifier list that was cut by a flood of
+ * comments. It is the last entry of the list that was read. An annotation that was not read may be a mapping, so it is unknown, never absent: the class-level prefix and the verbs of
+ * a class with such a list are unknown, and a member with such a list has no route (a warning says so).
+ */
+export const UNREAD_ANNOTATION = "\u0000unread";
+
+/** True when the annotations of a declaration include the marker of an unread part. */
+export function hasUnreadAnnotations(annotations: readonly { readonly name: string }[]): boolean {
+  return annotations.some((annotation) => annotation.name === UNREAD_ANNOTATION);
+}
+
 /** What is known about the controller type that holds the routes. */
 export interface SpringTypeContext {
   readonly imports: readonly ImportDecl[];
@@ -37,8 +49,10 @@ export interface SpringTypeContext {
   readonly prefixes: readonly string[];
   /** True when the class-level annotations are imported from Spring. */
   readonly verified: boolean;
-  /** Set when a class-level path is not a literal: no member route can be computed. */
+  /** Set when a class-level path is not a literal, or the annotations of the class were not read completely: no member route can be computed. */
   readonly blocked: boolean;
+  /** True when `blocked` is because the annotation list of the class was not read completely (the class-level mapping may be unread). */
+  readonly unread?: boolean;
   /** The first segments of the qualified annotation names that proved the class-level annotations (see `RouteDecl.qualifiedHeads`). */
   readonly heads: readonly string[];
 }
@@ -179,6 +193,8 @@ export function springTypeContext(
   let prefixes: string[] = [""];
   let blocked = false;
   let heads: readonly string[] = [];
+  const unread = hasUnreadAnnotations(annotations);
+  if (unread) blocked = true;
   for (const annotation of annotations) {
     const simple = simpleName(annotation.name);
     const isStereotype = simple === "Controller";
@@ -193,7 +209,7 @@ export function springTypeContext(
     if (dynamic) blocked = true;
     if (paths.length > 0) prefixes = paths;
   }
-  return marked ? { imports, prefixes, verified, blocked, heads } : undefined;
+  return marked ? { imports, prefixes, verified, blocked, ...(unread ? { unread } : {}), heads } : undefined;
 }
 
 function verbsOf(annotation: RouteAnnotation): { readonly verbs: string[]; readonly dynamic: boolean } {
@@ -221,13 +237,22 @@ export function springMemberRoutes(
 ): SpringMemberRoutes {
   const routes: RouteDecl[] = [];
   const warnings: string[] = [];
+  // A mapping that was not read may change the path or the verbs of the ones that were: the member has no route.
+  if (hasUnreadAnnotations(annotations)) {
+    warnings.push(`the annotations of ${handler} were not read completely, so its routes were not emitted`);
+    return { routes, warnings };
+  }
   for (const annotation of annotations) {
     const simple = simpleName(annotation.name);
     if (simple !== "RequestMapping" && VERB_BY_ANNOTATION[simple] === undefined) continue;
     const evidence = annotationEvidence(context.imports, annotation.name, WEB);
     if (evidence === "foreign") continue;
     if (context.blocked) {
-      warnings.push(`the class-level path of ${handler} is not a string literal, so its routes were not emitted`);
+      warnings.push(
+        context.unread === true
+          ? `the annotations of the class that holds ${handler} were not read completely, so its routes were not emitted`
+          : `the class-level path of ${handler} is not a string literal, so its routes were not emitted`,
+      );
       continue;
     }
     const { paths, dynamic } = literalPaths(pathArgument(annotation));

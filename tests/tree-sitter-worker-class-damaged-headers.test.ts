@@ -136,7 +136,7 @@ describe("Java: a declaration whose header holds a type annotation before `...` 
   });
 });
 
-describe("PHP: a method whose header holds an error is not trusted (PHP 8.3 headers that tree-sitter-php 0.24 rejects: none of 38 forms tried; the row uses a syntax error)", () => {
+describe("PHP: a method whose header holds an error is not trusted (a syntax error, and a valid PHP 8.3 header that tree-sitter-php 0.24 rejects: a constructor promotion with `readonly` and no visibility)", () => {
   const FILE = (header: string): Record<string, string> => ({
     "C.php": `<?php\nnamespace App;\nfunction m($a, $b) { }\nclass C {\n  public function ${header} { }\n  public function r() { $this->m(1, 2); }\n}\n`,
   });
@@ -151,6 +151,24 @@ describe("PHP: a method whose header holds an error is not trusted (PHP 8.3 head
     const found = await lines(FILE("m($a $b)"));
     expect(found.filter((line) => line.endsWith("verified"))).toEqual([]);
   });
+
+  // `__construct(readonly int $x)` is valid PHP 8.3 (php -l: no syntax errors) and is an ERROR inside the parameters of tree-sitter-php 0.24: a real damaged header, not a syntax error of the test.
+  const PROMOTED = (header: string): Record<string, string> => ({
+    "C.php": `<?php\nnamespace App;\nclass B {\n  public function __construct() { }\n}\nclass C extends B {\n  public function __construct(${header}) { parent::__construct(); }\n}\nfunction make() { return new C(1); }\n`,
+  });
+  const calls = async (files: Record<string, string>, caller: string): Promise<string[]> =>
+    phpLines(await analyzePhp(Object.entries(files).map(([path, content]) => ({ path, content }))), "CALLS").filter((line) => line.startsWith(`${caller} ->`));
+
+  it("control: a promoted parameter with a visibility parses, and `new C(1)` is verified to the constructor", async () => {
+    expect(await calls(PROMOTED("public readonly int $x"), "App\\make")).toEqual(["App\\make -> App\\C.__construct verified"]);
+  });
+
+  for (const header of ["readonly int $x", "readonly public int $x", "readonly ?int $x = null"]) {
+    it(`a damaged constructor header (${header}): \`new C(1)\` is a call into it and is not verified (\`parent::__construct()\` in its body binds the constructor of B, which is read: it stays verified)`, async () => {
+      expect((await calls(PROMOTED(header), "App\\C.__construct")).filter((line) => line.endsWith("verified"))).toEqual(["App\\C.__construct -> App\\B.__construct verified"]);
+      expect((await calls(PROMOTED(header), "App\\make")).filter((line) => line.endsWith("verified"))).toEqual([]);
+    });
+  }
 });
 
 describe("Kotlin: a function type with a context parameter is an ERROR in tree-sitter-kotlin 1.1.0 (valid Kotlin 2.2; not checked with kotlinc), and nothing that follows it is trusted", () => {

@@ -6,7 +6,7 @@
  * produce no node, and their calls belong to the enclosing method (or to nothing, outside a method).
  */
 import type { AccessLevel, ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike, TypeVariableDecl } from "../types.js";
-import { codeKids, scanKids } from "../extras.js";
+import { codeKids, scanKids, scanLedger } from "../extras.js";
 import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
@@ -205,6 +205,8 @@ function typeVariablesOf(node: TreeNodeLike | null): { readonly list: TypeVariab
     }
     found.push({ name: written, bound });
   }
+  // A type variable that was not read shadows a type of its name in the whole declaration: what the names of the declaration stand for is unknown (the file is unreadable).
+  if (cut) scanLedger.unreadScans += 1;
   return { list: found, cut };
 }
 

@@ -6,7 +6,9 @@
  * with a lazy `[\s\S]*?` retries at each opener and costs `openers x length`). The nesting of strings and templates is an explicit stack of frames, never the JS call stack, so a flood of
  * openers costs memory in proportion to its length and cannot overflow.
  * - A block comment that is never closed runs to the end of the text, as tree-sitter reads it. A Kotlin block comment nests; a Java and a PHP one do not.
- * - A line comment (`//`, and `#` in PHP unless it opens an attribute, `#[`) ends before the line break.
+ * - A line comment (`//`, and `#` in PHP unless it opens an attribute, `#[`) ends before the first line terminator of the language: LF or CR in Java (JLS 3.4, 3.7) and Kotlin (the
+ *   grammar's `NL` is `'\n' | '\r' '\n'?`), and in PHP LF, CR or the closing tag `?>` (zend_language_scanner: a single-line comment ends at `\r`, `\n` or `?>`). The grammars of Java and Kotlin
+ *   read a lone CR as comment text (`lonely`): the text after it is code to the language and a comment to the parser, so the file is unreadable (`common/unreadable.ts`).
  * - A string is kept whole, so a comment marker inside it is text: `"..."` and `'...'`, the Kotlin raw string and the Java text block (`"""..."""`, many lines), and the PHP heredoc and
  *   nowdoc (`<<<ID` ... `ID`).
  * - A Kotlin string template is code inside a string: `${` in `"..."` and in `"""..."""` opens an expression that runs to its matching `}`, and that expression holds strings (with their
@@ -43,6 +45,8 @@ const LABEL_START = "[A-Za-z_\\u{80}-\\u{10ffff}]";
 const LABEL_REST = "[A-Za-z0-9_\\u{80}-\\u{10ffff}]*";
 const LABEL = `${LABEL_START}${LABEL_REST}`;
 const LABEL_CHARACTER = /[A-Za-z0-9_\u{80}-\u{10ffff}]/u;
+const LINE_END = /[\r\n]/gu;
+const PHP_LINE_END = /[\r\n]|\?>/gu;
 const HEREDOC_OPEN = new RegExp(`<<<[ \\t]*(?:'(${LABEL})'|"(${LABEL})"|(${LABEL}))\\r?\\n`, "uy");
 
 /** The end (exclusive) of the block comment that opens at `from`: the text's end when it is never closed. A Kotlin block comment nests: a comment opened inside one is closed before the outer one ends. */
@@ -82,8 +86,35 @@ function templateAt(text: string, at: number, language: CommentLanguage): number
   return language === "php" && text[at] === "{" && next === "$" ? 1 : 0;
 }
 
+/** The end of the line comment that opens at `at`: the first line terminator of the language (see the header), or the end of the text. */
+function lineCommentEnd(text: string, at: number, php: boolean): number {
+  const end = php ? PHP_LINE_END : LINE_END;
+  end.lastIndex = at;
+  const found = end.exec(text);
+  return found === null ? text.length : found.index;
+}
+
 /** The parts of `text`, in order. */
 export function piecesOf(text: string, language: CommentLanguage): Piece[] {
+  return lexText(text, language).pieces;
+}
+
+/**
+ * True when a line comment of the text ends at a CR that is not followed by LF, and something other than white space follows on the same line: the parsers of Java and Kotlin
+ * read a lone CR as comment text, so what stands after it is a comment to them and code to the language (JLS 3.4; Kotlin `NL`). The text is not read the way the language reads it.
+ */
+export function hidesAfterLoneCarriageReturn(text: string, language: CommentLanguage): boolean {
+  return language !== "php" && /\r(?!\n)/u.test(text) && lexText(text, language).lonely;
+}
+
+/** What the lexer made of a text: its pieces, and whether a line comment ends at a lone CR that has more than white space after it on the line. */
+interface Lexed {
+  readonly pieces: Piece[];
+  readonly lonely: boolean;
+}
+
+function lexText(text: string, language: CommentLanguage): Lexed {
+  let lonely = false;
   const pieces: Piece[] = [];
   const php = language === "php";
   const kotlin = language === "kotlin";
@@ -114,8 +145,8 @@ export function piecesOf(text: string, language: CommentLanguage): Piece[] {
         if (next === "*") {
           end = blockEnd(text, at, kotlin);
         } else {
-          const line = text.indexOf("\n", at);
-          end = line < 0 ? text.length : line;
+          end = lineCommentEnd(text, at, php);
+          if (text[end] === "\r" && text[end + 1] !== "\n" && /[^ \t\f\r\n]/u.test(text.slice(end + 1, lineCommentEnd(text, end + 1, false)))) lonely = true;
         }
         if (top === undefined) emit("comment", at, end);
         at = end;
@@ -175,7 +206,7 @@ export function piecesOf(text: string, language: CommentLanguage): Piece[] {
   }
   if (stack.length > 0) emit("string", stringFrom, text.length);
   else if (codeFrom < text.length) pieces.push({ kind: "code", from: codeFrom, to: text.length });
-  return pieces;
+  return { pieces, lonely };
 }
 
 /** The text of a node without the comments written inside it; each comment becomes one space. Strings are kept whole. */

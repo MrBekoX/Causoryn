@@ -6,6 +6,7 @@
  * `@Test` or a commented-out route produces no fact.
  */
 import { codeChild, codeChildCount, nthChild, scanLedger } from "../extras.js";
+import { hidesAfterLoneCarriageReturn } from "../comments.js";
 import { referenceKey } from "../names.js";
 import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, TreeNodeLike, WalkLimits } from "../types.js";
@@ -317,6 +318,8 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     },
   );
   state.closeAll();
+  // A lone CR is a newline that ends a line comment (Kotlin grammar: `NL`), and tree-sitter-kotlin reads it as comment text: the file is unreadable (see `comments.ts`).
+  if (hidesAfterLoneCarriageReturn(file.content, "kotlin")) scanLedger.unreadScans += 1;
   const warnings = [
     ...(damaged ? ["the file has syntax errors; declarations and calls in the damaged region may be missing"] : []),
     ...state.warnings,

@@ -3,7 +3,7 @@
  * annotations in the language-neutral `RouteAnnotation` shape. A path that is a constant, a template
  * or any other expression is read as `dynamic`, never guessed.
  */
-import type { AnnotationItem, RouteAnnotation } from "../java/spring-routes.js";
+import { UNREAD_ANNOTATION, type AnnotationItem, type RouteAnnotation } from "../java/spring-routes.js";
 import { nthChild, scanLedger } from "../extras.js";
 import { compactCode } from "../names.js";
 import type { TreeNodeLike } from "../types.js";
@@ -19,6 +19,8 @@ const ROUTE_ARGUMENTS: readonly string[] = ["value", "path", "method"];
 const MAX_NAME_SOURCE = 512;
 /** Longest string literal read as a path. */
 const MAX_LITERAL_SOURCE = 1_024;
+/** Most children of a string literal that are read: the parts of a literal of at most `MAX_LITERAL_SOURCE` characters. */
+const MAX_LITERAL_PARTS = 1_024;
 
 /** Annotations whose arguments are read: the Spring mappings. */
 const MAPPING_ANNOTATIONS: ReadonlySet<string> = new Set([
@@ -54,28 +56,76 @@ export function annotationsOf(declaration: TreeNodeLike): AnnotationInfo[] {
   const found: AnnotationInfo[] = [];
   // Every child of the list is read up to the children the reader keeps; a list that is longer has annotations that are not read, so they are not absent (see `markUnreadable`).
   const scan = kidsScan(modifiers, MAX_CHILDREN);
-  if (!scan.complete) scanLedger.unreadScans += 1;
+  let unread = !scan.complete;
+  if (unread) scanLedger.unreadScans += 1;
   for (const child of scan.kids) {
     if (child.type !== "annotation") continue;
     if (kidOfType(child, ["use_site_target"], 4) !== undefined) continue;
     const invocation = kidOfType(child, ["constructor_invocation"], 4);
     const typeNode = kidOfType(invocation ?? child, ["user_type"], 4);
     const name = typeNode === undefined ? undefined : dottedText(typeNode);
-    if (name === undefined) continue;
+    if (name === undefined) {
+      // An annotation whose name cannot be read is not absent: it may be a mapping.
+      unread = true;
+      continue;
+    }
     found.push({ name, node: child, args: invocation === undefined ? undefined : kidOfType(invocation, ["value_arguments"], 4) });
   }
+  // Annotations that were not read are unknown, never absent: the list ends with the marker of an unread part (see `UNREAD_ANNOTATION`).
+  if (unread) found.push({ name: UNREAD_ANNOTATION, node: modifiers, args: undefined });
   return found;
 }
 
-/** The text of a string literal without templates or escapes; `undefined` when it has either. */
+/** The escapes of a Kotlin string literal that stand for one character (specification, Lexical grammar, String literals: `\t \b \n \r \' \" \\ \$`). */
+const KOTLIN_ESCAPES: Readonly<Record<string, string>> = { t: "\t", b: "\b", n: "\n", r: "\r", "'": "'", '"': '"', "\\": "\\", $: "$" };
+
+/**
+ * The value of the body of a string literal as the language reads it, or `undefined` when a part of it is not a character that the reader knows: an escape that is not in the
+ * grammar (`\x66` is an error in Kotlin, never `f`), a `\uXXXX` that is no scalar value or is NUL, a `$` that may start a template. `\uXXXX` is decoded here from the written text,
+ * because the parser does not make an escape of it (tree-sitter-kotlin 1.1.0 leaves `\u` and the digits as text).
+ */
+function decodeBody(body: string): string | undefined {
+  let value = "";
+  for (let at = 0; at < body.length; at += 1) {
+    const char = body.charAt(at);
+    if (char === "$") return undefined;
+    if (char !== "\\") {
+      value += char;
+      continue;
+    }
+    const next = body.charAt(at + 1);
+    if (next === "u") {
+      const digits = body.slice(at + 2, at + 6);
+      if (!/^[0-9A-Fa-f]{4}$/u.test(digits)) return undefined;
+      const unit = Number.parseInt(digits, 16);
+      if (unit === 0) return undefined;
+      value += String.fromCharCode(unit);
+      at += 5;
+      continue;
+    }
+    const decoded = KOTLIN_ESCAPES[next];
+    if (decoded === undefined) return undefined;
+    value += decoded;
+    at += 1;
+  }
+  // A lone surrogate is no text (a pair written as two `\u` escapes is one character), and a control character is no character of a name or a path (the graph drops it, which would
+  // make two different literals one name): the value is unknown.
+  return /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]|[\u0000-\u001f\u007f]/u.test(value) ? undefined : value;
+}
+
+/**
+ * The text of a string literal, decoded by the escapes of the language; `undefined` when it has a template, or a part that it does not know (see `decodeBody`), or when the reader
+ * did not read all of its parts (a literal that has more children than are kept is unknown, never a prefix of itself).
+ */
 export function literalText(node: TreeNodeLike): string | undefined {
   if (node.type !== "string_literal" || node.endIndex - node.startIndex > MAX_LITERAL_SOURCE) return undefined;
-  let text = "";
-  for (const child of kids(node, 16)) {
-    if (child.type === "string_content") text += child.text;
-    else if (child.isNamed) return undefined;
+  const scan = kidsScan(node, MAX_LITERAL_PARTS);
+  if (!scan.complete) return undefined;
+  for (const child of scan.kids) {
+    if (child.isNamed && child.type !== "string_content" && child.type !== "escape_sequence") return undefined;
   }
-  return text.includes("$") ? undefined : text;
+  const text = node.text;
+  return text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? decodeBody(text.slice(1, -1)) : undefined;
 }
 
 function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
