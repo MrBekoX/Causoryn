@@ -77,6 +77,20 @@ export class MemberAccess {
     }
   }
 
+  /**
+   * True when whether `member` is a member of a type that code may call depends on the type searched (`start`), not only on the type that declares it and on the calling place: a
+   * private member (it is a member of its own type only), a package-access member and a static member of Java (a static method of an interface is not inherited). Every other
+   * declaration reaches all the types that have its owner in their graph or none, so the answer is shared by them (see `SharedVisible`).
+   */
+  startDependent(member: Declared): boolean {
+    return member.access === "private" || (this.index.settings.language === "java" && (member.access === "package" || member.isStatic === true));
+  }
+
+  /** The part of the calling place that decides the members every type reaches (`startDependent` ones left out): the module of the file for Kotlin (`internal`), nothing for the others. */
+  sharedContext(from: SymbolEntry | undefined): string {
+    return from !== undefined && this.index.settings.language === "kotlin" ? from.file.path : "";
+  }
+
   /** True when a top-level function may be called from `from`: a private one of Kotlin is visible in its file only, an internal one in its module. */
   functionVisible(entry: SymbolEntry, from: SymbolEntry | undefined): boolean {
     if (this.index.settings.language !== "kotlin" || from === undefined) return true;

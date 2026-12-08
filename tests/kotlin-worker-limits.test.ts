@@ -13,7 +13,7 @@ import { analyzeTreeSitterWorkspace, requestTimeoutMs } from "../adapters/jvm-ph
 import { MAX_CYCLOMATIC } from "../adapters/jvm-php/src/worker/limits.js";
 import { classWith, functionWith, generatedProject } from "./fixtures/kotlin/generated.js";
 import { KotlinSession, attributesOf, edgeLines, names, type KotlinResponse } from "./fixtures/kotlin/session.js";
-import { kotlinDeepReads, kotlinLocalClassReceivers, kotlinNamedObject, kotlinNestedExtends, kotlinNestedMembers } from "./fixtures/tree-sitter/budget-shapes.js";
+import { kotlinBuilders, kotlinDeepReads, kotlinLocalClassReceivers, kotlinNamedObject, kotlinNestedExtends, kotlinNestedMembers } from "./fixtures/tree-sitter/budget-shapes.js";
 import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
 import { expectAnswered, runShape } from "./fixtures/tree-sitter/shape-run.js";
 import { WORKER_DIST_DIR, requestLine, runWorkerProcess, type WorkerRun } from "./helpers/tree-sitter-worker-process.js";
@@ -376,5 +376,15 @@ describe("kotlin walks the input makes long: each shape is answered in 5 s throu
     const run = await runShape("kotlin", kotlinDeepReads(100, 4000), "deep-reads");
     expectAnswered(run);
     expect(run.calls.length).toBe(4000);
+  }, 120_000);
+});
+
+describe("kotlin thousands of classes that each declare and read a nested Builder", () => {
+  it("2,000 classes that each declare a nested Builder and read it: every call is proven, in 5 s at most", async () => {
+    const run = await runShape("kotlin", kotlinBuilders(2000), "builders-2000");
+    expectAnswered(run);
+    expect(run.response.status).toBe("ready");
+    expect(run.budgetDiagnostics).toBe(0);
+    expect(run.verified).toBeGreaterThanOrEqual(2 * 2000);
   }, 120_000);
 });

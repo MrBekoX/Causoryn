@@ -125,6 +125,42 @@ export function phpTraitGraph(wide: number, deep: number, subclasses: number, sh
   return [{ path: "src/a.php", content: `${lines.join(LF)}${LF}` }];
 }
 
+/** Java: `count` classes that each declare a nested `Builder` and read it (the shape of generated messages). */
+export function javaBuilders(count: number): ShapeFile[] {
+  return Array.from({ length: count }, (_unused, at) => ({
+    path: `p/C${String(at)}.java`,
+    content: `package p;${LF}public class C${String(at)} {${LF}  private C${String(at)}(Builder b) {}${LF}  public static Builder builder() { return new Builder(); }${LF}  public static class Builder {${LF}    public C${String(at)} build() { return new C${String(at)}(this); }${LF}  }${LF}}${LF}`,
+  }));
+}
+
+/** Java: `count` adapters that each declare a `ViewHolder` and read it. */
+export function javaViewHolders(count: number): ShapeFile[] {
+  return Array.from({ length: count }, (_unused, at) => ({
+    path: `p/Ad${String(at)}.java`,
+    content: `package p;${LF}class Ad${String(at)} {${LF}  static class ViewHolder { ViewHolder(Object v) {} void bind() {} }${LF}  ViewHolder create(Object v) { return new ViewHolder(v); }${LF}  void onBind(ViewHolder h) { h.bind(); }${LF}}${LF}`,
+  }));
+}
+
+/** Kotlin: `count` classes that each declare a nested `Builder` and read it. */
+export function kotlinBuilders(count: number): ShapeFile[] {
+  return Array.from({ length: count }, (_unused, at) => ({
+    path: `src/main/kotlin/p/C${String(at)}.kt`,
+    content: `package p${LF}class C${String(at)} private constructor(b: Builder) {${LF}    class Builder {${LF}        fun build(): C${String(at)} = C${String(at)}(this)${LF}    }${LF}    companion object {${LF}        fun builder(): Builder = Builder()${LF}    }${LF}}${LF}`,
+  }));
+}
+
+/** PHP: `wide` traits that each use `deep` traits, every trait and the class declare `m`, and `subclasses` classes extend the class and call it. */
+export function phpEveryTraitDeclares(wide: number, deep: number, subclasses: number): ShapeFile[] {
+  const lines = ["<?php"];
+  for (let at = 0; at < wide; at += 1) {
+    lines.push(`trait T${String(at)} { use ${Array.from({ length: deep }, (_unused, inner) => `U${String(at)}_${String(inner)}`).join(", ")}; public function m() {} }`);
+    for (let inner = 0; inner < deep; inner += 1) lines.push(`trait U${String(at)}_${String(inner)} { public function m() {} }`);
+  }
+  lines.push(`class B { use ${Array.from({ length: wide }, (_unused, at) => `T${String(at)}`).join(", ")}; public function m() {} }`);
+  for (let at = 0; at < subclasses; at += 1) lines.push(`class C${String(at)} extends B { public function g() { $this->m(); } }`);
+  return [{ path: "src/a.php", content: `${lines.join(LF)}${LF}` }];
+}
+
 /** PHP: a chain of `length` classes that each extend the one before, and a class at the end that calls a method of the first. */
 export function phpClassChain(length: number): ShapeFile[] {
   const classes = Array.from({ length }, (_unused, at) => `class C${String(at)}${at === 0 ? "" : ` extends C${String(at - 1)}`} { public function f${String(at)}() {} }`).join(LF);

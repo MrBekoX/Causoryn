@@ -169,7 +169,6 @@ export const PHP_SUPPORT: LanguageSupport = {
   routeDetection: "php-laravel-route-facade-and-symfony-route-attribute-pattern",
   unsupportedConstructs: [
     "reflection-and-dynamic-dispatch",
-    "magic-call-and-callstatic",
     "variable-function-and-method-names",
     "compact-extract-and-variable-variables",
     "dynamic-include-paths",

@@ -44,7 +44,7 @@ function embeddedLock(language: string): EmbeddedLock {
 }
 
 /** Analyzes `files` with the support of `language` in this process; returns the response and the steps of the work budget. */
-export async function measureWork(language: "java" | "kotlin" | "php", files: readonly ShapeFile[]): Promise<{ readonly response: BuiltResponse; readonly steps: number }> {
+export async function measureWork(language: "java" | "kotlin" | "php", files: readonly ShapeFile[], workLimit?: number): Promise<{ readonly response: BuiltResponse; readonly steps: number }> {
   const support = SUPPORTS[language];
   let runtime = runtimes.get(language);
   if (runtime === undefined) {
@@ -59,6 +59,7 @@ export async function measureWork(language: "java" | "kotlin" | "php", files: re
     limits: DEFAULT_LIMITS,
     analyzerVersion: ANALYZER_VERSION,
     maxResponseBytes: DEFAULT_LIMITS.maxResponseBytes,
+    ...(workLimit === undefined ? {} : { workLimit }),
     onWork: (taken) => {
       steps = taken;
     },

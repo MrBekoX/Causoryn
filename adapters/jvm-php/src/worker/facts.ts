@@ -217,6 +217,7 @@ export class ResponseBuilder {
   private warningsSuppressed = false;
   private factWarnings = 0;
   private stopSeen = false;
+  private edgeGuard: ((fact: EdgeFact) => EdgeFact) | undefined;
 
   constructor(private readonly options: BuilderOptions) {
     this.analyzerVersion = options.analyzerVersion ?? ANALYZER_VERSION;
@@ -284,8 +285,14 @@ export class ResponseBuilder {
     return this.nodes.has(refKey(ref));
   }
 
+  /** Installs the function every edge passes through before it is recorded (the resolvers use it to cap what a spent work budget left unproven). */
+  setEdgeGuard(guard: (fact: EdgeFact) => EdgeFact): void {
+    this.edgeGuard = guard;
+  }
+
   /** Adds an edge unless an endpoint was not admitted; merges evidence into an equal edge. */
-  addEdge(fact: EdgeFact): void {
+  addEdge(given: EdgeFact): void {
+    const fact = this.edgeGuard === undefined ? given : this.edgeGuard(given);
     const key = `${fact.kind}\u0001${refKey(fact.from)}\u0001${refKey(fact.to)}\u0001${fact.resolution}`;
     const evidence = evidenceOf(fact, this.options.analyzerId, this.analyzerVersion);
     const evidenceKey = canonical(evidence);

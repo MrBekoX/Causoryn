@@ -5,6 +5,7 @@
 import type { Ambiguity, EdgeFact, EdgeKind, NodeRef, Resolution } from "../facts.js";
 import { boundedName } from "../names.js";
 import type { OutlineFile } from "../types.js";
+import { BUDGET_REASON, type WorkBudget } from "./work-budget.js";
 
 /** Why a resolution is capped when the request is known to miss files. */
 export const INCOMPLETE_REASON = "the request is incomplete; a closer declaration may be in a file that was not analyzed";
@@ -108,6 +109,10 @@ export const HIDDEN_RECEIVER_REASON =
 export const THIS_OBJECT_REASON =
   "the code that makes the call runs with a $this that its declaration does not tell (a closure that can be rebound, a method of a trait, an anonymous class with a supertype outside the request), and PHP accepts a non-static method called with :: only when $this is an instance of the named class";
 
+/** Why a Java `TypeName.super.m()` call is capped: it is not checked against the class that holds it, and it does not reach the static methods of `TypeName` itself. */
+export const QUALIFIED_SUPER_REASON =
+  "a qualified super call (TypeName.super.m()) reaches a method of the superclass of the class TypeName, or of the interface TypeName (JLS 15.12.1); which one is not checked against the class that holds the call, and overriding and the choice among overloads are not modelled";
+
 /** Why a PHP call that no accessible method matches goes to a magic method. */
 export const MAGIC_REASON = "a magic __call/__callStatic may receive the call";
 
@@ -177,3 +182,20 @@ export const DOUBT_REASONS = {
   thisObject: THIS_OBJECT_REASON,
   unseen: UNSEEN_IMPORT_REASON,
 } as const;
+
+/**
+ * The guard the facts builder applies to every edge it records (see `ResponseBuilder.setEdgeGuard`): once the work budget is spent, an edge that would be `verified` is
+ * recorded as `heuristic` with the budget reason, whatever its kind, because the lookups that led to it may have been cut. The budget never recovers, so an edge computed
+ * after the cut is recorded after it too. A CONTAINS edge is a fact of the declarations and is not looked up.
+ */
+export function budgetGuard(budget: WorkBudget): (fact: EdgeFact) => EdgeFact {
+  return (fact) => {
+    if (!budget.spent || fact.resolution !== "verified" || fact.kind === "CONTAINS") return fact;
+    return {
+      ...fact,
+      resolution: "heuristic",
+      rationale: fact.rationale.replace(" (verified; ", " (heuristic; "),
+      ambiguity: { candidates: [boundedName(fact.to.qualifiedName)], reason: BUDGET_REASON },
+    };
+  };
+}

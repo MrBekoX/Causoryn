@@ -4,7 +4,7 @@
  * with a large graph (PHP: a class that uses hundreds of traits, each using more) cost one pointer list each, not a copy of the graph that is sorted and kept for each.
  *
  * Bounds: the memo holds at most `MAX_LEVEL_MEMOS` entries and `MAX_LEVEL_CELLS` cells (a cell is one reference to a type, or one key counted by its length); when either is
- * reached the whole memo is dropped, which costs the walk again and nothing else. Building one graph walks each type once and is cut at `MAX_HERITAGE_HOPS` hops.
+ * reached the whole memo is dropped, which costs the walk again and nothing else. Building one graph walks each type once and is cut at `MAX_HERITAGE_HOPS` hops; a level is sorted when a reader of the levels first asks for it, not when it is built.
  */
 import { MAX_HERITAGE_HOPS } from "../limits.js";
 import { compareEntries, sortSteps } from "./lookup-order.js";
@@ -37,6 +37,8 @@ export class SupertypeLevels {
   /** The graphs that were made by putting types in front of the graph of another type (see `ownLevels`): the type whose graph was built by its own walk, and the keys of the types put in front of it. */
   private derived = new Map<string, { readonly base: SymbolEntry; readonly via: readonly string[] }>();
   private cells = 0;
+  /** The levels that were put in order (see `ordered`). */
+  private readonly sorted = new WeakSet<SymbolEntry[]>();
 
   /** `insetOf` gives the supertypes in the request of a type; the walks pay their steps from `budget`, and one that finds it spent ends as if the hop cap had cut it. */
   constructor(
@@ -46,22 +48,37 @@ export class SupertypeLevels {
 
   /**
    * The types reachable from `start`, grouped by distance (at most `MAX_HERITAGE_HOPS` hops, each type once, so cycles end). Level 0 is `start` itself when `includeSelf`
-   * is true.
+   * is true. With `inOrder` false the levels are not sorted (see `ordered`): the caller asks which types are in the graph, or how many, not in which order.
    */
-  levels(start: SymbolEntry, includeSelf: boolean): SymbolEntry[][] {
+  levels(start: SymbolEntry, includeSelf: boolean, inOrder = true): SymbolEntry[][] {
     const memo = this.memoOf(start, includeSelf);
     const known = this.reachable.get(memo);
-    if (known !== undefined) return known;
+    if (known !== undefined) return inOrder ? this.ordered(known) : known;
     this.makeRoom();
     const shared = this.sharedParent(start);
     const levels = shared !== undefined ? (includeSelf ? [[start], ...shared.levels] : shared.levels) : this.computeLevels(start, includeSelf, memo);
     this.store(memo, levels, shared === undefined);
+    return inOrder ? this.ordered(levels) : levels;
+  }
+
+  /**
+   * Puts each level of `levels` in the order of `compareEntries`, once for each level (a level is sorted in place and shared by every graph that holds it). The levels are built
+   * unsorted, because a walk that only asks which types a graph holds (`members`, `contains`, `composition`) does not need the order, and sorting a level of thousands of types is
+   * most of what building it costs; a reader of the levels gets them in order, and pays the sort then.
+   */
+  private ordered(levels: SymbolEntry[][]): SymbolEntry[][] {
+    for (const level of levels) {
+      if (this.sorted.has(level)) continue;
+      this.budget.charge(sortSteps(level.length));
+      level.sort(compareEntries);
+      this.sorted.add(level);
+    }
     return levels;
   }
 
   /** True when the hop cap cut the supertype graph of `start`: a type at the last hop still had supertypes in the request. */
   isCut(start: SymbolEntry, includeSelf: boolean): boolean {
-    this.levels(start, includeSelf);
+    this.levels(start, includeSelf, false);
     return this.cut.has(this.memoOf(start, includeSelf));
   }
 
@@ -96,6 +113,30 @@ export class SupertypeLevels {
       bound += size;
     }
     return { parents: inset, largest, bound };
+  }
+
+  /**
+   * The types of the graph of `start` (itself when `includeSelf`), each once and in no order, made from the graphs of the supertypes it is composed of (see `composition`) without
+   * building and sorting the graph of `start` itself: a class that uses hundreds of traits asks for the types of its graph (not their distances) at the cost of their number. The
+   * steps are paid from the work budget; `spent` is true when it could not pay, and the types are then a part of the graph. `undefined` when the graph is not composed.
+   */
+  members(start: SymbolEntry, includeSelf: boolean): { readonly types: readonly SymbolEntry[]; readonly spent: boolean } | undefined {
+    const composed = this.composition(start);
+    if (composed === undefined) return undefined;
+    const seen = new Set<string>(includeSelf ? [entryKey(start)] : []);
+    const types: SymbolEntry[] = includeSelf ? [start] : [];
+    for (const parent of composed.parents) {
+      for (const level of this.ownLevels(parent)) {
+        if (!this.budget.charge(level.length)) return { types, spent: true };
+        for (const type of level) {
+          const key = entryKey(type);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          types.push(type);
+        }
+      }
+    }
+    return { types, spent: false };
   }
 
   /** The supertype whose levels `start` shares: the only supertype in the request of a type whose graph is composed (see `composition`). */
@@ -232,8 +273,6 @@ export class SupertypeLevels {
         this.cut.add(memo);
         break;
       }
-      this.budget.charge(sortSteps(next.length));
-      next.sort(compareEntries);
       levels.push(next);
       current = next;
     }

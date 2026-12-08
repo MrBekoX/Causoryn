@@ -89,7 +89,7 @@ function hasCutName(outline: OutlineFile): boolean {
     outline.symbols.some((symbol) => isCutName(symbol.qualifiedName) || isCutName(symbol.name) || (symbol.parent !== undefined && isCutName(symbol.parent)) || (symbol.namespace !== undefined && isCutName(symbol.namespace))) ||
     outline.imports.some((decl) => isCutName(decl.target) || (decl.member !== undefined && isCutName(decl.member)) || (decl.alias !== undefined && isCutName(decl.alias))) ||
     outline.heritage.some((decl) => isCutName(decl.owner) || isCutName(decl.target)) ||
-    outline.callSites.some((site) => isCutName(site.caller) || isCutName(site.name) || ((site.receiver.kind === "type" || site.receiver.kind === "typed") && isCutName(site.receiver.typeName))) ||
+    outline.callSites.some((site) => isCutName(site.caller) || isCutName(site.name) || ((site.receiver.kind === "type" || site.receiver.kind === "typed" || site.receiver.kind === "qualifiedSuper") && isCutName(site.receiver.typeName))) ||
     (outline.topLevelNames?.some(isCutName) ?? false) ||
     (outline.topLevelProperties?.some(isCutName) ?? false)
   );
@@ -123,7 +123,7 @@ function boundNames(outline: OutlineFile): OutlineFile {
       name: bound(site.name),
       text: bound(site.text),
       receiver:
-        site.receiver.kind === "type" || site.receiver.kind === "typed"
+        site.receiver.kind === "type" || site.receiver.kind === "typed" || site.receiver.kind === "qualifiedSuper"
           ? { kind: site.receiver.kind, typeName: bound(site.receiver.typeName) }
           : site.receiver,
     })),
@@ -169,6 +169,8 @@ export interface AnalyzeContext {
   readonly deadline?: DeadlineView;
   /** Told the steps of the work budget that the request took, once its facts are assembled (the tests pin the share of the budget that real code uses). */
   readonly onWork?: (steps: number) => void;
+  /** The steps the work budget of the request takes (the tests shorten it); defaults to `MAX_REQUEST_WORK`. */
+  readonly workLimit?: number;
   readonly log: (message: string) => void;
 }
 
@@ -374,7 +376,7 @@ export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext)
   }
   // A file the host withheld, the worker skipped or could not analyze is invisible: a resolution that rests on the absence of a closer declaration is not proven.
   const incomplete = request.incomplete === true || request.skipPaths.size > 0 || unanalyzed;
-  assembleFacts(outlines, { ...settingsOf(support), ...(incomplete ? { incomplete: true } : {}) }, builder, context.onWork);
+  assembleFacts(outlines, { ...settingsOf(support), ...(incomplete ? { incomplete: true } : {}), ...(context.workLimit === undefined ? {} : { workLimit: context.workLimit }) }, builder, context.onWork);
   if (builder.wasStopped) {
     for (const outline of outlines) {
       if (unfinished.has(outline.path) || !hasFacts(outline)) continue;

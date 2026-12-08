@@ -732,7 +732,6 @@ describe("php: determinism and declared capability", () => {
     expect(response.capabilities.routeDetection).toBe("php-laravel-route-facade-and-symfony-route-attribute-pattern");
     expect(response.unsupportedConstructs).toEqual([
       "reflection-and-dynamic-dispatch",
-      "magic-call-and-callstatic",
       "variable-function-and-method-names",
       "compact-extract-and-variable-variables",
       "dynamic-include-paths",

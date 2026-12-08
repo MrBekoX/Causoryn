@@ -30,8 +30,9 @@ import { IMPLICIT_MEMBERS, NO_MEMBERS, doubtOf, type Hierarchy, type MemberLooku
 import { ScopeCaps, boundByDoubt, boundByScope, type Bound, type Inset, type Target } from "./call-caps.js";
 import { unseenFunctionImport, unseenStarImport } from "./unseen-imports.js";
 import { KOTLIN_STATIC_MEMBERS, ReceiverScope, type Receiver } from "./receivers.js";
-import { sameSignature, universalMember } from "./overloads.js";
+import { recordMayUseImplicit, sameSignature, universalMember } from "./overloads.js";
 import { magicMethod } from "./php-magic.js";
+import { qualifiedSuperTarget } from "./qualified-super.js";
 import { NO_CONSTRUCTOR_REASON, judgeCall, judgeConstruct } from "./runtime-validity.js";
 import { Rivals } from "./rivals.js";
 import { Shadows } from "./shadows.js";
@@ -231,6 +232,8 @@ export class CallResolver {
       case "super":
         if (site.memberScope === "anonymous") return unresolved(site, ANONYMOUS_THIS);
         return this.resolveOwn(caller, site, site.receiver.kind === "self");
+      case "qualifiedSuper":
+        return qualifiedSuperTarget(this.index, this.hierarchy, caller, site, site.receiver.typeName);
       case "type":
         return this.resolveOnType(caller, site, site.receiver.typeName, "verified", "static call on a named type");
       case "typed":
@@ -355,16 +358,6 @@ export class CallResolver {
       const names = decl.parameterNames;
       if (site.named !== undefined && (names === undefined || site.named.some((name) => !names.includes(name)))) return true;
       return site.typeArguments !== undefined && (decl.typeParameters ?? decl.typeVariables?.length ?? 0) !== site.typeArguments;
-    });
-  }
-
-  /** Java: true when `type` is a record whose implicit canonical constructor takes `arity` arguments and none of the constructors `found` is the canonical one or a compact one. */
-  private recordMayUseImplicit(type: SymbolEntry, arity: number, found: Selection): boolean {
-    const canonical = type.symbol.canonicalConstructor;
-    if (this.index.settings.language !== "java" || canonical === undefined || (canonical.variadic === true ? arity < canonical.arity - 1 : canonical.arity !== arity)) return false;
-    return !found.first.some((entry) => {
-      const parameters = entry.symbol.parameters;
-      return entry.symbol.arity === undefined || (parameters !== undefined && parameters.length === canonical.parameters.length && parameters.every((text, at) => text === canonical.parameters[at]));
     });
   }
 
@@ -493,7 +486,7 @@ export class CallResolver {
       const found = constructors.matching;
       const target: Target = { kind: "inset", found, base: "verified", detail: "constructor of the named type", ...named };
       // A record that declares no canonical or compact constructor has the implicit one (JLS 8.10.4), which a call of its arity may reach instead of the declared ones.
-      const implicit = this.recordMayUseImplicit(type, site.arity, found);
+      const implicit = recordMayUseImplicit(this.index.settings.language, type, site.arity, found);
       // Kotlin: the companion object of the class may take the arguments through `invoke` where the constructor does not.
       const invoke = this.index.settings.language === "kotlin" && site.receiver.kind !== "self" && site.receiver.kind !== "super" && site.arity > 0 && this.values.companionMayInvoke(caller, type, site.arity);
       return capped(boundByDoubt(implicit ? "implicitDeclaration" : invoke ? "invoke" : inherited || constructors.reach.open ? doubtOf(constructors.reach) : undefined, target, candidateNames(found, [constructors.reach.visible])));

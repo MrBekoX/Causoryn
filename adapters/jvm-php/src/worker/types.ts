@@ -286,6 +286,8 @@ export type CallReceiver =
   | { readonly kind: "self" }
   /** `super.foo()`, `parent::foo()`. */
   | { readonly kind: "super" }
+  /** Java `TypeName.super.foo()` (JLS 15.12.1): the method of the superclass of the class `TypeName`, or of the superinterface `TypeName`; never a static method of `TypeName`. */
+  | { readonly kind: "qualifiedSuper"; readonly typeName: string }
   /** `TypeName.foo()` or `Type::foo()`: the receiver is a type name as written. */
   | { readonly kind: "type"; readonly typeName: string }
   /** A variable, field or parameter with an explicitly declared type, as written. */

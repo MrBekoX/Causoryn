@@ -3,7 +3,7 @@
  * JavaScript, with no parser. The emission order is the response budget priority: declarations and
  * CONTAINS, routes, CALLS and TESTS, then IMPORTS, INHERITS and IMPLEMENTS.
  */
-import { edgeFact } from "./common/edge-fact.js";
+import { budgetGuard, edgeFact } from "./common/edge-fact.js";
 import { Hierarchy } from "./common/hierarchy.js";
 import { emitHeritageEdges } from "./common/heritage-edges.js";
 import { emitImportEdges } from "./common/imports.js";
@@ -103,6 +103,7 @@ function emitDeclarations(index: SymbolIndex, builder: ResponseBuilder, accepted
  */
 export function assembleFacts(outlines: readonly OutlineFile[], settings: ResolverSettings, builder: ResponseBuilder, onWork?: (steps: number) => void): void {
   const index = new SymbolIndex(outlines, settings);
+  builder.setEdgeGuard(budgetGuard(index.budget));
   const hierarchy = new Hierarchy(index);
   const accepted = acceptTests(index, hierarchy, () => builder.isStopped);
   index.registerTests(accepted);

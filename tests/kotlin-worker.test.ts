@@ -49,7 +49,6 @@ describe("kotlin support registration", () => {
       "annotation-processors-and-generated-sources",
       "reflection-and-dynamic-dispatch",
       "calls-in-property-accessors-and-object-initializers",
-      "companion-member-calls-across-files",
     ]);
   });
 });

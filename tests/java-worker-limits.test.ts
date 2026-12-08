@@ -12,7 +12,7 @@ import { MAX_CYCLOMATIC } from "../adapters/jvm-php/src/worker/limits.js";
 import { annotatedWithImports, classWith, generatedProject, methodWith } from "./fixtures/java/generated.js";
 import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
 import { analyzeOne, cyclomatic, edges, names, runProductionWorker } from "./fixtures/java/harness.js";
-import { javaDeepReads, javaManyOwners, javaNestedLocalExtends, javaNestedMemberExtends } from "./fixtures/tree-sitter/budget-shapes.js";
+import { javaBuilders, javaDeepReads, javaManyOwners, javaNestedLocalExtends, javaNestedMemberExtends, javaViewHolders } from "./fixtures/tree-sitter/budget-shapes.js";
 import { expectAnswered, runShape } from "./fixtures/tree-sitter/shape-run.js";
 
 /** The V8 flags the host puts on the Java process. */
@@ -322,5 +322,24 @@ describe("java walks the input makes long: each shape is answered in 5 s through
   it.each([450, 5000])("%i nested member classes that each extend a class: no ADAPTER_INTERNAL status, the request is ready or partial", async (depth) => {
     const run = await runShape("java", javaNestedMemberExtends(depth), `member-extends-${String(depth)}`);
     expectAnswered(run);
+  }, 120_000);
+});
+
+describe("java thousands of classes that each declare and read a nested Builder or ViewHolder", () => {
+  // The walk that finds the nearest class that declares a member type of the name is shared by the classes of a chain: 2,000 generated messages (a `Builder` each) and 2,000 adapters
+  // (a `ViewHolder` each) use a small part of the work budget, keep every call proven and are answered in seconds.
+  it("2,000 classes that each declare a nested Builder and read it: every call is proven, in 5 s at most", async () => {
+    const run = await runShape("java", javaBuilders(2000), "builders-2000");
+    expectAnswered(run);
+    expect(run.response.status).toBe("ready");
+    expect(run.budgetDiagnostics).toBe(0);
+    expect(run.verified).toBe(2 * 2000);
+  }, 120_000);
+
+  it("2,000 adapters that each declare a ViewHolder and read it: every creation is proven, in 5 s at most", async () => {
+    const run = await runShape("java", javaViewHolders(2000), "viewholders-2000");
+    expectAnswered(run);
+    expect(run.budgetDiagnostics).toBe(0);
+    expect(run.verified).toBe(2000);
   }, 120_000);
 });

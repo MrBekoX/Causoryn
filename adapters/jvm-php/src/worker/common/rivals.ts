@@ -132,15 +132,7 @@ export class Rivals {
    * of the name counts.
    */
   private propertyCallable(caller: SymbolEntry, name: string, at: number | undefined, memberScope: CallSite["memberScope"]): boolean {
-    if (this.topLevelProperty(this.index.namespaceOf(caller), name)) return true;
-    const scope = this.index.scopeOf(caller.file.path, caller.symbol.block, at);
-    for (const decl of scope.callables.get(this.index.foldName(name)) ?? []) {
-      const cut = decl.target.lastIndexOf(this.index.settings.separator);
-      const holder = cut < 0 ? "" : decl.target.slice(0, cut);
-      if (this.topLevelProperty(holder, decl.target.slice(cut + 1))) return true;
-      if (this.index.lookupTypes(holder).some((type) => this.index.propertiesOf(name, type).length > 0)) return true;
-    }
-    if (scope.wildcards.some((decl) => this.topLevelProperty(decl.target, name) || this.index.lookupTypes(decl.target).some((type) => this.index.propertiesOf(name, type).length > 0))) return true;
+    if (this.topLevelValue(caller, name, at)) return true;
     // The receiver of a lambda is not read: any property or extension property of the name may be one of its members (`with(h) { Log.d(e) }`). Nor is the receiver of an
     // extension function on a type that is not declared in the request, which is an implicit receiver too.
     const { list, opaque, gap } = this.receivers.of(caller);
@@ -148,9 +140,25 @@ export class Rivals {
     return list.length > 0 && (this.shadows.propertyBinds(caller, name, list, list.length - 1) || this.shadows.extensionValueBinds(caller, name, list));
   }
 
-  /** True when a top-level property of the package of `caller` has the name: a value of the package binds before a classifier that a star import or a default import brings in. */
-  packageProperty(caller: SymbolEntry, name: string): boolean {
-    return this.topLevelProperty(this.index.namespaceOf(caller), name);
+  /**
+   * True when a property named `name` may be a value in scope of the code of `caller`, apart from the members of its implicit receivers: a top-level property of the package, of an
+   * explicit import (a top-level one, or one of an object imported by name) or of a star import. A value binds before a classifier of the same name at its level (Kotlin
+   * specification, Overload resolution: Callables and invoke convention; Scopes and identifiers), so a name written before a dot is that value, not the classifier, when this is true.
+   * The worker does not tell the package and the star imports apart, and caps in both. An explicit import of the name binds before the package and the star imports, so with
+   * `explicitFirst` (the name is a classifier) only the values that an explicit import brings in count when the file imports the name explicitly.
+   */
+  topLevelValue(caller: SymbolEntry, name: string, at: number | undefined, explicitFirst = false): boolean {
+    const scope = this.index.scopeOf(caller.file.path, caller.symbol.block, at);
+    const imported = scope.callables.get(this.index.foldName(name)) ?? [];
+    const closed = explicitFirst && (scope.explicit.get(this.index.foldName(name))?.length ?? 0) > 0;
+    if (!closed && this.topLevelProperty(this.index.namespaceOf(caller), name)) return true;
+    for (const decl of imported) {
+      const cut = decl.target.lastIndexOf(this.index.settings.separator);
+      const holder = cut < 0 ? "" : decl.target.slice(0, cut);
+      if (this.topLevelProperty(holder, decl.target.slice(cut + 1))) return true;
+      if (this.index.lookupTypes(holder).some((type) => this.index.propertiesOf(name, type).length > 0)) return true;
+    }
+    return !closed && scope.wildcards.some((decl) => this.topLevelProperty(decl.target, name) || this.index.lookupTypes(decl.target).some((type) => this.index.propertiesOf(name, type).length > 0));
   }
 
   private levels(caller: SymbolEntry, name: string, arity: number, at: number | undefined): Level[] {

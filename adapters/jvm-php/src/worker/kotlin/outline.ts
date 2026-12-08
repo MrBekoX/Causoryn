@@ -340,7 +340,6 @@ export const KOTLIN_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
   "annotation-processors-and-generated-sources",
   "reflection-and-dynamic-dispatch",
   "calls-in-property-accessors-and-object-initializers",
-  "companion-member-calls-across-files",
 ];
 
 /** The Kotlin language support of the tree-sitter worker. */

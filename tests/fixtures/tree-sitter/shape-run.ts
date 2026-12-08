@@ -15,8 +15,8 @@ export const LANGUAGE_FLAGS = {
   php: ["--max-semi-space-size=8"],
 } as const;
 
-/** The most seconds a shape may take (a shape either finishes its walks or stops on the work budget within this time). */
-export const SHAPE_SECONDS = 5;
+/** A portable backstop for the wall time of a shape on any CI runner (the walks are bounded by the work budget, which is counted, never timed); about 5 s on a developer machine. */
+export const SHAPE_SECONDS = 30;
 
 export interface ShapeResponse {
   readonly status: string;

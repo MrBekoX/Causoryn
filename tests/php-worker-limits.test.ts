@@ -12,7 +12,7 @@ import { BUDGET_DIAGNOSTIC } from "../adapters/jvm-php/src/worker/common/work-bu
 import { MAX_CYCLOMATIC, MAX_WALK_DEPTH } from "../adapters/jvm-php/src/worker/limits.js";
 import { NESTING_SHAPES, nestedSource, singleLineComment, singleLineExpression, smallSource } from "./fixtures/tree-sitter/hostile-corpus.js";
 import { buildGolden } from "./fixtures/php/golden.js";
-import { phpClassChain, phpNestedAnonymous, phpTraitChain, phpTraitGraph } from "./fixtures/tree-sitter/budget-shapes.js";
+import { phpClassChain, phpEveryTraitDeclares, phpNestedAnonymous, phpTraitChain, phpTraitGraph } from "./fixtures/tree-sitter/budget-shapes.js";
 import { expectAnswered, runShape } from "./fixtures/tree-sitter/shape-run.js";
 import { WORKER_DIST_DIR, requestLine, runWorkerProcess } from "./helpers/tree-sitter-worker-process.js";
 
@@ -538,5 +538,23 @@ describe("php walks the input makes long: each shape is answered in 5 s through 
   it.each([450, 5000])("%i anonymous classes nested, each extends a class: the request is ready or partial", async (depth) => {
     const run = await runShape("php", phpNestedAnonymous(depth), `anonymous-${String(depth)}`);
     expectAnswered(run);
+  }, 120_000);
+});
+
+describe("php every trait declares the method that thousands of subclasses call (331 KB and 656 KB)", () => {
+  // 256 traits that each use 16 or 32 traits, every one of them and the class declaring `m`, and thousands of subclasses that call `$this->m()`: the declarations of the name that the
+  // graph holds were collected again for every subclass (35 s and 115 s). They are kept once for the graph and each subclass adds its own, so the shape is answered in seconds. The
+  // larger shape takes about 3.4 s on the production command line started by hand and about twice that in this harness (parsing and emitting 12,000 declarations is most of it).
+  it.each([
+    [16, 2000, 20],
+    [32, 4000, 40],
+  ] as const)("256 traits of %i traits each, %i subclasses: every call is capped as several and none is left out, in %i s at most", async (deep, subclasses, limit) => {
+    const run = await runShape("php", phpEveryTraitDeclares(256, deep, subclasses), `every-trait-declares-${String(deep)}`);
+    expect(run.response.error, JSON.stringify(run.response.error)).toBeUndefined();
+    expect(run.response.status).toBe("ready");
+    expect(run.budgetDiagnostics).toBe(0);
+    expect(run.calls).toHaveLength(subclasses);
+    expect(run.calls.every((edge) => edge.resolution === "heuristic" && edge.to.qualifiedName === "B.m")).toBe(true);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(limit);
   }, 120_000);
 });

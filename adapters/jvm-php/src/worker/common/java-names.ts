@@ -16,6 +16,7 @@ import type { FileScope } from "./import-tables.js";
 /** What the binding of a Java type name asks of the symbol index (`SymbolIndex` has all of it; the interface keeps this file free of an import cycle with it). */
 export interface JavaNameIndex {
   enclosingTypes(entry: SymbolEntry): SymbolEntry[];
+  enclosingChain(entry: SymbolEntry): { readonly types: SymbolEntry[]; readonly cut: boolean };
   /** The classes around a read of `head` in `from` that can change what it is bound to, innermost first; `undefined` when the work budget could not pay for the walk. */
   enclosingScopes(from: SymbolEntry, head: string, inside: boolean): SymbolEntry[] | undefined;
   namespaceOf(entry: SymbolEntry): string;
@@ -61,7 +62,10 @@ function accessibleOnDemand(index: JavaNameIndex, from: SymbolEntry, found: Symb
   if (staticImport && found.symbol.staticMember !== true) return false;
   const here = index.namespaceOf(from);
   const reaches = (entry: SymbolEntry): boolean => entry.symbol.access === undefined || (entry.symbol.access !== "private" && index.namespaceOf(entry) === here);
-  return reaches(found) && (owner === undefined || [owner, ...index.enclosingTypes(owner)].every(reaches));
+  if (owner === undefined) return reaches(found);
+  // A chain that the work budget cut has types that were not looked at: the access is not proven, so the type is not taken as imported.
+  const chain = index.enclosingChain(owner);
+  return reaches(found) && !chain.cut && [owner, ...chain.types].every(reaches);
 }
 
 /** An unknown binding: the name is a type variable, or a member type that the worker cannot find; it stands for no type of the request. */

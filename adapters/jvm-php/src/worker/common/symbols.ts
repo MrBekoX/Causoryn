@@ -71,6 +71,8 @@ export interface ResolverSettings {
    * resolution whose proof is the absence of a closer declaration is then capped at `heuristic`. Absent means false.
    */
   readonly incomplete?: boolean;
+  /** The steps the work budget of the request takes; absent means `MAX_REQUEST_WORK` (a test shortens it to meet the budget with a small input). */
+  readonly workLimit?: number;
 }
 
 function compare(left: string, right: string): number {
@@ -87,7 +89,7 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 export class SymbolIndex {
   readonly files: readonly OutlineFile[];
   /** The work budget of the request: every walk the input controls pays its steps here (see `WorkBudget`). */
-  readonly budget: WorkBudget = new WorkBudget();
+  readonly budget: WorkBudget;
   private readonly byQualifiedName = new Map<string, SymbolEntry[]>();
   private readonly membersByOwner = new Map<string, Map<string, SymbolEntry[]>>();
   /** The companion object of a class by the qualified name of the class (Kotlin). */
@@ -145,6 +147,7 @@ export class SymbolIndex {
     files: readonly OutlineFile[],
     readonly settings: ResolverSettings,
   ) {
+    this.budget = new WorkBudget(settings.workLimit);
     this.files = [...files].sort((left, right) => compare(left.path, right.path));
     for (const file of this.files) {
       this.outlines.set(file.path, file);
@@ -433,19 +436,26 @@ export class SymbolIndex {
     return this.outlines.get(path);
   }
 
-  /** Types that enclose a declaration, innermost first. */
+  /** Types that enclose a declaration, innermost first; a chain that the work budget cut is shorter (ask `enclosingChain` when the answer must tell). */
   enclosingTypes(entry: SymbolEntry): SymbolEntry[] {
-    const chain: SymbolEntry[] = [];
+    return this.enclosingChain(entry).types;
+  }
+
+  /**
+   * The types that enclose a declaration, innermost first, and whether the walk was cut: the chain is paid for, step by step, and a spent work budget leaves the part that was
+   * read with `cut: true`. A reader that goes on to a farther scope (the package, an import) after a cut chain has not seen the types it skipped, so its answer is not proven.
+   */
+  enclosingChain(entry: SymbolEntry): { readonly types: SymbolEntry[]; readonly cut: boolean } {
+    const types: SymbolEntry[] = [];
     const seen = new Set<SymbolEntry>();
     let found = this.parentOf(entry);
     while (found !== undefined && !seen.has(found)) {
-      // The chain is paid for, step by step: a spent budget leaves the part that was read (every answer that rests on it is capped by the call ladder).
-      if (!this.budget.charge()) return chain;
+      if (!this.budget.charge()) return { types, cut: true };
       seen.add(found);
-      if (found.symbol.kind === "Class" || found.symbol.kind === "Interface") chain.push(found);
+      if (found.symbol.kind === "Class" || found.symbol.kind === "Interface") types.push(found);
       found = this.parentOf(found);
     }
-    return chain;
+    return { types, cut: false };
   }
 
   /** The nearest type that encloses a declaration (the type whose body holds it), whatever lies between them. */

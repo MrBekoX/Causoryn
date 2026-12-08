@@ -15,7 +15,8 @@ import { nestedTypeOf, type NestedTypeIndex } from "./member-types.js";
 /** What the binding asks of the symbol index (`SymbolIndex` has all of it; the interface keeps this file free of an import cycle with it). */
 export interface TypeBindingIndex extends NestedTypeIndex {
   readonly settings: { readonly separator: string; readonly language?: string };
-  enclosingTypes(entry: SymbolEntry): SymbolEntry[];
+  /** The types that enclose a declaration, innermost first, and whether the walk was cut by the work budget. */
+  enclosingChain(entry: SymbolEntry): { readonly types: SymbolEntry[]; readonly cut: boolean };
   companionOf(type: SymbolEntry): SymbolEntry | undefined;
   /** The qualified names of the types that declare a member type under the simple name (companion objects included as owners); `undefined` when the table cannot answer for the name. */
   memberTypeOwners(name: string): readonly string[] | undefined;
@@ -44,8 +45,11 @@ export function bindTypeName(index: TypeBindingIndex, from: SymbolEntry, written
   const tail = name.slice(head.length);
   // A class scope binds the head only through a nested classifier or a nested alias of that name: when no class of the request declares one, no enclosing class has to be asked.
   const nothingNested = index.memberTypeOwners(head)?.length === 0 && !index.mayHaveTypeAlias(head);
+  let cut = false;
   if (index.settings.language !== "php" && !nothingNested) {
-    for (const outer of index.enclosingTypes(from)) {
+    const chain = index.enclosingChain(from);
+    cut = chain.cut;
+    for (const outer of chain.types) {
       const found = boundInScopeOf(index, outer, from, name, head, tail);
       if (found !== undefined) return found;
       // The nested classifiers of the companion object of a class come after its own and before the package.
@@ -54,7 +58,9 @@ export function bindTypeName(index: TypeBindingIndex, from: SymbolEntry, written
       if (inCompanion !== undefined) return inCompanion;
     }
   }
-  return bindOutside(index, from, name, head, tail, at);
+  const outside = bindOutside(index, from, name, head, tail, at);
+  // The classes the cut chain skipped may declare a classifier of the name that binds before everything outside: the binding is not proven.
+  return cut ? { ...outside, open: true } : outside;
 }
 
 /**

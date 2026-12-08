@@ -75,12 +75,12 @@ describe("Java sweep: constructs that bind a name or a receiver", () => {
     expect(capped).toEqual([DAMAGED]);
   });
 
-  it("qualified this and super (Outer.this, Outer.super) are not modelled, so they are unresolved, while this is verified", async () => {
-    const source = "package p;\nclass Outer {\n  void foo() {}\n  class In {\n    void foo() {}\n    void run() { Outer.this.foo(); this.foo(); Outer.super.toString(); }\n  }\n}\n";
+  it("qualified this and super: Outer.this is a typed receiver, TypeName.super is a super receiver capped with a fixed reason, and neither reaches a static method of the name", async () => {
+    const source = "package p;\nclass Base { void toString2() {} }\nclass Outer extends Base {\n  void foo() {}\n  static void toString2(int i) {}\n  class In {\n    void foo() {}\n    void run() { Outer.this.foo(); this.foo(); Outer.super.toString2(); }\n  }\n}\n";
     expect(await from("p.Outer.In.run", source)).toEqual([
-      "p.Outer.In.run -> Outer.toString unresolved",
-      "p.Outer.In.run -> Outer.this.foo unresolved",
+      "p.Outer.In.run -> p.Base.toString2 heuristic",
       "p.Outer.In.run -> p.Outer.In.foo verified",
-    ].sort());
+      "p.Outer.In.run -> p.Outer.foo heuristic",
+    ]);
   });
 });

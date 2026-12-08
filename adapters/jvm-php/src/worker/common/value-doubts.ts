@@ -23,9 +23,8 @@ export class ValueDoubts {
   /**
    * True when the first name of a receiver written like a type may also be a value, which binds before a type of that name: a property of an implicit
    * receiver (an enclosing type, a supertype, a companion object, an entry of an enclosing enum class), an extension property of one (top-level, star-imported or a
-   * member extension; `Shadows.extensionValueBinds`), a property of the package when the type comes from a
-   * star import (the package is searched before the star imports), and, in an object expression or a declaration with a receiver that is not read, a member of
-   * that receiver, which the syntax does not show; in a lambda, which may have a receiver too, when a type of the request declares a value of the name.
+   * member extension; `Shadows.extensionValueBinds`), a top-level property of the package, of an explicit import or of a star import (whichever way the type is reached:
+   * the file of the type, another file, an import), and, in an object expression or a declaration with a receiver that is not read, a member of that receiver, which the syntax does not show; in a lambda, which may have a receiver too, when a type of the request declares a value of the name.
    */
   mayBeValue(caller: SymbolEntry, site: CallSite, typeName: string): boolean {
     const head = typeName.split(".", 1)[0] ?? typeName;
@@ -35,8 +34,9 @@ export class ValueDoubts {
     // its members are known only through a type of the request that declares a value of the name (a receiver outside the request is a residual; see the analyzer's limits).
     if (opaque || [site.memberScope, gap].some((scope) => scope === "anonymous" || scope === "receiver")) return true;
     if ([site.memberScope, gap].includes("lambda") && (this.index.propertiesNamed(head).length > 0 || this.index.extensionsNamed(head).length > 0)) return true;
-    const bound = this.index.resolveTypeName(caller, head, site.at);
-    if (bound.kind === "inset" && bound.byWildcard === true && this.rivals.packageProperty(caller, head)) return true;
+    // A property of the package, of an explicit import or of a star import is a value of the name, and a value binds before the classifier of the name at its level, in the file
+    // of the classifier and in every other file, and through an import (a top-level value is a property of the package that its file declares in).
+    if (this.rivals.topLevelValue(caller, head, site.at, true)) return true;
     // A supertype outside the request may declare a property of the name, which no declaration of the request shows.
     return list.length > 0 && (list.some((receiver) => this.hierarchy.hasOpenChain(receiver.type)) || this.shadows.propertyBinds(caller, head, list, list.length - 1) || this.shadows.extensionValueBinds(caller, head, list));
   }

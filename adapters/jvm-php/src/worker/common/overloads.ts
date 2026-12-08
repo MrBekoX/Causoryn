@@ -9,7 +9,7 @@
  */
 import type { ImplicitMember, SymbolDecl } from "../types.js";
 import { sameParameterType } from "./type-identity.js";
-import type { SymbolEntry, SymbolIndex } from "./symbols.js";
+import type { Selection, SymbolEntry, SymbolIndex } from "./symbols.js";
 
 export { UNREADABLE_PARAMETER } from "./type-identity.js";
 
@@ -78,4 +78,14 @@ export function implicitRival(language: string, implicit: readonly ImplicitMembe
   }
   const signatures = (language === "java" ? OBJECT_SIGNATURES : language === "kotlin" ? ANY_SIGNATURES : undefined)?.get(name);
   return signatures?.some((types) => types.length === arity && !replaced(types)) === true;
+}
+
+/** Java: true when `type` is a record whose implicit canonical constructor takes `arity` arguments and none of the constructors `found` is the canonical one or a compact one. */
+export function recordMayUseImplicit(language: string | undefined, type: SymbolEntry, arity: number, found: Selection): boolean {
+  const canonical = type.symbol.canonicalConstructor;
+  if (language !== "java" || canonical === undefined || (canonical.variadic === true ? arity < canonical.arity - 1 : canonical.arity !== arity)) return false;
+  return !found.first.some((entry) => {
+    const parameters = entry.symbol.parameters;
+    return entry.symbol.arity === undefined || (parameters !== undefined && parameters.length === canonical.parameters.length && parameters.every((text, at) => text === canonical.parameters[at]));
+  });
 }

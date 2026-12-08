@@ -56,11 +56,31 @@ function classifyReceiver(node: TreeNodeLike | null): RawReceiver {
         return fields.length === 1 && only !== undefined ? { kind: "thisField", name: only } : UNKNOWN;
       }
       const rootName = root.type === "identifier" ? compactText(root) : undefined;
-      return rootName === undefined ? UNKNOWN : { kind: "qualified", root: rootName, text: [rootName, ...fields].join(".") };
+      if (rootName === undefined) return UNKNOWN;
+      // `TypeName.this` is the lexically enclosing instance of the class `TypeName` (JLS 15.8.4): a receiver of that type, which is never the name of a type.
+      if (fields[fields.length - 1] === "this") return { kind: "ready", receiver: { kind: "typed", typeName: [rootName, ...fields.slice(0, -1)].join(".") } };
+      return { kind: "qualified", root: rootName, text: [rootName, ...fields].join(".") };
     }
     default:
       return UNKNOWN;
   }
+}
+
+/**
+ * `TypeName.super.m()` (JLS 15.12.1): the type name is the `object` of the invocation and the keyword `super` comes after it. Plain `super.m()` has the keyword as its
+ * object. The name of the type is read like any qualified name (`Outer.Inner.super.m()` names `Outer.Inner`).
+ */
+function qualifiedSuperOf(node: TreeNodeLike, object: TreeNodeLike | null): RawReceiver | undefined {
+  if (object === null || object.type === "super") return undefined;
+  let hasKeyword = false;
+  for (let at = 0; at < node.childCount && at < MAX_CHAIN; at += 1) {
+    const part = node.child(at);
+    if (part !== null && part.type === "super" && part.startIndex >= object.endIndex) hasKeyword = true;
+  }
+  if (!hasKeyword) return undefined;
+  const raw = classifyReceiver(object);
+  const typeName = raw.kind === "variable" ? raw.name : raw.kind === "qualified" ? raw.text : undefined;
+  return { kind: "ready", receiver: typeName === undefined ? { kind: "unknown" } : { kind: "qualifiedSuper", typeName } };
 }
 
 /** The primary of a qualified class instance creation (`o.new Inner()`), which comes before the `new` keyword; `null` for a plain creation. */
@@ -127,8 +147,9 @@ export function enterCall(state: JavaState, cursor: TreeCursorLike): void {
       const name = nameNode === null ? undefined : compactText(nameNode);
       if (name === undefined) return;
       const object = node.childForFieldName("object");
-      const text = object === null ? name : `${renderReceiver(object)}.${name}`;
-      pending(state, body, { caller: body.caller, form: "call", name, arity: argumentCount(cursor), text, line, endLine }, classifyReceiver(object), node.startIndex);
+      const qualified = qualifiedSuperOf(node, object);
+      const text = object === null ? name : `${renderReceiver(object)}${qualified === undefined ? "" : ".super"}.${name}`;
+      pending(state, body, { caller: body.caller, form: "call", name, arity: argumentCount(cursor), text, line, endLine }, qualified ?? classifyReceiver(object), node.startIndex);
       return;
     }
     case "object_creation_expression": {
