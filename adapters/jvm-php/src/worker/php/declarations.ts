@@ -58,7 +58,14 @@ function namespaceOverride(state: PhpState): { namespace?: string; block?: numbe
 /** Records what `$this` is in the function-like body the walk enters; it is dropped when the walk leaves the node. */
 function pushThisFrame(state: PhpState, depth: number, frame: ThisFrame): void {
   state.thisFrames.push(frame);
-  state.leaves.push({ depth, run: () => void state.thisFrames.pop() });
+  state.exits.push(false);
+  state.leaves.push({
+    depth,
+    run: () => {
+      state.thisFrames.pop();
+      state.exits.pop();
+    },
+  });
 }
 
 /** Body bookkeeping shared by functions and methods; registers the work for when the walk leaves the node. */

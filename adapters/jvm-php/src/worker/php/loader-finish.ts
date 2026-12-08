@@ -6,9 +6,11 @@
  * - the places that load a file on their own are the roots (`bootstrap/app.php`, the closure a loader runs, a method a provider runs); a file is loaded with the context of each place that
  *   loads it, so a file that is loaded twice is registered twice, and a file that `require`s another gives it its own position;
  * - when the request holds code that loads routes files, only the files that it loads are routes files: a file of a `routes` directory that no place loads is not emitted, and says so;
- * - when it holds none, `routes/web.php` is read as the stock loader reads it (no prefix) but not for sure, and any other file of a `routes` directory is not emitted;
+ * - when it holds none, `routes/web.php` is read as the stock loader reads it (no prefix) but not for sure, and any other file of a `routes` directory is not emitted; each such file is
+ *   the routes file of its own application (its own place), so two applications in one request do not replace one another's routes;
  * - a place that runs on its own is a service provider as well: its statements run only when the provider is registered and the method is called (`provider-runs.ts`), and what the reader cannot
  *   prove is placed as `heuristic`;
+ * - a statement that follows a `return`, a `throw` or an exit of the same body, or that stands under a condition or in a loop, may not run: what it registers is `heuristic` (`route-context.ts`);
  * - the routes of every file are settled together, in the order the loaders place them (`route-order.ts`): a later registration of a verb and path replaces an earlier one whichever file
  *   registers it, and when the order of two places that run on their own is not known, both stay as `heuristic`;
  * - the project root of `base_path(...)` is the directory that holds `bootstrap` or `app` (the nearest one above the file that writes the path).
@@ -159,7 +161,8 @@ export function finishRoutes(outlines: OutlineFile[], context: FinishContext): O
     // The request holds no loader: the stock one loads `routes/web.php` without a prefix.
     if (!loaderPresent && entry !== undefined && isWebRoutesFile(paths[file] as string)) {
       const doubt = context.incomplete ? NO_LOADER_INCOMPLETE_REASON : NO_LOADER_REASON;
-      add(file, { ...ROOT_INSTANCE, verified: false, doubt, guards: new Set(["no-loader"]) }, []);
+      // Each such file, with the files it requires, is a routes collection of its own: the stubs of a starter kit and the applications of one workspace never share one.
+      add(file, { ...ROOT_INSTANCE, verified: false, doubt, guards: new Set(["no-loader"]), container: `stock:${paths[file] as string}` }, []);
     }
   });
   for (let at = 0; at < queue.length && meter.pay(CONTEXT_COST); at += 1) {
@@ -201,7 +204,8 @@ export function finishRoutes(outlines: OutlineFile[], context: FinishContext): O
     all.push(...slots);
     placed.set(file, { slots, skipped: byInstance.skipped + byOrigin.skipped, cut });
   });
-  const settled = settleAll(all);
+  const settled = settleAll(all, (steps) => meter.pay(steps));
+  cutAny ||= settled.cut;
   const finalRoute = (index: number): RouteDecl | undefined => {
     if (settled.dropped[index] === true) return undefined;
     const slot = all[index] as PlacedSlot;

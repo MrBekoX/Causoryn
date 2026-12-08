@@ -8,12 +8,13 @@ import { Hierarchy } from "./common/hierarchy.js";
 import { emitHeritageEdges } from "./common/heritage-edges.js";
 import { emitImportEdges } from "./common/imports.js";
 import { CallResolver } from "./common/resolve-calls.js";
+import { testContainsDoubt } from "./common/php-pest-doubt.js";
 import { PhpLevels } from "./common/php-levels.js";
 import { emitRoutes } from "./common/routes.js";
 import { SymbolIndex, type ResolverSettings, type SymbolEntry } from "./common/symbols.js";
 import { BUDGET_DIAGNOSTIC } from "./common/work-budget.js";
 import { TestsEdgeEmitter, acceptTests, type AcceptedTest } from "./common/tests.js";
-import type { NodeRef, ResponseBuilder } from "./facts.js";
+import type { Ambiguity, NodeRef, ResponseBuilder } from "./facts.js";
 import type { LanguageSupport, OutlineFile } from "./types.js";
 
 export type { ResolverSettings } from "./common/symbols.js";
@@ -54,11 +55,12 @@ function emitDeclarations(index: SymbolIndex, builder: ResponseBuilder, accepted
     }
   }
 
-  const contain = (file: OutlineFile, parent: string | undefined, entry: SymbolEntry, span: { startLine: number; endLine: number }): void => {
+  // A CONTAINS edge is a fact of the declarations, `verified`; the one of a Pest test whose name is not proven is `heuristic` with the reason, because a Pest test has no other edge to show it.
+  const contain = (file: OutlineFile, parent: string | undefined, entry: SymbolEntry, span: { startLine: number; endLine: number }, doubt?: Ambiguity): void => {
     const owner = parent === undefined ? undefined : index.entryOf(file.path, parent);
     const from = owner === undefined ? fileRef(file) : index.refOf(owner);
     builder.addEdge(
-      edgeFact("CONTAINS", from, index.refOf(entry), "verified", { file, ...span }, "declaration inside its container"),
+      edgeFact("CONTAINS", from, index.refOf(entry), doubt === undefined ? "verified" : "heuristic", { file, ...span }, "declaration inside its container", doubt === undefined ? {} : { ambiguity: doubt }),
     );
   };
 
@@ -93,7 +95,7 @@ function emitDeclarations(index: SymbolIndex, builder: ResponseBuilder, accepted
         span: test.span,
         attributes: { framework: test.framework, ...(cyclomatic === undefined ? {} : { cyclomatic }) },
       });
-      contain(file, test.parent, entry, test.span);
+      contain(file, test.parent, entry, test.span, testContainsDoubt(test));
     }
   }
 }

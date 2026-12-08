@@ -12,6 +12,9 @@
  *   (every character above ASCII stays, astral ones too: Pest's `Str::evaluable` works on bytes); `it('x')` has the description `it x`; a test in `describe('A')` has the description
  *   `` `A` → x ``, nested groups one `` `B` → `` each;
  * - `__pest_evaluable_` is put in front of the method name, and left out of the name emitted here.
+ * A Pest test has no TESTS edge, so the only place where a response shows that its name is not sure is the CONTAINS edge from its file: a `heuristic` test is emitted with a `heuristic`
+ * CONTAINS edge that carries the reason (`common/php-pest-doubt.ts`), and `pest-roots.ts` names the tests below a `tests/Pest.php` that is not at the workspace root by the root that
+ * file shows, or leaves them `heuristic` when no root is known.
  * The call is verified when it stands alone as a statement in a file without a namespace; a chained call (`->with(...)`, `->skip()`), a file that has a namespace (a function of that
  * namespace may be the one called) and a `describe` that is chained are `heuristic`. Calls inside the closures of the tests are not followed.
  */

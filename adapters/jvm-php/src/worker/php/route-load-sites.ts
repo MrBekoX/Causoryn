@@ -79,21 +79,41 @@ export function recordGroupLoad(state: PhpState, node: TreeNodeLike, plan: Chain
   });
 }
 
-/** Called for `require`, `include` and their `_once` forms: a statement of a routes file (or of loader code) that includes a file with a path that is read. */
+/** Why the routes of a file that a form other than the statement `require __DIR__.'/x.php';` loads are not sure. */
+export const INCLUDE_FORM_REASON =
+  "the file is loaded by a form that is not read as PHP runs it (require_once and include_once skip a file that was already included, include goes on when the file is missing, and a require inside an expression runs only under the condition that the expression holds), so its routes may not be registered, or not under this prefix";
+
+/** The expression statement that holds the include at `depth` through expressions only (an assignment, a parenthesis, `and`, `or`), or `-1` when a statement of another kind holds it. */
+function statementOf(state: PhpState, depth: number): number {
+  for (let at = depth - 1; at >= 0; at -= 1) {
+    const type = state.kinds[at] ?? "";
+    if (type === "expression_statement") return at;
+    if (!/_expression$/u.test(type) && type !== "argument" && type !== "arguments") return -1;
+  }
+  return -1;
+}
+
+/**
+ * Called for `require`, `include` and their `_once` forms: a statement of a routes file (or of loader code) that includes a file with a path that is read. Only the statement
+ * `require <path>;` is read as the framework runs it; every other form places the file with a doubt (`INCLUDE_FORM_REASON`).
+ */
 export function enterRequire(state: PhpState, cursor: TreeCursorLike, depth: number): void {
-  if (state.kinds[depth - 1] !== "expression_statement") return;
-  const root = inLoaderPosition(state, depth);
-  if (!root && !isRoutesDirFile(state.file.path)) return;
   const node = cursor.currentNode;
+  const plain = node.type === "require_expression" && state.kinds[depth - 1] === "expression_statement";
+  // The statement that holds an include inside an expression is the place of the include.
+  const statement = plain ? depth : statementOf(state, depth) + 1;
+  if (statement <= 0) return;
+  const root = inLoaderPosition(state, statement);
+  if (!root && !isRoutesDirFile(state.file.path)) return;
   const operand = codeChild(node, 0);
   const value = operand === null ? undefined : pathValue(state, operand, 0);
   const target = operand === null || value === undefined ? undefined : targetOf(value, operand);
   if (target === undefined) return;
-  const context = loadContextAt(state, depth);
+  const context = loadContextAt(state, statement);
   const group = state.groups[state.groups.length - 1];
   if (context === "unknown" || group?.unknownPrefix === true) return;
   const line = node.startPosition.row + 1;
-  const origin = root ? originAt(state, depth, line) : undefined;
+  const origin = root ? originAt(state, statement, line) : undefined;
   if (root && origin === undefined) return;
   addSite(state, {
     target,
@@ -104,7 +124,7 @@ export function enterRequire(state: PhpState, cursor: TreeCursorLike, depth: num
     ...(group?.namespace === undefined ? {} : { namespace: group.namespace }),
     namespaceAbsolute: group?.namespaceAbsolute ?? false,
     handlerUnknown: group?.handlerUnknown === true || group?.controller !== undefined,
-    ...(context === "conditional" ? { doubt: CONDITIONAL_REASON } : {}),
-    verified: context === "stmt" && (group?.classification ?? "verified") === "verified",
+    ...(!plain ? { doubt: INCLUDE_FORM_REASON } : context === "conditional" ? { doubt: CONDITIONAL_REASON } : {}),
+    verified: plain && context === "stmt" && (group?.classification ?? "verified") === "verified",
   });
 }

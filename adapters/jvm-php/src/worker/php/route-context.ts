@@ -6,11 +6,12 @@
  *   (`conditional`: the route is `heuristic`);
  * - in a function, a method, an arrow function or a closure that no group runs (a closure held in a variable, a named function) it is registered when and where that code runs, which the
  *   reader does not follow (`unknown`: the route is not emitted).
+ * - after a `return`, a `throw` or an `exit` of the same body (an `if (...) { return; }` before it too) it is `conditional` as well (`exits.ts`): the statement runs only when that was not taken.
  * The position is read from the node types of the ancestors, which the walk keeps in `PhpState.kinds`.
  */
 import { providerFactsOf } from "./provider-facts.js";
 import type { Origin } from "./route-facts.js";
-import { currentNamedClass, type PhpState, type RouteContext, type RouteGroup } from "./state.js";
+import { currentNamedClass, mayHaveLeft, type PhpState, type RouteContext, type RouteGroup } from "./state.js";
 
 const ORDER: readonly RouteContext[] = ["stmt", "conditional", "unknown"];
 
@@ -56,7 +57,8 @@ function groupOfClosure(state: PhpState, index: number): RouteGroup | undefined 
  */
 export function contextAt(state: PhpState, depth: number): RouteContext {
   if (state.kinds[depth - 1] !== "expression_statement") return "unknown";
-  let result: RouteContext = "stmt";
+  // A statement that follows a `return`, a `throw` or an `exit` of its body runs only when that one was not taken (`exits.ts`): it is read as a statement under a condition.
+  let result: RouteContext = mayHaveLeft(state) ? "conditional" : "stmt";
   let closures = 0;
   for (let at = depth - 2; at >= 0; at -= 1) {
     const type = state.kinds[at] ?? "";
@@ -88,7 +90,7 @@ export function contextAt(state: PhpState, depth: number): RouteContext {
 export function loadContextAt(state: PhpState, depth: number): RouteContext {
   const own = contextAt(state, depth);
   if (own !== "unknown" || state.kinds[depth - 1] !== "expression_statement") return own;
-  let result: RouteContext = "stmt";
+  let result: RouteContext = mayHaveLeft(state) ? "conditional" : "stmt";
   for (let at = depth - 2; at >= 0; at -= 1) {
     const type = state.kinds[at] ?? "";
     if (TRANSPARENT.has(type)) continue;
@@ -145,7 +147,9 @@ export function originAt(state: PhpState, depth: number, line: number): Origin |
         return {
           container: root.container,
           rank: [...root.base, line],
-          ...(root.provider === undefined ? {} : { provider: { class: root.provider.class, method: root.provider.method, inRoutesClosure: true } }),
+          ...(root.provider === undefined
+            ? {}
+            : { provider: { class: root.provider.class, method: root.provider.method, inRoutesClosure: true, ...(root.provider.doubtLine === undefined ? {} : { doubtLine: root.provider.doubtLine }) } }),
         };
       }
       closures += 1;

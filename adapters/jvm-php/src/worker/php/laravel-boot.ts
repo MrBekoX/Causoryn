@@ -17,6 +17,7 @@ import { addSite } from "./route-load-sites.js";
 import type { PlacedExtras } from "./route-facts.js";
 import { isPathExpression, targetOf } from "./route-loads.js";
 import { noteRoutesCall, readWithProviders } from "./provider-facts.js";
+import { loadContextAt } from "./route-context.js";
 import { currentNamedClass, warn, type PhpState } from "./state.js";
 import { compact, literalString } from "./syntax.js";
 
@@ -90,7 +91,7 @@ function usingOf(call: TreeNodeLike): TreeNodeLike | null {
 }
 
 /** Records the closure of `$this->routes(closure)` of a service provider as a place that runs where a routes file runs. */
-function enterProviderRoutes(state: PhpState, node: TreeNodeLike): void {
+function enterProviderRoutes(state: PhpState, node: TreeNodeLike, depth: number): void {
   const closure = positionalArguments(node)?.[0];
   state.loader = true;
   const owner = currentNamedClass(state);
@@ -100,13 +101,20 @@ function enterProviderRoutes(state: PhpState, node: TreeNodeLike): void {
   }
   const caller = state.callers[state.callers.length - 1] ?? "";
   if (!noteRoutesCall(state, owner, node.startPosition.row + 1)) return;
-  state.rootClosures.set(closure.startIndex, { container: `provider:${owner.qualifiedName}`, base: [2], provider: { class: owner.qualifiedName, method: caller.slice(caller.lastIndexOf(".") + 1) } });
+  // The call sets the closure only when it runs: a statement of its method that is not under a condition and does not follow code that may leave does. Anything else (an `if`, a loop, a
+  // nested closure, an expression such as `return $this->routes(...)`) may not, and the routes the closure holds are then `heuristic`.
+  const doubtLine = loadContextAt(state, depth) === "stmt" ? undefined : node.startPosition.row + 1;
+  state.rootClosures.set(closure.startIndex, {
+    container: `provider:${owner.qualifiedName}`,
+    base: [2],
+    provider: { class: owner.qualifiedName, method: caller.slice(caller.lastIndexOf(".") + 1), ...(doubtLine === undefined ? {} : { doubtLine }) },
+  });
 }
 
 /** Called for a member call: reads the loading calls of the bootstrap and of a provider, and registers the health route of `withRouting(health: LIT)`. */
-export function enterBootstrap(state: PhpState, node: TreeNodeLike): void {
+export function enterBootstrap(state: PhpState, node: TreeNodeLike, depth: number): void {
   if (isProviderRoutes(node)) {
-    enterProviderRoutes(state, node);
+    enterProviderRoutes(state, node, depth);
     return;
   }
   if (node.type !== "member_call_expression") return;

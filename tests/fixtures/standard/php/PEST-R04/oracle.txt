@@ -1,0 +1,5 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # the project root is backend (it holds vendor and tests/Pest.php); tests/Feature/OtherTest.php at the workspace root is outside the project and phpunit.xml does not list it
+   INFO  Available tests:
+ - P\Tests\Feature\UserTest::__pest_evaluable_adds_up
+ - P\Tests\Feature\UserTest::__pest_evaluable_it_works.

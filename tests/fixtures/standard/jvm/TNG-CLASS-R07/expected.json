@@ -1,0 +1,14 @@
+{
+  "rule": "A test of a concrete class that an @Ignore subclass inherits is run or not depending on the order in which TestNG meets the two classes (the ignore state is kept for each method): here the base is met first and the test runs, so the worker does not verify it.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (IgnoreListener, AnnotationHelper.findMethodsWithAnnotation), org/testng/internal/MethodHelper (isEnabled, collectAndOrderMethods)",
+  "oracle": "TestNG 7.12.0",
+  "model": "outside",
+  "tests": [
+    "p.AaBaseTest :: shared",
+    "p.ZzIgnoredChildTest :: shared"
+  ],
+  "declared": {
+    "p.ZzIgnoredChildTest :: shared": "p.AaBaseTest"
+  },
+  "allowVerified": []
+}

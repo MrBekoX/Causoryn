@@ -1,8 +1,8 @@
 {
-  "rule": "@Ignore on a class (alone or with a class-level @Test) turns off its tests and those of its subclasses; @Ignore on a method that has no @Test of its own, in a class with a class-level @Test, does not turn the method off.",
+  "rule": "@Ignore on a class (alone or with a class-level @Test) turns off its tests and those of its subclasses; @Ignore on a method that has no @Test of its own, in a class with a class-level @Test, does not turn the method off. A test of a class that an @Ignore subclass inherits depends on the order in which TestNG meets the classes (the ignore state is kept for each method), so that test is not verified.",
   "source": "TestNG 7.12.0 org/testng/internal/annotations (IgnoreListener, AnnotationHelper.findMethodsWithAnnotation), org/testng/internal/MethodHelper (isEnabled)",
   "oracle": "TestNG 7.12.0",
-  "model": "positive",
+  "model": "outside",
   "tests": [
     "p.BaseTest :: inBase",
     "p.ClassLevel :: plain",
@@ -11,5 +11,9 @@
   ],
   "declared": {
     "p.IgnoredSub :: inBase": "p.BaseTest"
-  }
+  },
+  "allowVerified": [
+    "p.ClassLevel :: plain",
+    "p.ClassLevel :: skipped"
+  ]
 }

@@ -10,6 +10,7 @@
  * holds names is not proven to be registered (it may be registered by code, or by a file that is not in the request), so its routes are `heuristic` too.
  */
 import { boundedName, boundedQualifiedName } from "../names.js";
+import { CONDITIONAL_REASON } from "./route-loads.js";
 import type { Run } from "./route-placement.js";
 import type { Origin, PhpRouteFacts, ProviderClassFacts } from "./route-facts.js";
 
@@ -69,8 +70,19 @@ export class ProviderIndex {
     return { classes, root: undefined };
   }
 
-  /** The doubt of a statement of a provider, and the ranks it runs at: one per call of a method that `map()` calls. */
+  /**
+   * The doubt of a statement of a provider, and the ranks it runs at: one per call of a method that `map()` calls. A statement of the closure of a `routes()` call that may not run
+   * (`place.doubtLine`) is placed with the doubt of a condition, whatever else is known of the class.
+   */
   runsOf(origin: Origin): Run[] {
+    const runs = this.runsOfPlace(origin);
+    const line = origin.provider?.doubtLine;
+    if (line === undefined) return runs;
+    const guard = `reach:${origin.provider?.class ?? ""}::${origin.provider?.method ?? ""}:${String(line)}`;
+    return runs.map((run) => ({ ...run, doubt: run.doubt ?? CONDITIONAL_REASON, guard: run.guard === undefined ? guard : `${run.guard}|${guard}` }));
+  }
+
+  private runsOfPlace(origin: Origin): Run[] {
     const place = origin.provider;
     const plain: Run = { container: origin.container, rank: origin.rank };
     if (place === undefined) return [plain];

@@ -1,0 +1,10 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # the project root holds tests/Pest.php; the file uses chained forms, a dataset, describe() and todo()
+   INFO  Available tests:
+ - P\Tests\Feature\ChainTest::__pest_evaluable_adds_up
+ - P\Tests\Feature\ChainTest::__pest_evaluable_it_has_a_dataset"(1)"
+ - P\Tests\Feature\ChainTest::__pest_evaluable_it_has_a_dataset"(2)"
+ - P\Tests\Feature\ChainTest::__pest_evaluable_it_is_skipped
+ - P\Tests\Feature\ChainTest::__pest_evaluable__the_group__→_it_nested_works
+ - P\Tests\Feature\ChainTest::__pest_evaluable__the_group__→_nested_test
+ - P\Tests\Feature\ChainTest::__pest_evaluable_it_has_a__quoted__name.

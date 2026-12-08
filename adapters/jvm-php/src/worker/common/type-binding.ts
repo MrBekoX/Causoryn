@@ -32,8 +32,11 @@ export interface TypeBindingIndex extends NestedTypeIndex {
   join(namespace: string, name: string): string;
 }
 
-/** A name that is bound but not followed: the scope names it and the worker does not read what it stands for. */
+/** A name that is not bound by any scope the worker reads: it stands for itself. */
 const opaque = (name: string): TypeResolution => ({ kind: "external", name, established: false });
+
+/** A name that is bound but not followed: the scope names it (a type alias, a classifier that has no nested classifier of the rest) and the worker does not read what it stands for. */
+const unfollowed = (name: string): TypeResolution => ({ kind: "external", name, established: false, unfollowed: true });
 
 /** Binds the type name `written`, written inside the declaration `from` at the offset `at`. */
 export function bindTypeName(index: TypeBindingIndex, from: SymbolEntry, written: string, at?: number): TypeResolution {
@@ -73,7 +76,7 @@ function boundInScopeOf(index: TypeBindingIndex, scope: SymbolEntry, from: Symbo
   const nested = nestedTypeOf(index, scope, name, from);
   if (nested !== undefined) return nested;
   const owner = scope.symbol.qualifiedName;
-  if (index.declaresNestedAlias(owner, head) || (tail !== "" && nestedTypeOf(index, scope, head, from) !== undefined)) return opaque(`${owner}.${name}`);
+  if (index.declaresNestedAlias(owner, head) || (tail !== "" && nestedTypeOf(index, scope, head, from) !== undefined)) return unfollowed(`${owner}.${name}`);
   return undefined;
 }
 
@@ -93,17 +96,17 @@ function bindOutside(index: TypeBindingIndex, from: SymbolEntry, name: string, h
   const namespace = index.namespaceOf(from);
   const sameNamespace = index.typeAt(index.join(namespace, name), from);
   if (sameNamespace !== undefined) return sameNamespace;
-  if (qualifiedKotlin && index.typeAt(index.join(namespace, head), from) !== undefined) return opaque(index.join(namespace, name));
+  if (qualifiedKotlin && index.typeAt(index.join(namespace, head), from) !== undefined) return unfollowed(index.join(namespace, name));
   // A type alias is a classifier of its package: it comes before the star imports, and it stands for a type the worker does not follow (Kotlin specification, Packages and imports).
-  if (index.declaresTypeAlias(namespace, head)) return opaque(index.join(namespace, name));
+  if (index.declaresTypeAlias(namespace, head)) return unfollowed(index.join(namespace, name));
   // Every import on demand is asked twice (a type alias of the head, then the type): the scan pays two steps for each, and a spent budget leaves the name open.
   const wildcards = index.budget.charge(2 * scope.wildcards.length) ? scope.wildcards : [];
   const aliasImport = wildcards.find((decl) => index.declaresTypeAlias(decl.target, head));
-  if (aliasImport !== undefined) return opaque(index.join(aliasImport.target, name));
+  if (aliasImport !== undefined) return unfollowed(index.join(aliasImport.target, name));
   for (const decl of wildcards) {
     const resolved = index.typeAt(`${decl.target}${separator}${name}`, from);
     if (resolved?.kind === "inset") return { ...resolved, byWildcard: true };
-    if (qualifiedKotlin && index.typeAt(`${decl.target}${separator}${head}`, from) !== undefined) return opaque(`${decl.target}${separator}${name}`);
+    if (qualifiedKotlin && index.typeAt(`${decl.target}${separator}${head}`, from) !== undefined) return unfollowed(`${decl.target}${separator}${name}`);
   }
   if (separator === ".") {
     const qualified = index.typeAt(name, from);

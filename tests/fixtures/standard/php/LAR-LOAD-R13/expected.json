@@ -1,0 +1,14 @@
+{
+  "rule": "A routes file that web.php and api.php both load with require_once is included once: PHP skips the second include, so it is registered under the api prefix only (api is loaded before web).",
+  "source": "PHP manual, require_once; laravel/framework v13.45.0 and v12.75.0 src/Illuminate/Foundation/Configuration/ApplicationBuilder.php::buildRoutingCallback() (api files, then web files, in one process)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /api/status -> App\\Http\\Controllers\\PageController::api",
+    "GET /api/shared -> App\\Http\\Controllers\\PageController::shared",
+    "GET /a -> App\\Http\\Controllers\\PageController::a"
+  ]
+}

@@ -1,0 +1,5 @@
+# TestNG 7.12.0
+TEST p.OffSubTest :: basePlain   [declared p.OnBase]   {testng, passed}
+TEST p.OnSubTest :: inheritedAnnotated   [declared p.OffBase]   {testng, passed}
+TEST p.OnSubTest :: own   {testng, passed}
+TEST p.PlainSubTest :: inheritedAnnotated   [declared p.OffBase]   {testng, passed}

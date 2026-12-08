@@ -1,0 +1,12 @@
+{
+  "rule": "A resource method that implements an interface method with parameter types spelled differently but erased to the same classes (Optional, List, Map.Entry, nested classes) carries the interface annotations: every route resolves to the implementation.",
+  "source": "Jersey 4.0.3 jersey-common org/glassfish/jersey/internal/util/ReflectionHelper.java (findMethodOnClassPA); Jersey 4.0.3 jersey-common org/glassfish/jersey/model/AnnotatedMethod.java (findAnnotatedMethod)",
+  "oracle": "Jersey 4.0.3 with jakarta.ws.rs-api 4.0.0 and Jersey 3.1.12",
+  "model": "positive",
+  "routes": [
+    "GET /users/a -> p.Users.a",
+    "GET /users/b -> p.Users.b",
+    "GET /users/c -> p.Users.c",
+    "GET /users/d -> p.Users.d"
+  ]
+}

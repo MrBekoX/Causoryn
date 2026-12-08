@@ -1,0 +1,12 @@
+# spring-webmvc 7.1.0
+ROUTE GET /users/a -> p.Sub.a
+ROUTE GET /users/c -> p.Sub.c
+ROUTE GET /users/d -> p.Sub.d
+ROUTE GET /users/e -> p.Sub.e
+ROUTE POST /users/b -> p.Sub.b
+# spring-webmvc 6.2.19
+ROUTE GET /users/a -> p.Sub.a
+ROUTE GET /users/c -> p.Sub.c
+ROUTE GET /users/d -> p.Sub.d
+ROUTE GET /users/e -> p.Sub.e
+ROUTE POST /users/b -> p.Sub.b

@@ -323,7 +323,7 @@ export function enterRoute(state: PhpState, cursor: TreeCursorLike, depth: numbe
   if (parent !== "member_call_expression" && parent !== "nullsafe_member_call_expression") planChain(state, node, depth);
   const plan = state.plans.get(rangeKey(node));
   if (plan === undefined) {
-    enterBootstrap(state, node);
+    enterBootstrap(state, node, depth);
     return;
   }
   state.plans.delete(rangeKey(node));

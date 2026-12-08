@@ -1,0 +1,14 @@
+{
+  "rule": "Two applications in one request, each with its own routes/web.php and no bootstrap/app.php: the framework loads the routes file of its own application only, so a verb and path that both register ('/') are two routes, not one that the last file replaces.",
+  "source": "laravel/framework v13.45.0 and v12.75.0 src/Illuminate/Foundation/Configuration/ApplicationBuilder.php::buildRoutingCallback() (one application loads its own web file); illuminate/routing src/Illuminate/Routing/RouteCollection.php::addToCollections() (a route is stored in the collection of its application)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET / -> App\\Http\\Controllers\\DashboardController::index",
+    "GET / -> App\\Http\\Controllers\\HomeController::index",
+    "GET /cart -> App\\Http\\Controllers\\HomeController::cart"
+  ]
+}

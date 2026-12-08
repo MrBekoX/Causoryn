@@ -1,0 +1,19 @@
+{
+  "rule": "A subclass method overrides an inherited mapped method when its parameter types are the same erased classes, whether the class is spelled qualified or imported (Optional, Map.Entry, Map<String, String>); the override of a generic parameter by a type argument (b(T) by b(String)) is not decided, so its route is not verified.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (hasSameParameterTypes, isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside",
+  "routes": [
+    "GET /users/a -> p.Sub.a",
+    "GET /users/c -> p.Sub.c",
+    "GET /users/d -> p.Sub.d",
+    "GET /users/e -> p.Sub.e",
+    "POST /users/b -> p.Sub.b"
+  ],
+  "allowVerified": [
+    "GET /users/a -> p.Sub.a",
+    "GET /users/c -> p.Sub.c",
+    "GET /users/d -> p.Sub.d",
+    "GET /users/e -> p.Sub.e"
+  ]
+}

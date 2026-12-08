@@ -1,0 +1,15 @@
+{
+  "rule": "The override of a method whose parameter is a Kotlin typealias is the same erased class as the type the alias stands for; java.util.Optional written qualified in the base and imported in the subclass, and kotlin.collections.List against List, are the same class. The worker does not follow a typealias, so the route that uses one is not verified.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (hasSameParameterTypes, isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside",
+  "routes": [
+    "GET /a -> p.Sub.a",
+    "GET /b -> p.Sub.b",
+    "GET /c -> p.Sub.c"
+  ],
+  "allowVerified": [
+    "GET /b -> p.Sub.b",
+    "GET /c -> p.Sub.c"
+  ]
+}

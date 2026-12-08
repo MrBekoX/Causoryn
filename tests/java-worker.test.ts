@@ -745,6 +745,8 @@ describe("contract of the response", () => {
       "spring-composed-annotations-overriding-a-meta-attribute-by-name (Spring 6.2 and Spring 7 differ)",
       "testng-ignore-on-a-package-and-enabled-given-by-a-constant",
       "spring-inherited-mappings-with-generic-parameter-types",
+      "testng-ignore-on-a-subclass-of-a-concrete-test-class (TestNG decides it by the order of the classes)",
+      "overrides-whose-parameter-types-cannot-be-compared (type aliases, names the request does not declare)",
     ]);
     expect([...JAVA_UNSUPPORTED_CONSTRUCTS]).toEqual(response.unsupportedConstructs);
     expect(response.worker).toEqual({ analyzerId: "java-worker", analyzerVersion: "0.1.0" });

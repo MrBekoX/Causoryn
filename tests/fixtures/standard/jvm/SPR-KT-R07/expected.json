@@ -1,0 +1,25 @@
+{
+  "rule": "Kotlin parameter types of the same erased class under different spellings (kotlin and java names, nested classes, imported or qualified) override the inherited method; a spelling that cannot be told apart from another one (a typealias) is not decided, so its route is not verified.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (hasSameParameterTypes, isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside",
+  "routes": [
+    "GET /a -> p.Sub.a",
+    "GET /e -> p.Sub.e",
+    "GET /i -> p.Sub.i",
+    "GET /l -> p.Base.l",
+    "GET /m -> p.Sub.m",
+    "GET /n -> p.Sub.n",
+    "GET /s -> p.Sub.s",
+    "GET /u -> p.Sub.u"
+  ],
+  "allowVerified": [
+    "GET /e -> p.Sub.e",
+    "GET /i -> p.Sub.i",
+    "GET /l -> p.Base.l",
+    "GET /m -> p.Sub.m",
+    "GET /n -> p.Sub.n",
+    "GET /s -> p.Sub.s",
+    "GET /u -> p.Sub.u"
+  ]
+}

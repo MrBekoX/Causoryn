@@ -56,6 +56,8 @@ describe("kotlin support registration", () => {
       "suspend-test-functions (JUnit 6 runs them, JUnit 5 does not)",
       "no-argument-calls-where-a-property-of-an-extension-function-type-has-the-name (Kotlin 2.x binds the property, Kotlin 1.9 the member)",
       "annotated-declarations-that-the-parser-reads-as-one-expression (an annotation class or stacked annotations, with the declaration after them; the file is damaged)",
+      "testng-ignore-on-a-subclass-of-a-concrete-test-class (TestNG decides it by the order of the classes)",
+      "overrides-whose-parameter-types-cannot-be-compared (type aliases, names the request does not declare)",
     ]);
   });
 });

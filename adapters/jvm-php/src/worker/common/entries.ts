@@ -23,8 +23,11 @@ export type TypeResolution =
       /** True when a supertype of an enclosing class lies outside the request: it may declare a member type of the name, which would hide this one (JLS 8.5, 6.4.1). */
       readonly open?: true;
     }
-  /** A type outside the request. `established` is true when an import names it. */
-  | { readonly kind: "external"; readonly name: string; readonly established: boolean; readonly open?: true };
+  /**
+   * A type outside the request. `established` is true when an import names it. `unfollowed` is true (Kotlin) when a scope binds the name to a type alias or to a classifier the worker
+   * does not follow: the `name` is then the place of the declaration, not the type the name stands for.
+   */
+  | { readonly kind: "external"; readonly name: string; readonly established: boolean; readonly open?: true; readonly unfollowed?: true };
 
 /** The classes and interfaces of the request that declare a member of one name: the types, and their keys (`entryKey`) in the same order and as a set. */
 export interface DeclaringTypes {

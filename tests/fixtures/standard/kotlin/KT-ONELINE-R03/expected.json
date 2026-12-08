@@ -1,0 +1,9 @@
+{
+  "rule": "Annotations on separate lines in front of a top-level function with a block body that calls another function are read by tree-sitter-kotlin as one expression, which hides the function; the file is damaged, so a same-package call is not verified against the star-imported function of the same name.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call without an explicit receiver (the declarations of the same package come before the star imports)",
+  "oracle": "kotlinc 2.5.0, 2.2.21 and 1.9.25, javap: all bind p.MarksKt.stamp",
+  "model": "outside",
+  "calls": [
+    "Function:p.tick -> Function:p.stamp"
+  ]
+}

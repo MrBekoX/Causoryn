@@ -1,0 +1,8 @@
+# spring-webmvc 7.1.0
+ROUTE GET /a/{id} -> p.Sub.a
+ROUTE GET /b/{id} -> p.Sub.b
+ROUTE GET /c -> p.Sub.c
+# spring-webmvc 6.2.19
+ROUTE GET /a/{id} -> p.Sub.a
+ROUTE GET /b/{id} -> p.Sub.b
+ROUTE GET /c -> p.Sub.c

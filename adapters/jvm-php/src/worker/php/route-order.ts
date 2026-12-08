@@ -106,16 +106,25 @@ export function withDuplicateDoubt(route: RouteDecl, reason = DUPLICATE_REASON):
 
 /**
  * Settles the routes of every place of the request. The routes of one place (`container`) are settled in the order of their ranks; the order of two places is not known, so a verb and
- * path that two places register stays doubtful in both.
+ * path that two places register stays doubtful in both. The work is linear in the number of routes plus the sort of each place, and `pay` is asked for it (one step per route for the
+ * grouping, one for the ordering of the places and one for the comparison of the places); once it answers false the settlement is `cut`: nothing is dropped, and the caller makes every route
+ * `heuristic` (a verb and path that a route that was not compared may register replaces an earlier one).
  */
-export function settleAll(slots: readonly PlacedSlot[]): Settled {
+export function settleAll(slots: readonly PlacedSlot[], pay: (steps: number) => boolean = () => true): Settled & { readonly cut: boolean } {
   const dropped = slots.map(() => false);
   const doubtful = slots.map(() => false);
   const crossed = slots.map(() => false);
+  const cutResult = { dropped: slots.map(() => false), doubtful: slots.map(() => true), crossed, cut: true };
+  if (!pay(slots.length)) return cutResult;
   const containers = new Map<string, number[]>();
-  slots.forEach((slot, index) => containers.set(slot.container, [...(containers.get(slot.container) ?? []), index]));
+  slots.forEach((slot, index) => {
+    const list = containers.get(slot.container);
+    if (list === undefined) containers.set(slot.container, [index]);
+    else list.push(index);
+  });
   const kept: number[] = [];
   for (const indices of containers.values()) {
+    if (!pay(indices.length)) return cutResult;
     const ordered = [...indices].sort((first, second) => compareRanks((slots[first] as PlacedSlot).rank, (slots[second] as PlacedSlot).rank) || first - second);
     const inner = settleSlots(ordered.map((index) => slots[index] as Slot));
     ordered.forEach((index, at) => {
@@ -126,6 +135,7 @@ export function settleAll(slots: readonly PlacedSlot[]): Settled {
       }
     });
   }
+  if (!pay(kept.length)) return cutResult;
   const placesOfKey = new Map<string, Set<string>>();
   const placesOfPath = new Map<string, Set<string>>();
   const verbsOfPath = new Map<string, Set<string>>();
@@ -144,7 +154,7 @@ export function settleAll(slots: readonly PlacedSlot[]): Settled {
       crossed[index] = true;
     }
   }
-  return { dropped, doubtful, crossed };
+  return { dropped, doubtful, crossed, cut: false };
 }
 
 /** The slots of a place with the routes that stay, and the routes that the settlement made doubtful marked so. */

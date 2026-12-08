@@ -13,6 +13,7 @@ import { inheritedPhpTests } from "./php-inherited.js";
 import { PhpLevels } from "./php-levels.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { testWithHead } from "./qualified-heads.js";
+import { TestInheritance } from "./test-inheritance.js";
 import { testngIgnore } from "./testng-ignore.js";
 import type { ResolvedCall } from "./resolve-calls.js";
 import { entryKey, type SymbolIndex } from "./symbols.js";
@@ -37,6 +38,7 @@ const STOP_CHECK_INTERVAL = 256;
 export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop: () => boolean = () => false, levels?: PhpLevels): AcceptedTest[] {
   const accepted: AcceptedTest[] = [];
   const subtypes = new ConcreteSubtypes(index, hierarchy);
+  const inheritance = new TestInheritance(index, hierarchy, subtypes);
   /** The test as it counts, or `undefined` when its owner or its base type says it does not run. */
   const accept = (file: OutlineFile, test: TestDecl, ownAnnotation: boolean): AcceptedTest | undefined => {
     const required = test.requiresBase;
@@ -57,6 +59,10 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
       const owner = test.parent === undefined ? undefined : index.entryOf(file.path, test.parent);
       const known = owner !== undefined && !subtypes.unknown && !index.settings.incomplete;
       if (known && !subtypes.has(owner)) return undefined;
+      // A test that every concrete subclass overrides is run by none of them; one that some may override is not certain.
+      const runners = known ? inheritance.of(file, test, owner) : undefined;
+      if (runners !== undefined && runners.runners.length === 0 && runners.maybe.length === 0) return undefined;
+      weak = weak || (runners !== undefined && runners.maybe.length > 0);
       // The tests that an abstract spec registers belong to its concrete subclasses (`inheritedSpecTests`), not to the spec.
       if (known && test.framework === "kotest" && test.abstractOwner === "class") return undefined;
       // A test of an interface is reported under the class that implements it, which the request may not show whole.
@@ -64,7 +70,7 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
     }
     if (test.framework === "testng") {
       // `@Ignore` of TestNG on the method, the class, a superclass or the package turns the test off.
-      const ignore = testngIgnore(index, hierarchy, file, test, ownAnnotation);
+      const ignore = testngIgnore(index, hierarchy, file, test, ownAnnotation, inheritance);
       if (ignore === "ignored") return undefined;
       weak = weak || ignore === "maybe";
     }

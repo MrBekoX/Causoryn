@@ -1,0 +1,33 @@
+/**
+ * Where the code of a function body, a method or a file may leave early: a `return`, a `throw` (a statement or an expression), an `exit` or `die`, a `goto`. A statement that follows one of
+ * them in the same body runs only if that one was not taken, and the one that is not at the top of the body (`if (...) { return; }`) may be taken or not. The reader does not decide which,
+ * so a route, or the load of a routes file, that follows such a point may not be registered: it is read as a statement under a condition (`route-context.ts`).
+ * The walk is in document order, so "follows" is "was read before"; a `return` of a closure or a function of its own leaves that closure only (`PhpState.exits` has a frame for each).
+ */
+import type { TreeCursorLike, TreeNodeLike } from "../types.js";
+import { noteLeave, type PhpState } from "./state.js";
+
+/** The node types that leave the code they are in. */
+const LEAVING: ReadonlySet<string> = new Set(["return_statement", "exit_statement", "throw_expression", "goto_statement"]);
+
+/** True for the name of a language construct that ends the script: `die` and `exit` are written like a call or like a constant (`die;`). */
+function endsScript(name: string): boolean {
+  const lower = name.replace(/^\\/u, "").toLowerCase();
+  return lower === "die" || lower === "exit";
+}
+
+/** Called for every node the walk enters (by its type only): remembers that the body it is in may leave. */
+export function noteLeavingNode(state: PhpState, type: string): void {
+  if (LEAVING.has(type)) noteLeave(state);
+}
+
+/** Called for a call: `die('x')` is a call in the grammar. */
+export function noteExitCall(state: PhpState, call: TreeNodeLike): void {
+  const callee = call.childForFieldName("function");
+  if (callee !== null && (callee.type === "name" || callee.type === "qualified_name") && endsScript(callee.text)) noteLeave(state);
+}
+
+/** Called for a name that is a whole statement (`die;`, `exit;` written as a constant). */
+export function noteBareExit(state: PhpState, cursor: TreeCursorLike, depth: number): void {
+  if (state.kinds[depth - 1] === "expression_statement" && endsScript(cursor.nodeText)) noteLeave(state);
+}

@@ -1,0 +1,8 @@
+# spring-webmvc 7.1.0
+ROUTE GET /date -> p.Api.date   [bean p.Impl]
+ROUTE GET /list -> p.Impl.list
+ROUTE GET /mapw -> p.Impl.mapw
+# spring-webmvc 6.2.19
+ROUTE GET /date -> p.Api.date   [bean p.Impl]
+ROUTE GET /list -> p.Impl.list
+ROUTE GET /mapw -> p.Impl.mapw

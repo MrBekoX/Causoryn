@@ -2,10 +2,11 @@
  * An annotation class declared with annotations in front of it and no other modifier (`@Target(AnnotationTarget.FUNCTION) @Test annotation class MyTest`). tree-sitter-kotlin reads the
  * soft modifier `annotation` there as an identifier, so the whole declaration is an annotated infix expression (`annotation class MyTest`) and no class. The simple form, three words and no
  * body or parameters, is read back as the class it is, so the annotations it carries (a composed test or mapping annotation) are followed. When the declaration that follows it is a one-line
- * class (`class Clock { fun now() = 1L }`), the parser reads that too into the same expression, as infix calls ending in a lambda, with no error node: the declarations are hidden, so the
+ * class (`class Clock { fun now() = 1L }`), or a function after stacked annotations, the parser reads that too into the same expression, with no error node: the declarations are hidden, so the
  * file is damaged and says so (`readMisreadAnnotation`).
  */
 import { unnamedDamage } from "../common/damaged-headers.js";
+import { codeChild, codeChildCount } from "../extras.js";
 import type { TreeNodeLike } from "../types.js";
 import { readAnnotation, routeAnnotations, type AnnotationInfo } from "./annotations.js";
 import type { KotlinState } from "./state.js";
@@ -73,12 +74,29 @@ function hidesDeclaration(node: TreeNodeLike): boolean {
   return false;
 }
 
+/** Most nested annotated expressions that are followed down to the expression at their end. */
+const MAX_NESTED_ANNOTATIONS = 64;
+
 /**
- * Reads the annotated expression at the top level of a file: an annotation class when it has the simple shape; damage when it has swallowed the declaration that follows (the keyword
- * `class` is an identifier in it); otherwise it is left alone (an annotation in front of `context(...)` is an annotated expression too).
+ * True when the annotations in `node` end in nothing but the argument list of the last one (`@A @B("x")`): the grammar reads that argument list as the expression the annotations are on, and the
+ * declaration after it is read as a declaration of its own, with the annotations in front of it. Anything else at the end (a name, an infix expression, a call) is a declaration swallowed by the
+ * annotations.
  */
-export function readMisreadAnnotation(state: KotlinState, node: TreeNodeLike): void {
-  if (declareMisreadAnnotationClass(state, node) || !hidesDeclaration(node)) return;
+function endsInArguments(node: TreeNodeLike): boolean {
+  let current: TreeNodeLike | null = node;
+  for (let hops = 0; current !== null && current.type === "annotated_expression" && hops < MAX_NESTED_ANNOTATIONS; hops += 1) current = codeChild(current, codeChildCount(current) - 1);
+  return current !== null && current.type === "parenthesized_expression";
+}
+
+/**
+ * Reads the annotated expression at the top level of a file: an annotation class when it has the simple shape; otherwise damage. A top-level expression is not valid Kotlin outside a
+ * script, so an annotated expression there is annotations that swallowed the declaration after them (`@A @B internal fun f()`): the declaration and the calls in it are missing, and a call
+ * that resolves past it may resolve to the wrong function. The exceptions are annotations that end in an argument list (the declaration after them is read as a declaration), the annotations in
+ * front of a `context(...)` on its own line, which the worker reads back as the declaration that follows (`readBack`), and a script (`.kts`), where an expression is valid and only a swallowed declaration keyword is damage.
+ */
+export function readMisreadAnnotation(state: KotlinState, node: TreeNodeLike, readBack: boolean): void {
+  if (declareMisreadAnnotationClass(state, node) || readBack || endsInArguments(node)) return;
+  if (state.file.path.endsWith(".kts") && !hidesDeclaration(node)) return;
   unnamedDamage();
   state.warn("annotations and the declaration after them are read by the parser as one expression; declarations and calls in the damaged region may be missing");
 }

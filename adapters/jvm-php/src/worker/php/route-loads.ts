@@ -10,7 +10,7 @@ import type { LoadTarget, TreeNodeLike } from "../types.js";
 import { ROOT_MARK } from "./syntax.js";
 
 /** Why a route under a condition is not sure: it exists when the condition holds. */
-export const CONDITIONAL_REASON = "the route is registered under a condition or in a loop, so it may not exist";
+export const CONDITIONAL_REASON = "the route is registered under a condition, in a loop, or after code that may return or throw, so it may not exist";
 
 /** A file of a `routes` directory (`routes/web.php`, `routes/api.php`, `routes/auth.php`): the files that Laravel gives their prefix from the code that loads them. */
 export function isRoutesDirFile(filePath: string): boolean {

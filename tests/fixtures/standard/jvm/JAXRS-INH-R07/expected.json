@@ -1,0 +1,9 @@
+{
+  "rule": "A resource method that overrides an inherited annotated method with the same erased parameter types (a type spelled qualified in one and imported in the other) is the one that is used; the inherited method is not a second route.",
+  "source": "Jersey 4.0.3 jersey-common org/glassfish/jersey/internal/util/ReflectionHelper.java (findMethodOnClassPA); Jersey 4.0.3 jersey-common org/glassfish/jersey/model/AnnotatedMethod.java (findAnnotatedMethod)",
+  "oracle": "Jersey 4.0.3 with jakarta.ws.rs-api 4.0.0 and Jersey 3.1.12",
+  "model": "positive",
+  "routes": [
+    "GET /users/search -> p.Users.search"
+  ]
+}

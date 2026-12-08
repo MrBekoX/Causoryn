@@ -24,12 +24,14 @@ import {
   isTypeDeclaration,
   noteDamagedHeader,
 } from "./declarations.js";
+import { noteBareExit, noteExitCall, noteLeavingNode } from "./exits.js";
 import { collectInclude, collectUse } from "./imports.js";
 import { finishRoutes } from "./loader-finish.js";
 import { readRegistrations } from "./provider-facts.js";
 import type { PhpRouteFacts } from "./route-facts.js";
 import { capForPhpRoutingConfig } from "./symfony-config.js";
 import { enterPest } from "./pest.js";
+import { placePestRoots } from "./pest-roots.js";
 import { enterRequire } from "./route-load-sites.js";
 import { enterRoute, isLoadedRoutesFile, LOADED_FILE_WARNING, settleRoutes } from "./routes.js";
 import { createState, warn, type PhpState } from "./state.js";
@@ -119,6 +121,7 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
   state.pendingDoc = undefined;
   state.kinds[depth] = type;
   state.counter.visit(type, cursor);
+  noteLeavingNode(state, type);
   switch (type) {
     case "ERROR":
       state.damaged.push(depth);
@@ -161,6 +164,7 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
         state.halted = true;
         return false;
       }
+      noteExitCall(state, cursor.currentNode);
       enterPest(state, cursor, depth);
       enterCall(state, cursor);
       return true;
@@ -170,6 +174,9 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
     case "return_statement":
       readRegistrations(state, cursor, depth);
       return true;
+    case "name":
+      noteBareExit(state, cursor, depth);
+      return false;
     default:
   }
   if (isTypeDeclaration(type)) {
@@ -265,10 +272,12 @@ export const PHP_SUPPORT: LanguageSupport = {
     "dependency-injection-container-wiring",
     "laravel-facades-other-than-route",
     "route-files-built-by-loops",
+    "route-files-loaded-by-include-forms-other-than-a-require-statement",
     "laravel-route-singleton-resources",
     "laravel-routes-files-loaded-by-load-routes-from-or-custom-loaders",
     "laravel-service-providers-registered-by-code-or-by-files-outside-the-request",
     "laravel-provider-methods-called-by-methods-other-than-map",
+    "laravel-routes-registered-after-conditions-or-early-exits",
     "symfony-routes-through-trait-insteadof-and-as-rules",
     "symfony-route-attribute-subclasses-on-classes-and-with-computing-constructors",
     "symfony-route-paths-from-constants",
@@ -281,5 +290,5 @@ export const PHP_SUPPORT: LanguageSupport = {
     "local-variable-type-inference",
   ],
   outline,
-  finish: (outlines, context) => capForPhpRoutingConfig(finishRoutes(outlines, context)),
+  finish: (outlines, context) => placePestRoots(capForPhpRoutingConfig(finishRoutes(outlines, context))),
 };

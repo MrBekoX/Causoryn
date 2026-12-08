@@ -120,7 +120,9 @@ function applyOverrides(simple: string, written: Readonly<Record<string, readonl
   const args: Record<string, readonly AnnotationItem[]> = { ...written };
   const exchange = EXCHANGE_NAMES.has(simple);
   let doubt: string | undefined;
-  for (const override of through.overrides) {
+  // The list holds the outermost annotation's overrides first. An attribute of the mapping that several annotations of a chain set takes the value of the outermost one (spring-core
+  // `AnnotationTypeMapping.processAliases`: every alias of the chain maps to the first root attribute), so the innermost are applied first and the outermost last.
+  for (const override of [...through.overrides].reverse()) {
     if (!overrides(override.annotation, simple)) continue;
     const attribute = targetAttribute(override.attribute, exchange);
     // A shortcut fixes the request method; an element that sets it takes the place of the shortcut's, which is not modelled.
@@ -145,6 +147,57 @@ function mappingDoubt(through: Through | undefined, simple: string): string | un
 const REQUEST_ATTRIBUTES: ReadonlySet<string> = new Set(["name", "path", "method", "params", "headers", "consumes", "produces", "version"]);
 const EXCHANGE_ATTRIBUTES: ReadonlySet<string> = new Set(["url", "method", "contentType", "accept", "headers", "version"]);
 
+/** An element of a composed annotation that is an `@AliasFor` of an attribute of a meta-annotation, with the value written for it (absent: not written). */
+interface Candidate {
+  readonly annotation: string;
+  readonly attribute: string;
+  readonly written: readonly AnnotationItem[] | undefined;
+  readonly element: AnnotationElement;
+}
+
+/**
+ * The key of the meta-annotation attribute that an element sets: elements with one key are implicit aliases of each other (spring-core `AliasFor`: attributes that override the same
+ * attribute of a meta-annotation are a set of implicit aliases). `value` and `path` are one attribute of a request mapping, `value` and `url` one of an exchange.
+ */
+function mirrorKey(annotation: string, attribute: string): string {
+  const exchange = EXCHANGE_NAMES.has(annotation);
+  return `${annotation}\u0000${REQUEST_NAMES.has(annotation) || exchange ? targetAttribute(attribute, exchange) : attribute}`;
+}
+
+/** True when both lists are read completely and equal (a value that is not a literal equals nothing). */
+function sameItems(first: readonly AnnotationItem[], second: readonly AnnotationItem[]): boolean {
+  return first.length === second.length && first.every((item, at) => {
+    const other = second[at];
+    return item.kind !== "dynamic" && other !== undefined && other.kind !== "dynamic" && item.kind === other.kind && item.value === other.value;
+  });
+}
+
+/**
+ * The value that a set of implicit aliases gives the meta-annotation attribute (spring-core `AnnotationTypeMapping.MirrorSets.MirrorSet.resolve`): the value that was written and is not
+ * the default of its element; the default when nothing was; two different written values fail at startup, which is a `doubt`. A single element is its own set. Defaults that differ or
+ * are unknown make the answer a `doubt` too.
+ */
+function resolveMirrorSet(members: readonly Candidate[]): { readonly items: readonly AnnotationItem[]; readonly doubt: boolean } {
+  const only = members[0] as Candidate;
+  if (members.length === 1) return { items: only.written ?? only.element.default ?? DYNAMIC_ITEMS, doubt: false };
+  const set: AnnotationItem[][] = [];
+  for (const member of members) {
+    const items = member.written;
+    if (items === undefined) continue;
+    const fallback = member.element.default;
+    if (fallback !== undefined && sameItems(items, fallback)) continue;
+    set.push([...items]);
+  }
+  const defaults = members.map((member) => member.element.default);
+  if (set.length === 0) {
+    const common = defaults[0];
+    const agree = common !== undefined && defaults.every((other) => other !== undefined && sameItems(common, other));
+    return { items: common ?? DYNAMIC_ITEMS, doubt: !agree };
+  }
+  const chosen = set[0] as AnnotationItem[];
+  return { items: chosen, doubt: set.some((other) => !sameItems(chosen, other)) };
+}
+
 /**
  * What the elements of the composed annotation `target` set when it is used with the arguments `written` and the overrides `outer` of the annotations above it (spring-core
  * `AnnotationTypeMapping`, `@AliasFor`): the value of an element is the one written, or the one an annotation above overrides it with, or its default; an element with an
@@ -158,7 +211,8 @@ function throughComposed(target: SymbolEntry, written: Readonly<Record<string, r
   if (target.symbol.annotationElementsCut === true) doubt ??= ALIAS_REASON;
   const values = new Map<string, readonly AnnotationItem[]>();
   for (const [name, items] of Object.entries(written)) values.set(name, items);
-  for (const override of outer?.overrides ?? []) if (override.annotation === target.symbol.name) values.set(override.attribute, override.items);
+  // An outer annotation that overrides an element of this one gives it its value; of several, the outermost wins (see `applyOverrides`).
+  for (const override of [...(outer?.overrides ?? [])].reverse()) if (override.annotation === target.symbol.name) values.set(override.attribute, override.items);
   // The unnamed argument of a Kotlin annotation is the first parameter, whatever its name; it is the `value` of a Java one.
   const positional = values.get("value");
   if (target.file.language === "kotlin" && positional !== undefined && !elements.some((element) => element.name === "value")) {
@@ -181,7 +235,7 @@ function throughComposed(target: SymbolEntry, written: Readonly<Record<string, r
     if (own !== undefined && other === undefined) values.set(mirror, own);
     else if (other !== undefined && own === undefined) values.set(element.name, other);
   }
-  const found: Override[] = [];
+  const candidates: Candidate[] = [];
   const convention = new Set<string>();
   for (const element of elements) {
     const alias = element.alias;
@@ -191,8 +245,22 @@ function throughComposed(target: SymbolEntry, written: Readonly<Record<string, r
       doubt ??= ALIAS_REASON;
       continue;
     }
-    const items = values.get(element.name) ?? element.default ?? DYNAMIC_ITEMS;
-    found.push({ annotation: lastSegment(alias.annotation), attribute: alias.attribute ?? element.name, items });
+    const written = values.get(element.name);
+    candidates.push({ annotation: lastSegment(alias.annotation), attribute: alias.attribute ?? element.name, written, element });
+  }
+  const found: Override[] = [];
+  const grouped = new Map<string, Candidate[]>();
+  for (const candidate of candidates) {
+    const key = mirrorKey(candidate.annotation, candidate.attribute);
+    const list = grouped.get(key);
+    if (list === undefined) grouped.set(key, [candidate]);
+    else list.push(candidate);
+  }
+  for (const members of grouped.values()) {
+    const first = members[0] as Candidate;
+    const resolved = resolveMirrorSet(members);
+    if (resolved.doubt) doubt ??= ALIAS_REASON;
+    found.push({ annotation: first.annotation, attribute: first.attribute, items: resolved.items });
   }
   // The names of the elements of the types below the root that the root may set by convention are found where each type is read (`scanAnnotations`).
   return { overrides: [...(outer?.overrides ?? []), ...found], convention: root ? convention : (outer?.convention ?? new Set<string>()), ...(doubt === undefined ? {} : { doubt }) };

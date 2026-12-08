@@ -1,0 +1,19 @@
+{
+  "rule": "An override without @Test, with @Test, or with @Ignore does not take the test away from the subclass (TestNG finds @Test through the override), an override with @Test(enabled = false) turns it off, and an overload with other parameter types leaves the inherited test.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (IgnoreListener, AnnotationHelper.findMethodsWithAnnotation), org/testng/internal/MethodHelper (isEnabled, collectAndOrderMethods)",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.Child :: a",
+    "p.Child :: b",
+    "p.Child :: d",
+    "p.Child :: e",
+    "p.Child :: f"
+  ],
+  "declared": {
+    "p.Child :: a": "p.Base",
+    "p.Child :: d": "p.Base",
+    "p.Child :: e": "p.Base",
+    "p.Child :: f": "p.Base"
+  }
+}

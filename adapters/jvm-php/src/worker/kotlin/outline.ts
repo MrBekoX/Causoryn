@@ -298,7 +298,7 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
       return true;
     case "annotated_expression":
       // At the top level an annotated `annotation class` is read as an expression: the class is read back from it.
-      if (state.frames.length === 0 && state.kinds[depth - 1] === "source_file") readMisreadAnnotation(state, cursor.currentNode);
+      if (state.frames.length === 0 && state.kinds[depth - 1] === "source_file") readMisreadAnnotation(state, cursor.currentNode, state.contextDepth === depth);
       return true;
     case "infix_expression":
     case "binary_expression":
@@ -399,6 +399,8 @@ export const KOTLIN_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
   "suspend-test-functions (JUnit 6 runs them, JUnit 5 does not)",
   "no-argument-calls-where-a-property-of-an-extension-function-type-has-the-name (Kotlin 2.x binds the property, Kotlin 1.9 the member)",
   "annotated-declarations-that-the-parser-reads-as-one-expression (an annotation class or stacked annotations, with the declaration after them; the file is damaged)",
+  "testng-ignore-on-a-subclass-of-a-concrete-test-class (TestNG decides it by the order of the classes)",
+  "overrides-whose-parameter-types-cannot-be-compared (type aliases, names the request does not declare)",
 ];
 
 /** The Kotlin language support of the tree-sitter worker. */

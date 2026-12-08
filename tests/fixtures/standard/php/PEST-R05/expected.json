@@ -1,0 +1,17 @@
+{
+  "rule": "A Pest test keeps its own name only for the forms the worker reads: a dataset adds a suffix to every case, a describe() block prefixes the name with the group, and a chain without a closure is not read, so the names of the chained forms are not proven.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); bin/pest ($rootPath = dirname($autoloadPath, 2)), src/Factories/TestCaseFactory.php::evaluate() ($relativePath = str_replace($rootPath.DIRECTORY_SEPARATOR, \"\", $filename)); src/Support/Str.php::evaluable()",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "outside",
+  "tests": [
+    "P\\Tests\\Feature\\ChainTest :: adds_up",
+    "P\\Tests\\Feature\\ChainTest :: it_has_a_dataset\"(1)\"",
+    "P\\Tests\\Feature\\ChainTest :: it_has_a_dataset\"(2)\"",
+    "P\\Tests\\Feature\\ChainTest :: it_is_skipped",
+    "P\\Tests\\Feature\\ChainTest :: _the_group__→_it_nested_works",
+    "P\\Tests\\Feature\\ChainTest :: _the_group__→_nested_test",
+    "P\\Tests\\Feature\\ChainTest :: it_has_a__quoted__name"
+  ]
+}

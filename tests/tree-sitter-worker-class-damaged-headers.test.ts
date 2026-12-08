@@ -238,6 +238,7 @@ describe("Java unicode escapes (JLS 3.3): an escape that may change a token make
  */
 const POSITIONAL: Readonly<Record<string, { readonly reads: number; readonly why: string }>> = {
   "java/calls.ts": { reads: 1, why: "the first child of a method invocation or a creation is the receiver or the name: Java has no annotation in an expression head (JLS 15.12, 15.9)" },
+  "kotlin/annotation-classes.ts": { reads: 1, why: "the last child of an annotated expression is the expression the annotations are on (the annotations are its leading children by the grammar); only its type is checked, to tell an argument list of the last annotation from a swallowed declaration" },
   "kotlin/annotations.ts": { reads: 1, why: "the callee of a call_expression is its first child by the grammar; an annotation is not a child of a call" },
   "kotlin/calls.ts": { reads: 1, why: "the callee of a call_expression is its first child by the grammar" },
   "kotlin/declarations.ts": { reads: 1, why: "the callee of the initializer's call_expression is its first child by the grammar" },

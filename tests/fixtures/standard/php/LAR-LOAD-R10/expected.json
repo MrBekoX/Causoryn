@@ -1,0 +1,12 @@
+{
+  "rule": "A group load that follows an early return of boot() runs only when the return is not taken: with the condition that returns true, the file is not loaded.",
+  "source": "PHP: a statement after a return that may be taken does not run; laravel/framework v13.45.0 and v12.75.0 src/Illuminate/Routing/Router.php::group(), loadRoutes()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /dashboard -> App\\Http\\Controllers\\AController::index"
+  ]
+}

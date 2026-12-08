@@ -1,0 +1,4 @@
+# JUnit Jupiter 6.1.3
+TEST p.ReadOnlyRepositoryTest :: savesEntity   [declared p.RepositoryContractTest]   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.ReadOnlyRepositoryTest :: savesEntity   [declared p.RepositoryContractTest]   {junit-jupiter, test}

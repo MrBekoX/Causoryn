@@ -1,11 +1,13 @@
 /**
- * TestNG's `@Ignore` (org.testng.annotations.Ignore). `IgnoreListener.transform` disables a test whose method carries it, whose declaring class or one of the superclasses of that class carries
- * it (`ReflectionHelper.findAnnotation`), and whose package or one of the parent packages carries it (a `package-info.java`). The class that runs the method counts as well, so an inherited
- * test is ignored through a subclass that carries it; the class that declares the method still runs it.
+ * TestNG's `@Ignore` (org.testng.annotations.Ignore). `IgnoreListener.transform` disables a test whose method carries it, whose running class or one of the superclasses of that class carries
+ * it (`ignoreTestAtClass(clazz)`, `ReflectionHelper.findAnnotation`), and whose package or one of the parent packages carries it (a `package-info.java`). The running class is the class
+ * that inherits the method, not only the class that declares it: a test of an abstract class whose every concrete subclass is ignored is not run, and a test of a concrete class that an
+ * ignored subclass inherits is run or not by the order the classes are looked at (the transformed annotation of a method is kept per method, not per class), so it is not decided.
  */
 import type { OutlineFile, RouteAnnotation, TestDecl } from "../types.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { resolveAnnotation } from "./test-annotations.js";
+import type { TestInheritance } from "./test-inheritance.js";
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
 const IGNORE = "org.testng.annotations.Ignore";
@@ -24,6 +26,29 @@ function carriesIgnore(index: SymbolIndex, entry: SymbolEntry, annotations: read
     if (target.kind !== "external" || !target.names.includes(IGNORE)) continue;
     if (target.proven || target.names.length === 1) return "yes";
     result = "maybe";
+  }
+  return result;
+}
+
+const ANY_IGNORE = new WeakMap<SymbolIndex, boolean>();
+
+/** True when a type of the request carries an annotation named `Ignore`: without one no subclass can ignore an inherited test. */
+function anyIgnore(index: SymbolIndex): boolean {
+  let found = ANY_IGNORE.get(index);
+  if (found === undefined) {
+    found = index.files.some((file) => file.symbols.some((symbol) => (symbol.kind === "Class" || symbol.kind === "Interface") && (symbol.annotations ?? []).some((annotation) => lastSegment(annotation.name) === "Ignore")));
+    ANY_IGNORE.set(index, found);
+  }
+  return found;
+}
+
+/** Whether TestNG's `@Ignore` reaches the class `entry` that runs a test: the class or one of its superclasses carries it. */
+function runnerIgnored(index: SymbolIndex, hierarchy: Hierarchy, entry: SymbolEntry): "yes" | "maybe" | "no" {
+  let result: "yes" | "maybe" | "no" = "no";
+  for (const type of [entry, ...hierarchy.superclassesOf(entry)]) {
+    const answer = carriesIgnore(index, type, type.symbol.annotations);
+    if (answer === "yes") return "yes";
+    if (answer === "maybe") result = "maybe";
   }
   return result;
 }
@@ -54,7 +79,7 @@ function packageMayIgnore(index: SymbolIndex, namespace: string): boolean {
  * Whether TestNG runs the test `test` of `file` despite `@Ignore` (`ownAnnotation`: the method carries a `@Test` itself): `no` when the method, its class or a superclass carries it, `maybe` when the answer rests on something not read (a name that
  * may or may not be TestNG's, an overload that may be the one carrying it, a `package-info.java`, a request that lacks files), `unaffected` otherwise.
  */
-export function testngIgnore(index: SymbolIndex, hierarchy: Hierarchy, file: OutlineFile, test: TestDecl, ownAnnotation: boolean): "ignored" | "maybe" | "unaffected" {
+export function testngIgnore(index: SymbolIndex, hierarchy: Hierarchy, file: OutlineFile, test: TestDecl, ownAnnotation: boolean, inheritance?: TestInheritance): "ignored" | "maybe" | "unaffected" {
   const methods = file.symbols.filter((symbol) => symbol.qualifiedName === test.qualifiedName && symbol.kind === "Method");
   let result: "ignored" | "maybe" | "unaffected" = "unaffected";
   const note = (answer: "yes" | "maybe" | "no", certain: boolean): void => {
@@ -65,7 +90,19 @@ export function testngIgnore(index: SymbolIndex, hierarchy: Hierarchy, file: Out
   for (const symbol of ownAnnotation ? methods : []) note(carriesIgnore(index, { symbol, file }, symbol.annotations), methods.length === 1);
   const owner = test.parent === undefined ? undefined : index.entryOf(file.path, test.parent);
   if (owner !== undefined) {
-    for (const entry of [owner, ...hierarchy.superclassesOf(owner)]) note(carriesIgnore(index, entry, entry.symbol.annotations), true);
+    const ownerAnswers = [owner, ...hierarchy.superclassesOf(owner)].map((entry) => carriesIgnore(index, entry, entry.symbol.annotations));
+    for (const answer of ownerAnswers) note(answer, true);
+    const runners = result === "unaffected" && inheritance !== undefined && anyIgnore(index) ? inheritance.of(file, test, owner) : undefined;
+    if (runners !== undefined) {
+      // The classes that run the test: each is ignored when it or one of its superclasses carries `@Ignore`.
+      const through = new Set(runners.overridden);
+      const group = [...runners.runners, ...runners.maybe].map((entry) => {
+        const answer = runnerIgnored(index, hierarchy, entry);
+        return through.has(entry) && answer === "yes" ? "maybe" : answer;
+      });
+      if (group.length > 0 && group.every((answer) => answer === "yes")) result = "ignored";
+      else if (group.some((answer) => answer !== "no")) result = "maybe";
+    }
   }
   if (result === "unaffected" && (index.settings.incomplete === true || packageMayIgnore(index, file.namespace))) result = "maybe";
   return result;

@@ -26,6 +26,8 @@ export interface ProviderPlace {
   readonly class: string;
   readonly method: string;
   readonly inRoutesClosure: boolean;
+  /** For a statement in the closure of a `routes()` call that may not run (inside a condition, in a nested closure, after a `return`): the line of that call. */
+  readonly doubtLine?: number;
 }
 
 /** A load of a routes file with the place it runs from. */

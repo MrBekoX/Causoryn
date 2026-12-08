@@ -72,10 +72,14 @@ return Application::configure(basePath: dirname(__DIR__))
     ->create();
 `;
 
-/** The files of a row as the tool boots them: a Laravel row without `bootstrap/app.php` gets the stock one, as the oracle run gives it. */
+/**
+ * The files of a row as the tool boots them: a Laravel row without `bootstrap/app.php` gets the stock one, as the oracle run gives it.
+ * A row that holds several applications (each below its own directory, without a loader) is run once per application, so no bootstrap belongs to the request: the stock one loads `routes/web.php` of the root only.
+ */
 function requestOf(row: string): PhpFile[] {
   const files = filesOf(path.join(ROOT, row));
-  return row.startsWith("LAR-") && !files.some((file) => file.path === "bootstrap/app.php") ? [...files, { path: "bootstrap/app.php", content: STOCK_BOOTSTRAP }] : files;
+  const rootRoutes = files.some((file) => file.path === "routes/web.php");
+  return row.startsWith("LAR-") && rootRoutes && !files.some((file) => file.path === "bootstrap/app.php") ? [...files, { path: "bootstrap/app.php", content: STOCK_BOOTSTRAP }] : files;
 }
 
 /** The `Class::method` text of the handler a ROUTES_TO edge points to. */
@@ -102,11 +106,15 @@ async function factsOf(row: string): Promise<{ routes: Fact[]; tests: Fact[] }> 
     routes.push({ text: `${edge.from.qualifiedName} -> ${edgeHandlerText(edge.to.qualifiedName)}`, classification: edge.resolution === "verified" ? "verified" : "heuristic" });
   }
   const accepted = acceptedPhpTests(outlines);
+  // A Pest test has no TESTS edge, so the CONTAINS edge from its file is where the response shows whether its name is proven.
+  const contained = new Map<string, string>(response.edges.filter((edge) => edge.kind === "CONTAINS" && edge.to.kind === "Test").map((edge) => [`${edge.to.relativePath ?? ""}\u0000${edge.to.qualifiedName}`, edge.resolution]));
   const tests: Fact[] = response.nodes
     .filter((node) => node.kind === "Test")
     .map((node) => {
       const cut = node.qualifiedName.lastIndexOf(".");
-      return { text: `${node.qualifiedName.slice(0, cut)} :: ${node.qualifiedName.slice(cut + 1)}`, classification: accepted.get(`${node.relativePath ?? ""}\u0000${node.qualifiedName}`) ?? "heuristic" };
+      const key = `${node.relativePath ?? ""}\u0000${node.qualifiedName}`;
+      const own = accepted.get(key) ?? "heuristic";
+      return { text: `${node.qualifiedName.slice(0, cut)} :: ${node.qualifiedName.slice(cut + 1)}`, classification: own === "verified" && contained.get(key) === "verified" ? "verified" : "heuristic" };
     });
   return { routes, tests };
 }

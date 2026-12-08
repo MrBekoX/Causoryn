@@ -114,6 +114,8 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       "common/php-route-attributes.ts": MEMOIZED,
       "common/runtime-validity.ts": MEMOIZED,
       "common/spring-handlers.ts": CHARGED,
+      // `closureOf` charges each type it puts into the closure of a test class (the closure is kept for the class).
+      "common/test-inheritance.ts": CHARGED,
       "common/trait-users.ts": CHARGED,
     },
   },

@@ -8,7 +8,7 @@
  * (`type-identity.ts`).
  */
 import type { ImplicitMember, SymbolDecl } from "../types.js";
-import { isPlatformParameter, provablyDifferentParameter, sameParameterType } from "./type-identity.js";
+import { isPlatformParameter, parameterRelation, sameParameterType } from "./type-identity.js";
 import type { Selection, SymbolEntry, SymbolIndex } from "./symbols.js";
 
 export { UNREADABLE_PARAMETER } from "./type-identity.js";
@@ -73,11 +73,12 @@ export type SignatureRelation = "same" | "different" | "maybe";
  * it overrides (Spring's merged annotations, Jersey's `AnnotatedMethod`) match them by the parameter types, never by the name and the arity alone.
  */
 export function signatureRelation(index: SymbolIndex, left: SymbolEntry, right: SymbolEntry): SignatureRelation {
-  if (sameSignature(index, left, right)) return "same";
   const first = left.symbol.parameters;
   const second = right.symbol.parameters;
   if (first === undefined || second === undefined || first.length !== second.length) return "maybe";
-  return first.some((type, at) => provablyDifferentParameter(index, left, type, right, second[at] as string)) ? "different" : "maybe";
+  const relations = first.map((type, at) => parameterRelation(index, left, type, right, second[at] as string));
+  if (relations.includes("different")) return "different";
+  return relations.every((relation) => relation === "same") ? "same" : "maybe";
 }
 
 /**

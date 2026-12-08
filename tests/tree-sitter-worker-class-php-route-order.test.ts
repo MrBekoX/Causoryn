@@ -144,18 +144,21 @@ describe("the step is cut by the work budget", () => {
   it("a route that stays is not verified when another file was not placed: it may register the same verb and path later", async () => {
     const many = Array.from({ length: 40 }, (_unused, at) => get(`/r${String(at)}`, "index")).join("\n");
     const files = [routesFile("routes/web.php", get("/a", "index")), routesFile("routes/api.php", many), bootstrap("web: __DIR__.'/../routes/web.php', api: __DIR__.'/../routes/api.php', apiPrefix: ''")];
-    let cutSeen = false;
-    for (let limit = 190; limit <= 240; limit += 1) {
+    const seen = { whole: false, partial: false, orderingCut: false };
+    for (let limit = 190; limit <= 400; limit += 1) {
       const { outlines } = await analyzePhpWithOutlines([...files, CONTROLLER], {}, { workLimit: limit });
       const routes = outlines.flatMap((outline) => outline.routes);
-      const complete = routes.length === 41;
-      // Either every route of the request is placed (and verified), or the ones that stay are heuristic with the reason that the step was cut.
+      // Either every route of the request is placed and settled (and verified), or the step was cut: while the files were placed (some routes are missing) or while the placed routes were ordered
+      // (all of them are there). In both cases every route that stays is heuristic with the reason that the step was cut.
+      const whole = routes.length === 41 && routes.every((route) => route.classification === "verified");
       for (const route of routes) {
-        expect(route.classification, `limit ${String(limit)}`).toBe(complete ? "verified" : "heuristic");
-        if (!complete) expect(route.doubt, `limit ${String(limit)}`).toBe(CUT_RULE_REASON);
+        expect(route.classification, `limit ${String(limit)}`).toBe(whole ? "verified" : "heuristic");
+        if (!whole) expect(route.doubt, `limit ${String(limit)}`).toBe(CUT_RULE_REASON);
       }
-      cutSeen ||= routes.length > 0 && !complete;
+      seen.whole ||= whole;
+      seen.partial ||= routes.length > 0 && routes.length < 41;
+      seen.orderingCut ||= routes.length === 41 && !whole;
     }
-    expect(cutSeen).toBe(true);
+    expect(seen).toEqual({ whole: true, partial: true, orderingCut: true });
   });
 });

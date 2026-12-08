@@ -1,0 +1,11 @@
+{
+  "rule": "Three levels of composed annotations: the outermost annotation that has an alias for the attribute decides its value, even when it is the alias default; an inner annotation's written value does not replace it.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AliasFor, AnnotationTypeMapping.MirrorSets.MirrorSet.resolve, AnnotationTypeMappings); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a -> p.A.none",
+    "GET /a/x -> p.A.x",
+    "GET /a/y -> p.A.y"
+  ]
+}

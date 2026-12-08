@@ -1,0 +1,6 @@
+# TestNG 7.12.0
+TEST p.Child :: a   [declared p.Base]   {testng, passed}
+TEST p.Child :: b   {testng, passed}
+TEST p.Child :: d   [declared p.Base]   {testng, passed}
+TEST p.Child :: e   [declared p.Base]   {testng, passed}
+TEST p.Child :: f   [declared p.Base]   {testng, failed}

@@ -13,6 +13,10 @@
  *   class, a member type declared there beats the type variables of the class, the type variables beat the member types it inherits.
  * - A Kotlin parameter type keeps its nullability and its type arguments (`String?` is not `String`, `List<Int>` is not `List<String>`;
  *   Kotlin specification, Types).
+ *
+ * A framework that reads the annotations of an overridden method (Spring, Jersey) matches the methods by their erased parameter classes, however the types are spelled
+ * (`parameterRelation`): the same class is the same type when it is imported (`List`) and when it is written in full (`java.util.List`); two types are provably two types only when both
+ * resolve to qualified names that differ, and in Kotlin only when no type alias can stand between the name and the class.
  */
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 import type { SymbolDecl, TypeVariableDecl } from "../types.js";
@@ -204,27 +208,104 @@ function sameKotlinType(index: SymbolIndex, left: SymbolEntry, first: string, ri
   return one.arguments.every((argument, at) => sameArgument(index, left, argument, right, other.arguments[at] as string));
 }
 
+/** The identity with the two spellings of one qualified name made equal: a name written in full (`N:`) and the same name an import gives (`I:`) are one class. */
+function spelled(identity: string): string {
+  return identity.startsWith("N:") ? `I:${identity.slice(2)}` : identity;
+}
+
+/** The package of each Kotlin type of the default imports that is a class or interface of its own (no type alias, as `Exception` is: `kotlin.Exception` is `java.lang.Exception`). */
+const KOTLIN_CORE: ReadonlyMap<string, string> = new Map([
+  ...["Any", "Nothing", "Unit", "Boolean", "Byte", "Short", "Int", "Long", "Float", "Double", "Char", "String", "CharSequence", "Number", "Array", "BooleanArray", "ByteArray", "ShortArray", "IntArray", "LongArray", "FloatArray", "DoubleArray", "CharArray", "Comparable", "Throwable", "Pair", "Triple", "Lazy", "Result", "Enum", "Annotation"].map((name) => [name, "kotlin"] as const),
+  ...["Iterable", "Iterator", "Collection", "List", "Set", "Map", "MutableIterable", "MutableIterator", "MutableCollection", "MutableList", "MutableSet", "MutableMap"].map((name) => [name, "kotlin.collections"] as const),
+  ["Sequence", "kotlin.sequences"],
+  ["Regex", "kotlin.text"],
+  ["IntRange", "kotlin.ranges"],
+  ["LongRange", "kotlin.ranges"],
+  ["CharRange", "kotlin.ranges"],
+]);
+
+/** The packages whose classes are Java's or Spring's: Kotlin has no type alias that a library of these packages declares. */
+const JAVA_ORIGIN: readonly string[] = ["java.", "javax.", "jakarta.", "org.springframework."];
+
+function lastSegment(name: string): string {
+  return name.slice(name.lastIndexOf(".") + 1);
+}
+
+/** What a written Kotlin class name stands for, as a qualified name, and whether that name is certainly a class and no type alias; `undefined` when it is not told. */
+function kotlinClassOf(index: SymbolIndex, entry: SymbolEntry, written: string): { readonly name: string; readonly key: boolean; readonly safe: boolean } | undefined {
+  const resolved = index.resolveTypeName(entry, written);
+  if (resolved.kind === "external" && resolved.unfollowed === true) return undefined;
+  const identity = identityWithDims(index, entry, written);
+  if (identity === undefined) return undefined;
+  if (identity.startsWith("T:")) return { name: identity, key: true, safe: true };
+  if (!identity.startsWith("N:") && !identity.startsWith("I:")) return undefined;
+  const name = identity.slice(2);
+  const core = identity.startsWith("N:") && !name.includes(".") ? KOTLIN_CORE.get(name) : undefined;
+  if (core !== undefined) return { name: `${core}.${name}`, key: false, safe: true };
+  if (!name.includes(".") || index.mayHaveTypeAlias(lastSegment(name))) return undefined;
+  const package_ = KOTLIN_CORE.get(lastSegment(name));
+  const coreQualified = package_ !== undefined && name === `${package_}.${lastSegment(name)}`;
+  return { name, key: false, safe: coreQualified || JAVA_ORIGIN.some((prefix) => name.startsWith(prefix)) };
+}
+
 /**
- * True when two parameter types written in the declarations `left` and `right` are provably two types: both are read, each in its own scope, to types that are no type variable and differ
- * (the name of a Kotlin type is compared without its nullability and arguments, and a pair that differs only there is not provably two types). A type variable stands for what a
- * subtype gives it, so a pair that has one is never provably two types (`Base<T>.find(T)` is overridden by `Sub.find(String)`).
+ * How two Kotlin parameter types relate by the classes they name, ignoring nullability and type arguments: `same` when both are one class, `different` when both are provably two classes,
+ * `maybe` otherwise. Two classes of one simple name that differ in their qualified name may be one class (`java.util.ArrayList` and `kotlin.collections.ArrayList`), so they are `maybe`.
  */
-export function provablyDifferentParameter(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): boolean {
-  if (first === UNREADABLE_PARAMETER || second === UNREADABLE_PARAMETER) return false;
-  let one = first;
-  let other = second;
+function kotlinClassRelation(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): "same" | "different" | "maybe" {
+  const a = kotlinClassOf(index, left, first);
+  const b = kotlinClassOf(index, right, second);
+  if (a === undefined || b === undefined) return "maybe";
+  if (a.name === b.name) return "same";
+  if (a.key && b.key) return "different";
+  if (!a.safe || !b.safe || lastSegment(a.name) === lastSegment(b.name)) return "maybe";
+  return "different";
+}
+
+/** Splits a Kotlin parameter into its class name and the arguments of its type, when it has both readable. */
+function readKotlinPair(first: string, second: string): { readonly one: KotlinType; readonly other: KotlinType } | undefined {
+  const one = readKotlinType(first);
+  const other = readKotlinType(second);
+  return one === undefined || other === undefined ? undefined : { one, other };
+}
+
+/** True when two Kotlin parameter types name one class with the same nullability and the same type arguments, wherever the names are spelled in full or imported. */
+function sameKotlinSpelling(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): boolean {
+  const pair = readKotlinPair(first, second);
+  if (pair === undefined || pair.one.nullable !== pair.other.nullable || pair.one.arguments.length !== pair.other.arguments.length) return false;
+  if (typeVariableAt(index, left, splitDims(pair.one.name).base) !== undefined || typeVariableAt(index, right, splitDims(pair.other.name).base) !== undefined) return false;
+  if (kotlinClassRelation(index, left, pair.one.name, right, pair.other.name) !== "same") return false;
+  const variance = (text: string): string => (text.startsWith("out ") ? "out " : text.startsWith("in ") ? "in " : "");
+  return pair.one.arguments.every((argument, at) => {
+    const other = pair.other.arguments[at] as string;
+    if (argument === "*" || other === "*") return argument === other;
+    const prefix = variance(argument);
+    return prefix === variance(other) && sameKotlinSpelling(index, left, argument.slice(prefix.length), right, other.slice(prefix.length));
+  });
+}
+
+/**
+ * How two parameter types written in the declarations `left` and `right` relate as the classes a framework matches them by (the erased parameter types): `same` when both are read, each
+ * in its own scope, to one class (a name written in full and an import of it are one class); `different` when both are provably two classes (see `kotlinClassRelation` for Kotlin, where
+ * a type alias may stand between a name and its class); `maybe` otherwise. A type variable stands for what a subtype gives it, so a pair that has one is never provably two types
+ * (`Base<T>.find(T)` is overridden by `Sub.find(String)`).
+ */
+export function parameterRelation(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): "same" | "different" | "maybe" {
+  if (first === UNREADABLE_PARAMETER || second === UNREADABLE_PARAMETER) return "maybe";
+  if (sameParameterType(index, left, first, right, second)) return "same";
   if (index.settings.language === "kotlin") {
-    const typeA = readKotlinType(first);
-    const typeB = readKotlinType(second);
-    if (typeA === undefined || typeB === undefined || typeA.nullable !== typeB.nullable) return false;
-    one = typeA.name;
-    other = typeB.name;
+    const pair = readKotlinPair(first, second);
+    if (pair === undefined) return "maybe";
+    if (sameKotlinSpelling(index, left, first, right, second)) return "same";
+    if (pair.one.nullable !== pair.other.nullable) return "maybe";
+    if (typeVariableAt(index, left, splitDims(pair.one.name).base) !== undefined || typeVariableAt(index, right, splitDims(pair.other.name).base) !== undefined) return "maybe";
+    return kotlinClassRelation(index, left, pair.one.name, right, pair.other.name) === "different" ? "different" : "maybe";
   }
-  const variableAt = (entry: SymbolEntry, written: string): BoundVariable | "unknown" | undefined => typeVariableAt(index, entry, splitDims(written).base);
-  if (variableAt(left, one) !== undefined || variableAt(right, other) !== undefined) return false;
-  const a = identityWithDims(index, left, one);
-  const b = identityWithDims(index, right, other);
-  return a !== undefined && b !== undefined && a !== b;
+  if (typeVariableAt(index, left, splitDims(first).base) !== undefined || typeVariableAt(index, right, splitDims(second).base) !== undefined) return "maybe";
+  const a = identityWithDims(index, left, first);
+  const b = identityWithDims(index, right, second);
+  if (a === undefined || b === undefined) return "maybe";
+  return spelled(a) === spelled(b) ? "same" : "different";
 }
 
 /**

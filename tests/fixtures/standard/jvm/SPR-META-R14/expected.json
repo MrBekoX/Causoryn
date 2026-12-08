@@ -1,0 +1,6 @@
+{
+  "rule": "Two implicit aliases of one attribute that are written with different values: Spring fails at startup (AnnotationConfigurationException), so no route is registered and the worker never claims one as verified.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AliasFor, AnnotationTypeMapping.MirrorSets.MirrorSet.resolve, AnnotationTypeMappings); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside"
+}

@@ -42,7 +42,7 @@ export interface ClosureRoot {
   /** The rank of the closure among the statements of its container; the line of a statement is added to it. */
   readonly base: readonly number[];
   /** Present for the closure of `$this->routes(...)`: the class and the method that call it. */
-  readonly provider?: { readonly class: string; readonly method: string };
+  readonly provider?: { readonly class: string; readonly method: string; /** The line of the `routes()` call when it is not a plain statement of its method, or follows code that may leave: the closure may not be set. */ readonly doubtLine?: number };
 }
 
 
@@ -199,6 +199,8 @@ export interface PhpState {
   closures: number;
   /** The function-like bodies the walk is inside, innermost last. */
   readonly thisFrames: ThisFrame[];
+  /** For the file and each function-like body the walk is inside (innermost last): true once a `return`, `throw`, `exit`, `die` or `goto` was read in it, so a later statement of it may not run. */
+  readonly exits: boolean[];
   /** The last doc comment and the depth of the comment node; it belongs to the next sibling. */
   pendingDoc: { readonly depth: number; readonly text: string } | undefined;
   /** The node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
@@ -250,6 +252,7 @@ export function createState(file: SourceFile): PhpState {
     anonymous: 0,
     closures: 0,
     thisFrames: [],
+    exits: [false],
     damaged: [],
     damagedNames: new Set(),
     openTypes: new Set(),
@@ -271,6 +274,16 @@ export function warn(state: PhpState, message: string): void {
     state.warningsCut = true;
     state.warnings.push("further warnings of this file were not recorded");
   }
+}
+
+/** Notes that the code the walk is in may leave here (a `return`, a `throw`, an `exit`): the statements that follow in the same body may not run. */
+export function noteLeave(state: PhpState): void {
+  state.exits[state.exits.length - 1] = true;
+}
+
+/** True when a statement that the walk is at runs only if no earlier `return`, `throw` or `exit` of its body was taken. */
+export function mayHaveLeft(state: PhpState): boolean {
+  return state.exits[state.exits.length - 1] === true;
 }
 
 /** The class the walk is in, or `undefined` outside a class-like declaration. */
