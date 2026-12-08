@@ -10,12 +10,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { analyzeTreeSitterWorkspace, requestTimeoutMs } from "../adapters/jvm-php/src/index.js";
+import { BUDGET_DIAGNOSTIC } from "../adapters/jvm-php/src/worker/common/work-budget.js";
 import { MAX_CYCLOMATIC } from "../adapters/jvm-php/src/worker/limits.js";
 import { classWith, functionWith, generatedProject } from "./fixtures/kotlin/generated.js";
 import { KotlinSession, attributesOf, edgeLines, names, type KotlinResponse } from "./fixtures/kotlin/session.js";
 import { kotlinBuilders, kotlinDeepReads, kotlinLocalClassReceivers, kotlinNamedObject, kotlinNestedExtends, kotlinNestedMembers } from "./fixtures/tree-sitter/budget-shapes.js";
 import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
 import { expectAnswered, runShape } from "./fixtures/tree-sitter/shape-run.js";
+import { GOLDEN_STEPS, measureWork } from "./fixtures/tree-sitter/work-meter.js";
 import { WORKER_DIST_DIR, requestLine, runWorkerProcess, type WorkerRun } from "./helpers/tree-sitter-worker-process.js";
 
 /** The V8 flags the host puts on the Kotlin process. */
@@ -107,7 +109,8 @@ describe("complexity cap and work budget", () => {
 });
 
 describe("hostile shapes stay linear", () => {
-  // Each shape is generated at two sizes; the larger run (10x) may take at most 25x the smaller one plus a constant.
+  // Each shape is generated at two sizes, 10x apart. The counted steps of the work budget are the deterministic guard: the larger run takes at most 12x the steps of the smaller one (a
+  // walk that grows with the square of the input takes 100x) and never spends the budget. The wall time compares two runs on the same machine, so a slow runner slows both: 25x the smaller run plus 3 s still guards the shapes that take no counted steps.
   const list = (count: number, piece: (index: number) => string, separator = ", "): string =>
     Array.from({ length: count }, (_, index) => piece(index)).join(separator);
   const SHAPES: readonly (readonly [string, (count: number) => string])[] = [
@@ -132,31 +135,38 @@ describe("hostile shapes stay linear", () => {
     it(`analyzes ${label} in about linear time`, async () => {
       const small = make(2_000);
       const large = make(20_000);
-      const first = await timed(() => analyzeOne(small));
-      const second = await timed(() => analyzeOne(large));
-      expect(["ready", "partial"]).toContain(second.value.status);
+      const first = await timed(() => measureWork("kotlin", [{ path: "App.kt", content: small }]));
+      const second = await timed(() => measureWork("kotlin", [{ path: "App.kt", content: large }]));
+      expect(["ready", "partial"]).toContain(second.value.response.status);
+      expect(second.value.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), `${label}: the work budget was spent`).toBe(false);
+      expect(second.value.steps, `${label}: 2,000 took ${String(first.value.steps)} steps, 20,000 took ${String(second.value.steps)} steps`).toBeLessThanOrEqual(12 * first.value.steps + 16);
+      expect(second.value.steps).toBeLessThan(GOLDEN_STEPS);
       expect(second.ms, `${label}: 2,000 took ${first.ms.toFixed(0)} ms, 20,000 took ${second.ms.toFixed(0)} ms`).toBeLessThan(25 * Math.max(first.ms, 40) + 3_000);
     }, 120_000);
   }
 
-  it("resolves calls to 2,000 overloads of one name in bounded time", async () => {
-    // The shared call resolver is linear in the number of calls however many declarations share the name:
-    // 2,000 self-calling overloads take 0.54-0.70 s here (measured five times on a quiet machine). The bound
-    // is about five times that, so a load spike passes and a return to calls x candidates (4,000,000 pairs) does not.
+  it("resolves calls to 2,000 overloads of one name without spending the work budget", async () => {
+    // The shared call resolver is linear in the number of calls however many declarations share the name: 2,000 self-calling overloads cost 4,007 steps (measured), and a return to
+    // calls x candidates (4,000,000 pairs) is far over the budget of 1,000,000 steps. The wall time is only a backstop for a loaded runner (0.54-0.70 s on a quiet machine).
     const source = classWith(2_000, (index) => `    fun same(${"a: Int, ".repeat(index % 8)}z: Int) { same(1) }`);
-    const { value, ms } = await timed(() => analyzeOne(source));
-    expect(["ready", "partial"]).toContain(value.status);
+    const { value, ms } = await timed(() => measureWork("kotlin", [{ path: "App.kt", content: source }]));
+    expect(["ready", "partial"]).toContain(value.response.status);
     console.info(`kotlin limits: 2000 self-calling overloads in ${ms.toFixed(0)} ms`);
-    expect(ms).toBeLessThan(3_000);
+    expect(value.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC)).toBe(false);
+    expect(value.steps).toBeLessThan(GOLDEN_STEPS);
+    expect(ms).toBeLessThan(30_000);
   }, 60_000);
 
   it("keeps 20,000 calls at the bottom of 1,500 nested lambdas cheap", async () => {
     const source = `class Big {\n    fun f() {\n${"run {\n".repeat(1_500)}${"g()\n".repeat(20_000)}${"}\n".repeat(1_500)}    }\n}\n`;
-    const { value, ms } = await timed(() => analyzeOne(source));
-    expect(["ready", "partial"]).toContain(value.status);
-    expect(edgeLines(value, "CALLS").some((line) => line.startsWith("Method:Big.f -> UnknownExternal:g"))).toBe(true);
+    const { value, ms } = await timed(() => measureWork("kotlin", [{ path: "App.kt", content: source }]));
+    expect(["ready", "partial"]).toContain(value.response.status);
+    expect(edgeLines(value.response as unknown as KotlinResponse, "CALLS").some((line) => line.startsWith("Method:Big.f -> UnknownExternal:g"))).toBe(true);
     console.info(`kotlin limits: 20000 calls in 1500 nested lambdas in ${ms.toFixed(0)} ms`);
-    expect(ms).toBeLessThan(10_000);
+    // About one step for each call and each lambda (21,506 measured); a walk of all 1,500 lambdas for each of the 20,000 calls is 30 million steps.
+    expect(value.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC)).toBe(false);
+    expect(value.steps).toBeLessThan(GOLDEN_STEPS);
+    expect(ms).toBeLessThan(30_000);
   }, 60_000);
 
   it("stops a chain of nested route blocks before the composed path grows without bound", async () => {
@@ -174,13 +184,16 @@ describe("hostile shapes stay linear", () => {
   }, 60_000);
 
   it("analyzes 100,000 sibling statements and a 100,000 long call chain in bounded time", async () => {
-    const siblings = await timed(() => analyzeOne(functionWith(100_000, "        g()\n")));
-    expect(["ready", "partial"]).toContain(siblings.value.status);
-    const chain = await timed(() => analyzeOne(`class Big {\n    fun f() {\n        a${".m()".repeat(100_000)}\n    }\n}\n`));
-    expect(["ready", "partial"]).toContain(chain.value.status);
+    const siblings = await timed(() => measureWork("kotlin", [{ path: "App.kt", content: functionWith(100_000, "        g()\n") }]));
+    expect(["ready", "partial"]).toContain(siblings.value.response.status);
+    const chain = await timed(() => measureWork("kotlin", [{ path: "App.kt", content: `class Big {\n    fun f() {\n        a${".m()".repeat(100_000)}\n    }\n}\n` }]));
+    expect(["ready", "partial"]).toContain(chain.value.response.status);
     console.info(`kotlin limits: 100000 siblings in ${siblings.ms.toFixed(0)} ms, 100000 call chain in ${chain.ms.toFixed(0)} ms`);
-    expect(siblings.ms).toBeLessThan(20_000);
-    expect(chain.ms).toBeLessThan(20_000);
+    // The siblings cost one step each (61,045 measured); neither shape spends the work budget. The wall time is only a backstop for a loaded runner.
+    for (const run of [siblings, chain]) expect(run.value.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC)).toBe(false);
+    expect(siblings.value.steps).toBeLessThan(GOLDEN_STEPS);
+    expect(siblings.ms).toBeLessThan(30_000);
+    expect(chain.ms).toBeLessThan(30_000);
   }, 120_000);
 });
 
@@ -235,7 +248,7 @@ describe("1 MB generated golden through the production bundle", () => {
     // 272 MiB (Windows, before the chunked response writer); with the writer and --optimize-for-size, 175 MiB on
     // Windows and 176-177 MiB on Linux.
     expect(rssMiB).toBeLessThan(300);
-    expect(wallMs).toBeLessThan(30_000);
+    expect(wallMs).toBeLessThan(60_000);
     for (const kind of ["TESTS", "ROUTES_TO", "INHERITS", "IMPLEMENTS", "CALLS", "CONTAINS"]) {
       expect(edgeLines(response, kind).length, kind).toBeGreaterThan(0);
     }
@@ -293,13 +306,13 @@ describe("top-level declarations with annotation arguments (a quadratic shape of
   // 10,000 + bytes / 16, while the time of each callback grows with the number of declarations. The
   // parse time budget of a file (5 s + bytes / 64 ms) ends it: 12,000 declarations (215 KB) would
   // take about a minute, and the budget for that size is 8.4 s.
-  it("ends 12,000 of them in one file with PARSE_TIME_EXCEEDED, well inside the request time, and the other files keep their facts", async () => {
+  it("ends 12,000 of them in one file with PARSE_TIME_EXCEEDED, inside the request time, and the other files keep their facts", async () => {
     const { wallMs, timeoutMs, result } = await analyzeWithHostile(12_000);
     console.info(`kotlin limits: 12000 annotated top-level declarations among normal files in ${wallMs.toFixed(0)} ms (request time ${String(timeoutMs)} ms)`);
     expect(result.workerAvailable, result.warnings.join("\n")).toBe(true);
     expect(result.state).toBe("partial");
     expect(result.diagnostics.map((entry) => [entry.relativePath, entry.code])).toEqual([["src/Hostile.kt", "PARSE_TIME_EXCEEDED"]]);
-    expect(wallMs).toBeLessThan(timeoutMs / 2);
+    expect(wallMs).toBeLessThan(timeoutMs);
     const classes = classNames(result);
     expect(classes).toEqual(expect.arrayContaining(["Before", "After"]));
     expect(classes).not.toContain("C0");

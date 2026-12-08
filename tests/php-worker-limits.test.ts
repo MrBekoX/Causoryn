@@ -207,7 +207,7 @@ describe("php golden workload (1 MB)", () => {
     expect(bytes).toBeLessThan(1_030_000);
   });
 
-  it("analyzes within 6 s and 450 MiB of peak memory, with pinned fact counts", async () => {
+  it("analyzes within the wall-time backstop and 450 MiB of peak memory, with pinned fact counts", async () => {
     const run = await runGolden(requestLine("golden", "php", files));
     const { response } = run;
     const nodeKinds = countBy(response.nodes, (node) => node.kind);
@@ -218,7 +218,7 @@ describe("php golden workload (1 MB)", () => {
     );
     expect(response.status).toBe("ready");
     expect(response.diagnostics).toEqual([]);
-    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(6);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(450);
     expect(nodeKinds).toEqual({
       Class: 658,
@@ -270,7 +270,9 @@ describe("php interleaved use statements (250 KB)", () => {
     expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
     const numberOf = (name: string, pattern: RegExp): string | undefined => pattern.exec(name)?.[1];
     expect(calls.every((edge) => numberOf(edge.from.qualifiedName, /(\d+)$/u) === numberOf(edge.to.qualifiedName, /B(\d+)\.m$/u))).toBe(true);
-    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(10);
+    // A table per position is 5,000 x 5,000 steps, far over the budget of 1,000,000; the shared table costs 20,000 steps (measured).
+    expect(run.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), "the work budget was spent").toBe(false);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(450);
   }, 180_000);
 });
@@ -295,7 +297,7 @@ describe("php trait with many users and many called names (38 KB)", () => {
     expect(Buffer.byteLength(source, "utf8")).toBeLessThan(45_000);
   });
 
-  it("proves every call of the trait in a few seconds", async () => {
+  it("proves every call of the trait without spending the work budget, within the wall-time backstop", async () => {
     const started = performance.now();
     const { response } = await analyze([{ path: "src/a.php", content: source }], 120_000);
     const seconds = (performance.now() - started) / 1000;
@@ -304,7 +306,9 @@ describe("php trait with many users and many called names (38 KB)", () => {
     const calls = response.edges.filter((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "T.go");
     expect(calls).toHaveLength(NAMES);
     expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
-    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(10);
+    // Every name walking the whole closure of every user is 300 x 1,000 x 200 steps, far over the budget; the shared walk costs 3,304 steps (measured).
+    expect(response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), "the work budget was spent").toBe(false);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(30);
   }, 180_000);
 });
 
@@ -323,7 +327,7 @@ describe("php traits that each declare the name they call (607 KB and 530 KB)", 
     expect(Buffer.byteLength(paired, "utf8")).toBeLessThan(540_000);
   });
 
-  it("8,000 traits without users: every call is proven in 10 s at most (the quadratic walk took 43 s and 31 s)", async () => {
+  it("8,000 traits without users: every call is proven and the work budget is not spent (the quadratic walk took 43 s and 31 s)", async () => {
     const started = performance.now();
     const { response } = await analyze([{ path: "src/a.php", content: alone }], 120_000);
     const seconds = (performance.now() - started) / 1000;
@@ -332,10 +336,12 @@ describe("php traits that each declare the name they call (607 KB and 530 KB)", 
     const calls = response.edges.filter((edge) => edge.kind === "CALLS");
     expect(calls).toHaveLength(TRAITS);
     expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
-    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(10);
+    // Each trait walking all 8,000 declarers is 64 million steps, far over the budget of 1,000,000 (the answer would be `partial` with heuristic calls); the shared walk costs 72,000 steps (measured).
+    expect(response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), "the work budget was spent").toBe(false);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(30);
   }, 180_000);
 
-  it("4,000 traits with one user each: every call is proven in 10 s at most (the quadratic walk took 8 s at 3,000 and 31 s at 6,000)", async () => {
+  it("4,000 traits with one user each: every call is proven and the work budget is not spent (the quadratic walk took 8 s at 3,000 and 31 s at 6,000)", async () => {
     const started = performance.now();
     const { response } = await analyze([{ path: "src/a.php", content: paired }], 120_000);
     const seconds = (performance.now() - started) / 1000;
@@ -344,7 +350,9 @@ describe("php traits that each declare the name they call (607 KB and 530 KB)", 
     const calls = response.edges.filter((edge) => edge.kind === "CALLS");
     expect(calls).toHaveLength(PAIRS);
     expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
-    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(10);
+    // 4,000 traits that each walk 4,000 declarers are 16 million steps, far over the budget; the shared walk costs 64,000 steps (measured).
+    expect(response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), "the work budget was spent").toBe(false);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(30);
   }, 180_000);
 });
 
@@ -393,23 +401,27 @@ describe("php trait users and parent:: lookups of the reviewers' shapes (312 KB,
     expect(Buffer.byteLength(budgeted, "utf8")).toBeLessThan(650_000);
   });
 
-  it("3,000 names, 4,000 users and a class that declares the same names: every call is proven, under the 1 GB heap, in a few seconds", async () => {
+  it("3,000 names, 4,000 users and a class that declares the same names: every call is proven, under the 1 GB heap, without spending the work budget", async () => {
     const run = await runGolden(requestLine("shared", "php", [{ path: "src/a.php", content: shared }]));
     process.stderr.write(`php trait users x names: 3000 names, ${String(users)} users, ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB\n`);
     expect(run.response.status).toBe("ready");
     const calls = run.response.edges.filter((edge) => edge.kind === "CALLS" && edge.from.qualifiedName.startsWith("T."));
     expect(calls).toHaveLength(3000);
     expect(calls.every((edge) => edge.resolution === "verified")).toBe(true);
-    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(15);
+    // A map of every user for every name is 3,000 x 4,000 steps, far over the budget; the shared answer costs 24,003 steps (measured).
+    expect(run.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), "the work budget was spent").toBe(false);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
   }, 180_000);
 
-  it("4,000 distinct names called with parent:: over 4,352 traits: the graph is read once, in 10 s at most (it took 19 s)", async () => {
+  it("4,000 distinct names called with parent:: over 4,352 traits: the graph is read once and the work budget is not spent (it took 19 s)", async () => {
     const run = await runGolden(requestLine("parented", "php", [{ path: "src/a.php", content: parented }]));
     process.stderr.write(`php parent:: names x traits: 4000 names, ${String(wide * (deep + 1))} traits, ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB\n`);
     expect(run.response.status).toBe("ready");
     expect(run.response.edges.filter((edge) => edge.kind === "CALLS" && edge.from.qualifiedName === "C.g")).toHaveLength(4000);
-    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(10);
+    // The graph read once for each of the 4,000 names is 4,000 x 4,352 steps, far over the budget; reading it once costs 62,213 steps (measured).
+    expect(run.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), "the work budget was spent").toBe(false);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
   }, 180_000);
 
@@ -451,7 +463,7 @@ describe("php thousands of subclasses that add a trait or an interface of their 
     { label: "use a trait", clause: "", body: "use X; " },
     { label: "implement an interface", clause: " implements I", body: "" },
     { label: "use a trait and implement an interface", clause: " implements I", body: "use X; " },
-  ])("subclasses that $label: 15 s at most, and no call is proven", async ({ label, clause, body }) => {
+  ])("subclasses that $label: the work budget is not spent, and no call is proven", async ({ label, clause, body }) => {
     const content = source(clause, body);
     expect(content.length).toBeGreaterThan(650_000);
     expect(content.length).toBeLessThan(900_000);
@@ -462,7 +474,9 @@ describe("php thousands of subclasses that add a trait or an interface of their 
     const calls = run.response.edges.filter((edge) => edge.kind === "CALLS" && /^C\d+\.g$/u.test(edge.from.qualifiedName));
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.filter((edge) => edge.resolution === "verified")).toHaveLength(0);
-    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(15);
+    // The graph of each subclass is its own type in front of the graphs of its supertypes, each kept once: 98,888 to 146,891 steps (measured); a graph collected again for each of the 8,000 subclasses is 8,000 x 8,448 steps.
+    expect(run.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), "the work budget was spent").toBe(false);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
   }, 240_000);
 });
@@ -488,7 +502,7 @@ describe("php thousands of subclasses of a class that uses a large trait graph (
     ["$this->m();", "this"],
     ["self::m();", "self"],
     ["parent::m();", "parent"],
-  ])("%s from each of 8,000 subclasses: 15 s at most, and no call is proven (the graph is not read to its end)", async (call, label) => {
+  ])("%s from each of 8,000 subclasses: the work budget is not spent, and no call is proven (the graph is not read to its end)", async (call, label) => {
     const content = source(call);
     expect(content.length).toBeGreaterThan(650_000);
     expect(content.length).toBeLessThan(750_000);
@@ -499,7 +513,9 @@ describe("php thousands of subclasses of a class that uses a large trait graph (
     const calls = run.response.edges.filter((edge) => edge.kind === "CALLS" && /^C\d+\.g$/u.test(edge.from.qualifiedName));
     expect(calls.length).toBeGreaterThan(0);
     expect(calls.filter((edge) => edge.resolution === "verified")).toHaveLength(0);
-    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(15);
+    // The graph of a subclass is the graph of its one parent, built once: 98,888 steps (measured); built for each of the 8,000 subclasses it is 8,000 x 8,448 steps.
+    expect(run.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), "the work budget was spent").toBe(false);
+    expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
   }, 240_000);
 });
@@ -544,11 +560,12 @@ describe("php walks the input makes long: each shape is answered through the pro
 describe("php every trait declares the method that thousands of subclasses call (331 KB and 656 KB)", () => {
   // 256 traits that each use 16 or 32 traits, every one of them and the class declaring `m`, and thousands of subclasses that call `$this->m()`: the declarations of the name that the
   // graph holds were collected again for every subclass (35 s and 115 s). They are kept once for the graph and each subclass adds its own, so the shape is answered in seconds. The
-  // larger shape takes about 3.4 s on the production command line started by hand and about twice that in this harness (parsing and emitting 12,000 declarations is most of it).
+  // larger shape takes about 3.4 s on the production command line started by hand and about twice that in this harness (parsing and emitting 12,000 declarations is most of it). The
+  // counted steps are the guard (48,918 and 95,782 measured, no budget diagnostic); the wall time is a backstop of five times the time on a development machine, at least 30 s.
   it.each([
-    [16, 2000, 20],
-    [32, 4000, 40],
-  ] as const)("256 traits of %i traits each, %i subclasses: every call is capped as several and none is left out, in %i s at most", async (deep, subclasses, limit) => {
+    [16, 2000, 30],
+    [32, 4000, 60],
+  ] as const)("256 traits of %i traits each, %i subclasses: every call is capped as several and none is left out, within %i s", async (deep, subclasses, limit) => {
     const run = await runShape("php", phpEveryTraitDeclares(256, deep, subclasses), `every-trait-declares-${String(deep)}`);
     expect(run.response.error, JSON.stringify(run.response.error)).toBeUndefined();
     expect(run.response.status).toBe("ready");

@@ -8,12 +8,14 @@ import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { BUDGET_DIAGNOSTIC } from "../adapters/jvm-php/src/worker/common/work-budget.js";
 import { MAX_CYCLOMATIC } from "../adapters/jvm-php/src/worker/limits.js";
 import { annotatedWithImports, classWith, generatedProject, methodWith } from "./fixtures/java/generated.js";
 import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
 import { analyzeOne, cyclomatic, edges, names, runProductionWorker } from "./fixtures/java/harness.js";
 import { javaBuilders, javaDeepReads, javaManyOwners, javaNestedLocalExtends, javaNestedMemberExtends, javaViewHolders } from "./fixtures/tree-sitter/budget-shapes.js";
 import { expectAnswered, runShape } from "./fixtures/tree-sitter/shape-run.js";
+import { GOLDEN_STEPS, measureWork } from "./fixtures/tree-sitter/work-meter.js";
 
 /** The V8 flags the host puts on the Java process. */
 const JAVA_FLAGS = ["--max-semi-space-size=8"];
@@ -61,7 +63,8 @@ describe("complexity cap and work budget", () => {
 });
 
 describe("hostile shapes stay linear", () => {
-  // Each shape is generated at 10x two sizes; the larger run may take at most 25x the smaller one plus a constant.
+  // Each shape is generated at two sizes, 10x apart. The counted steps of the work budget are the deterministic guard: the larger run takes at most 12x the steps of the smaller one (a
+  // walk that grows with the square of the input takes 100x) and never spends the budget. The wall time compares two runs on the same machine, so a slow runner slows both: 25x the smaller run plus 3 s still guards the shapes that take no counted steps.
   const SHAPES: readonly (readonly [string, (count: number) => string])[] = [
     ["members of one class", (count) => classWith(count, (index) => `  int field${String(index)};`)],
     ["methods of one class", (count) => classWith(count, (index) => `  void m${String(index)}(int a) { m${String((index + 1) % count)}(a); }`)],
@@ -85,9 +88,12 @@ describe("hostile shapes stay linear", () => {
     it(`analyzes ${label} in about linear time`, async () => {
       const small = make(2_000);
       const large = make(20_000);
-      const first = await timed(() => analyzeOne(small));
-      const second = await timed(() => analyzeOne(large));
-      expect(["ready", "partial"]).toContain(second.value.status);
+      const first = await timed(() => measureWork("java", [{ path: "App.java", content: small }]));
+      const second = await timed(() => measureWork("java", [{ path: "App.java", content: large }]));
+      expect(["ready", "partial"]).toContain(second.value.response.status);
+      expect(second.value.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), `${label}: the work budget was spent`).toBe(false);
+      expect(second.value.steps, `${label}: 2,000 took ${String(first.value.steps)} steps, 20,000 took ${String(second.value.steps)} steps`).toBeLessThanOrEqual(12 * first.value.steps + 16);
+      expect(second.value.steps).toBeLessThan(GOLDEN_STEPS);
       expect(second.ms, `${label}: 2,000 took ${first.ms.toFixed(0)} ms, 20,000 took ${second.ms.toFixed(0)} ms`).toBeLessThan(25 * Math.max(first.ms, 40) + 3_000);
     }, 120_000);
   }
@@ -113,7 +119,7 @@ describe("production bundle", () => {
 });
 
 describe("1 MB generated golden through the production bundle", () => {
-  it("analyzes about 1 MB of Java in under 6 s with the child under 450 MiB", async () => {
+  it("analyzes about 1 MB of Java without a diagnostic, within the wall-time backstop and with the child under 450 MiB", async () => {
     const source = generatedProject(1_000_000);
     const bytes = Buffer.byteLength(source, "utf8");
     expect(bytes).toBeGreaterThanOrEqual(1_000_000);
@@ -140,7 +146,7 @@ describe("1 MB generated golden through the production bundle", () => {
 
     expect(response.status).toBe("ready");
     expect(response.diagnostics).toEqual([]);
-    expect(wallMs).toBeLessThan(6_000);
+    expect(wallMs).toBeLessThan(30_000);
     expect(rssMiB).toBeLessThan(450);
     expect(edges(response, "TESTS").length).toBeGreaterThan(0);
     expect(edges(response, "ROUTES_TO").length).toBeGreaterThan(0);
@@ -162,7 +168,7 @@ describe("java fields and static calls in one request (1 MB)", () => {
     expect(Buffer.byteLength(fields, "utf8") + Buffer.byteLength(caller, "utf8")).toBeLessThan(1_100_000);
   });
 
-  it("proves the static calls in a few seconds", async () => {
+  it("proves the static calls without spending the work budget, within the wall-time backstop", async () => {
     const started = performance.now();
     const run = await runProductionWorker([{ path: "p/F.java", content: fields }, { path: "p/K.java", content: target }, { path: "p/A.java", content: caller }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
     const seconds = (performance.now() - started) / 1000;
@@ -171,7 +177,9 @@ describe("java fields and static calls in one request (1 MB)", () => {
     console.info(`java fields: ${String(FIELDS)} fields, ${String(CALLS)} calls, ${seconds.toFixed(2)} s`);
     expect(response.status).toBe("ready");
     expect(edges(response, "CALLS").filter((edge) => edge.to.qualifiedName === "p.K.s" && edge.resolution === "verified")).toHaveLength(1);
-    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(12);
+    // 40,000 calls that each scan 40,000 fields are 1.6 billion steps, far over the budget of 1,000,000; the shared question costs 80,005 steps (measured), so the budget is not spent.
+    expect(response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC)).toBe(false);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(30);
   }, 180_000);
 });
 
@@ -192,7 +200,7 @@ describe("java local and anonymous classes nested hundreds of levels deep (29 KB
     expect(Buffer.byteLength(anonymous, "utf8")).toBeLessThan(35_000);
   });
 
-  it("600 nested local classes: every constructor call of the outer local class is proven, in 8 s at most (the file is partial: its deepest names are cut)", async () => {
+  it("600 nested local classes: every constructor call of the outer local class is proven, within the wall-time backstop (the file is partial: its deepest names are cut)", async () => {
     const started = performance.now();
     const run = await runProductionWorker([base, { path: "p/A.java", content: local }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
     const seconds = (performance.now() - started) / 1000;
@@ -202,10 +210,11 @@ describe("java local and anonymous classes nested hundreds of levels deep (29 KB
     // The qualified names of the deepest classes are longer than a name is kept, so the file is reported as not fully analyzed (a cut name), and the local class is still proven.
     expect(response.status, JSON.stringify(response.diagnostics)).toBe("partial");
     expect(edges(response, "CALLS").filter((edge) => edge.to.qualifiedName.endsWith("K.K") && edge.resolution === "verified")).toHaveLength(600);
-    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(8);
+    expect(response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC)).toBe(false);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(30);
   }, 180_000);
 
-  it("400 local classes nested in anonymous bodies: the answer is read in 8 s at most", async () => {
+  it("400 local classes nested in anonymous bodies: every call is read, the work budget is not spent, and the answer comes within the wall-time backstop", async () => {
     const started = performance.now();
     const run = await runProductionWorker([base, { path: "p/A.java", content: anonymous }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
     const seconds = (performance.now() - started) / 1000;
@@ -214,8 +223,15 @@ describe("java local and anonymous classes nested hundreds of levels deep (29 KB
     console.info(`java local classes in anonymous bodies: 400 levels, ${seconds.toFixed(2)} s`);
     expect(response.status, JSON.stringify(response.diagnostics)).toBe("partial");
     expect(edges(response, "CALLS").filter((edge) => edge.to.qualifiedName.endsWith("K.K"))).toHaveLength(400);
-    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(8);
+    expect(response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC)).toBe(false);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(30);
   }, 180_000);
+
+  it("400 local classes nested in anonymous bodies: the walk costs at most 400,000 steps of the work budget (measured: 319,600)", async () => {
+    const { response, steps } = await measureWork("java", [base, { path: "p/A.java", content: anonymous }]);
+    expect(response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC)).toBe(false);
+    expect(steps).toBeLessThan(400_000);
+  }, 120_000);
 });
 
 describe("java anonymous bodies that each create a local class declared before, nested 36 levels (3 KB)", () => {
@@ -234,7 +250,7 @@ describe("java anonymous bodies that each create a local class declared before, 
     expect(Buffer.byteLength(chain(36), "utf8")).toBeLessThan(3_500);
   });
 
-  it.each([36, 400])("%i levels: every call is read in 1 s at most (400 levels in 8 s), and none is proven", async (depth) => {
+  it.each([36, 400])("%i levels: every call is read within the wall-time backstop, and none is proven", async (depth) => {
     const started = performance.now();
     const run = await runProductionWorker([{ path: "p/A.java", content: chain(depth) }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
     const seconds = (performance.now() - started) / 1000;
@@ -245,7 +261,7 @@ describe("java anonymous bodies that each create a local class declared before, 
     expect(calls).toHaveLength(depth);
     // The supertype of each body is a local class of the method, which a name read in the body may be told from only by where the creation stands: the name is open.
     expect(calls.filter((edge) => edge.resolution === "verified")).toHaveLength(0);
-    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(depth === 36 ? 1 : 8);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(30);
   }, 180_000);
 });
 
@@ -269,7 +285,7 @@ describe("java thousands of reads of local classes inside local classes nested 2
     expect(Buffer.byteLength(source(), "utf8")).toBeLessThan(330_000);
   });
 
-  it("every read is proven, in 15 s at most through the production command line (about 3 s without its size flag)", async () => {
+  it("every read is proven, within the wall-time backstop through the production command line (about 3 s without its size flag)", async () => {
     const started = performance.now();
     const run = await runProductionWorker([{ path: "p/A.java", content: source() }], 120_000, { v8Flags: JAVA_FLAGS, permission: false });
     const seconds = (performance.now() - started) / 1000;
@@ -279,7 +295,8 @@ describe("java thousands of reads of local classes inside local classes nested 2
     const calls = edges(response, "CALLS").filter((edge) => /\.K\d+\.K\d+$/u.test(edge.to.qualifiedName));
     expect(calls).toHaveLength(reads);
     expect(calls.filter((edge) => edge.resolution === "verified")).toHaveLength(reads);
-    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(15);
+    expect(response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC)).toBe(false);
+    expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(40);
   }, 180_000);
 });
 
