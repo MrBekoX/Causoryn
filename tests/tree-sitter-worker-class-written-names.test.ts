@@ -82,7 +82,7 @@ describe("PHP #[Route] attribute (Symfony) written as a qualified name", () => {
   const attribute = (written: string): string => `#[${written}('/hello', methods: ['GET'])]`;
 
   it("a qualified name in a namespaced file is App\\Controller\\Symfony\\...: no route (php 8.3: getAttributes(Route::class) is empty)", async () => {
-    const response = await php({ "Ctl.php": CONTROLLER(attribute(SYMFONY)) });
+    const response = await php({ "src/Controller/Ctl.php": CONTROLLER(attribute(SYMFONY)) });
     expect(names(response, "Endpoint")).toEqual([]);
     expect(edgeLines(response, "ROUTES_TO")).toEqual([]);
   });
@@ -95,12 +95,12 @@ describe("PHP #[Route] attribute (Symfony) written as a qualified name", () => {
       [CONTROLLER(attribute("R\\Route")).replace("class Ctl", "use Symfony\\Component\\Routing\\Attribute as R;\nclass Ctl"), "App\\Controller\\Ctl.hello"],
     ];
     for (const [source, handler] of cases) {
-      expect(edgeLines(await php({ "Ctl.php": source }), "ROUTES_TO")).toEqual([`GET /hello -> ${handler} verified`]);
+      expect(edgeLines(await php({ "src/Controller/Ctl.php": source }), "ROUTES_TO")).toEqual([`GET /hello -> ${handler} verified`]);
     }
   });
 
   it("an unqualified Route without an import in a namespaced file is App\\Controller\\Route, which is no Symfony class: no route (SYM-ID-06)", async () => {
-    const response = await php({ "Ctl.php": CONTROLLER(attribute("Route")) });
+    const response = await php({ "src/Controller/Ctl.php": CONTROLLER(attribute("Route")) });
     expect(names(response, "Endpoint")).toEqual([]);
     expect(edgeLines(response, "ROUTES_TO")).toEqual([]);
   });

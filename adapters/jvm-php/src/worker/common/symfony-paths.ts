@@ -57,12 +57,33 @@ export const VERBS_UNREAD_REASON = "the methods of the route are a constant, an 
 export const ANNOTATION_REASON = "the route is written with Symfony\\Component\\Routing\\Annotation\\Route, which exists in Symfony 6.4 and 7 only";
 export const MAPPING_REASON = "the path has an object mapping ({name:property}), which Symfony 7.1 and later takes out of the path and 6.4 keeps";
 export const ENV_REASON = "the route has an env argument, so it exists only in some kernel environments";
+export const SRC_ELSEWHERE_REASON =
+  "the class is under src/ but not under src/Controller, which is the one directory that the stock routing config (config/routes.yaml) of every supported Symfony version loads; the routing config of the project decides whether this class is loaded";
+export const OUTSIDE_SRC_REASON =
+  "the class is not under src/Controller of the workspace root, which is the one directory that the stock routing config (config/routes.yaml) loads; the routing config of the project decides whether this class is loaded";
+export const PHP_CONFIG_REASON = "the request holds a PHP routing config (config/routes.php), whose imports are not read, so the project's routing config may not load this class";
+
+/** A PHP routing config of a Symfony project: `config/routes.php` or a PHP file of `config/routes/`. Its imports decide which classes are loaded, and they are not read. */
+export function isPhpRoutingConfig(path: string): boolean {
+  return /(?:^|\/)config\/routes(?:\.php|\/.*\.php)$/u.test(path);
+}
+
+/**
+ * Why the routes of a class in the file at `path` are not sure, from where the file is: the stock routing config of Symfony 6.4, 7.4 and 8 (`config/routes.yaml`, which the request does
+ * not show: it holds PHP files only) loads `src/Controller/` and nothing else that is certain (7.4 and later also load the tagged services of the project, 6.4 does not). `undefined` for a
+ * file under `src/Controller/` of the workspace root.
+ */
+export function locationDoubt(path: string): string | undefined {
+  if (path.startsWith("src/Controller/")) return undefined;
+  return path.startsWith("src/") ? SRC_ELSEWHERE_REASON : OUTSIDE_SRC_REASON;
+}
 
 /** The reason that makes a route `heuristic`, or `undefined` when nothing does (the first that applies; the reasons are those of the reader of a file). */
-export function routeDoubt(args: { readonly verbs: VerbList; readonly old: boolean; readonly mapping: boolean; readonly env: boolean }): string | undefined {
+export function routeDoubt(args: { readonly verbs: VerbList; readonly old: boolean; readonly mapping: boolean; readonly env: boolean; readonly location?: string | undefined }): string | undefined {
   if (!args.verbs.read) return VERBS_UNREAD_REASON;
   if (args.old) return ANNOTATION_REASON;
   if (args.mapping) return MAPPING_REASON;
-  return args.env ? ENV_REASON : undefined;
+  if (args.env) return ENV_REASON;
+  return args.location;
 }
 

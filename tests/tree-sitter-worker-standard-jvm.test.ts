@@ -57,7 +57,7 @@ function filesOf(directory: string): { path: string; content: string }[] {
     for (const name of readdirSync(current).sort()) {
       const full = path.join(current, name);
       if (statSync(full).isDirectory()) visit(full);
-      else if (name !== "expected.json") found.push({ path: path.relative(directory, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
+      else if (name !== "expected.json" && name !== "oracle.txt") found.push({ path: path.relative(directory, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
     }
   };
   visit(directory);
@@ -110,7 +110,7 @@ const rows = readdirSync(ROOT).sort();
 
 describe("the JVM framework standard", () => {
   it("has a fixture for every row of the table", () => {
-    expect(rows.length).toBe(232);
+    expect(rows.length).toBe(264);
   });
 
   for (const id of rows) {

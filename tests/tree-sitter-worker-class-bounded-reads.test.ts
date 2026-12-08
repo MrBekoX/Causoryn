@@ -88,7 +88,7 @@ describe("PHP Route::group: the prefix of a group array that was not read comple
 describe("PHP #[Route] methods: a verb list that was not read completely is capped, never ANY as if it were absent", () => {
   const CONTROLLER = (attribute: string): string =>
     `<?php\nnamespace App\\Controller;\nuse Symfony\\Component\\Routing\\Attribute\\Route;\nclass Ctl {\n  ${attribute}\n  public function hello() {}\n}\n`;
-  const lines = async (attribute: string): Promise<string[]> => edgeLines(await php({ "Ctl.php": CONTROLLER(attribute) }), "ROUTES_TO");
+  const lines = async (attribute: string): Promise<string[]> => edgeLines(await php({ "src/Controller/Ctl.php": CONTROLLER(attribute) }), "ROUTES_TO");
 
   it("controls: a literal list gives its verbs, and no methods argument at all is ANY (verified: the route takes any verb)", async () => {
     expect(await lines("#[Route('/x', methods: ['GET', 'POST'])]")).toEqual(["GET /x -> App\\Controller\\Ctl.hello verified", "POST /x -> App\\Controller\\Ctl.hello verified"]);
@@ -105,7 +105,7 @@ describe("PHP #[Route] methods: a verb list that was not read completely is capp
   it("an attribute with more arguments than are read may hold methods or path past them: the verb is unknown, or the route is skipped", async () => {
     const filler = Array.from({ length: 20 }, (_unused, at) => `a${String(at)}: 1`).join(", ");
     expect(await lines(`#[Route('/x', ${filler}, methods: ['POST'])]`)).toEqual(["ANY /x -> App\\Controller\\Ctl.hello heuristic"]);
-    const response = await php({ "Ctl.php": CONTROLLER(`#[Route(${filler}, path: '/late')]`) });
+    const response = await php({ "src/Controller/Ctl.php": CONTROLLER(`#[Route(${filler}, path: '/late')]`) });
     expect(names(response, "Endpoint")).toEqual([]);
     expect(response.warnings.some((warning) => warning.includes("path is not known"))).toBe(true);
   });
@@ -233,10 +233,10 @@ describe("Annotations past the ones that are read: unknown, never absent (the ro
       const used = Array.from({ length: many }, (_unused, at) => `#[A${String(at)}]`).join("\n  ");
       return `<?php\nnamespace App;\nuse Symfony\\Component\\Routing\\Attribute\\Route;\nclass Ctl {\n  ${used}\n  #[Route('/x')]\n  public function hello() { $this->other(); }\n  public function other() {}\n}\n`;
     };
-    const control = await php({ "Ctl.php": source(3) });
+    const control = await php({ "src/Controller/Ctl.php": source(3) });
     expect(names(control, "Endpoint")).toEqual(["ANY /x"]);
     expect(edgeLines(control, "CALLS")).toEqual(["App\\Ctl.hello -> App\\Ctl.other verified"]);
-    const flooded = await php({ "Ctl.php": source(40) });
+    const flooded = await php({ "src/Controller/Ctl.php": source(40) });
     expect(edgeLines(flooded, "CALLS").filter((line) => line.endsWith("verified"))).toEqual([]);
   });
 

@@ -10,6 +10,7 @@ import {
   pathArgument,
   hasUnreadAnnotations,
   headsOf,
+  UNREAD_ANNOTATION,
   type FrameworkPackages,
   type RouteAnnotation,
 } from "./annotation-evidence.js";
@@ -20,6 +21,15 @@ const JAXRS: FrameworkPackages = {
   packages: ["javax.ws.rs", "jakarta.ws.rs"],
 };
 const JAXRS_VERBS: ReadonlySet<string> = new Set(["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"]);
+/** The annotations of a method that make Jersey stop the search for annotations at it, besides the verbs (`AnnotatedMethod`: `@Path`, `@Produces`, `@Consumes`). */
+const METHOD_ANNOTATIONS: ReadonlySet<string> = new Set(["Path", "Produces", "Consumes"]);
+/** The annotations of a parameter that make Jersey stop the search at the method (`AnnotatedMethod.PARAMETER_ANNOTATIONS`). */
+const PARAMETER_ANNOTATIONS: ReadonlySet<string> = new Set(["Context", "Encoded", "DefaultValue", "MatrixParam", "QueryParam", "CookieParam", "HeaderParam", "PathParam", "FormParam"]);
+/** The packages of the parameter annotations: `@Context` lives in `core`, the others in the package of the API. */
+const JAXRS_PARAMETERS: FrameworkPackages = {
+  prefixes: ["javax.ws.rs.", "jakarta.ws.rs."],
+  packages: ["javax.ws.rs", "jakarta.ws.rs", "javax.ws.rs.core", "jakarta.ws.rs.core"],
+};
 
 function simpleName(written: string): string {
   return written.slice(written.lastIndexOf(".") + 1);
@@ -51,10 +61,38 @@ export function jaxrsClass(imports: readonly ImportDecl[], annotations: readonly
   return undefined;
 }
 
-/** True when the annotation is a JAX-RS verb or `@Path` (the annotations a method inherits as a whole, JAX-RS 3.6). */
-export function isJaxrsAnnotation(imports: readonly ImportDecl[], annotation: RouteAnnotation): boolean {
-  const simple = simpleName(annotation.name);
-  return (simple === "Path" || JAXRS_VERBS.has(simple)) && jaxrsEvidence(imports, annotation.name) !== "foreign";
+/**
+ * Whether the annotations of a method stop Jersey's search for the annotations of a method (`AnnotatedMethod.findAnnotatedMethod`, JAX-RS "Annotation Inheritance": a method that has any JAX-RS
+ * annotation hides all the annotations of the methods it overrides): `yes` when one of its annotations, or of its parameters, is proven to be one of the API's (a verb, `@Path`, `@Produces`,
+ * `@Consumes`, `@Context`, `@Encoded`, `@DefaultValue`, `@MatrixParam`, `@QueryParam`, `@CookieParam`, `@HeaderParam`, `@PathParam`, `@FormParam`), `maybe` when one has such a name that no import
+ * proves or when part of the annotations was not read, and `no` otherwise.
+ */
+export function jaxrsStops(
+  imports: readonly ImportDecl[],
+  annotations: readonly RouteAnnotation[] | undefined,
+  parameterAnnotations: readonly string[] | undefined,
+): "yes" | "maybe" | "no" {
+  let result: "yes" | "maybe" | "no" = "no";
+  const note = (evidence: AnnotationEvidence): void => {
+    if (evidence === "verified") result = "yes";
+    else if (evidence === "heuristic" && result === "no") result = "maybe";
+  };
+  for (const annotation of annotations ?? []) {
+    if (annotation.name === UNREAD_ANNOTATION) {
+      if (result === "no") result = "maybe";
+      continue;
+    }
+    const simple = simpleName(annotation.name);
+    if (JAXRS_VERBS.has(simple) || METHOD_ANNOTATIONS.has(simple)) note(jaxrsEvidence(imports, annotation.name));
+  }
+  for (const written of parameterAnnotations ?? []) {
+    if (written === UNREAD_ANNOTATION) {
+      if (result === "no") result = "maybe";
+      continue;
+    }
+    if (PARAMETER_ANNOTATIONS.has(simpleName(written))) note(annotationEvidence(imports, written, JAXRS_PARAMETERS));
+  }
+  return result;
 }
 
 export function jaxrsRoutes(

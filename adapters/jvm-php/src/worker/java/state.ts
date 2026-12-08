@@ -4,7 +4,7 @@
  * walk is over, from the records kept here.
  */
 import { CyclomaticCounter } from "../common/complexity.js";
-import type { AttributeAlias, CallReceiver, CallSite, FieldDecl, HeritageDecl, ImportDecl, SymbolDecl, TypeVariableDecl } from "../types.js";
+import type { AnnotationElement, CallReceiver, CallSite, FieldDecl, HeritageDecl, ImportDecl, SymbolDecl, TypeVariableDecl } from "../types.js";
 import { MAX_ANONYMOUS_SUPERS } from "../limits.js";
 import { JAVA_DECISIONS } from "./complexity.js";
 import type { RouteAnnotation } from "../common/annotation-evidence.js";
@@ -90,8 +90,9 @@ export class JavaState {
   constructor(readonly path: string = "") {}
   namespace = "";
   readonly symbols: SymbolRecord[] = [];
-  /** The `@AliasFor` elements of each annotation type of the file, by the qualified name of the type. */
-  readonly aliases = new Map<string, AttributeAlias[]>();
+  /** The elements of each annotation type of the file, by the qualified name of the type, and the types that have more than are kept. */
+  readonly elements = new Map<string, AnnotationElement[]>();
+  readonly cutElements = new Set<string>();
   readonly members: MemberRecord[] = [];
   readonly imports: ImportDecl[] = [];
   readonly heritage: HeritageDecl[] = [];

@@ -284,10 +284,11 @@ export class Rivals {
    * The walk of a call with an explicit receiver (`this.f(x)`, `super.f(x)`, `Obj.f(x)`, `Companion.f(x)`, `Type.f(x)`): the members of the
    * receiver type come first, and the extensions of the receiver (of the request, of an import outside it, of the default imports) bind when
    * no member takes the argument types (Kotlin specification, Overload resolution, Call with an explicit receiver). A call with no argument
-   * keeps its member: a member of no parameter is applicable to it.
+   * keeps its member: a member of no parameter is applicable to it. It is capped when a property of an extension function type may be in scope: Kotlin 2.x binds
+   * its `invoke` before that member, Kotlin 1.9 binds the member.
    */
   explicit(caller: SymbolEntry, site: Pick<CallSite, "name" | "arity" | "at" | "receiver" | "named" | "typeArguments" | "memberScope">, selected: readonly SymbolEntry[]): Verdict {
-    if (site.arity === 0) return NO_VERDICT;
+    if (site.arity === 0) return this.propertyCallable(caller, site.name, site.at, site.memberScope) ? { rivals: selectFirst([]), doubt: "property", incomplete: this.index.settings.incomplete === true } : NO_VERDICT;
     const types = this.explicitTypes(caller, site, selected);
     const supply = this.shadows.extensionSupply(caller, site.name, site.arity, types);
     const shape: CallShape = { ...(site.named === undefined ? {} : { named: site.named }), ...(site.typeArguments === undefined ? {} : { typeArguments: site.typeArguments }) };

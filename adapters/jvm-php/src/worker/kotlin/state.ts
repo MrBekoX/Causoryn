@@ -52,6 +52,8 @@ export interface TypeScope {
   readonly superNames: readonly string[];
   /** True for an `abstract` or `sealed` class. */
   readonly abstract: boolean;
+  /** Whether JUnit 5 can discover test classes in this type and the types around it: `no` for a private nested class or an `inner` class without `@Nested`, `maybe` when that is not proven. */
+  readonly junitShape: "yes" | "maybe" | "no";
   /** True when the class has secondary constructors but no primary one. */
   readonly secondaryOnly: boolean;
   /** The names of the type parameters of the type: in scope in its body, where they shadow a classifier of the same name. */

@@ -26,8 +26,19 @@ function isBenignBody(body: TreeNodeLike): boolean {
   return shape.endsWith(TAIL) && shape.indexOf("MISSING") === shape.length - TAIL.length + 1;
 }
 
+/** The S-expression of the empty list `[]` as the parser reads it: a collection literal around one missing identifier. */
+const EMPTY_LIST = "(collection_literal (MISSING identifier))";
+
 /**
- * True when the tree holds a syntax error other than the benign missing semicolon of a one-line class body. Only the nodes that lead to an error are looked at.
+ * True when `node` is the empty list `[]` (an annotation argument or the default of an annotation parameter, `val path: Array<String> = []`). tree-sitter-kotlin 1.1.0 has no rule for a
+ * collection literal without an element, so it inserts a zero-width missing identifier; the tree is otherwise correct and the code is valid Kotlin.
+ */
+function isEmptyList(node: TreeNodeLike): boolean {
+  return node.type === "collection_literal" && node.childCount === 3 && node.toString() === EMPTY_LIST && node.child(0)?.type === "[" && node.child(2)?.type === "]";
+}
+
+/**
+ * True when the tree holds a syntax error other than the benign ones (the missing semicolon of a one-line class body, the empty list `[]`). Only the nodes that lead to an error are looked at.
  */
 export function hasRealError(root: TreeNodeLike): boolean {
   if (!root.hasError) return false;
@@ -35,7 +46,7 @@ export function hasRealError(root: TreeNodeLike): boolean {
   while (stack.length > 0) {
     const node = stack.pop() as TreeNodeLike;
     if (node.type === "ERROR") return true;
-    if (isBenignBody(node)) continue;
+    if (isBenignBody(node) || isEmptyList(node)) continue;
     if (node.childCount > MAX_CHILDREN) return true;
     let below = false;
     for (let at = 0; at < node.childCount; at += 1) {

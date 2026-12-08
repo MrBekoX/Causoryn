@@ -7,10 +7,11 @@
  * test is named `Suite > name`. A builder only counts when the class reaches a spec supertype, which
  * the shared resolvers check through the request.
  */
-import { discovers } from "../common/test-annotations.js";
+import { discovers, isDisabledTestng, isUncertainTestng } from "../common/test-annotations.js";
 import type { SymbolDecl, TestDecl, TreeNodeLike } from "../types.js";
+import { UNREAD_ANNOTATION } from "../common/annotation-evidence.js";
 import type { AnnotationInfo } from "./annotations.js";
-import { literalText } from "./annotations.js";
+import { literalText, routeAnnotations } from "./annotations.js";
 import { explicitImport, importedFrom, isQualified, lastSegment } from "./imports.js";
 import type { KotlinState, PendingLambda, TypeScope } from "./state.js";
 import { endLine, kidOfType, kids, startLine } from "./shapes.js";
@@ -97,27 +98,72 @@ export function classifyAnnotation(
   return SIMPLE_NAMES.has(written) ? { framework: "junit5", classification: "heuristic", spec: false } : undefined;
 }
 
+const JUNIT_NESTED = "org.junit.jupiter.api.Nested";
+
+/** Whether the annotations prove `@Nested` of JUnit 5: `yes`, `no` (none is that annotation), or `maybe` (a `Nested` that no import proves, or annotations that were not read). */
+function nestedAnnotation(state: KotlinState, annotations: readonly AnnotationInfo[]): "yes" | "maybe" | "no" {
+  let maybe = false;
+  for (const annotation of annotations) {
+    const written = annotation.name;
+    if (written === UNREAD_ANNOTATION) maybe = true;
+    else if (isQualified(written)) {
+      if (written === JUNIT_NESTED) return "yes";
+    } else {
+      const explicit = explicitImport(state.imports, written);
+      if (explicit !== undefined) {
+        if (explicit.target === JUNIT_NESTED) return "yes";
+      } else if (state.imports.some((decl) => decl.form === "wildcard" && `${decl.target}.${written}` === JUNIT_NESTED)) return "yes";
+      else if (written === "Nested") maybe = true;
+    }
+  }
+  return maybe ? "maybe" : "no";
+}
+
+/**
+ * Whether JUnit 5 discovers test classes in a class (`TypeScope.junitShape`): a nested class that is `private` is private in the bytecode, and an `inner` class is not static, so it is run only
+ * with `@Nested`; the same holds for each enclosing class. A private class at the top level is package-private in the bytecode and is run.
+ */
+export function junitShape(
+  state: KotlinState,
+  outer: TypeScope | undefined,
+  own: { readonly access: string | undefined; readonly inner: boolean; readonly unread: boolean; readonly annotations: readonly AnnotationInfo[] },
+): "yes" | "maybe" | "no" {
+  const around = outer?.junitShape ?? "yes";
+  if (around === "no" || outer === undefined) return around;
+  if (own.access === "private") return "no";
+  const nested = own.inner ? nestedAnnotation(state, own.annotations) : "yes";
+  if (nested === "no") return "no";
+  return around === "maybe" || nested === "maybe" || own.unread ? "maybe" : "yes";
+}
+
 /** The test a function is, from its annotations; the function must be a member of `type`. */
 export function annotationTest(
   state: KotlinState,
   type: TypeScope,
   annotations: readonly AnnotationInfo[],
-  fn: { readonly qualified: string; readonly name: string; readonly span: { readonly startLine: number; readonly endLine: number }; readonly symbol: SymbolDecl },
+  fn: { readonly qualified: string; readonly name: string; readonly span: { readonly startLine: number; readonly endLine: number }; readonly symbol: SymbolDecl; readonly suspend?: boolean },
 ): TestDecl | undefined {
   for (const annotation of annotations) {
     const found = classifyAnnotation(state, type, annotation);
     if (found === undefined) continue;
     // The rules of the framework (see `discovers`): a method it does not run is no test; a return type that the outline cannot read (an expression body without a declared type) leaves the
     // question open, so the test is kept as a guess. A guess by simple name says nothing about the framework, so it keeps no rule.
-    const rule = found.classification === "heuristic" || found.spec ? true : discovers(found.framework, lastSegment(annotation.name), fn.symbol, false);
+    // TestNG: `enabled = false` turns the method off, and an `enabled` that is a constant may.
+    const written = found.framework === "testng" ? routeAnnotations([annotation])[0] : undefined;
+    const rule = found.classification === "heuristic" || found.spec ? true : discovers(found.framework, lastSegment(annotation.name), fn.symbol, written !== undefined && isDisabledTestng(written));
     if (rule === false) return undefined;
+    // A `suspend` test is run by JUnit 6 and is not run by JUnit 5 or JUnit 4 (it returns a value), so what it is depends on the version.
+    // JUnit 5 does not run a test of a class that it does not discover; whether it does is open when the shape is not proven.
+    const shape = found.framework === "junit5" && found.classification === "verified" ? type.junitShape : "yes";
+    if (shape === "no") return undefined;
+    const uncertain = rule === "unknown" || shape === "maybe" || fn.suspend === true || (written !== undefined && isUncertainTestng(written));
     return {
       qualifiedName: fn.qualified,
       name: fn.name,
       parent: type.qualified,
       span: fn.span,
       framework: found.framework,
-      classification: rule === "unknown" ? "heuristic" : found.classification,
+      classification: uncertain ? "heuristic" : found.classification,
       ...(type.keyword === "interface" ? { abstractOwner: "interface" as const } : type.abstract ? { abstractOwner: "class" as const } : {}),
       ...(found.head === undefined ? {} : { qualifiedHead: found.head }),
       replaces: true,

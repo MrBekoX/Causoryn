@@ -13,6 +13,7 @@ import { inheritedPhpTests } from "./php-inherited.js";
 import { PhpLevels } from "./php-levels.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { testWithHead } from "./qualified-heads.js";
+import { testngIgnore } from "./testng-ignore.js";
 import type { ResolvedCall } from "./resolve-calls.js";
 import { entryKey, type SymbolIndex } from "./symbols.js";
 
@@ -37,7 +38,7 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
   const accepted: AcceptedTest[] = [];
   const subtypes = new ConcreteSubtypes(index, hierarchy);
   /** The test as it counts, or `undefined` when its owner or its base type says it does not run. */
-  const accept = (file: OutlineFile, test: TestDecl): AcceptedTest | undefined => {
+  const accept = (file: OutlineFile, test: TestDecl, ownAnnotation: boolean): AcceptedTest | undefined => {
     const required = test.requiresBase;
     if (required !== undefined) {
       const owner = index.entryOf(file.path, required.owner);
@@ -61,6 +62,12 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
       // A test of an interface is reported under the class that implements it, which the request may not show whole.
       weak = weak || !known || test.abstractOwner === "interface";
     }
+    if (test.framework === "testng") {
+      // `@Ignore` of TestNG on the method, the class, a superclass or the package turns the test off.
+      const ignore = testngIgnore(index, hierarchy, file, test, ownAnnotation);
+      if (ignore === "ignored") return undefined;
+      weak = weak || ignore === "maybe";
+    }
     if (weak && head.classification === "verified") head = { ...head, classification: "heuristic" };
     return { file, test: head };
   };
@@ -70,14 +77,14 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
     for (const test of file.tests) {
       looked += 1;
       if (looked % STOP_CHECK_INTERVAL === 0 && shouldStop()) return accepted;
-      const found = accept(file, test);
+      const found = accept(file, test, true);
       if (found !== undefined) accepted.push(found);
     }
   }
   // PHP: the tests that a concrete class has from an abstract parent, a concrete parent and its traits (the JVM languages have their own derivations above).
   const phpTests = index.settings.language === "php" ? inheritedPhpTests(index, hierarchy, levels ?? new PhpLevels(index, hierarchy), shouldStop) : [];
   for (const { file, test } of [...derivedTests(index, hierarchy, shouldStop), ...inheritedSpecTests(index, subtypes), ...phpTests]) {
-    const found = accept(file, test);
+    const found = accept(file, test, false);
     if (found !== undefined) accepted.push(found);
   }
   return accepted;

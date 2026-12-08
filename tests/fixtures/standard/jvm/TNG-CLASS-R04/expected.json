@@ -1,0 +1,12 @@
+{
+  "rule": "A TestNG @Test(enabled = <constant>) is not decided: the constant may be false, so the test is not verified (a literal true is).",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (IgnoreListener, AnnotationHelper.findMethodsWithAnnotation), org/testng/internal/MethodHelper (isEnabled)",
+  "oracle": "TestNG 7.12.0",
+  "model": "outside",
+  "tests": [
+    "p.ConstEnabled :: literal"
+  ],
+  "allowVerified": [
+    "p.ConstEnabled :: literal"
+  ]
+}

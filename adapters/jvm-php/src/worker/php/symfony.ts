@@ -21,7 +21,7 @@
  * a class the routes of its parents and traits (`common/php-inherited.ts`). An attribute that is not `Route` itself may be a class of the request that extends it (`IS_INSTANCEOF`): the
  * reader keeps its arguments (`SymbolDecl.attributeUsages`), and the same step reads them with the constructor of that class (`common/php-route-attributes.ts`).
  */
-import { NO_VERBS, UNKNOWN_VERBS, combine, mergedVerbs, normalizePath, routeDoubt } from "../common/symfony-paths.js";
+import { NO_VERBS, UNKNOWN_VERBS, combine, locationDoubt, mergedVerbs, normalizePath, routeDoubt } from "../common/symfony-paths.js";
 import { codeChild, codeChildCount } from "../extras.js";
 import type { AttributeUsage, ClassRouting, PathValue, RouteDecl, RouteTemplate, TreeCursorLike, TreeNodeLike, VerbList } from "../types.js";
 import { usageOf } from "./arg-exprs.js";
@@ -213,7 +213,7 @@ function pushRoutes(state: PhpState, args: { readonly written: Written; readonly
   let count = 0;
   for (const written of paths) {
     const normalized = normalizePath(written);
-    const doubt = routeDoubt({ verbs, old: attr.old, mapping: normalized.mapping, env: env || attr.env }) ?? (inherited ? INHERITANCE_REASON : undefined);
+    const doubt = routeDoubt({ verbs, old: attr.old, mapping: normalized.mapping, env: env || attr.env, location: locationDoubt(state.file.path) }) ?? (inherited ? INHERITANCE_REASON : undefined);
     for (const verb of verbs.verbs) {
       const route: RouteDecl = {
         verb,

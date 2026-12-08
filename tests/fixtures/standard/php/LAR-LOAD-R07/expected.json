@@ -1,0 +1,13 @@
+{
+  "rule": "A RouteServiceProvider listed in bootstrap/providers.php runs the closure of routes() after the providers have booted, next to the files that withRouting loads.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Bootstrap/RegisterProviders.php::mergeAdditionalProviders(); src/Illuminate/Foundation/Support/Providers/RouteServiceProvider.php::register(), routes(), loadRoutes()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /home -> App\\Http\\Controllers\\UserController::index",
+    "GET /api/users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

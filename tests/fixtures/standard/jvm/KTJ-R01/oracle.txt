@@ -1,0 +1,14 @@
+# JUnit Jupiter 6.1.3
+TEST p.OuterTest :: top   {junit-jupiter, test}
+TEST p.OuterTest.NoInner :: b   {junit-jupiter, test}
+TEST p.OuterTest.WithInner :: a   {junit-jupiter, test}
+(1) [WARNING] @Nested class 'p.OuterTest$NoInner' must not be static. It will only be executed if discovered as a standalone test class. You should remove the annotation or make it non-static to resolve this warning.
+(2) [WARNING] Test class 'p.OuterTest$Forgot' must not be an inner class unless annotated with @Nested. It will not be executed.
+(3) [WARNING] Inner class 'p.OuterTest$Forgot' looks like it was intended to be a test class but will not be executed. It must be static or annotated with @Nested.
+# JUnit Jupiter 5.14.5
+TEST p.OuterTest :: top   {junit-jupiter, test}
+TEST p.OuterTest.NoInner :: b   {junit-jupiter, test}
+TEST p.OuterTest.WithInner :: a   {junit-jupiter, test}
+(1) [WARNING] @Nested class 'p.OuterTest$NoInner' must not be static. It will only be executed if discovered as a standalone test class. You should remove the annotation or make it non-static to resolve this warning.
+(2) [WARNING] Test class 'p.OuterTest$Forgot' must not be an inner class unless annotated with @Nested. It will not be executed.
+(3) [WARNING] Inner class 'p.OuterTest$Forgot' looks like it was intended to be a test class but will not be executed. It must be static or annotated with @Nested.

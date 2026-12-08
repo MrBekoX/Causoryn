@@ -32,6 +32,12 @@ export function isDisabledTestng(annotation: RouteAnnotation): boolean {
   return enabled !== undefined && enabled.length === 1 && enabled[0]?.kind === "name" && enabled[0].value === "false";
 }
 
+/** True when `enabled` of a TestNG `@Test` is written and is neither the literal `true` nor the literal `false` (a constant: the method may be off). */
+export function isUncertainTestng(annotation: RouteAnnotation): boolean {
+  const enabled = annotation.arguments["enabled"];
+  return enabled !== undefined && !(enabled.length === 1 && enabled[0]?.kind === "name" && (enabled[0].value === "true" || enabled[0].value === "false"));
+}
+
 /**
  * Whether the framework discovers a method that carries its test annotation `simple`: JUnit 5 (IsTestMethod, IsTestFactoryMethod, IsTestTemplateMethod) wants a body, no `private`, no `static`, and
  * `void` (a factory: not `void`); JUnit 4 wants `public`, not `static`, `void`, no parameters; TestNG wants `void` and `enabled` not false. `"unknown"` when the return type is not known (a Kotlin

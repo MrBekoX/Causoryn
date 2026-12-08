@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { normalizePath } from "../adapters/jvm-php/src/worker/php/symfony.js";
-import { evaluable, pestClass } from "../adapters/jvm-php/src/worker/php/pest.js";
+import { evaluable, pestClass, pestLocation } from "../adapters/jvm-php/src/worker/php/pest.js";
 import { analyzePhpWithOutlines, STOCK_LOADER } from "./fixtures/php/harness.js";
 
 const HEAD = "<?php\nuse Illuminate\\Support\\Facades\\Route;\nuse App\\Http\\Controllers\\UserController;\n";
@@ -89,6 +89,37 @@ describe("Pest: the name of a test", () => {
     expect(pestClass("tests/my-dir/AbcTest.php")).toBe("P\\Tests\\mydir\\AbcTest");
     expect(pestClass("CalcTest.php")).toBeUndefined();
     expect(pestClass("tests/Helpers.php")).toBeUndefined();
+  });
+
+  it("a character above the Basic Multilingual Plane stays in the name: Pest's evaluable works on bytes", () => {
+    expect(evaluable("it shows the \u{1F680} launch page")).toBe("it_shows_the_\u{1F680}_launch_page");
+    expect(evaluable("it handles 100% of %20 cases")).toBe("it_handles_100__of__20_cases");
+  });
+
+  it("the project root is known only for the tests directory of the workspace root; a file further down is named from the directory above its tests directory, and is not sure", () => {
+    expect(pestLocation("tests/Feature/UserTest.php")).toEqual({ owner: "P\\Tests\\Feature\\UserTest", sure: true });
+    expect(pestLocation("backend/tests/Feature/UserTest.php")).toEqual({ owner: "P\\Tests\\Feature\\UserTest", sure: false });
+    expect(pestLocation("packages/a/b/tests/Unit/XTest.php")).toEqual({ owner: "P\\Tests\\Unit\\XTest", sure: false });
+    expect(pestLocation("src/Feature/UserTest.php")).toEqual({ owner: "P\\Src\\Feature\\UserTest", sure: false });
+    expect(pestLocation("tests/Helpers.php")).toBeUndefined();
+  });
+
+  it("a Pest file of a project in a subdirectory has the names of that root, as heuristic; at the workspace root they are verified, with the emoji kept", async () => {
+    const source = "<?php\ntest('users can register', fn () => 1);\nit('shows the \u{1F680} launch page', fn () => 1);\nit(\"handles 100% of %20 cases\", fn () => 1);\n";
+    const names = async (file: string): Promise<string[]> => {
+      const { outlines } = await analyzePhpWithOutlines([{ path: file, content: source }]);
+      return (outlines[0]?.tests ?? []).map((test) => `${test.qualifiedName} ${test.classification}`).sort();
+    };
+    expect(await names("tests/Feature/UserTest.php")).toEqual([
+      "P\\Tests\\Feature\\UserTest.it_handles_100__of__20_cases verified",
+      "P\\Tests\\Feature\\UserTest.it_shows_the_\u{1F680}_launch_page verified",
+      "P\\Tests\\Feature\\UserTest.users_can_register verified",
+    ]);
+    expect(await names("backend/tests/Feature/UserTest.php")).toEqual([
+      "P\\Tests\\Feature\\UserTest.it_handles_100__of__20_cases heuristic",
+      "P\\Tests\\Feature\\UserTest.it_shows_the_\u{1F680}_launch_page heuristic",
+      "P\\Tests\\Feature\\UserTest.users_can_register heuristic",
+    ]);
   });
 
   it("a test of a describe block has the description of the group in front, and a test in a function is none", async () => {

@@ -13,14 +13,15 @@ import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike,
 import { nthChild, scanLedger } from "../extras.js";
 import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
-import { annotationsOf, routeAnnotations } from "./annotations.js";
+import { annotationElementsOf } from "./annotation-elements.js";
+import { annotationsOf, noteParameterAnnotations, routeAnnotations } from "./annotations.js";
 import { modifiersOf, returnShape } from "./modifiers.js";
 import { outerScopeOf } from "./calls.js";
 import { readHeritage } from "./heritage.js";
 import { receiverRouteScope } from "./routes.js";
 import { extensionSegment } from "../common/entries.js";
 import { declareVar, type KotlinState, type SymbolDraft, type TypeScope, type Vars } from "./state.js";
-import { annotationTest, maySpec } from "./tests.js";
+import { annotationTest, junitShape, maySpec } from "./tests.js";
 import { MAX_CHILDREN, UNREADABLE_RECEIVER, hasToken, kidOfType, kids, kidsScan, looksLikeType, nameOf, receiverNameOf, spanOf, typeKid, typeNameOf, typeTextOf } from "./shapes.js";
 
 /** Longest qualified name of an enclosing type that still gets nested declarations. */
@@ -53,6 +54,8 @@ export interface ParameterList {
   readonly cut?: true;
   /** True when the modifiers of a parameter were not read completely (more children than the reader keeps): `vararg` may stand past them, so the arity and the types are unknown. */
   readonly unread?: true;
+  /** The names of the annotations on the parameters, as written (see `SymbolDecl.parameterAnnotations`). */
+  readonly annotations: readonly string[];
 }
 
 /**
@@ -70,6 +73,7 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
   const entries: ParameterInfo[] = [];
   let cut = list !== undefined && kids(list, PARAMETER_CHILDREN + 1).length > PARAMETER_CHILDREN;
   let unread = false;
+  const annotationNames: string[] = [];
   if (list !== undefined) {
     let pendingVararg: boolean | undefined = false;
     for (const part of kids(list, PARAMETER_CHILDREN)) {
@@ -77,6 +81,7 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
         const name = nameOf(kidOfType(part, ["identifier"], 8));
         const modifiers = kidOfType(part, ["parameter_modifiers", "modifiers"], 8);
         const own = modifiers === undefined ? false : hasVarargModifier(modifiers);
+        if (modifiers !== undefined) noteParameterAnnotations(modifiers, annotationNames);
         const unknown = pendingVararg === undefined || own === undefined;
         const vararg = pendingVararg === true || own === true;
         if (unknown && !vararg) unread = true;
@@ -95,6 +100,7 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
         }
       } else if (part.type === "parameter_modifiers") {
         pendingVararg = hasVarargModifier(part);
+        noteParameterAnnotations(part, annotationNames);
       } else if (part.isNamed && entries.length > 0) {
         // An expression after a parameter is its default value.
         const last = entries[entries.length - 1];
@@ -111,6 +117,7 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
     arity: entries.length,
     minArity: cut || unread ? 0 : entries.filter((entry) => !entry.hasDefault && !entry.vararg).length,
     variadic,
+    annotations: annotationNames,
     ...(cut ? { cut: true as const } : {}),
     ...(unread ? { unread: true as const } : {}),
   };
@@ -411,6 +418,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     topLevel: state.frames.length === 0,
     superNames: heritage.names,
     abstract,
+    junitShape: junitShape(state, outer, { access, inner, unread, annotations: annotationsOf(node) }),
     secondaryOnly: hasSecondary && primary === undefined,
     typeParameters: typeParameterNames(node),
     ctorName: `${qualified}.${name}`,
@@ -429,6 +437,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       ...(annotations.length === 0 ? {} : { annotations }),
       ...(abstract && !isInterface ? { abstractType: true as const } : {}),
       ...(annotationClass ? { annotationType: true as const } : {}),
+      ...(annotationClass ? annotationElementFields(primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4)) : {}),
       ...(implicitMembers === undefined ? {} : { implicitMembers }),
       ...(enumClass ? { libraryBases: ENUM_LIBRARY_BASES } : annotationClass ? { libraryBases: ANNOTATION_LIBRARY_BASES } : {}),
       ...(singleton ? { singleton: true as const } : {}),
@@ -448,6 +457,12 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   if (keyword === "companion" && outer !== undefined) state.companions.set(outer.qualified, name);
   if (maySpec(state, scope)) registerSpecLambdas(state, node);
   state.push({ depth, kind: "type", vars: scope.fields, type: scope, ...(scope.ctor === undefined ? {} : { body: scope.ctorName }) });
+}
+
+/** The elements of an annotation class as symbol fields (see `SymbolDecl.annotationElements`). */
+function annotationElementFields(list: TreeNodeLike | undefined): Pick<SymbolDecl, "annotationElements" | "annotationElementsCut"> {
+  const { elements, cut } = annotationElementsOf(list);
+  return { ...(elements.length === 0 ? {} : { annotationElements: elements }), ...(cut ? { annotationElementsCut: true as const } : {}) };
 }
 
 /** The nodes that write a type before the name of a function or property: any of them makes the declaration an extension. */
@@ -494,7 +509,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     return;
   }
   const receiver = receiverOf(node, nameNode);
-  const { access, final, unread } = modifiersOf(node);
+  const { access, final, suspend, unread } = modifiersOf(node);
   if (unread || parameters.unread === true) noteUnread(state, name);
   // A member extension is a symbol of its own: it has an extension receiver that comes before the dispatch receiver (Kotlin specification,
   // Overload resolution, Receivers), so it is not an overload of a member or of a member extension on another type that has the same name; its
@@ -523,13 +538,14 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     ...(final ? { isFinal: true as const } : {}),
     ...optionalAccess(access),
     ...(annotations.length === 0 ? {} : { annotations }),
+    ...(owner !== undefined && parameters.annotations.length > 0 ? { parameterAnnotations: parameters.annotations } : {}),
     ...(owner !== undefined && !hasBody ? { bodiless: true as const } : {}),
     ...(owner !== undefined ? returns : {}),
     ...(receiver === undefined ? {} : { receiver, ...(universalReceiver(state, node, receiver) ? { receiverAny: true as const } : {}) }),
   };
   state.symbols.push({ decl, body: hasBody ? qualified : undefined });
   if (owner !== undefined && annotationInfos.length > 0) {
-    const test = annotationTest(state, owner, annotationInfos, { qualified, name, span, symbol: decl });
+    const test = annotationTest(state, owner, annotationInfos, { qualified, name, span, symbol: decl, suspend });
     if (test !== undefined) state.tests.push(test);
   }
   const route = receiverRouteScope(state, receiver, name);

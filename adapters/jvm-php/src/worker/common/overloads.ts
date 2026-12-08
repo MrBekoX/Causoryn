@@ -8,7 +8,7 @@
  * (`type-identity.ts`).
  */
 import type { ImplicitMember, SymbolDecl } from "../types.js";
-import { isPlatformParameter, sameParameterType } from "./type-identity.js";
+import { isPlatformParameter, provablyDifferentParameter, sameParameterType } from "./type-identity.js";
 import type { Selection, SymbolEntry, SymbolIndex } from "./symbols.js";
 
 export { UNREADABLE_PARAMETER } from "./type-identity.js";
@@ -63,6 +63,21 @@ export function sameSignature(index: SymbolIndex, left: SymbolEntry, right: Symb
   const second = right.symbol.parameters;
   if (first === undefined || second === undefined || first.length !== second.length) return false;
   return first.every((type, at) => sameParameterType(index, left, type, right, second[at] as string));
+}
+
+/** How two declarations of one name and arity relate: one overrides or redeclares the other, they are provably two overloads, or the worker cannot tell. */
+export type SignatureRelation = "same" | "different" | "maybe";
+
+/**
+ * How the declarations `left` and `right`, which have one name and one arity, relate by their parameter types. Frameworks that read the annotations of a method through the methods
+ * it overrides (Spring's merged annotations, Jersey's `AnnotatedMethod`) match them by the parameter types, never by the name and the arity alone.
+ */
+export function signatureRelation(index: SymbolIndex, left: SymbolEntry, right: SymbolEntry): SignatureRelation {
+  if (sameSignature(index, left, right)) return "same";
+  const first = left.symbol.parameters;
+  const second = right.symbol.parameters;
+  if (first === undefined || second === undefined || first.length !== second.length) return "maybe";
+  return first.some((type, at) => provablyDifferentParameter(index, left, type, right, second[at] as string)) ? "different" : "maybe";
 }
 
 /**

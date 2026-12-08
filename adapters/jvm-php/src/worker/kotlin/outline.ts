@@ -29,7 +29,7 @@ import { KotlinState, type TypeScope } from "./state.js";
 import { dottedText, kidOfType, kids, nameOf } from "./shapes.js";
 import { prescanSupertypes } from "./prescan.js";
 import { handleInfix, maySpec } from "./tests.js";
-import { declareMisreadAnnotationClass } from "./annotation-classes.js";
+import { readMisreadAnnotation } from "./annotation-classes.js";
 import { hasRealError } from "./benign-errors.js";
 
 /** Longest identifier kept as a referenced name. */
@@ -298,7 +298,7 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
       return true;
     case "annotated_expression":
       // At the top level an annotated `annotation class` is read as an expression: the class is read back from it.
-      if (state.frames.length === 0 && state.kinds[depth - 1] === "source_file") declareMisreadAnnotationClass(state, cursor.currentNode);
+      if (state.frames.length === 0 && state.kinds[depth - 1] === "source_file") readMisreadAnnotation(state, cursor.currentNode);
       return true;
     case "infix_expression":
     case "binary_expression":
@@ -396,6 +396,9 @@ export const KOTLIN_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
   "kotest-data-driven-and-dynamic-test-names",
   "ktor-routes-built-in-loops-and-static-content",
   "two-members-on-one-line-of-a-class-body (the parser reports an error and the file is damaged)",
+  "suspend-test-functions (JUnit 6 runs them, JUnit 5 does not)",
+  "no-argument-calls-where-a-property-of-an-extension-function-type-has-the-name (Kotlin 2.x binds the property, Kotlin 1.9 the member)",
+  "annotated-declarations-that-the-parser-reads-as-one-expression (an annotation class or stacked annotations, with the declaration after them; the file is damaged)",
 ];
 
 /** The Kotlin language support of the tree-sitter worker. */

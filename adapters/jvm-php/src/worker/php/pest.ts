@@ -3,10 +3,14 @@
  * Read from the parse tree as expression statements of the file (or of the closure of a `describe`), so a call in a comment, a string or a function body is no test.
  *
  * What Pest does with them (pestphp/pest 4, `TestCaseFactory`, `Str::evaluable`, `Str::describe`):
- * - the tests of a file are methods of one generated class named `P\` and the path of the file without its extension, the first character of the path in capitals, the
- *   directories separated by `\`, anything that is not a letter, a digit or a `\` taken out (`tests/Feature/UserTest.php` is `P\Tests\Feature\UserTest`);
+ * - the tests of a file are methods of one generated class named `P\` and the path of the file relative to the Pest project root (the directory that holds `vendor`, `bin/pest`
+ *   `$rootPath = dirname($autoloadPath, 2)`) without its extension, the first character of the path in capitals, the directories separated by `\`, anything that is not a letter, a
+ *   digit or a `\` taken out (`tests/Feature/UserTest.php` is `P\Tests\Feature\UserTest`). The request holds PHP files only, so the root is not shown: a file in the `tests`
+ *   directory of the workspace root (`tests/...`) is the one place where the root is the workspace; a file further down (`backend/tests/...`) may belong to a project whose root is
+ *   `backend`, so its name is the one that root gives and it is `heuristic`;
  * - the method of a test is its description made evaluable: every `_` becomes `__`, every space `_`, every other character that is not a letter, a digit or `_` becomes `_`
- *   (a character above ASCII stays); `it('x')` has the description `it x`; a test in `describe('A')` has the description `` `A` → x ``, nested groups one `` `B` → `` each;
+ *   (every character above ASCII stays, astral ones too: Pest's `Str::evaluable` works on bytes); `it('x')` has the description `it x`; a test in `describe('A')` has the description
+ *   `` `A` → x ``, nested groups one `` `B` → `` each;
  * - `__pest_evaluable_` is put in front of the method name, and left out of the name emitted here.
  * The call is verified when it stands alone as a statement in a file without a namespace; a chained call (`->with(...)`, `->skip()`), a file that has a namespace (a function of that
  * namespace may be the one called) and a `describe` that is chained are `heuristic`. Calls inside the closures of the tests are not followed.
@@ -14,7 +18,7 @@
 import { codeChild, codeChildCount } from "../extras.js";
 import type { TestDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
 import { warn, type PestScope, type PhpState } from "./state.js";
-import { asciiLower, literalString } from "./syntax.js";
+import { asciiLower, asciiUpper, literalString } from "./syntax.js";
 
 const TEST_FILE = /(?:^|\/)[^/]*Test\.php$/u;
 const MAX_NAME_CHARS = 200;
@@ -24,20 +28,42 @@ export function evaluable(description: string): string {
   return description
     .replace(/_/gu, "__")
     .replace(/ /gu, "_")
-    .replace(/[^a-zA-Z0-9_\u0080-￿]/gu, "_");
+    .replace(/[^a-zA-Z0-9_\u{80}-\u{10FFFF}]/gu, "_");
 }
 
-/** The class Pest generates for a test file, or `undefined` for a file that is not under a directory or has no name that is read. */
-export function pestClass(path: string): string | undefined {
+/** The class Pest generates for a test file at `path` when the project root is the directory that `path` is relative to. */
+function classUnder(path: string): string | undefined {
   const slash = path.lastIndexOf("/");
   if (slash <= 0 || !TEST_FILE.test(path)) return undefined;
-  const capital = `${path.charAt(0).toUpperCase()}${path.slice(1)}`;
+  // `ucfirst` of PHP changes ASCII letters only.
+  const capital = `${asciiUpper(path.charAt(0))}${path.slice(1)}`;
   const base = capital.slice(slash + 1).replace(/\.php$/u, "");
   const dot = base.indexOf(".");
   const stem = dot < 0 ? base : base.slice(0, dot);
   const joined = `${capital.slice(0, slash)}/${stem}`.split("/").join("\\");
   const cleaned = joined.replace(/[^\p{L}\p{N}\\]/gu, "");
   return cleaned.startsWith("\\") || cleaned === "" ? undefined : `P\\${cleaned}`;
+}
+
+/** The class that Pest generates for a test file, with the workspace as the project root, or `undefined` for a file that is not under a directory or has no name that is read. */
+export function pestClass(path: string): string | undefined {
+  return classUnder(path);
+}
+
+/**
+ * The class of a test file and whether the project root is known. Pest names the class from the path below the directory that holds `vendor/` (`bin/pest`), which a request of PHP
+ * files does not show: only a file of the `tests` directory of the workspace root has the workspace for its root. A file further down is named from the directory above its `tests`
+ * directory (the usual root of a project in a subdirectory), and is not sure.
+ */
+export function pestLocation(path: string): { readonly owner: string; readonly sure: boolean } | undefined {
+  const segments = path.split("/");
+  const tests = segments.indexOf("tests");
+  if (tests <= 0) {
+    const owner = classUnder(path);
+    return owner === undefined ? undefined : { owner, sure: tests === 0 };
+  }
+  const owner = classUnder(segments.slice(tests).join("/"));
+  return owner === undefined ? undefined : { owner, sure: false };
 }
 
 type Kind = "test" | "it" | "describe";
@@ -116,8 +142,9 @@ export function enterPest(state: PhpState, cursor: TreeCursorLike, depth: number
   if (labels.includes(undefined) || read.description.length > MAX_NAME_CHARS) return;
   const own = kind === "it" ? `it ${read.description}` : read.description;
   const description = [...labels.map((label) => `\`${label}\` → `), own].join("");
-  const owner = pestClass(state.file.path);
-  if (owner === undefined) return;
+  const location = pestLocation(state.file.path);
+  if (location === undefined) return;
+  const owner = location.owner;
   const name = evaluable(description);
   const qualifiedName = `${owner}.${name}`;
   if (state.tests.some((test) => test.qualifiedName === qualifiedName)) return;
@@ -126,7 +153,7 @@ export function enterPest(state: PhpState, cursor: TreeCursorLike, depth: number
     name,
     span: { startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1 },
     framework: "pest",
-    classification: sure ? "verified" : "heuristic",
+    classification: sure && location.sure ? "verified" : "heuristic",
     replaces: false,
   };
   state.tests.push(decl);

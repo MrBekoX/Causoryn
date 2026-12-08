@@ -53,6 +53,9 @@ describe("kotlin support registration", () => {
       "kotest-data-driven-and-dynamic-test-names",
       "ktor-routes-built-in-loops-and-static-content",
       "two-members-on-one-line-of-a-class-body (the parser reports an error and the file is damaged)",
+      "suspend-test-functions (JUnit 6 runs them, JUnit 5 does not)",
+      "no-argument-calls-where-a-property-of-an-extension-function-type-has-the-name (Kotlin 2.x binds the property, Kotlin 1.9 the member)",
+      "annotated-declarations-that-the-parser-reads-as-one-expression (an annotation class or stacked annotations, with the declaration after them; the file is damaged)",
     ]);
   });
 });

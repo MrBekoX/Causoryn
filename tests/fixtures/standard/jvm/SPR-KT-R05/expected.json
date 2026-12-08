@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: the same overload rule: a subclass function with another parameter type does not override the mapped one; an override with the same types takes its place.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a -> p.Base.find",
+    "GET /b -> p.Sub.other"
+  ]
+}

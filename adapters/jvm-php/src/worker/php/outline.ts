@@ -8,7 +8,7 @@
  * inside string interpolation (`"{$o->render()}"`) are real code and are read.
  */
 import { walkPreOrder } from "../walk.js";
-import type { LanguageSupport, OutlineFile, RouteLoadFacts, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
+import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
 import { headerDamaged } from "../common/damaged-headers.js";
 import { scanLedger } from "../extras.js";
 import { applyPropertyTypes, enterCall } from "./calls.js";
@@ -26,6 +26,9 @@ import {
 } from "./declarations.js";
 import { collectInclude, collectUse } from "./imports.js";
 import { finishRoutes } from "./loader-finish.js";
+import { readRegistrations } from "./provider-facts.js";
+import type { PhpRouteFacts } from "./route-facts.js";
+import { capForPhpRoutingConfig } from "./symfony-config.js";
 import { enterPest } from "./pest.js";
 import { enterRequire } from "./route-load-sites.js";
 import { enterRoute, isLoadedRoutesFile, LOADED_FILE_WARNING, settleRoutes } from "./routes.js";
@@ -164,6 +167,9 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
     case "object_creation_expression":
       enterCall(state, cursor);
       return true;
+    case "return_statement":
+      readRegistrations(state, cursor, depth);
+      return true;
     default:
   }
   if (isTypeDeclaration(type)) {
@@ -206,13 +212,16 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
   applyPropertyTypes(state);
   settleRoutes(state);
   // What `finish` needs to place the routes of this file under the prefix of the code that loads it; without that step, a routes file other than `routes/web.php` has no known prefix.
-  const routeLoads: RouteLoadFacts | undefined =
-    state.extras.length > 0 || state.loads.length > 0 || state.loader
+  const providerClasses = [...state.providerClasses.values()];
+  const routeLoads: PhpRouteFacts | undefined =
+    state.extras.length > 0 || state.loads.length > 0 || state.loader || providerClasses.length > 0 || state.registrations.length > 0
       ? {
           extras: state.extras,
           loads: state.loads,
           loader: state.loader,
           unreadable: scanLedger.unreadScans !== unreadBefore || limits.outcome.depthExceeded || limits.outcome.workExceeded,
+          ...(providerClasses.length === 0 ? {} : { providerClasses }),
+          ...(state.registrations.length === 0 ? {} : { registrations: state.registrations }),
         }
       : undefined;
   if (isLoadedRoutesFile(file.path) && state.routes.length > 0) {
@@ -258,15 +267,19 @@ export const PHP_SUPPORT: LanguageSupport = {
     "route-files-built-by-loops",
     "laravel-route-singleton-resources",
     "laravel-routes-files-loaded-by-load-routes-from-or-custom-loaders",
+    "laravel-service-providers-registered-by-code-or-by-files-outside-the-request",
+    "laravel-provider-methods-called-by-methods-other-than-map",
     "symfony-routes-through-trait-insteadof-and-as-rules",
     "symfony-route-attribute-subclasses-on-classes-and-with-computing-constructors",
     "symfony-route-paths-from-constants",
+    "symfony-routing-config-other-than-the-stock-controller-directory",
     "phpunit-tests-through-trait-insteadof-and-as-rules",
     "pest-test-bodies-and-datasets",
+    "pest-project-root-outside-the-request",
     "qualified-function-calls",
     "calls-outside-function-and-method-bodies",
     "local-variable-type-inference",
   ],
   outline,
-  finish: finishRoutes,
+  finish: (outlines, context) => capForPhpRoutingConfig(finishRoutes(outlines, context)),
 };

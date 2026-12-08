@@ -10,15 +10,16 @@ import { codeChild } from "../extras.js";
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
 import { pathValue } from "./imports.js";
 import { argument } from "./route-args.js";
-import { inLoaderPosition, loadContextAt } from "./route-context.js";
-import { CONDITIONAL_REASON, isPathExpression, isRoutesDirFile, targetOf, type LoadSite } from "./route-loads.js";
+import { inLoaderPosition, loadContextAt, originAt } from "./route-context.js";
+import type { PlacedLoadSite } from "./route-facts.js";
+import { CONDITIONAL_REASON, isPathExpression, isRoutesDirFile, targetOf } from "./route-loads.js";
 import { warn, type ChainPlan, type PhpState } from "./state.js";
 
 /** Most places of one file that load a file; a file of a request has a handful. */
 const MAX_SITES = 64;
 
 /** Adds a site; past the cap one warning says that the rest was not read. */
-export function addSite(state: PhpState, site: LoadSite): void {
+export function addSite(state: PhpState, site: PlacedLoadSite): void {
   if (state.loads.length < MAX_SITES) {
     state.loads.push(site);
   } else if (state.loads.length === MAX_SITES) {
@@ -58,10 +59,17 @@ export function recordGroupLoad(state: PhpState, node: TreeNodeLike, plan: Chain
     return;
   }
   const sure = plan.classification === "verified" && context === "stmt";
+  const root = inLoaderPosition(state, plan.depth);
+  const origin = root ? originAt(state, plan.depth, line) : undefined;
+  if (root && origin === undefined) {
+    warn(state, `line ${String(line)}: a route group loads a file in code that is not a method of a named class or a loader closure; the routes of that file were not placed`);
+    return;
+  }
   addSite(state, {
     target,
     line,
-    root: inLoaderPosition(state, plan.depth),
+    root,
+    ...(origin === undefined ? {} : { origin }),
     prefix: frame.prefix,
     ...(frame.namespace === undefined ? {} : { namespace: frame.namespace }),
     namespaceAbsolute: frame.namespaceAbsolute,
@@ -84,10 +92,14 @@ export function enterRequire(state: PhpState, cursor: TreeCursorLike, depth: num
   const context = loadContextAt(state, depth);
   const group = state.groups[state.groups.length - 1];
   if (context === "unknown" || group?.unknownPrefix === true) return;
+  const line = node.startPosition.row + 1;
+  const origin = root ? originAt(state, depth, line) : undefined;
+  if (root && origin === undefined) return;
   addSite(state, {
     target,
-    line: node.startPosition.row + 1,
+    line,
     root,
+    ...(origin === undefined ? {} : { origin }),
     prefix: group?.prefix ?? "/",
     ...(group?.namespace === undefined ? {} : { namespace: group.namespace }),
     namespaceAbsolute: group?.namespaceAbsolute ?? false,

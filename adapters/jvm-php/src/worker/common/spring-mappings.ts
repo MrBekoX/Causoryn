@@ -4,8 +4,8 @@
  * declares (an annotation type annotated with a mapping or a stereotype, its elements tied to the attributes of the mapping with `@AliasFor`) stands for what it is annotated with.
  * Everything rests on names and literal values; a value that is not a literal is `dynamic`, never guessed.
  */
-import type { AnnotationItem, AttributeAlias, ImportDecl, OutlineFile, RouteAnnotation, SymbolDecl } from "../types.js";
-import { annotationEvidence, headsOf, importIndex, literalPaths, pathArgument, type AnnotationEvidence, type FrameworkPackages } from "./annotation-evidence.js";
+import type { AnnotationElement, AnnotationItem, ImportDecl, OutlineFile, RouteAnnotation, SymbolDecl } from "../types.js";
+import { annotationEvidence, headsOf, importIndex, literalPaths, pathArgument, UNKNOWN_ALIAS_TARGET, type AnnotationEvidence, type FrameworkPackages } from "./annotation-evidence.js";
 import { resolveAnnotation } from "./test-annotations.js";
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
@@ -45,6 +45,8 @@ export interface Mapping {
   /** The annotation as it is written on the declaration (the line of the route). */
   readonly use: RouteAnnotation;
   readonly file: OutlineFile;
+  /** Set when the attributes of the mapping rest on a composed annotation read in a way that the Spring versions do not agree on, or that is not modelled: the route is `heuristic`, with this reason. */
+  readonly doubt?: string;
 }
 
 /** What the annotations of one declaration say. */
@@ -76,20 +78,124 @@ function weaker(first: AnnotationEvidence, second: AnnotationEvidence): Annotati
   return first === "verified" && second === "verified" ? "verified" : "heuristic";
 }
 
-/** The attributes of `meta` after the elements of the composed annotation `composed` (an annotation type of the request) were applied to the ones they are aliases of. */
-function applyAliases(meta: Mapping, aliases: readonly AttributeAlias[], use: RouteAnnotation): Readonly<Record<string, readonly AnnotationItem[]>> {
-  const args: Record<string, readonly AnnotationItem[]> = { ...meta.args };
-  for (const alias of aliases) {
-    if (alias.annotation !== undefined && lastSegment(alias.annotation) !== meta.simple) continue;
-    const given = use.arguments[alias.element];
-    if (given === undefined) continue;
-    const attribute = alias.attribute ?? alias.element;
-    if (attribute === "path" || attribute === "value") {
+/** The attribute names of the mapping annotations (`@RequestMapping`, the verb shortcuts, `@HttpExchange` and its shortcuts), without `value`: the names Spring 6.2 lets a composed annotation override by convention. */
+const CONVENTION_NAMES: ReadonlySet<string> = new Set(["name", "path", "method", "params", "headers", "consumes", "produces", "version", "url", "contentType", "accept"]);
+const CONVENTION_REASON =
+  "an element of the composed annotation has the name of an attribute of a meta-annotation and no @AliasFor naming that meta-annotation: Spring 6.2 lets it override the attribute by convention, Spring 7 does not";
+const ALIAS_REASON = "an @AliasFor of the composed annotation has a target that is not a literal, or its elements were not all read, so the attributes of the mapping may differ";
+const POSITIONAL_REASON = "the arguments of the composed annotation are positional and cannot be tied to its elements, so the attributes of the mapping may differ";
+/** An element of an annotation that a composed annotation sets through `@AliasFor(annotation = ..., attribute = ...)`: the annotation (simple name), the attribute and the value. */
+interface Override {
+  readonly annotation: string;
+  readonly attribute: string;
+  readonly items: readonly AnnotationItem[];
+}
+
+/** What the composed annotations above a declaration set in the annotations below them (see `through`). */
+interface Through {
+  readonly overrides: readonly Override[];
+  /** The names of the elements of the outermost composed annotation that no `@AliasFor` names a meta-annotation for: Spring 6.2 maps them by name (convention). */
+  readonly convention: ReadonlySet<string>;
+  readonly doubt?: string;
+}
+
+const DYNAMIC_ITEMS: readonly AnnotationItem[] = [{ kind: "dynamic" }];
+
+/** The attribute that the name `attribute` of an `@AliasFor` stands for in a mapping annotation of the family `exchange` (`path` and `value` are one attribute; `url` and `value` are one of an exchange). */
+function targetAttribute(attribute: string, exchange: boolean): string {
+  if (exchange) return attribute === "value" || attribute === "url" ? "url" : attribute;
+  return attribute === "value" || attribute === "path" ? "path" : attribute;
+}
+
+/** True when an override that names the annotation `named` sets an attribute of the mapping annotation `simple`: itself, or the mapping it is a shortcut of. */
+function overrides(named: string, simple: string): boolean {
+  if (named === simple) return true;
+  if (named === "RequestMapping") return REQUEST_NAMES.has(simple);
+  return named === "HttpExchange" && EXCHANGE_NAMES.has(simple);
+}
+
+/** The attributes of the mapping annotation `simple` as written (`written`) after the overrides of the composed annotations above it; `doubt` when one cannot be applied as is. */
+function applyOverrides(simple: string, written: Readonly<Record<string, readonly AnnotationItem[]>>, through: Through | undefined): { readonly args: Readonly<Record<string, readonly AnnotationItem[]>>; readonly doubt?: string } {
+  if (through === undefined || through.overrides.length === 0) return { args: written };
+  const args: Record<string, readonly AnnotationItem[]> = { ...written };
+  const exchange = EXCHANGE_NAMES.has(simple);
+  let doubt: string | undefined;
+  for (const override of through.overrides) {
+    if (!overrides(override.annotation, simple)) continue;
+    const attribute = targetAttribute(override.attribute, exchange);
+    // A shortcut fixes the request method; an element that sets it takes the place of the shortcut's, which is not modelled.
+    if (attribute === "method" && VERB_BY_ANNOTATION[simple] !== undefined) doubt = ALIAS_REASON;
+    if (attribute === "path" || attribute === "url") {
       delete args["value"];
-      args["path"] = given;
-    } else args[attribute] = given;
+      delete args["path"];
+      delete args["url"];
+    }
+    args[attribute] = override.items;
   }
-  return args;
+  return { args, ...(doubt === undefined ? {} : { doubt }) };
+}
+
+/** The doubt of a mapping annotation `simple` reached through `through`: the one of the composed annotations above it, or a convention-based override of Spring 6.2 that may reach it. */
+function mappingDoubt(through: Through | undefined, simple: string): string | undefined {
+  if (through === undefined) return undefined;
+  if (through.doubt !== undefined) return through.doubt;
+  const attributes = EXCHANGE_NAMES.has(simple) ? EXCHANGE_ATTRIBUTES : REQUEST_ATTRIBUTES;
+  return [...through.convention].some((name) => attributes.has(name)) ? CONVENTION_REASON : undefined;
+}
+const REQUEST_ATTRIBUTES: ReadonlySet<string> = new Set(["name", "path", "method", "params", "headers", "consumes", "produces", "version"]);
+const EXCHANGE_ATTRIBUTES: ReadonlySet<string> = new Set(["url", "method", "contentType", "accept", "headers", "version"]);
+
+/**
+ * What the elements of the composed annotation `target` set when it is used with the arguments `written` and the overrides `outer` of the annotations above it (spring-core
+ * `AnnotationTypeMapping`, `@AliasFor`): the value of an element is the one written, or the one an annotation above overrides it with, or its default; an element with an
+ * `@AliasFor(annotation = X.class, attribute = "y")` gives that value to the attribute `y` of the meta-annotation `X`, whether it was written or not; an element with an `@AliasFor` that
+ * names no annotation is a mirror of another element of the same annotation, and the two have one value. A convention-based override (an element that has the name of an attribute of a
+ * meta-annotation and no `@AliasFor` that names it) exists in Spring 6.2 and not in 7, so a route that rests on one is capped.
+ */
+function throughComposed(target: SymbolEntry, written: Readonly<Record<string, readonly AnnotationItem[]>>, outer: Through | undefined, root: boolean): Through {
+  const elements: readonly AnnotationElement[] = target.symbol.annotationElements ?? [];
+  let doubt = outer?.doubt;
+  if (target.symbol.annotationElementsCut === true) doubt ??= ALIAS_REASON;
+  const values = new Map<string, readonly AnnotationItem[]>();
+  for (const [name, items] of Object.entries(written)) values.set(name, items);
+  for (const override of outer?.overrides ?? []) if (override.annotation === target.symbol.name) values.set(override.attribute, override.items);
+  // The unnamed argument of a Kotlin annotation is the first parameter, whatever its name; it is the `value` of a Java one.
+  const positional = values.get("value");
+  if (target.file.language === "kotlin" && positional !== undefined && !elements.some((element) => element.name === "value")) {
+    const first = elements[0];
+    if (first !== undefined && (elements.length === 1 || positional.length === 1)) {
+      values.delete("value");
+      values.set(first.name, positional);
+    } else doubt ??= POSITIONAL_REASON;
+  }
+  for (const element of elements) {
+    const alias = element.alias;
+    if (alias === undefined || alias.annotation !== undefined) continue;
+    const mirror = alias.attribute;
+    if (mirror === undefined || mirror === UNKNOWN_ALIAS_TARGET) {
+      doubt ??= ALIAS_REASON;
+      continue;
+    }
+    const own = values.get(element.name);
+    const other = values.get(mirror);
+    if (own !== undefined && other === undefined) values.set(mirror, own);
+    else if (other !== undefined && own === undefined) values.set(element.name, other);
+  }
+  const found: Override[] = [];
+  const convention = new Set<string>();
+  for (const element of elements) {
+    const alias = element.alias;
+    if (root && element.name !== "value" && CONVENTION_NAMES.has(element.name) && alias?.annotation === undefined) convention.add(element.name);
+    if (alias?.annotation === undefined) continue;
+    if (alias.annotation === UNKNOWN_ALIAS_TARGET || alias.attribute === UNKNOWN_ALIAS_TARGET) {
+      doubt ??= ALIAS_REASON;
+      continue;
+    }
+    const items = values.get(element.name) ?? element.default ?? DYNAMIC_ITEMS;
+    found.push({ annotation: lastSegment(alias.annotation), attribute: alias.attribute ?? element.name, items });
+  }
+  // The names of the elements of the types below the root that the root may set by convention are found where each type is read (`scanAnnotations`).
+  return { overrides: [...(outer?.overrides ?? []), ...found], convention: root ? convention : (outer?.convention ?? new Set<string>()), ...(doubt === undefined ? {} : { doubt }) };
 }
 
 const SCANS = new WeakMap<readonly RouteAnnotation[], Scan>();
@@ -110,8 +216,8 @@ function annotationTypeNames(index: SymbolIndex): ReadonlySet<string> {
 /**
  * What the annotations of the declaration `from` say. `depth` and `visiting` stop at a composed annotation that is annotated with itself, and at one nested more deeply than Spring programs go.
  */
-export function scanAnnotations(index: SymbolIndex, from: SymbolEntry, annotations: readonly RouteAnnotation[], depth = 0, visiting: ReadonlySet<SymbolDecl> = new Set()): Scan {
-  const known = SCANS.get(annotations);
+export function scanAnnotations(index: SymbolIndex, from: SymbolEntry, annotations: readonly RouteAnnotation[], depth = 0, visiting: ReadonlySet<SymbolDecl> = new Set(), through?: Through): Scan {
+  const known = depth === 0 ? SCANS.get(annotations) : undefined;
   if (known !== undefined) return known;
   const file = from.file;
   let mapping: Mapping | undefined;
@@ -132,7 +238,9 @@ export function scanAnnotations(index: SymbolIndex, from: SymbolEntry, annotatio
         const heads = headsOf([], annotation.name, evidence);
         if (isStereotype) stereotype = { evidence: weaker(stereotype?.evidence ?? "verified", evidence), heads: [...(stereotype?.heads ?? []), ...heads] };
         else {
-          const found: Mapping = { family: REQUEST_NAMES.has(simple) ? "request" : "exchange", simple, args: annotation.arguments, evidence, heads, use: annotation, file };
+          const applied = applyOverrides(simple, annotation.arguments, through);
+          const doubt = applied.doubt ?? mappingDoubt(through, simple);
+          const found: Mapping = { family: REQUEST_NAMES.has(simple) ? "request" : "exchange", simple, args: applied.args, evidence, heads, use: annotation, file, ...(doubt === undefined ? {} : { doubt }) };
           if (found.family === "request") mapping ??= found;
           else exchange ??= found;
         }
@@ -145,10 +253,14 @@ export function scanAnnotations(index: SymbolIndex, from: SymbolEntry, annotatio
     if (target.kind !== "declared" || target.entry.symbol.annotationType !== true || visiting.has(target.entry.symbol)) continue;
     const meta = target.entry.symbol.annotations;
     if (meta === undefined) continue;
-    const inner = scanAnnotations(index, target.entry, meta, depth + 1, new Set([...visiting, target.entry.symbol]));
+    const next = throughComposed(target.entry, annotation.arguments, through, through === undefined);
+    // Spring 6.2: an element of the outermost composed annotation that has the name of an element of a composed annotation below it overrides that one too.
+    const names = new Set((target.entry.symbol.annotationElements ?? []).map((element) => element.name));
+    const crossed = through !== undefined && [...through.convention].some((name) => names.has(name));
+    const inner = scanAnnotations(index, target.entry, meta, depth + 1, new Set([...visiting, target.entry.symbol]), crossed && next.doubt === undefined ? { ...next, doubt: CONVENTION_REASON } : next);
     const base = inner.mapping ?? undefined;
     if (base !== undefined) {
-      const composed: Mapping = { ...base, args: applyAliases(base, target.entry.symbol.attributeAliases ?? [], annotation), heads: [], use: annotation, file };
+      const composed: Mapping = { ...base, heads: [], use: annotation, file };
       if (composed.family === "request") mapping ??= composed;
       else exchange ??= composed;
     }

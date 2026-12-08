@@ -1,0 +1,14 @@
+{
+  "rule": "routes/web.php ends a Breeze-style layout with require __DIR__.'/auth.php': the routes of auth.php are registered where the require is, so a route of web.php after it replaces the one of auth.php with the same verb and path.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Configuration/ApplicationBuilder.php::buildRoutingCallback(); illuminate/routing v13.45.0 src/Illuminate/Routing/RouteCollection.php::addToCollections(); laravel/breeze routes/auth.php",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET / -> closure",
+    "GET /register -> App\\Http\\Controllers\\InvitationController::register",
+    "POST /register -> App\\Http\\Controllers\\Auth\\RegisteredUserController::store"
+  ]
+}

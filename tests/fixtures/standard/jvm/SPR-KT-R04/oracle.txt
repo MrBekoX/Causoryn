@@ -1,0 +1,10 @@
+# spring-webmvc 7.1.0
+ROUTE GET /a/keep -> p.A.k1
+ROUTE GET /a/p1 -> p.A.p1
+ROUTE PUT /a/d2 -> p.A.d2
+ROUTE PUT /a/dflt -> p.A.d1
+# spring-webmvc 6.2.19
+ROUTE GET /a/keep -> p.A.k1
+ROUTE GET /a/p1 -> p.A.p1
+ROUTE PUT /a/d2 -> p.A.d2
+ROUTE PUT /a/dflt -> p.A.d1

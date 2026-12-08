@@ -1,0 +1,24 @@
+### oracle lar13 (primary): laravel/framework v13.45.0 (illuminate/routing v13.45.0)
+$ php tools/lara-oracle.php lar13 fixtures/LAR-PATH-R01
+GET /api/health -> App\Http\Controllers\PhotoController@index
+GET /up -> App\Http\Controllers\PostController@show
+GET /photos -> App\Http\Controllers\PhotoCommentController@index
+GET /posts -> App\Http\Controllers\PostController@index
+GET /posts/create -> App\Http\Controllers\PostController@create
+POST /posts -> App\Http\Controllers\PostController@store
+GET /posts/{post} -> App\Http\Controllers\PhotoController@show
+GET /posts/{post}/edit -> App\Http\Controllers\PostController@edit
+PUT|PATCH /posts/{post} -> App\Http\Controllers\PostController@update
+DELETE /posts/{post} -> App\Http\Controllers\PostController@destroy
+### oracle lar12: laravel/framework v12.75.0 (illuminate/routing v12.75.0)
+$ php tools/lara-oracle.php lar12 fixtures/LAR-PATH-R01
+GET /api/health -> App\Http\Controllers\PhotoController@index
+GET /up -> App\Http\Controllers\PostController@show
+GET /photos -> App\Http\Controllers\PhotoCommentController@index
+GET /posts -> App\Http\Controllers\PostController@index
+GET /posts/create -> App\Http\Controllers\PostController@create
+POST /posts -> App\Http\Controllers\PostController@store
+GET /posts/{post} -> App\Http\Controllers\PhotoController@show
+GET /posts/{post}/edit -> App\Http\Controllers\PostController@edit
+PUT|PATCH /posts/{post} -> App\Http\Controllers\PostController@update
+DELETE /posts/{post} -> App\Http\Controllers\PostController@destroy

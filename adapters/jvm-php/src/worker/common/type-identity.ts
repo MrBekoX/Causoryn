@@ -205,6 +205,29 @@ function sameKotlinType(index: SymbolIndex, left: SymbolEntry, first: string, ri
 }
 
 /**
+ * True when two parameter types written in the declarations `left` and `right` are provably two types: both are read, each in its own scope, to types that are no type variable and differ
+ * (the name of a Kotlin type is compared without its nullability and arguments, and a pair that differs only there is not provably two types). A type variable stands for what a
+ * subtype gives it, so a pair that has one is never provably two types (`Base<T>.find(T)` is overridden by `Sub.find(String)`).
+ */
+export function provablyDifferentParameter(index: SymbolIndex, left: SymbolEntry, first: string, right: SymbolEntry, second: string): boolean {
+  if (first === UNREADABLE_PARAMETER || second === UNREADABLE_PARAMETER) return false;
+  let one = first;
+  let other = second;
+  if (index.settings.language === "kotlin") {
+    const typeA = readKotlinType(first);
+    const typeB = readKotlinType(second);
+    if (typeA === undefined || typeB === undefined || typeA.nullable !== typeB.nullable) return false;
+    one = typeA.name;
+    other = typeB.name;
+  }
+  const variableAt = (entry: SymbolEntry, written: string): BoundVariable | "unknown" | undefined => typeVariableAt(index, entry, splitDims(written).base);
+  if (variableAt(left, one) !== undefined || variableAt(right, other) !== undefined) return false;
+  const a = identityWithDims(index, left, one);
+  const b = identityWithDims(index, right, other);
+  return a !== undefined && b !== undefined && a !== b;
+}
+
+/**
  * True when the parameter type written in the declaration `entry` is provably the platform type `platform`, bound where it is written: `java.lang.Object` (Java), `kotlin.Any?` (Kotlin), or a
  * primitive type. A simple name stands for the platform type only when no type variable, local class, member type, import or type of the package binds it (JLS 6.4.1, 7.5; Kotlin
  * specification, Scopes and identifiers, Packages and imports) and the request is complete (see `canonical`); the same name written in full is the platform type. A name that may be

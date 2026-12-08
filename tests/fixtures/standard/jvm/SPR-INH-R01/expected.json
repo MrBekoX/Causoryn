@@ -1,0 +1,9 @@
+{
+  "rule": "A subclass method with the name and the arity of an inherited mapped method but another parameter type is an overload, not an override: the mapping of the superclass method stays and the route is declared by the superclass.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a -> p.Base.find"
+  ]
+}

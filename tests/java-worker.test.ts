@@ -742,6 +742,9 @@ describe("contract of the response", () => {
       "jaxrs-sub-resource-locators",
       "route-paths-with-regular-expression-segments",
       "jaxrs-custom-http-method-annotations (@HttpMethod)",
+      "spring-composed-annotations-overriding-a-meta-attribute-by-name (Spring 6.2 and Spring 7 differ)",
+      "testng-ignore-on-a-package-and-enabled-given-by-a-constant",
+      "spring-inherited-mappings-with-generic-parameter-types",
     ]);
     expect([...JAVA_UNSUPPORTED_CONSTRUCTS]).toEqual(response.unsupportedConstructs);
     expect(response.worker).toEqual({ analyzerId: "java-worker", analyzerVersion: "0.1.0" });

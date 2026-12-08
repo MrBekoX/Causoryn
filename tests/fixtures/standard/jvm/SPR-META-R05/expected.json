@@ -1,0 +1,10 @@
+{
+  "rule": "A composed annotation on a class: the alias default (/v1) is the path when the use site writes none and the written value (/v2) overrides it; the meta path (/meta) is replaced in both.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping, AnnotationTypeMappings, AnnotationsScanner); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /v1/y -> p.B.y",
+    "GET /v2/x -> p.A.x"
+  ]
+}

@@ -226,6 +226,11 @@ export interface SymbolDecl {
    * The list ends with the marker of an unread part when the reader did not read all of them (see `UNREAD_ANNOTATION`).
    */
   readonly annotations?: readonly RouteAnnotation[];
+  /**
+   * Java and Kotlin, on a method or function: the names, as written, of the annotations that stand on its parameters (without their arguments); absent when no parameter has one.
+   * The list ends with the marker of an unread part (`UNREAD_ANNOTATION`) when the reader did not read all of them.
+   */
+  readonly parameterAnnotations?: readonly string[];
   /** Java and Kotlin: true for a class that cannot be instantiated by itself (`abstract`, a Kotlin `sealed` class): the framework never registers it, a subclass is registered instead. */
   readonly abstractType?: true;
   /** Java and Kotlin: true for an annotation type (`@interface`, `annotation class`). */
@@ -238,8 +243,10 @@ export interface SymbolDecl {
   readonly voidReturn?: true;
   /** Kotlin: true for a function with an expression body and no declared type: its return type is the type of the expression, which the outline does not infer. */
   readonly inferredReturn?: true;
-  /** Java, on an annotation type: the elements that are aliases of an attribute of a meta-annotation (`@AliasFor`), so that a composed annotation can be read. */
-  readonly attributeAliases?: readonly AttributeAlias[];
+  /** Java and Kotlin, on an annotation type: its elements with their defaults and their `@AliasFor`, so that a composed annotation can be read. */
+  readonly annotationElements?: readonly AnnotationElement[];
+  /** Java and Kotlin, on an annotation type: true when it has more elements than are kept, so a composed annotation that rests on it cannot be read. */
+  readonly annotationElementsCut?: true;
   /**
    * PHP, on a method of a class or a trait: how sure the reader is that PHPUnit takes the method for a test, by what marks the method (its name, the `Test` attribute, `@test`), without the
    * rule about the file name (a file that holds the class decides that). A class that inherits the method from a parent or a trait has the test (`common/php-inherited.ts`).
@@ -323,14 +330,19 @@ export interface ConstructorForward {
   readonly call: readonly WrittenArg[] | null;
 }
 
-/** An element of an annotation type that `@AliasFor` ties to an attribute of another annotation (or of the same one). */
-export interface AttributeAlias {
+/** An element of an annotation type: its default value and the `@AliasFor` that ties it to an attribute of another annotation or of the same one. */
+export interface AnnotationElement {
   /** The name of the element. */
-  readonly element: string;
-  /** The annotation type the attribute belongs to, as written in `annotation = X.class` (absent: the annotation type itself). */
-  readonly annotation?: string;
-  /** The attribute of that annotation (absent: the element's own name). */
-  readonly attribute?: string;
+  readonly name: string;
+  /** The default value as written; absent when the element has none or it is not a value the reader keeps. An empty array default is an empty list. */
+  readonly default?: readonly AnnotationItem[];
+  /** The `@AliasFor` of the element, when it has one. */
+  readonly alias?: {
+    /** The annotation type the attribute belongs to, as written in `annotation = X.class` (absent: the annotation type itself, so the element is a mirror of another element of it). */
+    readonly annotation?: string;
+    /** The attribute of that annotation (absent: the element's own name). */
+    readonly attribute?: string;
+  };
 }
 
 /** A Kotlin property that a call `name(...)` may reach through `invoke`; it is not a graph node. */

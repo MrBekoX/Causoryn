@@ -1,0 +1,10 @@
+{
+  "rule": "A RouteServiceProvider that bootstrap/providers.php does not list is not registered: its routes() closure never runs, and no routes file is loaded.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Bootstrap/RegisterProviders.php::mergeAdditionalProviders(); src/Illuminate/Foundation/Support/Providers/RouteServiceProvider.php::register(), loadRoutes()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": []
+}

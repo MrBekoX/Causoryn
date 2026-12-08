@@ -1,0 +1,12 @@
+{
+  "rule": "Kotlin: composed mapping annotations with alias defaults ([\"/dflt\"], [RequestMethod.PUT]) that replace the meta values, one with an attribute that is no alias (the meta path is kept).",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping, AnnotationTypeMappings, AnnotationsScanner); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/keep -> p.A.k1",
+    "GET /a/p1 -> p.A.p1",
+    "PUT /a/d2 -> p.A.d2",
+    "PUT /a/dflt -> p.A.d1"
+  ]
+}

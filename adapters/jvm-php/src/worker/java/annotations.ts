@@ -56,7 +56,7 @@ function stringItem(node: TreeNodeLike): AnnotationItem {
 }
 
 /** `strict`: a list that was cut also marks the file as having an unread part (for the annotations whose arguments decide a route or a test); a composed annotation of the request only makes the list unknown. */
-function itemsOf(node: TreeNodeLike, strict: boolean, depth = 0): readonly AnnotationItem[] {
+export function itemsOf(node: TreeNodeLike, strict: boolean, depth = 0): readonly AnnotationItem[] {
   switch (node.type) {
     case "string_literal":
       return [stringItem(node)];

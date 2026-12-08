@@ -1,0 +1,10 @@
+### oracle lar13 (primary): laravel/framework v13.45.0 (illuminate/routing v13.45.0)
+$ php tools/lara-oracle.php lar13 fixtures/LAR-PATH-R02
+GET / -> closure
+GET /register -> App\Http\Controllers\InvitationController@register
+POST /register -> App\Http\Controllers\Auth\RegisteredUserController@store
+### oracle lar12: laravel/framework v12.75.0 (illuminate/routing v12.75.0)
+$ php tools/lara-oracle.php lar12 fixtures/LAR-PATH-R02
+GET / -> closure
+GET /register -> App\Http\Controllers\InvitationController@register
+POST /register -> App\Http\Controllers\Auth\RegisteredUserController@store

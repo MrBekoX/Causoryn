@@ -19,7 +19,7 @@ const routes = async (files: Record<string, string>): Promise<string[]> => edgeL
 
 describe("Symfony: the verbs of a method route are the union of the class's and its own (AttributeClassLoader)", () => {
   const ROUTE = "use Symfony\\Component\\Routing\\Attribute\\Route;";
-  const file = (body: string): Record<string, string> => ({ "src/Ctl.php": `<?php\nnamespace App\\Controller;\n${ROUTE}\n${body}\n` });
+  const file = (body: string): Record<string, string> => ({ "src/Controller/Ctl.php": `<?php\nnamespace App\\Controller;\n${ROUTE}\n${body}\n` });
   const BLOG = "App\\Controller\\BlogCtl.list";
 
   it("control: a route with no verb on either level takes any verb", async () => {
@@ -76,7 +76,7 @@ describe("Symfony: the verbs of a method route are the union of the class's and 
   it("a concrete class keeps its routes next to an abstract one in another file", async () => {
     const files = {
       ...file("abstract class CrudCtl {\n  #[Route('/list')]\n  public function list() {}\n}"),
-      "src/BlogCtl.php": `<?php\nnamespace App\\Controller;\n${ROUTE}\nclass BlogCtl {\n  #[Route('/show')]\n  public function show() {}\n}\n`,
+      "src/Controller/BlogCtl.php": `<?php\nnamespace App\\Controller;\n${ROUTE}\nclass BlogCtl {\n  #[Route('/show')]\n  public function show() {}\n}\n`,
     };
     expect(await routes(files)).toEqual(["ANY /show -> App\\Controller\\BlogCtl.show verified"]);
   });

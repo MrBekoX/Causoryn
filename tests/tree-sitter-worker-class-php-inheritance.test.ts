@@ -390,10 +390,10 @@ describe("what a request leaves behind", () => {
 
   it("the tests and the routes that many subclasses get from one base are paid for with the work budget: a request that asks for more stops with the budget's diagnostic", async () => {
     const methods = (make: (n: number) => string): string => Array.from({ length: 40 }, (_unused, n) => make(n)).join("\n");
-    const subclasses = (base: string): PhpFile[] => Array.from({ length: 60 }, (_unused, n) => file(`src/C${String(n)}.php`, `namespace T;\nfinal class C${String(n)} extends ${base} {}`));
+    const subclasses = (base: string): PhpFile[] => Array.from({ length: 60 }, (_unused, n) => file(`src/Controller/C${String(n)}.php`, `namespace T;\nfinal class C${String(n)} extends ${base} {}`));
     const tests = [file("src/Base.php", `namespace T;\n${TESTCASE}\nabstract class Base extends TestCase {\n${methods((n) => `public function testM${String(n)}() {}`)}\n}`), ...subclasses("Base")];
     const routes = [
-      file("src/Base.php", `namespace T;\nuse Symfony\\Component\\Routing\\Attribute\\Route;\nabstract class Base {\n${methods((n) => `#[Route('/m${String(n)}')] public function a${String(n)}() {}`)}\n}`),
+      file("src/Controller/Base.php", `namespace T;\nuse Symfony\\Component\\Routing\\Attribute\\Route;\nabstract class Base {\n${methods((n) => `#[Route('/m${String(n)}')] public function a${String(n)}() {}`)}\n}`),
       ...subclasses("Base"),
     ];
     for (const files of [tests, routes]) {

@@ -1,0 +1,6 @@
+# JUnit Jupiter 6.1.3 (kotlinx-coroutines-core-jvm on the class path)
+TEST p.SuspendTest :: plain   {junit-jupiter, test}
+TEST p.SuspendTest :: suspending   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.SuspendTest :: plain   {junit-jupiter, test}
+(1) [WARNING] @Test method 'public final java.lang.Object p.SuspendTest.suspending(kotlin.coroutines.Continuation<? super kotlin.Unit>)' must not return a value. It will not be executed.

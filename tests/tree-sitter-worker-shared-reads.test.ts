@@ -59,6 +59,7 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       "common/spring-handlers.ts": CHARGED,
       "common/spring-mappings.ts": MEMOIZED,
       "common/symbols.ts": OWNER,
+      "common/testng-ignore.ts": MEMOIZED,
       "common/tests.ts": { how: "consumer" },
       "common/trait-users.ts": MEMOIZED,
     },

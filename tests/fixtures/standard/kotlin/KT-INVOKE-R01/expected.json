@@ -1,0 +1,7 @@
+{
+  "rule": "A call with no argument on an explicit receiver where a property of an extension function type has the same name (a member of the caller's class, of its companion object, or a top-level property) binds the property's invoke in Kotlin 2.x and the member in Kotlin 1.9, so the call is not verified.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, 2.2.21 and 1.9.25, javap",
+  "model": "outside",
+  "calls": []
+}

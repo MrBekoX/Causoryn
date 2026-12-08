@@ -9,7 +9,7 @@
 import { MAX_HERITAGE_HOPS } from "../limits.js";
 import type { OutlineFile, RouteAnnotation, SymbolDecl, TestDecl } from "../types.js";
 import type { Hierarchy } from "./hierarchy.js";
-import { TESTNG_PACKAGE, discovers, resolveAnnotation, testAnnotationNamed } from "./test-annotations.js";
+import { TESTNG_PACKAGE, discovers, isDisabledTestng, resolveAnnotation, testAnnotationNamed } from "./test-annotations.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** A test together with the file that declares it. */
@@ -156,21 +156,31 @@ class Derivation {
     }
   }
 
-  /** True when `symbol` carries an annotation of the TestNG package (`@Test` itself, `@BeforeMethod`, `@DataProvider`, ...). */
+  /**
+   * True when `symbol` carries an annotation of the TestNG package that configures the method (`@Test` itself, `@BeforeMethod`, `@DataProvider`, ...). `@Ignore` does not: a plain method of
+   * a class with a class-level `@Test` that carries it still runs (the ignore listener acts on the annotation of the method, which such a method does not have).
+   */
   private hasTestngAnnotation(entry: SymbolEntry): boolean {
     return (entry.symbol.annotations ?? []).some((annotation) => {
       const target = resolveAnnotation(this.index, entry, annotation.name, entry.file.imports);
-      return target.kind === "external" && target.names.some((name) => name.startsWith(`${TESTNG_PACKAGE}.`));
+      return target.kind === "external" && target.names.some((name) => name.startsWith(`${TESTNG_PACKAGE}.`) && lastSegment(name) !== "Ignore");
     });
   }
 
-  /** The class-level `@Test` of TestNG on a type: the annotation, and the first segment of its name when it is written qualified. */
-  private classLevel(entry: SymbolEntry): { readonly head?: string } | undefined {
+  /**
+   * The class-level `@Test` of TestNG on a type: the first segment of its name when it is written qualified, and whether `enabled` is something other than the literal `true` (a constant:
+   * the class may be off). A class-level `@Test(enabled = false)` makes no test of its plain methods (`MethodHelper.isEnabled`: with no `@Test` of its own, the method takes the `enabled`
+   * of the class annotation), so it gives no level at all.
+   */
+  private classLevel(entry: SymbolEntry): { readonly head?: string; readonly uncertain?: true } | undefined {
     for (const annotation of entry.symbol.annotations ?? []) {
       if (lastSegment(annotation.name) !== "Test") continue;
       const direct = directTest(this.index, entry, annotation);
       if (direct?.framework !== "testng") continue;
-      return annotation.name.includes(".") ? { head: annotation.name.slice(0, annotation.name.indexOf(".")) } : {};
+      if (isDisabledTestng(annotation)) return undefined;
+      const enabled = annotation.arguments["enabled"];
+      const uncertain = enabled !== undefined && !(enabled.length === 1 && enabled[0]?.kind === "name" && enabled[0].value === "true");
+      return { ...(annotation.name.includes(".") ? { head: annotation.name.slice(0, annotation.name.indexOf(".")) } : {}), ...(uncertain ? { uncertain: true as const } : {}) };
     }
     return undefined;
   }
@@ -189,7 +199,7 @@ class Derivation {
   }
 
   private classLevelTests(): void {
-    const levels = new Map<string, { readonly head?: string }>();
+    const levels = new Map<string, { readonly head?: string; readonly uncertain?: true }>();
     for (const file of this.index.files) {
       for (const symbol of file.symbols) {
         if (symbol.kind !== "Class" || symbol.annotations === undefined || !symbol.annotations.some((annotation) => lastSegment(annotation.name) === "Test")) continue;
@@ -211,7 +221,7 @@ class Derivation {
         const level = levels.get(entryKey(entry));
         if (level !== undefined) {
           // An abstract class runs through its subclasses, which inherit the class-level annotation along with the methods: what they run is the guess, so the methods stay `heuristic`.
-          this.classMethods(file, type, own, declared, type.abstractType === true ? "heuristic" : "verified", level.head);
+          this.classMethods(file, type, own, declared, type.abstractType === true || level.uncertain === true ? "heuristic" : "verified", level.head);
           continue;
         }
         if (!this.index.budget.charge(MAX_HERITAGE_HOPS)) return;

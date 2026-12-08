@@ -1,0 +1,6 @@
+kotlinc 2.5.0 and 2.2.21 (javap -c -p, the call Log.d() in p.C.run, q.C.run and r.AKt.run):
+  invokeinterface kotlin/jvm/functions/Function1.invoke:(Ljava/lang/Object;)Ljava/lang/Object;   (no call of Log.d)
+kotlinc 1.9.25:
+  p.C.run:   invokevirtual p/Log.d:()V
+  q.C.run:   invokevirtual q/Log.d:()V
+  r.AKt.run: invokevirtual r/Log.d:()V

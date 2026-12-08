@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: a composed mapping annotation with @get:AliasFor(annotation = RequestMapping::class, attribute = \"path\") on a vararg parameter whose default is [].",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping, AnnotationTypeMappings, AnnotationsScanner); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/x -> p.A.x"
+  ]
+}

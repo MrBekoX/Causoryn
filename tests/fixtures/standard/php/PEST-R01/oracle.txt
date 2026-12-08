@@ -1,0 +1,5 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # project root holds tests/Feature/UserTest.php
+ - P\Tests\Feature\UserTest::__pest_evaluable_users_can_register
+ - P\Tests\Feature\UserTest::__pest_evaluable_it_shows_the_🚀_launch_page
+ - P\Tests\Feature\UserTest::__pest_evaluable_it_handles_100__of__20_cases.

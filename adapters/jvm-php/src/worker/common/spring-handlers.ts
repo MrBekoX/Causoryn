@@ -11,6 +11,7 @@ import { combinePatterns } from "./path-pattern.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { scanAnnotations, pathsOfMapping, verbsOfMapping, type Mapping, type Scan } from "./spring-mappings.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+import { methodGroups, relationOf, type Declared, type MethodGroup } from "./overload-groups.js";
 
 /** A route together with the file that holds its mapping annotation. */
 export interface DerivedRoute {
@@ -33,6 +34,7 @@ const MAX_ORDER = 64;
 /** Most steps (types, members, links) the Spring walk takes in one request; past it no more handlers are looked at, and a warning says so. */
 const MAX_SPRING_WORK = 2_000_000;
 const OPEN_REASON = "a supertype outside the request may carry the mapping that the framework finds first, so the path or the request method of this route may differ";
+const OVERLOAD_REASON = "the parameter types of this method and of a method it may override cannot be compared, so the mapping that the framework finds first may differ";
 
 function signature(symbol: SymbolDecl): string {
   return `${symbol.name}/${String(symbol.arity ?? "?")}`;
@@ -168,8 +170,9 @@ class Walk {
     const upTo = typeInfo === undefined ? order : order.slice(0, order.indexOf(typeInfo.origin) + 1);
     const classUnread = upTo.some((entry) => this.scan(entry, entry.symbol.annotations).unread);
     const open = this.hierarchy.hasOpenChain(handlerClass);
-    // Which method of each signature the class runs: a class method before an interface method, the nearest declaration first.
-    const candidates = new Map<string, { entry: SymbolEntry; symbol: SymbolDecl }[]>();
+    // Which method of each signature the class runs: a class method before an interface method, the nearest declaration first. Methods of one name and arity are told apart by their
+    // parameter types: `find(String)` of a superclass is not overridden by `find(Long)`.
+    const candidates = new Map<string, Declared[]>();
     for (const entry of order) {
       for (const symbol of this.declaredMethods(entry)) {
         if (!this.tick()) return;
@@ -180,10 +183,12 @@ class Walk {
       }
     }
     for (const [sig, list] of candidates) {
-      const concrete = list.filter((item) => item.symbol.bodiless !== true);
-      const chosen = concrete.find((item) => item.entry.symbol.kind === "Class") ?? concrete[0];
-      if (chosen === undefined) continue;
-      for (const item of list) if (item.entry === chosen.entry) this.route(handlerClass, stereotype, typeInfo, classUnread, open, item.entry, item.symbol, sig);
+      for (const group of methodGroups(this.index, list)) {
+        const concrete = group.items.filter((item) => item.symbol.bodiless !== true);
+        const chosen = concrete.find((item) => item.entry.symbol.kind === "Class") ?? concrete[0];
+        if (chosen === undefined) continue;
+        for (const item of group.items) if (item.entry === chosen.entry) this.route(handlerClass, stereotype, typeInfo, classUnread, open, item.entry, item.symbol, sig, group);
+      }
     }
   }
 
@@ -196,6 +201,7 @@ class Walk {
     owner: SymbolEntry,
     method: SymbolDecl,
     sig: string,
+    group: MethodGroup,
   ): void {
     const handler = method.qualifiedName;
     const ownScan = this.scan(owner, method.annotations);
@@ -204,14 +210,21 @@ class Walk {
       return;
     }
     let found = ownScan.mapping === undefined ? undefined : { mapping: ownScan.mapping, origin: owner };
+    let overloadDoubt = group.unsure ? OVERLOAD_REASON : undefined;
     if (found === undefined) {
-      // The methods that this one overrides or implements, searched as a class hierarchy is: the declaring class, its interfaces, then its superclass.
+      // The methods that this one overrides or implements, searched as a class hierarchy is: the declaring class, its interfaces, then its superclass. A method of the same name and
+      // arity whose parameter types are provably other ones is an overload, not an overridden method; one that may or may not be the same one makes the route `heuristic`.
       const overridden = this.order(owner).filter((entry) => entry !== owner);
       found = this.firstMapping(overridden, (entry) => {
         const same = this.declaredMethods(entry).filter((symbol) => signature(symbol) === sig);
         for (const symbol of same) {
+          const relation = relationOf(this.index, { entry: owner, symbol: method }, { entry, symbol });
+          if (relation === "different") continue;
           const scan = this.scan(entry, symbol.annotations);
-          if (scan.mapping !== undefined) return scan;
+          if (scan.mapping !== undefined) {
+            if (relation === "maybe") overloadDoubt = OVERLOAD_REASON;
+            return scan;
+          }
         }
         return undefined;
       });
@@ -240,7 +253,9 @@ class Walk {
     const prefixes = classPaths.length === 0 ? [""] : classPaths;
     const doubtful = open && !this.index.budget.spent && (ownScan.mapping === undefined || typeInfo?.origin !== handlerClass);
     const proven = stereotype.evidence === "verified" && mapping.evidence === "verified" && (typeInfo === undefined || typeInfo.mapping.evidence === "verified");
-    const classification = proven && !doubtful ? "verified" : "heuristic";
+    // A mapping that rests on a composed annotation read in a way the Spring versions do not agree on is never verified.
+    const mappingDoubt = mapping.doubt ?? typeInfo?.mapping.doubt ?? overloadDoubt;
+    const classification = proven && !doubtful && mappingDoubt === undefined ? "verified" : "heuristic";
     const heads = classification === "verified" ? [...new Set([...stereotype.heads, ...(typeInfo?.mapping.heads ?? []), ...mapping.heads])] : [];
     const involved = [mapping.file, owner.file, handlerClass.file];
     if (involved.some((file) => file.unreadable === true)) {
@@ -268,7 +283,7 @@ class Walk {
             framework: "spring",
             classification,
             ...(heads.length === 0 ? {} : { qualifiedHeads: heads }),
-            ...(doubtful ? { doubt: OPEN_REASON } : {}),
+            ...(mappingDoubt !== undefined ? { doubt: mappingDoubt } : doubtful ? { doubt: OPEN_REASON } : {}),
             line: mapping.use.line || method.span.startLine,
             endLine: mapping.use.endLine || method.span.endLine,
           };

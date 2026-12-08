@@ -8,7 +8,9 @@
  *   reader does not follow (`unknown`: the route is not emitted).
  * The position is read from the node types of the ancestors, which the walk keeps in `PhpState.kinds`.
  */
-import type { PhpState, RouteContext, RouteGroup } from "./state.js";
+import { providerFactsOf } from "./provider-facts.js";
+import type { Origin } from "./route-facts.js";
+import { currentNamedClass, type PhpState, type RouteContext, type RouteGroup } from "./state.js";
 
 const ORDER: readonly RouteContext[] = ["stmt", "conditional", "unknown"];
 
@@ -77,12 +79,11 @@ export function contextAt(state: PhpState, depth: number): RouteContext {
   return result;
 }
 
-/** The methods of a service provider that run when the application starts: `boot`, `register`, `map` and the `mapWebRoutes` of Laravel 7 to 10. */
-const LOADING_METHODS = /^(?:boot|register|map|map\w*routes)$/iu;
-
 /**
- * The context of a statement that loads a routes file. It is read where a provider runs it, which is a method that runs when the application starts, as well as where a routes file
- * runs: a statement in such a method is a statement that runs (the one form of a method body that is read, and only for loads).
+ * The context of a statement that loads a routes file. It is read where a provider runs it, which is a method of a class, as well as where a routes file runs: a statement in a method is a
+ * statement that runs when the method runs (the one form of a method body that is read, and only for loads). Whether the method runs is not decided here: that depends on the class (is it
+ * registered, does it extend `RouteServiceProvider`) and on the method (`boot`, `register`, `map`, a method that `map` calls), and the step that joins the request decides it
+ * (`provider-runs.ts`).
  */
 export function loadContextAt(state: PhpState, depth: number): RouteContext {
   const own = contextAt(state, depth);
@@ -95,11 +96,7 @@ export function loadContextAt(state: PhpState, depth: number): RouteContext {
       result = worse(result, "conditional");
       continue;
     }
-    if (type === "method_declaration") {
-      const caller = state.callers[state.callers.length - 1] ?? "";
-      return LOADING_METHODS.test(caller.slice(caller.lastIndexOf(".") + 1)) ? result : "unknown";
-    }
-    return "unknown";
+    return type === "method_declaration" && currentNamedClass(state) !== undefined && state.anonymous === 0 ? result : "unknown";
   }
   return "unknown";
 }
@@ -131,4 +128,37 @@ export function inLoaderPosition(state: PhpState, depth: number): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Where the statement that starts at `depth` runs from, when it runs where a loader runs: in the closure that a loader runs (`then:` or `using:` of `withRouting`, the closure of
+ * `$this->routes(...)`) or in a method of a named class. `undefined` for a statement of a routes file, and for a method of an anonymous class or a function.
+ */
+export function originAt(state: PhpState, depth: number, line: number): Origin | undefined {
+  let closures = 0;
+  for (let at = depth - 2; at >= 0; at -= 1) {
+    const type = state.kinds[at] ?? "";
+    if (type === "program" || type === "namespace_definition") return undefined;
+    if (type === "anonymous_function") {
+      const root = state.rootClosures.get(state.closureStarts[state.closureStarts.length - 1 - closures] ?? -1);
+      if (root !== undefined) {
+        return {
+          container: root.container,
+          rank: [...root.base, line],
+          ...(root.provider === undefined ? {} : { provider: { class: root.provider.class, method: root.provider.method, inRoutesClosure: true } }),
+        };
+      }
+      closures += 1;
+    }
+    if (type === "method_declaration") {
+      const owner = currentNamedClass(state);
+      const caller = state.callers[state.callers.length - 1] ?? "";
+      if (owner === undefined || state.anonymous > 0 || closures > 0) return undefined;
+      const method = caller.slice(caller.lastIndexOf(".") + 1);
+      providerFactsOf(state, owner);
+      // The statements of `register()` run before the ones of `boot()`: every provider registers before any boots.
+      return { container: `provider:${owner.qualifiedName}`, rank: [method.toLowerCase() === "register" ? 0 : 1, line], provider: { class: owner.qualifiedName, method, inRoutesClosure: false } };
+    }
+  }
+  return undefined;
 }

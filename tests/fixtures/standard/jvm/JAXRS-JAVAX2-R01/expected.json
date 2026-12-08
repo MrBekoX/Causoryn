@@ -1,0 +1,9 @@
+{
+  "rule": "Java EE (javax.ws.rs, Jersey 2.47): an override with its own parameter annotation or @Produces hides the interface method's annotations.",
+  "source": "Jersey 4.0.3 jersey-common org/glassfish/jersey/model/AnnotatedMethod.java (findAnnotatedMethod); Jersey 4.0.3 jersey-server org/glassfish/jersey/server/model/internal/ModelHelper.java (getAnnotatedResourceClass) and IntrospectionModeller.java:102",
+  "oracle": "Jersey 2.47 with javax.ws.rs (jakarta.ws.rs-api 2.1.6)",
+  "model": "positive",
+  "routes": [
+    "DELETE /users/{id} -> p.UserResource.delete"
+  ]
+}

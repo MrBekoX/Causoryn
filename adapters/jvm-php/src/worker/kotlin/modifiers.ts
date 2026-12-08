@@ -11,6 +11,8 @@ export function modifiersOf(node: TreeNodeLike): {
   readonly enumClass: boolean;
   readonly dataClass: boolean;
   readonly annotationClass: boolean;
+  /** True for a `suspend` function: it takes a continuation, so a test framework may not run it. */
+  readonly suspend: boolean;
   readonly final: boolean;
   /** True for an `abstract` or `sealed` class: it is never instantiated by itself, a subclass is. */
   readonly abstract: boolean;
@@ -23,6 +25,7 @@ export function modifiersOf(node: TreeNodeLike): {
   let enumClass = false;
   let dataClass = false;
   let annotationClass = false;
+  let suspend = false;
   let final = false;
   let abstract = false;
   const scan = list === undefined ? undefined : kidsScan(list, MAX_CHILDREN);
@@ -33,9 +36,10 @@ export function modifiersOf(node: TreeNodeLike): {
     else if (modifier.type === "class_modifier" && modifier.text === "enum") enumClass = true;
     else if (modifier.type === "class_modifier" && modifier.text === "data") dataClass = true;
     else if (modifier.type === "class_modifier" && modifier.text === "annotation") annotationClass = true;
+    else if (modifier.type === "function_modifier" && modifier.text === "suspend") suspend = true;
     else if (modifier.type === "visibility_modifier" && (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal")) access = modifier.text;
   }
-  return { access, inner, enumClass, dataClass, annotationClass, final, abstract, unread: scan !== undefined && !scan.complete };
+  return { access, inner, enumClass, dataClass, annotationClass, suspend, final, abstract, unread: scan !== undefined && !scan.complete };
 }
 
 /**

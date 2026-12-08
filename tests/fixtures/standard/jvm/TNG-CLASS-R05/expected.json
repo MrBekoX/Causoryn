@@ -1,0 +1,7 @@
+{
+  "rule": "@Ignore on a package (package-info.java) turns off the tests of the package and its subpackages; the worker does not decide it, so the tests are not verified.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (IgnoreListener, AnnotationHelper.findMethodsWithAnnotation), org/testng/internal/MethodHelper (isEnabled)",
+  "oracle": "TestNG 7.12.0",
+  "model": "outside",
+  "tests": []
+}

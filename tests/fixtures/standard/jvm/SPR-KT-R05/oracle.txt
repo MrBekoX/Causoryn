@@ -1,0 +1,6 @@
+# spring-webmvc 7.1.0
+ROUTE GET /a -> p.Base.find   [bean p.Sub]
+ROUTE GET /b -> p.Sub.other
+# spring-webmvc 6.2.19
+ROUTE GET /a -> p.Base.find   [bean p.Sub]
+ROUTE GET /b -> p.Sub.other

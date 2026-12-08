@@ -38,12 +38,16 @@ function filesOf(directory: string, base = directory): PhpFile[] {
   for (const entry of readdirSync(directory).sort()) {
     const full = path.join(directory, entry);
     if (statSync(full).isDirectory()) found.push(...filesOf(full, base));
-    else if (directory !== base || entry !== "expected.json") found.push({ path: path.relative(base, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
+    else if (directory !== base || (entry !== "expected.json" && entry !== "oracle.txt")) found.push({ path: path.relative(base, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
   }
   return found;
 }
 
-const ROWS = readdirSync(ROOT).filter((entry) => statSync(path.join(ROOT, entry)).isDirectory()).sort();
+const FIXTURES = readdirSync(ROOT).filter((entry) => statSync(path.join(ROOT, entry)).isDirectory()).sort();
+/** The rows of the table, and the fixtures that a fix round added (`<FAMILY>-R<nn>`): a form that a review found and that no row has, run with the real tool and kept with its output (`oracle.txt`). */
+const ROUND = /-R\d+$/u;
+const ROWS = FIXTURES.filter((entry) => !ROUND.test(entry));
+const ROUNDS = FIXTURES.filter((entry) => ROUND.test(entry));
 
 function expectedOf(row: string): Expected {
   return JSON.parse(readFileSync(path.join(ROOT, row, "expected.json"), "utf8")) as Expected;
@@ -110,7 +114,7 @@ async function factsOf(row: string): Promise<{ routes: Fact[]; tests: Fact[] }> 
 describe("the PHP standard: the fixtures", () => {
   it("has one fixture for each of the 172 rows, each with a complete expected.json", () => {
     expect(ROWS).toHaveLength(172);
-    for (const row of ROWS) {
+    for (const row of FIXTURES) {
       const expected = expectedOf(row);
       expect(typeof expected.rule, row).toBe("string");
       expect(expected.source.length, row).toBeGreaterThan(0);
@@ -122,7 +126,7 @@ describe("the PHP standard: the fixtures", () => {
   });
 
   it("says in expected.json nothing that belongs to a machine: no absolute path, no scratch area", () => {
-    for (const row of ROWS) {
+    for (const row of FIXTURES) {
       const text = readFileSync(path.join(ROOT, row, "expected.json"), "utf8");
       expect(text, row).not.toMatch(/(?:^|[\s"'])\/(?:home|tmp|root|Users|var)\//u);
       expect(text, row).not.toMatch(/scratch[a-z]*|\.claude/u);
@@ -133,10 +137,20 @@ describe("the PHP standard: the fixtures", () => {
     const count = (model: string): number => ROWS.filter((row) => expectedOf(row).model === model).length;
     expect([count("positive"), count("outside"), count("negative")]).toEqual([132, 28, 12]);
   });
+
+  it("keeps the output of the tool next to each fixture that a fix round added, with nothing of a machine in it", () => {
+    expect(ROUNDS.length).toBeGreaterThan(0);
+    for (const fixture of ROUNDS) {
+      const text = readFileSync(path.join(ROOT, fixture, "oracle.txt"), "utf8");
+      expect(text.trim().length, fixture).toBeGreaterThan(0);
+      expect(text, fixture).not.toMatch(/(?:^|[\s"'])\/(?:home|tmp|root|Users|var)\//u);
+      expect(text, fixture).not.toMatch(/\r/u);
+    }
+  });
 });
 
 describe("the PHP standard: the worker agrees with the tools", () => {
-  it.each(ROWS)("%s", async (row) => {
+  it.each(FIXTURES)("%s", async (row) => {
     const expected = expectedOf(row);
     const { routes, tests } = await factsOf(row);
     const facts = [...routes, ...tests];

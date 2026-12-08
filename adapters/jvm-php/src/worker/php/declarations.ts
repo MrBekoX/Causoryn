@@ -21,6 +21,7 @@ import { symfonyBindClass, symfonyEnterClass, symfonyLeaveClass, symfonyMethod, 
 import { HERITAGE_CUT } from "../limits.js";
 import { currentClass, currentNamedClass, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
 import { NAME_TYPES, eachChild, simpleName, spanOf, compact, writtenName } from "./syntax.js";
+import { noteProviderClass, noteProviderMethod } from "./provider-facts.js";
 import { finishClass, markerOf, noteMethod } from "./tests.js";
 
 /** Most supertypes of one anonymous class that are recorded. */
@@ -169,9 +170,15 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     ...namespaceOverride(state),
   });
   collectClauses(state, cursor, qualifiedName, kind);
-  const clauses = { base: false };
+  const clauses: { base: boolean; parent: string | undefined } = { base: false, parent: undefined };
   eachChild(cursor, (child) => {
-    if (child.nodeType === "base_clause") clauses.base = true;
+    if (child.nodeType !== "base_clause") return;
+    clauses.base = true;
+    eachChild(child, (name) => {
+      if (!NAME_TYPES.has(name.nodeType)) return;
+      clauses.parent = writtenName(name.currentNode, state.namespace);
+      return false;
+    });
   });
   const attributes = kind === "class" ? readAttributes(cursor) : [];
   const symfony = kind === "class" ? symfonyEnterClass(state, cursor, attributes, modifiers.isAbstract) : undefined;
@@ -185,9 +192,11 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     hasBase: kind === "class" && clauses.base && !modifiers.isAbstract,
     extendsParent: kind === "class" && clauses.base,
     candidates: [],
+    ...(kind === "class" && clauses.parent !== undefined ? { parentWritten: clauses.parent } : {}),
   };
   if (symfony !== undefined) symfonyBindClass(frame, symfony);
   state.classes.push(frame);
+  if (kind === "class") noteProviderClass(state, frame);
   // A named type declared where an anonymous class is open (a function in one of its methods) is a type of its own: its clauses and members are read as those of any named type.
   const outer = state.anonymous;
   state.anonymous = 0;
@@ -293,7 +302,10 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
   const marker = carriesFacts ? markerOf(state, facts) : undefined;
   noteMethod(state, frame, facts, marker);
   const routing = carriesFacts ? symfonyMethod(state, frame, attributes, qualifiedName) : undefined;
-  if (frame.kind === "class") symfonyNoteMethod(frame, name, qualifiedName);
+  if (frame.kind === "class") {
+    symfonyNoteMethod(frame, name, qualifiedName);
+    noteProviderMethod(state, frame, name, node);
+  }
   const forward = frame.extendsParent && name.toLowerCase() === "__construct" ? forwardOf(cursor) : undefined;
   const extra: Partial<Pick<SymbolDecl, "testMarker" | "routeTemplates" | "attributeUsages" | "forward">> = {
     ...(marker === undefined ? {} : { testMarker: marker }),

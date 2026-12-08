@@ -1,0 +1,13 @@
+{
+  "rule": "Pest keeps every character above ASCII in the method name (Str::evaluable works on bytes, so an emoji stays), and names the class from the path below the directory that holds vendor.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); src/Support/Str.php::evaluable(), src/Factories/TestCaseFactory.php::evaluate(), bin/pest ($rootPath = dirname($autoloadPath, 2))",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "positive",
+  "tests": [
+    "P\\Tests\\Feature\\UserTest :: users_can_register",
+    "P\\Tests\\Feature\\UserTest :: it_shows_the_🚀_launch_page",
+    "P\\Tests\\Feature\\UserTest :: it_handles_100__of__20_cases"
+  ]
+}

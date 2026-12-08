@@ -14,7 +14,7 @@ import type { DerivedTest } from "./derived-tests.js";
 import type { PhpLevels } from "./php-levels.js";
 import { TEST_BASES } from "./php-test-bases.js";
 import { RouteAttributes } from "./php-route-attributes.js";
-import { combine, mergedVerbs, normalizePath, routeDoubt } from "./symfony-paths.js";
+import { PHP_CONFIG_REASON, combine, isPhpRoutingConfig, locationDoubt, mergedVerbs, normalizePath, routeDoubt } from "./symfony-paths.js";
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
 /** Why a route that a class gets from another type is `heuristic` when a link to that type is not proven. */
@@ -113,6 +113,8 @@ class RouteDeriver {
   readonly result: DerivedRoutes = { routes: [], warnings: [] };
   private readonly warned = new Set<string>();
   private readonly attributes: RouteAttributes;
+  /** True when the request holds a PHP routing config: its imports are not read, so no class is sure to be loaded. */
+  private phpConfig = false;
 
   constructor(
     private readonly index: SymbolIndex,
@@ -155,7 +157,8 @@ class RouteDeriver {
     const handler = `${owner.symbol.qualifiedName}.${method.symbol.name}`;
     for (const written of paths) {
       const normalized = normalizePath(written);
-      const doubt = routeDoubt({ verbs, old: template.old, mapping: normalized.mapping, env: globals.env || template.env }) ?? (proven ? undefined : INHERITED_UNPROVEN_REASON);
+      const location = locationDoubt(owner.file.path) ?? (this.phpConfig ? PHP_CONFIG_REASON : undefined);
+      const doubt = routeDoubt({ verbs, old: template.old, mapping: normalized.mapping, env: globals.env || template.env, location }) ?? (proven ? undefined : INHERITED_UNPROVEN_REASON);
       for (const verb of verbs.verbs) {
         if (!this.index.budget.charge(DERIVED_FACT_COST)) return;
         const route: RouteDecl = {
@@ -200,6 +203,7 @@ class RouteDeriver {
 
   run(): DerivedRoutes {
     if (!this.levels.anyDeclares("route", carriesRoute)) return this.result;
+    this.phpConfig = this.index.files.some((file) => isPhpRoutingConfig(file.path));
     for (const owner of concreteClasses(this.index, this.shouldStop)) {
       if (this.shouldStop() || this.index.budget.spent) break;
       const routing = owner.symbol.routing;

@@ -1,0 +1,8 @@
+# spring-webmvc 7.1.0
+ROUTE DELETE /a/e -> p.A.e
+ROUTE GET /a -> p.A.h2
+ROUTE GET /a/h -> p.A.h
+# spring-webmvc 6.2.19
+ROUTE DELETE /a/e -> p.A.e
+ROUTE GET /a -> p.A.h2
+ROUTE GET /a/h -> p.A.h

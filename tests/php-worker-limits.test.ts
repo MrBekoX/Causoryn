@@ -221,11 +221,11 @@ describe("php golden workload (1 MB)", () => {
     expect(response.diagnostics).toEqual([]);
     expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(450);
-    // The worker places the routes of the `routes/web<N>.php` files under the loader of the workload (`bootstrap/app.php`), once every file is read. 561 endpoints, 462 with a handler: the
-    // other 99 are arrow-function closures (90 `/mod<N>/closure` routes, one in each module, and 9 `/admin/panel` routes), which have no handler to link.
+    // The worker places the routes of the `routes/web<N>.php` files under the loader of the workload (`bootstrap/app.php`), once every file is read. 553 endpoints, 462 with a handler: the
+    // other 91 are arrow-function closures (90 `/mod<N>/closure` routes and one `/admin/panel` route: the last of the nine files replaces the others, as the router does).
     expect(nodeKinds).toEqual({
       Class: 658,
-      Endpoint: 561,
+      Endpoint: 553,
       File: 292,
       Function: 94,
       Interface: 188,
@@ -251,7 +251,7 @@ describe("php golden workload (1 MB)", () => {
 
   it("gives the same counts in this process, where the analyzer runs once as in production", async () => {
     const response = await analyzePhp(files);
-    expect(countBy(response.nodes, (node) => node.kind)).toMatchObject({ Endpoint: 561 });
+    expect(countBy(response.nodes, (node) => node.kind)).toMatchObject({ Endpoint: 553 });
     expect(countBy(response.edges, (edge) => `${edge.kind} ${edge.resolution}`)).toMatchObject({ "ROUTES_TO verified": 462 });
   }, 180_000);
 });

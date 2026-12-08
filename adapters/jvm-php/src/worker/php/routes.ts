@@ -21,9 +21,12 @@ import type { RouteDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
 import { enterBootstrap } from "./laravel-boot.js";
 import { argument, classConstant, joinPath, methodName, positionalArguments, stringList } from "./route-args.js";
 import { isNeutralRouteCall, planChain, rangeKey } from "./route-chain.js";
+import { originAt } from "./route-context.js";
+import type { PlacedExtras } from "./route-facts.js";
 import { readHandler, type HandlerResult, type HandlerScope } from "./route-handlers.js";
 import { loadPathArgument, recordGroupLoad } from "./route-load-sites.js";
 import { CONDITIONAL_REASON, isRoutesDirFile, isWebRoutesFile } from "./route-loads.js";
+import { settle } from "./route-order.js";
 import { resourceRoutes } from "./route-resources.js";
 import { warn, type ChainPlan, type PhpState, type RouteGroup } from "./state.js";
 import { asciiUpper, literalString } from "./syntax.js";
@@ -41,7 +44,6 @@ const VERBS: ReadonlyMap<string, string> = new Map([
 /** The verbs a `match` list may name; HEAD is dropped (a GET route answers it). */
 const MATCH_VERBS: ReadonlySet<string> = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "QUERY"]);
 const QUERY_REASON = "the QUERY verb exists in Laravel 13 and later only";
-const DUPLICATE_REASON = "the verb and path are registered more than once, and the later registration replaces the earlier one";
 const VIEW_CONTROLLER = "\\Illuminate\\Routing\\ViewController";
 const REDIRECT_CONTROLLER = "\\Illuminate\\Routing\\RedirectController";
 
@@ -182,13 +184,16 @@ function registerRoutes(state: PhpState, node: TreeNodeLike, plan: ChainPlan): v
     state.routes.push(route);
     const domain = plan.registrar.domain || above.domain || group?.domain === true;
     if (domain) state.domainRoutes.add(route);
-    state.extras.push({
+    const origin = originAt(state, plan.depth, line);
+    const extras: PlacedExtras = {
       route,
       ...(registration.handler.kind === "handler" && registration.handler.uses !== undefined ? { uses: registration.handler.uses } : {}),
       ...(scope.namespace === undefined ? {} : { namespace: scope.namespace }),
       namespaceAbsolute: plan.registrar.namespace === undefined ? group?.namespaceAbsolute === true : plan.registrar.namespace.startsWith("\\"),
       domain,
-    });
+      ...(origin === undefined ? {} : { origin }),
+    };
+    state.extras.push(extras);
   }
 }
 
@@ -328,43 +333,11 @@ export function enterRoute(state: PhpState, cursor: TreeCursorLike, depth: numbe
 }
 
 /**
- * Settles the routes of a file when the walk ends. A verb and path registered twice give the later route, so the earlier one is dropped when both are sure; when either is not sure
- * (a condition, a domain, a doubt) both stay as `heuristic`. `any` registers every verb, so an `any` and a verb route on one path replace each other for that verb only: both stay.
+ * Settles the routes of a file when the walk ends (`route-order.ts`). A verb and path registered twice give the later route, so the earlier one is dropped when the later one exists whenever the
+ * earlier one does; when it may not exist (a condition, a domain, a doubt) the earlier one stays as `heuristic`. `any` registers every verb, so an `any` and a verb route on one path replace
+ * each other for that verb only: both stay.
  */
 export function settleRoutes(state: PhpState): void {
   const settled = settle(state.routes, state.domainRoutes);
   state.routes.splice(0, state.routes.length, ...settled);
-}
-
-/** The routes of a file once a verb and path that are registered twice are settled (see `settleRoutes`). */
-export function settle(routes: readonly RouteDecl[], domainRoutes: ReadonlySet<RouteDecl>): RouteDecl[] {
-  const byKey = new Map<string, number>();
-  const byPath = new Map<string, Set<string>>();
-  const doubtful = new Set<number>();
-  const dropped = new Set<number>();
-  routes.forEach((route, index) => {
-    if (route.framework !== "laravel") return;
-    const key = `${route.verb} ${route.path}`;
-    const earlier = byKey.get(key);
-    if (earlier !== undefined) {
-      const first = routes[earlier] as RouteDecl;
-      const sure = first.doubt === undefined && route.doubt === undefined && !domainRoutes.has(first) && !domainRoutes.has(route);
-      if (sure) dropped.add(earlier);
-      else {
-        doubtful.add(earlier);
-        doubtful.add(index);
-      }
-    }
-    byKey.set(key, index);
-    const verbs = byPath.get(route.path) ?? new Set<string>();
-    verbs.add(route.verb);
-    byPath.set(route.path, verbs);
-  });
-  routes.forEach((route, index) => {
-    const verbs = byPath.get(route.path);
-    if (route.framework === "laravel" && verbs !== undefined && verbs.size > 1 && verbs.has("ANY")) doubtful.add(index);
-  });
-  return routes
-    .map((route, index) => (doubtful.has(index) && route.classification === "verified" ? { ...route, classification: "heuristic" as const, doubt: DUPLICATE_REASON } : route))
-    .filter((_route, index) => !dropped.has(index));
 }

@@ -1,0 +1,9 @@
+{
+  "rule": "A composed mapping annotation with an attribute named like one of @RequestMapping's (path) and no @AliasFor: Spring 6.2 overrides the meta attribute by name (convention-based override, GET /a/x), Spring 7 does not (GET /a), so the route is not verified.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping, AnnotationTypeMappings, AnnotationsScanner); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside",
+  "routes": [
+    "GET /a -> p.A.x"
+  ]
+}

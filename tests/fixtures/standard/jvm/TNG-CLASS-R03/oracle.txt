@@ -1,0 +1,5 @@
+# TestNG 7.12.0
+TEST p.BaseTest :: inBase   {testng, passed}
+TEST p.ClassLevel :: plain   {testng, passed}
+TEST p.ClassLevel :: skipped   {testng, passed}
+TEST p.IgnoredSub :: inBase   [declared p.BaseTest]   {testng, passed}

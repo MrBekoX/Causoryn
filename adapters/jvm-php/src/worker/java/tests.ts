@@ -6,7 +6,7 @@
  * Overloads share one qualified name, and `@Disabled` does not change anything: the method is a test.
  */
 import type { CyclomaticCounter } from "../common/complexity.js";
-import { TEST_ANNOTATIONS, discovers, isDisabledTestng, type TestAnnotation } from "../common/test-annotations.js";
+import { TEST_ANNOTATIONS, discovers, isDisabledTestng, isUncertainTestng, type TestAnnotation } from "../common/test-annotations.js";
 import type { ImportDecl, RouteAnnotation, TestDecl } from "../types.js";
 import { importIndex } from "../common/annotation-evidence.js";
 import type { MemberRecord, TypeScope } from "./state.js";
@@ -102,7 +102,7 @@ export function buildTests(
   imports: readonly ImportDecl[],
   counter: Pick<CyclomaticCounter, "valueOf">,
 ): TestDecl[] {
-  const found: { member: MemberRecord; best: Match; valid: boolean }[] = [];
+  const found: { member: MemberRecord; best: Match; valid: boolean; uncertain: boolean }[] = [];
   const unfit = new Set<string>();
   for (const member of members) {
     if (!member.isMethod) continue;
@@ -121,21 +121,22 @@ export function buildTests(
     const valid = best.classification === "heuristic" || isDiscovered(member, best, named, imports);
     // With a runner of its own the class is not validated by JUnit 4: a method that JUnit 4 would reject may be a test of that runner, so it is kept, as a guess.
     if (!valid && best.framework === "junit4" && hasOwnRunner(member.owner)) {
-      found.push({ member, best: { ...best, classification: "heuristic" }, valid: true });
+      found.push({ member, best: { ...best, classification: "heuristic" }, valid: true, uncertain: false });
       continue;
     }
     // JUnit 4 validates the whole class: one invalid test method makes the runner fail, and no method of the class is reported.
     if (!valid && best.framework === "junit4") unfit.add(member.owner.qualifiedName);
-    found.push({ member, best, valid });
+    found.push({ member, best, valid, uncertain: best.framework === "testng" && isUncertainTestng(named) });
   }
   const tests: TestDecl[] = [];
-  for (const { member, best, valid } of found) {
+  for (const { member, best, valid, uncertain } of found) {
     if (!valid) continue;
     const top = member.owner.symbol;
     if (best.framework === "junit4" && best.classification === "verified" && (unfit.has(member.owner.qualifiedName) || top === undefined || top.access !== undefined || top.visible !== undefined)) continue;
     const cyclomatic = member.bodyKey === undefined ? undefined : counter.valueOf(member.bodyKey);
     const nested = member.owner.chain.length > 1 || top?.visible !== undefined;
-    const classification = best.classification === "verified" && nested && onlyTopLevel(best.framework) ? "heuristic" : best.classification;
+    // A TestNG method whose `enabled` is a constant may be off, and TestNG runs a nested class only when it is named explicitly.
+    const classification = best.classification === "verified" && ((nested && onlyTopLevel(best.framework)) || uncertain) ? "heuristic" : best.classification;
     const abstractOwner = top?.abstractType === true ? "class" : member.owner.isInterface ? "interface" : undefined;
     tests.push({
       qualifiedName: member.symbol.qualifiedName,

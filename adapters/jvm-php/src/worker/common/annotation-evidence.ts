@@ -119,3 +119,15 @@ export function literalPaths(items: readonly AnnotationItem[] | undefined): { re
 export function pathArgument(annotation: RouteAnnotation): readonly AnnotationItem[] | undefined {
   return annotation.arguments["value"] ?? annotation.arguments["path"];
 }
+
+/** The target of an `@AliasFor` that is written but is not a literal (a constant, an expression): it names some annotation or attribute, which is not known. */
+export const UNKNOWN_ALIAS_TARGET = "?";
+
+/** The `@AliasFor` of an element from the arguments of the annotation: `annotation = X.class`, and `attribute = "name"` (or the `value` that stands for it). A target that is not a literal is `UNKNOWN_ALIAS_TARGET`. */
+export function aliasOf(args: Readonly<Record<string, readonly AnnotationItem[]>>): { readonly annotation?: string; readonly attribute?: string } {
+  const annotationItems = args["annotation"];
+  const attributeItems = args["attribute"] ?? args["value"];
+  const annotation = annotationItems === undefined ? undefined : annotationItems.length === 1 && annotationItems[0]?.kind === "class" ? annotationItems[0].value : UNKNOWN_ALIAS_TARGET;
+  const attribute = attributeItems === undefined ? undefined : attributeItems.length === 1 && attributeItems[0]?.kind === "string" ? attributeItems[0].value : UNKNOWN_ALIAS_TARGET;
+  return { ...(annotation === undefined ? {} : { annotation }), ...(attribute === undefined ? {} : { attribute }) };
+}

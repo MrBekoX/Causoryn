@@ -9,7 +9,8 @@ import type { AccessLevel, ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeL
 import { codeKids, scanKids, scanLedger } from "../extras.js";
 import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
-import { annotationsOf } from "./annotations.js";
+import { annotationsOf, itemsOf } from "./annotations.js";
+import { UNREAD_ANNOTATION, aliasOf } from "../common/annotation-evidence.js";
 import { UNREADABLE_PARAMETER } from "../common/type-identity.js";
 import { readHeritage } from "./heritage.js";
 import { anonymousSupersOf, declareVariable, type JavaState, type TypeScope } from "./state.js";
@@ -240,9 +241,31 @@ function kidOfDimensions(node: TreeNodeLike): TreeNodeLike | undefined {
   return codeKids(node, 8).find((child) => child.type === "dimensions");
 }
 
-/** Parameter count, parameter types, varargs and own type variables of the member under `cursor`. */
-function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readonly variadic: boolean; readonly types: readonly string[]; readonly typeVariables: readonly TypeVariableDecl[]; readonly variablesCut?: true } {
+/** Most parameter annotations kept from one method; a method with more has an unread part. */
+const MAX_PARAMETER_ANNOTATIONS = 32;
+
+/** The names of the annotations on the parameter under `cursor`, added to `into` (the marker of an unread part past the cap or for an annotation that could not be read). */
+function noteParameterAnnotations(cursor: TreeCursorLike, into: string[]): void {
+  for (const annotation of annotationsOf(cursor)) {
+    if (into.length >= MAX_PARAMETER_ANNOTATIONS) {
+      if (!into.includes(UNREAD_ANNOTATION)) into.push(UNREAD_ANNOTATION);
+      return;
+    }
+    if (!into.includes(annotation.name)) into.push(annotation.name);
+  }
+}
+
+/** Parameter count, parameter types, varargs, parameter annotations and own type variables of the member under `cursor`. */
+function parametersOf(cursor: TreeCursorLike): {
+  readonly arity?: number;
+  readonly variadic: boolean;
+  readonly types: readonly string[];
+  readonly annotations: readonly string[];
+  readonly typeVariables: readonly TypeVariableDecl[];
+  readonly variablesCut?: true;
+} {
   let result: { arity?: number; variadic: boolean; types: string[] } = { variadic: false, types: [] };
+  const annotations: string[] = [];
   const { list: typeVariables, cut: variablesCut } = typeVariablesOf(cursor.currentNode.childForFieldName("type_parameters"));
   eachChild(cursor, (header) => {
     if (header.currentFieldName !== "parameters") return true;
@@ -252,10 +275,12 @@ function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readon
     eachChild(header, (parameter) => {
       if (parameter.nodeType === "formal_parameter") {
         count += 1;
+        noteParameterAnnotations(parameter, annotations);
         types.push(erasedType(parameter.currentNode.childForFieldName("type"), false, parameter.currentNode));
       } else if (parameter.nodeType === "spread_parameter") {
         count += 1;
         variadic = true;
+        noteParameterAnnotations(parameter, annotations);
         const type = kidTypeOf(parameter.currentNode);
         types.push(erasedType(type, true, kidDeclaratorOf(parameter.currentNode)));
       }
@@ -264,7 +289,7 @@ function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readon
     return false;
   });
   // A type variable that was not read may be the name a parameter is written with: no parameter type is told.
-  return { ...result, types: variablesCut ? result.types.map(() => UNREADABLE_PARAMETER) : result.types, typeVariables, ...(variablesCut ? { variablesCut: true as const } : {}) };
+  return { ...result, types: variablesCut ? result.types.map(() => UNREADABLE_PARAMETER) : result.types, annotations, typeVariables, ...(variablesCut ? { variablesCut: true as const } : {}) };
 }
 
 /** The `variable_declarator` of a `spread_parameter` (`int... n[]`), which holds the dims written after the name. */
@@ -345,7 +370,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     }
     return;
   }
-  const { arity, variadic, types, typeVariables, variablesCut } = parametersOf(cursor);
+  const { arity, variadic, types, annotations: parameterAnnotations, typeVariables, variablesCut } = parametersOf(cursor);
   if (variablesCut === true) state.cut = true;
   const hasBody = node.childForFieldName("body") !== null;
   const bodyKey = hasBody ? state.nextBodyKey() : undefined;
@@ -358,6 +383,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     parent: owner.qualifiedName,
     span: spanOf(node),
     ...(annotations.length === 0 ? {} : { annotations }),
+    ...(isMethod && parameterAnnotations.length > 0 ? { parameterAnnotations } : {}),
     ...(isMethod && !hasBody ? { bodiless: true as const } : {}),
     ...(isMethod && node.childForFieldName("type")?.type === "void_type" ? { voidReturn: true as const } : {}),
     ...(arity === undefined ? {} : { arity, parameters: types }),
@@ -378,23 +404,28 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
   });
 }
 
-/** Records an element of an annotation type that is an alias of an attribute (`@AliasFor(annotation = X.class, attribute = "path")`). */
+/** Most elements of one annotation type that are kept; a type with more cannot be read as a composed annotation. */
+const MAX_ANNOTATION_ELEMENTS = 128;
+
+/** Records an element of an annotation type: its default value and its `@AliasFor` (`@AliasFor(annotation = X.class, attribute = "path")`). */
 export function enterAnnotationElement(state: JavaState, cursor: TreeCursorLike): void {
   const owner = state.currentType;
   if (owner === undefined || state.anonymousDepth > 0) return;
-  const element = textOf(cursor.currentNode.childForFieldName("name"));
-  if (element === undefined) return;
+  const node = cursor.currentNode;
+  const element = textOf(node.childForFieldName("name"));
+  const list = state.elements.get(owner.qualifiedName) ?? [];
+  state.elements.set(owner.qualifiedName, list);
+  if (element === undefined || list.length >= MAX_ANNOTATION_ELEMENTS) {
+    state.cutElements.add(owner.qualifiedName);
+    return;
+  }
   const alias = annotationsOf(cursor).find((annotation) => annotation.name.slice(annotation.name.lastIndexOf(".") + 1) === "AliasFor");
-  if (alias === undefined) return;
-  const target = alias.arguments["annotation"]?.[0];
-  const named = alias.arguments["attribute"]?.[0] ?? alias.arguments["value"]?.[0];
-  const list = state.aliases.get(owner.qualifiedName) ?? [];
+  const value = node.childForFieldName("value");
   list.push({
-    element,
-    ...(target?.kind === "class" ? { annotation: target.value } : {}),
-    ...(named?.kind === "string" ? { attribute: named.value } : {}),
+    name: element,
+    ...(value === null ? {} : { default: itemsOf(value, false) }),
+    ...(alias === undefined ? {} : { alias: aliasOf(alias.arguments) }),
   });
-  state.aliases.set(owner.qualifiedName, list);
 }
 
 /** Opens the scope of an anonymous class body (`new T() { ... }`, an enum constant body). */

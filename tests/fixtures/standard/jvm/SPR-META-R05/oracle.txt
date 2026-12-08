@@ -1,0 +1,6 @@
+# spring-webmvc 7.1.0
+ROUTE GET /v1/y -> p.B.y
+ROUTE GET /v2/x -> p.A.x
+# spring-webmvc 6.2.19
+ROUTE GET /v1/y -> p.B.y
+ROUTE GET /v2/x -> p.A.x

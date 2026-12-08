@@ -49,6 +49,28 @@ export function readAnnotation(child: TreeNodeLike): AnnotationInfo | "skipped" 
   return { name, node: child, args: invocation === undefined ? undefined : kidOfType(invocation, ["value_arguments"], 4) };
 }
 
+/** Most annotation names read from the parameters of one declaration; past it the list has an unread part. */
+const MAX_PARAMETER_ANNOTATIONS = 32;
+
+/**
+ * The names of the annotations in the modifier list `modifiers` of a parameter, use-site targeted ones included (`@param:PathParam`), added to `into`. A name that cannot be read, a list
+ * that is longer than the reader keeps, or more names than `MAX_PARAMETER_ANNOTATIONS` leave the marker of an unread part (see `UNREAD_ANNOTATION`).
+ */
+export function noteParameterAnnotations(modifiers: TreeNodeLike, into: string[]): void {
+  const scan = kidsScan(modifiers, MAX_CHILDREN);
+  let unread = !scan.complete;
+  if (unread) scanLedger.unreadScans += 1;
+  for (const child of scan.kids) {
+    if (child.type !== "annotation") continue;
+    const invocation = kidOfType(child, ["constructor_invocation"], 4);
+    const typeNode = kidOfType(invocation ?? child, ["user_type"], 4);
+    const name = typeNode === undefined ? undefined : dottedText(typeNode);
+    if (name === undefined || into.length >= MAX_PARAMETER_ANNOTATIONS) unread = true;
+    else if (!into.includes(name)) into.push(name);
+  }
+  if (unread && !into.includes(UNREAD_ANNOTATION)) into.push(UNREAD_ANNOTATION);
+}
+
 /** The annotations of a declaration (use-site targeted ones such as `@field:Inject` are skipped). */
 export function annotationsOf(declaration: TreeNodeLike): AnnotationInfo[] {
   const modifiers = modifiersOf(declaration);
@@ -132,7 +154,7 @@ function rawLiteralText(node: TreeNodeLike): string | undefined {
   return body === undefined || body.includes("$") || body.includes('"""') || /[\ud800-\udfff\u0000-\u001f\u007f]/u.test(body) ? undefined : body;
 }
 
-function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
+export function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
   switch (node.type) {
     case "multiline_string_literal": {
       const text = rawLiteralText(node);
@@ -152,7 +174,8 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
       if (depth > 1) return DYNAMIC;
       // More items than are read: the list is not a shorter list but unknown.
       const scan = kidsScan(node, ENTRY_CHILDREN);
-      return scan.complete ? scan.kids.flatMap((child) => (child.isNamed ? itemsOf(child, depth + 1) : [])) : DYNAMIC;
+      // The parser reads the empty list `[]` as a list with one missing identifier (a zero-width node): that is no item.
+      return scan.complete ? scan.kids.flatMap((child) => (child.isNamed && !(child.type === "identifier" && child.startIndex === child.endIndex) ? itemsOf(child, depth + 1) : [])) : DYNAMIC;
     }
     case "call_expression": {
       const callee = nthChild(node, 0);
@@ -171,7 +194,7 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
 }
 
 /** The arguments of a mapping annotation by name; the single unnamed argument is stored as `value`. */
-function argumentsOf(args: TreeNodeLike | undefined): Record<string, readonly AnnotationItem[]> {
+export function argumentsOf(args: TreeNodeLike | undefined): Record<string, readonly AnnotationItem[]> {
   const result: Record<string, readonly AnnotationItem[]> = {};
   if (args === undefined) return result;
   const scan = kidsScan(args, ENTRY_CHILDREN);

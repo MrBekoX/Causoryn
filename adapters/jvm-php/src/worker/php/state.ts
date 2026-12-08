@@ -6,6 +6,7 @@
 import { CyclomaticCounter } from "../common/complexity.js";
 import type { CallSite, HeritageDecl, ImportDecl, RouteDecl, SourceFile, SymbolDecl, TestDecl, TreeNodeLike } from "../types.js";
 import { PHP_DECISIONS } from "./complexity.js";
+import type { ProviderClassFacts, Registration } from "./route-facts.js";
 import type { LoadSite, RouteExtras } from "./route-loads.js";
 
 /** Most call sites of one function that call the same target in the same form; more of them add no information. */
@@ -31,7 +32,19 @@ export interface ClassFrame {
   readonly candidates: TestDecl[];
   /** For an anonymous class: the supertypes it names (`extends`, `implements`), as written. */
   readonly bases?: readonly string[];
+  /** The parent class as written (`extends X`), for the facts of a service provider (`provider-facts.ts`). */
+  readonly parentWritten?: string;
 }
+
+/** A closure that runs where a routes file runs (`then:` or `using:` of `withRouting`, the closure of `$this->routes(...)`), and where it runs from. */
+export interface ClosureRoot {
+  readonly container: string;
+  /** The rank of the closure among the statements of its container; the line of a statement is added to it. */
+  readonly base: readonly number[];
+  /** Present for the closure of `$this->routes(...)`: the class and the method that call it. */
+  readonly provider?: { readonly class: string; readonly method: string };
+}
+
 
 /** What `$this` is in a function-like body the walk is inside (see `CallSite.thisKind`); `object` is the body of the declaration itself. */
 export interface ThisFrame {
@@ -140,8 +153,12 @@ export interface PhpState {
   readonly extras: RouteExtras[];
   /** The files this file loads (`->group(<path>)`, `require`, `withRouting`) and the position of each. */
   readonly loads: LoadSite[];
-  /** Starts of the closures that run where a routes file runs (`then:` of `withRouting`, the closure of `$this->routes(...)`): a statement directly in them is a statement of a routes file. */
-  readonly rootClosures: Set<number>;
+  /** Starts of the closures that run where a routes file runs (`then:` and `using:` of `withRouting`, the closure of `$this->routes(...)`): a statement directly in them is a statement of a routes file. */
+  readonly rootClosures: Map<number, ClosureRoot>;
+  /** The classes of the file that may be service providers, by qualified name (see `provider-facts.ts`). */
+  readonly providerClasses: Map<string, ProviderClassFacts>;
+  /** The lists of the file that register service providers. */
+  readonly registrations: Registration[];
   /** True when the file holds code that loads routes files: `withRouting(...)`, `$this->routes(...)` or a load. */
   loader: boolean;
   /** The Laravel routes that were registered under a domain: a later route with the same verb and path may then be another route. */
@@ -210,7 +227,9 @@ export function createState(file: SourceFile): PhpState {
     routes: [],
     extras: [],
     loads: [],
-    rootClosures: new Set(),
+    rootClosures: new Map(),
+    providerClasses: new Map(),
+    registrations: [],
     loader: false,
     domainRoutes: new Set(),
     warnings: [],

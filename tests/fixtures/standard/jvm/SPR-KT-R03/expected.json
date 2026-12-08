@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: @get:AliasFor on an Array<String> parameter without a default, written by name at the use site.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping, AnnotationTypeMappings, AnnotationsScanner); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/x -> p.A.x"
+  ]
+}

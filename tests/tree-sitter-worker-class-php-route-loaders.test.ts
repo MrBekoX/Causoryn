@@ -18,6 +18,12 @@ const bootstrap = (routing: string): PhpFile => ({
   content: `<?php\nuse Illuminate\\Foundation\\Application;\nuse Illuminate\\Support\\Facades\\Route;\n\nreturn Application::configure(basePath: dirname(__DIR__))\n    ->withRouting(${routing})\n    ->create();\n`,
 });
 
+/** `bootstrap/providers.php` of the stock skeleton, listing the given classes: a provider that this file does not list is not proven to run. */
+const providers = (...classes: string[]): PhpFile => ({
+  path: "bootstrap/providers.php",
+  content: `<?php\n\nreturn [\n${classes.map((name) => `    ${name}::class,\n`).join("")}];\n`,
+});
+
 interface Seen {
   readonly routes: string[];
   readonly warnings: string[];
@@ -119,19 +125,20 @@ describe("Laravel loaders: Route::...->group(<path>) and the provider of Laravel
   it("a provider that runs the routes closure loads files where the closure says (Laravel 10)", async () => {
     const provider: PhpFile = {
       path: "app/Providers/RouteServiceProvider.php",
-      content: `${HEAD}class RouteServiceProvider {\n  public function boot(): void {\n    $this->routes(function () {\n      Route::prefix('api')->middleware('api')->group(base_path('routes/api.php'));\n      Route::middleware('web')->group(base_path('routes/web.php'));\n    });\n  }\n}\n`,
+      content: `${HEAD}class RouteServiceProvider extends \\Illuminate\\Foundation\\Support\\Providers\\RouteServiceProvider {\n  public function boot(): void {\n    $this->routes(function () {\n      Route::prefix('api')->middleware('api')->group(base_path('routes/api.php'));\n      Route::middleware('web')->group(base_path('routes/web.php'));\n    });\n  }\n}\n`,
     };
-    const found = await read([provider, routesFile("routes/api.php"), routesFile("routes/web.php", "Route::get('/home', [UserController::class, 'index']);")]);
+    const found = await read([provider, providers("RouteServiceProvider"), routesFile("routes/api.php"), routesFile("routes/web.php", "Route::get('/home', [UserController::class, 'index']);")]);
     expect(found.routes).toEqual(["routes/api.php: GET /api/users verified", "routes/web.php: GET /home verified"]);
   });
 
-  it("a group(path) in the boot method of a provider loads the file (Laravel 7 to 9), and in any other function it does not", async () => {
+  it("a group(path) in the boot method of a registered provider loads the file (Laravel 7 to 9); in a method that nothing is known to call it is not sure", async () => {
     const provider = (method: string): PhpFile => ({
       path: "app/Providers/RouteServiceProvider.php",
       content: `${HEAD}class RouteServiceProvider {\n  public function ${method}() {\n    Route::prefix('api')->group(base_path('routes/api.php'));\n  }\n}\n`,
     });
-    expect((await read([provider("boot"), routesFile("routes/api.php")])).routes).toEqual(["routes/api.php: GET /api/users verified"]);
-    expect((await read([provider("helper"), routesFile("routes/api.php")])).routes).toEqual([]);
+    const listed = providers("RouteServiceProvider");
+    expect((await read([provider("boot"), listed, routesFile("routes/api.php")])).routes).toEqual(["routes/api.php: GET /api/users verified"]);
+    expect((await read([provider("helper"), listed, routesFile("routes/api.php")])).routes).toEqual(["routes/api.php: GET /api/users heuristic (doubt)"]);
   });
 
   it("a load under a condition makes the routes of the file heuristic", async () => {

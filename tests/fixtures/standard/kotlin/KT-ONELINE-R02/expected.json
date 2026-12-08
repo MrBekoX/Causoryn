@@ -1,0 +1,10 @@
+{
+  "rule": "A one-line annotation class followed by a class with a multi-line body is read correctly: the class is declared and the call in the same package binds it before the star import.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call without an explicit receiver (the declarations of the same package come before the star imports)",
+  "oracle": "kotlinc 2.5.0 and 1.9.25, javap: both bind p.Clock",
+  "model": "positive",
+  "calls": [
+    "Function:p.stamp -> Class:p.Clock",
+    "Function:p.stamp -> Method:p.Clock.now"
+  ]
+}
