@@ -385,6 +385,11 @@ export class SymbolIndex {
     return this.propertyTables().byName.get(name) ?? [];
   }
 
+  /** True when the request declares a property named `name` (Kotlin); a per-call question, answered without handing out the list. */
+  hasPropertyNamed(name: string): boolean {
+    return this.propertyTables().byName.has(name);
+  }
+
   /** The properties named `name` that the type `owner` itself declares (Kotlin). */
   propertiesOf(name: string, owner: SymbolEntry): readonly PropertyEntry[] {
     return this.propertyTables().byOwner.get(`${name}\u0000${entryKey(owner)}`) ?? [];

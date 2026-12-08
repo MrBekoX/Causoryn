@@ -72,10 +72,15 @@ export function boundByDoubt(doubt: Bound | undefined, target: Target, candidate
   return { ...target, base: "heuristic", ambiguityReason: reason, ...((doubt === "several" || doubt === "extension") && candidates !== undefined ? { candidates } : {}) };
 }
 
+/** Most answers of `pathIsConditional` that are kept; the memo is dropped when it is full, which only costs the walks again. */
+const MAX_PATH_ANSWERS = 100_000;
+
 /** The caps that read the symbol index and the hierarchy. */
 export class ScopeCaps {
   private readonly traitUsers: TraitUsers;
   private readonly fields: FieldDoubts;
+  /** The answers of `pathIsConditional` by the class the call names, the classes that declare what it found and whether the code itself is that class. */
+  private readonly paths = new Map<string, boolean>();
 
   constructor(
     private readonly index: SymbolIndex,
@@ -124,11 +129,24 @@ export class ScopeCaps {
   /**
    * True when a type from the named class up to the level of the first declaring class (all the classes of those levels, the parents and the traits) is conditional.
    * The class of the code itself (`own`) is the code that runs, so only the types above it count: a guarded `class P` that the class extends may be another `P`.
+   * The answer depends on the class, the declaring classes and `own`, never on the call, so it is kept for the question and the first walk pays for the types of the levels it reads
+   * from the work budget; a walk that the budget cannot pay answers yes (the call is capped). Time: the types of the levels once for each question; memory: at most `MAX_PATH_ANSWERS` answers.
    */
   private pathIsConditional(named: SymbolEntry, declaring: readonly SymbolEntry[], isConditional: (entry: SymbolEntry) => boolean, own: boolean): boolean {
+    const key = `${entryKey(named)}\u0000${own ? "o" : "i"}\u0000${declaring.map(entryKey).join("\u0000")}`;
+    const known = this.paths.get(key);
+    if (known !== undefined) return known;
+    const answer = this.walkPath(named, declaring, isConditional, own);
+    if (this.paths.size >= MAX_PATH_ANSWERS) this.paths.clear();
+    this.paths.set(key, answer);
+    return answer;
+  }
+
+  private walkPath(named: SymbolEntry, declaring: readonly SymbolEntry[], isConditional: (entry: SymbolEntry) => boolean, own: boolean): boolean {
     const keys = new Set(declaring.map(entryKey));
     let first = true;
     for (const level of this.hierarchy.levels(named, true)) {
+      if (!this.index.budget.charge(level.length + 1)) return true;
       if (!(own && first) && level.some(isConditional)) return true;
       if (level.some((entry) => keys.has(entryKey(entry)))) return false;
       first = false;

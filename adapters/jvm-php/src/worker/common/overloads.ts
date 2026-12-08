@@ -66,22 +66,38 @@ export function sameSignature(index: SymbolIndex, left: SymbolEntry, right: Symb
 }
 
 /**
+ * True when the declaration `decl` is of a shape that can take the place of a member the language gives the type: a method of the type that is not generic, not static, not a
+ * constructor and not an extension (`constructor` asks for a constructor instead, which the canonical constructor of a record is). A generic declaration has a signature of its own: it is an overload of the implicit member even when the value parameters read the same
+ * (JLS 8.4.2: two methods have the same signature only with the same type parameters, and 8.4.8.1 overrides only by a subsignature; Kotlin specification, Overload
+ * resolution, Choosing the most specific candidate: a callable that is not parameterized is more specific than a parameterized one, so the implicit member wins the call and
+ * the generic declaration is never called by it). A static method never overrides an instance one (JLS 8.4.8.2), and an extension is no member of the type.
+ */
+function mayReplace(decl: SymbolDecl, constructor = false): boolean {
+  return decl.isStatic !== true && (decl.isConstructor === true) === constructor && decl.receiver === undefined && decl.typeVariables === undefined && (decl.typeParameters ?? 0) === 0;
+}
+
+/**
  * True when a member that `type` has without declaring it (an `Enum` method, `Object` or `Any` member) takes
  * `arity` arguments and is not replaced by one of the declarations `own` (same parameter types): the call may
- * select it instead. A member marked `replaceable` is replaced only by a declaration of its name with the same
- * signature, which for a record accessor (JLS 8.10.3) and a `componentN` of a data class is a function with no
- * parameter that is not variable-arity: any other declaration of the name is an overload, and the call selects
- * among the candidates by their kind (JLS 15.12.2.2 to 15.12.2.4: the strict and loose phases come before the
- * variable-arity phase; Kotlin specification, Overload resolution: a function with no variable arity and no
- * default value is more specific), so the implicit member stays a rival.
+ * select it instead. A member marked `replaceable` (a record accessor) is replaced only by a declaration of its name
+ * with the same signature: a function with no parameter that is not variable-arity, not generic and not static
+ * (JLS 8.10.3: an explicit accessor is public, not generic and not static, and has no formal parameter); any other
+ * declaration of the name is an overload, and the call selects among the candidates by their kind (JLS 15.12.2.2 to
+ * 15.12.2.4: the strict and loose phases come before the variable-arity phase), so the implicit member stays a rival.
+ * `from` is the kind of the type the lookup starts at and whether it asks for static members only. The `componentN` and `copy` of a Kotlin data class are never replaced: the specification says they cannot be explicified
+ * (Declarations, Data class declaration), so any declaration of the name that compiles is an overload of them. The members
+ * of `Object` and `Any` are replaced only by a declaration with the same erased parameter types that `mayReplace`
+ * accepts (an override).
  */
-export function implicitRival(language: string, implicit: readonly ImplicitMember[], own: readonly SymbolDecl[], name: string, arity: number): boolean {
-  const replaced = (types: readonly string[]): boolean => own.some((decl) => decl.parameters !== undefined && decl.parameters.length === types.length && decl.parameters.every((type, at) => type === types[at]));
-  const sameSignatureDeclared = (member: ImplicitMember): boolean => own.some((decl) => decl.arity === member.arity && decl.variadic !== true);
+export function implicitRival(language: string, implicit: readonly ImplicitMember[], own: readonly SymbolDecl[], name: string, arity: number, from: { readonly kind: SymbolDecl["kind"]; readonly staticOnly: boolean }): boolean {
+  const replaced = (types: readonly string[]): boolean => own.some((decl) => mayReplace(decl) && decl.parameters !== undefined && decl.parameters.length === types.length && decl.parameters.every((type, at) => type === types[at]));
+  const sameSignatureDeclared = (member: ImplicitMember): boolean => own.some((decl) => mayReplace(decl) && decl.arity === member.arity && decl.variadic !== true);
   for (const member of implicit) {
     if (member.replaceable === true && sameSignatureDeclared(member)) continue;
     if (member.arity === arity || member.arity < 0) return true;
   }
+  // The methods of `Object` and `Any` are instance members: a lookup of static members (a static import) never reaches them, and an interface has only the public ones (JLS 9.2).
+  if (from.staticOnly || (language === "java" && from.kind === "Interface" && PROTECTED_OBJECT_METHODS.has(name))) return false;
   const signatures = (language === "java" ? OBJECT_SIGNATURES : language === "kotlin" ? ANY_SIGNATURES : undefined)?.get(name);
   return signatures?.some((types) => types.length === arity && !replaced(types)) === true;
 }
@@ -90,8 +106,9 @@ export function implicitRival(language: string, implicit: readonly ImplicitMembe
 export function recordMayUseImplicit(language: string | undefined, type: SymbolEntry, arity: number, found: Selection): boolean {
   const canonical = type.symbol.canonicalConstructor;
   if (language !== "java" || canonical === undefined || (canonical.variadic === true ? arity < canonical.arity - 1 : canonical.arity !== arity)) return false;
+  // A constructor that declares type variables is no canonical constructor (JLS 8.10.4; javac: it must not declare type variables), so it does not take the place of the implicit one.
   return !found.first.some((entry) => {
     const parameters = entry.symbol.parameters;
-    return entry.symbol.arity === undefined || (parameters !== undefined && parameters.length === canonical.parameters.length && parameters.every((text, at) => text === canonical.parameters[at]));
+    return entry.symbol.arity === undefined || (mayReplace(entry.symbol, true) && parameters !== undefined && parameters.length === canonical.parameters.length && parameters.every((text, at) => text === canonical.parameters[at]));
   });
 }

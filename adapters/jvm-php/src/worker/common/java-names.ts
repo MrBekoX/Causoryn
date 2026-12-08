@@ -138,9 +138,10 @@ function bindHead(index: JavaNameIndex, from: SymbolEntry, head: string, at: num
   if (imported !== undefined) return marked(imported);
   const packaged = index.typeAt(index.join(index.namespaceOf(from), head), from);
   if (packaged !== undefined) return marked(packaged);
-  // Every import on demand is asked for the name: the scan pays one step for each, and a spent budget leaves the name open.
-  const onDemand = index.budget.charge(scope.wildcards.length + scope.staticWildcards.length) ? ([[scope.wildcards, false], [scope.staticWildcards, true]] as const) : [];
-  for (const [decls, staticImport] of onDemand) {
+  // Every import on demand is asked for the name: the scan pays one step for each. A scan that the budget cannot pay is cut, so what an import on demand would bind is not
+  // known: the name is open (it is not read as the type of the package or of another package that shares the simple name).
+  if (!index.budget.charge(scope.wildcards.length + scope.staticWildcards.length)) return unknown(head);
+  for (const [decls, staticImport] of [[scope.wildcards, false], [scope.staticWildcards, true]] as const) {
     for (const decl of decls) {
       const resolved = importedOnDemand(index, from, decl.target, head, staticImport);
       if (resolved?.kind === "inset") return marked({ ...resolved, byWildcard: true });

@@ -436,7 +436,7 @@ export class Hierarchy {
     // (an `Enum`, `Object` or `Any` method): the call picks one by its argument types (JLS 15.12.2).
     const language = this.index.settings.language;
     const overloadsImplicit =
-      hit !== undefined && (language === "java" || language === "kotlin") && implicitRival(language, this.index.implicitMembersOf(start, name, callArity, staticOnly), hit.map((entry) => entry.symbol), name, callArity);
+      hit !== undefined && (language === "java" || language === "kotlin") && implicitRival(language, this.index.implicitMembersOf(start, name, callArity, staticOnly), this.replacing(start, hit).map((entry) => entry.symbol), name, callArity, { kind: start.symbol.kind, staticOnly });
     const result: MemberLookup =
       overloadsImplicit && hit !== undefined
         ? { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity, name, ask), implicit: true as const }
@@ -452,6 +452,16 @@ export class Hierarchy {
     if (this.lookups.size >= MAX_LOOKUP_CACHE) this.lookups.clear();
     this.lookups.set(key, result);
     return result;
+  }
+
+  /**
+   * The declarations `hit` that can take the place of a member the language gives `start`. A class inherits no abstract method of an interface whose signature a concrete method of its
+   * superclass has, and every class has the methods of `Object`, so an interface that redeclares one (`String toString();`) is no replacement of it for a receiver that is no
+   * interface (JLS 8.4.8, 9.2); inside an interface the redeclaration is the member (JLS 9.2). Kotlin and PHP take every declaration.
+   */
+  private replacing(start: SymbolEntry, hit: readonly SymbolEntry[]): readonly SymbolEntry[] {
+    if (this.index.settings.language !== "java" || start.symbol.kind === "Interface") return hit;
+    return hit.filter((entry) => entry.symbol.parent === undefined || this.index.entryOf(entry.file.path, entry.symbol.parent)?.symbol.kind !== "Interface");
   }
 
   /** What each type of the graph of `start` contributes to a lookup: its callable members of the name that take the argument count and that `from` may reach. */

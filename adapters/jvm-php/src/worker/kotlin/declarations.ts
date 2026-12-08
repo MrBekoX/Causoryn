@@ -140,9 +140,13 @@ const ENUM_IMPLICIT_MEMBERS: readonly ImplicitMember[] = [
 const ENUM_LIBRARY_BASES: readonly string[] = ["Enum", "Comparable", "Serializable"];
 const ANNOTATION_LIBRARY_BASES: readonly string[] = ["Annotation"];
 
-/** The members of a data class that its declaration does not show: `copy` and one `componentN` per primary-constructor parameter (Kotlin specification, Declarations, Data class declaration). */
+/**
+ * The members of a data class that its declaration does not show: `copy` and one `componentN` per primary-constructor parameter (Kotlin specification, Declarations, Data class
+ * declaration). Neither is `replaceable`: "Other functions (copy, componentN) cannot be explicified", so a declaration of such a name that compiles is an overload of the
+ * generated function, never its replacement.
+ */
 function dataImplicitMembers(parameters: number): readonly ImplicitMember[] {
-  return [{ name: "copy", arity: -1 }, ...Array.from({ length: parameters }, (_unused, at): ImplicitMember => ({ name: `component${String(at + 1)}`, arity: 0, replaceable: true }))];
+  return [{ name: "copy", arity: -1 }, ...Array.from({ length: parameters }, (_unused, at): ImplicitMember => ({ name: `component${String(at + 1)}`, arity: 0 }))];
 }
 
 /** Most children of a `type_parameters` node that are read. */

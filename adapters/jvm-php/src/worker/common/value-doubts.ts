@@ -27,7 +27,34 @@ export class ValueDoubts {
    * the file of the type, another file, an import), and, in an object expression or a declaration with a receiver that is not read, a member of that receiver, which the syntax does not show; in a lambda, which may have a receiver too, when a type of the request declares a value of the name.
    */
   mayBeValue(caller: SymbolEntry, site: CallSite, typeName: string): boolean {
-    const head = typeName.split(".", 1)[0] ?? typeName;
+    const [head = typeName, ...tail] = typeName.split(".");
+    return this.headMayBeValue(caller, site, head) || (tail.length > 0 && this.staticValueBinds(caller, site, head, tail));
+  }
+
+  /**
+   * The segments after the head of a qualified receiver (`A.B.m()`): a value of the static scope of the classifier bound so far binds before a classifier of the same name, as a value
+   * binds before a type for a name written alone. The static scope of a classifier is its companion object, itself when it is an object, and its entries when it is an enum class;
+   * a supertype outside the request of one of them may declare a property of the name. A name before the last that is no classifier of the request asks nothing.
+   */
+  private staticValueBinds(caller: SymbolEntry, site: CallSite, head: string, tail: readonly string[]): boolean {
+    let prefix = head;
+    for (const segment of tail) {
+      const bound = this.index.resolveTypeName(caller, prefix, site.at);
+      if (bound.kind === "inset" && [bound.entry, ...bound.others].some((type) => this.scopeHasValue(caller, type, segment))) return true;
+      prefix = `${prefix}.${segment}`;
+    }
+    return false;
+  }
+
+  private scopeHasValue(caller: SymbolEntry, type: SymbolEntry, name: string): boolean {
+    const companion = this.index.companionOf(type);
+    const own = type.symbol.singleton === true || this.index.hasImplicitMember(type, "entries");
+    const scope = [...(own ? [type] : []), ...(companion === undefined ? [] : [companion])].map((entry) => ({ type: entry }));
+    if (scope.length === 0) return false;
+    return scope.some((receiver) => this.hierarchy.hasOpenChain(receiver.type)) || this.shadows.propertyBinds(caller, name, scope, scope.length - 1) || this.shadows.extensionValueBinds(caller, name, scope);
+  }
+
+  private headMayBeValue(caller: SymbolEntry, site: CallSite, head: string): boolean {
     const { list, opaque, gap } = this.receivers.of(caller);
     // The members of an object expression's supertypes and of a declaration's receiver are not read, and neither are those of a receiver that is not a declared type (a library type, a
     // type parameter, `Any`) or that a local class reaches past an extension function or an anonymous body. A lambda may have a receiver (`with(x) { }`), which the syntax does not show:

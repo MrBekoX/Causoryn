@@ -351,8 +351,7 @@ export class Shadows {
    */
   propertyBinds(caller: SymbolEntry, name: string, receivers: readonly { readonly type: SymbolEntry }[], through: number): boolean {
     if (this.index.settings.language !== "kotlin") return false;
-    const properties = this.index.propertiesNamed(name);
-    if (properties.length === 0) return false;
+    if (!this.index.hasPropertyNamed(name)) return false;
     const scope = receivers.slice(0, through + 1);
     const key = JSON.stringify([name, scope.map((receiver) => entryKey(receiver.type)), this.hierarchy.access.contextKey(caller)]);
     return this.remember(this.propertyMemo, key, () => {

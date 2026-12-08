@@ -46,37 +46,68 @@ export type RuntimeVerdict =
 /** Most types looked at when `instanceof` is asked. */
 const MAX_INSTANCEOF_SCAN = 512;
 
+/** Most answers of `instanceof` that are kept for a hierarchy; the memo is dropped when it is full, which only costs the walks again. */
+const MAX_INSTANCEOF_ANSWERS = 100_000;
+
+/** The answers of `instanceOf`, by hierarchy (one per request) and the pair of types. */
+const INSTANCEOF_ANSWERS = new WeakMap<Hierarchy, Map<string, "yes" | "no" | "maybe">>();
+
 /** True for a method that has no body: an abstract method or a method of an interface. */
 function bodiless(entry: SymbolEntry): boolean {
   return entry.symbol.isAbstract === true;
 }
 
 /**
- * Whether an object of the class `type` is an `instanceof` the class `of`: `yes` and `no` are proven, `maybe` when the scan is cut. It walks the
+ * Whether an object of the class `type` is an `instanceof` the class `of`: `yes` and `no` are proven, `maybe` when the scan is cut or the work budget cannot pay for it. It walks the
  * parent chain and the interfaces only, as `instanceof_function_slow` does: a trait is never an `instanceof` target, whatever class uses it.
+ *
+ * Cost: the answer for a pair of types is kept, so many calls written with the same two types cost one walk between them. A walk looks at each type once (a type is queued once, however
+ * many links lead to it), at most `MAX_INSTANCEOF_SCAN` types, and pays one step for each type and each of its links from the work budget; a budget that is spent answers `maybe`, which
+ * caps the call as open. Time: at most the types plus the links of the walk, once per pair; memory: at most `MAX_INSTANCEOF_ANSWERS` answers.
  */
-function instanceOf(hierarchy: Hierarchy, type: SymbolEntry, of: SymbolEntry): "yes" | "no" | "maybe" {
-  const seen = new Set<string>();
+function instanceOf(index: SymbolIndex, hierarchy: Hierarchy, type: SymbolEntry, of: SymbolEntry): "yes" | "no" | "maybe" {
+  const key = `${entryKey(type)}\u0000${entryKey(of)}`;
+  let answers = INSTANCEOF_ANSWERS.get(hierarchy);
+  const known = answers?.get(key);
+  if (known !== undefined) return known;
+  const answer = walkInstanceOf(index, hierarchy, type, of);
+  // An answer that the budget cut is not kept: every later walk is refused at its first charge, at no cost.
+  if (answer === "maybe" && index.budget.spent) return answer;
+  if (answers === undefined) {
+    answers = new Map();
+    INSTANCEOF_ANSWERS.set(hierarchy, answers);
+  }
+  if (answers.size >= MAX_INSTANCEOF_ANSWERS) answers.clear();
+  answers.set(key, answer);
+  return answer;
+}
+
+function walkInstanceOf(index: SymbolIndex, hierarchy: Hierarchy, type: SymbolEntry, of: SymbolEntry): "yes" | "no" | "maybe" {
+  const target = entryKey(of);
+  const seen = new Set<string>([entryKey(type)]);
   const queue: SymbolEntry[] = [type];
   for (let at = 0; at < queue.length; at += 1) {
     const entry = queue[at] as SymbolEntry;
-    if (seen.has(entryKey(entry))) continue;
-    seen.add(entryKey(entry));
-    if (entryKey(entry) === entryKey(of)) return of.symbol.trait === true ? "no" : "yes";
-    if (seen.size > MAX_INSTANCEOF_SCAN) return "maybe";
+    if (entryKey(entry) === target) return of.symbol.trait === true ? "no" : "yes";
     const links = hierarchy.supertypesOf(entry);
-    if (links.parent !== undefined) queue.push(links.parent);
-    queue.push(...links.interfaces);
+    if (!index.budget.charge(links.interfaces.length + 2)) return "maybe";
+    for (const next of links.parent === undefined ? links.interfaces : [links.parent, ...links.interfaces]) {
+      const nextKey = entryKey(next);
+      if (seen.has(nextKey)) continue;
+      if (seen.size >= MAX_INSTANCEOF_SCAN) return "maybe";
+      seen.add(nextKey);
+      queue.push(next);
+    }
   }
   return "no";
 }
 
 /** What an `instanceof` of `named` says of code whose `$this` is an object of `types`: `no` only when every type of them is proven not to be one and none has a supertype outside the request. */
-function thisIs(hierarchy: Hierarchy, types: readonly SymbolEntry[], named: SymbolEntry): "yes" | "no" | "maybe" {
+function thisIs(index: SymbolIndex, hierarchy: Hierarchy, types: readonly SymbolEntry[], named: SymbolEntry): "yes" | "no" | "maybe" {
   if (named.symbol.trait === true) return "no";
   let unknown = false;
   for (const type of types) {
-    const answer = instanceOf(hierarchy, type, named);
+    const answer = instanceOf(index, hierarchy, type, named);
     if (answer === "yes") return "yes";
     unknown ||= answer === "maybe" || hierarchy.hasOpenChain(type);
   }
@@ -121,18 +152,18 @@ export function judgeCall(index: SymbolIndex, hierarchy: Hierarchy, caller: Symb
   if (frame === "anonymous") {
     const bases = (site.anonymousBases ?? []).map((base) => index.resolveTypeName(caller, base, site.at));
     const types = bases.flatMap((base) => (base.kind === "inset" ? [base.entry] : []));
-    const answer = thisIs(hierarchy, types, named);
+    const answer = thisIs(index, hierarchy, types, named);
     // A supertype that the request does not declare may be, or extend, the named class.
     const unknown = bases.length > types.length && named.symbol.trait !== true;
     return answer === "yes" ? undefined : answer === "maybe" || unknown ? { kind: "open" } : { kind: "rejected", reason: NO_THIS_REASON };
   }
   if (scope === undefined) return undefined;
   if (inTrait) return named.symbol.trait === true ? { kind: "rejected", reason: NO_THIS_REASON } : { kind: "thisObject" };
-  const answer = thisIs(hierarchy, [scope], named);
+  const answer = thisIs(index, hierarchy, [scope], named);
   if (answer === "yes") return undefined;
   // A subtype of the class of the code may be the object that runs it.
   // A class whose supertype is outside the request may extend the class of the code as well.
-  if (answer === "no" && (instanceOf(hierarchy, named, scope) !== "no" || hierarchy.hasOpenChain(named))) return { kind: "thisObject" };
+  if (answer === "no" && (instanceOf(index, hierarchy, named, scope) !== "no" || hierarchy.hasOpenChain(named))) return { kind: "thisObject" };
   return answer === "maybe" ? { kind: "open" } : { kind: "rejected", reason: NO_THIS_REASON };
 }
 

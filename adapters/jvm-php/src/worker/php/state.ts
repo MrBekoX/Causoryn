@@ -116,6 +116,8 @@ export interface PhpState {
   /** The node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
   readonly kinds: string[];
   bodyCount: number;
+  /** True once a file-level `__halt_compiler()` was read: the rest of the file is data (PHP manual, `__halt_compiler`), and the walk skips every later node. */
+  halted: boolean;
   warningsCut: boolean;
   /** True when a `use` declaration of the file could not be read: a name the file writes may be bound by it (see `OutlineFile.unreadableImport`). */
   unreadableImport: boolean;
@@ -152,6 +154,7 @@ export function createState(file: SourceFile): PhpState {
     pendingDoc: undefined,
     kinds: [],
     bodyCount: 0,
+    halted: false,
     warningsCut: false,
     unreadableImport: false,
   };

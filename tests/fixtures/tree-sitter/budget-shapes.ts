@@ -275,3 +275,56 @@ export function phpTestMethods(depth: number, tests: number): ShapeFile[] {
   const methods = Array.from({ length: tests }, (_unused, at) => `  public function testCase${String(at)}() { $this->helper(); }`).join(LF);
   return [{ path: "tests/ChainTest.php", content: `<?php${LF}${chain}${LF}class ChainTest extends B${String(depth - 1)} {${LF}${methods}${LF}}${LF}` }];
 }
+
+/**
+ * Java: `imports` imports on demand of static members (`import static q.C<i>.*;`) of classes that declare a static method, a class `K` with a static method `f`, a field named `K` declared
+ * somewhere else in the request (it obscures the type, JLS 6.4.2), and `calls` calls `K.f()`: each call asks whether a static import on demand brings in a field `K`.
+ */
+export function javaStaticWildcardFieldCalls(imports: number, calls: number): ShapeFile[] {
+  const classes = Array.from({ length: imports }, (_unused, at) => ({ path: `q/C${String(at)}.java`, content: `package q;${LF}public class C${String(at)} { public static void m() {} }${LF}` }));
+  const head = Array.from({ length: imports }, (_unused, at) => `import static q.C${String(at)}.*;`).join(LF);
+  const methods = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `  void g${String(at)}() { ${"K.f(); ".repeat(Math.min(100, calls - at * 100))}}`).join(LF);
+  return [
+    ...classes,
+    { path: "p/K.java", content: `package p;${LF}class K { static void f() {} }${LF}class Holder { int K; }${LF}` },
+    { path: "p/A.java", content: `package p;${LF}${head}${LF}class A {${LF}${methods}${LF}}${LF}` },
+  ];
+}
+
+/**
+ * PHP: `types` interfaces that each extend up to 100 of the next ones (a graph that is large and has no cycle), a class `A` with a non-static method `inst`, a class `S` that implements the
+ * first interface, and `calls` calls `A::inst()` from the methods of `S` (each asks whether the `$this` of the code is an instance of `A`).
+ */
+export function phpStaticInstanceCalls(types: number, calls: number): ShapeFile[] {
+  const rows = ["<?php"];
+  for (let at = 0; at < types; at += 1) {
+    const bases = Array.from({ length: Math.min(100, types - at - 1) }, (_unused, inner) => `I${String(at + inner + 1)}`);
+    rows.push(`interface I${String(at)}${bases.length === 0 ? "" : ` extends ${bases.join(", ")}`} {}`);
+  }
+  rows.push("class A { public function inst() {} }", "class S implements I0 {");
+  const perMethod = 50;
+  for (let at = 0; at < Math.ceil(calls / perMethod); at += 1) rows.push(`  public function g${String(at)}() { ${"A::inst(); ".repeat(Math.min(perMethod, calls - at * perMethod))}}`);
+  rows.push("}");
+  return [{ path: "src/a.php", content: `${rows.join(LF)}${LF}` }];
+}
+
+/**
+ * PHP: a class `S` that uses `wide` traits of `deep` empty traits each (a graph of `wide` x `deep` types), the last of them uses a trait `Last` that declares a method `target`, and `calls` calls
+ * `$this->target()` from `S`: each call finds its method at the last level of the graph, so a walk of the levels from `S` to the declaring one reads the whole graph.
+ */
+export function phpDeepMemberCalls(wide: number, deep: number, calls: number, perMethod = 100): ShapeFile[] {
+  const last = `U${String(wide - 1)}_${String(deep - 1)}`;
+  const rows = ["<?php", ...phpEmptyTraitGraph(wide, deep).map((row) => (row === `trait ${last} {}` ? `trait ${last} { use Last; }` : row))];
+  rows.push("trait Last { public function target() {} }");
+  const methods = Array.from({ length: Math.ceil(calls / perMethod) }, (_unused, at) => `  public function g${String(at)}() { ${"$this->target(); ".repeat(Math.min(perMethod, calls - at * perMethod))}}`);
+  rows.push(`class S { use ${Array.from({ length: wide }, (_unused, at) => `T${String(at)}`).join(", ")};`, ...methods, "}");
+  return [{ path: "src/a.php", content: `${rows.join(LF)}${LF}` }];
+}
+
+/** Java: `imports` imports on demand of the static members of classes that declare a static method `m`, and `calls` unqualified calls `f()` of a method that is declared in the last one. */
+export function javaStaticOnDemandCalls(imports: number, calls: number): ShapeFile[] {
+  const classes = Array.from({ length: imports }, (_unused, at) => ({ path: `q/C${String(at)}.java`, content: `package q;${LF}public class C${String(at)} { public static void m() {}${at === imports - 1 ? " public static void f() {}" : ""} }${LF}` }));
+  const head = Array.from({ length: imports }, (_unused, at) => `import static q.C${String(at)}.*;`).join(LF);
+  const methods = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `  void g${String(at)}() { ${"f(); ".repeat(Math.min(100, calls - at * 100))}}`).join(LF);
+  return [...classes, { path: "p/A.java", content: `package p;${LF}${head}${LF}class A {${LF}${methods}${LF}}${LF}` }];
+}
