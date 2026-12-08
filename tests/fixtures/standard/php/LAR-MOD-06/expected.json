@@ -1,0 +1,14 @@
+{
+  "rule": "Registrar chain before a verb (Route::middleware()->get(), Route::prefix()->name()->get()) keeps verb, path and handler; the registrar prefix is the prefix of the route.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteRegistrar.php::registerRoute(): attributes become the action array of the route; Router.php::mergeGroupAttributesIntoRoute()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /a -> App\\Http\\Controllers\\UserController::index",
+    "GET /p/b -> App\\Http\\Controllers\\UserController::index",
+    "POST /p/c -> App\\Http\\Controllers\\UserController::store"
+  ]
+}

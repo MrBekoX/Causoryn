@@ -1,0 +1,12 @@
+{
+  "rule": "Laravel application tests extend Tests\\TestCase, which extends Illuminate\\Foundation\\Testing\\TestCase, which extends PHPUnit TestCase.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Testing/TestCase.php (extends PHPUnit\\Framework\\TestCase); skeleton laravel/laravel tests/TestCase.php and tests/Feature/ExampleTest.php; laravel/docs 13.x testing.md",
+  "oracle": [
+    "laravel skeleton v13 with phpunit/phpunit (lar13/vendor)",
+    "laravel skeleton v12 with phpunit/phpunit (lar12/vendor)"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\ExampleTest :: test_the_application_returns_a_successful_response"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "rule": "A #[Route] on a method gives one route with the written path and the listed methods.",
+  "source": "symfony/routing v8.2.0 (v7.4.24, v6.4.51) Loader/AttributeClassLoader.php::load(), addRoute(); symfony/symfony-docs 7.4 routing.rst \"Creating Routes as Attributes\"",
+  "oracle": [
+    "symfony/routing v8.2.0 + framework-bundle v8.2.0 (run on php 8.3 with --ignore-platform-req=php: 8.2 asks for php>=8.4.1)",
+    "symfony/routing v7.4.24 + framework-bundle v7.4.24",
+    "symfony/routing v6.4.51 + framework-bundle v6.4.51"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /blog -> App\\Controller\\BlogController::index",
+    "GET /blog/new -> App\\Controller\\BlogController::create",
+    "POST /blog/new -> App\\Controller\\BlogController::create"
+  ]
+}

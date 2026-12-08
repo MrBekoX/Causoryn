@@ -15,7 +15,7 @@ import type { ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike } from ".
 import { readAttributes } from "./attributes.js";
 import { collectAnonymousTraitUse, collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
 import { readParams, typeNameOf, type ParamInfo } from "./params.js";
-import { symfonyClassRoute, symfonyMethodRoutes } from "./symfony.js";
+import { symfonyBindClass, symfonyEnterClass, symfonyLeaveClass, symfonyMethodRoutes, symfonyNoteMethod, symfonyNoteTrait } from "./symfony.js";
 import { HERITAGE_CUT } from "../limits.js";
 import { currentClass, currentNamedClass, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
 import { NAME_TYPES, eachChild, simpleName, spanOf, compact, writtenName } from "./syntax.js";
@@ -171,17 +171,14 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
   eachChild(cursor, (child) => {
     if (child.nodeType === "base_clause") clauses.base = true;
   });
-  const route = kind === "class" ? symfonyClassRoute(state, readAttributes(cursor)) : undefined;
+  const symfony = kind === "class" ? symfonyEnterClass(state, cursor, readAttributes(cursor), modifiers.isAbstract) : undefined;
   const frame: ClassFrame = {
     qualifiedName,
     kind,
     hasBase: kind === "class" && clauses.base && !modifiers.isAbstract,
-    routePrefix: route === undefined ? "" : route.prefix,
-    ...(route === undefined ? {} : { routeVerbs: route.verbs }),
-    ...(kind === "class" && modifiers.isAbstract ? { isAbstract: true as const } : {}),
-    providers: new Set(),
     candidates: [],
   };
+  if (symfony !== undefined) symfonyBindClass(frame, symfony);
   state.classes.push(frame);
   // A named type declared where an anonymous class is open (a function in one of its methods) is a type of its own: its clauses and members are read as those of any named type.
   const outer = state.anonymous;
@@ -191,6 +188,7 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     run: () => {
       state.anonymous = outer;
       state.classes.pop();
+      symfonyLeaveClass(state, frame);
       finishClass(state, frame);
     },
   });
@@ -200,7 +198,10 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
 export function enterTraitUse(state: PhpState, cursor: TreeCursorLike): void {
   const frame = currentNamedClass(state);
   // A `use` that no named type owns is the use of a class that has no declaration: the trait is capped whole (see `TraitUsers`).
-  if (frame !== undefined && state.anonymous === 0) collectTraitUse(state, cursor, frame.qualifiedName);
+  if (frame !== undefined && state.anonymous === 0) {
+    symfonyNoteTrait(frame);
+    collectTraitUse(state, cursor, frame.qualifiedName);
+  }
   else collectAnonymousTraitUse(state, cursor);
 }
 
@@ -280,7 +281,10 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
     attributes,
     doc,
   });
-  if (frame.kind === "class") symfonyMethodRoutes(state, frame, attributes, qualifiedName);
+  if (frame.kind === "class") {
+    symfonyNoteMethod(frame, name, qualifiedName);
+    symfonyMethodRoutes(state, frame, attributes, qualifiedName);
+  }
   if (hasBody) startBody(state, depth, qualifiedName, index, params, { kind: modifiers.isStatic ? "none" : "object" });
 }
 
@@ -321,6 +325,7 @@ export function enterClosure(state: PhpState, cursor: TreeCursorLike, depth: num
   const params = readParams(cursor, currentNamedClass(state)?.qualifiedName, state.namespace);
   state.scopes.push({ vars: params.vars, overflow: params.overflow, barrier: false });
   state.closures += 1;
+  state.closureStarts.push(cursor.startIndex);
   // A `static` closure has no `$this` and cannot be bound to one; any other closure may be rebound (`Closure::bind`).
   let isStatic = false;
   eachChild(cursor, (child) => void (isStatic ||= child.nodeType === "static_modifier"));
@@ -330,6 +335,7 @@ export function enterClosure(state: PhpState, cursor: TreeCursorLike, depth: num
     run: () => {
       state.scopes.pop();
       state.closures -= 1;
+      state.closureStarts.pop();
     },
   });
 }
@@ -347,8 +353,6 @@ export function enterAnonymousClass(state: PhpState, cursor: TreeCursorLike, dep
     qualifiedName: "",
     kind: "anonymous",
     hasBase: false,
-    routePrefix: "",
-    providers: new Set(),
     candidates: [],
     bases,
   });

@@ -1,0 +1,14 @@
+{
+  "rule": "routes/web.php that does `require __DIR__.'/auth.php';` (Laravel Breeze) loads auth.php at the top level: its routes have no prefix.",
+  "source": "laravel/breeze stubs/default/routes/web.php; PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), require; laravel/docs branch 13.x, routing.md \"The Default Route Files\"",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET / -> App\\Http\\Controllers\\UserController::index",
+    "GET /register -> App\\Http\\Controllers\\Auth\\RegisteredUserController::create",
+    "POST /register -> App\\Http\\Controllers\\Auth\\RegisteredUserController::store"
+  ]
+}

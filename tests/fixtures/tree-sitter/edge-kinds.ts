@@ -56,6 +56,6 @@ export function phpEveryKind(root = "n"): ShapeFile[] {
       content: lines("<?php", `namespace ${ns}\\Tests;`, "use PHPUnit\\Framework\\TestCase;", `use ${ns}\\Impl;`, "class ImplTest extends TestCase {", "    public function testRuns() { $impl = new Impl(); $impl->run(); }", "}"),
     },
     { path: `src/${root}/Ctl.php`, content: lines("<?php", `namespace ${ns};`, "class Ctl { public function ping() {} }") },
-    { path: `routes/${root}.php`, content: lines("<?php", "use Illuminate\\Support\\Facades\\Route;", `use ${ns}\\Ctl;`, "Route::get('/ping', [Ctl::class, 'ping']);") },
+    { path: `${root}/routes/web.php`, content: lines("<?php", "use Illuminate\\Support\\Facades\\Route;", `use ${ns}\\Ctl;`, "Route::get('/ping', [Ctl::class, 'ping']);") },
   ];
 }

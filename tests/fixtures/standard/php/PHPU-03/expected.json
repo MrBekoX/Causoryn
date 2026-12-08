@@ -1,0 +1,15 @@
+{
+  "rule": "A method marked with the #[Test] attribute is a test whatever its name (PHPUnit 10+; PHPUnit 9 does not read attributes).",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); src/Metadata/Api/... (Test metadata from attribute PHPUnit\\Framework\\Attributes\\Test); sebastianbergmann/phpunit-documentation-english 12.5 src/attributes.rst \"Test\"",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\AttrTest :: adds_numbers",
+    "Tests\\Unit\\AttrTest :: testAlso"
+  ]
+}

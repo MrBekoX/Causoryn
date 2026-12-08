@@ -1,0 +1,14 @@
+{
+  "rule": "A prefix of '' or '/' adds nothing; the route keeps its own path.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteGroup.php::formatPrefix(); Router.php::prefix() (trim, \"/\" for empty)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /home -> App\\Http\\Controllers\\UserController::index",
+    "GET / -> App\\Http\\Controllers\\UserController::show",
+    "GET /other -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

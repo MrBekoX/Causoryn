@@ -1,0 +1,15 @@
+{
+  "rule": "Abstract methods and interface methods are not tests; an abstract test class is not instantiated, but its test methods are tests of every concrete subclass.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); src/Framework/TestSuite.php (line 201 `if ($testClass->isAbstract())`; methods taken with ReflectionClass::getMethods(), line 114 isTestMethod)",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "outside",
+  "tests": [
+    "Tests\\Unit\\ConcreteCalcTest :: testShared",
+    "Tests\\Unit\\ConcreteCalcTest :: testOwn"
+  ]
+}

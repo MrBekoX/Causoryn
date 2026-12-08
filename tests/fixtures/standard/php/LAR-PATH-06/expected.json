@@ -1,0 +1,12 @@
+{
+  "rule": "Two routes with the same verb and URI: the one registered last replaces the earlier one in the route collection.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteCollection.php::addToCollections(): `$this->routes[$method][$domainAndUri] = $route`",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /dup -> App\\Http\\Controllers\\UserController::show"
+  ]
+}

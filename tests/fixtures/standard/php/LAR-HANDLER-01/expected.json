@@ -1,0 +1,12 @@
+{
+  "rule": "A handler [Controller::class, \"method\"] is the action \"Controller@method\"; Controller::class resolves through the imports of the routes file.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::createRoute(), convertToControllerAction(); laravel/docs branch 13.x, routing.md \"Basic Routing\"",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

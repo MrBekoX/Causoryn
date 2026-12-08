@@ -9,7 +9,7 @@ import path from "node:path";
 import { boundedQualifiedName } from "../names.js";
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
 import type { PhpState } from "./state.js";
-import { compact, eachChild, lastSegment, literalString, stripLeading } from "./syntax.js";
+import { asciiLower, compact, eachChild, lastSegment, literalString, ROOT_MARK, stripLeading } from "./syntax.js";
 import { codeChild, codeChildCount } from "../extras.js";
 
 /** Nesting levels followed in an include expression (parentheses, concatenations in parentheses). */
@@ -54,8 +54,8 @@ function addUse(state: PhpState, prefix: string, cursor: TreeCursorLike, declara
     line: cursor.startPosition.row + 1,
     at: cursor.startIndex,
   });
-  // Only class-like imports bind names for attribute and facade identification.
-  if (kind === undefined) state.uses.set(alias ?? lastSegment(target), target);
+  // Only class-like imports bind names for attribute and facade identification. A class alias is not case-sensitive (PHP manual, Namespaces, Using namespaces), so the key is folded.
+  if (kind === undefined) state.uses.set(asciiLower(alias ?? lastSegment(target)), target);
 }
 
 /** Records the imports of one `use` declaration; the cursor is on the declaration. */
@@ -86,7 +86,7 @@ function directoryOf(state: PhpState): string {
  * The value of a path expression, or `undefined` when it is not known from the source. `__DIR__`
  * and `__FILE__` stand for the position of this file.
  */
-function pathValue(state: PhpState, node: TreeNodeLike, depth: number): string | undefined {
+export function pathValue(state: PhpState, node: TreeNodeLike, depth: number): string | undefined {
   if (depth > MAX_EXPRESSION_DEPTH) return undefined;
   switch (node.type) {
     case "string":
@@ -103,9 +103,15 @@ function pathValue(state: PhpState, node: TreeNodeLike, depth: number): string |
     case "function_call_expression": {
       const callee = node.childForFieldName("function");
       const args = node.childForFieldName("arguments");
-      if (callee === null || args === null || callee.text !== "dirname" || codeChildCount(args) !== 1) return undefined;
+      const called = callee?.text.replace(/^\\/u, "");
+      if (callee === null || args === null || (called !== "dirname" && called !== "base_path") || codeChildCount(args) > 1) return undefined;
       const wrapper = codeChild(args, 0);
       const argument = wrapper === null ? undefined : codeChild(wrapper, 0);
+      // `base_path()` is the project root, `base_path('x')` a path in it: a mark in front of the path tells it from a path of the workspace.
+      if (called === "base_path") {
+        const inner = argument === null || argument === undefined ? "" : pathValue(state, argument, depth + 1);
+        return inner === undefined ? undefined : `${ROOT_MARK}${inner.replace(/^\/+/u, "")}`;
+      }
       const inner = argument === null || argument === undefined ? undefined : pathValue(state, argument, depth + 1);
       return inner === undefined ? undefined : path.posix.dirname(inner);
     }
@@ -152,7 +158,7 @@ export function collectInclude(state: PhpState, cursor: TreeCursorLike): void {
   const node = cursor.currentNode;
   const operand = codeChild(node, 0);
   const value = operand === null ? undefined : pathValue(state, operand, 0);
-  const target = value === undefined ? undefined : workspacePath(value);
+  const target = value === undefined || value.startsWith(ROOT_MARK) ? undefined : workspacePath(value);
   const line = node.startPosition.row + 1;
   state.imports.push(
     target === undefined

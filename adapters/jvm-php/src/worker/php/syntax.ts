@@ -34,6 +34,16 @@ export function writtenName(node: TreeNodeLike, namespace: string): string {
   return boundedQualifiedName(namespace === "" ? `\\${rest}` : `\\${namespace}\\${rest}`);
 }
 
+/** ASCII-only lower case: PHP folds the case of class, function and method names byte by byte (`zend_str_tolower`), never by Unicode rules or the locale. */
+export function asciiLower(text: string): string {
+  return text.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
+}
+
+/** ASCII-only upper case, as PHP's `strtoupper` (PHP 8: locale-insensitive): `ß` stays `ß`. */
+export function asciiUpper(text: string): string {
+  return text.replace(/[a-z]+/gu, (letters) => letters.toUpperCase());
+}
+
 /** The name without a leading backslash. */
 export function stripLeading(name: string): string {
   return name.startsWith("\\") ? name.slice(1) : name;
@@ -156,3 +166,6 @@ export function firstNamedChild(node: TreeNodeLike, types: ReadonlySet<string>):
 }
 
 export const NAME_TYPES: ReadonlySet<string> = new Set(["name", "qualified_name", "relative_name"]);
+
+/** In front of a path that `base_path()` gives: the project root, which is known from the layout of the request only. */
+export const ROOT_MARK = "\u0000root/";

@@ -1,0 +1,14 @@
+{
+  "rule": "Router calls through other receivers ($router->get, app(\"router\")->get, Router::get on an injected object) register routes when the object is the router.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php (the facade forwards every call to the same object); laravel/docs branch 13.x, routing.md \"Routing Customization\" / service-provider examples",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /a -> App\\Http\\Controllers\\UserController::index",
+    "GET /b -> App\\Http\\Controllers\\UserController::index",
+    "GET /v2/c -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

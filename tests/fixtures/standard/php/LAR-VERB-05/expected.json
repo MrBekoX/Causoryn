@@ -1,0 +1,12 @@
+{
+  "rule": "Route::fallback registers a catch-all GET/HEAD route `{fallbackPlaceholder}` that is registered last.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::fallback(); laravel/docs branch 13.x, routing.md \"Fallback Routes\"",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /{fallbackPlaceholder} -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

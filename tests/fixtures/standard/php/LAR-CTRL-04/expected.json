@@ -1,0 +1,14 @@
+{
+  "rule": "Inside a controller group, an array handler [Other::class, \"m\"] names its own controller; a nested controller group replaces the outer one.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteGroup.php::merge() (a new controller unsets the old); Router.php::prependGroupController() (class_exists / @ are kept as written)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /a -> App\\Http\\Controllers\\UserController::index",
+    "GET /b -> App\\Http\\Controllers\\PostController::show",
+    "GET /c -> App\\Http\\Controllers\\PostController::index"
+  ]
+}

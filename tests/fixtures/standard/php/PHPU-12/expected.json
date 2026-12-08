@@ -1,0 +1,14 @@
+{
+  "rule": "A test with a data provider (#[DataProvider]) is one test method (listed once per data set); the provider is not a test.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); src/Metadata/DataProvider; sebastianbergmann/phpunit-documentation-english 12.5 src/writing-tests-for-phpunit.rst \"Data Providers\"",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\ProviderTest :: testAdds"
+  ]
+}

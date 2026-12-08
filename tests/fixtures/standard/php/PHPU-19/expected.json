@@ -1,0 +1,12 @@
+{
+  "rule": "Symfony functional tests extend KernelTestCase or WebTestCase (both extend PHPUnit TestCase).",
+  "source": "symfony/framework-bundle v7.4.24 src/Test/KernelTestCase.php, src/Test/WebTestCase.php; symfony/symfony-docs 7.4 testing.rst",
+  "oracle": [
+    "symfony framework-bundle v7.4.24 with phpunit/phpunit 12.5 (sf74/vendor)"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\KernelServiceTest :: testService",
+    "Tests\\Unit\\PageWebTest :: testPage"
+  ]
+}

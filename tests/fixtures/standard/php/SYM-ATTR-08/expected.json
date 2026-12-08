@@ -1,0 +1,13 @@
+{
+  "rule": "strtoupper in PHP 8 is ASCII-only (locale-insensitive): non-ASCII letters stay as written.",
+  "source": "symfony/routing v8.2.0 (v7.4.24, v6.4.51) Routing/Route.php line 193 `array_map(\"strtoupper\", (array) $methods)`; the result `GETß` was observed with php 8.3.6 (PHP strtoupper is not multibyte-aware); the PHP manual page of strtoupper() was not reachable from this environment",
+  "oracle": [
+    "symfony/routing v8.2.0 + framework-bundle v8.2.0 (run on php 8.3 with --ignore-platform-req=php: 8.2 asks for php>=8.4.1)",
+    "symfony/routing v7.4.24 + framework-bundle v7.4.24",
+    "symfony/routing v6.4.51 + framework-bundle v6.4.51"
+  ],
+  "model": "positive",
+  "routes": [
+    "GETß /a -> App\\Controller\\UnicodeController::a"
+  ]
+}

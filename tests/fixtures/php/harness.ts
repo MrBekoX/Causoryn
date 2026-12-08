@@ -8,7 +8,10 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeRequest } from "../../../adapters/jvm-php/src/worker/analyze.js";
+import { markUnreadable } from "../../../adapters/jvm-php/src/worker/common/unreadable.js";
+import { scanLedger } from "../../../adapters/jvm-php/src/worker/extras.js";
 import type { BuiltResponse, EdgeRecord, NodeRecord } from "../../../adapters/jvm-php/src/worker/facts.js";
+import type { LanguageSupport, OutlineFile } from "../../../adapters/jvm-php/src/worker/types.js";
 import type { EmbeddedLock } from "../../../adapters/jvm-php/src/worker/integrity.js";
 import { ANALYZER_VERSION, DEFAULT_LIMITS } from "../../../adapters/jvm-php/src/worker/limits.js";
 import { ParserRuntime } from "../../../adapters/jvm-php/src/worker/runtime.js";
@@ -57,19 +60,56 @@ function sharedRuntime(): Promise<ParserRuntime> {
   return runtimePromise;
 }
 
-/** Analyzes `files` with the PHP support in this process (the same code path as the worker loop). */
-export async function analyzePhp(files: readonly PhpFile[], extra: Record<string, unknown> = {}): Promise<BuiltResponse> {
+/** The response of an analysis and the outline of each file that was analyzed (the facts as the language support extracted them, before the graph is built). */
+export interface PhpAnalysis {
+  readonly response: BuiltResponse;
+  readonly outlines: readonly OutlineFile[];
+}
+
+/**
+ * Analyzes `files` with the PHP support in this process (the same code path as the worker loop) and keeps the outline of every file. The analyzer calls the optional `finish` step of a
+ * language support after all outlines exist and before the facts are resolved; this harness does the same, so a test sees the routes as the analyzer gives them once it runs that step:
+ * the files are read once to get their outlines, `finish` places the routes of the routes files, and the request is analyzed again with those outlines.
+ */
+async function analyzeFinished(files: readonly PhpFile[], extra: Record<string, unknown>): Promise<PhpAnalysis> {
   const runtime = await sharedRuntime();
   const line = requestLine("t", "php", files, extra);
-  const request = validateRequest(parseRequestLine(Buffer.from(line, "utf8")), "php", true);
-  return analyzeRequest(request, {
-    support: PHP_SUPPORT,
-    runtime,
-    limits: DEFAULT_LIMITS,
-    analyzerVersion: ANALYZER_VERSION,
-    maxResponseBytes: DEFAULT_LIMITS.maxResponseBytes,
-    log: () => undefined,
+  const run = (support: LanguageSupport): BuiltResponse =>
+    analyzeRequest(validateRequest(parseRequestLine(Buffer.from(line, "utf8")), "php", true), {
+      support,
+      runtime,
+      limits: DEFAULT_LIMITS,
+      analyzerVersion: ANALYZER_VERSION,
+      maxResponseBytes: DEFAULT_LIMITS.maxResponseBytes,
+      log: () => undefined,
+    });
+  const outlines: OutlineFile[] = [];
+  const first = run({
+    ...PHP_SUPPORT,
+    outline: (root, file, limits) => {
+      const unreadBefore = scanLedger.unreadScans;
+      const outline = PHP_SUPPORT.outline(root, file, limits);
+      // The analyzer marks a file with a part that was not read before it keeps the outline.
+      const unread = scanLedger.unreadScans !== unreadBefore || limits.outcome.depthExceeded || limits.outcome.workExceeded;
+      outlines.push(unread ? markUnreadable(outline) : outline);
+      return outline;
+    },
   });
+  const finished = PHP_SUPPORT.finish(outlines);
+  if (finished === outlines) return { response: first, outlines };
+  const byPath = new Map(finished.map((outline) => [outline.path, outline] as const));
+  const response = run({ ...PHP_SUPPORT, outline: (root, file, limits) => byPath.get(file.path) ?? PHP_SUPPORT.outline(root, file, limits) });
+  return { response, outlines: finished };
+}
+
+/** Analyzes `files` with the PHP support in this process, with the `finish` step of the support applied (see `analyzeFinished`). */
+export async function analyzePhp(files: readonly PhpFile[], extra: Record<string, unknown> = {}): Promise<BuiltResponse> {
+  return (await analyzeFinished(files, extra)).response;
+}
+
+/** Analyzes `files` like `analyzePhp` and keeps the outlines, so a test can read the classification of each route and test that the worker extracted. */
+export async function analyzePhpWithOutlines(files: readonly PhpFile[]): Promise<PhpAnalysis> {
+  return analyzeFinished(files, {});
 }
 
 /** Analyzes one file named `file.php` (or `name`). */
@@ -86,6 +126,15 @@ export function runProductionWorker(files: readonly PhpFile[], timeoutMs = 120_0
     timeoutMs,
   });
 }
+
+/**
+ * The bootstrap of a stock Laravel application: it loads `routes/web.php` and gives it no prefix. A routes file is read together with the code that loads it, so a request that holds
+ * routes files and no loader reads `routes/web.php` as the stock loader would, but not for sure; a test of the routes of a file adds this file to its request.
+ */
+export const STOCK_LOADER: PhpFile = {
+  path: "bootstrap/app.php",
+  content: "<?php\n\nuse Illuminate\\Foundation\\Application;\n\nreturn Application::configure(basePath: dirname(__DIR__))\n    ->withRouting(web: __DIR__.'/../routes/web.php')\n    ->create();\n",
+};
 
 /** Every file under `tests/fixtures/php/<name>` (POSIX paths relative to that directory), in path order. */
 export function loadFixture(name: string): PhpFile[] {

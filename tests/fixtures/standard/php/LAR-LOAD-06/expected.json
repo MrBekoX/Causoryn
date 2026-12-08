@@ -1,0 +1,13 @@
+{
+  "rule": "Laravel 10 style: App\\Providers\\RouteServiceProvider::boot() loads routes/api.php inside Route::prefix(\"api\")->middleware(\"api\")->group(base_path(\"routes/api.php\")); the provider is registered in bootstrap/providers.php.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Support/Providers/RouteServiceProvider.php::routes(), loadRoutes(); laravel/docs 10.x/11.x upgrade notes; skeleton laravel/laravel v10.x app/Providers/RouteServiceProvider.php",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /api/users -> App\\Http\\Controllers\\UserController::index",
+    "GET /home -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "rule": "prefix() after a verb is put in front of the path of the route (including a group prefix).",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Route.php::prefix(): `$uri = rtrim($prefix, \"/\").\"/\".ltrim($this->uri, \"/\")`",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /api/users -> App\\Http\\Controllers\\UserController::index",
+    "GET /api/v1/posts -> App\\Http\\Controllers\\PostController::index"
+  ]
+}

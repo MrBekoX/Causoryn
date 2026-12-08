@@ -1,0 +1,12 @@
+{
+  "rule": "The @dataProvider doc-comment annotation (9 to 11; removed in 12) names a provider; the provider is not a test (name without test prefix).",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); phpunit-documentation-english 11.5 src/annotations.rst (@dataProvider); absent in 12.5; verified with the oracle",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "outside",
+  "tests": []
+}

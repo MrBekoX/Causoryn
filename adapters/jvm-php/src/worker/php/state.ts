@@ -4,8 +4,9 @@
  * read and extend it. Nothing here refers to the parse tree after the walk ends.
  */
 import { CyclomaticCounter } from "../common/complexity.js";
-import type { CallSite, HeritageDecl, ImportDecl, RouteDecl, SourceFile, SymbolDecl, TestDecl } from "../types.js";
+import type { CallSite, HeritageDecl, ImportDecl, RouteDecl, SourceFile, SymbolDecl, TestDecl, TreeNodeLike } from "../types.js";
 import { PHP_DECISIONS } from "./complexity.js";
+import type { LoadSite, RouteExtras } from "./route-loads.js";
 
 /** Most call sites of one function that call the same target in the same form; more of them add no information. */
 export const MAX_REPEATED_CALLS = 64;
@@ -19,27 +20,13 @@ export interface LeaveEntry {
   readonly run: () => void;
 }
 
-/** A PHPUnit test candidate of a class, decided when the class is left. */
-export interface TestCandidate {
-  readonly decl: TestDecl;
-  /** True when the method carries an explicit marker (attribute or docblock), not only the name prefix. */
-  readonly explicit: boolean;
-}
-
 /** The class-like declaration (or anonymous class) the walk is currently inside. */
 export interface ClassFrame {
   readonly qualifiedName: string;
   readonly kind: "class" | "interface" | "trait" | "enum" | "anonymous";
   /** True for a concrete class with an `extends` clause: only such a class can reach a test base. */
   readonly hasBase: boolean;
-  /** Symfony class-level route path (`""` when there is none); `null` when it is not a literal. */
-  readonly routePrefix: string | null;
-  /** Symfony class-level verbs (`methods:` of the first `Route` attribute of the class); a method route has them too. */
-  readonly routeVerbs?: { readonly verbs: readonly string[]; readonly read: boolean };
-  /** True for an abstract class: Symfony registers the routes of its methods for each concrete subclass, never for the class itself. */
-  readonly isAbstract?: boolean;
-  readonly providers: Set<string>;
-  readonly candidates: TestCandidate[];
+  readonly candidates: TestDecl[];
   /** For an anonymous class: the supertypes it names (`extends`, `implements`), as written. */
   readonly bases?: readonly string[];
 }
@@ -59,11 +46,8 @@ export interface TypeScope {
   readonly barrier: boolean;
 }
 
-/** What the member calls above a route verb change: the prefixes they add (outermost first), and whether one of them is not read. */
-export interface AboveVerb {
-  readonly prefixes: string[];
-  unknown: boolean;
-}
+/** How sure the reader is that a route statement runs where it is written: a statement of the file or of a route group closure (`stmt`), one under a condition or in a loop (`conditional`), or one in a function or closure that no group runs (`unknown`). */
+export type RouteContext = "stmt" | "conditional" | "unknown";
 
 /** One `Route::...->group(...)` level. */
 export interface RouteGroup {
@@ -71,8 +55,63 @@ export interface RouteGroup {
   readonly prefix: string;
   /** True when a prefix of the group is not a string literal: the routes inside cannot be placed. */
   readonly unknownPrefix: boolean;
-  /** Controller type named by `Route::controller(X::class)`, as written. */
+  /** Controller class (no leading backslash) named by `Route::controller(X::class)` or the `controller` key of the group array. */
   readonly controller?: string;
+  /** Namespace of the group (`Route::namespace('A')`, the `namespace` key): the class of a string handler is looked up in it. */
+  readonly namespace?: string;
+  /** True when a namespace of the group stack was written with a leading backslash: it does not go behind the namespace of a loader. */
+  readonly namespaceAbsolute: boolean;
+  /** True when the `controller` or `namespace` of the group is not a literal: a string handler inside cannot be placed. */
+  readonly handlerUnknown: boolean;
+  /** Start of the closure argument that holds the routes of the group: the statements directly in its body are the routes of the group. */
+  readonly closureAt?: number;
+  /** Where the group call itself stands (a group inside a condition holds routes that exist under that condition). */
+  readonly context: RouteContext;
+  /** How the router of the group was identified (the facade, or the parameter of the enclosing group closure). */
+  readonly classification: "verified" | "heuristic";
+  /** The name of the first parameter of the group closure (`$router`): the router that Laravel passes to it. */
+  readonly routerVar?: string;
+  /** True when a group of the stack sets a domain: a route of it may be registered twice under another domain. */
+  readonly domain: boolean;
+}
+
+/** What the registrar calls below the verb or the group of a chain set (`Route::prefix('a')->controller(X::class)->get(...)`). */
+export interface Registrar {
+  /** The last `prefix` (a registrar attribute set twice keeps the last value). */
+  prefix: string | undefined;
+  controller: string | undefined;
+  namespace: string | undefined;
+  /** True when a call below the terminal may change the path or the verb and is not read (a macro, a name that is not an attribute, a prefix that is not a literal). */
+  unknown: boolean;
+  /** True when `controller` or `namespace` was written with a value that is not read. */
+  handlerUnknown: boolean;
+  domain: boolean;
+}
+
+/** The read of one call chain that ends in a route verb, a group or a resource call. */
+export interface ChainPlan {
+  /** The call that registers the route or opens the group (`get`, `group`, `resource`, ...). */
+  readonly terminal: TreeNodeLike;
+  /** Its method name, lower-cased. */
+  readonly name: string;
+  readonly classification: "verified" | "heuristic";
+  readonly registrar: Registrar;
+  /** Member calls above the terminal, closest first (`->name('x')`, `->prefix('p')`, `->only([...])`). */
+  readonly above: readonly TreeNodeLike[];
+  readonly context: RouteContext;
+  /** The walk depth of the top call of the chain: the statement that holds it ends one level above. */
+  readonly depth: number;
+  /** True when the receiver of the chain is not the router (a group closure with an unknown prefix). */
+  readonly foreign: boolean;
+  /** True when the terminal is the first call of the chain (`Route::group([...], fn)`, `Route::get(...)`): no registrar call comes before it. */
+  readonly bare: boolean;
+}
+
+/** A `describe` closure of a Pest file the walk is inside: its description is in front of the description of the tests in it. */
+export interface PestScope {
+  readonly closureAt: number;
+  readonly label: string | undefined;
+  readonly sure: boolean;
 }
 
 /** A `$this->property->method()` call whose receiver type is looked up after the class is complete. */
@@ -95,6 +134,16 @@ export interface PhpState {
   readonly callCounts: Map<string, number>;
   readonly tests: TestDecl[];
   readonly routes: RouteDecl[];
+  /** What a loader needs of each Laravel route of the file to place it under another prefix and namespace (`route-loads.ts`). */
+  readonly extras: RouteExtras[];
+  /** The files this file loads (`->group(<path>)`, `require`, `withRouting`) and the position of each. */
+  readonly loads: LoadSite[];
+  /** Starts of the closures that run where a routes file runs (`then:` of `withRouting`, the closure of `$this->routes(...)`): a statement directly in them is a statement of a routes file. */
+  readonly rootClosures: Set<number>;
+  /** True when the file holds code that loads routes files: `withRouting(...)`, `$this->routes(...)` or a load. */
+  loader: boolean;
+  /** The Laravel routes that were registered under a domain: a later route with the same verb and path may then be another route. */
+  readonly domainRoutes: Set<RouteDecl>;
   readonly warnings: string[];
   /** The namespace of the first `namespace` declaration; absent when the file has none. */
   fileNamespace: string | undefined;
@@ -102,15 +151,19 @@ export interface PhpState {
   namespace: string;
   /** The number of `namespace` declarations seen so far: the ordinal of the block the walk is in (0 before the first one). */
   block: number;
-  /** Local name -> imported class-like name (functions and constants are not in this map). */
+  /** Local name (lower-cased: class names and aliases are not case-sensitive) -> imported class-like name (functions and constants are not in this map). */
   readonly uses: Map<string, string>;
   readonly classes: ClassFrame[];
   /** Qualified names of the enclosing function and method symbols; the last one owns calls. */
   readonly callers: string[];
   readonly scopes: TypeScope[];
   readonly groups: RouteGroup[];
-  /** Modifiers written above a route verb (`Route::get(...)->prefix('api')`), by the verb call they apply to: they are read before the verb call is, because the outer call is entered first. */
-  readonly aboveVerbs: Map<string, AboveVerb>;
+  /** The `describe` closures of a Pest file that the walk is inside, innermost last. */
+  readonly pestScopes: PestScope[];
+  /** The read of a route call chain, by the range of its terminal call: the chain is read once, from its top (the outer call is entered first). */
+  readonly plans: Map<string, ChainPlan>;
+  /** Starts of the closures the walk is inside, innermost last (a route group closure is found among them). */
+  readonly closureStarts: number[];
   readonly leaves: LeaveEntry[];
   /** Class qualified name -> property name -> declared class type. */
   readonly propertyTypes: Map<string, Map<string, string>>;
@@ -134,6 +187,8 @@ export interface PhpState {
   bodyCount: number;
   /** True once a file-level `__halt_compiler()` was read: the rest of the file is data (PHP manual, `__halt_compiler`), and the walk skips every later node. */
   halted: boolean;
+  /** True once a class declaration was entered: the first class of a file is the one the Symfony file loader reads. */
+  classSeen: boolean;
   warningsCut: boolean;
   /** True when a `use` declaration of the file could not be read: a name the file writes may be bound by it (see `OutlineFile.unreadableImport`). */
   unreadableImport: boolean;
@@ -151,6 +206,11 @@ export function createState(file: SourceFile): PhpState {
     callCounts: new Map(),
     tests: [],
     routes: [],
+    extras: [],
+    loads: [],
+    rootClosures: new Set(),
+    loader: false,
+    domainRoutes: new Set(),
     warnings: [],
     fileNamespace: undefined,
     namespace: "",
@@ -160,7 +220,9 @@ export function createState(file: SourceFile): PhpState {
     callers: [],
     scopes: [],
     groups: [],
-    aboveVerbs: new Map(),
+    pestScopes: [],
+    plans: new Map(),
+    closureStarts: [],
     leaves: [],
     propertyTypes: new Map(),
     propertyFixes: [],
@@ -174,6 +236,7 @@ export function createState(file: SourceFile): PhpState {
     kinds: [],
     bodyCount: 0,
     halted: false,
+    classSeen: false,
     warningsCut: false,
     unreadableImport: false,
   };

@@ -1,0 +1,13 @@
+{
+  "rule": "A class with __invoke and other routed methods: the class-level attribute is the prefix, __invoke is not routed.",
+  "source": "symfony/routing v8.2.0 (v7.4.24, v6.4.51) Loader/AttributeClassLoader.php::load() (the __invoke fallback only when the collection is empty)",
+  "oracle": [
+    "symfony/routing v8.2.0 + framework-bundle v8.2.0 (run on php 8.3 with --ignore-platform-req=php: 8.2 asks for php>=8.4.1)",
+    "symfony/routing v7.4.24 + framework-bundle v7.4.24",
+    "symfony/routing v6.4.51 + framework-bundle v6.4.51"
+  ],
+  "model": "positive",
+  "routes": [
+    "ANY /mixed/list -> App\\Controller\\MixedController::list"
+  ]
+}

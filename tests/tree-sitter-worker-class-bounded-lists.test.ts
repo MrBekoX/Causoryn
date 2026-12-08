@@ -122,11 +122,11 @@ describe("PHP: a doc comment longer than the one that is read may hold `@test`: 
 describe("PHP Route chain: a chain longer than the links that are followed is a route that was not read, said with a warning, never silently absent", () => {
   const ROUTES = (modifiers: number): string => {
     const chain = Array.from({ length: modifiers }, (_unused, at) => `->prefix('m${String(at)}')`).join("");
-    return `<?php\nnamespace App\\Providers;\nuse Illuminate\\Support\\Facades\\Route;\nclass P {\n  public function boot() {\n    Route::prefix('a')${chain}->get('/users', [\\App\\Http\\Ctl::class, 'index']);\n  }\n}\n`;
+    return `<?php\nuse Illuminate\\Support\\Facades\\Route;\nRoute::prefix('a')${chain}->get('/users', [\\App\\Http\\Ctl::class, 'index']);\n`;
   };
   const CTL = "<?php\nnamespace App\\Http;\nclass Ctl {\n  public function index() {}\n}\n";
   const run = async (modifiers: number): Promise<{ routes: string[]; warnings: string[] }> => {
-    const response = await analyzePhp([{ path: "P.php", content: ROUTES(modifiers) }, { path: "Ctl.php", content: CTL }]);
+    const response = await analyzePhp([{ path: "routes/web.php", content: ROUTES(modifiers) }, { path: "Ctl.php", content: CTL }]);
     return { routes: names(response, "Endpoint"), warnings: response.warnings.filter((warning) => warning.includes("route")) };
   };
 

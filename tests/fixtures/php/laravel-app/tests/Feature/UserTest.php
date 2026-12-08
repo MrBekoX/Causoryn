@@ -34,12 +34,12 @@ final class UserTest extends TestCase
         Calculator::zero();
     }
 
-    #[DataProvider('testPairs')]
+    #[DataProvider('pairs')]
     public function testUsesProvider(int $left): void
     {
     }
 
-    public static function testPairs(): array
+    public static function pairs(): array
     {
         return [[1]];
     }
@@ -52,7 +52,7 @@ final class UserTest extends TestCase
     {
     }
 
-    public static function testStaticIsNotATest(): void
+    public static function testStaticIsATest(): void
     {
     }
 

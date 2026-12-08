@@ -12,6 +12,7 @@ import { BUDGET_DIAGNOSTIC } from "../adapters/jvm-php/src/worker/common/work-bu
 import { MAX_CYCLOMATIC, MAX_WALK_DEPTH } from "../adapters/jvm-php/src/worker/limits.js";
 import { NESTING_SHAPES, nestedSource, singleLineComment, singleLineExpression, smallSource } from "./fixtures/tree-sitter/hostile-corpus.js";
 import { buildGolden } from "./fixtures/php/golden.js";
+import { analyzePhp } from "./fixtures/php/harness.js";
 import { phpClassChain, phpEveryTraitDeclares, phpNestedAnonymous, phpTraitChain, phpTraitGraph } from "./fixtures/tree-sitter/budget-shapes.js";
 import { expectAnswered, runShape } from "./fixtures/tree-sitter/shape-run.js";
 import { WORKER_DIST_DIR, requestLine, runWorkerProcess } from "./helpers/tree-sitter-worker-process.js";
@@ -220,15 +221,17 @@ describe("php golden workload (1 MB)", () => {
     expect(response.diagnostics).toEqual([]);
     expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(450);
+    // Each file is read on its own here, so the `routes/web<N>.php` files, which the loader of the workload (`bootstrap/app.php`) loads, have no known prefix and are not emitted: the
+    // 280 routes of these files are placed by the step that joins the files (see the next test).
     expect(nodeKinds).toEqual({
       Class: 658,
-      Endpoint: 561,
-      File: 291,
+      Endpoint: 282,
+      File: 292,
       Function: 94,
       Interface: 188,
       Method: 2444,
       Test: 658,
-      UnknownExternal: 14,
+      UnknownExternal: 15,
     });
     expect(edgeKinds).toEqual({
       "CALLS heuristic": 2256,
@@ -237,13 +240,24 @@ describe("php golden workload (1 MB)", () => {
       "CONTAINS verified": 4042,
       "IMPLEMENTS heuristic": 94,
       "IMPLEMENTS verified": 188,
-      "IMPORTS heuristic": 385,
+      "IMPORTS heuristic": 386,
       "IMPORTS verified": 277,
       "INHERITS heuristic": 94,
       "INHERITS verified": 94,
-      "ROUTES_TO verified": 462,
+      "ROUTES_TO verified": 282,
       "TESTS verified": 1786,
     });
+  }, 180_000);
+});
+
+describe("php golden workload (1 MB): the routes files are placed by the loader", () => {
+  it("emits the routes of the files that the bootstrap loads, verified, once the step that joins the files has run", async () => {
+    const response = await analyzePhp(buildGolden(1_000_000));
+    const nodeKinds = countBy(response.nodes, (node) => node.kind);
+    const edgeKinds = countBy(response.edges, (edge) => `${edge.kind} ${edge.resolution}`);
+    expect(nodeKinds).toEqual({ Class: 658, Endpoint: 561, File: 292, Function: 94, Interface: 188, Method: 2444, Test: 658, UnknownExternal: 15 });
+    expect(edgeKinds["ROUTES_TO verified"]).toBe(462);
+    expect(edgeKinds["ROUTES_TO heuristic"]).toBeUndefined();
   }, 180_000);
 });
 

@@ -1,0 +1,12 @@
+{
+  "rule": "Route::group($attributes, fn) with the attributes array in a variable has the prefix of that array.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::group(array $attributes, $routes)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /shop/cart -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

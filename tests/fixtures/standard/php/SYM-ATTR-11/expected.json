@@ -1,0 +1,14 @@
+{
+  "rule": "methods may name the Request::METHOD_* constants (class constants are evaluated by PHP).",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Language reference > Attributes (arguments are constant expressions); symfony/symfony-docs 7.4 routing.rst \"Matching HTTP Methods\"",
+  "oracle": [
+    "symfony/routing v7.4.24 + framework-bundle v7.4.24",
+    "symfony/routing v6.4.51 + framework-bundle v6.4.51"
+  ],
+  "model": "outside",
+  "routes": [
+    "POST /a -> App\\Controller\\ConstController::a",
+    "GET /b -> App\\Controller\\ConstController::b",
+    "PUT /b -> App\\Controller\\ConstController::b"
+  ]
+}

@@ -6,7 +6,7 @@
 import { isExtraType, scanLedger } from "../extras.js";
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
 import type { PhpState } from "./state.js";
-import { eachChild, lastSegment, nameOf } from "./syntax.js";
+import { asciiLower, eachChild, lastSegment, nameOf } from "./syntax.js";
 
 const MAX_ATTRIBUTES = 32;
 const MAX_ARGUMENTS = 16;
@@ -103,31 +103,49 @@ export interface ResolvedName {
   readonly proven: boolean;
 }
 
-/** Resolves a name written in this file through its `use` imports and its namespace. */
+/**
+ * Resolves a name written in this file through its `use` imports and its namespace (PHP manual, Namespaces, Name resolution rules). The first segment of a name is looked up
+ * among the imports without regard to case (class names and aliases are not case-sensitive); an import wins over a class of the namespace that has the same name.
+ */
 export function resolveWritten(state: PhpState, written: string): ResolvedName {
   if (written.startsWith("\\")) return { qualified: written.slice(1), proven: true };
   const head = written.split("\\", 1)[0] ?? written;
-  const imported = state.uses.get(head);
+  const imported = state.uses.get(asciiLower(head));
   if (imported !== undefined) return { qualified: `${imported}${written.slice(head.length)}`, proven: true };
   return { qualified: state.namespace === "" ? written : `${state.namespace}\\${written}`, proven: false };
 }
 
+/** True when `name` is one of `expected` (class names are compared without regard to ASCII case, as PHP does). */
+export function isOneOf(name: string, expected: readonly string[]): boolean {
+  const folded = asciiLower(name);
+  return expected.some((candidate) => asciiLower(candidate) === folded);
+}
+
+/** What `identify` accepts besides a proven name. */
+export interface IdentifyOptions {
+  /** True when the framework registers a global alias for the class (the Laravel `Route` alias): an unqualified name of a file without a namespace may then be the class. */
+  readonly globalAlias?: boolean;
+}
+
 /**
- * How well `written` is known to be the class `expected`: `verified` when the name resolves to it by the rules of PHP, `heuristic` when only an unqualified name matches, `undefined`
- * when it is something else. The manual (Namespaces, Name resolution rules) resolves a written name like this:
+ * How well `written` is known to be the class `expected`: `verified` when the name resolves to it by the rules of PHP, `heuristic` when only an alias or an import the reader could not
+ * read may make it so, `undefined` when it is something else. The manual (Namespaces, Name resolution rules) resolves a written name like this:
  * - a name with a leading backslash is absolute, and an import of its first segment replaces that segment (`resolveWritten`, `proven`);
  * - any other name is prefixed with the namespace of the file, so a qualified name written in a namespaced file is `Namespace\written`, never `written`: it is the expected class only
  *   when the namespace itself supplies the prefix, and in a file without a namespace `Namespace` is empty, so the written name is the answer;
- * - an unqualified name that no import binds is only a simple name: it may be the expected class when an alias outside the request says so, which the worker cannot see.
+ * - an unqualified name that no import binds is `Namespace\name`, a class that is not the expected one (`#[Route]` and `#[Test]` without an import are no attributes of the frameworks).
+ *   The two exceptions are a file with a `use` the reader could not read, which may bind the name, and a global alias (`options.globalAlias`) in a file without a namespace.
  */
 export function identify(
   state: PhpState,
   written: string,
   expected: readonly string[],
+  options: IdentifyOptions = {},
 ): "verified" | "heuristic" | undefined {
   const resolved = resolveWritten(state, written);
-  if (resolved.proven || written.includes("\\")) return expected.includes(resolved.qualified) ? "verified" : undefined;
-  if (expected.includes(resolved.qualified)) return "verified";
-  const simple = lastSegment(written);
-  return expected.some((name) => lastSegment(name) === simple) ? "heuristic" : undefined;
+  if (resolved.proven || written.includes("\\")) return isOneOf(resolved.qualified, expected) ? "verified" : undefined;
+  if (isOneOf(resolved.qualified, expected)) return "verified";
+  const simple = asciiLower(lastSegment(written));
+  if (!expected.some((name) => asciiLower(lastSegment(name)) === simple)) return undefined;
+  return state.unreadableImport || (options.globalAlias === true && state.namespace === "") ? "heuristic" : undefined;
 }

@@ -15,20 +15,20 @@
  */
 import { describe, expect, it } from "vitest";
 import { afterAll } from "vitest";
-import { analyzePhp, edgeLines, names } from "./fixtures/php/harness.js";
+import { analyzePhp, edgeLines, names, STOCK_LOADER } from "./fixtures/php/harness.js";
 import { KotlinSession, edgeLines as kotlinEdges, names as kotlinNames } from "./fixtures/kotlin/session.js";
 import { analyzeJava, edgeLines as javaEdges, names as javaNames } from "./fixtures/java/harness.js";
 
-const php = (files: Record<string, string>) => analyzePhp(Object.entries(files).map(([path, content]) => ({ path, content })));
+const php = (files: Record<string, string>) => analyzePhp([...Object.entries(files).map(([path, content]) => ({ path, content })), ...(files["routes/web.php"] === undefined ? [] : [STOCK_LOADER])]);
 const CTL = "<?php\nnamespace App\\Http;\nclass Ctl {\n  public function index() {}\n}\n";
-const PROVIDER = (group: string): string =>
-  `<?php\nnamespace App\\Providers;\nuse Illuminate\\Support\\Facades\\Route;\nclass P {\n  public function boot() {\n    ${group}\n  }\n}\n`;
+/** A routes file: the route statements stand in the file itself (a route statement in a method body is not read as a route of the file). */
+const ROUTES_FILE = (group: string): string => `<?php\nuse Illuminate\\Support\\Facades\\Route;\n${group}\n`;
 const GROUP = (first: string): string => `Route::group(${first}, function () { Route::get('/users', [\\App\\Http\\Ctl::class, 'index']); });`;
 const flood = (count: number, piece = "/* c */"): string => piece.repeat(count);
 
 describe("PHP Route::group: the prefix of a group array that was not read completely is unknown", () => {
   const routes = async (first: string): Promise<{ endpoints: string[]; edges: string[]; warned: boolean }> => {
-    const response = await php({ "Ctl.php": CTL, "P.php": PROVIDER(GROUP(first)) });
+    const response = await php({ "Ctl.php": CTL, "routes/web.php": ROUTES_FILE(GROUP(first)) });
     return { endpoints: names(response, "Endpoint"), edges: edgeLines(response, "ROUTES_TO"), warned: response.warnings.some((warning) => warning.includes("prefix")) };
   };
   const skipped = { endpoints: [], edges: [], warned: true };
@@ -77,7 +77,7 @@ describe("PHP Route::group: the prefix of a group array that was not read comple
   it("a nested group inside a group of unknown prefix stays unknown, and a group after it is read on its own", async () => {
     const response = await php({
       "Ctl.php": CTL,
-      "P.php": PROVIDER(
+      "routes/web.php": ROUTES_FILE(
         "Route::group($cfg, function () { Route::group(['prefix' => 'inner'], function () { Route::get('/deep', [\\App\\Http\\Ctl::class, 'index']); }); });\n    Route::group(['prefix' => 'ok'], function () { Route::get('/fine', [\\App\\Http\\Ctl::class, 'index']); });",
       ),
     });

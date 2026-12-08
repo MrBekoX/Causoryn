@@ -1,0 +1,15 @@
+{
+  "rule": "A test method may carry other attributes (#[Group], #[CoversClass], #[DataProvider], #[Depends]) next to #[Test] or its test* name.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); src/Metadata/Api; sebastianbergmann/phpunit-documentation-english 12.5 src/attributes.rst",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\MetaTest :: testFirst",
+    "Tests\\Unit\\MetaTest :: testSecond"
+  ]
+}

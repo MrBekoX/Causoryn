@@ -1,0 +1,15 @@
+{
+  "rule": "The env argument limits a route to some kernel environments (7.1+; here the oracle runs the dev environment; prod would drop it).",
+  "source": "symfony/routing v8.2.0 (v7.4.24, v6.4.51) Loader/AttributeClassLoader.php::addRoute(): `if ($attr->envs && !in_array($this->env, $attr->envs, true)) return;`",
+  "oracle": [
+    "symfony/routing v8.2.0 + framework-bundle v8.2.0 (run on php 8.3 with --ignore-platform-req=php: 8.2 asks for php>=8.4.1)",
+    "symfony/routing v7.4.24 + framework-bundle v7.4.24",
+    "symfony/routing v6.4.51 + framework-bundle v6.4.51",
+    "symfony/routing v8.2.0, kernel environment prod"
+  ],
+  "model": "outside",
+  "routes": [
+    "ANY /_debug -> App\\Controller\\DebugController::a",
+    "ANY /_always -> App\\Controller\\DebugController::b"
+  ]
+}

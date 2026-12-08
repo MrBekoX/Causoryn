@@ -415,16 +415,16 @@ describe("php: PHPUnit tests (Test and TESTS)", () => {
       "Tests\\Feature\\UserTest.legacyMarked",
       "Tests\\Feature\\UserTest.subtracts",
       "Tests\\Feature\\UserTest.testAdds",
+      "Tests\\Feature\\UserTest.testStaticIsATest",
       "Tests\\Feature\\UserTest.testUsesProvider",
     ]);
     expect(names(response, "Method")).toEqual(
       expect.arrayContaining([
         "Tests\\Feature\\UserTest.setUp",
-        "Tests\\Feature\\UserTest.testPairs",
+        "Tests\\Feature\\UserTest.pairs",
         "Tests\\Feature\\UserTest.helperIsNotATest",
         "Tests\\Feature\\UserTest.testPrivateIsNotATest",
-        "Tests\\Feature\\UserTest.testStaticIsNotATest",
-        "Tests\\Feature\\UserTest.itWithoutMarker",
+                "Tests\\Feature\\UserTest.itWithoutMarker",
         "Tests\\Unit\\PlainTest.testLooksLikeATestButHasNoTestBase",
         "Tests\\Unit\\UnknownBaseTest.testNotRecognized",
       ]),
@@ -460,20 +460,12 @@ describe("php: PHPUnit tests (Test and TESTS)", () => {
     expect(node(response, "Method", "DTest.testD")).toBeDefined();
   });
 
-  it("treats #[Test] without an import of the attribute as heuristic", async () => {
+  it("does not take #[Test] without an import of the attribute for PHPUnit's attribute: it names the class Test of the namespace of the file", async () => {
     const response = await analyzePhp([
-      { path: "t.php", content: "<?php\nuse PHPUnit\\Framework\\TestCase;\nclass T extends TestCase {\n  #[Test] public function works() { helper(); }\n}\nfunction helper() {}\n" },
+      { path: "t.php", content: "<?php\nuse PHPUnit\\Framework\\TestCase;\nclass T extends TestCase {\n  #[Test] public function works() { helper(); }\n  public function testRuns() { helper(); }\n}\nfunction helper() {}\n" },
     ]);
-    expect(names(response, "Test")).toEqual(sorted(["T.works"]));
-    expect(edgeLines(response, "TESTS")).toEqual(["T.works -> helper heuristic"]);
-    const withTarget = await analyzePhp([
-      {
-        path: "t.php",
-        content:
-          "<?php\nuse PHPUnit\\Framework\\TestCase;\nclass T extends TestCase {\n  #[Test] public function works() { Sut::run(); }\n}\nclass Sut { public static function run() {} }\n",
-      },
-    ]);
-    expect(edgeLines(withTarget, "TESTS")).toEqual(["T.works -> Sut.run heuristic"]);
+    expect(names(response, "Test")).toEqual(sorted(["T.testRuns"]));
+    expect(edgeLines(response, "TESTS")).toEqual(["T.testRuns -> helper verified"]);
   });
 
   it("does not take @testWith or a docblock without @test as a marker", async () => {
@@ -593,7 +585,6 @@ describe("php: Symfony #[Route]", () => {
       "ANY /blog/show/{id}",
       "GET /blog/",
       "GET /blog/new",
-      "GET /legacy/list",
       "POST /blog/new",
     ]);
   });
@@ -608,7 +599,6 @@ describe("php: Symfony #[Route]", () => {
       "ANY /blog/show/{id} -> App\\Controller\\BlogController.show verified",
       "GET /blog/ -> App\\Controller\\BlogController.index verified",
       "GET /blog/new -> App\\Controller\\BlogController.new verified",
-      "GET /legacy/list -> App\\Controller\\NoImportController.list heuristic",
       "POST /blog/new -> App\\Controller\\BlogController.new verified",
     ]);
   });
@@ -739,9 +729,13 @@ describe("php: determinism and declared capability", () => {
       "laravel-facades-other-than-route",
       "route-files-built-by-loops",
       "route-groups-loaded-from-other-files",
-      "laravel-route-match-view-redirect-and-fallback",
-      "route-resource-and-api-resource",
-      "pest-tests",
+      "laravel-route-singleton-resources",
+      "laravel-routes-files-loaded-by-bootstrap-provider-or-group",
+      "symfony-routes-inherited-from-parents-and-traits",
+      "symfony-route-attribute-subclasses",
+      "symfony-route-paths-from-constants",
+      "phpunit-tests-inherited-from-parents-and-traits",
+      "pest-test-bodies-and-datasets",
       "qualified-function-calls",
       "calls-outside-function-and-method-bodies",
       "local-variable-type-inference",

@@ -1,0 +1,10 @@
+{
+  "rule": "Route::controller(X::class)->get(uri, \"method\") (a controller attribute without a group) is invalid: Laravel throws UnexpectedValueException (Invalid route action: [index]) and registers no route.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteRegistrar.php::registerRoute(), compileAction()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "negative",
+  "routes": []
+}

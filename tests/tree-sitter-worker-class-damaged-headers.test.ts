@@ -243,10 +243,16 @@ const POSITIONAL: Readonly<Record<string, { readonly reads: number; readonly why
   "kotlin/declarations.ts": { reads: 1, why: "the callee of the initializer's call_expression is its first child by the grammar" },
   "kotlin/outline.ts": { reads: 10, why: "the context(...) detection: every read checks the type of the child, a leading `modifiers` child (annotations) is skipped by index (isContextCall) or followed (annotatedContext), and the parts of an infix expression are checked by type" },
   "php/imports.ts": { reads: 4, why: "the operands of a constant expression (a parenthesized expression, an argument, a concatenation): an expression has no attribute or modifier child" },
+  "php/laravel-boot.ts": { reads: 2, why: "the elements of the literal list of files of `withRouting(web: [...])`: an element has exactly one child (the count is checked) and its type is checked; the list is only read when every element is a path expression" },
   "php/params.ts": { reads: 2, why: "the first named child of an optional_type or a union member is the type: the `?` is an anonymous token and a type has no attribute" },
-  "php/routes.ts": { reads: 11, why: "the elements of an array literal and the two named children of `A::class`: an element is key and value in this order (the name field tells a named argument), tested with every shape in tree-sitter-worker-class-bounded-reads" },
-  "php/symfony.ts": { reads: 2, why: "the key and the value of an array element of the verbs list: read by `codeChild`, the shapes are tested in tree-sitter-worker-class-bounded-reads" },
-  "php/tests.ts": { reads: 1, why: "the first named child of the first argument of an attribute (`Foo::class`): an argument has no attribute child" },
+  "php/pest.ts": { reads: 2, why: "the arguments of a `test`, `it` or `describe` call: an argument is a name (when named) and a value, and the type of each is checked; a named argument ends the read" },
+  "php/route-args.ts": { reads: 8, why: "the arguments of a route call, the two named children of `A::class` and the elements of a literal array: each read checks the type of the child and the field `name` of an argument (a named argument is not read by position), tested with every shape in tree-sitter-worker-class-bounded-reads and tree-sitter-worker-standard-php" },
+  "php/route-handlers.ts": { reads: 4, why: "the two elements of `[X::class, 'method']`: an element is key and value in this order, an element with a key is not a handler, and the type of the owner is checked" },
+  "php/route-load-sites.ts": { reads: 1, why: "the operand of a `require` or `include`: the expression is the only child of the include node, an expression has no attribute or modifier child" },
+  "php/route-loads.ts": { reads: 1, why: "the inside of a parenthesized expression of a path: it has one child, an expression" },
+  "php/route-resources.ts": { reads: 6, why: "the key and the value of an element of the options array of a resource and of `resources([...])`: an element has exactly these two children (the count is checked) and the key is a literal" },
+  "php/routes.ts": { reads: 4, why: "the elements of the array of `Route::group([...], fn)`: an element is key and value in this order (the count is checked), a spread element has one child, tested with every shape in tree-sitter-worker-class-bounded-reads" },
+  "php/symfony.ts": { reads: 5, why: "the key and the value of an element of the verbs list and of a localized path array: an element has exactly these children (the count is checked) and the key is a literal" },
 };
 
 describe("every read of the three languages that takes a child by its position is listed with why it is safe", () => {

@@ -10,6 +10,7 @@
 import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
 import { headerDamaged } from "../common/damaged-headers.js";
+import { scanLedger } from "../extras.js";
 import { applyPropertyTypes, enterCall } from "./calls.js";
 import {
   enterAnonymousClass,
@@ -24,8 +25,12 @@ import {
   noteDamagedHeader,
 } from "./declarations.js";
 import { collectInclude, collectUse } from "./imports.js";
-import { enterRoute } from "./routes.js";
-import { createState, type PhpState } from "./state.js";
+import { finishRoutes } from "./loader-finish.js";
+import { enterPest } from "./pest.js";
+import { enterRequire } from "./route-load-sites.js";
+import { keepFacts } from "./route-loads.js";
+import { enterRoute, isLoadedRoutesFile, LOADED_FILE_WARNING, settleRoutes } from "./routes.js";
+import { createState, warn, type PhpState } from "./state.js";
 import { eachChild } from "./syntax.js";
 
 /** Node types whose children never contain code. The walk does not descend into them. */
@@ -153,6 +158,7 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
         state.halted = true;
         return false;
       }
+      enterPest(state, cursor, depth);
       enterCall(state, cursor);
       return true;
     case "object_creation_expression":
@@ -167,6 +173,7 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
   }
   if (INCLUDES.has(type)) {
     collectInclude(state, cursor);
+    enterRequire(state, cursor, depth);
     return false;
   }
   return !OPAQUE.has(type);
@@ -184,6 +191,7 @@ function runLeaves(state: PhpState, depth: number | undefined): void {
 
 function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): OutlineFile {
   const state = createState(file);
+  const unreadBefore = scanLedger.unreadScans;
   walkPreOrder(
     root,
     limits,
@@ -196,6 +204,19 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
   // A walk stopped by the work budget leaves nodes open: close them so the facts so far are consistent.
   runLeaves(state, undefined);
   applyPropertyTypes(state);
+  settleRoutes(state);
+  // What `finish` needs to place the routes of this file under the prefix of the code that loads it; without that step, a routes file other than `routes/web.php` has no known prefix.
+  if (state.extras.length > 0 || state.loads.length > 0 || state.loader) keepFacts(file.path, {
+      hash: file.hash,
+      extras: state.extras,
+      loads: state.loads,
+      loader: state.loader,
+      unreadable: scanLedger.unreadScans !== unreadBefore || limits.outcome.depthExceeded || limits.outcome.workExceeded,
+    });
+  if (isLoadedRoutesFile(file.path) && state.routes.length > 0) {
+    state.routes.length = 0;
+    warn(state, LOADED_FILE_WARNING);
+  }
   return {
     path: file.path,
     language: "php",
@@ -214,7 +235,7 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
   };
 }
 
-export const PHP_SUPPORT: LanguageSupport = {
+const PHP_BASE: LanguageSupport = {
   language: "php",
   analyzerId: "php-worker",
   grammarFile: "tree-sitter-php.wasm",
@@ -231,12 +252,22 @@ export const PHP_SUPPORT: LanguageSupport = {
     "laravel-facades-other-than-route",
     "route-files-built-by-loops",
     "route-groups-loaded-from-other-files",
-    "laravel-route-match-view-redirect-and-fallback",
-    "route-resource-and-api-resource",
-    "pest-tests",
+    "laravel-route-singleton-resources",
+    "laravel-routes-files-loaded-by-bootstrap-provider-or-group",
+    "symfony-routes-inherited-from-parents-and-traits",
+    "symfony-route-attribute-subclasses",
+    "symfony-route-paths-from-constants",
+    "phpunit-tests-inherited-from-parents-and-traits",
+    "pest-test-bodies-and-datasets",
     "qualified-function-calls",
     "calls-outside-function-and-method-bodies",
     "local-variable-type-inference",
   ],
   outline,
 };
+
+/**
+ * The PHP support. `finish` runs once every file of a request has been read and places the routes of the routes files (`loader-finish.ts`); an analyzer that does not call it keeps the
+ * routes each file read on its own.
+ */
+export const PHP_SUPPORT: LanguageSupport & { readonly finish: typeof finishRoutes } = { ...PHP_BASE, finish: finishRoutes };

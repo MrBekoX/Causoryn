@@ -16,7 +16,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { analyzeJava, edgeLines as javaEdges, names as javaNames } from "./fixtures/java/harness.js";
 import { KotlinSession, edgeLines as kotlinEdges, names as kotlinNames } from "./fixtures/kotlin/session.js";
-import { analyzePhp, edgeLines as phpEdges, names as phpNames } from "./fixtures/php/harness.js";
+import { analyzePhp, edgeLines as phpEdges, names as phpNames, STOCK_LOADER } from "./fixtures/php/harness.js";
 
 const kotlin = new KotlinSession();
 afterAll(async () => {
@@ -233,11 +233,13 @@ describe("PHP: a read cut by the attribute cap leaves the Symfony prefix unknown
   });
 
   it("a Laravel route in a PHP file that holds an unread part is not emitted", async () => {
-    const found = await php({
+    const files = {
       "routes/web.php": lines("<?php", "use Illuminate\\Support\\Facades\\Route;", "Route::get('/x', [\\App\\Ctl::class, 'index']);", tags(40), "class Z {}"),
       "Ctl.php": lines("<?php", "namespace App;", "class Ctl { public function index() {} }"),
-    });
-    expect(found.endpoints).toEqual([]);
+    };
+    expect((await php({ ...files, [STOCK_LOADER.path]: STOCK_LOADER.content })).endpoints).toEqual([]);
+    // Without the loader in the request the route is not sure either, and the part of the file that was not read keeps it out all the same.
+    expect((await php(files)).endpoints).toEqual([]);
   });
 
   it("a PHPUnit test of a file with an unread part is heuristic", async () => {

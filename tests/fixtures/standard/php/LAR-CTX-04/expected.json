@@ -1,0 +1,12 @@
+{
+  "rule": "A route in an if-branch is registered when the condition holds.",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Control structures > if",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /sure -> App\\Http\\Controllers\\UserController::show"
+  ]
+}

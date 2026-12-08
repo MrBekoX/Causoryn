@@ -1,0 +1,12 @@
+{
+  "rule": "A route object kept in a variable and changed later ($r = Route::get(...); $r->setUri(...)) is changed.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::addRoute() returns the Route object; Route.php::setUri()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /people -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

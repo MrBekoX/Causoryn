@@ -60,8 +60,14 @@ describe("PHP facade written as a qualified name: Namespace\\written unless an i
     expect(edgeLines(response, "ROUTES_TO")).toEqual(["GET /home -> App\\Controller\\Ctl.hello verified"]);
   });
 
-  it("an unqualified Route in a namespaced file without an import is only a simple name: heuristic, as before", async () => {
+  it("an unqualified Route in a namespaced file without an import is Namespace\\Route, not the facade: no route (the global alias is no name of a namespaced file)", async () => {
     const response = await php({ "Ctl.php": CTL, "web.php": ROUTES(get("Route")) });
+    expect(edgeLines(response, "ROUTES_TO")).toEqual([]);
+    expect(names(response, "Endpoint")).toEqual([]);
+  });
+
+  it("the global alias \\Route is the facade in any file, heuristic: the alias is the framework's and a file may rebind it", async () => {
+    const response = await php({ "Ctl.php": CTL, "web.php": ROUTES(get("\\Route")) });
     expect(edgeLines(response, "ROUTES_TO")).toEqual(["GET /home -> App\\Controller\\Ctl.hello heuristic"]);
   });
 
@@ -93,9 +99,10 @@ describe("PHP #[Route] attribute (Symfony) written as a qualified name", () => {
     }
   });
 
-  it("an unqualified Route without an import is a simple name: heuristic", async () => {
+  it("an unqualified Route without an import in a namespaced file is App\\Controller\\Route, which is no Symfony class: no route (SYM-ID-06)", async () => {
     const response = await php({ "Ctl.php": CONTROLLER(attribute("Route")) });
-    expect(edgeLines(response, "ROUTES_TO")).toEqual(["GET /hello -> App\\Controller\\Ctl.hello heuristic"]);
+    expect(names(response, "Endpoint")).toEqual([]);
+    expect(edgeLines(response, "ROUTES_TO")).toEqual([]);
   });
 });
 

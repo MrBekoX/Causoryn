@@ -1,0 +1,15 @@
+{
+  "rule": "A concrete subclass inherits the routed methods of its concrete parent: routes of both classes exist (parent with its prefix, subclass with its own; a subclass does not inherit the class attribute of the parent).",
+  "source": "symfony/routing v8.2.0 (v7.4.24, v6.4.51) Loader/AttributeClassLoader.php::getGlobals() uses ReflectionClass::getAttributes(), which does not return attributes of parents; load() uses getMethods()",
+  "oracle": [
+    "symfony/routing v8.2.0 + framework-bundle v8.2.0 (run on php 8.3 with --ignore-platform-req=php: 8.2 asks for php>=8.4.1)",
+    "symfony/routing v7.4.24 + framework-bundle v7.4.24",
+    "symfony/routing v6.4.51 + framework-bundle v6.4.51"
+  ],
+  "model": "outside",
+  "routes": [
+    "ANY /b -> App\\Controller\\ChildController::b",
+    "ANY /a -> App\\Controller\\ChildController::a",
+    "ANY /parent/a -> App\\Controller\\ParentController::a"
+  ]
+}

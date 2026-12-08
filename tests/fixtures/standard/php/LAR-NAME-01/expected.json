@@ -1,0 +1,12 @@
+{
+  "rule": "Controller::class for a class imported from another namespace resolves to that import even when a class of the same short name exists in the routes file namespace.",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Namespaces > Name resolution rules, rule 5 and the import table",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

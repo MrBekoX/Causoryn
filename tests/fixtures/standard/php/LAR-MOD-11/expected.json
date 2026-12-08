@@ -1,0 +1,10 @@
+{
+  "rule": "Route::prefix(\"p\")->GET(...): registrar passthru verbs are case-sensitive (in_array on the written name) and throw BadMethodCallException.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteRegistrar.php::__call(): `in_array($method, $this->passthru)`",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "negative",
+  "routes": []
+}

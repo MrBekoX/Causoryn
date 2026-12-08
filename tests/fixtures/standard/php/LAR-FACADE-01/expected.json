@@ -1,0 +1,12 @@
+{
+  "rule": "The Route facade imported with use Illuminate\\Support\\Facades\\Route is the router.",
+  "source": "laravel/docs 13.x facades.md \"Facade Class Reference\"; laravel/framework v13.45.0 src/Illuminate/Support/Facades/Route.php",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

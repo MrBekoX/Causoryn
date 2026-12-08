@@ -1,0 +1,14 @@
+{
+  "rule": "Route::view and Route::redirect/permanentRedirect register GET routes (redirect: every verb) that are served by framework controllers.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::view(), redirect(), permanentRedirect(); laravel/docs branch 13.x, routing.md \"Redirect Routes\", \"View Routes\"",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /welcome -> Illuminate\\Routing\\ViewController::__invoke",
+    "ANY /here -> Illuminate\\Routing\\RedirectController::__invoke",
+    "ANY /old -> Illuminate\\Routing\\RedirectController::__invoke"
+  ]
+}

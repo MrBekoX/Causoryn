@@ -1,0 +1,13 @@
+{
+  "rule": "Route written with another case (route::get, ROUTE::get) after use Illuminate\\Support\\Facades\\Route is the same imported name: PHP class names and aliases are case-insensitive.",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Namespaces > Importing: \"class names are case-insensitive\" (language.namespaces.importing); Classes > Autoloading class names",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /lower -> App\\Http\\Controllers\\UserController::index",
+    "GET /upper -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

@@ -73,9 +73,20 @@ describe("Symfony: the verbs of a method route are the union of the class's and 
     expect(response.warnings.some((warning) => warning.includes("abstract class"))).toBe(true);
   });
 
-  it("a concrete class keeps its routes next to an abstract one", async () => {
-    const found = await routes(file("abstract class CrudCtl {\n  #[Route('/list')]\n  public function list() {}\n}\nclass BlogCtl {\n  #[Route('/show')]\n  public function show() {}\n}"));
-    expect(found).toEqual(["ANY /show -> App\\Controller\\BlogCtl.show verified"]);
+  it("a concrete class keeps its routes next to an abstract one in another file", async () => {
+    const files = {
+      ...file("abstract class CrudCtl {\n  #[Route('/list')]\n  public function list() {}\n}"),
+      "src/BlogCtl.php": `<?php\nnamespace App\\Controller;\n${ROUTE}\nclass BlogCtl {\n  #[Route('/show')]\n  public function show() {}\n}\n`,
+    };
+    expect(await routes(files)).toEqual(["ANY /show -> App\\Controller\\BlogCtl.show verified"]);
+  });
+
+  it("only the first class of a file is loaded (AttributeFileLoader::findClass): a later class has no routes, and an abstract first class loads none", async () => {
+    const later = await analyze(file("class FirstCtl {\n  #[Route('/first')]\n  public function first() {}\n}\nclass SecondCtl {\n  #[Route('/second')]\n  public function second() {}\n}"));
+    expect(edgeLines(later, "ROUTES_TO")).toEqual(["ANY /first -> App\\Controller\\FirstCtl.first verified"]);
+    expect(later.warnings.some((warning) => warning.includes("not the first of its file"))).toBe(true);
+    const abstractFirst = await analyze(file("abstract class CrudCtl {\n  #[Route('/list')]\n  public function list() {}\n}\nclass BlogCtl {\n  #[Route('/show')]\n  public function show() {}\n}"));
+    expect(edgeLines(abstractFirst, "ROUTES_TO")).toEqual([]);
   });
 });
 

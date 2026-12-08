@@ -198,6 +198,17 @@ Route::prefix('admin')->group(function () {
 `;
 }
 
+function bootstrapSource(routeFiles: readonly string[]): string {
+  return `<?php
+
+use Illuminate\\Foundation\\Application;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(web: [${routeFiles.map((file) => `__DIR__.'/../${file}'`).join(", ")}])
+    ->create();
+`;
+}
+
 function controllerSource(index: number): string {
   return `<?php
 
@@ -226,6 +237,7 @@ class Controller${index}
 /** Files of the workload until their total size reaches `targetBytes` (the last module may overshoot slightly). */
 export function buildGolden(targetBytes = 1_000_000): GeneratedFile[] {
   const files: GeneratedFile[] = [];
+  const routeFiles: string[] = [];
   let bytes = 0;
   const add = (file: GeneratedFile): void => {
     files.push(file);
@@ -235,7 +247,12 @@ export function buildGolden(targetBytes = 1_000_000): GeneratedFile[] {
     add({ path: `src/Mod${index}/Service${index}.php`, content: moduleSource(index) });
     add({ path: `tests/Mod${index}/Service${index}Test.php`, content: testSource(index) });
     add({ path: `src/Controller/Controller${index}.php`, content: controllerSource(index) });
-    if (index % 10 === 9) add({ path: `routes/web${index}.php`, content: routesSource(index - 9, index) });
+    if (index % 10 === 9) {
+      routeFiles.push(`routes/web${index}.php`);
+      add({ path: `routes/web${index}.php`, content: routesSource(index - 9, index) });
+    }
   }
+  // The code that loads the routes files, as the application has it: `routes/web<N>.php` get no prefix.
+  files.push({ path: "bootstrap/app.php", content: bootstrapSource(routeFiles) });
   return files;
 }
