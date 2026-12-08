@@ -3,7 +3,7 @@
  * bounded: at most `MAX_ATTRIBUTES` attributes of one declaration and `MAX_ARGUMENTS` arguments of
  * one attribute are looked at. Attribute names are resolved through the `use` imports of the file.
  */
-import { isExtraType } from "../extras.js";
+import { isExtraType, scanLedger } from "../extras.js";
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
 import type { PhpState } from "./state.js";
 import { eachChild, lastSegment, nameOf } from "./syntax.js";
@@ -23,13 +23,19 @@ export interface AttributeInfo {
   readonly line: number;
   readonly endLine: number;
   readonly args: readonly AttributeArg[];
+  /** True when the attribute has more arguments than are read (`MAX_ARGUMENTS`): an argument that is not among `args` may still be written. */
+  readonly argsCut?: true;
 }
 
-function readArguments(cursor: TreeCursorLike): AttributeArg[] {
+function readArguments(cursor: TreeCursorLike): { readonly args: AttributeArg[]; readonly cut: boolean } {
   const args: AttributeArg[] = [];
+  let cut = false;
   eachChild(cursor, (argument) => {
     if (argument.nodeType !== "argument") return;
-    if (args.length >= MAX_ARGUMENTS) return false;
+    if (args.length >= MAX_ARGUMENTS) {
+      cut = true;
+      return false;
+    }
     const read: { label?: string; value?: TreeNodeLike } = {};
     eachChild(argument, (part) => {
       if (!part.nodeIsNamed || isExtraType(part.nodeType)) return;
@@ -38,32 +44,42 @@ function readArguments(cursor: TreeCursorLike): AttributeArg[] {
     });
     if (read.value !== undefined) args.push({ label: read.label, value: read.value });
   });
-  return args;
+  return { args, cut };
 }
 
 function readAttribute(cursor: TreeCursorLike): AttributeInfo {
   const node = cursor.currentNode;
-  const read: { written: string; args: AttributeArg[] } = { written: "", args: [] };
+  const read: { written: string; args: AttributeArg[]; cut: boolean } = { written: "", args: [], cut: false };
   eachChild(cursor, (part) => {
     const type = part.nodeType;
     if (read.written === "" && (type === "name" || type === "qualified_name")) read.written = nameOf(part.currentNode);
-    else if (part.currentFieldName === "parameters") read.args = readArguments(part);
+    else if (part.currentFieldName === "parameters") {
+      const arguments_ = readArguments(part);
+      read.args = arguments_.args;
+      read.cut = arguments_.cut;
+    }
   });
-  return { written: read.written, line: node.startPosition.row + 1, endLine: node.endPosition.row + 1, args: read.args };
+  return { written: read.written, line: node.startPosition.row + 1, endLine: node.endPosition.row + 1, args: read.args, ...(read.cut ? { argsCut: true as const } : {}) };
 }
 
 /** The attributes of the declaration the cursor is on (empty when it has none). */
 export function readAttributes(cursor: TreeCursorLike): AttributeInfo[] {
   const found: AttributeInfo[] = [];
+  let overflow = false;
   eachChild(cursor, (child) => {
     if (child.currentFieldName !== "attributes") return;
     eachChild(child, (group) => {
       eachChild(group, (attribute) => {
         if (attribute.nodeType !== "attribute") return;
-        if (found.length >= MAX_ATTRIBUTES) return false;
+        if (found.length >= MAX_ATTRIBUTES) {
+          // An attribute past the cap is not read, so it is not absent: the file has an unknown part (see `markUnreadable`).
+          overflow = true;
+          scanLedger.unreadScans += 1;
+          return false;
+        }
         found.push(readAttribute(attribute));
       });
-      return found.length < MAX_ATTRIBUTES;
+      return !overflow;
     });
     return false;
   });
@@ -88,8 +104,12 @@ export function resolveWritten(state: PhpState, written: string): ResolvedName {
 }
 
 /**
- * How well `written` is known to be the class `expected`: `verified` when an import or an absolute
- * name proves it, `heuristic` when only the simple name matches, `undefined` when it is something else.
+ * How well `written` is known to be the class `expected`: `verified` when the name resolves to it by the rules of PHP, `heuristic` when only an unqualified name matches, `undefined`
+ * when it is something else. The manual (Namespaces, Name resolution rules) resolves a written name like this:
+ * - a name with a leading backslash is absolute, and an import of its first segment replaces that segment (`resolveWritten`, `proven`);
+ * - any other name is prefixed with the namespace of the file, so a qualified name written in a namespaced file is `Namespace\written`, never `written`: it is the expected class only
+ *   when the namespace itself supplies the prefix, and in a file without a namespace `Namespace` is empty, so the written name is the answer;
+ * - an unqualified name that no import binds is only a simple name: it may be the expected class when an alias outside the request says so, which the worker cannot see.
  */
 export function identify(
   state: PhpState,
@@ -97,9 +117,8 @@ export function identify(
   expected: readonly string[],
 ): "verified" | "heuristic" | undefined {
   const resolved = resolveWritten(state, written);
-  if (resolved.proven) return expected.includes(resolved.qualified) ? "verified" : undefined;
-  // Written without an import: a fully qualified name in a file without a namespace is still exact.
-  if (expected.includes(written)) return "verified";
+  if (resolved.proven || written.includes("\\")) return expected.includes(resolved.qualified) ? "verified" : undefined;
+  if (expected.includes(resolved.qualified)) return "verified";
   const simple = lastSegment(written);
-  return !written.includes("\\") && expected.some((name) => lastSegment(name) === simple) ? "heuristic" : undefined;
+  return expected.some((name) => lastSegment(name) === simple) ? "heuristic" : undefined;
 }

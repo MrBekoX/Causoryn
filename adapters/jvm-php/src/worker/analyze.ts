@@ -12,9 +12,11 @@
  * on the clock.
  */
 import { assembleFacts, settingsOf } from "./assemble.js";
+import { markUnreadable } from "./common/unreadable.js";
 import { NO_DEADLINE, type DeadlineView } from "./deadline.js";
 import type { BuiltResponse } from "./facts.js";
 import { ResponseBuilder } from "./facts.js";
+import { scanLedger } from "./extras.js";
 import { MAX_OUTLINE_ITEMS, type WorkerLimits } from "./limits.js";
 import { boundedName, boundedQualifiedName, isCutName } from "./names.js";
 import type { ParserRuntime } from "./runtime.js";
@@ -256,6 +258,7 @@ function outlineFile(context: AnalyzeContext, builder: ResponseBuilder, file: So
   const tree = outcome.tree;
   const walkLimits = newWalkLimits(limits.maxWalkDepth, limits.maxWalkWork, () => deadline.parseExpired);
   let outline: OutlineFile | undefined;
+  const unreadBefore = scanLedger.unreadScans;
   try {
     const cursor = tree.walk();
     try {
@@ -302,6 +305,8 @@ function outlineFile(context: AnalyzeContext, builder: ResponseBuilder, file: So
     });
   }
   if (outline === undefined) return {};
+  // A scan that ended before the end of its node, or a walk that skipped a subtree, left a part of the file unknown: the file is unreadable (see `markUnreadable`).
+  if (scanLedger.unreadScans !== unreadBefore || partial) outline = markUnreadable(outline);
   const bounded = boundOutline(outline, allowance);
   if (bounded.cut) {
     builder.addDiagnostic({

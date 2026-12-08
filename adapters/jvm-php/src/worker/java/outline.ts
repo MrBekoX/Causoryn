@@ -7,6 +7,9 @@
 import { referenceKey } from "../names.js";
 import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
+import { headerDamaged } from "../common/damaged-headers.js";
+import { hasDangerousEscape } from "../common/java-escapes.js";
+import { scanLedger } from "../extras.js";
 import { enterCall, qualifierOf, settleCalls } from "./calls.js";
 import {
   enterAnonymousBody,
@@ -17,6 +20,7 @@ import {
   enterVariables,
   isTypeDeclaration,
   MAX_OVERLOADS,
+  noteDamagedHeader,
 } from "./declarations.js";
 import { readImport, readPackage } from "./imports.js";
 import { typeNameOf } from "./syntax.js";
@@ -33,6 +37,8 @@ const MEMBER_NODES: ReadonlySet<string> = new Set([
   "constructor_declaration",
   "compact_constructor_declaration",
 ]);
+/** The nodes that are the body of a type or a member: what is in them is not a part of the header. */
+const BODY_NODES: ReadonlySet<string> = new Set(["class_body", "interface_body", "enum_body", "annotation_type_body", "block", "constructor_body"]);
 const VARIABLE_NODES: ReadonlySet<string> = new Set(["field_declaration", "constant_declaration", "local_variable_declaration"]);
 const BINDING_NODES: ReadonlySet<string> = new Set([
   "formal_parameter",
@@ -100,9 +106,12 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
     default:
       break;
   }
-  if (isTypeDeclaration(type)) enterType(state, cursor, depth);
-  else if (MEMBER_NODES.has(type)) enterMember(state, cursor, depth);
-  else if (VARIABLE_NODES.has(type)) enterVariables(state, cursor);
+  if (isTypeDeclaration(type) || MEMBER_NODES.has(type)) {
+    if (isTypeDeclaration(type)) enterType(state, cursor, depth);
+    else enterMember(state, cursor, depth);
+    // A declaration whose header the parser could not read is misread, not missing: its name and its type are not proven (see `common/damaged-headers.ts`).
+    if (state.damaged.length > 0 || headerDamaged(cursor.currentNode, BODY_NODES)) noteDamagedHeader(state, cursor.currentNode);
+  } else if (VARIABLE_NODES.has(type)) enterVariables(state, cursor);
   else if (type === "enum_constant") enterEnumConstant(state, cursor);
   else if (BINDING_NODES.has(type)) enterBinding(state, cursor, depth);
   else if (CALL_NODES.has(type)) enterCall(state, cursor);
@@ -127,6 +136,8 @@ export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: Walk
     (cursor, depth) => enterNode(state, cursor, depth),
     (_cursor, depth) => leaveNode(state, depth),
   );
+  // A unicode escape that may change a token makes the text the parser read another text than the one Java reads (JLS 3.3): the file is unreadable (see `common/java-escapes.ts`).
+  if (hasDangerousEscape(file.content)) scanLedger.unreadScans += 1;
   // A walk cut by a budget leaves scopes open; closing them keeps the counted bodies.
   for (let depth = state.leaveAt.length - 1; depth >= 0; depth -= 1) leaveNode(state, depth);
 
@@ -153,6 +164,7 @@ export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: Walk
     heritage: state.heritage,
     ...(state.cut ? { cut: true as const } : {}),
     ...(state.unreadableImport ? { unreadableImport: true as const } : {}),
+    ...(state.damagedNames.size === 0 ? {} : { damagedNames: [...state.damagedNames].sort() }),
     ...(state.fields.length === 0 ? {} : { fields: state.fields }),
     callSites: settleCalls(state.calls),
     tests,

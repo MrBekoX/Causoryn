@@ -31,8 +31,8 @@ const VERBS: ReadonlyMap<string, string> = new Map([
   ["any", "ANY"],
 ]);
 const MAX_CHAIN = 32;
-/** Elements of a group array that are read (`['prefix' => ..., 'middleware' => ...]`). */
-const MAX_ARRAY_ELEMENTS = 16;
+/** Elements of a group array that are read (`['prefix' => ..., 'middleware' => ...]`); a longer array is unknown (`arrayPrefix`). */
+const MAX_ARRAY_ELEMENTS = 64;
 
 interface Chain {
   /** The `Route::method()` call at the bottom of the chain. */
@@ -71,6 +71,8 @@ function readChain(state: PhpState, top: TreeNodeLike): Chain | undefined {
     members.push(current);
     current = current.childForFieldName("object");
   }
+  // A chain that goes on past the links that are followed may start at the facade: the route is not read, and that is said (never a route that is silently absent).
+  if (current !== null) warn(state, `line ${top.startPosition.row + 1}: a call chain of more than ${MAX_CHAIN} links was not followed to its start, so a route in it was not read`);
   return undefined;
 }
 
@@ -198,17 +200,39 @@ function registerVerb(state: PhpState, node: TreeNodeLike, chain: Chain, verb: s
   state.routes.push(route);
 }
 
-/** The `prefix` of `Route::group(['prefix' => 'v1'], ...)`: `undefined` without one, `null` when it is not a literal. */
+/**
+ * The `prefix` of `Route::group(['prefix' => 'v1'], ...)`: `undefined` when the array literal was read completely and has no `prefix` key, `null` when it is unknown. Unknown is
+ * every shape whose keys the worker cannot all read: an argument that is not an array literal (a variable, a call, `array_merge(...)`, `+`), a spread element (`...$more` may bring
+ * a `prefix`), a key that is not a literal (`$k => ...` may be `'prefix'`), a prefix that is not a string literal, and more elements than are read or a scan window that ended before
+ * the last element. A key written twice takes its last value, as an array does.
+ */
 function arrayPrefix(node: TreeNodeLike | null): string | undefined | null {
-  if (node === null || node.type !== "array_creation_expression") return undefined;
-  for (let index = 0; index < MAX_ARRAY_ELEMENTS; index += 1) {
+  if (node === null || node.type !== "array_creation_expression") return null;
+  const count = codeChildCount(node);
+  if (count > MAX_ARRAY_ELEMENTS) return null;
+  let found: string | undefined;
+  for (let index = 0; index < count; index += 1) {
     const element = codeChild(node, index);
-    if (element === null) break;
-    if (codeChildCount(element) !== 2) continue;
-    if (literalString(codeChild(element, 0)) !== "prefix") continue;
-    return literalString(codeChild(element, 1)) ?? null;
+    if (element === null || element.type !== "array_element_initializer") return null;
+    const parts = codeChildCount(element);
+    const first = codeChild(element, 0);
+    if (first === null || parts > 2) return null;
+    // A value without a key has an integer key; a spread element may bring any key.
+    if (parts === 1) {
+      if (first.type === "variadic_unpacking") return null;
+      continue;
+    }
+    const key = literalString(first);
+    if (key === undefined) {
+      if (first.type === "integer" || first.type === "float") continue;
+      return null;
+    }
+    if (key !== "prefix") continue;
+    const value = literalString(codeChild(element, 1));
+    if (value === undefined) return null;
+    found = value;
   }
-  return undefined;
+  return found;
 }
 
 function enterGroup(state: PhpState, node: TreeNodeLike, chain: Chain, depth: number): void {

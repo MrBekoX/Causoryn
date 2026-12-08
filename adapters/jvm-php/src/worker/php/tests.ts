@@ -76,7 +76,8 @@ export function noteMethod(state: PhpState, frame: ClassFrame, facts: MethodFact
       break;
     }
   }
-  if (!explicit && facts.doc !== undefined && facts.doc.length <= MAX_DOC_CHARS && DOC_TEST.test(facts.doc)) {
+  // A doc comment longer than the part that is read may hold `@test` past it: the method may be a test, so it is one at the heuristic level, never "no marker".
+  if (!explicit && facts.doc !== undefined && (facts.doc.length > MAX_DOC_CHARS || DOC_TEST.test(facts.doc))) {
     explicit = true;
     classification = "heuristic";
   }

@@ -7,6 +7,7 @@ import type { ResponseBuilder } from "../facts.js";
 import type { OutlineFile, TestDecl } from "../types.js";
 import { edgeFact } from "./edge-fact.js";
 import type { Hierarchy } from "./hierarchy.js";
+import { testWithHead } from "./qualified-heads.js";
 import type { ResolvedCall } from "./resolve-calls.js";
 import { entryKey, type SymbolIndex } from "./symbols.js";
 
@@ -45,7 +46,7 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
           .some((name) => wanted.has(stripLeading(name, index.settings.separator)));
         if (!reached) continue;
       }
-      accepted.push({ file, test });
+      accepted.push({ file, test: testWithHead(index, file, test) });
     }
   }
   return accepted;

@@ -11,6 +11,7 @@
  */
 import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike, TypeVariableDecl } from "../types.js";
 import { nthChild } from "../extras.js";
+import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
 import { outerScopeOf } from "./calls.js";
@@ -19,7 +20,7 @@ import { receiverRouteScope, recordSpringRoutes, springContext } from "./routes.
 import { extensionSegment } from "../common/entries.js";
 import { declareVar, type KotlinState, type SymbolDraft, type TypeScope, type Vars } from "./state.js";
 import { annotationTest, maySpec } from "./tests.js";
-import { MAX_CHILDREN, UNREADABLE_RECEIVER, hasToken, kidOfType, kids, looksLikeType, nameOf, receiverNameOf, spanOf, typeKid, typeNameOf, typeTextOf } from "./shapes.js";
+import { MAX_CHILDREN, UNREADABLE_RECEIVER, hasToken, kidOfType, kids, kidsScan, looksLikeType, nameOf, receiverNameOf, spanOf, typeKid, typeNameOf, typeTextOf } from "./shapes.js";
 
 /** Longest qualified name of an enclosing type that still gets nested declarations. */
 const MAX_NESTED_NAME_CHARS = 1_024;
@@ -49,33 +50,42 @@ export interface ParameterList {
   readonly variadic: boolean;
   /** True when parameters past `MAX_PARAMETERS` were not read, so the arity is not the one of the declaration. */
   readonly cut?: true;
+  /** True when the modifiers of a parameter were not read completely (more children than the reader keeps): `vararg` may stand past them, so the arity and the types are unknown. */
+  readonly unread?: true;
 }
 
-/** Whether a modifier list holds the `vararg` modifier: a `parameter_modifier` child whose token is `vararg`. An annotation argument that spells the word is a string, and a comment is no child. */
-function hasVarargModifier(modifiers: TreeNodeLike): boolean {
-  // More children than are read (annotations or comments): `vararg` may stand past them, so the parameter takes any number of arguments, as a cut list does.
-  if (modifiers.childCount > MAX_CHILDREN) return true;
-  return kids(modifiers).some((child) => child.type === "parameter_modifier" && hasToken(child, "vararg", 2));
+/**
+ * Whether a modifier list holds the `vararg` modifier: a `parameter_modifier` child whose token is `vararg`. An annotation argument that spells the word is a string, and a comment
+ * is no child. `undefined` when the list has more children than are read and none of the ones read is `vararg`: the modifier may stand past them (unknown, never `false` and never `true`).
+ */
+function hasVarargModifier(modifiers: TreeNodeLike): boolean | undefined {
+  const scan = kidsScan(modifiers, MAX_CHILDREN);
+  if (scan.kids.some((child) => child.type === "parameter_modifier" && hasToken(child, "vararg", 2))) return true;
+  return scan.complete ? false : undefined;
 }
 
 /** Reads the flat parameter list of `function_value_parameters` or `class_parameters`. */
 export function readParameters(list: TreeNodeLike | undefined): ParameterList {
   const entries: ParameterInfo[] = [];
   let cut = list !== undefined && kids(list, PARAMETER_CHILDREN + 1).length > PARAMETER_CHILDREN;
+  let unread = false;
   if (list !== undefined) {
-    let pendingVararg = false;
+    let pendingVararg: boolean | undefined = false;
     for (const part of kids(list, PARAMETER_CHILDREN)) {
       if (part.type === "parameter" || part.type === "class_parameter") {
         const name = nameOf(kidOfType(part, ["identifier"], 8));
         const modifiers = kidOfType(part, ["parameter_modifiers", "modifiers"], 8);
-        const vararg = pendingVararg || (modifiers !== undefined && hasVarargModifier(modifiers));
+        const own = modifiers === undefined ? false : hasVarargModifier(modifiers);
+        const unknown = pendingVararg === undefined || own === undefined;
+        const vararg = pendingVararg === true || own === true;
+        if (unknown && !vararg) unread = true;
         pendingVararg = false;
         if (name !== undefined && entries.length >= MAX_PARAMETERS) cut = true;
         if (name !== undefined && entries.length < MAX_PARAMETERS) {
           entries.push({
             name,
-            type: vararg ? undefined : typeNameOf(typeKid(part)),
-            text: vararg ? undefined : typeTextOf(typeKid(part)),
+            type: vararg || unknown ? undefined : typeNameOf(typeKid(part)),
+            text: vararg || unknown ? undefined : typeTextOf(typeKid(part)),
             // A `class_parameter` holds its default inside the node; a function `parameter` is followed by it.
             hasDefault: part.type === "class_parameter" && hasToken(part, "=", 24),
             vararg,
@@ -92,13 +102,14 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
     }
   }
   // Parameters past the cap were not read: the declaration takes any number of arguments as far as the worker can tell.
-  const variadic = cut || entries.some((entry) => entry.vararg);
+  const variadic = cut || unread || entries.some((entry) => entry.vararg);
   return {
     entries,
     arity: entries.length,
-    minArity: cut ? 0 : entries.filter((entry) => !entry.hasDefault && !entry.vararg).length,
+    minArity: cut || unread ? 0 : entries.filter((entry) => !entry.hasDefault && !entry.vararg).length,
     variadic,
     ...(cut ? { cut: true as const } : {}),
+    ...(unread ? { unread: true as const } : {}),
   };
 }
 
@@ -106,6 +117,29 @@ function parametersAsVars(parameters: ParameterList): Vars {
   const vars: Vars = new Map();
   for (const entry of parameters.entries) declareVar(vars, entry.name, entry.type);
   return vars;
+}
+
+/**
+ * Records that the declaration `name` was not read completely (the modifiers or the parameters have more children than the reader keeps): a call of that name is not proven
+ * where it is written (`OutlineFile.unreadNames`), and the request is incomplete. A type that was not read completely is open (`OutlineFile.symbols[].membersCut`).
+ */
+function noteUnread(state: KotlinState, name: string | undefined, openType?: string): void {
+  state.cut = true;
+  if (name !== undefined) state.unreadNames.add(name);
+  if (openType !== undefined) state.openTypes.add(openType);
+}
+
+/**
+ * Records that the declaration `node`, just entered, has a header the parser could not read: its name (the class, for a secondary constructor) is a damaged name and the type that
+ * holds it (the type itself, for a type) is open (see `common/damaged-headers.ts`). `owner` is the type that holds a member, read before the declaration was entered.
+ */
+export function noteDamagedHeader(state: KotlinState, node: TreeNodeLike, owner: TypeScope | undefined): void {
+  const own = node.type === "class_declaration" || node.type === "object_declaration" || node.type === "companion_object";
+  const holder = own ? state.currentType : owner;
+  const name = node.type === "secondary_constructor" ? owner?.name : (nameOf(node.childForFieldName("name")) ?? (node.type === "companion_object" ? "Companion" : undefined));
+  if (name === undefined) unnamedDamage();
+  else state.damagedNames.add(name);
+  if (holder !== undefined) state.openTypes.add(holder.qualified);
 }
 
 /** The visibility and the `inner` marker of a declaration, read from its modifiers (Kotlin spec, Declarations, Declaration visibility). */
@@ -116,6 +150,8 @@ function modifiersOf(node: TreeNodeLike): {
   readonly dataClass: boolean;
   readonly annotationClass: boolean;
   readonly final: boolean;
+  /** True when the list has more children than are read: a modifier may stand past them, so none of the fields above is known to be what it reads. */
+  readonly unread: boolean;
 } {
   const list = kidOfType(node, ["modifiers"], 4);
   let access: AccessLevel | undefined;
@@ -124,7 +160,8 @@ function modifiersOf(node: TreeNodeLike): {
   let dataClass = false;
   let annotationClass = false;
   let final = false;
-  for (const modifier of list === undefined ? [] : kids(list, 16)) {
+  const scan = list === undefined ? undefined : kidsScan(list, MAX_CHILDREN);
+  for (const modifier of scan?.kids ?? []) {
     if (modifier.type === "inheritance_modifier" && modifier.text === "final") final = true;
     else if (modifier.type === "class_modifier" && modifier.text === "inner") inner = true;
     else if (modifier.type === "class_modifier" && modifier.text === "enum") enumClass = true;
@@ -132,7 +169,7 @@ function modifiersOf(node: TreeNodeLike): {
     else if (modifier.type === "class_modifier" && modifier.text === "annotation") annotationClass = true;
     else if (modifier.type === "visibility_modifier" && (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal")) access = modifier.text;
   }
-  return { access, inner, enumClass, dataClass, annotationClass, final };
+  return { access, inner, enumClass, dataClass, annotationClass, final, unread: scan !== undefined && !scan.complete };
 }
 
 /**
@@ -256,7 +293,10 @@ function recordConstructorProperties(state: KotlinState, owner: string, list: Tr
   for (const part of list === undefined ? [] : kids(list, PARAMETER_CHILDREN)) {
     if (part.type !== "class_parameter" || !(hasToken(part, "val") || hasToken(part, "var"))) continue;
     const name = nameOf(kidOfType(part, ["identifier"], 8));
-    if (name !== undefined) state.properties.push({ owner, name, ...optionalAccess(modifiersOf(part).access) });
+    if (name === undefined) continue;
+    const modifiers = modifiersOf(part);
+    if (modifiers.unread) noteUnread(state, name);
+    state.properties.push({ owner, name, ...optionalAccess(modifiers.access) });
   }
 }
 
@@ -370,7 +410,9 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const hasProperty = members.some((member) => member.type === "property_declaration");
   const hasConstructor = keyword === "class" && (primary !== undefined || (!hasSecondary && hasProperty));
   const span = spanOf(node);
-  const { access, inner, enumClass, dataClass, annotationClass } = modifiersOf(node);
+  const { access, inner, enumClass, dataClass, annotationClass, unread } = modifiersOf(node);
+  // Modifiers that were not read completely may hold `data`, `inner`, `enum` or a visibility: the class is open, and a call of its name is not proven (see `noteUnread`).
+  if (unread || parameters.unread === true) noteUnread(state, name, unread ? qualified : undefined);
   const singleton = keyword === "object" || keyword === "companion";
   const implicitMembers = enumClass ? ENUM_IMPLICIT_MEMBERS : dataClass ? dataImplicitMembers(parameters.entries.length, singleton) : undefined;
   const outerScope = local ? outerScopeOf(state) : state.contextual[state.contextual.length - 1] === depth ? ("receiver" as const) : undefined;
@@ -466,7 +508,8 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     return;
   }
   const receiver = receiverOf(node, nameNode);
-  const { access, final } = modifiersOf(node);
+  const { access, final, unread } = modifiersOf(node);
+  if (unread || parameters.unread === true) noteUnread(state, name);
   // A member extension is a symbol of its own: it has an extension receiver that comes before the dispatch receiver (Kotlin specification,
   // Overload resolution, Receivers), so it is not an overload of a member or of a member extension on another type that has the same name; its
   // qualified name has a separator that no member name can contain (`EXTENSION_SEPARATOR`).
@@ -580,7 +623,11 @@ export function declareProperty(state: KotlinState, node: TreeNodeLike): boolean
     }
     return true;
   }
-  if (owner !== undefined && name !== undefined) state.properties.push({ owner: owner.qualified, name, ...optionalAccess(modifiersOf(node).access) });
+  if (owner !== undefined && name !== undefined) {
+    const modifiers = modifiersOf(node);
+    if (modifiers.unread) noteUnread(state, name);
+    state.properties.push({ owner: owner.qualified, name, ...optionalAccess(modifiers.access) });
+  }
   declareVariable(state, variable, node);
   return false;
 }

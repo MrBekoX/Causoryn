@@ -14,6 +14,7 @@ import {
   pathArgument,
   springMemberRoutes,
   springTypeContext,
+  headsOf,
   type FrameworkPackages,
   type RouteAnnotation,
   type SpringTypeContext,
@@ -37,6 +38,8 @@ interface JaxrsClass {
   readonly prefixes: readonly string[];
   readonly verified: boolean;
   readonly blocked: boolean;
+  /** The first segments of the qualified annotation names that proved the class-level `@Path` (see `RouteDecl.qualifiedHeads`). */
+  readonly heads: readonly string[];
 }
 
 function jaxrsClass(imports: readonly ImportDecl[], annotations: readonly RouteAnnotation[]): JaxrsClass | undefined {
@@ -45,7 +48,7 @@ function jaxrsClass(imports: readonly ImportDecl[], annotations: readonly RouteA
     const evidence = jaxrsEvidence(imports, annotation.name);
     if (evidence === "foreign") continue;
     const { paths, dynamic } = literalPaths(pathArgument(annotation));
-    return { prefixes: paths.length === 0 ? [""] : paths, verified: evidence === "verified", blocked: dynamic };
+    return { prefixes: paths.length === 0 ? [""] : paths, verified: evidence === "verified", blocked: dynamic, heads: headsOf([], annotation.name, evidence) };
   }
   return undefined;
 }
@@ -58,7 +61,7 @@ function jaxrsRoutes(
   const routes: RouteDecl[] = [];
   const warnings: string[] = [];
   const handler = member.symbol.qualifiedName;
-  const verbs: { readonly verb: string; readonly annotation: RouteAnnotation; readonly verified: boolean }[] = [];
+  const verbs: { readonly verb: string; readonly annotation: RouteAnnotation; readonly verified: boolean; readonly evidence: AnnotationEvidence }[] = [];
   let methodPath: RouteAnnotation | undefined;
   for (const annotation of member.annotations) {
     const simple = simpleName(annotation.name);
@@ -66,7 +69,7 @@ function jaxrsRoutes(
       if (jaxrsEvidence(imports, annotation.name) !== "foreign") methodPath = annotation;
     } else if (JAXRS_VERBS.has(simple)) {
       const evidence = jaxrsEvidence(imports, annotation.name);
-      if (evidence !== "foreign") verbs.push({ verb: simple, annotation, verified: evidence === "verified" });
+      if (evidence !== "foreign") verbs.push({ verb: simple, annotation, verified: evidence === "verified", evidence });
     }
   }
   if (verbs.length === 0) return { routes, warnings };
@@ -78,7 +81,9 @@ function jaxrsRoutes(
   if (own.dynamic) warnings.push(`a route path of ${handler} is not a string literal, so that route was not emitted`);
   const memberPaths = own.paths.length === 0 && !own.dynamic ? [""] : own.paths;
   const pathVerified = methodPath === undefined || jaxrsEvidence(imports, methodPath.name) === "verified";
-  for (const { verb, annotation, verified } of verbs) {
+  for (const { verb, annotation, verified, evidence } of verbs) {
+    const verifiedRoute = resource.verified && verified && pathVerified;
+    const heads = verifiedRoute ? headsOf(methodPath === undefined ? resource.heads : headsOf(resource.heads, methodPath.name, jaxrsEvidence(imports, methodPath.name)), annotation.name, evidence) : [];
     for (const prefix of resource.prefixes) {
       for (const memberPath of memberPaths) {
         routes.push({
@@ -86,7 +91,8 @@ function jaxrsRoutes(
           path: joinRoutePaths(prefix, memberPath),
           handler: { kind: "symbol", qualifiedName: handler },
           framework: "jaxrs",
-          classification: resource.verified && verified && pathVerified ? "verified" : "heuristic",
+          classification: verifiedRoute ? "verified" : "heuristic",
+          ...(heads.length === 0 ? {} : { qualifiedHeads: heads }),
           line: annotation.line,
           endLine: annotation.endLine,
         });

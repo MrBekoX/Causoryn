@@ -12,7 +12,7 @@ import type { CallReceiver, CallSite, TreeCursorLike, TreeNodeLike } from "../ty
 import { builderFromInner, builderFromString, lambdaOf, recordBuilder, type Builder } from "./tests.js";
 import { handleRouteCall, type RouteCallShape } from "./routes.js";
 import type { Frame, KotlinState, PendingCall, RawReceiver, TypeScope } from "./state.js";
-import { endLine, kidOfType, kids, looksLikeType, nameOf, startLine, unquote } from "./shapes.js";
+import { endLine, kidOfType, kids, kidsScan, looksLikeType, nameOf, startLine, unquote } from "./shapes.js";
 
 /** Longest callee text that is read from the tree; longer callees are named by their last member. */
 const MAX_CALLEE_SOURCE = 400;
@@ -132,10 +132,11 @@ function rawReceiver(expression: TreeNodeLike | undefined): RawReceiver {
 
 function countArguments(args: TreeNodeLike | undefined, lambdas: number): number {
   if (args === undefined) return lambdas;
-  const parts = kids(args, MAX_COUNTED_ARGUMENTS + 1);
-  if (parts.length > MAX_COUNTED_ARGUMENTS) return -1;
+  // An argument list that was not read to its end (more arguments than are counted, or a flood of comments that ended the scan) has an unknown count.
+  const scan = kidsScan(args, MAX_COUNTED_ARGUMENTS + 1);
+  if (!scan.complete || scan.kids.length > MAX_COUNTED_ARGUMENTS) return -1;
   let count = 0;
-  for (const part of parts) {
+  for (const part of scan.kids) {
     if (part.type !== "value_argument") continue;
     if (kidOfType(part, ["spread_expression"], 4) !== undefined) return -1;
     count += 1;

@@ -127,6 +127,16 @@ describe("what is no comment stays", () => {
     expect(withoutComments("<<<EOT\nx\nEOT; # c", "php")).toBe("<<<EOT\nx\nEOT;  ");
   });
 
+  it("php: a heredoc or nowdoc label may hold the bytes 0x80-0xff in the opener as in the closer (zend_language_scanner.l LABEL; php 8.3 prints `a // b /* c` for the first)", () => {
+    same("php", "<<<ÉT\n  a // b /* c\n  ÉT;\n");
+    same("php", "<<<'ÉT'\n  x # y /* z\n  ÉT;\n");
+    same("php", '<<<"ÉT2"\n  p // q\n  ÉT2;\n');
+    same("php", "<<<日本\n// c\n日本;\n");
+    // A label that starts with a digit is no label: the text is code and its comment is one.
+    expect(withoutComments("<<<1T\n// c\n1T;\n", "php")).toBe("<<<1T\n \n1T;\n");
+    expect(withoutComments("(<<<ÉT\n  a // b\n  ÉT) // c", "php")).toBe("(<<<ÉT\n  a // b\n  ÉT)  ");
+  });
+
   it("a Kotlin string template is code: a string, a comment or a brace inside it does not end the string", () => {
     same("kotlin", '"${"/*"}"');
     same("kotlin", '"${"//"}" ');

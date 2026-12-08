@@ -33,6 +33,8 @@ const HEURISTIC_FRAMEWORK = "junit5";
 interface Match {
   readonly framework: string;
   readonly classification: "verified" | "heuristic";
+  /** The first segment of the qualified annotation name that proved the match (see `TestDecl.qualifiedHead`). */
+  readonly head?: string;
 }
 
 function lastSegment(name: string): string {
@@ -44,7 +46,7 @@ function matchAnnotation(imports: readonly ImportDecl[], written: string): Match
   if (written.includes(".")) {
     const owner = written.slice(0, written.lastIndexOf("."));
     const known = TEST_ANNOTATIONS.find((entry) => entry.simple === lastSegment(written) && entry.owner === owner);
-    return known === undefined ? undefined : { framework: known.framework, classification: "verified" };
+    return known === undefined ? undefined : { framework: known.framework, classification: "verified", head: written.slice(0, written.indexOf(".")) };
   }
   const candidates = TEST_ANNOTATIONS.filter((entry) => entry.simple === written);
   if (candidates.length === 0) return undefined;
@@ -86,6 +88,7 @@ export function buildTests(
       span: member.symbol.span,
       framework: best.framework,
       classification: best.classification,
+      ...(best.head === undefined || best.classification !== "verified" ? {} : { qualifiedHead: best.head }),
       replaces: true,
       ...(cyclomatic === undefined ? {} : { cyclomatic }),
     });

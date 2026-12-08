@@ -54,6 +54,13 @@ export const FIELD_RECEIVER_REASON =
 export const LOCAL_EXTENSION_REASON =
   "a local extension function, or a local value of an extension function type, of this name is in scope and may bind the call on the receiver when no member takes the arguments; local declarations are not graph nodes";
 
+/**
+ * Why a call is capped when its file, or a declaration of its name, was not read completely: a bound of the reader cut it, the parser could not read its header, or the text may be
+ * read differently by the language (an escape that changes its tokens).
+ */
+export const UNREADABLE_REASON =
+  "the file that holds the call, or a declaration of this name, was not read completely (a bound of the reader cut it, the parser could not read its header, or the text holds an escape that changes its tokens), so the call may bind another declaration than the one found";
+
 /** Why a Kotlin call is capped when a property of its name may bind it through `invoke`. */
 export const PROPERTY_REASON = "a property of this name may bind the call through invoke; properties are not graph nodes";
 

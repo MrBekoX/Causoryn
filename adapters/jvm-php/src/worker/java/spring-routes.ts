@@ -39,6 +39,8 @@ export interface SpringTypeContext {
   readonly verified: boolean;
   /** Set when a class-level path is not a literal: no member route can be computed. */
   readonly blocked: boolean;
+  /** The first segments of the qualified annotation names that proved the class-level annotations (see `RouteDecl.qualifiedHeads`). */
+  readonly heads: readonly string[];
 }
 
 /** Routes of one member and the warnings the member produced. */
@@ -129,6 +131,18 @@ export function annotationEvidence(
   return framework.packages.some((name) => index.wildcards.has(name)) ? "verified" : "heuristic";
 }
 
+/** The first segment of a qualified name (`org` of `org.springframework.stereotype.Controller`), or `undefined` for a simple name. */
+export function qualifiedHead(written: string): string | undefined {
+  const cut = written.indexOf(".");
+  return cut < 0 ? undefined : written.slice(0, cut);
+}
+
+/** `heads` and the head of `written` when `written` is a qualified name that `evidence` proves: the names that a type in scope would turn into a member path. */
+export function headsOf(heads: readonly string[], written: string, evidence: AnnotationEvidence): readonly string[] {
+  const head = evidence === "verified" ? qualifiedHead(written) : undefined;
+  return head === undefined || heads.includes(head) ? heads : [...heads, head];
+}
+
 /** Joins path pieces with single slashes, a leading slash and no trailing slash (except for the root). */
 export function joinRoutePaths(...pieces: readonly string[]): string {
   const joined = `/${pieces.join("/")}`.replace(/\/{2,}/gu, "/");
@@ -164,6 +178,7 @@ export function springTypeContext(
   let verified = true;
   let prefixes: string[] = [""];
   let blocked = false;
+  let heads: readonly string[] = [];
   for (const annotation of annotations) {
     const simple = simpleName(annotation.name);
     const isStereotype = simple === "Controller";
@@ -172,12 +187,13 @@ export function springTypeContext(
     if (evidence === "foreign") continue;
     marked = true;
     if (evidence === "heuristic") verified = false;
+    heads = headsOf(heads, annotation.name, evidence);
     if (simple !== "RequestMapping") continue;
     const { paths, dynamic } = literalPaths(pathArgument(annotation));
     if (dynamic) blocked = true;
     if (paths.length > 0) prefixes = paths;
   }
-  return marked ? { imports, prefixes, verified, blocked } : undefined;
+  return marked ? { imports, prefixes, verified, blocked, heads } : undefined;
 }
 
 function verbsOf(annotation: RouteAnnotation): { readonly verbs: string[]; readonly dynamic: boolean } {
@@ -220,6 +236,7 @@ export function springMemberRoutes(
     if (dynamicVerb) warnings.push(`a request method of ${handler} is not a known HTTP method name, so that method was not emitted`);
     const memberPaths = paths.length === 0 && !dynamic ? [""] : paths;
     const classification = context.verified && evidence === "verified" ? "verified" : "heuristic";
+    const heads = classification === "verified" ? headsOf(context.heads, annotation.name, evidence) : [];
     for (const prefix of context.prefixes) {
       for (const memberPath of memberPaths) {
         for (const verb of verbs) {
@@ -233,6 +250,7 @@ export function springMemberRoutes(
             handler: { kind: "symbol", qualifiedName: handler },
             framework: "spring",
             classification,
+            ...(heads.length === 0 ? {} : { qualifiedHeads: heads }),
             line: annotation.line || span.startLine,
             endLine: annotation.endLine || span.endLine,
           });

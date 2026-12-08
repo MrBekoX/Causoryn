@@ -9,6 +9,7 @@
  */
 import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
+import { headerDamaged } from "../common/damaged-headers.js";
 import { applyPropertyTypes, enterCall } from "./calls.js";
 import {
   enterAnonymousClass,
@@ -20,6 +21,7 @@ import {
   enterTraitUse,
   enterType,
   isTypeDeclaration,
+  noteDamagedHeader,
 } from "./declarations.js";
 import { collectInclude, collectUse } from "./imports.js";
 import { enterRoute } from "./routes.js";
@@ -86,6 +88,14 @@ function isFileHalt(state: PhpState, cursor: TreeCursorLike, depth: number): boo
   return empty;
 }
 
+/** The nodes that are the body of a class-like, a method or a function: what is in them is not a part of the header. */
+const BODY_NODES: ReadonlySet<string> = new Set(["declaration_list", "enum_declaration_list", "compound_statement"]);
+
+/** A declaration whose header the parser could not read is misread, not missing: its name and its class are not proven (see `common/damaged-headers.ts`). */
+function noteHeader(state: PhpState, cursor: TreeCursorLike): void {
+  if (state.damaged.length > 0 || headerDamaged(cursor.currentNode, BODY_NODES)) noteDamagedHeader(state, cursor.currentNode);
+}
+
 function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean {
   // What follows `__halt_compiler()` is data: no declaration, call or import of it is read.
   if (state.halted) return false;
@@ -113,9 +123,11 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
       return false;
     case "method_declaration":
       enterMethod(state, cursor, depth, doc);
+      noteHeader(state, cursor);
       return true;
     case "function_definition":
       enterFunction(state, cursor, depth);
+      noteHeader(state, cursor);
       return true;
     case "property_declaration":
       enterProperty(state, cursor);
@@ -150,6 +162,7 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
   }
   if (isTypeDeclaration(type)) {
     enterType(state, cursor, depth);
+    noteHeader(state, cursor);
     return true;
   }
   if (INCLUDES.has(type)) {
@@ -188,10 +201,11 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
     language: "php",
     hash: file.hash,
     namespace: state.fileNamespace ?? "",
-    symbols: state.symbols,
+    symbols: state.openTypes.size === 0 ? state.symbols : state.symbols.map((symbol) => (state.openTypes.has(symbol.qualifiedName) ? { ...symbol, membersCut: true as const } : symbol)),
     imports: state.imports,
     heritage: state.heritage,
     ...(state.unreadableImport ? { cut: true as const, unreadableImport: true as const } : {}),
+    ...(state.damagedNames.size === 0 ? {} : { damagedNames: [...state.damagedNames].sort() }),
     callSites: state.callSites,
     tests: state.tests,
     routes: state.routes,

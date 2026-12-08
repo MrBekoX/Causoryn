@@ -52,7 +52,7 @@
  * make the parser produce an ERROR subtree. Such a file is analyzed from the parts that parsed and
  * gets a warning.
  */
-import { codeKids, isExtraType, MAX_SCAN } from "../extras.js";
+import { codeKids, isExtraType, MAX_SCAN, scanKids, scanLedger, type KidScan } from "../extras.js";
 import { boundedName, compactCode, digest12 } from "../names.js";
 import type { TreeNodeLike } from "../types.js";
 
@@ -67,16 +67,27 @@ export function kids(node: TreeNodeLike, limit: number = MAX_CHILDREN): TreeNode
   return codeKids(node, limit);
 }
 
-/** The first non-comment child of one of the given types, among the first `limit` non-comment children. */
+/** The same read as `kids`, with whether it reached the end of the node (`complete`): a list that stopped at `limit` or in a window of comments is not the whole list. */
+export function kidsScan(node: TreeNodeLike, limit: number = MAX_CHILDREN): KidScan {
+  return scanKids(node, limit);
+}
+
+/**
+ * The first non-comment child of one of the given types, among the first `limit` non-comment children. `undefined` means that there is none only when the node was read to its end or
+ * to `limit` code children (the grammar gives a node of this shape no more); a scan that ended in the window of comments, with children left unread, counts in the `scanLedger`
+ * (the file has an unknown part, see `markUnreadable`).
+ */
 export function kidOfType(node: TreeNodeLike, types: readonly string[], limit: number = 16): TreeNodeLike | undefined {
   const count = Math.min(node.childCount, limit + MAX_SCAN);
   let seen = 0;
-  for (let index = 0; index < count && seen < limit; index += 1) {
+  let index = 0;
+  for (; index < count && seen < limit; index += 1) {
     const child = node.child(index);
     if (child === null || isExtraType(child.type)) continue;
     if (types.includes(child.type)) return child;
     seen += 1;
   }
+  if (seen < limit && index < node.childCount) scanLedger.unreadScans += 1;
   return undefined;
 }
 

@@ -6,7 +6,7 @@
  */
 import { HERITAGE_CUT } from "../limits.js";
 import type { HeritageDecl, TreeNodeLike } from "../types.js";
-import { kids, kidOfType, startLine, typeNameOf } from "./shapes.js";
+import { kidsScan, kidOfType, startLine, typeNameOf } from "./shapes.js";
 
 /** Most supertypes read from one declaration. */
 const MAX_SUPERTYPES = 256;
@@ -43,9 +43,10 @@ export function readHeritage(declaration: TreeNodeLike, owner: string, ownerIsIn
   const names: string[] = [];
   if (list === undefined) return { decls, names };
   const limit = MAX_SUPERTYPES * 2 + 4;
-  const specifiers = kids(list, limit + 1);
-  let cut = specifiers.length > limit;
-  for (const specifier of specifiers.slice(0, limit)) {
+  // A list that was not read to its end (more specifiers than are read, or a flood of comments that ended the scan) leaves a supertype that is not known.
+  const scan = kidsScan(list, limit + 1);
+  let cut = !scan.complete || scan.kids.length > limit;
+  for (const specifier of scan.kids.slice(0, limit)) {
     if (specifier.type !== "delegation_specifier") continue;
     const found = specifierTarget(specifier, owner, ownerIsInterface);
     if (found === undefined) {

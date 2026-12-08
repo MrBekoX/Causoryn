@@ -5,7 +5,7 @@
  * code (an interpolation inside a string is code and is walked), so a raw string that contains
  * `@Test` or a commented-out route produces no fact.
  */
-import { codeChild, codeChildCount, nthChild } from "../extras.js";
+import { codeChild, codeChildCount, nthChild, scanLedger } from "../extras.js";
 import { referenceKey } from "../names.js";
 import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, TreeNodeLike, WalkLimits } from "../types.js";
@@ -19,10 +19,12 @@ import {
   enterFunction,
   enterSecondaryConstructor,
   enterType,
+  noteDamagedHeader,
   typeVariablesOf,
 } from "./declarations.js";
 import { readImport, readPackage } from "./imports.js";
-import { KotlinState } from "./state.js";
+import { headerDamaged } from "../common/damaged-headers.js";
+import { KotlinState, type TypeScope } from "./state.js";
 import { dottedText, kidOfType, kids, nameOf } from "./shapes.js";
 import { prescanSupertypes } from "./prescan.js";
 import { maySpec } from "./tests.js";
@@ -100,6 +102,8 @@ function annotatedContext(node: TreeNodeLike): boolean {
   let current: TreeNodeLike | null = node;
   for (let hops = 0; current !== null && current.type === "annotated_expression" && hops < MAX_ANNOTATIONS; hops += 1) current = codeChild(current, codeChildCount(current) - 1);
   if (current === null) return false;
+  // Annotations past the hops that are followed are not read: the end of the chain is unknown (see `markUnreadable`).
+  if (current.type === "annotated_expression") scanLedger.unreadScans += 1;
   if (current.type === "infix_expression") return nthChild(current, 1)?.text === "context" && nthChild(current, 2)?.type === "parenthesized_expression";
   return current.type === "call_expression" && isContextCall(current);
 }
@@ -166,6 +170,14 @@ function propertyNames(node: TreeNodeLike): string[] {
   return names;
 }
 
+/** The nodes that are the body of a type or a function: what is in them is not a part of the header. */
+const BODY_NODES: ReadonlySet<string> = new Set(["class_body", "enum_class_body", "function_body", "block"]);
+
+/** A declaration whose header the parser could not read is misread, not missing: its name and its type are not proven (see `common/damaged-headers.ts`). */
+function noteHeader(state: KotlinState, node: TreeNodeLike, owner: TypeScope | undefined): void {
+  if (state.damaged.length > 0 || headerDamaged(node, BODY_NODES)) noteDamagedHeader(state, node, owner);
+}
+
 function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): boolean {
   const type = cursor.nodeType;
   state.kinds[depth] = type;
@@ -209,16 +221,23 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     case "object_declaration":
     case "companion_object":
       enterType(state, cursor.currentNode, depth);
+      noteHeader(state, cursor.currentNode, undefined);
       return true;
     case "object_literal":
       state.push({ depth, kind: "anonymous" });
       return true;
-    case "function_declaration":
+    case "function_declaration": {
+      const owner = state.currentType;
       enterFunction(state, cursor.currentNode, depth);
+      noteHeader(state, cursor.currentNode, owner);
       return true;
-    case "secondary_constructor":
+    }
+    case "secondary_constructor": {
+      const owner = state.currentType;
       enterSecondaryConstructor(state, cursor.currentNode, depth);
+      noteHeader(state, cursor.currentNode, owner);
       return true;
+    }
     case "getter":
     case "setter":
       // The accessor of an extension property has the extension receiver as an implicit receiver, which is not read: a class declared in it is behind it.
@@ -309,12 +328,15 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     namespace: state.namespace,
     symbols: state.symbols.map(({ decl, body }) => {
       const cyclomatic = body === undefined ? undefined : state.counter.valueOf(body);
-      return cyclomatic === undefined ? decl : { ...decl, cyclomatic };
+      const open = state.openTypes.has(decl.qualifiedName) ? { ...decl, membersCut: true as const } : decl;
+      return cyclomatic === undefined ? open : { ...open, cyclomatic };
     }),
     imports: state.imports,
     heritage: state.heritage,
     ...(state.cut ? { cut: true as const } : {}),
     ...(state.unreadableImport ? { unreadableImport: true as const } : {}),
+    ...(state.unreadNames.size === 0 ? {} : { unreadNames: [...state.unreadNames].sort() }),
+    ...(state.damagedNames.size === 0 ? {} : { damagedNames: [...state.damagedNames].sort() }),
     callSites: settleCalls(state),
     tests: state.tests.map((test) => {
       const cyclomatic = state.counter.valueOf(test.qualifiedName);

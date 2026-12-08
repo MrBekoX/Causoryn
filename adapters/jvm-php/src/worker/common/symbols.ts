@@ -115,6 +115,10 @@ export class SymbolIndex {
   private readonly importMarks = new Map<string, number[]>();
   private readonly testKeys = new Set<string>();
   private readonly outlines = new Map<string, OutlineFile>();
+  /** The names (folded as the language folds method names) of the declarations whose header a file could not parse (`OutlineFile.damagedNames`), of the whole request. */
+  private readonly damagedNames = new Set<string>();
+  /** The names of the declarations that a file did not read completely (`OutlineFile.unreadNames`), of the whole request. */
+  private readonly unreadNames = new Set<string>();
   /** Per namespace and name, the files that declare that top-level name in that namespace; built on the first question. */
   private topLevelByNamespace: Map<string, Map<string, OutlineFile[]>> | undefined;
   /** What the supertypes of the anonymous classes around a name put in scope (Java). */
@@ -151,6 +155,8 @@ export class SymbolIndex {
     this.files = [...files].sort((left, right) => compare(left.path, right.path));
     for (const file of this.files) {
       this.outlines.set(file.path, file);
+      for (const name of file.damagedNames ?? []) this.damagedNames.add(this.foldName(name));
+      for (const name of file.unreadNames ?? []) this.unreadNames.add(this.foldName(name));
       push(this.namespaces, file.namespace, file);
       this.addNamespacePrefixes(file.namespace);
       for (const symbol of file.symbols) this.addEntry({ symbol, file });
@@ -191,6 +197,17 @@ export class SymbolIndex {
       push(members, this.foldName(symbol.name), entry);
       if (symbol.companion === true && !this.companions.has(symbol.parent)) this.companions.set(symbol.parent, entry);
     }
+  }
+
+  /**
+   * True when a call of `written` (the callee as written, qualified or not; its last segment is looked up) is not proven where it is written, because some file of the request holds a
+   * declaration of that name that it could not read: the parser could not read its header (`OutlineFile.damagedNames`), or a bound of the reader cut its signature (`unreadNames`).
+   */
+  isUnread(written: string): boolean {
+    if (this.damagedNames.size === 0 && this.unreadNames.size === 0) return false;
+    const cut = Math.max(written.lastIndexOf("."), written.lastIndexOf("\\"));
+    const name = this.foldName(cut < 0 ? written : written.slice(cut + 1));
+    return this.damagedNames.has(name) || this.unreadNames.has(name);
   }
 
   /**

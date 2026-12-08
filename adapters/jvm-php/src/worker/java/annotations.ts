@@ -4,7 +4,7 @@
  * path or an HTTP method; all other annotations keep just their name.
  */
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
-import { codeKids } from "../extras.js";
+import { codeKids, scanKids, scanLedger } from "../extras.js";
 import { compactText, eachChild, scopedName } from "./syntax.js";
 import type { AnnotationItem, RouteAnnotation } from "./spring-routes.js";
 
@@ -23,6 +23,10 @@ const ARGUMENT_ANNOTATIONS: ReadonlySet<string> = new Set([
 const MAX_ANNOTATIONS = 64;
 /** Most argument entries and array items read from one annotation. */
 const MAX_ARGUMENT_ENTRIES = 64;
+/** Children of an argument list that hold that many entries: the parentheses and a comma between two entries. */
+const ARGUMENT_CHILDREN = MAX_ARGUMENT_ENTRIES * 2 + 2;
+/** The arguments that a route reads: an argument past the entries that were read may be any of them. */
+const ROUTE_ARGUMENTS: readonly string[] = ["value", "path", "method"];
 /** Longest string literal read as a path. */
 const MAX_LITERAL_SOURCE = 1_024;
 /** Deepest array initializer nesting that is read; a deeper one is dynamic (annotation values nest once at most). */
@@ -70,7 +74,8 @@ function argumentsOf(node: TreeNodeLike): Readonly<Record<string, readonly Annot
   if (list === null) return NO_ARGUMENTS;
   // No prototype: an annotation argument named `__proto__` is just a key.
   const values = Object.create(null) as Record<string, readonly AnnotationItem[]>;
-  for (const child of codeKids(list, MAX_ARGUMENT_ENTRIES)) {
+  const scan = scanKids(list, ARGUMENT_CHILDREN);
+  for (const child of scan.kids) {
     if (!child.isNamed) continue;
     if (child.type === "element_value_pair") {
       const key = child.childForFieldName("key");
@@ -81,6 +86,8 @@ function argumentsOf(node: TreeNodeLike): Readonly<Record<string, readonly Annot
       values["value"] = itemsOf(child);
     }
   }
+  // Entries past the ones that were read may be any of the arguments of a route: the ones not found are unknown, not absent (the route is not emitted, with a warning).
+  if (!scan.complete) for (const name of ROUTE_ARGUMENTS) values[name] ??= DYNAMIC;
   return values;
 }
 
@@ -103,18 +110,23 @@ export function readAnnotation(node: TreeNodeLike): RouteAnnotation | undefined 
  */
 export function annotationsOf(cursor: TreeCursorLike): RouteAnnotation[] {
   const found: RouteAnnotation[] = [];
+  let overflow = false;
   const take = (child: TreeCursorLike): boolean => {
-    if (found.length >= MAX_ANNOTATIONS) return false;
-    if (child.nodeType === "marker_annotation" || child.nodeType === "annotation") {
-      const annotation = readAnnotation(child.currentNode);
-      if (annotation !== undefined) found.push(annotation);
+    if (child.nodeType !== "marker_annotation" && child.nodeType !== "annotation") return true;
+    if (found.length >= MAX_ANNOTATIONS) {
+      // An annotation past the cap is not read, so it is not absent: the file has an unknown part (see `markUnreadable`).
+      overflow = true;
+      scanLedger.unreadScans += 1;
+      return false;
     }
+    const annotation = readAnnotation(child.currentNode);
+    if (annotation !== undefined) found.push(annotation);
     return true;
   };
   eachChild(cursor, (child) => {
     if (child.nodeType === "modifiers") {
       eachChild(child, take);
-      return found.length < MAX_ANNOTATIONS;
+      return !overflow;
     }
     return take(child);
   });

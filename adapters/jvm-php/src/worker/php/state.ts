@@ -107,6 +107,10 @@ export interface PhpState {
   anonymous: number;
   /** Walk depths of the `ERROR` nodes the walk is inside: what the parser could not read. */
   readonly damaged: number[];
+  /** Simple names of the declarations whose header the parser could not read (see `common/damaged-headers.ts`). */
+  readonly damagedNames: Set<string>;
+  /** The qualified names of the types that hold a declaration whose header the parser could not read, or whose own header it could not read (`membersCut`). */
+  readonly openTypes: Set<string>;
   /** Number of closures and arrow functions the walk is inside: their `$this` and class scope may be rebound. */
   closures: number;
   /** The function-like bodies the walk is inside, innermost last. */
@@ -151,6 +155,8 @@ export function createState(file: SourceFile): PhpState {
     closures: 0,
     thisFrames: [],
     damaged: [],
+    damagedNames: new Set(),
+    openTypes: new Set(),
     pendingDoc: undefined,
     kinds: [],
     bodyCount: 0,

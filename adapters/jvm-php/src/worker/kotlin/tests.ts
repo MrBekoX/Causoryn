@@ -73,12 +73,12 @@ export function classifyAnnotation(
   state: KotlinState,
   type: TypeScope,
   annotation: AnnotationInfo,
-): { readonly framework: string; readonly classification: "verified" | "heuristic"; readonly spec: boolean } | undefined {
+): { readonly framework: string; readonly classification: "verified" | "heuristic"; readonly spec: boolean; readonly head?: string } | undefined {
   const written = annotation.name;
   const known = (fqn: string): KnownAnnotation | undefined => KNOWN_ANNOTATIONS.find((item) => item.fqn === fqn);
   if (isQualified(written)) {
     const found = known(written);
-    return found === undefined ? undefined : { framework: found.framework, classification: "verified", spec: false };
+    return found === undefined ? undefined : { framework: found.framework, classification: "verified", spec: false, head: written.slice(0, written.indexOf(".")) };
   }
   const explicit = explicitImport(state.imports, written);
   if (explicit !== undefined) {
@@ -113,6 +113,7 @@ export function annotationTest(
       span: fn.span,
       framework: found.framework,
       classification: found.classification,
+      ...(found.head === undefined ? {} : { qualifiedHead: found.head }),
       replaces: true,
       ...(found.spec ? { requiresBase: { owner: type.qualified, baseNames: SPEC_BASE_NAMES } } : {}),
     };

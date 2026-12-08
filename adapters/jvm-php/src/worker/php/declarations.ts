@@ -10,7 +10,8 @@
  * enum cases are not nodes.
  */
 import { boundedQualifiedName } from "../names.js";
-import type { ImplicitMember, SymbolDecl, TreeCursorLike } from "../types.js";
+import { unnamedDamage } from "../common/damaged-headers.js";
+import type { ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
 import { readAttributes } from "./attributes.js";
 import { collectAnonymousTraitUse, collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
 import { readParams, typeNameOf, type ParamInfo } from "./params.js";
@@ -124,6 +125,18 @@ function readModifiers(cursor: TreeCursorLike): Modifiers {
     }
   });
   return found;
+}
+
+/**
+ * Records that the declaration under the walk (a class-like, a method or a function, just entered) has a header the parser could not read: its name is a damaged name, and the
+ * class that holds it (the class itself, for a class-like) is open (see `common/damaged-headers.ts`).
+ */
+export function noteDamagedHeader(state: PhpState, node: TreeNodeLike): void {
+  const nameNode = node.childForFieldName("name");
+  if (nameNode === null) unnamedDamage();
+  else state.damagedNames.add(simpleName(nameNode));
+  const owner = currentNamedClass(state);
+  if (owner !== undefined) state.openTypes.add(owner.qualifiedName);
 }
 
 /** A class, interface, trait or enum declaration. */

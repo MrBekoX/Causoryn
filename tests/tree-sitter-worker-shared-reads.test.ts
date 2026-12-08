@@ -25,7 +25,7 @@ import { describe, expect, it } from "vitest";
 
 const WORKER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "adapters", "jvm-php", "src", "worker");
 
-type How = "charged" | "memoized" | "delegated" | "output" | "owner";
+type How = "charged" | "memoized" | "delegated" | "output" | "consumer" | "owner";
 interface Reader {
   readonly how: How;
   /** For `delegated`: the helper that the function calls with the collection. */
@@ -40,6 +40,20 @@ const OWNER: Reader = { how: "owner" };
 
 /** Collection (the member that hands it out or holds it) -> its readers, by path under `worker/`. */
 const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: Record<string, Reader> }> = {
+  "the files of the request (SymbolIndex.files)": {
+    pattern: /\b(?:index|this)\.files\b(?!\()/g,
+    readers: {
+      "assemble.ts": { how: "output" },
+      "common/field-doubts.ts": MEMOIZED,
+      "common/heritage-edges.ts": { how: "output" },
+      "common/imports.ts": { how: "output" },
+      "common/resolve-calls.ts": { how: "consumer" },
+      "common/routes.ts": { how: "output" },
+      "common/symbols.ts": OWNER,
+      "common/tests.ts": { how: "consumer" },
+      "common/trait-users.ts": MEMOIZED,
+    },
+  },
   "imports on demand of a file (FileScope.wildcards)": {
     pattern: /\.wildcards\b/g,
     readers: {
@@ -178,12 +192,17 @@ function unitName(node: ts.Node): string {
   return variable !== undefined && ts.isVariableDeclaration(variable) && ts.isIdentifier(variable.name) ? variable.name.text : "(anonymous)";
 }
 
+/** The text of `node` as code: printed without its comments, so a word in a comment (`// not memoized`) proves nothing. */
+function codeText(node: ts.Node, source: ts.SourceFile): string {
+  return ts.createPrinter({ removeComments: true }).printNode(ts.EmitHint.Unspecified, node, source);
+}
+
 /** The outermost functions of a file (a callback inside a method is part of the method: the method is what pays for the walk it makes), each with its text. */
 function unitsOf(source: ts.SourceFile): Map<string, { readonly node: ts.Node; readonly text: string }> {
   const units = new Map<string, { readonly node: ts.Node; readonly text: string }>();
   const visit = (node: ts.Node): void => {
     if (FUNCTION_LIKE.has(node.kind)) {
-      units.set(unitName(node), { node, text: node.getText(source) });
+      units.set(unitName(node), { node, text: codeText(node, source) });
       return;
     }
     ts.forEachChild(node, visit);
@@ -203,7 +222,7 @@ function sitesOf(source: ts.SourceFile, code: string, pattern: RegExp): Site[] {
     const at = match.index ?? 0;
     const unit = [...units.entries()].find(([, { node }]) => at >= node.getStart(source) && at < node.getEnd());
     const name = unit === undefined ? "(module)" : unit[0];
-    if (!found.has(name)) found.set(name, { unit: name, read: (code.slice(code.lastIndexOf("\n", at) + 1, code.indexOf("\n", at) < 0 ? undefined : code.indexOf("\n", at))).trim().slice(0, 110), text: unit === undefined ? findNode(source, at).getText(source) : unit[1].text });
+    if (!found.has(name)) found.set(name, { unit: name, read: (code.slice(code.lastIndexOf("\n", at) + 1, code.indexOf("\n", at) < 0 ? undefined : code.indexOf("\n", at))).trim().slice(0, 110), text: unit === undefined ? codeText(findNode(source, at), source) : unit[1].text });
   }
   return [...found.values()];
 }
@@ -223,9 +242,12 @@ function findNode(source: ts.SourceFile, position: number): ts.Node {
 
 const PAYS: Record<How, (text: string, reader: Reader) => boolean> = {
   charged: (text) => text.includes("budget.charge("),
-  memoized: (text) => /remember\(|[Mm]emo|\.(?:has|get)\([^)]*\)[\s\S]*\.set\(/.test(text),
+  // A memo is written: `remember(`, or a `get` or `has` followed by a `set` of the same map. A word (`memo`, `MAX_PROPERTY_MEMO`) is no memo.
+  memoized: (text) => /remember\(|\.(?:has|get)\([^)]*\)[\s\S]*\.set\(/.test(text),
   delegated: (text, reader) => text.includes(reader.through ?? "\u0000"),
   output: (text) => text.includes("isStopped"),
+  // The walk is the outer loop of a request: it ends when the one that asked for it says so (`visit` returns false, `shouldStop()` is true), so it costs the calls it was asked to make.
+  consumer: (text) => /\bshouldStop\(\)|\bif \(!visit\(/.test(text),
   owner: () => true,
 };
 
@@ -354,4 +376,34 @@ describe("the readers of the shared collections of the call resolution", () => {
       expect(unpaid).toEqual([]);
     });
   }
+});
+
+describe("the guards read code, not comments, and the files of the request are a guarded collection", () => {
+  const textOf = (body: string): string => {
+    const source = ts.createSourceFile("probe.ts", `function walk() {\n${body}\n}`, ts.ScriptTarget.Latest, true);
+    return unitsOf(source).get("walk")?.text ?? "";
+  };
+
+  it("a comment that says memoized or charged is no memo and no charge", () => {
+    expect(PAYS.memoized(textOf("// not memoized: walks the files each time\nfor (const file of this.index.files) {}"), MEMOIZED)).toBe(false);
+    expect(PAYS.memoized(textOf("/* memo */ for (const file of this.index.files) {}"), MEMOIZED)).toBe(false);
+    expect(PAYS.charged(textOf("// this.budget.charge(1) would be here\nfor (const file of this.index.files) {}"), CHARGED)).toBe(false);
+  });
+
+  it("a constant or a variable that is named memo is no memo; a map that is read and then written, and remember(), are", () => {
+    expect(PAYS.memoized(textOf("const limit = MAX_PROPERTY_MEMO;\nfor (const file of this.index.files) {}"), MEMOIZED)).toBe(false);
+    expect(PAYS.memoized(textOf("const cached = this.answers.get(key);\nif (cached !== undefined) return cached;\nthis.answers.set(key, 1);"), MEMOIZED)).toBe(true);
+    expect(PAYS.memoized(textOf("return remember(key, () => 1);"), MEMOIZED)).toBe(true);
+  });
+
+  it("a charge in code pays, and the request-sized list `index.files` is a read of its own collection (this.files() is not)", () => {
+    expect(PAYS.charged(textOf("if (!this.budget.charge(1)) return;"), CHARGED)).toBe(true);
+    const row = COLLECTIONS["the files of the request (SymbolIndex.files)"];
+    expect(row?.pattern.source).toBeDefined();
+    const matches = (code: string): boolean => new RegExp(row?.pattern.source ?? "", "g").test(code);
+    expect(matches("for (const file of this.index.files) {}")).toBe(true);
+    expect(matches("for (const file of index.files) {}")).toBe(true);
+    expect(matches("for (const file of this.files) {}")).toBe(true);
+    expect(matches("for (const file of this.files()) {}")).toBe(false);
+  });
 });

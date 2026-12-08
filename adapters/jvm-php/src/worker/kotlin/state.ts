@@ -184,6 +184,12 @@ export class KotlinState {
   readonly warnings: string[] = [];
   /** True when a bound dropped data a proof may rest on (see `OutlineFile.cut`). */
   cut = false;
+  /** The names of declarations that were not read completely (see `OutlineFile.unreadNames`). */
+  readonly unreadNames = new Set<string>();
+  /** Simple names of the declarations whose header the parser could not read (see `common/damaged-headers.ts`). */
+  readonly damagedNames = new Set<string>();
+  /** The qualified names of the types whose own declaration was not read completely, so their members may be more than the ones read (`membersCut`). */
+  readonly openTypes = new Set<string>();
   /** True when an import or the package header of the file could not be read: a name the file writes may be bound by it (see `OutlineFile.unreadableImport`). */
   unreadableImport = false;
   readonly references = new Set<string>();

@@ -384,6 +384,8 @@ export interface TestDecl {
   readonly framework: string;
   /** `verified` when the framework evidence is proven, `heuristic` when it rests on a simple name. */
   readonly classification: "verified" | "heuristic";
+  /** The first segment of the qualified annotation name that made the test `verified` (see `RouteDecl.qualifiedHeads`). */
+  readonly qualifiedHead?: string;
   /** True when the test node replaces the Function or Method with the same qualified name. */
   readonly replaces: boolean;
   readonly cyclomatic?: number;
@@ -414,6 +416,14 @@ export interface RouteDecl {
   readonly framework: string;
   /** `verified` only with import evidence of the framework; `heuristic` when it rests on a simple name. */
   readonly classification: "verified" | "heuristic";
+  /**
+   * The first segment of every qualified annotation name that made the route `verified` (`org` of `org.springframework...GetMapping`). The first identifier of a qualified name is a
+   * type name when a type of that name is in scope (JLS 6.5.2, 6.4.2; Kotlin specification, Scopes and identifiers), which the outline of one file cannot always see: the route is
+   * `heuristic` when a type of that name is in scope where the annotation is written (`common/qualified-heads.ts`).
+   */
+  readonly qualifiedHeads?: readonly string[];
+  /** The fixed reason a `heuristic` route carries when a part of its registration was not read completely (the verbs of a `methods` list that is cut, past the scan window or not made of literals). */
+  readonly doubt?: string;
   readonly line: number;
   readonly endLine: number;
 }
@@ -459,6 +469,24 @@ export interface OutlineFile {
    * with more members, types nested deeper than a name can show). The file then counts as not fully analyzed: the request is incomplete (see `analyzeRequest`).
    */
   readonly cut?: true;
+  /**
+   * True when a part of the file is unknown to the reader: a scan of the children of a node ended before its end (a flood of comments), the walk skipped a subtree or a tail, or the
+   * text holds a Java unicode escape that could change tokens (JLS 3.3). What the reader took for the declarations of the file may be misread or incomplete, so every call
+   * of the file is capped with `UNREADABLE_REASON`, every type of the file is open (`membersCut`), and a call that has the name of one of its declarations is capped wherever it is
+   * written (`unreadNames`). See `common/unreadable.ts`.
+   */
+  readonly unreadable?: true;
+  /**
+   * Simple names of declarations that were not read completely although the file parses: a bound of the reader cut their signature (more modifiers or parameters than are
+   * read, a `vararg` past the children read). In an unreadable file, the names of all its declarations. A call of such a name may bind one of them whatever its signature was read as:
+   * it is capped with `UNREADABLE_REASON`.
+   */
+  readonly unreadNames?: readonly string[];
+  /**
+   * Simple names of declarations whose header the parser could not read (an ERROR or MISSING node among the modifiers, type parameters, parameters or supertypes): their signature
+   * is misread, not missing. A call of such a name may bind one of them: it is capped with the damaged reason, wherever it is written.
+   */
+  readonly damagedNames?: readonly string[];
   /**
    * True when an import, a `use` or the package declaration of the file could not be read: the name it declares may bind a name the file writes before a type of the
    * package or a type that an import on demand brings in, so a type of the request that such a name stands for is not proven.

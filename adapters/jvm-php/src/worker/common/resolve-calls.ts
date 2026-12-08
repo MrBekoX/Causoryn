@@ -23,6 +23,7 @@ import {
   INCOMPLETE_REASON,
   MAGIC_REASON,
   INVOKE_CALL_REASON,
+  UNREADABLE_REASON,
   edgeFact,
   externalRef,
 } from "./edge-fact.js";
@@ -126,11 +127,15 @@ export class CallResolver {
     const distinct = target.found.count > 1;
     const candidates = target.candidates ?? ordered.map((entry) => entry.symbol.qualifiedName);
     // A call in a part of the file that the parser could not read proves nothing, whatever else caps it.
+    // An unreadable file proves nothing for its calls, and a call of a name that a file could not read is not proven where it is written (see `markUnreadable`).
+    const unread = file.unreadable === true || this.index.isUnread(site.name);
     const damaged = site.damaged === true;
-    const resolution: Resolution = distinct || damaged ? "heuristic" : target.base;
+    const resolution: Resolution = distinct || damaged || unread ? "heuristic" : target.base;
     const ambiguityReason = damaged
       ? DAMAGED_REASON
-      : distinct
+      : unread
+        ? UNREADABLE_REASON
+        : distinct
         ? "more than one declaration matches the name and argument count"
         : target.ambiguityReason;
     return ordered.map((entry) => ({

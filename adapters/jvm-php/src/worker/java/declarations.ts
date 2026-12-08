@@ -6,7 +6,8 @@
  * produce no node, and their calls belong to the enclosing method (or to nothing, outside a method).
  */
 import type { AccessLevel, ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike, TypeVariableDecl } from "../types.js";
-import { codeKids, nthChild } from "../extras.js";
+import { codeKids, scanKids } from "../extras.js";
+import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
 import { UNREADABLE_PARAMETER } from "../common/type-identity.js";
@@ -16,6 +17,8 @@ import { compactText, eachChild, spanOf, stripTypeArguments, typeNameOf } from "
 
 /** Most children of a `type_parameters` node that are read. */
 const MAX_TYPE_VARIABLE_CHILDREN = 64;
+/** Most children of one `type_parameter` that are read: its annotations, its name and its bound. */
+const MAX_TYPE_PARAMETER_PARTS = 128;
 
 /** Most overloads of one name in one type that are analyzed; the rest are reported and skipped. */
 export const MAX_OVERLOADS = 256;
@@ -83,6 +86,18 @@ function declareRecordComponents(state: JavaState, cursor: TreeCursorLike, scope
 function dropMember(state: JavaState, owner: string): void {
   state.cappedOwners.add(owner);
   state.cut = true;
+}
+
+/**
+ * Records that the declaration under the walk (a type or a member, just entered) has a header the parser could not read: its name is a damaged name, and the type that holds it
+ * (the type itself, for a type) is open (see `common/damaged-headers.ts`).
+ */
+export function noteDamagedHeader(state: JavaState, node: TreeNodeLike): void {
+  const name = textOf(node.childForFieldName("name"));
+  if (name === undefined) unnamedDamage();
+  else state.damagedNames.add(name);
+  const owner = state.currentType;
+  if (owner !== undefined) state.cappedOwners.add(owner.qualifiedName);
 }
 
 /** The nodes a member type of a class or interface stands directly in; a type declared anywhere else is a local type (JLS 14.3). */
@@ -169,24 +184,26 @@ function typeVariablesOf(node: TreeNodeLike | null): { readonly list: TypeVariab
   let cut = false;
   if (node === null) return { list: found, cut };
   // More children than are read: a name past the cap may be a type variable, so the list is marked cut.
-  const children = codeKids(node, MAX_TYPE_VARIABLE_CHILDREN + 1);
-  if (children.length > MAX_TYPE_VARIABLE_CHILDREN) cut = true;
-  for (const parameter of children.slice(0, MAX_TYPE_VARIABLE_CHILDREN)) {
+  const scan = scanKids(node, MAX_TYPE_VARIABLE_CHILDREN + 1);
+  if (scan.kids.length > MAX_TYPE_VARIABLE_CHILDREN || !scan.complete) cut = true;
+  for (const parameter of scan.kids.slice(0, MAX_TYPE_VARIABLE_CHILDREN)) {
     if (parameter.type !== "type_parameter") continue;
-    const name = textOf(nthChild(parameter, 0));
-    if (name === undefined) {
-      cut = true;
-      continue;
-    }
+    // A type parameter is `repeat(annotation) type_identifier type_bound?` (tree-sitter-java): the name and the bound are read by their type among all the children, whatever stands
+    // before them, never by position (`<@Ann T>` has the annotation first). A name or a bound past the children that are read may exist: the list is cut.
+    const parts = scanKids(parameter, MAX_TYPE_PARAMETER_PARTS);
+    const name = parts.kids.find((part) => part.type === "type_identifier");
+    const written = name === undefined ? undefined : compactText(name);
+    if (written === undefined || !parts.complete) cut = true;
+    if (written === undefined) continue;
     let bound = "";
-    for (const part of codeKids(parameter, 4).slice(1)) {
+    for (const part of parts.kids) {
       if (part.type !== "type_bound") continue;
       const first = codeKids(part, 4).find((child) => child.isNamed);
       const text = first === undefined ? undefined : compactText(first);
       // A bound that cannot be read is not "no bound": the erasure of the variable is unknown.
       bound = text === undefined ? UNREADABLE_PARAMETER : stripTypeArguments(text);
     }
-    found.push({ name, bound });
+    found.push({ name: written, bound });
   }
   return { list: found, cut };
 }

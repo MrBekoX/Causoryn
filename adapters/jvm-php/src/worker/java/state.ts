@@ -108,6 +108,8 @@ export class JavaState {
   unreadableImport = false;
   /** The types that have a member that was not read: a member name with overloads past the cap, one the reader could not read. */
   readonly cappedOwners = new Set<string>();
+  /** Simple names of the declarations whose header the parser could not read (see `common/damaged-headers.ts`). */
+  readonly damagedNames = new Set<string>();
   /** Node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
   readonly kinds: string[] = [];
   /** The type written in the `new` expression at each depth of the walk (the supertype of the anonymous class its body declares). */

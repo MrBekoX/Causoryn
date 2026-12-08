@@ -20,7 +20,7 @@
 export type CommentLanguage = "java" | "kotlin" | "php";
 
 /** A part of the text: code, a string (kept whole, with the templates in it) or a comment. */
-interface Piece {
+export interface Piece {
   readonly kind: "code" | "string" | "comment";
   readonly from: number;
   readonly to: number;
@@ -38,8 +38,12 @@ interface Frame {
 }
 
 const WORD = /\w/u;
-const LABEL_CHARACTER = /[A-Za-z0-9_\x80-\uffff]/u;
-const HEREDOC_OPEN = /<<<[ \t]*(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)"|([A-Za-z_]\w*))\r?\n/y;
+// A PHP label is `[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*` (zend_language_scanner.l, LABEL): every byte of a non-ASCII character is in 0x80-0xff, so every non-ASCII character is a label character.
+const LABEL_START = "[A-Za-z_\\u{80}-\\u{10ffff}]";
+const LABEL_REST = "[A-Za-z0-9_\\u{80}-\\u{10ffff}]*";
+const LABEL = `${LABEL_START}${LABEL_REST}`;
+const LABEL_CHARACTER = /[A-Za-z0-9_\u{80}-\u{10ffff}]/u;
+const HEREDOC_OPEN = new RegExp(`<<<[ \\t]*(?:'(${LABEL})'|"(${LABEL})"|(${LABEL}))\\r?\\n`, "uy");
 
 /** The end (exclusive) of the block comment that opens at `from`: the text's end when it is never closed. A Kotlin block comment nests: a comment opened inside one is closed before the outer one ends. */
 function blockEnd(text: string, from: number, nests: boolean): number {
@@ -79,7 +83,7 @@ function templateAt(text: string, at: number, language: CommentLanguage): number
 }
 
 /** The parts of `text`, in order. */
-function piecesOf(text: string, language: CommentLanguage): Piece[] {
+export function piecesOf(text: string, language: CommentLanguage): Piece[] {
   const pieces: Piece[] = [];
   const php = language === "php";
   const kotlin = language === "kotlin";

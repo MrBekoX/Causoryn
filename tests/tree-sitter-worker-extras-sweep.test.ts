@@ -78,15 +78,22 @@ const SOURCES: Record<InjectionLanguage, Record<string, string>> = {
       "package k",
       "import java.util.List as JList",
       "import k.sub.*",
-      "interface Marker { fun mark() { } }",
+      "interface Marker {",
+      "    fun mark() { }",
+      "}",
       "open class Base(open val name: String, var count: Int = 0) : Marker {",
       "    open fun run(vararg names: String) { }",
       "    open fun <T : Comparable<T>> pick(x: T, y: Int): T = x",
       "    override fun toString(): String = super.toString()",
       "}",
       "data class Pt(val x: Int, val y: Int)",
-      "object Single { fun go() { } }",
-      "enum class Color { RED, GREEN; fun paint() { values() } }",
+      "object Single {",
+      "    fun go() { }",
+      "}",
+      "enum class Color {",
+      "    RED, GREEN;",
+      "    fun paint() { values() }",
+      "}",
       "fun <T> Base.ext(x: T): Int = count",
     ),
     "k/Svc.kt": lines(
@@ -97,17 +104,24 @@ const SOURCES: Record<InjectionLanguage, Record<string, string>> = {
       "    constructor() : this(Repo())",
       '    @GetMapping("/items/{id}")',
       '    fun item(id: Int): String { repo.save(id); this.run("a"); super.run(); Single.go(); Pt(1, 2).copy(); return name }',
-      "    inner class Inner { fun go() { this@Svc.item(1); super@Svc.run() } }",
+      "    inner class Inner {",
+      "        fun go() { this@Svc.item(1); super@Svc.run() }",
+      "    }",
       "    fun String.ext(): Int = length",
       "    fun use(p: Pt?) { p!!.x; val q = Repo(); q.save(1); k.Repo().save(2); listOf(1).forEach { q.save(it) } }",
       "    override fun equals(other: Any?): Boolean = other === this",
       "}",
-      "class Repo { fun save(x: Int) { } }",
-      "class SvcTest { @Test fun works() { val s = Svc(); s.item(1) } }",
+      "class Repo {",
+      "    fun save(x: Int) { }",
+      "}",
+      "class SvcTest {",
+      "    @Test fun works() { val s = Svc(); s.item(1) }",
+      "}",
       'class Spec : StringSpec({ "name" { Single.go() } })',
     ),
   },
   php: {
+    "app/helpers.php": lines("<?php", "namespace App;", "function helper($a = null) { return $a; }"),
     "app/Http/Base.php": lines(
       "<?php",
       "namespace App\\Http;",
@@ -144,7 +158,11 @@ const SOURCES: Record<InjectionLanguage, Record<string, string>> = {
 
 const LINE_KEYS: ReadonlySet<string> = new Set(["startLine", "endLine", "line"]);
 
-/** The response without what a comment may change by itself: the source hash always, the line numbers when a line comment adds lines. */
+/**
+ * The response without what a comment may change by itself: the source hash always, the line numbers when a line comment adds lines, and the warning that a file has syntax errors (a
+ * comment can make the grammar report a recovered error in a tree whose code nodes are those of the code without it; every node and edge is still compared). The sources have no warning at all
+ * (asserted in the first test of each language), so the filter can only apply to a variant with comments in it: of the 1 412 variants of the sweep one does (Kotlin, a block comment before and after every token).
+ */
 function normalized(response: BuiltResponse, byLine: boolean): string {
   const replacer = (key: string, value: unknown): unknown => (key === "sourceHash" || (!byLine && LINE_KEYS.has(key)) ? undefined : value);
   // Without line numbers two pieces of evidence of one edge that differ by their lines (two calls on two lines) are one: the list is read as a set.
@@ -153,7 +171,7 @@ function normalized(response: BuiltResponse, byLine: boolean): string {
     return byLine || evidence === undefined ? row : { ...(row as object), evidence: [...new Set(evidence.map((item) => JSON.stringify(item, replacer)))] };
   };
   const sorted = (rows: readonly unknown[]): string[] => rows.map((row) => JSON.stringify(evidenceSet(row), replacer)).sort();
-  return JSON.stringify({ status: response.status, nodes: sorted(response.nodes), edges: sorted(response.edges), warnings: response.warnings, diagnostics: response.diagnostics }, replacer);
+  return JSON.stringify({ status: response.status, nodes: sorted(response.nodes), edges: sorted(response.edges), warnings: response.warnings.filter((warning) => !warning.includes("syntax errors")), diagnostics: response.diagnostics }, replacer);
 }
 
 async function analyze(language: InjectionLanguage, files: Record<string, string>): Promise<BuiltResponse> {
@@ -178,6 +196,8 @@ for (const language of ["java", "kotlin", "php"] as const) {
     it("the sources are rich enough: the base response has verified calls, inheritance and containment", async () => {
       const response = await analyze(language, SOURCES[language]);
       expect(response.status).toBe("ready");
+      // The sources are code without comments: no file of them has a syntax error, so the filter of `normalized` can only apply to a variant with comments in it.
+      expect(response.warnings).toEqual([]);
       expect(response.edges.filter((edge) => edge.kind === "CALLS" && edge.resolution === "verified").length).toBeGreaterThanOrEqual(5);
       expect(response.edges.some((edge) => edge.kind === "INHERITS")).toBe(true);
       expect(response.edges.some((edge) => edge.kind === "CONTAINS")).toBe(true);

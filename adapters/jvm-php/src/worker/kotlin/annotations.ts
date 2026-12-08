@@ -4,15 +4,17 @@
  * or any other expression is read as `dynamic`, never guessed.
  */
 import type { AnnotationItem, RouteAnnotation } from "../java/spring-routes.js";
-import { nthChild } from "../extras.js";
+import { nthChild, scanLedger } from "../extras.js";
 import { compactCode } from "../names.js";
 import type { TreeNodeLike } from "../types.js";
-import { dottedText, endLine, kidOfType, kids, startLine } from "./shapes.js";
+import { MAX_CHILDREN, dottedText, endLine, kidOfType, kids, kidsScan, startLine } from "./shapes.js";
 
-/** Most annotations read from one declaration. */
-const MAX_ANNOTATIONS = 64;
 /** Most arguments and array items read from one annotation. */
 const MAX_ARGUMENTS = 64;
+/** Children of an argument list or a collection literal that hold that many entries: the brackets and a comma between two entries. */
+const ENTRY_CHILDREN = MAX_ARGUMENTS * 2 + 2;
+/** The arguments that a route reads: an argument past the entries that were read may be any of them. */
+const ROUTE_ARGUMENTS: readonly string[] = ["value", "path", "method"];
 /** Longest name or qualified name read from an annotation argument. */
 const MAX_NAME_SOURCE = 512;
 /** Longest string literal read as a path. */
@@ -50,7 +52,10 @@ export function annotationsOf(declaration: TreeNodeLike): AnnotationInfo[] {
   const modifiers = modifiersOf(declaration);
   if (modifiers === undefined) return [];
   const found: AnnotationInfo[] = [];
-  for (const child of kids(modifiers, MAX_ANNOTATIONS)) {
+  // Every child of the list is read up to the children the reader keeps; a list that is longer has annotations that are not read, so they are not absent (see `markUnreadable`).
+  const scan = kidsScan(modifiers, MAX_CHILDREN);
+  if (!scan.complete) scanLedger.unreadScans += 1;
+  for (const child of scan.kids) {
     if (child.type !== "annotation") continue;
     if (kidOfType(child, ["use_site_target"], 4) !== undefined) continue;
     const invocation = kidOfType(child, ["constructor_invocation"], 4);
@@ -87,13 +92,17 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
     }
     case "collection_literal": {
       if (depth > 1) return DYNAMIC;
-      return kids(node, MAX_ARGUMENTS).flatMap((child) => (child.isNamed ? itemsOf(child, depth + 1) : []));
+      // More items than are read: the list is not a shorter list but unknown.
+      const scan = kidsScan(node, ENTRY_CHILDREN);
+      return scan.complete ? scan.kids.flatMap((child) => (child.isNamed ? itemsOf(child, depth + 1) : [])) : DYNAMIC;
     }
     case "call_expression": {
       const callee = nthChild(node, 0);
       const args = kidOfType(node, ["value_arguments"], 4);
       if (depth > 1 || callee === null || callee.type !== "identifier" || !COLLECTION_CALLS.has(callee.text) || args === undefined) return DYNAMIC;
-      return kids(args, MAX_ARGUMENTS).flatMap((argument) => {
+      const scan = kidsScan(args, ENTRY_CHILDREN);
+      if (!scan.complete) return DYNAMIC;
+      return scan.kids.flatMap((argument) => {
         const value = kids(argument, 4).filter((child) => child.isNamed).pop();
         return value === undefined ? [] : itemsOf(value, depth + 1);
       });
@@ -108,7 +117,8 @@ function argumentsOf(args: TreeNodeLike | undefined): Record<string, readonly An
   const result: Record<string, readonly AnnotationItem[]> = {};
   if (args === undefined) return result;
   let position = 0;
-  for (const argument of kids(args, MAX_ARGUMENTS)) {
+  const scan = kidsScan(args, ENTRY_CHILDREN);
+  for (const argument of scan.kids) {
     if (argument.type !== "value_argument") continue;
     const named = kids(argument, 6).filter((child) => child.isNamed);
     const [first, second] = named;
@@ -120,6 +130,8 @@ function argumentsOf(args: TreeNodeLike | undefined): Record<string, readonly An
     }
     position += 1;
   }
+  // Arguments past the ones that were read may be any of the arguments of a route: the ones not found are unknown, not absent (the route is not emitted, with a warning).
+  if (!scan.complete) for (const name of ROUTE_ARGUMENTS) result[name] ??= DYNAMIC;
   return result;
 }
 

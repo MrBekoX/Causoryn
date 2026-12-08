@@ -8,6 +8,7 @@ import { boundedName, boundedQualifiedName } from "../names.js";
 import type { OutlineFile, RouteDecl } from "../types.js";
 import { edgeFact } from "./edge-fact.js";
 import type { Hierarchy } from "./hierarchy.js";
+import { QUALIFIED_HEAD_REASON, routeWithHeads } from "./qualified-heads.js";
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
 function endpointName(route: RouteDecl): { readonly name: string; readonly path: string } {
@@ -46,7 +47,8 @@ function findHandler(
 export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: ResponseBuilder): void {
   for (const file of index.files) {
     if (builder.isStopped) return;
-    for (const route of file.routes) {
+    for (const written of file.routes) {
+      const route = routeWithHeads(index, file, written);
       const { name, path } = endpointName(route);
       builder.addNode({
         kind: "Endpoint",
@@ -71,7 +73,7 @@ export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: Re
           {
             evidenceKind: "route-attribute",
             ...(route.classification === "heuristic"
-              ? { ambiguity: { candidates: [found.entry.symbol.qualifiedName], reason: "the framework is recognized only by a simple name, not by an import" } }
+              ? { ambiguity: { candidates: [found.entry.symbol.qualifiedName], reason: route.doubt ?? (written.classification === "verified" ? QUALIFIED_HEAD_REASON : "the framework is recognized only by a simple name, not by an import") } }
               : {}),
           },
         ),
