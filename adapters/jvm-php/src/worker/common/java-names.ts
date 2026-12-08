@@ -15,6 +15,8 @@ import type { FileScope } from "./import-tables.js";
 
 /** What the binding of a Java type name asks of the symbol index (`SymbolIndex` has all of it; the interface keeps this file free of an import cycle with it). */
 export interface JavaNameIndex {
+  /** The work budget of the request: the scans over the imports of a file pay for their steps from it. */
+  readonly budget: { charge(steps?: number): boolean; readonly spent: boolean };
   enclosingTypes(entry: SymbolEntry): SymbolEntry[];
   enclosingChain(entry: SymbolEntry): { readonly types: SymbolEntry[]; readonly cut: boolean };
   /** The classes around a read of `head` in `from` that can change what it is bound to, innermost first; `undefined` when the work budget could not pay for the walk. */
@@ -136,7 +138,9 @@ function bindHead(index: JavaNameIndex, from: SymbolEntry, head: string, at: num
   if (imported !== undefined) return marked(imported);
   const packaged = index.typeAt(index.join(index.namespaceOf(from), head), from);
   if (packaged !== undefined) return marked(packaged);
-  for (const [decls, staticImport] of [[scope.wildcards, false], [scope.staticWildcards, true]] as const) {
+  // Every import on demand is asked for the name: the scan pays one step for each, and a spent budget leaves the name open.
+  const onDemand = index.budget.charge(scope.wildcards.length + scope.staticWildcards.length) ? ([[scope.wildcards, false], [scope.staticWildcards, true]] as const) : [];
+  for (const [decls, staticImport] of onDemand) {
     for (const decl of decls) {
       const resolved = importedOnDemand(index, from, decl.target, head, staticImport);
       if (resolved?.kind === "inset") return marked({ ...resolved, byWildcard: true });

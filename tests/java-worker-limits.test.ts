@@ -283,7 +283,7 @@ describe("java thousands of reads of local classes inside local classes nested 2
   }, 180_000);
 });
 
-describe("java walks the input makes long: each shape is answered in 5 s through the production command line", () => {
+describe("java walks the input makes long: each shape is answered through the production command line, within the wall-time backstop", () => {
   // Every walk of the call resolver (the classes around a read, the owners of a member type, the local classes of a file) pays its steps to one budget of the request. A shape
   // that is cheap enough is answered whole; a shape that is not stops on the budget, and its later calls are heuristic (never verified). The request is never an error.
   it("many classes declare a member type of the name that thousands of local classes read: every read is proven", async () => {
@@ -328,7 +328,7 @@ describe("java walks the input makes long: each shape is answered in 5 s through
 describe("java thousands of classes that each declare and read a nested Builder or ViewHolder", () => {
   // The walk that finds the nearest class that declares a member type of the name is shared by the classes of a chain: 2,000 generated messages (a `Builder` each) and 2,000 adapters
   // (a `ViewHolder` each) use a small part of the work budget, keep every call proven and are answered in seconds.
-  it("2,000 classes that each declare a nested Builder and read it: every call is proven, in 5 s at most", async () => {
+  it("2,000 classes that each declare a nested Builder and read it: every call is proven and the work budget is not spent", async () => {
     const run = await runShape("java", javaBuilders(2000), "builders-2000");
     expectAnswered(run);
     expect(run.response.status).toBe("ready");
@@ -336,7 +336,7 @@ describe("java thousands of classes that each declare and read a nested Builder 
     expect(run.verified).toBe(2 * 2000);
   }, 120_000);
 
-  it("2,000 adapters that each declare a ViewHolder and read it: every creation is proven, in 5 s at most", async () => {
+  it("2,000 adapters that each declare a ViewHolder and read it: every creation is proven and the work budget is not spent", async () => {
     const run = await runShape("java", javaViewHolders(2000), "viewholders-2000");
     expectAnswered(run);
     expect(run.budgetDiagnostics).toBe(0);

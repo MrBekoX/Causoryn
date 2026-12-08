@@ -14,6 +14,8 @@ import { nestedTypeOf, type NestedTypeIndex } from "./member-types.js";
 
 /** What the binding asks of the symbol index (`SymbolIndex` has all of it; the interface keeps this file free of an import cycle with it). */
 export interface TypeBindingIndex extends NestedTypeIndex {
+  /** The work budget of the request: the scans over the imports of a file pay for their steps from it. */
+  readonly budget: { charge(steps?: number): boolean; readonly spent: boolean };
   readonly settings: { readonly separator: string; readonly language?: string };
   /** The types that enclose a declaration, innermost first, and whether the walk was cut by the work budget. */
   enclosingChain(entry: SymbolEntry): { readonly types: SymbolEntry[]; readonly cut: boolean };
@@ -94,9 +96,11 @@ function bindOutside(index: TypeBindingIndex, from: SymbolEntry, name: string, h
   if (qualifiedKotlin && index.typeAt(index.join(namespace, head), from) !== undefined) return opaque(index.join(namespace, name));
   // A type alias is a classifier of its package: it comes before the star imports, and it stands for a type the worker does not follow (Kotlin specification, Packages and imports).
   if (index.declaresTypeAlias(namespace, head)) return opaque(index.join(namespace, name));
-  const aliasImport = scope.wildcards.find((decl) => index.declaresTypeAlias(decl.target, head));
+  // Every import on demand is asked twice (a type alias of the head, then the type): the scan pays two steps for each, and a spent budget leaves the name open.
+  const wildcards = index.budget.charge(2 * scope.wildcards.length) ? scope.wildcards : [];
+  const aliasImport = wildcards.find((decl) => index.declaresTypeAlias(decl.target, head));
   if (aliasImport !== undefined) return opaque(index.join(aliasImport.target, name));
-  for (const decl of scope.wildcards) {
+  for (const decl of wildcards) {
     const resolved = index.typeAt(`${decl.target}${separator}${name}`, from);
     if (resolved?.kind === "inset") return { ...resolved, byWildcard: true };
     if (qualifiedKotlin && index.typeAt(`${decl.target}${separator}${head}`, from) !== undefined) return opaque(`${decl.target}${separator}${name}`);

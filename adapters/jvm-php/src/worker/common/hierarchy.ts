@@ -83,6 +83,10 @@ export class Hierarchy {
   private readonly openChains = new Map<string, boolean>();
   private readonly adaptedChains = new Map<string, boolean>();
   private readonly constructorLookups = new Map<string, ConstructorLookup>();
+  /** The names of the supertypes outside the request, by type (see `externalAncestors`). */
+  private readonly externals = new Map<string, readonly string[]>();
+  /** The answers of `isInGraph`, by the pair of types. */
+  private readonly memberships = new Map<string, boolean>();
   /** Heritage declarations of a file grouped by owner, built once per file, so a lookup does not scan the whole list. */
   private readonly heritageOfFile = new WeakMap<OutlineFile, Map<string, HeritageDecl[]>>();
 
@@ -330,16 +334,29 @@ export class Hierarchy {
     return open;
   }
 
-  /** Names of the supertypes outside the request that `start` reaches, nearest first. */
-  externalAncestors(start: SymbolEntry): string[] {
+  /**
+   * Names of the supertypes outside the request that `start` reaches, nearest first. A class with many test methods asks for it once for each, so the answer is kept for the type
+   * (at most `MAX_LOOKUP_CACHE` answers) and the walk of its graph is paid from the work budget once.
+   */
+  externalAncestors(start: SymbolEntry): readonly string[] {
+    const key = entryKey(start);
+    const known = this.externals.get(key);
+    if (known !== undefined) return known;
     const names: string[] = [];
-    for (const level of this.levels(start, true)) {
+    const seen = new Set<string>();
+    const graph = this.levels(start, true);
+    this.index.budget.charge(this.graphs.sizeOf(graph) + 1);
+    for (const level of graph) {
       for (const entry of level) {
         for (const external of this.supertypesOf(entry).external) {
-          if (!names.includes(external.name)) names.push(external.name);
+          if (seen.has(external.name)) continue;
+          seen.add(external.name);
+          names.push(external.name);
         }
       }
     }
+    if (this.externals.size >= MAX_LOOKUP_CACHE) this.externals.clear();
+    this.externals.set(key, names);
     return names;
   }
 
@@ -619,8 +636,24 @@ export class Hierarchy {
     // Code in a trait runs in the class scope of the class that uses it, which the trait does not tell: the call site caps what depends on it.
     if (scope.symbol.trait === true) return true;
     if (access === "private") return entryKey(scope) === entryKey(owner);
-    const related = (low: SymbolEntry, high: SymbolEntry): boolean => this.levels(low, true).some((level) => level.some((entry) => entryKey(entry) === entryKey(high)));
-    return related(scope, owner) || related(owner, scope);
+    return this.isInGraph(scope, owner) || this.isInGraph(owner, scope);
+  }
+
+  /**
+   * True when `member` is `type` or a type of its supertype graph. The key sets of the graphs are built once (see `SupertypeLevels.contains`), the answer for a pair of types is
+   * kept, and the first answer pays for the scan it makes from the work budget (the supertypes a composed graph asks, or the types of its levels), so a class that makes many
+   * calls to many classes costs a question for each distinct pair, never a walk of its graph for each call. Time: the steps charged for a pair; memory: at most `MAX_LOOKUP_CACHE`
+   * answers. A spent budget answers "not in the graph": the call that asked is then reported over budget by the call ladder, and every other edge recorded after the spend is at most heuristic (see `budgetGuard`).
+   */
+  isInGraph(type: SymbolEntry, member: SymbolEntry): boolean {
+    const key = `${entryKey(type)}\u0000${entryKey(member)}`;
+    const known = this.memberships.get(key);
+    if (known !== undefined) return known;
+    if (!this.index.budget.charge(this.graphs.scanSteps(type))) return false;
+    const answer = this.graphs.contains(type, true, entryKey(member));
+    if (this.memberships.size >= MAX_LOOKUP_CACHE) this.memberships.clear();
+    this.memberships.set(key, answer);
+    return answer;
   }
 
   /** The nearest class of the chain of `start` (itself first) that uses the trait `trait`, directly or through other traits: the class that holds the copy of the trait's methods. */

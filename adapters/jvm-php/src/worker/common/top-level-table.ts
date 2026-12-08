@@ -57,7 +57,14 @@ export function findTopLevel(table: TopLevelTable, fold: (name: string) => strin
   if (names === undefined) return [];
   if (kind !== undefined) return names.get(nameKey(kind, name, fold)) ?? [];
   const files: OutlineFile[] = [];
-  for (const each of KINDS) for (const file of names.get(nameKey(each, name, fold)) ?? []) if (!files.includes(file)) files.push(file);
+  const seen = new Set<OutlineFile>();
+  for (const each of KINDS) {
+    for (const file of names.get(nameKey(each, name, fold)) ?? []) {
+      if (seen.has(file)) continue;
+      seen.add(file);
+      files.push(file);
+    }
+  }
   // The requested files come in path order, as the files of the index do.
   return files.sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0));
 }

@@ -24,7 +24,7 @@
  */
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 import { entryKey, selectFirst, type Selection, type TypeResolution } from "./symbols.js";
-import { unseenStarImport } from "./unseen-imports.js";
+import { otherUnseenStar, someOutsideStar } from "./unseen-imports.js";
 import { nestedTypeOf } from "./member-types.js";
 import type { Hierarchy } from "./hierarchy.js";
 
@@ -152,6 +152,8 @@ export class Shadows {
   private readonly nearerMemo = new Map<string, NearerBinding | null>();
   private readonly supplyMemo = new Map<string, ExtensionSupply>();
   private readonly propertyMemo = new Map<string, boolean>();
+  /** The keys of the callables of a name that take a call of an arity, by name and arity. */
+  private readonly acceptingMemo = new Map<string, ReadonlySet<string>>();
   /** The extensions of one name, split by the receiver they apply to; built once per name. */
   private readonly extensionIndex = new Map<string, { readonly universal: SymbolEntry[]; readonly byType: Map<string, SymbolEntry[]>; readonly byLibrary: Map<string, SymbolEntry[]> }>();
 
@@ -222,7 +224,16 @@ export class Shadows {
    */
   hasAlternative(caller: SymbolEntry, name: string, arity: number, found: readonly SymbolEntry[]): boolean {
     const own = new Set(found.map(entryKey));
-    if (this.index.callablesNamed(name).some((entry) => !own.has(entryKey(entry)) && this.index.accepts(entry.symbol, arity))) return true;
+    // The callables of the name that take the call are listed once for the name and the arity (paid from the work budget), however many calls ask: the question is then a count, not a
+    // scan of every function of that name in the request for each call. Time: one pass for each name and arity asked; memory: at most `MAX_SHADOW_MEMO` sets.
+    const accepting = this.remember(this.acceptingMemo, JSON.stringify([name, arity]), () => {
+      const named = this.index.callablesNamed(name);
+      this.index.budget.charge(named.length + 1);
+      return new Set(named.filter((entry) => this.index.accepts(entry.symbol, arity)).map(entryKey));
+    });
+    let others = accepting.size;
+    for (const key of own) if (accepting.has(key)) others -= 1;
+    if (others > 0) return true;
     if (this.index.extensionsNamed(name).length > 0 || this.index.propertiesNamed(name).length > 0) return true;
     return defaultExtension(name, arity) || this.outsideImport(caller, name);
   }
@@ -280,7 +291,7 @@ export class Shadows {
   /** True when a star import of the file of `extension` names a package outside the request: it may bring a type alias that stands for any type. */
   private outsideStar(extension: SymbolEntry): boolean {
     // The packages of the Java platform declare classes only; a Kotlin type alias lives in the packages of `kotlin` and of libraries.
-    return this.index.scopeOf(extension.file.path).wildcards.some((decl) => !/^javax?\./u.test(decl.target) && unseenStarImport(this.index, decl));
+    return otherUnseenStar(this.index, this.index.scopeOf(extension.file.path).wildcards);
   }
 
   /**
@@ -318,7 +329,7 @@ export class Shadows {
     for (const decl of scope.callables.get(name) ?? []) {
       if (this.index.lookupFunctions(decl.target).length === 0 && outside(decl.target.slice(0, Math.max(0, decl.target.lastIndexOf("."))))) return true;
     }
-    return scope.wildcards.some((decl) => outside(decl.target));
+    return someOutsideStar(this.index, scope.wildcards);
   }
 
   /**

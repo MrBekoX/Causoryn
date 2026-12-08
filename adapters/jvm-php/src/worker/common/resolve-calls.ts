@@ -28,7 +28,7 @@ import {
 } from "./edge-fact.js";
 import { IMPLICIT_MEMBERS, NO_MEMBERS, doubtOf, type Hierarchy, type MemberLookup } from "./hierarchy.js";
 import { ScopeCaps, boundByDoubt, boundByScope, type Bound, type Inset, type Target } from "./call-caps.js";
-import { unseenFunctionImport, unseenStarImport } from "./unseen-imports.js";
+import { otherUnseenStar, unseenFunctionImport } from "./unseen-imports.js";
 import { KOTLIN_STATIC_MEMBERS, ReceiverScope, type Receiver } from "./receivers.js";
 import { recordMayUseImplicit, sameSignature, universalMember } from "./overloads.js";
 import { magicMethod } from "./php-magic.js";
@@ -615,7 +615,8 @@ export class CallResolver {
     const scope = this.index.scopeOf(caller.file.path, caller.symbol.block, site.at);
     let externalImport: Target | undefined;
     const explicit = scope.callables.get(this.index.foldName(site.name)) ?? [];
-    for (const decl of explicit) {
+    // The imports of one name are asked one by one: the scan pays one step for each (a spent budget skips it, and the call is then reported over budget).
+    for (const decl of this.index.budget.charge(explicit.length) ? explicit : []) {
       const found = this.functionsNamed(decl.target, site.arity, caller);
       if (found.count > 0) {
         const unseen = explicit.some((other) => other !== decl && unseenFunctionImport(this.index, other));
@@ -640,10 +641,11 @@ export class CallResolver {
     if (sameNamespace.count > 0) {
       return boundByDoubt(open ? "open" : scope.unreadable ? "unseen" : undefined, boundByScope(site, { kind: "inset", found: sameNamespace, base: "verified", detail: "function of the same namespace" }));
     }
-    for (const decl of scope.wildcards) {
+    // Each import on demand is asked for the name: the scan pays one step for each (a spent budget skips it, and the call is then reported over budget).
+    for (const decl of this.index.budget.charge(scope.wildcards.length) ? scope.wildcards : []) {
       const found = this.functionsNamed(this.index.join(decl.target, site.name), site.arity, caller);
       if (found.count > 0) {
-        const unseen = scope.unreadable || scope.wildcards.some((other) => other !== decl && unseenStarImport(this.index, other));
+        const unseen = scope.unreadable || otherUnseenStar(this.index, scope.wildcards, decl);
         return this.bound(open, site, { kind: "inset", found, base: "verified", detail: "function of a wildcard import" }, unseen);
       }
     }

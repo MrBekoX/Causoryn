@@ -4,7 +4,7 @@
  */
 import type { CallSite } from "../types.js";
 import type { Hierarchy } from "./hierarchy.js";
-import { entryKey, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+import { selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /**
  * An instance call written `->` goes to `__call` of the type. A call written `::` goes to `__call`, in the
@@ -25,8 +25,7 @@ export function magicMethod(index: SymbolIndex, hierarchy: Hierarchy, caller: Sy
   }
   const scope = index.enclosingTypes(caller)[0];
   const hasThis = scope !== undefined && caller.symbol.kind === "Method" && caller.symbol.isStatic !== true;
-  const sameOrSubtype = (type: SymbolEntry, of: SymbolEntry): boolean => hierarchy.levels(type, true).some((level) => level.some((entry) => entryKey(entry) === entryKey(of)));
-  const named = site.receiver.kind === "super" || (scope !== undefined && sameOrSubtype(scope, start));
+  const named = site.receiver.kind === "super" || (scope !== undefined && hierarchy.isInGraph(scope, start));
   if (hasThis && named && find(start, "__call", includeSelf) !== undefined) {
     const viaObject = find(scope, "__call", true);
     if (viaObject !== undefined) return viaObject;

@@ -111,7 +111,8 @@ function rawReceiver(expression: TreeNodeLike | undefined): RawReceiver {
     case "navigation_expression": {
       const children = kids(expression, 4);
       const last = children[children.length - 1];
-      if (children[0]?.type === "this_expression" && last?.type === "identifier") return { kind: "thisField", name: unquote(last.text) };
+      // `this.x` reads a property of the class around the call; `this@Outer.x` reads one of `Outer`, so it is no property of the nearest class (Kotlin specification, This-expressions): its receiver is untyped.
+      if (children[0]?.type === "this_expression" && last?.type === "identifier") return children[0].text === "this" ? { kind: "thisField", name: unquote(last.text) } : unknown;
       const chain = chainOf(expression);
       return chain === undefined || chain[0] === undefined ? unknown : { kind: "qualified", root: chain[0], text: chain.join(".") };
     }

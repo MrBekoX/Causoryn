@@ -504,7 +504,7 @@ describe("php thousands of subclasses of a class that uses a large trait graph (
   }, 240_000);
 });
 
-describe("php walks the input makes long: each shape is answered in 5 s through the production command line", () => {
+describe("php walks the input makes long: each shape is answered through the production command line, within the wall-time backstop", () => {
   // The lookup of a method in the traits and the parents of a class walks a graph that the input controls, for each subclass that calls it. The graph is built once, and the
   // steps of each walk are paid to one budget of the request: a call whose walk was cut is heuristic, never verified. The request is never an error.
   it.each([

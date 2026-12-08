@@ -68,12 +68,18 @@ export function sameSignature(index: SymbolIndex, left: SymbolEntry, right: Symb
 /**
  * True when a member that `type` has without declaring it (an `Enum` method, `Object` or `Any` member) takes
  * `arity` arguments and is not replaced by one of the declarations `own` (same parameter types): the call may
- * select it instead. A record accessor and the `copy` of a data class are replaced by a declaration of their name.
+ * select it instead. A member marked `replaceable` is replaced only by a declaration of its name with the same
+ * signature, which for a record accessor (JLS 8.10.3) and a `componentN` of a data class is a function with no
+ * parameter that is not variable-arity: any other declaration of the name is an overload, and the call selects
+ * among the candidates by their kind (JLS 15.12.2.2 to 15.12.2.4: the strict and loose phases come before the
+ * variable-arity phase; Kotlin specification, Overload resolution: a function with no variable arity and no
+ * default value is more specific), so the implicit member stays a rival.
  */
 export function implicitRival(language: string, implicit: readonly ImplicitMember[], own: readonly SymbolDecl[], name: string, arity: number): boolean {
   const replaced = (types: readonly string[]): boolean => own.some((decl) => decl.parameters !== undefined && decl.parameters.length === types.length && decl.parameters.every((type, at) => type === types[at]));
+  const sameSignatureDeclared = (member: ImplicitMember): boolean => own.some((decl) => decl.arity === member.arity && decl.variadic !== true);
   for (const member of implicit) {
-    if (member.replaceable === true) continue;
+    if (member.replaceable === true && sameSignatureDeclared(member)) continue;
     if (member.arity === arity || member.arity < 0) return true;
   }
   const signatures = (language === "java" ? OBJECT_SIGNATURES : language === "kotlin" ? ANY_SIGNATURES : undefined)?.get(name);

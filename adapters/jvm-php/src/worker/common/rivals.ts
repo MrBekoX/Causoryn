@@ -152,12 +152,16 @@ export class Rivals {
     const imported = scope.callables.get(this.index.foldName(name)) ?? [];
     const closed = explicitFirst && (scope.explicit.get(this.index.foldName(name))?.length ?? 0) > 0;
     if (!closed && this.topLevelProperty(this.index.namespaceOf(caller), name)) return true;
+    // The imports of the name are asked one by one: the scan pays one step for each, and a spent budget answers that a value may exist.
+    if (!this.index.budget.charge(imported.length)) return true;
     for (const decl of imported) {
       const cut = decl.target.lastIndexOf(this.index.settings.separator);
       const holder = cut < 0 ? "" : decl.target.slice(0, cut);
       if (this.topLevelProperty(holder, decl.target.slice(cut + 1))) return true;
       if (this.index.lookupTypes(holder).some((type) => this.index.propertiesOf(name, type).length > 0)) return true;
     }
+    // Each import on demand is asked: the scan pays one step for each, and a spent budget answers that a value may exist (the caller then caps the call).
+    if (!closed && !this.index.budget.charge(scope.wildcards.length)) return true;
     return !closed && scope.wildcards.some((decl) => this.topLevelProperty(decl.target, name) || this.index.lookupTypes(decl.target).some((type) => this.index.propertiesOf(name, type).length > 0));
   }
 
@@ -200,7 +204,8 @@ export class Rivals {
     if (nested.kind === "inset" && nested.byWildcard !== true) own.entries.push(...this.constructorsOf(nested.entry, arity, caller));
     levels.push(own);
     const stars: Level = { entries: [], doubts: [] };
-    for (const decl of scope.wildcards) {
+    if (!this.index.budget.charge(scope.wildcards.length)) stars.doubts.push("unseen");
+    for (const decl of this.index.budget.spent ? [] : scope.wildcards) {
       const qualified = this.index.join(decl.target, name);
       stars.entries.push(...this.hooks.functions(qualified, arity, caller).first);
       this.classifier(stars, qualified, arity, caller);

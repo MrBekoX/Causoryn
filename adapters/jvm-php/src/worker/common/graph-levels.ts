@@ -162,6 +162,12 @@ export class SupertypeLevels {
     return this.levels(start, includeSelf).some((level) => level.some((entry) => entryKey(entry) === key));
   }
 
+  /** The steps that a membership question about the graph of `start` costs: the supertypes it asks when the graph is composed, the types of its levels otherwise. */
+  scanSteps(start: SymbolEntry): number {
+    const composed = this.composition(start);
+    return composed === undefined ? this.sizeOf(this.levels(start, true)) + 1 : composed.parents.length + 1;
+  }
+
   /**
    * The levels of the graph of `parent` with itself first. A type that extends exactly one type of the request has the graph of that type behind it, so the types of such a chain
    * are made one by one from the graph of the first type of the chain that has one (kept, or built by a walk of its own): each costs the length of its list of levels, not a

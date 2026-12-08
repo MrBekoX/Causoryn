@@ -23,18 +23,39 @@ const MAX_CHAIN = 32;
 /** Most links of a chain that are written into the callee text. */
 const MAX_TEXT_LINKS = 6;
 
-/** The names of a `field_access` chain, root first, and the node the chain starts at. */
-function fieldChain(node: TreeNodeLike): { readonly root: TreeNodeLike | null; readonly fields: string[] } {
+/**
+ * True when `node` (a `field_access`) is `TypeName.super.field`: the keyword `super` comes after its object (JLS 15.11.2). The object of `super.field` is the keyword itself.
+ */
+function readsSuperField(node: TreeNodeLike, object: TreeNodeLike | null): boolean {
+  if (object === null || object.type === "super") return false;
+  for (let at = 0; at < node.childCount && at < MAX_CHAIN; at += 1) {
+    const part = node.child(at);
+    if (part !== null && part.type === "super" && part.startIndex >= object.endIndex) return true;
+  }
+  return false;
+}
+
+/**
+ * The names of a `field_access` chain, root first, and the node the chain starts at. `instance` is true when the chain goes through an instance rather than a
+ * name: a `super` after a type name (`Outer.super.h`) or a qualified `this` that is not the last link (`Outer.this.h`), so the chain is a value and no
+ * dotted name of a type (JLS 15.11.2, 6.5.2).
+ */
+function fieldChain(node: TreeNodeLike): { readonly root: TreeNodeLike | null; readonly fields: string[]; readonly instance: boolean } {
   const fields: string[] = [];
+  let instance = false;
   let current: TreeNodeLike | null = node;
   for (let step = 0; current !== null && current.type === "field_access" && step < MAX_CHAIN; step += 1) {
     const field: TreeNodeLike | null = current.childForFieldName("field");
     const text = field === null ? undefined : compactText(field);
-    if (text === undefined) return { root: null, fields };
+    if (text === undefined) return { root: null, fields, instance };
+    const object: TreeNodeLike | null = current.childForFieldName("object");
+    if (readsSuperField(current, object) || (text === "this" && step > 0)) instance = true;
     fields.push(text);
-    current = current.childForFieldName("object");
+    current = object;
   }
-  return { root: current, fields: fields.reverse() };
+  // A chain longer than the bound was not read to its root: it is no dotted name of a type either.
+  if (current !== null && current.type === "field_access") instance = true;
+  return { root: current, fields: fields.reverse(), instance };
 }
 
 function classifyReceiver(node: TreeNodeLike | null): RawReceiver {
@@ -49,8 +70,8 @@ function classifyReceiver(node: TreeNodeLike | null): RawReceiver {
       return name === undefined ? UNKNOWN : { kind: "variable", name };
     }
     case "field_access": {
-      const { root, fields } = fieldChain(node);
-      if (root === null || fields.length === 0) return UNKNOWN;
+      const { root, fields, instance } = fieldChain(node);
+      if (root === null || fields.length === 0 || instance) return UNKNOWN;
       if (root.type === "this") {
         const [only] = fields;
         return fields.length === 1 && only !== undefined ? { kind: "thisField", name: only } : UNKNOWN;

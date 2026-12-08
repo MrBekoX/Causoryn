@@ -20,6 +20,9 @@ import type { ShapeFile } from "./budget-shapes.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
+/** The limits of a metered run: the parse time budget is a clock, so a loaded machine could stop a parse before the counted work it measures; only the clock is widened. */
+const METER_LIMITS = { ...DEFAULT_LIMITS, parseTimeBaseMs: 600_000 };
+
 /** The share of the budget that the goldens and the real corpora may use. */
 export const GOLDEN_SHARE = 0.1;
 
@@ -48,7 +51,7 @@ export async function measureWork(language: "java" | "kotlin" | "php", files: re
   const support = SUPPORTS[language];
   let runtime = runtimes.get(language);
   if (runtime === undefined) {
-    runtime = ParserRuntime.start({ assetsDir: path.join(WORKER_DIST_DIR, "tree-sitter"), support, limits: DEFAULT_LIMITS, log: () => undefined, lock: embeddedLock(language) });
+    runtime = ParserRuntime.start({ assetsDir: path.join(WORKER_DIST_DIR, "tree-sitter"), support, limits: METER_LIMITS, log: () => undefined, lock: embeddedLock(language) });
     runtimes.set(language, runtime);
   }
   const request = validateRequest(parseRequestLine(Buffer.from(requestLine("t", language, files), "utf8")), language, true);
@@ -56,7 +59,7 @@ export async function measureWork(language: "java" | "kotlin" | "php", files: re
   const response = analyzeRequest(request, {
     support,
     runtime: await runtime,
-    limits: DEFAULT_LIMITS,
+    limits: METER_LIMITS,
     analyzerVersion: ANALYZER_VERSION,
     maxResponseBytes: DEFAULT_LIMITS.maxResponseBytes,
     ...(workLimit === undefined ? {} : { workLimit }),

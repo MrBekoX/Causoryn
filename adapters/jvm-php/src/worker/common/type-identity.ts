@@ -17,7 +17,7 @@
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 import type { SymbolDecl, TypeVariableDecl } from "../types.js";
 import { isPlatformType } from "./platform-types.js";
-import { unseenStarImport } from "./unseen-imports.js";
+import { otherUnseenStar } from "./unseen-imports.js";
 
 /** A parameter type that the outline could not read: it equals nothing, not even itself. */
 export const UNREADABLE_PARAMETER = "?";
@@ -59,7 +59,7 @@ function standsForItself(index: SymbolIndex, from: SymbolEntry, name: string): b
   if (index.settings.incomplete === true || !isPlatformType(index.settings.language ?? "", head)) return false;
   // Kotlin: an explicit star import has a higher priority than the default imports (Kotlin specification, Packages and imports), so a
   // package outside the request that the file imports with a star may declare the name (`import q.*` and an `Error` of `q`).
-  return index.settings.language !== "kotlin" || !index.scopeOf(from.file.path, from.symbol.block).wildcards.some((decl) => unseenStarImport(index, decl));
+  return index.settings.language !== "kotlin" || !otherUnseenStar(index, index.scopeOf(from.file.path, from.symbol.block).wildcards);
 }
 
 /** The type variable a name stands for where `from` reads it, with the declaration that has it; `undefined` when a type or nothing does. */

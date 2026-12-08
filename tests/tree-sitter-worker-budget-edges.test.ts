@@ -139,7 +139,10 @@ describe("the enclosing chain is a cut walk", () => {
     expect(steps).toBeGreaterThan(MAX_REQUEST_WORK);
     const inherits = response.edges.filter((edge) => edge.kind === "INHERITS" && edge.from.qualifiedName === "p.Outer.Inner");
     expect(inherits.length).toBeGreaterThan(0);
-    for (const edge of inherits) expect(edge.resolution, keyOf(edge)).not.toBe("verified");
+    for (const edge of inherits) {
+      expect(edge.resolution, keyOf(edge)).not.toBe("verified");
+      expect(edge.ambiguity?.reason, keyOf(edge)).toBe(BUDGET_REASON);
+    }
   }, 120_000);
 
   it("Kotlin: with the budget whole, the same file binds the supertype to the nearest class", async () => {
@@ -154,6 +157,29 @@ describe("the enclosing chain is a cut walk", () => {
     expect(steps).toBeGreaterThan(MAX_REQUEST_WORK);
     const inherits = response.edges.filter((edge) => edge.kind === "INHERITS" && edge.from.qualifiedName === "p.Outer.Inner");
     expect(inherits.length).toBeGreaterThan(0);
-    for (const edge of inherits) expect(edge.resolution, keyOf(edge)).not.toBe("verified");
+    for (const edge of inherits) {
+      expect(edge.resolution, keyOf(edge)).not.toBe("verified");
+      expect(edge.ambiguity?.reason, keyOf(edge)).toBe(BUDGET_REASON);
+    }
+  }, 120_000);
+});
+
+describe("an edge that the cut left unproven says so: it carries the budget reason, never the reason of another doubt", () => {
+  const SHAPES2: ReadonlyArray<readonly [Language, string, ShapeFile[], number | undefined]> = [
+    ["java", "2,000 nested member classes that each extend a class", javaNestedMemberExtends(2000), undefined],
+    ["kotlin", "6,000 classes read from the innermost of 100 nested classes", kotlinDeepReads(100, 6000), undefined],
+    ["php", "a trait graph of 500 classes that call a method, with a budget of 5,000 steps", phpTraitGraph(64, 16, 500, { call: "$this->m()", deepMethod: true }), 5_000],
+  ];
+
+  it.each(SHAPES2)("%s, %s: every edge of the normal files that looks a name up and points into the request has the budget reason", async (language, _label, hostile, limit) => {
+    const { response } = await measureWork(language, [...hostile, ...PROJECTS[language]("z")], limit);
+    const project = /^(?:src\/(?:main\/kotlin\/)?|tests\/|test\/|src\/test\/kotlin\/)?z[/\\.]|^Z[\\.]|^z\./u;
+    let checked = 0;
+    for (const edge of response.edges) {
+      if (edge.kind === "CONTAINS" || edge.kind === "ROUTES_TO" || edge.to.kind === "UnknownExternal" || !(project.test(edge.from.qualifiedName) || project.test(edge.from.relativePath ?? ""))) continue;
+      checked += 1;
+      expect(edge.ambiguity?.reason, `${language} ${keyOf(edge)}`).toBe(BUDGET_REASON);
+    }
+    expect(checked).toBeGreaterThan(0);
   }, 120_000);
 });

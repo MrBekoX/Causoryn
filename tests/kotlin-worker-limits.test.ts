@@ -343,7 +343,7 @@ describe("top-level declarations with annotation arguments (a quadratic shape of
   }, 120_000);
 });
 
-describe("kotlin walks the input makes long: each shape is answered in 5 s through the production command line", () => {
+describe("kotlin walks the input makes long: each shape is answered through the production command line, within the wall-time backstop", () => {
   // The classifiers of a file, the companion objects around a read and the classes around a call are walked for each call; every step is paid to one budget of the request, and a
   // shape that spends it is answered with heuristic calls and one diagnostic. The request is never an error.
   it.each([
@@ -380,7 +380,7 @@ describe("kotlin walks the input makes long: each shape is answered in 5 s throu
 });
 
 describe("kotlin thousands of classes that each declare and read a nested Builder", () => {
-  it("2,000 classes that each declare a nested Builder and read it: every call is proven, in 5 s at most", async () => {
+  it("2,000 classes that each declare a nested Builder and read it: every call is proven and the work budget is not spent", async () => {
     const run = await runShape("kotlin", kotlinBuilders(2000), "builders-2000");
     expectAnswered(run);
     expect(run.response.status).toBe("ready");

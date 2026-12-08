@@ -178,3 +178,100 @@ export function phpNestedAnonymous(depth: number): ShapeFile[] {
   const open = repeatAt(depth, () => "new class extends B { public function h() { ");
   return [{ path: "src/a.php", content: `<?php${LF}class B { public function f() {} }${LF}class A { public function m() { ${open} $this->f(); ${"} }; ".repeat(depth)} } }${LF}` }];
 }
+
+/** PHP: the `wide` traits of a graph, each using `deep` empty traits (`wide` x `deep` + `wide` traits). */
+function phpEmptyTraitGraph(wide: number, deep: number): string[] {
+  const rows: string[] = [];
+  for (let at = 0; at < wide; at += 1) {
+    rows.push(`trait T${String(at)} { use ${Array.from({ length: deep }, (_unused, inner) => `U${String(at)}_${String(inner)}`).join(", ")}; }`);
+    for (let inner = 0; inner < deep; inner += 1) rows.push(`trait U${String(at)}_${String(inner)} {}`);
+  }
+  return rows;
+}
+
+/**
+ * PHP: a class `S` that uses `wide` traits of `deep` empty traits each (a graph of `wide` x `deep` types), a class `B` that has only `__callStatic`, and `calls` calls `B::x()`
+ * that `S` makes from `perMethod` calls per method. `B` is not in the graph of `S`, so every call goes to the magic method (the shape of a 1.6 MB file that held the worker for two minutes).
+ */
+export function phpMagicCalls(wide: number, deep: number, calls: number, perMethod = 100): ShapeFile[] {
+  const rows = ["<?php", ...phpEmptyTraitGraph(wide, deep), "class B { public static function __callStatic($n, $a) {} }"];
+  const methods = Array.from({ length: Math.ceil(calls / perMethod) }, (_unused, at) => `  public function g${String(at)}() { ${"B::x(); ".repeat(Math.min(perMethod, calls - at * perMethod))}}`);
+  rows.push(`class S { use ${Array.from({ length: wide }, (_unused, at) => `T${String(at)}`).join(", ")};`, ...methods, "}");
+  return [{ path: "src/a.php", content: `${rows.join(LF)}${LF}` }];
+}
+
+/** PHP: the same graph, a class `P` with a protected constructor, and `subclasses` classes that extend `S` and create a `P`. */
+export function phpProtectedConstructors(wide: number, deep: number, subclasses: number): ShapeFile[] {
+  const rows = ["<?php", ...phpEmptyTraitGraph(wide, deep), "class P { protected function __construct() {} }"];
+  rows.push(`class S { use ${Array.from({ length: wide }, (_unused, at) => `T${String(at)}`).join(", ")}; }`);
+  for (let at = 0; at < subclasses; at += 1) rows.push(`class C${String(at)} extends S { public function g() { new P(); } }`);
+  return [{ path: "src/a.php", content: `${rows.join(LF)}${LF}` }];
+}
+
+/**
+ * Java: a class `S` that implements `wide` interfaces which each extend `deep` interfaces (a graph of `wide` x `deep` types), a class `K` with a static method `f`, a field
+ * named `K` declared somewhere else in the request (it obscures the type, JLS 6.4.2), and `calls` calls `K.f()` in `S`.
+ */
+export function javaFieldReceiverCalls(wide: number, deep: number, calls: number): ShapeFile[] {
+  const rows = ["package p;"];
+  for (let at = 0; at < wide; at += 1) {
+    rows.push(`interface I${String(at)} extends ${Array.from({ length: deep }, (_unused, inner) => `J${String(at)}_${String(inner)}`).join(", ")} {}`);
+    for (let inner = 0; inner < deep; inner += 1) rows.push(`interface J${String(at)}_${String(inner)} {}`);
+  }
+  rows.push("class K { static void f() {} }", "class Holder { int K; }");
+  rows.push(`abstract class S implements ${Array.from({ length: wide }, (_unused, at) => `I${String(at)}`).join(", ")} {`);
+  const perMethod = 100;
+  for (let at = 0; at < Math.ceil(calls / perMethod); at += 1) rows.push(`  void g${String(at)}() { ${"K.f(); ".repeat(Math.min(perMethod, calls - at * perMethod))}}`);
+  rows.push("}");
+  return [{ path: "p/S.java", content: `${rows.join(LF)}${LF}` }];
+}
+
+/** Java: `imports` single static imports of a method `f` (of `imports` classes), and a class that calls `f()` `calls` times. */
+export function javaStaticImportCalls(imports: number, calls: number): ShapeFile[] {
+  const classes = Array.from({ length: imports }, (_unused, at) => ({ path: `q/C${String(at)}.java`, content: `package q;${LF}public class C${String(at)} { public static void f() {} }${LF}` }));
+  const head = Array.from({ length: imports }, (_unused, at) => `import static q.C${String(at)}.f;`).join(LF);
+  const methods = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `  void g${String(at)}() { ${"f(); ".repeat(Math.min(100, calls - at * 100))}}`).join(LF);
+  return [...classes, { path: "p/A.java", content: `package p;${LF}${head}${LF}class A {${LF}${methods}${LF}}${LF}` }];
+}
+
+/** Java: `imports` imports on demand of packages the request does not declare, and `reads` creations of a class of the request. */
+export function javaWildcardReads(imports: number, reads: number): ShapeFile[] {
+  const head = Array.from({ length: imports }, (_unused, at) => `import w${String(at)}.*;`).join(LF);
+  const methods = Array.from({ length: Math.ceil(reads / 100) }, (_unused, at) => `  void g${String(at)}() { ${"new T(); ".repeat(Math.min(100, reads - at * 100))}}`).join(LF);
+  return [{ path: "p/T.java", content: `package p;${LF}class T {}${LF}` }, { path: "p/A.java", content: `package p;${LF}${head}${LF}class A {${LF}${methods}${LF}}${LF}` }];
+}
+
+/** Kotlin: `imports` star imports of packages the request does not declare, and `calls` calls of a function that no import supplies (and `calls` reads of a class of the package). */
+export function kotlinStarImportCalls(imports: number, calls: number): ShapeFile[] {
+  const head = Array.from({ length: imports }, (_unused, at) => `import w${String(at)}.*`).join(LF);
+  const body = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `fun g${String(at)}() {${LF}${"    missing()\n    T()\n".repeat(Math.min(100, calls - at * 100))}}`).join(LF);
+  return [{ path: "src/main/kotlin/p/T.kt", content: `package p${LF}class T${LF}` }, { path: "src/main/kotlin/p/A.kt", content: `package p${LF}${head}${LF}${body}${LF}` }];
+}
+
+/** Kotlin: `count` extension functions `fun C<i>.f()` of one name, `count` properties named `f`, and `calls` calls of `f()` from a class. */
+export function kotlinSameNameDeclarations(count: number, calls: number): ShapeFile[] {
+  const decls = Array.from({ length: count }, (_unused, at) => `class C${String(at)} {${LF}    val f: Int = 1${LF}}${LF}fun C${String(at)}.f() {}`).join(LF);
+  const body = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `    fun g${String(at)}() {${LF}${"        f()\n".repeat(Math.min(100, calls - at * 100))}    }`).join(LF);
+  return [{ path: "src/main/kotlin/p/D.kt", content: `package p${LF}${decls}${LF}` }, { path: "src/main/kotlin/p/A.kt", content: `package p${LF}class A {${LF}${body}${LF}}${LF}` }];
+}
+
+/**
+ * Kotlin: an `internal` function `f()` whose module the layout of the paths does not tell, `others` methods named `f` that take two arguments (no other declaration can bind the call),
+ * and `calls` calls `f()` (each one asks whether another declaration of the name could bind it).
+ */
+export function kotlinInternalAlternatives(others: number, calls: number): ShapeFile[] {
+  const classes = Array.from({ length: others }, (_unused, at) => `class C${String(at)} {${LF}    fun f(a: Int, b: Int) {}${LF}}`).join(LF);
+  const body = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `fun g${String(at)}() {${LF}${"    f()\n".repeat(Math.min(100, calls - at * 100))}}`).join(LF);
+  return [
+    { path: "lib/Lib.kt", content: `package p${LF}internal fun f() {}${LF}` },
+    { path: "lib/Many.kt", content: `package p${LF}${classes}${LF}` },
+    { path: "app/Use.kt", content: `package p${LF}${body}${LF}` },
+  ];
+}
+
+/** PHP: a class with `tests` test methods that extends `TestCase` (a class outside the request) through a chain of `depth` classes of the request. */
+export function phpTestMethods(depth: number, tests: number): ShapeFile[] {
+  const chain = Array.from({ length: depth }, (_unused, at) => `class B${String(at)} extends ${at === 0 ? "\\PHPUnit\\Framework\\TestCase" : `B${String(at - 1)}`} {${at === 0 ? " public function helper() {}" : ""} }`).join(LF);
+  const methods = Array.from({ length: tests }, (_unused, at) => `  public function testCase${String(at)}() { $this->helper(); }`).join(LF);
+  return [{ path: "tests/ChainTest.php", content: `<?php${LF}${chain}${LF}class ChainTest extends B${String(depth - 1)} {${LF}${methods}${LF}}${LF}` }];
+}
