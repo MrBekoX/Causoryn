@@ -12,6 +12,8 @@ import { MAX_CYCLOMATIC } from "../adapters/jvm-php/src/worker/limits.js";
 import { annotatedWithImports, classWith, generatedProject, methodWith } from "./fixtures/java/generated.js";
 import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
 import { analyzeOne, cyclomatic, edges, names, runProductionWorker } from "./fixtures/java/harness.js";
+import { javaDeepReads, javaManyOwners, javaNestedLocalExtends, javaNestedMemberExtends } from "./fixtures/tree-sitter/budget-shapes.js";
+import { expectAnswered, runShape } from "./fixtures/tree-sitter/shape-run.js";
 
 /** The V8 flags the host puts on the Java process. */
 const JAVA_FLAGS = ["--max-semi-space-size=8"];
@@ -279,4 +281,46 @@ describe("java thousands of reads of local classes inside local classes nested 2
     expect(calls.filter((edge) => edge.resolution === "verified")).toHaveLength(reads);
     expect(seconds, `took ${seconds.toFixed(2)} s`).toBeLessThan(15);
   }, 180_000);
+});
+
+describe("java walks the input makes long: each shape is answered in 5 s through the production command line", () => {
+  // Every walk of the call resolver (the classes around a read, the owners of a member type, the local classes of a file) pays its steps to one budget of the request. A shape
+  // that is cheap enough is answered whole; a shape that is not stops on the budget, and its later calls are heuristic (never verified). The request is never an error.
+  it("many classes declare a member type of the name that thousands of local classes read: every read is proven", async () => {
+    const run = await runShape("java", javaManyOwners(10_000, 3000), "many-owners");
+    expectAnswered(run);
+    expect(run.response.status).toBe("ready");
+    expect(run.verified).toBe(3000);
+  }, 120_000);
+
+  it("a thousand nested local classes read thousands of top-level classes: the request is answered", async () => {
+    const run = await runShape("java", javaDeepReads(1000, 3000), "deep-reads");
+    expectAnswered(run);
+    expect(run.calls.length).toBe(3000);
+  }, 120_000);
+
+  it("the same reads of local classes declared in the method are proven", async () => {
+    const run = await runShape("java", javaDeepReads(1000, 3000, { local: true }), "deep-local-reads");
+    expectAnswered(run);
+    expect(run.verified).toBe(3000);
+  }, 120_000);
+
+  it.each([150, 190, 200])("local classes whose names are %i characters long: the request is answered, the long names are cut with a diagnostic", async (pad) => {
+    const run = await runShape("java", javaDeepReads(1000, 1500, { local: true, pad }), `names-${String(pad)}`);
+    expectAnswered(run);
+    expect(run.calls.length).toBe(1500);
+  }, 120_000);
+
+  it.each([450, 600, 5000])("%i nested local classes that each extend a class: no ADAPTER_INTERNAL status, the request is ready or partial", async (depth) => {
+    const run = await runShape("java", javaNestedLocalExtends(depth), `local-extends-${String(depth)}`);
+    expectAnswered(run);
+    // At 5,000 levels the syntax tree is deeper than the walk reads, and the calls below that depth are not read (one diagnostic says so).
+    if (depth < 5000) expect(run.calls.length).toBeGreaterThan(0);
+    else expect(run.response.diagnostics.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it.each([450, 5000])("%i nested member classes that each extend a class: no ADAPTER_INTERNAL status, the request is ready or partial", async (depth) => {
+    const run = await runShape("java", javaNestedMemberExtends(depth), `member-extends-${String(depth)}`);
+    expectAnswered(run);
+  }, 120_000);
 });

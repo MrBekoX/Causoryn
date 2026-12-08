@@ -17,6 +17,10 @@ export interface TypeBindingIndex extends NestedTypeIndex {
   readonly settings: { readonly separator: string; readonly language?: string };
   enclosingTypes(entry: SymbolEntry): SymbolEntry[];
   companionOf(type: SymbolEntry): SymbolEntry | undefined;
+  /** The qualified names of the types that declare a member type under the simple name (companion objects included as owners); `undefined` when the table cannot answer for the name. */
+  memberTypeOwners(name: string): readonly string[] | undefined;
+  /** True when a type alias, nested or not, is declared under the simple name somewhere in the request. */
+  mayHaveTypeAlias(name: string): boolean;
   declaresNestedAlias(owner: string, name: string): boolean;
   declaresTypeAlias(namespace: string, name: string): boolean;
   namespaceOf(entry: SymbolEntry): string;
@@ -38,7 +42,9 @@ export function bindTypeName(index: TypeBindingIndex, from: SymbolEntry, written
   }
   const head = name.split(separator, 1)[0] ?? name;
   const tail = name.slice(head.length);
-  if (index.settings.language !== "php") {
+  // A class scope binds the head only through a nested classifier or a nested alias of that name: when no class of the request declares one, no enclosing class has to be asked.
+  const nothingNested = index.memberTypeOwners(head)?.length === 0 && !index.mayHaveTypeAlias(head);
+  if (index.settings.language !== "php" && !nothingNested) {
     for (const outer of index.enclosingTypes(from)) {
       const found = boundInScopeOf(index, outer, from, name, head, tail);
       if (found !== undefined) return found;

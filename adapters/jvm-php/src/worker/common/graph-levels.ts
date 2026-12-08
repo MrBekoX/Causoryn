@@ -7,8 +7,9 @@
  * reached the whole memo is dropped, which costs the walk again and nothing else. Building one graph walks each type once and is cut at `MAX_HERITAGE_HOPS` hops.
  */
 import { MAX_HERITAGE_HOPS } from "../limits.js";
-import { compareEntries } from "./lookup-order.js";
+import { compareEntries, sortSteps } from "./lookup-order.js";
 import { entryKey, type SymbolEntry } from "./symbols.js";
+import type { WorkBudget } from "./work-budget.js";
 
 /** Most graphs that the memo holds. */
 const MAX_LEVEL_MEMOS = 100_000;
@@ -33,10 +34,15 @@ export class SupertypeLevels {
   private keySets = new Map<string, ReadonlySet<string>>();
   /** What `composition` answered, by start (`null`: no composition), so the questions about one type that follow each other cost one lookup. */
   private compositions = new Map<string, Composition | null>();
+  /** The graphs that were made by putting types in front of the graph of another type (see `ownLevels`): the type whose graph was built by its own walk, and the keys of the types put in front of it. */
+  private derived = new Map<string, { readonly base: SymbolEntry; readonly via: readonly string[] }>();
   private cells = 0;
 
-  /** `insetOf` gives the supertypes in the request of a type. */
-  constructor(private readonly insetOf: (entry: SymbolEntry) => readonly SymbolEntry[]) {}
+  /** `insetOf` gives the supertypes in the request of a type; the walks pay their steps from `budget`, and one that finds it spent ends as if the hop cap had cut it. */
+  constructor(
+    private readonly insetOf: (entry: SymbolEntry) => readonly SymbolEntry[],
+    private readonly budget: WorkBudget,
+  ) {}
 
   /**
    * The types reachable from `start`, grouped by distance (at most `MAX_HERITAGE_HOPS` hops, each type once, so cycles end). Level 0 is `start` itself when `includeSelf`
@@ -84,7 +90,7 @@ export class SupertypeLevels {
     for (const parent of inset) {
       if (entryKey(parent) === startKey) return undefined;
       const levels = this.ownLevels(parent);
-      if (levels.length > MAX_HERITAGE_HOPS || this.cut.has(this.memoOf(parent, true)) || this.keysOf(parent, levels).has(startKey)) return undefined;
+      if (levels.length > MAX_HERITAGE_HOPS || this.cut.has(this.memoOf(parent, true)) || this.inGraph(parent, levels, startKey)) return undefined;
       const size = this.sizeOf(levels);
       largest = Math.max(largest, size);
       bound += size;
@@ -111,19 +117,62 @@ export class SupertypeLevels {
    */
   contains(start: SymbolEntry, includeSelf: boolean, key: string): boolean {
     const composed = this.composition(start);
-    if (composed !== undefined) return (includeSelf && key === entryKey(start)) || composed.parents.some((parent) => this.keysOf(parent, this.ownLevels(parent)).has(key));
+    if (composed !== undefined) return (includeSelf && key === entryKey(start)) || composed.parents.some((parent) => this.inGraph(parent, this.ownLevels(parent), key));
     return this.levels(start, includeSelf).some((level) => level.some((entry) => entryKey(entry) === key));
   }
 
-  /** The levels of the graph of `parent` with itself first, built by a walk of its own (never through another shared graph, so no chain of types is followed on the stack). */
+  /**
+   * The levels of the graph of `parent` with itself first. A type that extends exactly one type of the request has the graph of that type behind it, so the types of such a chain
+   * are made one by one from the graph of the first type of the chain that has one (kept, or built by a walk of its own): each costs the length of its list of levels, not a
+   * walk and a key set of the whole graph, which a class that many classes extend would otherwise make once for each subclass that extends it. The chain is followed in a loop
+   * (never on the stack) and ends at `MAX_HERITAGE_HOPS` types; a type that is part of the graph behind it (a cycle), or whose graph the hop cap cut, is built by a walk of its own.
+   */
   private ownLevels(parent: SymbolEntry): SymbolEntry[][] {
     const memo = this.memoOf(parent, true);
     const known = this.reachable.get(memo);
     if (known !== undefined) return known;
     this.makeRoom();
-    const levels = this.computeLevels(parent, true, memo);
-    this.store(memo, levels, true);
+    const chain: SymbolEntry[] = [];
+    const chainKeys = new Set<string>();
+    let top = parent;
+    while (!this.reachable.has(this.memoOf(top, true)) && chain.length < MAX_HERITAGE_HOPS) {
+      const inset = this.insetOf(top);
+      const next = inset.length === 1 ? (inset[0] as SymbolEntry) : undefined;
+      chainKeys.add(entryKey(top));
+      if (next === undefined || chainKeys.has(entryKey(next))) break;
+      chain.push(top);
+      top = next;
+    }
+    let levels = this.reachable.get(this.memoOf(top, true));
+    if (levels === undefined) {
+      levels = this.computeLevels(top, true, this.memoOf(top, true));
+      this.store(this.memoOf(top, true), levels, true);
+    }
+    let next = top;
+    for (let at = chain.length - 1; at >= 0; at -= 1) {
+      const type = chain[at] as SymbolEntry;
+      const typeMemo = this.memoOf(type, true);
+      const key = entryKey(type);
+      this.budget.charge(1);
+      if (levels.length > MAX_HERITAGE_HOPS || this.cut.has(this.memoOf(next, true)) || this.inGraph(next, levels, key)) {
+        levels = this.computeLevels(type, true, typeMemo);
+        this.store(typeMemo, levels, true);
+      } else {
+        const behind = this.derived.get(this.memoOf(next, true));
+        this.derived.set(typeMemo, { base: behind?.base ?? next, via: [key, ...(behind?.via ?? [])] });
+        levels = [[type], ...levels];
+        this.store(typeMemo, levels, false);
+      }
+      next = type;
+    }
     return levels;
+  }
+
+  /** True when the type with key `key` is in the graph of `entry`, whose levels are `levels`: a graph that was made from another is asked of the types in front of it and of the other's keys. */
+  private inGraph(entry: SymbolEntry, levels: readonly (readonly SymbolEntry[])[], key: string): boolean {
+    const made = this.derived.get(this.memoOf(entry, true));
+    if (made === undefined) return this.keysOf(entry, levels).has(key);
+    return made.via.includes(key) || this.keysOf(made.base, this.ownLevels(made.base)).has(key);
   }
 
   private keysOf(entry: SymbolEntry, levels: readonly (readonly SymbolEntry[])[]): ReadonlySet<string> {
@@ -131,7 +180,10 @@ export class SupertypeLevels {
     const known = this.keySets.get(memo);
     if (known !== undefined) return known;
     const keys = new Set<string>();
-    for (const level of levels) for (const member of level) keys.add(entryKey(member));
+    for (const level of levels) {
+      this.budget.charge(level.length);
+      for (const member of level) keys.add(entryKey(member));
+    }
     for (const key of keys) this.cells += 1 + (key.length >> 4);
     this.keySets.set(memo, keys);
     return keys;
@@ -152,6 +204,7 @@ export class SupertypeLevels {
     this.cut = new Set();
     this.keySets = new Map();
     this.compositions = new Map();
+    this.derived = new Map();
     this.cells = 0;
   }
 
@@ -162,6 +215,10 @@ export class SupertypeLevels {
     if (includeSelf) levels.push(current);
     for (let hop = 0; ; hop += 1) {
       const next: SymbolEntry[] = [];
+      if (!this.budget.charge(current.length + 1)) {
+        this.cut.add(memo);
+        break;
+      }
       for (const entry of current) {
         for (const supertype of this.insetOf(entry)) {
           const key = entryKey(supertype);
@@ -175,6 +232,7 @@ export class SupertypeLevels {
         this.cut.add(memo);
         break;
       }
+      this.budget.charge(sortSteps(next.length));
       next.sort(compareEntries);
       levels.push(next);
       current = next;

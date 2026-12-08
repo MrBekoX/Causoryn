@@ -8,9 +8,12 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { BUDGET_DIAGNOSTIC } from "../adapters/jvm-php/src/worker/common/work-budget.js";
 import { MAX_CYCLOMATIC, MAX_WALK_DEPTH } from "../adapters/jvm-php/src/worker/limits.js";
 import { NESTING_SHAPES, nestedSource, singleLineComment, singleLineExpression, smallSource } from "./fixtures/tree-sitter/hostile-corpus.js";
 import { buildGolden } from "./fixtures/php/golden.js";
+import { phpClassChain, phpNestedAnonymous, phpTraitChain, phpTraitGraph } from "./fixtures/tree-sitter/budget-shapes.js";
+import { expectAnswered, runShape } from "./fixtures/tree-sitter/shape-run.js";
 import { WORKER_DIST_DIR, requestLine, runWorkerProcess } from "./helpers/tree-sitter-worker-process.js";
 
 interface Response {
@@ -413,7 +416,9 @@ describe("php trait users and parent:: lookups of the reviewers' shapes (312 KB,
   it("the work budget: when the steps of the request are spent, the names still asked are unknown, not proven, in bounded time", async () => {
     const run = await runGolden(requestLine("budgeted", "php", [{ path: "src/a.php", content: budgeted }]));
     process.stderr.write(`php trait work budget: 3500 names, 300 distinct users, ${run.seconds.toFixed(2)} s, peak RSS ${run.maxRssMiB.toFixed(0)} MiB\n`);
-    expect(run.response.status).toBe("ready");
+    // The trait questions pay to the one budget of the request: when it runs out the request is `partial`, with one diagnostic that says so.
+    expect(run.response.status).toBe("partial");
+    expect(run.response.diagnostics.filter((entry) => entry.message === BUDGET_DIAGNOSTIC && entry.relativePath === "")).toHaveLength(1);
     const calls = run.response.edges.filter((edge) => edge.kind === "CALLS" && edge.from.qualifiedName.startsWith("T."));
     expect(calls).toHaveLength(3500);
     const proven = calls.filter((edge) => edge.resolution === "verified").length;
@@ -497,4 +502,41 @@ describe("php thousands of subclasses of a class that uses a large trait graph (
     expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(15);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(700);
   }, 240_000);
+});
+
+describe("php walks the input makes long: each shape is answered in 5 s through the production command line", () => {
+  // The lookup of a method in the traits and the parents of a class walks a graph that the input controls, for each subclass that calls it. The graph is built once, and the
+  // steps of each walk are paid to one budget of the request: a call whose walk was cut is heuristic, never verified. The request is never an error.
+  it.each([
+    { label: "an unknown method", call: "$this->z()", expectVerified: 0 },
+    { label: "an unknown method, subclasses that use a trait", call: "$this->z()", extra: "use X; ", expectVerified: 0 },
+    { label: "a method of the last trait of the graph", call: "$this->m()", deepMethod: true, expectVerified: 0 },
+  ])("1500 subclasses of a class with a graph of 4,352 traits call $label", async ({ label, call, extra, deepMethod, expectVerified }) => {
+    const run = await runShape("php", phpTraitGraph(256, 16, 1500, { call, ...(extra === undefined ? {} : { extra }), ...(deepMethod === true ? { deepMethod } : {}) }), label.replace(/[^a-z]+/gu, "-"));
+    expectAnswered(run);
+    expect(run.calls.length).toBeGreaterThan(0);
+    expect(run.verified).toBe(expectVerified);
+  }, 120_000);
+
+  it.each(["$this->m()", "parent::m()"])("1500 classes that extend a subclass of the class with the graph call %s of the parent: the request is answered", async (call) => {
+    const run = await runShape("php", phpTraitGraph(256, 16, 1500, { call, parentMethod: true, twoLevels: true }), `two-levels-${call.replace(/[^a-z]+/gu, "-")}`);
+    expectAnswered(run);
+    expect(run.calls.length).toBeGreaterThan(0);
+    expect(run.verified).toBe(0);
+  }, 120_000);
+
+  it.each([450, 5000])("a chain of %i classes that each extend the one before: the request is answered", async (length) => {
+    const run = await runShape("php", phpClassChain(length), `class-chain-${String(length)}`);
+    expectAnswered(run);
+  }, 120_000);
+
+  it.each([450, 5000])("a chain of %i traits that each use the one before: the request is answered", async (length) => {
+    const run = await runShape("php", phpTraitChain(length), `trait-chain-${String(length)}`);
+    expectAnswered(run);
+  }, 120_000);
+
+  it.each([450, 5000])("%i anonymous classes nested, each extends a class: the request is ready or partial", async (depth) => {
+    const run = await runShape("php", phpNestedAnonymous(depth), `anonymous-${String(depth)}`);
+    expectAnswered(run);
+  }, 120_000);
 });

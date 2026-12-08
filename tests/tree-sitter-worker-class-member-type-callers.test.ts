@@ -86,9 +86,26 @@ describe("Kotlin: a member type whose simple name the reader cut is the key as i
     expect(callsFrom(kotlinLines(response, "CALLS"), "Method:p.A.f")).toEqual([`Method:p.A.f -> Method:p.A.${long}.Companion.make [verified]`]);
   });
 
-  it.each([190, 200, 201, 250, 300, 600])("a nested class whose name has %i characters is never proven to be the class of the package", async (length) => {
+  it.each([190, 200, 201, 250, 300, 390])("a nested class whose name has %i characters is found, and is never taken for the class of the package", async (length) => {
+    const response = await kotlin.analyze([{ path: "src/main/kotlin/p/A.kt", content: source(length).join("\n") }]);
+    const calls = callsFrom(kotlinLines(response, "CALLS"), "Method:p.A.f");
+    expect(verifiedTo(calls, `Method:p.${name(length)}`)).toEqual([]);
+    // The reader cuts a declared name at 200 characters; the call finds the nested class under the cut form and goes through its companion object.
+    expect(calls).toEqual([`Method:p.A.f -> Method:p.A.${boundedName(name(length), 200)}.Companion.make [verified]`]);
+  });
+
+  // A callee longer than the reader keeps (400 characters) is named by its last member only: no class is proven.
+  it.each([401, 513, 600])("a nested class whose written name has %i characters is never proven to be the class of the package", async (length) => {
     const response = await kotlin.analyze([{ path: "src/main/kotlin/p/A.kt", content: source(length).join("\n") }]);
     expect(verifiedTo(callsFrom(kotlinLines(response, "CALLS"), "Method:p.A.f"), `Method:p.${name(length)}`)).toEqual([]);
+  });
+
+  it.each([201, 250, 300])("(%i characters) a nested object is found by its own name, from inside the class and through the outer name", async (length) => {
+    const long = name(length);
+    const lines = ["package p", "class C {", `    object ${long} {`, "        fun make() {}", "    }", "    object O {", `        object ${long} {`, "            fun make() {}", "        }", "    }", "    fun f() {", `        ${long}.make()`, `        O.${long}.make()`, "    }", "}", ""];
+    const response = await kotlin.analyze([{ path: "src/main/kotlin/p/A.kt", content: lines.join("\n") }]);
+    const kept = boundedName(long, 200);
+    expect(callsFrom(kotlinLines(response, "CALLS"), "Method:p.C.f")).toEqual([`Method:p.C.f -> Method:p.C.${kept}.make [verified]`, `Method:p.C.f -> Method:p.C.O.${kept}.make [verified]`].sort());
   });
 
   it("a cut name in a long package is still never proven to be the class of the package", async () => {
@@ -206,8 +223,8 @@ describe("the shared member-type helper, once per calling language", () => {
     const linked = fake("java");
     memberTypesNamed(linked.index, owner, long);
     expect(linked.asked).toEqual([`link p.A ${long}`]);
-    expect(concatenationIsKey("p.A", name(508))).toBe(true);
-    expect(concatenationIsKey("p.A", name(509))).toBe(false);
+    expect(concatenationIsKey("java", "p.A", name(508))).toBe(true);
+    expect(concatenationIsKey("java", "p.A", name(509))).toBe(false);
   });
 
   it("Java: a name that a reader cut is looked up as it stands, never cut a second time", () => {
@@ -217,17 +234,24 @@ describe("the shared member-type helper, once per calling language", () => {
     expect(linked.asked).toEqual([`link p.A ${cut}`]);
   });
 
-  it("Kotlin: a simple name of 200 characters is a direct key, a name cut at 200 is looked up as it stands, and an uncut longer name is cut the way the reader cuts it", () => {
+  it("Kotlin: a simple name of 200 characters is a direct key, a name cut at 200 is looked up as it stands, and a written name of 201 or more is found under the cut form", () => {
     const whole = name(200);
     const direct = fake("kotlin", [`p.A.${whole}`]);
     expect(memberTypesNamed(direct.index, owner, whole)).toHaveLength(1);
+    expect(direct.asked).toEqual([`key p.A.${whole}`]);
     const cut = boundedName(name(300));
     const linked = fake("kotlin");
     memberTypesNamed(linked.index, owner, cut);
     expect(linked.asked).toEqual([`link p.A ${cut}`]);
-    const raw = fake("kotlin");
-    memberTypesNamed(raw.index, owner, name(300).slice(0, 250));
-    expect(raw.asked).toEqual([`key p.A.${name(300).slice(0, 250)}`]);
+    for (const length of [201, 250, 300, 508]) {
+      const written = name(length);
+      const raw = fake("kotlin");
+      memberTypesNamed(raw.index, owner, written);
+      expect(raw.asked).toEqual([`link p.A ${boundedName(written, 200)}`]);
+    }
+    expect(concatenationIsKey("kotlin", "p.A", name(200))).toBe(true);
+    expect(concatenationIsKey("kotlin", "p.A", name(201))).toBe(false);
+    expect(concatenationIsKey("java", "p.A", name(201))).toBe(true);
   });
 
   it("Kotlin: the dot separates the segments of a qualified name", () => {

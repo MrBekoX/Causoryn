@@ -13,7 +13,9 @@ import { analyzeTreeSitterWorkspace, requestTimeoutMs } from "../adapters/jvm-ph
 import { MAX_CYCLOMATIC } from "../adapters/jvm-php/src/worker/limits.js";
 import { classWith, functionWith, generatedProject } from "./fixtures/kotlin/generated.js";
 import { KotlinSession, attributesOf, edgeLines, names, type KotlinResponse } from "./fixtures/kotlin/session.js";
+import { kotlinDeepReads, kotlinLocalClassReceivers, kotlinNamedObject, kotlinNestedExtends, kotlinNestedMembers } from "./fixtures/tree-sitter/budget-shapes.js";
 import { NESTING_SHAPES, nestedSource } from "./fixtures/tree-sitter/hostile-corpus.js";
+import { expectAnswered, runShape } from "./fixtures/tree-sitter/shape-run.js";
 import { WORKER_DIST_DIR, requestLine, runWorkerProcess, type WorkerRun } from "./helpers/tree-sitter-worker-process.js";
 
 /** The V8 flags the host puts on the Kotlin process. */
@@ -338,5 +340,41 @@ describe("top-level declarations with annotation arguments (a quadratic shape of
       "src/C-hostile.kt",
       "src/D.kt",
     ]);
+  }, 120_000);
+});
+
+describe("kotlin walks the input makes long: each shape is answered in 5 s through the production command line", () => {
+  // The classifiers of a file, the companion objects around a read and the classes around a call are walked for each call; every step is paid to one budget of the request, and a
+  // shape that spends it is answered with heuristic calls and one diagnostic. The request is never an error.
+  it.each([
+    [2000, "split"],
+    [8000, "split"],
+    [4000, "inline"],
+  ] as const)("%i functions each declare a class that one function reads as a type receiver (%s): the request is answered", async (count, form) => {
+    const run = await runShape("kotlin", kotlinLocalClassReceivers(count, form), `local-classes-${String(count)}-${form}`);
+    expectAnswered(run);
+  }, 120_000);
+
+  it.each([150, 201, 250, 300])("a nested object whose name is %i characters long: the call is proven and a name that is cut is announced", async (length) => {
+    const run = await runShape("kotlin", kotlinNamedObject(`L${"b".repeat(length - 1)}`), `object-${String(length)}`);
+    expectAnswered(run);
+    expect(run.verified).toBe(1);
+    expect(run.response.status).toBe(length > 200 ? "partial" : "ready");
+  }, 120_000);
+
+  it.each([450, 5000])("%i nested classes that each extend a class: no ADAPTER_INTERNAL status, the request is ready or partial", async (depth) => {
+    const run = await runShape("kotlin", kotlinNestedExtends(depth), `nested-extends-${String(depth)}`);
+    expectAnswered(run);
+  }, 120_000);
+
+  it.each([450, 5000])("%i nested member classes that each extend a class with the called member: the request is ready or partial", async (depth) => {
+    const run = await runShape("kotlin", kotlinNestedMembers(depth), `nested-members-${String(depth)}`);
+    expectAnswered(run);
+  }, 120_000);
+
+  it("thousands of classes read from the innermost of 100 nested classes: the request is answered", async () => {
+    const run = await runShape("kotlin", kotlinDeepReads(100, 4000), "deep-reads");
+    expectAnswered(run);
+    expect(run.calls.length).toBe(4000);
   }, 120_000);
 });

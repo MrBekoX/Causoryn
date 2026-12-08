@@ -167,6 +167,8 @@ export interface AnalyzeContext {
   readonly maxOutlineItems?: number;
   /** The request deadline; defaults to none. */
   readonly deadline?: DeadlineView;
+  /** Told the steps of the work budget that the request took, once its facts are assembled (the tests pin the share of the budget that real code uses). */
+  readonly onWork?: (steps: number) => void;
   readonly log: (message: string) => void;
 }
 
@@ -372,7 +374,7 @@ export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext)
   }
   // A file the host withheld, the worker skipped or could not analyze is invisible: a resolution that rests on the absence of a closer declaration is not proven.
   const incomplete = request.incomplete === true || request.skipPaths.size > 0 || unanalyzed;
-  assembleFacts(outlines, { ...settingsOf(support), ...(incomplete ? { incomplete: true } : {}) }, builder);
+  assembleFacts(outlines, { ...settingsOf(support), ...(incomplete ? { incomplete: true } : {}) }, builder, context.onWork);
   if (builder.wasStopped) {
     for (const outline of outlines) {
       if (unfinished.has(outline.path) || !hasFacts(outline)) continue;

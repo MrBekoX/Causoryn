@@ -9,6 +9,7 @@ import { AnonymousScope } from "./anonymous-scope.js";
 import { buildTopLevelTable, findTopLevel, type TopLevelKind } from "./top-level-table.js";
 import { bindJavaName, walkMemberTypes } from "./java-names.js";
 import { arityAccepts, entryKey, type DeclaringTypes, type InheritedTypes, type SymbolEntry, type TypeResolution } from "./entries.js";
+import { WorkBudget } from "./work-budget.js";
 import { FileTypeNames, MemberTypeOwners, memberTypesNamed } from "./member-types.js";
 import { bindTypeName } from "./type-binding.js";
 import { LocalHiding } from "./local-hiding.js";
@@ -85,6 +86,8 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 /** The index over all outlines of a request. */
 export class SymbolIndex {
   readonly files: readonly OutlineFile[];
+  /** The work budget of the request: every walk the input controls pays its steps here (see `WorkBudget`). */
+  readonly budget: WorkBudget = new WorkBudget();
   private readonly byQualifiedName = new Map<string, SymbolEntry[]>();
   private readonly membersByOwner = new Map<string, Map<string, SymbolEntry[]>>();
   /** The companion object of a class by the qualified name of the class (Kotlin). */
@@ -436,6 +439,8 @@ export class SymbolIndex {
     const seen = new Set<SymbolEntry>();
     let found = this.parentOf(entry);
     while (found !== undefined && !seen.has(found)) {
+      // The chain is paid for, step by step: a spent budget leaves the part that was read (every answer that rests on it is capped by the call ladder).
+      if (!this.budget.charge()) return chain;
       seen.add(found);
       if (found.symbol.kind === "Class" || found.symbol.kind === "Interface") chain.push(found);
       found = this.parentOf(found);
@@ -549,6 +554,25 @@ export class SymbolIndex {
   /** The qualified names of the types that declare a member type under the simple name `name`; undefined for a name that the reader cut or rewrote, which the table cannot answer. */
   memberTypeOwners(name: string): readonly string[] | undefined {
     return this.memberOwners.of(name);
+  }
+
+  /** True when a type alias (nested or not) is declared under the simple name somewhere in the request. */
+  mayHaveTypeAlias(name: string): boolean {
+    return this.aliases.topLevel(name);
+  }
+
+  memberTypeKey(name: string): string | undefined {
+    return this.memberOwners.keyOf(name);
+  }
+
+  /** The keys of the member types that `owner` declares itself, for the table of `memberTypeOwners`. */
+  declaredMemberTypeKeys(owner: SymbolEntry): readonly string[] {
+    return this.memberOwners.declaredBy(owner.symbol.qualifiedName);
+  }
+
+  /** The classes around a read of `head` in `from` that can change what the head is bound to (see `LocalHiding.enclosingScopes`); `undefined` when the work budget could not pay. */
+  enclosingScopes(from: SymbolEntry, head: string, inside: boolean): SymbolEntry[] | undefined {
+    return this.localHiding.enclosingScopes(from, head, inside);
   }
 
   /** Registers the test of a closed supertype graph (Java anonymous bodies). */
@@ -686,8 +710,6 @@ export class SymbolIndex {
    * class sees, JLS 6.3, 6.4.1), or nothing.
    */
   private localAnchor(from: SymbolEntry): number | undefined {
-    if (from.symbol.visible !== undefined) return from.symbol.visible[0];
-    for (const outer of this.enclosingTypes(from)) if (outer.symbol.visible !== undefined) return outer.symbol.visible[0];
-    return undefined;
+    return this.localHiding.nearestLocalStart(from);
   }
 }

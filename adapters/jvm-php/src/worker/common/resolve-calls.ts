@@ -16,7 +16,6 @@
  * that receiver that is not a graph node: the call binds it, so it is `unresolved`, never another declaration.
  */
 import type { EdgeFact, Resolution } from "../facts.js";
-import { MAX_AMBIGUITY_CANDIDATES } from "../limits.js";
 import { boundedName, isCutName } from "../names.js";
 import type { CallSite, ImportDecl, OutlineFile } from "../types.js";
 import {
@@ -29,7 +28,6 @@ import {
 } from "./edge-fact.js";
 import { IMPLICIT_MEMBERS, NO_MEMBERS, doubtOf, type Hierarchy, type MemberLookup } from "./hierarchy.js";
 import { ScopeCaps, boundByDoubt, boundByScope, type Bound, type Inset, type Target } from "./call-caps.js";
-import { compareEntries } from "./lookup-order.js";
 import { unseenFunctionImport, unseenStarImport } from "./unseen-imports.js";
 import { KOTLIN_STATIC_MEMBERS, ReceiverScope, type Receiver } from "./receivers.js";
 import { sameSignature, universalMember } from "./overloads.js";
@@ -39,7 +37,20 @@ import { Rivals } from "./rivals.js";
 import { Shadows } from "./shadows.js";
 import { ValueDoubts } from "./value-doubts.js";
 import { staticSupply } from "./static-supply.js";
-import { NO_SELECTION, entryKey, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+import { NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+import {
+  ANONYMOUS_THIS,
+  CONSTRUCTOR_ACCESS_REASON,
+  IMPLICIT_NODE,
+  LONG_NAME_REASON,
+  MISMATCH_REASON,
+  NOT_FOUND,
+  overBudget,
+  STATIC_SCOPE_REASON,
+  TYPED_REASON,
+  candidateNames,
+  unresolved,
+} from "./call-reasons.js";
 
 /** A CALLS edge together with its caller and, when the target is declared in the request, the target. */
 export interface ResolvedCall {
@@ -50,39 +61,6 @@ export interface ResolvedCall {
 
 /** Bound of the memo of static member lookups; it is cleared when it is full. */
 const MAX_STATIC_MEMBER_CACHE = 100_000;
-
-const TYPED_REASON =
-  "the receiver type comes from a declaration; the runtime type may differ and there is no type inference";
-const NOT_FOUND = "no declaration with that name and argument count was found";
-const LONG_NAME_REASON = "the name of the callee is longer than the analyzer keeps, so it was cut and no declaration is looked up under it";
-
-function unresolved(site: CallSite, detail: string): Target {
-  return { kind: "external", name: site.text, resolution: "unresolved", detail };
-}
-
-const CONSTRUCTOR_ACCESS_REASON = "the constructor is private or protected and the call is made from a class scope that may not reach it, so PHP throws an Error";
-const ANONYMOUS_THIS = "this or super inside an anonymous class body or an object expression is the anonymous object, which is not a declared type";
-const IMPLICIT_NODE =
-  "the call reaches a member that the language gives the type without a declaration (such as the values of an enum or the accessor of a record); it is not a graph node";
-const MISMATCH_REASON =
-  "the type declares constructors but none accepts this number of arguments; the call may reach a generated or inherited constructor";
-
-/** The names of the declarations found, then those of the other visible declarations in canonical order, at most `MAX_AMBIGUITY_CANDIDATES`. */
-function candidateNames(found: Selection, others: readonly Selection[]): string[] {
-  const names = found.first.map((entry) => entry.symbol.qualifiedName);
-  const seen = new Set(found.first.map(entryKey));
-  const rest: SymbolEntry[] = [];
-  for (const selection of others) {
-    for (const entry of selection.first) {
-      if (!seen.has(entryKey(entry))) {
-        seen.add(entryKey(entry));
-        rest.push(entry);
-      }
-    }
-  }
-  for (const entry of rest.sort(compareEntries)) names.push(entry.symbol.qualifiedName);
-  return names.slice(0, MAX_AMBIGUITY_CANDIDATES);
-}
 
 /** Resolves the call sites of every outline. */
 export class CallResolver {
@@ -186,6 +164,13 @@ export class CallResolver {
   }
 
   private resolve(caller: SymbolEntry, site: CallSite): Target {
+    // Once the work budget is spent a call is not looked up: its answer is unknown, and so is the answer of the call that spent it, whose walks were cut short.
+    if (this.index.budget.spent) return overBudget(site);
+    const target = this.resolveLadder(caller, site);
+    return this.index.budget.spent ? overBudget(site) : target;
+  }
+
+  private resolveLadder(caller: SymbolEntry, site: CallSite): Target {
     const target = this.caps.conditional(this.caps.fieldReceiver(caller, site, this.caps.anonymousSupers(caller, site, this.resolveBound(caller, site))));
     // The last doubt: a call of a class without a constructor taking arguments is proven by the absence of every other callable of the name, which the doubts before this one ask.
     return target.kind === "inset" && target.viaInvoke === true ? boundByDoubt("invoke", target) : target;
@@ -312,6 +297,22 @@ export class CallResolver {
     return { ...target, base: "heuristic", ambiguityReason: INCOMPLETE_REASON };
   }
 
+  /**
+   * What a call written on the name of a type reaches: only what the type gives to its own name. Java: its static methods (JLS 15.12.3; a class does not
+   * inherit the static methods of its interfaces, 8.4.8). Kotlin: a classifier that is not an object gives its name the members of its companion object and
+   * its implicit statics (the values of an enum), never an instance member; an object or a companion object is the receiver itself (specification, Overload
+   * resolution: Call with an explicit type receiver; Declarations: Companion objects). PHP: the class itself (the rules of `judgeCall` decide a non-static method).
+   */
+  private typeReceiver(site: CallSite, type: SymbolEntry): { readonly owner: SymbolEntry; readonly staticOnly: boolean } | string {
+    const language = this.index.settings.language;
+    if (site.receiver.kind !== "type" || (language !== "java" && language !== "kotlin")) return { owner: type, staticOnly: false };
+    if (language === "java") return { owner: type, staticOnly: true };
+    if (type.symbol.singleton === true) return { owner: type, staticOnly: false };
+    if (this.index.hasImplicitMember(type, site.name, site.arity, true)) return IMPLICIT_NODE;
+    const companion = this.index.companionOf(type);
+    return companion === undefined ? STATIC_SCOPE_REASON : { owner: companion, staticOnly: false };
+  }
+
   private resolveOnType(caller: SymbolEntry, site: CallSite, typeName: string, base: Resolution, detail: string): Target {
     const type = this.index.resolveTypeName(caller, typeName, site.at);
     if (type.kind === "external") {
@@ -319,24 +320,27 @@ export class CallResolver {
         ? { kind: "external", name: `${type.name}.${site.name}`, resolution: "heuristic", detail: "the type is imported from outside the request" }
         : unresolved(site, "the type is neither declared in the request nor imported");
     }
-    const lookup = this.hierarchy.lookupMembers(type.entry, site.name, site.arity, true, caller);
+    const scope = this.typeReceiver(site, type.entry);
+    if (typeof scope === "string") return unresolved(site, scope);
+    const receiver = scope.owner;
+    const lookup = this.hierarchy.lookupMembers(receiver, site.name, site.arity, true, caller, scope.staticOnly);
     if (lookup.implicit === true && lookup.found.count === 0) return unresolved(site, IMPLICIT_NODE);
     // `E.valueOf(x)` names the static scope of the enum E together with its companion (spec, Declarations, Enum class declaration).
-    const enumStatic = site.receiver.kind === "type" && this.sharesEnumStatics(type.entry, site);
+    const enumStatic = site.receiver.kind === "type" && this.sharesEnumStatics(receiver, site);
     if (lookup.found.count === 0) {
-      return enumStatic ? unresolved(site, IMPLICIT_NODE) : (this.magicTarget(caller, site, type.entry, true) ?? unresolved(site, NOT_FOUND));
+      return enumStatic ? unresolved(site, IMPLICIT_NODE) : (this.magicTarget(caller, site, receiver, true) ?? unresolved(site, NOT_FOUND));
     }
     const target: Target = {
       kind: "inset",
       found: lookup.found,
       base,
       detail,
-      named: type.entry,
+      named: receiver,
       ...(base === "heuristic" ? { ambiguityReason: TYPED_REASON } : {}),
     };
     const chained = this.boundByCallerScope(site, boundByDoubt(enumStatic ? "implicitDeclaration" : doubtOf(lookup), target, candidateNames(lookup.found, [lookup.visible])));
     const named = type.byWildcard === true ? this.boundByAbsence(chained) : chained;
-    return this.refused(caller, site, lookup.found, type.entry, type.open === true ? boundByDoubt("typeName", named) : named);
+    return this.refused(caller, site, lookup.found, receiver, type.open === true ? boundByDoubt("typeName", named) : named);
   }
 
   /**

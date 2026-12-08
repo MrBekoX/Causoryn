@@ -16,6 +16,8 @@ import type { FileScope } from "./import-tables.js";
 /** What the binding of a Java type name asks of the symbol index (`SymbolIndex` has all of it; the interface keeps this file free of an import cycle with it). */
 export interface JavaNameIndex {
   enclosingTypes(entry: SymbolEntry): SymbolEntry[];
+  /** The classes around a read of `head` in `from` that can change what it is bound to, innermost first; `undefined` when the work budget could not pay for the walk. */
+  enclosingScopes(from: SymbolEntry, head: string, inside: boolean): SymbolEntry[] | undefined;
   namespaceOf(entry: SymbolEntry): string;
   lookupTypes(qualifiedName: string): SymbolEntry[];
   typeAt(qualifiedName: string, from?: SymbolEntry): TypeResolution | undefined;
@@ -93,7 +95,10 @@ function bindHead(index: JavaNameIndex, from: SymbolEntry, head: string, at: num
   // A type declared in the body of an anonymous class is read past the anonymous class, whose supertypes may declare a member type of the name (JLS 15.9.5, 8.5). A name read
   // inside the body of `from` meets the members of `from` first; the anonymous class that holds `from` lies beyond them (the loop below marks it).
   if (from.symbol.outerScope === "anonymous" && !inside) open = true;
-  for (const outer of inside ? [from, ...index.enclosingTypes(from)] : index.enclosingTypes(from)) {
+  // Only the classes that can change the binding are visited (see `LocalHiding.enclosingScopes`): a plain class that declares no member type of the name binds nothing and hides nothing.
+  const scopes = index.enclosingScopes(from, head, inside);
+  if (scopes === undefined) return unknown(head);
+  for (const outer of scopes) {
     const declared = index.memberTypeAt(outer, head, from);
     if (declared !== undefined) return marked(declared);
     if (hasTypeVariable(outer, head)) return unknown(head);

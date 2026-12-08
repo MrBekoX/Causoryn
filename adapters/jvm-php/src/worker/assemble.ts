@@ -10,6 +10,7 @@ import { emitImportEdges } from "./common/imports.js";
 import { CallResolver } from "./common/resolve-calls.js";
 import { emitRoutes } from "./common/routes.js";
 import { SymbolIndex, type ResolverSettings, type SymbolEntry } from "./common/symbols.js";
+import { BUDGET_DIAGNOSTIC } from "./common/work-budget.js";
 import { TestsEdgeEmitter, acceptTests, type AcceptedTest } from "./common/tests.js";
 import type { NodeRef, ResponseBuilder } from "./facts.js";
 import type { LanguageSupport, OutlineFile } from "./types.js";
@@ -100,7 +101,7 @@ function emitDeclarations(index: SymbolIndex, builder: ResponseBuilder, accepted
  * Emits every fact of the request into `builder`. The outlines may arrive in any order: they are
  * processed in path order, so the result does not depend on it.
  */
-export function assembleFacts(outlines: readonly OutlineFile[], settings: ResolverSettings, builder: ResponseBuilder): void {
+export function assembleFacts(outlines: readonly OutlineFile[], settings: ResolverSettings, builder: ResponseBuilder, onWork?: (steps: number) => void): void {
   const index = new SymbolIndex(outlines, settings);
   const hierarchy = new Hierarchy(index);
   const accepted = acceptTests(index, hierarchy, () => builder.isStopped);
@@ -120,4 +121,7 @@ export function assembleFacts(outlines: readonly OutlineFile[], settings: Resolv
   });
   emitImportEdges(index, builder);
   emitHeritageEdges(index, builder);
+  // One announcement per request: the calls that came after the budget was spent were reported without a lookup.
+  if (index.budget.spent) builder.addDiagnostic({ relativePath: "", code: "ADAPTER_INTERNAL", message: BUDGET_DIAGNOSTIC, line: 0 });
+  onWork?.(index.budget.steps);
 }

@@ -15,7 +15,7 @@
  * A question (a trait, a name, the declarers of the method found) is asked from whichever side is cheaper: from the types that declare the name (each one's users are
  * looked up in the classes that use the trait), or from the classes that use the trait (their own methods, and the traits of their closure, which classes with the same
  * traits share). Nothing is kept per name beyond the few declaring types whose users are cut, so the memory is linear in the request, and the steps of all questions of
- * a request share one budget (`MAX_TRAIT_WORK`): past it every answer is "unknown".
+ * a request are paid from the work budget of the request (`WorkBudget`): once it is spent every answer is "unknown".
  */
 import { HERITAGE_CUT, MAX_HERITAGE_HOPS } from "../limits.js";
 import type { Hierarchy } from "./hierarchy.js";
@@ -35,9 +35,6 @@ const MAX_TRAIT_CLOSURE = 512;
 
 /** Bound of each memo; it is cleared when it is full. */
 const MAX_MEMO = 100_000;
-
-/** Steps all questions of one request may take together; past it every answer is "unknown" (the call is capped), whatever the shape of the input. */
-const MAX_TRAIT_WORK = 20_000_000;
 
 const NO_KEYS: readonly string[] = [];
 
@@ -75,9 +72,6 @@ export class TraitUsers {
   private readonly whole = new Map<string, boolean>();
   /** Folded member name -> the keys of the types that declare it and whose users are cut (usually none). */
   private readonly cuts = new Map<string, readonly string[]>();
-  /** Steps taken by all questions so far (see `MAX_TRAIT_WORK`). */
-  private work = 0;
-
   constructor(
     private readonly index: SymbolIndex,
     private readonly hierarchy: Hierarchy,
@@ -105,7 +99,7 @@ export class TraitUsers {
     if (!group.sound) return false;
     // An enum has `cases`, `from` and `tryFrom` as its own methods from the moment it is compiled; a trait method of the name is never added to it (Zend `zend_add_trait_method`).
     if (group.enums.some((user) => this.index.hasImplicitMember(user, name))) return false;
-    if (this.work > MAX_TRAIT_WORK) return false;
+    if (this.index.budget.spent) return false;
     const declarers = new Set(found.flatMap((entry) => (entry.symbol.parent === undefined ? [] : [`${entry.file.path}${NUL}${entry.symbol.parent}`])));
     // A class runs another method of the name when a type that declares it other than the declarers of the method found is the class or one of its traits.
     const declaring = this.index.typesDeclaring(name);
@@ -132,15 +126,15 @@ export class TraitUsers {
       spent += users.length;
       if (spent > fromClasses) asked = false;
       else if (users.some((user) => group.keys.has(entryKey(user)))) {
-        this.work += spent;
+        this.index.budget.charge(spent);
         return false;
       }
     }
     if (asked) {
-      this.work += spent;
+      this.index.budget.charge(spent);
       return true;
     }
-    this.work += spent + fromClasses;
+    this.index.budget.charge(spent + fromClasses);
     // The classes themselves, which declare the name or not, then the traits that each distinct list of used traits brings.
     if (group.keys.size <= declaring.ids.length) {
       for (const key of group.keys) if (declaring.keys.has(key) && !declarers.has(key)) return false;
@@ -165,7 +159,7 @@ export class TraitUsers {
     for (let at = 0; at < declaring.list.length; at += 1) {
       if (this.usersOf(declaring.list[at] as SymbolEntry).cut) (cut ??= []).push(declaring.ids[at] as string);
     }
-    this.work += declaring.list.length;
+    this.index.budget.charge(declaring.list.length);
     if (this.cuts.size >= MAX_MEMO) this.cuts.clear();
     this.cuts.set(key, cut ?? NO_KEYS);
     return cut ?? NO_KEYS;
