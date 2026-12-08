@@ -221,11 +221,11 @@ describe("php golden workload (1 MB)", () => {
     expect(response.diagnostics).toEqual([]);
     expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(30);
     expect(run.maxRssMiB, `peak RSS ${run.maxRssMiB.toFixed(0)} MiB`).toBeLessThan(450);
-    // Each file is read on its own here, so the `routes/web<N>.php` files, which the loader of the workload (`bootstrap/app.php`) loads, have no known prefix and are not emitted: the
-    // 280 routes of these files are placed by the step that joins the files (see the next test).
+    // The worker places the routes of the `routes/web<N>.php` files under the loader of the workload (`bootstrap/app.php`), once every file is read. 561 endpoints, 462 with a handler: the
+    // other 99 are arrow-function closures (90 `/mod<N>/closure` routes, one in each module, and 9 `/admin/panel` routes), which have no handler to link.
     expect(nodeKinds).toEqual({
       Class: 658,
-      Endpoint: 282,
+      Endpoint: 561,
       File: 292,
       Function: 94,
       Interface: 188,
@@ -244,20 +244,15 @@ describe("php golden workload (1 MB)", () => {
       "IMPORTS verified": 277,
       "INHERITS heuristic": 94,
       "INHERITS verified": 94,
-      "ROUTES_TO verified": 282,
+      "ROUTES_TO verified": 462,
       "TESTS verified": 1786,
     });
   }, 180_000);
-});
 
-describe("php golden workload (1 MB): the routes files are placed by the loader", () => {
-  it("emits the routes of the files that the bootstrap loads, verified, once the step that joins the files has run", async () => {
-    const response = await analyzePhp(buildGolden(1_000_000));
-    const nodeKinds = countBy(response.nodes, (node) => node.kind);
-    const edgeKinds = countBy(response.edges, (edge) => `${edge.kind} ${edge.resolution}`);
-    expect(nodeKinds).toEqual({ Class: 658, Endpoint: 561, File: 292, Function: 94, Interface: 188, Method: 2444, Test: 658, UnknownExternal: 15 });
-    expect(edgeKinds["ROUTES_TO verified"]).toBe(462);
-    expect(edgeKinds["ROUTES_TO heuristic"]).toBeUndefined();
+  it("gives the same counts in this process, where the analyzer runs once as in production", async () => {
+    const response = await analyzePhp(files);
+    expect(countBy(response.nodes, (node) => node.kind)).toMatchObject({ Endpoint: 561 });
+    expect(countBy(response.edges, (edge) => `${edge.kind} ${edge.resolution}`)).toMatchObject({ "ROUTES_TO verified": 462 });
   }, 180_000);
 });
 

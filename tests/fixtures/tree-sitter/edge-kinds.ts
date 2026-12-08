@@ -57,5 +57,7 @@ export function phpEveryKind(root = "n"): ShapeFile[] {
     },
     { path: `src/${root}/Ctl.php`, content: lines("<?php", `namespace ${ns};`, "class Ctl { public function ping() {} }") },
     { path: `${root}/routes/web.php`, content: lines("<?php", "use Illuminate\\Support\\Facades\\Route;", `use ${ns}\\Ctl;`, "Route::get('/ping', [Ctl::class, 'ping']);") },
+    // The code that loads the routes file: without it nothing says under which prefix the route is registered, so the route would be `heuristic`.
+    { path: `${root}/bootstrap/app.php`, content: lines("<?php", "use Illuminate\\Foundation\\Application;", "return Application::configure(basePath: dirname(__DIR__))", "    ->withRouting(web: __DIR__.'/../routes/web.php')", "    ->create();") },
   ];
 }

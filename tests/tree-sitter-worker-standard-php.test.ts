@@ -14,7 +14,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { analyzePhpWithOutlines, type PhpFile } from "./fixtures/php/harness.js";
+import { acceptedPhpTests, analyzePhpWithOutlines, type PhpFile } from "./fixtures/php/harness.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "standard", "php");
 const MODELS = ["positive", "outside", "negative"] as const;
@@ -74,22 +74,35 @@ function requestOf(row: string): PhpFile[] {
   return row.startsWith("LAR-") && !files.some((file) => file.path === "bootstrap/app.php") ? [...files, { path: "bootstrap/app.php", content: STOCK_BOOTSTRAP }] : files;
 }
 
+/** The `Class::method` text of the handler a ROUTES_TO edge points to. */
+function edgeHandlerText(qualifiedName: string): string {
+  const cut = qualifiedName.lastIndexOf(".");
+  return `${qualifiedName.slice(0, cut)}::${qualifiedName.slice(cut + 1)}`;
+}
+
 async function factsOf(row: string): Promise<{ routes: Fact[]; tests: Fact[] }> {
   const { response, outlines } = await analyzePhpWithOutlines(requestOf(row));
   const endpoints = new Set(response.nodes.filter((node) => node.kind === "Endpoint").map((node) => node.qualifiedName));
   const routes: Fact[] = [];
+  const written = new Set<string>();
   for (const outline of outlines) {
     for (const route of outline.routes) {
       if (!endpoints.has(`${route.verb} ${route.path}`)) continue;
+      written.add(`${outline.path}\u0000${route.verb} ${route.path}`);
       routes.push({ text: `${route.verb} ${route.path} -> ${handlerText(route.handler)}`, classification: route.classification });
     }
   }
-  const classified = new Map(outlines.flatMap((outline) => outline.tests.map((test) => [test.qualifiedName, test.classification] as const)));
+  // A route that a class has by a method it inherits, or by an attribute class that extends `Route`, is not written in any outline: the graph edge to its handler is the fact.
+  for (const edge of response.edges) {
+    if (edge.kind !== "ROUTES_TO" || written.has(`${edge.from.relativePath ?? ""}\u0000${edge.from.qualifiedName}`)) continue;
+    routes.push({ text: `${edge.from.qualifiedName} -> ${edgeHandlerText(edge.to.qualifiedName)}`, classification: edge.resolution === "verified" ? "verified" : "heuristic" });
+  }
+  const accepted = acceptedPhpTests(outlines);
   const tests: Fact[] = response.nodes
     .filter((node) => node.kind === "Test")
     .map((node) => {
       const cut = node.qualifiedName.lastIndexOf(".");
-      return { text: `${node.qualifiedName.slice(0, cut)} :: ${node.qualifiedName.slice(cut + 1)}`, classification: classified.get(node.qualifiedName) ?? "heuristic" };
+      return { text: `${node.qualifiedName.slice(0, cut)} :: ${node.qualifiedName.slice(cut + 1)}`, classification: accepted.get(`${node.relativePath ?? ""}\u0000${node.qualifiedName}`) ?? "heuristic" };
     });
   return { routes, tests };
 }
@@ -118,7 +131,7 @@ describe("the PHP standard: the fixtures", () => {
 
   it("classifies every row with a model, and the tallies are those of the standard", () => {
     const count = (model: string): number => ROWS.filter((row) => expectedOf(row).model === model).length;
-    expect([count("positive"), count("outside"), count("negative")]).toEqual([125, 35, 12]);
+    expect([count("positive"), count("outside"), count("negative")]).toEqual([132, 28, 12]);
   });
 });
 

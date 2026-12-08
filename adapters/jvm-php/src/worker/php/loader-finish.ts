@@ -8,49 +8,34 @@
  * - when the request holds code that loads routes files, only the files that it loads are routes files: a file of a `routes` directory that no place loads is not emitted, and says so;
  * - when it holds none, `routes/web.php` is read as the stock loader reads it (no prefix) but not for sure, and any other file of a `routes` directory is not emitted;
  * - the project root of `base_path(...)` is the directory that holds `bootstrap` or `app` (the nearest one above the file that writes the path).
+ * - the loads of a request are followed without a cycle (a file that is being loaded is not loaded again below itself), at most `MAX_DEPTH` hops from the place that runs on its own and in at most
+ *   `MAX_INSTANCES` contexts per file; what is not followed is said in a warning of the file. The work is charged to the work budget of the request and stops at the request deadline: what the
+ *   step has not placed by then is not emitted, and says so;
+ * - when the request is `incomplete` (files were withheld or skipped), a file that the request does not hold may be a loader, or the nearer project root of `base_path(...)`: a placement that
+ *   rests on the files the request holds alone is not verified, and the reasons say so.
  * The step is optional for a language support (`finish`); a request that is not given to it keeps the routes each file read on its own.
  */
 import path from "node:path";
-import type { OutlineFile, RouteDecl } from "../types.js";
-import { placeStringHandler } from "./route-handlers.js";
-import { joinPath } from "./route-args.js";
-import { isRoutesDirFile, isWebRoutesFile, takeFacts, type FileFacts, type LoadSite, type RouteExtras } from "./route-loads.js";
-import { LOADED_FILE_WARNING, settle } from "./routes.js";
+import type { FinishContext, LoadSite, OutlineFile } from "../types.js";
+import { isRoutesDirFile, isWebRoutesFile } from "./route-loads.js";
+import { compose, expand, ROOT_INSTANCE, type Instance } from "./route-placement.js";
+import { LOADED_FILE_WARNING } from "./routes.js";
 
 /** The reason of a route of `routes/web.php` in a request that holds no loader. */
 export const NO_LOADER_REASON = "the code that loads routes files (bootstrap/app.php, a service provider) is not in the request; the stock loader gives routes/web.php no prefix";
+/** The reason of a route of `routes/web.php` in a request that holds no loader and misses files: the loader may be in one of them. */
+export const NO_LOADER_INCOMPLETE_REASON = "the code that loads routes files (bootstrap/app.php, a service provider) is not in the request, which misses files; the stock loader gives routes/web.php no prefix";
+/** Why a placement that rests on the project root of `base_path(...)` is not sure in a request that misses files. */
+export const ROOT_GUESS_REASON = "the request misses files, so a nearer directory that holds bootstrap or app may be the project root of base_path(), and the file that is loaded here may be another one";
 
 /** Most contexts one file is loaded in, and most hops of a file that loads a file that loads a file. */
-const MAX_INSTANCES = 32;
-const MAX_DEPTH = 8;
-
-/** What the code that loads a file gives its routes. */
-interface Instance {
-  readonly prefix: string;
-  readonly namespace: string | undefined;
-  readonly handlerUnknown: boolean;
-  readonly doubt: string | undefined;
-  readonly verified: boolean;
-}
-
-const ROOT_INSTANCE: Instance = { prefix: "/", namespace: undefined, handlerUnknown: false, doubt: undefined, verified: true };
-
-/** `RouteGroup::formatNamespace`: the namespace of the loader goes in front of a relative one, an absolute one replaces it. */
-function behind(outer: string | undefined, own: string | undefined, absolute: boolean): string | undefined {
-  if (own === undefined) return outer;
-  const trimmed = own.replace(/^\\+|\\+$/gu, "");
-  return outer === undefined || absolute || own.startsWith("\\") ? trimmed : `${outer}\\${trimmed}`;
-}
-
-function compose(outer: Instance, site: LoadSite): Instance {
-  return {
-    prefix: joinPath([outer.prefix, site.prefix]),
-    namespace: behind(outer.namespace, site.namespace, site.namespaceAbsolute),
-    handlerUnknown: outer.handlerUnknown || site.handlerUnknown,
-    doubt: outer.doubt ?? site.doubt,
-    verified: outer.verified && site.verified,
-  };
-}
+export const MAX_INSTANCES = 32;
+export const MAX_DEPTH = 8;
+/** The steps of the work budget one queued context and one load site cost; a placed route costs `ROUTE_COST`. */
+const CONTEXT_COST = 1;
+const SITE_COST = 1;
+/** Questions of the deadline are one per this many charged steps. */
+const DEADLINE_EVERY = 256;
 
 /** The directories of the request: every directory a file is in, and their parents. */
 function directoriesOf(paths: readonly string[]): Set<string> {
@@ -74,116 +59,133 @@ function joined(root: string, rest: string): string {
   return root === "" ? rest : `${root}/${rest}`;
 }
 
-/** The index of the file a site loads, among the files of the request. */
-function targetIndex(site: LoadSite, from: string, indexOf: ReadonlyMap<string, number>, dirs: ReadonlySet<string>): number | undefined {
+/** The file a site loads, among the files of the request, and whether the project root was a guess (a path that is written relative to `base_path`, or without a base). */
+function targetIndex(site: LoadSite, from: string, indexOf: ReadonlyMap<string, number>, dirs: ReadonlySet<string>): { readonly file: number; readonly guessed: boolean } | undefined {
   if (site.target === undefined) return undefined;
   const root = rootFor(from, dirs);
-  const candidates = site.target.base === "workspace" ? [site.target.path] : site.target.base === "root" ? [joined(root, site.target.path)] : [joined(root, site.target.path), site.target.path];
-  for (const candidate of candidates) {
+  const base = site.target.base;
+  const candidates = base === "workspace" ? [site.target.path] : base === "root" ? [joined(root, site.target.path)] : [joined(root, site.target.path), site.target.path];
+  for (const [position, candidate] of candidates.entries()) {
     const found = indexOf.get(candidate);
-    if (found !== undefined) return found;
+    if (found !== undefined) return { file: found, guessed: base === "root" || (base === "literal" && position === 0) };
   }
   return undefined;
 }
 
-/** The route placed in the context of one loader, or `undefined` when its handler cannot be placed there. */
-function place(extra: RouteExtras, instance: Instance, unreadable: boolean): RouteDecl | undefined {
-  const base = extra.route;
-  let handler = base.handler;
-  if (extra.uses !== undefined) {
-    if (instance.handlerUnknown) return undefined;
-    const placed = placeStringHandler(extra.uses, behind(instance.namespace, extra.namespace, extra.namespaceAbsolute));
-    if (placed.kind !== "handler") return undefined;
-    handler = placed.handler;
-  }
-  const sure = base.classification === "verified" && instance.verified;
-  // A file with a part that was not read has no route that is kept for a reason of the loader: only a route whose own reader capped it stays (`common/routes.ts`).
-  const doubt = base.doubt ?? (unreadable ? undefined : instance.doubt);
-  const { handler: _unused, doubt: _doubt, ...rest } = base;
-  return {
-    ...rest,
-    path: joinPath([instance.prefix, base.path]),
-    ...(handler === undefined ? {} : { handler }),
-    classification: sure ? "verified" : "heuristic",
-    ...(doubt === undefined ? {} : { doubt }),
-  };
+/** A context that is queued: the file it is for, what the loader gives it and the files above it (a file is not loaded below itself). */
+interface Queued {
+  readonly file: number;
+  readonly instance: Instance;
+  readonly chain: readonly number[];
 }
 
-/** The routes of a file in the context of each loader that loads it. */
-function expand(extras: readonly RouteExtras[], instances: readonly Instance[], unreadable: boolean): { routes: RouteDecl[]; skipped: number } {
-  const routes: RouteDecl[] = [];
-  const domain = new Set<RouteDecl>();
-  let skipped = 0;
-  for (const instance of instances) {
-    for (const extra of extras) {
-      const placed = place(extra, instance, unreadable);
-      if (placed === undefined) skipped += 1;
-      else {
-        routes.push(placed);
-        if (extra.domain) domain.add(placed);
+/** The meter of the work of the step: the budget of the request, and the deadline asked once per `DEADLINE_EVERY` steps. */
+class Meter {
+  cut: "work budget" | "deadline" | undefined;
+  /** Starts at the interval, so the first charge asks the deadline. */
+  private since = DEADLINE_EVERY;
+
+  constructor(private readonly context: FinishContext) {}
+
+  pay(steps: number): boolean {
+    if (this.cut !== undefined) return false;
+    if (!this.context.budget.charge(steps)) {
+      this.cut = "work budget";
+      return false;
+    }
+    this.since += steps;
+    if (this.since >= DEADLINE_EVERY) {
+      this.since = 0;
+      if (this.context.deadline.expired) {
+        this.cut = "deadline";
+        return false;
       }
     }
+    return true;
   }
-  return { routes: settle(routes, domain), skipped };
 }
 
-/** Joins the files of a request: returns the outlines (the same array when nothing changes) with the routes of every routes file placed. */
-export function finishRoutes(outlines: OutlineFile[]): OutlineFile[] {
-  const facts: (FileFacts | undefined)[] = outlines.map((outline) => takeFacts(outline.path, outline.hash));
-  if (facts.every((entry) => entry === undefined)) return outlines;
+/** Joins the files of a request: returns the outlines (the same array when no file holds route facts) with the routes of every routes file placed, and the route facts removed. */
+export function finishRoutes(outlines: OutlineFile[], context: FinishContext): OutlineFile[] {
+  if (outlines.every((outline) => outline.routeLoads === undefined)) return outlines;
+  const meter = new Meter(context);
+  const facts = outlines.map((outline) => outline.routeLoads);
   const paths = outlines.map((outline) => outline.path);
+  meter.pay(outlines.length);
   const indexOf = new Map(paths.map((file, index) => [file, index] as const));
   const dirs = directoriesOf(paths);
   const loaderPresent = facts.some((entry) => entry?.loader === true);
   const instances = new Map<number, Instance[]>();
-  const queue: { file: number; instance: Instance; depth: number }[] = [];
+  const queue: Queued[] = [];
+  const overflowed = new Set<number>();
   const extraWarnings = new Map<number, string[]>();
   const say = (file: number, message: string): void => void extraWarnings.set(file, [...(extraWarnings.get(file) ?? []), message]);
-  const add = (file: number, instance: Instance, depth: number): void => {
+  const unsure = (found: { readonly guessed: boolean }): string | undefined => (context.incomplete && found.guessed ? ROOT_GUESS_REASON : undefined);
+  const add = (file: number, instance: Instance, chain: readonly number[]): void => {
     const list = instances.get(file) ?? [];
-    if (list.length >= MAX_INSTANCES) return;
+    if (list.length >= MAX_INSTANCES) {
+      if (!overflowed.has(file)) say(file, `this file is loaded in more than ${String(MAX_INSTANCES)} places; the routes of the others were not placed`);
+      overflowed.add(file);
+      return;
+    }
     list.push(instance);
     instances.set(file, list);
-    queue.push({ file, instance, depth });
+    queue.push({ file, instance, chain: [...chain, file] });
   };
   facts.forEach((entry, file) => {
     for (const site of entry?.loads ?? []) {
-      if (!site.root) continue;
+      if (!site.root || !meter.pay(SITE_COST)) continue;
       const target = targetIndex(site, paths[file] as string, indexOf, dirs);
       if (target === undefined) say(file, `line ${String(site.line)}: the routes file that is loaded here is not in the request; its routes were not placed`);
-      else add(target, compose(ROOT_INSTANCE, site), 1);
+      else add(target.file, compose(ROOT_INSTANCE, site, unsure(target)), []);
     }
     // The request holds no loader: the stock one loads `routes/web.php` without a prefix.
     if (!loaderPresent && entry !== undefined && isWebRoutesFile(paths[file] as string)) {
-      add(file, { ...ROOT_INSTANCE, verified: false, doubt: NO_LOADER_REASON }, 1);
+      add(file, { ...ROOT_INSTANCE, verified: false, doubt: context.incomplete ? NO_LOADER_INCOMPLETE_REASON : NO_LOADER_REASON }, []);
     }
   });
-  for (let at = 0; at < queue.length; at += 1) {
-    const { file, instance, depth } = queue[at] as { file: number; instance: Instance; depth: number };
-    if (depth >= MAX_DEPTH) continue;
-    for (const site of facts[file]?.loads ?? []) {
-      if (site.root) continue;
+  for (let at = 0; at < queue.length && meter.pay(CONTEXT_COST); at += 1) {
+    const { file, instance, chain } = queue[at] as Queued;
+    const inner = (facts[file]?.loads ?? []).filter((site) => !site.root);
+    if (chain.length >= MAX_DEPTH && inner.length > 0) {
+      say(file, `this file is more than ${String(MAX_DEPTH)} levels below the place that runs on its own, so the routes files that it loads were not placed`);
+      continue;
+    }
+    for (const site of inner) {
+      if (!meter.pay(SITE_COST)) break;
       const target = targetIndex(site, paths[file] as string, indexOf, dirs);
-      if (target !== undefined) add(target, compose(instance, site), depth + 1);
+      if (target === undefined) continue;
+      if (chain.includes(target.file)) say(file, `line ${String(site.line)}: the routes file that is loaded here is already being loaded above this file (a cycle), so it was not loaded again`);
+      else add(target.file, compose(instance, site, unsure(target)), chain);
     }
   }
+  // A cut while the loads were followed leaves the contexts of a file incomplete, and a later registration of a verb and path replaces an earlier one: no file is placed then.
+  const followCut = meter.cut !== undefined;
+  const cutText = (): string => `the ${meter.cut ?? "work budget"} of the request was spent before the routes files were placed, so the routes of this file were not placed`;
   return outlines.map((outline, file) => {
     const entry = facts[file];
     if (entry === undefined) return outline;
+    const { routeLoads: _facts, ...stripped } = outline;
     const own = instances.get(file) ?? [];
     const messages = extraWarnings.get(file) ?? [];
     let routes = outline.routes;
     let warnings = outline.warnings;
     if (own.length > 0) {
-      const placed = expand(entry.extras, own, outline.unreadable === true || entry.unreadable);
-      routes = [...placed.routes, ...outline.routes.filter((route) => route.framework !== "laravel")];
-      if (placed.skipped > 0) messages.push(`${String(placed.skipped)} route(s) were not placed: a string handler of the routes file has a namespace or a controller that the loader does not give`);
+      const placed = followCut ? { routes: [], skipped: 0, cut: true } : expand(entry.extras, own, outline.unreadable === true || entry.unreadable, (steps) => meter.pay(steps));
+      if (placed.cut) {
+        routes = outline.routes.filter((route) => route.framework !== "laravel");
+        messages.push(cutText());
+      } else {
+        routes = [...placed.routes, ...outline.routes.filter((route) => route.framework !== "laravel")];
+        if (placed.skipped > 0) messages.push(`${String(placed.skipped)} route(s) were not placed: a string handler of the routes file has a namespace or a controller that the loader does not give`);
+      }
       warnings = warnings.filter((warning) => warning !== LOADED_FILE_WARNING);
     } else if (isRoutesDirFile(outline.path) && entry.extras.length > 0) {
       routes = [];
-      if (loaderPresent) messages.push("no code of the request that loads routes files loads this file, so its routes were not emitted");
+      if (meter.cut !== undefined) messages.push(cutText());
+      else if (loaderPresent) messages.push(context.incomplete ? "no code of the request that loads routes files loads this file, and the request misses files, so its routes were not emitted" : "no code of the request that loads routes files loads this file, so its routes were not emitted");
       else if (!warnings.includes(LOADED_FILE_WARNING)) messages.push(LOADED_FILE_WARNING);
     }
-    return messages.length === 0 && routes === outline.routes && warnings === outline.warnings ? outline : { ...outline, routes, warnings: [...warnings, ...messages] };
+    return { ...stripped, routes, warnings: messages.length === 0 ? warnings : [...warnings, ...messages] };
   });
 }

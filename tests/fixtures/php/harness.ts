@@ -8,8 +8,11 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzeRequest } from "../../../adapters/jvm-php/src/worker/analyze.js";
-import { markUnreadable } from "../../../adapters/jvm-php/src/worker/common/unreadable.js";
-import { scanLedger } from "../../../adapters/jvm-php/src/worker/extras.js";
+import { settingsOf } from "../../../adapters/jvm-php/src/worker/assemble.js";
+import { Hierarchy } from "../../../adapters/jvm-php/src/worker/common/hierarchy.js";
+import { SymbolIndex } from "../../../adapters/jvm-php/src/worker/common/symbols.js";
+import { acceptTests } from "../../../adapters/jvm-php/src/worker/common/tests.js";
+import type { DeadlineView } from "../../../adapters/jvm-php/src/worker/deadline.js";
 import type { BuiltResponse, EdgeRecord, NodeRecord } from "../../../adapters/jvm-php/src/worker/facts.js";
 import type { LanguageSupport, OutlineFile } from "../../../adapters/jvm-php/src/worker/types.js";
 import type { EmbeddedLock } from "../../../adapters/jvm-php/src/worker/integrity.js";
@@ -60,6 +63,14 @@ function sharedRuntime(): Promise<ParserRuntime> {
   return runtimePromise;
 }
 
+/** What a test may change of the analyzer's context: a short work budget, or a deadline that is spent. */
+export interface PhpAnalysisOptions {
+  readonly workLimit?: number;
+  readonly deadline?: DeadlineView;
+  /** Replaces the `finish` step of the PHP support (a step that fails). */
+  readonly finish?: NonNullable<LanguageSupport["finish"]>;
+}
+
 /** The response of an analysis and the outline of each file that was analyzed (the facts as the language support extracted them, before the graph is built). */
 export interface PhpAnalysis {
   readonly response: BuiltResponse;
@@ -67,49 +78,52 @@ export interface PhpAnalysis {
 }
 
 /**
- * Analyzes `files` with the PHP support in this process (the same code path as the worker loop) and keeps the outline of every file. The analyzer calls the optional `finish` step of a
- * language support after all outlines exist and before the facts are resolved; this harness does the same, so a test sees the routes as the analyzer gives them once it runs that step:
- * the files are read once to get their outlines, `finish` places the routes of the routes files, and the request is analyzed again with those outlines.
+ * Analyzes `files` with the PHP support in this process (the same code path as the worker loop, `finish` step included: the analyzer calls it once, as production does) and keeps the
+ * outlines that the facts were resolved from: the outline of every file after the step placed the routes of the routes files.
  */
-async function analyzeFinished(files: readonly PhpFile[], extra: Record<string, unknown>): Promise<PhpAnalysis> {
+async function analyzeFinished(files: readonly PhpFile[], extra: Record<string, unknown>, options: PhpAnalysisOptions = {}): Promise<PhpAnalysis> {
   const runtime = await sharedRuntime();
   const line = requestLine("t", "php", files, extra);
-  const run = (support: LanguageSupport): BuiltResponse =>
-    analyzeRequest(validateRequest(parseRequestLine(Buffer.from(line, "utf8")), "php", true), {
-      support,
-      runtime,
-      limits: DEFAULT_LIMITS,
-      analyzerVersion: ANALYZER_VERSION,
-      maxResponseBytes: DEFAULT_LIMITS.maxResponseBytes,
-      log: () => undefined,
-    });
-  const outlines: OutlineFile[] = [];
-  const first = run({
-    ...PHP_SUPPORT,
-    outline: (root, file, limits) => {
-      const unreadBefore = scanLedger.unreadScans;
-      const outline = PHP_SUPPORT.outline(root, file, limits);
-      // The analyzer marks a file with a part that was not read before it keeps the outline.
-      const unread = scanLedger.unreadScans !== unreadBefore || limits.outcome.depthExceeded || limits.outcome.workExceeded;
-      outlines.push(unread ? markUnreadable(outline) : outline);
-      return outline;
+  let outlines: readonly OutlineFile[] = [];
+  const finish = options.finish ?? PHP_SUPPORT.finish;
+  if (finish === undefined) throw new Error("the PHP support has no finish step");
+  const response = analyzeRequest(validateRequest(parseRequestLine(Buffer.from(line, "utf8")), "php", true), {
+    support: {
+      ...PHP_SUPPORT,
+      finish: (given, context) => {
+        outlines = finish(given, context);
+        return outlines as OutlineFile[];
+      },
     },
+    runtime,
+    limits: DEFAULT_LIMITS,
+    analyzerVersion: ANALYZER_VERSION,
+    maxResponseBytes: DEFAULT_LIMITS.maxResponseBytes,
+    ...(options.deadline === undefined ? {} : { deadline: options.deadline }),
+    ...(options.workLimit === undefined ? {} : { workLimit: options.workLimit }),
+    log: () => undefined,
   });
-  const finished = PHP_SUPPORT.finish(outlines);
-  if (finished === outlines) return { response: first, outlines };
-  const byPath = new Map(finished.map((outline) => [outline.path, outline] as const));
-  const response = run({ ...PHP_SUPPORT, outline: (root, file, limits) => byPath.get(file.path) ?? PHP_SUPPORT.outline(root, file, limits) });
-  return { response, outlines: finished };
+  return { response, outlines };
 }
 
 /** Analyzes `files` with the PHP support in this process, with the `finish` step of the support applied (see `analyzeFinished`). */
-export async function analyzePhp(files: readonly PhpFile[], extra: Record<string, unknown> = {}): Promise<BuiltResponse> {
-  return (await analyzeFinished(files, extra)).response;
+export async function analyzePhp(files: readonly PhpFile[], extra: Record<string, unknown> = {}, options: PhpAnalysisOptions = {}): Promise<BuiltResponse> {
+  return (await analyzeFinished(files, extra, options)).response;
 }
 
 /** Analyzes `files` like `analyzePhp` and keeps the outlines, so a test can read the classification of each route and test that the worker extracted. */
-export async function analyzePhpWithOutlines(files: readonly PhpFile[]): Promise<PhpAnalysis> {
-  return analyzeFinished(files, {});
+export async function analyzePhpWithOutlines(files: readonly PhpFile[], extra: Record<string, unknown> = {}, options: PhpAnalysisOptions = {}): Promise<PhpAnalysis> {
+  return analyzeFinished(files, extra, options);
+}
+
+/**
+ * The tests of a request as the resolver accepts them, with the classification each one has (the tests that a class declares and the ones it inherits from a parent or a trait): the
+ * outlines are joined by the same code that `assembleFacts` runs first, so the classification a graph edge is capped by is the one seen here. Keyed by `path`, a NUL and the qualified name.
+ */
+export function acceptedPhpTests(outlines: readonly OutlineFile[]): Map<string, "verified" | "heuristic"> {
+  const index = new SymbolIndex(outlines, settingsOf(PHP_SUPPORT));
+  const accepted = acceptTests(index, new Hierarchy(index));
+  return new Map(accepted.map(({ file, test }) => [`${file.path}\u0000${test.qualifiedName}`, test.classification] as const));
 }
 
 /** Analyzes one file named `file.php` (or `name`). */

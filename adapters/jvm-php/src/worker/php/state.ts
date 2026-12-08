@@ -26,6 +26,8 @@ export interface ClassFrame {
   readonly kind: "class" | "interface" | "trait" | "enum" | "anonymous";
   /** True for a concrete class with an `extends` clause: only such a class can reach a test base. */
   readonly hasBase: boolean;
+  /** True for a class with an `extends` clause (abstract or not): its constructor may pass its arguments to the constructor of the parent (see `SymbolDecl.forward`). */
+  readonly extendsParent: boolean;
   readonly candidates: TestDecl[];
   /** For an anonymous class: the supertypes it names (`extends`, `implements`), as written. */
   readonly bases?: readonly string[];

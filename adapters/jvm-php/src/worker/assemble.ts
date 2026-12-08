@@ -8,6 +8,7 @@ import { Hierarchy } from "./common/hierarchy.js";
 import { emitHeritageEdges } from "./common/heritage-edges.js";
 import { emitImportEdges } from "./common/imports.js";
 import { CallResolver } from "./common/resolve-calls.js";
+import { PhpLevels } from "./common/php-levels.js";
 import { emitRoutes } from "./common/routes.js";
 import { SymbolIndex, type ResolverSettings, type SymbolEntry } from "./common/symbols.js";
 import { BUDGET_DIAGNOSTIC } from "./common/work-budget.js";
@@ -105,7 +106,9 @@ export function assembleFacts(outlines: readonly OutlineFile[], settings: Resolv
   const index = new SymbolIndex(outlines, settings);
   builder.setEdgeGuard(budgetGuard(index.budget));
   const hierarchy = new Hierarchy(index);
-  const accepted = acceptTests(index, hierarchy, () => builder.isStopped);
+  // PHP: what a class has from its parents and traits is asked by the tests and by the routes; one memo serves both.
+  const levels = settings.language === "php" ? new PhpLevels(index, hierarchy) : undefined;
+  const accepted = acceptTests(index, hierarchy, () => builder.isStopped, levels);
   index.registerTests(accepted);
 
   emitDeclarations(index, builder, accepted);
@@ -113,7 +116,7 @@ export function assembleFacts(outlines: readonly OutlineFile[], settings: Resolv
     for (const warning of file.warnings) builder.addWarning(`${file.path}: ${warning}`);
   }
   if (builder.isStopped) return;
-  emitRoutes(index, hierarchy, builder);
+  emitRoutes(index, hierarchy, builder, levels);
   const testEdges = new TestsEdgeEmitter(index, builder, accepted);
   new CallResolver(index, hierarchy).resolveEach((call) => {
     builder.addEdge(call.fact);

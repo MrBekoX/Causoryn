@@ -8,7 +8,7 @@
  * inside string interpolation (`"{$o->render()}"`) are real code and are read.
  */
 import { walkPreOrder } from "../walk.js";
-import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
+import type { LanguageSupport, OutlineFile, RouteLoadFacts, SourceFile, TreeCursorLike, WalkLimits } from "../types.js";
 import { headerDamaged } from "../common/damaged-headers.js";
 import { scanLedger } from "../extras.js";
 import { applyPropertyTypes, enterCall } from "./calls.js";
@@ -28,10 +28,10 @@ import { collectInclude, collectUse } from "./imports.js";
 import { finishRoutes } from "./loader-finish.js";
 import { enterPest } from "./pest.js";
 import { enterRequire } from "./route-load-sites.js";
-import { keepFacts } from "./route-loads.js";
 import { enterRoute, isLoadedRoutesFile, LOADED_FILE_WARNING, settleRoutes } from "./routes.js";
 import { createState, warn, type PhpState } from "./state.js";
 import { eachChild } from "./syntax.js";
+import { outsideDefaultSuite } from "./tests.js";
 
 /** Node types whose children never contain code. The walk does not descend into them. */
 const OPAQUE: ReadonlySet<string> = new Set([
@@ -206,13 +206,15 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
   applyPropertyTypes(state);
   settleRoutes(state);
   // What `finish` needs to place the routes of this file under the prefix of the code that loads it; without that step, a routes file other than `routes/web.php` has no known prefix.
-  if (state.extras.length > 0 || state.loads.length > 0 || state.loader) keepFacts(file.path, {
-      hash: file.hash,
-      extras: state.extras,
-      loads: state.loads,
-      loader: state.loader,
-      unreadable: scanLedger.unreadScans !== unreadBefore || limits.outcome.depthExceeded || limits.outcome.workExceeded,
-    });
+  const routeLoads: RouteLoadFacts | undefined =
+    state.extras.length > 0 || state.loads.length > 0 || state.loader
+      ? {
+          extras: state.extras,
+          loads: state.loads,
+          loader: state.loader,
+          unreadable: scanLedger.unreadScans !== unreadBefore || limits.outcome.depthExceeded || limits.outcome.workExceeded,
+        }
+      : undefined;
   if (isLoadedRoutesFile(file.path) && state.routes.length > 0) {
     state.routes.length = 0;
     warn(state, LOADED_FILE_WARNING);
@@ -230,12 +232,15 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
     callSites: state.callSites,
     tests: state.tests,
     routes: state.routes,
+    ...(routeLoads === undefined ? {} : { routeLoads }),
+    ...(outsideDefaultSuite(file.path) ? { outsideDefaultSuite: true as const } : {}),
     referencedNames: [],
     warnings: state.warnings,
   };
 }
 
-const PHP_BASE: LanguageSupport = {
+/** The PHP support. Its `finish` step runs once every file of a request has been read and places the routes of the routes files (`loader-finish.ts`). */
+export const PHP_SUPPORT: LanguageSupport = {
   language: "php",
   analyzerId: "php-worker",
   grammarFile: "tree-sitter-php.wasm",
@@ -251,23 +256,17 @@ const PHP_BASE: LanguageSupport = {
     "dependency-injection-container-wiring",
     "laravel-facades-other-than-route",
     "route-files-built-by-loops",
-    "route-groups-loaded-from-other-files",
     "laravel-route-singleton-resources",
-    "laravel-routes-files-loaded-by-bootstrap-provider-or-group",
-    "symfony-routes-inherited-from-parents-and-traits",
-    "symfony-route-attribute-subclasses",
+    "laravel-routes-files-loaded-by-load-routes-from-or-custom-loaders",
+    "symfony-routes-through-trait-insteadof-and-as-rules",
+    "symfony-route-attribute-subclasses-on-classes-and-with-computing-constructors",
     "symfony-route-paths-from-constants",
-    "phpunit-tests-inherited-from-parents-and-traits",
+    "phpunit-tests-through-trait-insteadof-and-as-rules",
     "pest-test-bodies-and-datasets",
     "qualified-function-calls",
     "calls-outside-function-and-method-bodies",
     "local-variable-type-inference",
   ],
   outline,
+  finish: finishRoutes,
 };
-
-/**
- * The PHP support. `finish` runs once every file of a request has been read and places the routes of the routes files (`loader-finish.ts`); an analyzer that does not call it keeps the
- * routes each file read on its own.
- */
-export const PHP_SUPPORT: LanguageSupport & { readonly finish: typeof finishRoutes } = { ...PHP_BASE, finish: finishRoutes };

@@ -240,6 +240,87 @@ export interface SymbolDecl {
   readonly inferredReturn?: true;
   /** Java, on an annotation type: the elements that are aliases of an attribute of a meta-annotation (`@AliasFor`), so that a composed annotation can be read. */
   readonly attributeAliases?: readonly AttributeAlias[];
+  /**
+   * PHP, on a method of a class or a trait: how sure the reader is that PHPUnit takes the method for a test, by what marks the method (its name, the `Test` attribute, `@test`), without the
+   * rule about the file name (a file that holds the class decides that). A class that inherits the method from a parent or a trait has the test (`common/php-inherited.ts`).
+   */
+  readonly testMarker?: "verified" | "heuristic";
+  /** PHP, on a method: its Symfony `Route` attributes, before the prefix and the verbs of a class are put on them. A class that inherits the method has the routes. */
+  readonly routeTemplates?: readonly RouteTemplate[];
+  /** PHP, on a method or a class: the attributes that are not `Route` itself and could be a class that extends it (read where the request is joined: `common/php-route-attributes.ts`). */
+  readonly attributeUsages?: readonly AttributeUsage[];
+  /** PHP, on a class: what the Symfony file loader makes of it (the prefix and verbs of its first `Route` attribute). */
+  readonly routing?: ClassRouting;
+  /**
+   * PHP, on a class declared with `#[Attribute(...)]`: the flags of the attribute (`Attribute::TARGET_*` and `IS_REPEATABLE` added up; 63, all targets, without arguments), or `null` when they
+   * were not read. Absent for a class that is not an attribute class (PHP does not inherit the attribute: a subclass of `Route` is an attribute only when it declares it).
+   */
+  readonly attributeFlags?: number | null;
+  /** PHP, on a `__construct`: what it passes to `parent::__construct`, for a class that extends `Route` (see `AttributeUsage`). */
+  readonly forward?: ConstructorForward;
+}
+
+/** What a path argument of a Symfony `Route` holds: one string, a map of locale to path, or nothing that is read. */
+export type PathValue = { readonly kind: "text"; readonly text: string } | { readonly kind: "map"; readonly entries: ReadonlyArray<readonly [string, string]> } | null;
+
+/** The verbs that an attribute lists, and whether they were read: an attribute that lists none restricts nothing. */
+export interface VerbList {
+  readonly verbs: readonly string[];
+  readonly read: boolean;
+}
+
+/** One Symfony `Route` attribute of a method. */
+export interface RouteTemplate {
+  /** The path as written on the method; the attributes whose path is not read are not kept (the reader warns about them). */
+  readonly path: Exclude<PathValue, null>;
+  readonly verbs: VerbList;
+  /** True when the attribute has an `env` argument. */
+  readonly env: boolean;
+  readonly classification: "verified" | "heuristic";
+  /** True for `Annotation\Route`, which Symfony 8 no longer has. */
+  readonly old: boolean;
+  readonly line: number;
+  readonly endLine: number;
+}
+
+/** What the Symfony file loader makes of a class: whether it loads it, and the prefix and the verbs of its first `Route` attribute (`null` when they were not read). */
+export interface ClassRouting {
+  /** True for the first class of its file when it is not abstract. */
+  readonly loaded: boolean;
+  readonly globals: { readonly prefix: PathValue; readonly verbs: VerbList; readonly env: boolean } | null;
+}
+
+/** An expression of an attribute argument or of a call to `parent::__construct`, as far as the reader follows it. */
+export type ArgExpr =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "param"; readonly name: string }
+  | { readonly kind: "concat"; readonly parts: readonly ArgExpr[] }
+  | { readonly kind: "list"; readonly items: readonly ArgExpr[] }
+  | { readonly kind: "unknown" };
+
+/** One argument of an attribute or of a call: with its label (`methods: [...]`) or without. */
+export interface WrittenArg {
+  readonly label?: string;
+  readonly value: ArgExpr;
+}
+
+/** An attribute that is not `Route` itself, as written on a method or a class. */
+export interface AttributeUsage {
+  /** The class name as written (resolved where the request is joined, with the `use` declarations before `at`). */
+  readonly written: string;
+  /** The offset of the attribute in its file. */
+  readonly at: number;
+  readonly args: readonly WrittenArg[];
+  /** True when the arguments were not all read (more than the reader keeps, or an unpacked argument). */
+  readonly cut: boolean;
+  readonly line: number;
+  readonly endLine: number;
+}
+
+/** What a constructor passes to the constructor of its parent class: the parameters, and the arguments of the `parent::__construct(...)` call (`null` when it has none or it was not read). */
+export interface ConstructorForward {
+  readonly params: readonly { readonly name: string; readonly byDefault?: ArgExpr; readonly variadic?: true }[];
+  readonly call: readonly WrittenArg[] | null;
 }
 
 /** An element of an annotation type that `@AliasFor` ties to an attribute of another annotation (or of the same one). */
@@ -497,6 +578,57 @@ export interface RouteCall {
   readonly line: number;
 }
 
+/** A route of a PHP file in the form that a loader can place again under its own prefix and namespace. */
+export interface RouteExtras {
+  readonly route: RouteDecl;
+  /** The class of a string handler as the route call wrote it (`'UserController@index'` after the controller of a group was put in front); absent for any other handler. */
+  readonly uses?: string;
+  /** The namespace the groups of the file give a string handler, and whether it was written absolute (a loader's namespace does not go in front of it). */
+  readonly namespace?: string;
+  readonly namespaceAbsolute: boolean;
+  /** True when the route is registered under a domain: a later route of the same verb and path may be another route. */
+  readonly domain: boolean;
+}
+
+/** Where a loaded PHP file is: relative to the project root (`base_path`), to the workspace (`__DIR__`), or a path written without a base (tried against both). */
+export interface LoadTarget {
+  readonly base: "root" | "workspace" | "literal";
+  readonly path: string;
+}
+
+/** One place of a PHP file that loads a routes file, with what the code around it gives the routes of that file. */
+export interface LoadSite {
+  /** `undefined` when the path is an expression that is not read. */
+  readonly target: LoadTarget | undefined;
+  readonly line: number;
+  /** True when the place runs on its own (`bootstrap/app.php`, a provider, the `routes()` closure): the loaded file then has this context alone. */
+  readonly root: boolean;
+  /** The prefix of the groups around the place and of the call itself, as `joinPath` gives it. */
+  readonly prefix: string;
+  readonly namespace?: string;
+  readonly namespaceAbsolute: boolean;
+  /** True when a controller or a namespace around the place was not read: a string handler of the loaded file cannot be placed. */
+  readonly handlerUnknown: boolean;
+  /** Why the load may not happen (a condition around it). */
+  readonly doubt?: string;
+  /** False when the facade or the router of the call was not proven, or the place is under a condition. */
+  readonly verified: boolean;
+}
+
+/**
+ * PHP: what a file says about the loading of routes files, for the optional `finish` step of the language support. A routes file does not know its own prefix; the file that loads it is
+ * another file of the request, so the reader keeps the routes in the form that can be placed again and the loads it found, on the outline of the file itself (no state outlives the
+ * outline, so no request sees what another one read). The step consumes the field and the outlines it returns do not carry it; the resolvers never read it.
+ */
+export interface RouteLoadFacts {
+  readonly extras: readonly RouteExtras[];
+  readonly loads: readonly LoadSite[];
+  /** True when the file holds code that loads routes files. */
+  readonly loader: boolean;
+  /** True when a part of the file was not read (a read was cut, or the walk skipped a subtree): the analyzer keeps no route of it that rests on the loader. */
+  readonly unreadable: boolean;
+}
+
 /** Everything the resolvers need to know about one parsed file. */
 export interface OutlineFile {
   readonly path: string;
@@ -513,6 +645,13 @@ export interface OutlineFile {
   readonly routes: RouteDecl[];
   /** Kotlin: the calls in Ktor routing blocks that may call a `Route` extension function. */
   readonly routeCalls?: readonly RouteCall[];
+  /** PHP: the routes and the loads of routes files that the `finish` step of the support places (see `RouteLoadFacts`); only the PHP support fills it, and the step removes it. */
+  readonly routeLoads?: RouteLoadFacts;
+  /**
+   * PHP: true when the test runner does not load this file by default (a file of a `tests` directory whose name does not end in `Test.php`): the tests that a class of the file inherits
+   * are then `heuristic`, as the ones it declares.
+   */
+  readonly outsideDefaultSuite?: true;
   /**
    * Simple names of top-level declarations that have no node of their own (Kotlin properties, constants
    * and type aliases). An import of one resolves to the file instead of being reported as missing.
@@ -650,4 +789,21 @@ export interface LanguageSupport {
    * `walkPreOrder` with `limits`, so the depth cap and the work budget apply.
    */
   outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): OutlineFile;
+  /**
+   * Optional. Called once per request, after every file is outlined and before the facts are resolved, for what depends on other files of the request (a PHP routes file takes the
+   * prefix of the file that loads it). Returns the outlines to resolve: the same array when nothing changed, otherwise the changed outlines replace the ones given (same paths). It
+   * runs inside the request deadline and pays the work budget as the other request-wide passes do; when either is spent it ends where it is and what it did not place stays unknown
+   * (no fact is made of it). `context.incomplete` says that files were withheld, skipped or not read: a conclusion that rests on the absence of a file is never verified then.
+   */
+  finish?(outlines: OutlineFile[], context: FinishContext): OutlineFile[];
+}
+
+/** What the `finish` step of a language support is told about the request. */
+export interface FinishContext {
+  /** The same value that the resolvers get: the request misses files (see `ResolverSettings.incomplete`). */
+  readonly incomplete: boolean;
+  /** The request deadline; the step looks at `expired` now and then. */
+  readonly deadline: { readonly expired: boolean };
+  /** The work budget of the request: the step charges what grows with the number of files or loads, and stops when `charge` answers false. */
+  readonly budget: { charge(steps?: number): boolean; readonly spent: boolean };
 }

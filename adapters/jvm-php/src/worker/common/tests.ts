@@ -9,6 +9,8 @@ import { ConcreteSubtypes } from "./concrete-subtypes.js";
 import { derivedTests } from "./derived-tests.js";
 import { inheritedSpecTests } from "./inherited-specs.js";
 import { edgeFact } from "./edge-fact.js";
+import { inheritedPhpTests } from "./php-inherited.js";
+import { PhpLevels } from "./php-levels.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { testWithHead } from "./qualified-heads.js";
 import type { ResolvedCall } from "./resolve-calls.js";
@@ -31,7 +33,7 @@ const STOP_CHECK_INTERVAL = 256;
  * The declared tests whose base requirement (if any) holds. `shouldStop` is asked for every file and
  * every few hundred tests; once it says so the tests accepted so far are returned.
  */
-export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop: () => boolean = () => false): AcceptedTest[] {
+export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop: () => boolean = () => false, levels?: PhpLevels): AcceptedTest[] {
   const accepted: AcceptedTest[] = [];
   const subtypes = new ConcreteSubtypes(index, hierarchy);
   /** The test as it counts, or `undefined` when its owner or its base type says it does not run. */
@@ -72,7 +74,9 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
       if (found !== undefined) accepted.push(found);
     }
   }
-  for (const { file, test } of [...derivedTests(index, hierarchy, shouldStop), ...inheritedSpecTests(index, subtypes)]) {
+  // PHP: the tests that a concrete class has from an abstract parent, a concrete parent and its traits (the JVM languages have their own derivations above).
+  const phpTests = index.settings.language === "php" ? inheritedPhpTests(index, hierarchy, levels ?? new PhpLevels(index, hierarchy), shouldStop) : [];
+  for (const { file, test } of [...derivedTests(index, hierarchy, shouldStop), ...inheritedSpecTests(index, subtypes), ...phpTests]) {
     const found = accept(file, test);
     if (found !== undefined) accepted.push(found);
   }

@@ -39,6 +39,8 @@ export interface Supertypes {
   readonly adapted: boolean;
   /** True when the clauses of the type were not all read (more than `MAX_HERITAGE_PER_OWNER`): the dropped ones may name any supertype, so the graph is open at this type. */
   readonly cut: boolean;
+  /** True when a name of a clause stands for more than one declaration of the request (two files declare the type of that name): the link to the supertype is not one type. */
+  readonly ambiguous: boolean;
 }
 
 /** Bound of the memo of member lookups; it is cleared when it is full. */
@@ -223,6 +225,7 @@ export class Hierarchy {
     let adapted = false;
     let counted = 0;
     let cut = false;
+    let ambiguous = false;
     const incomplete = this.index.settings.incomplete === true;
     for (const decl of this.heritageOf(entry.file, entry.symbol.qualifiedName)) {
       counted += 1;
@@ -236,6 +239,7 @@ export class Hierarchy {
       // What the clause makes of the target: the superclass (the `extends` of a class), a trait (`use`), or an interface. Where the syntax does not say (a bare Kotlin supertype) the target decides.
       const role = decl.trait === true ? "trait" : decl.edge === "INHERITS" && entry.symbol.kind === "Class" ? "parent" : decl.edge === "AUTO" ? "either" : "interface";
       if (resolved.kind === "inset") {
+        if (resolved.others.length > 0) ambiguous = true;
         if (resolved.entry !== entry && !inset.includes(resolved.entry)) inset.push(resolved.entry);
         const unproven = (incomplete && resolved.byWildcard === true) || resolved.open === true;
         if (resolved.byWildcard === true) wildcard = true;
@@ -261,7 +265,7 @@ export class Hierarchy {
         }
       }
     }
-    const result: Supertypes = { inset, external, wildcard, parent, interfaces, traits, unknownParent, unknownInterface, unknownTrait, adapted, cut };
+    const result: Supertypes = { inset, external, wildcard, parent, interfaces, traits, unknownParent, unknownInterface, unknownTrait, adapted, cut, ambiguous };
     this.direct.set(key, result);
     return result;
   }

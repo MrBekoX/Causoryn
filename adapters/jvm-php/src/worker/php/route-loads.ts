@@ -1,12 +1,12 @@
 /**
- * What one PHP file says about the loading of routes files, kept for `loader-finish.ts`. A routes file does not know its own prefix: `Route::prefix('admin')->group(base_path('routes/admin.php'))`,
+ * What one PHP file says about the loading of routes files, read for `loader-finish.ts`. A routes file does not know its own prefix: `Route::prefix('admin')->group(base_path('routes/admin.php'))`,
  * `withRouting(api: ...)` of `bootstrap/app.php`, the `routes()` closure of a service provider and `require __DIR__.'/auth.php'` all give it one, and the file that does so is another file
- * of the request. The outline of one file cannot see the others, so the reader keeps its routes in the form that can be placed again (`RouteExtras`) and the loads it finds (`LoadSite`), by
- * the path and the hash of the file; the step that runs after every file is read (`finishRoutes`) joins them.
+ * of the request. The outline of one file cannot see the others, so the reader keeps its routes in the form that can be placed again (`RouteExtras`) and the loads it finds (`LoadSite`) on
+ * the outline of the file (`OutlineFile.routeLoads`); the step that runs after every file is read (`finishRoutes`) joins them.
  */
 import path from "node:path";
 import { codeChild } from "../extras.js";
-import type { RouteDecl, TreeNodeLike } from "../types.js";
+import type { LoadTarget, TreeNodeLike } from "../types.js";
 import { ROOT_MARK } from "./syntax.js";
 
 /** Why a route under a condition is not sure: it exists when the condition holds. */
@@ -22,71 +22,7 @@ export function isWebRoutesFile(filePath: string): boolean {
   return /(?:^|\/)routes\/web\.php$/u.test(filePath);
 }
 
-/** A route of the file in the form that a loader can place under its own prefix and namespace. */
-export interface RouteExtras {
-  readonly route: RouteDecl;
-  /** The class of a string handler as the route call wrote it (`'UserController@index'` after the controller of a group was put in front); absent for any other handler. */
-  readonly uses?: string;
-  /** The namespace the groups of the file give a string handler, and whether it was written absolute (a loader's namespace does not go in front of it). */
-  readonly namespace?: string;
-  readonly namespaceAbsolute: boolean;
-  /** True when the route is registered under a domain: a later route of the same verb and path may be another route. */
-  readonly domain: boolean;
-}
-
-/** Where a loaded file is: relative to the project root (`base_path`), to the workspace (`__DIR__`), or a path written without a base (tried against both). */
-export interface LoadTarget {
-  readonly base: "root" | "workspace" | "literal";
-  readonly path: string;
-}
-
-/** One place that loads a routes file, with what the code around it gives the routes of that file. */
-export interface LoadSite {
-  /** `undefined` when the path is an expression that is not read. */
-  readonly target: LoadTarget | undefined;
-  readonly line: number;
-  /** True when the place runs on its own (`bootstrap/app.php`, a provider, the `routes()` closure): the loaded file then has this context alone. */
-  readonly root: boolean;
-  /** The prefix of the groups around the place and of the call itself, as `joinPath` gives it. */
-  readonly prefix: string;
-  readonly namespace?: string;
-  readonly namespaceAbsolute: boolean;
-  /** True when a controller or a namespace around the place was not read: a string handler of the loaded file cannot be placed. */
-  readonly handlerUnknown: boolean;
-  /** Why the load may not happen (a condition around it). */
-  readonly doubt?: string;
-  /** False when the facade or the router of the call was not proven, or the place is under a condition. */
-  readonly verified: boolean;
-}
-
-/** The facts of one file for the step that joins the files. */
-export interface FileFacts {
-  readonly hash: string;
-  readonly extras: readonly RouteExtras[];
-  readonly loads: readonly LoadSite[];
-  /** True when the file holds code that loads routes files. */
-  readonly loader: boolean;
-  /** True when a part of the file was not read (a read was cut, or the walk skipped a subtree): the analyzer keeps no route of it that rests on the loader. */
-  readonly unreadable: boolean;
-}
-
-/** Most files that are kept between the outline of a file and the end of its request (a request holds at most a few thousand files). */
-const MAX_KEPT = 20_000;
-
-const KEPT = new Map<string, FileFacts>();
-
-/** Keeps the facts of a file until `takeFacts` reads them; the entry of an earlier request for the same path is replaced. */
-export function keepFacts(filePath: string, facts: FileFacts): void {
-  if (KEPT.size >= MAX_KEPT) KEPT.clear();
-  KEPT.set(filePath, facts);
-}
-
-/** The facts kept for a file when its content is the one that was read; they are removed. */
-export function takeFacts(filePath: string, hash: string): FileFacts | undefined {
-  const facts = KEPT.get(filePath);
-  KEPT.delete(filePath);
-  return facts?.hash === hash ? facts : undefined;
-}
+export type { LoadSite, LoadTarget, RouteExtras, RouteLoadFacts } from "../types.js";
 
 /** A workspace-relative POSIX path without `.` and `..` segments, or `undefined` for an absolute path or one that leaves the base. */
 export function cleanPath(value: string): string | undefined {

@@ -13,6 +13,7 @@
  */
 import { assembleFacts, settingsOf } from "./assemble.js";
 import { markUnreadable } from "./common/unreadable.js";
+import { WorkBudget } from "./common/work-budget.js";
 import { NO_DEADLINE, type DeadlineView } from "./deadline.js";
 import type { BuiltResponse } from "./facts.js";
 import { ResponseBuilder } from "./facts.js";
@@ -20,7 +21,7 @@ import { scanLedger } from "./extras.js";
 import { MAX_OUTLINE_ITEMS, type WorkerLimits } from "./limits.js";
 import { boundedName, boundedQualifiedName, isCutName } from "./names.js";
 import type { ParserRuntime } from "./runtime.js";
-import type { LanguageSupport, OutlineFile, SourceFile } from "./types.js";
+import type { LanguageSupport, OutlineFile, RouteDecl, RouteLoadFacts, SourceFile } from "./types.js";
 import { newWalkLimits } from "./walk.js";
 import type { AnalyzeRequest } from "./validate.js";
 
@@ -67,9 +68,12 @@ export function boundOutline(outline: OutlineFile, allowance: number): BoundedOu
   const callSites = take(outline.callSites);
   const topLevelNames = outline.topLevelNames === undefined ? undefined : take(outline.topLevelNames);
   const topLevelProperties = outline.topLevelProperties === undefined ? undefined : take(outline.topLevelProperties);
+  // The routes and the loads that the `finish` step places count with the other items; a part that is dropped leaves the file unreadable for that step (it keeps no route of it that rests on a loader).
+  const routeLoads = outline.routeLoads === undefined ? undefined : takeRouteLoads(outline.routeLoads, take);
   const referencedNames = take(outline.referencedNames);
   const trimmed = {
     ...outline,
+    ...(routeLoads === undefined ? {} : { routeLoads }),
     symbols,
     heritage,
     imports,
@@ -97,6 +101,46 @@ function hasCutName(outline: OutlineFile): boolean {
   );
 }
 
+/** The route facts of a file within the allowance (`take` is the one of `boundOutline`); a part that was dropped makes the facts unreadable for the step that uses them. */
+function takeRouteLoads(facts: RouteLoadFacts, take: <T>(items: readonly T[]) => T[]): RouteLoadFacts {
+  const extras = take(facts.extras);
+  const loads = take(facts.loads);
+  return { ...facts, extras, loads, unreadable: facts.unreadable || extras.length < facts.extras.length || loads.length < facts.loads.length };
+}
+
+/** A route with its names bounded like the names of every other fact. */
+function boundRoute(route: RouteDecl): RouteDecl {
+  const { handler, ...unbound } = route;
+  const rest = { ...unbound, verb: boundLabel(route.verb), framework: boundLabel(route.framework) };
+  if (handler === undefined) return rest;
+  return {
+    ...rest,
+    handler:
+      handler.kind === "symbol"
+        ? { kind: "symbol" as const, qualifiedName: bound(handler.qualifiedName) }
+        : { kind: "member" as const, typeName: bound(handler.typeName), member: bound(handler.member) },
+  };
+}
+
+/** The route facts of a file with every name bounded: the routes the step places later carry only bounded names. */
+function boundRouteLoads(facts: RouteLoadFacts): RouteLoadFacts {
+  return {
+    ...facts,
+    extras: facts.extras.map((extra) => ({
+      ...extra,
+      route: boundRoute(extra.route),
+      ...spread("uses", boundOptional(extra.uses)),
+      ...spread("namespace", boundOptional(extra.namespace)),
+    })),
+    loads: facts.loads.map((site) => ({
+      ...site,
+      target: site.target === undefined ? undefined : { base: site.target.base, path: bound(site.target.path) },
+      prefix: bound(site.prefix),
+      ...spread("namespace", boundOptional(site.namespace)),
+    })),
+  };
+}
+
 function boundNames(outline: OutlineFile): OutlineFile {
   // A name that is cut keeps a stable key, so two cut names still differ, but the parts a lookup takes from it are gone: the file is then not fully analyzed, and a name that
   // an import or a namespace of it may have bound is not told from a name of the package (see `OutlineFile.cut` and `OutlineFile.unreadableImport`).
@@ -111,6 +155,7 @@ function boundNames(outline: OutlineFile): OutlineFile {
       name: bound(symbol.name),
       ...spread("parent", boundOptional(symbol.parent)),
       ...spread("namespace", boundOptional(symbol.namespace)),
+      ...(symbol.attributeUsages === undefined ? {} : { attributeUsages: symbol.attributeUsages.map((usage) => ({ ...usage, written: bound(usage.written) })) }),
     })),
     imports: outline.imports.map((decl) => ({
       ...decl,
@@ -139,18 +184,8 @@ function boundNames(outline: OutlineFile): OutlineFile {
         ? {}
         : { requiresBase: { owner: bound(test.requiresBase.owner), baseNames: test.requiresBase.baseNames.map(bound) } }),
     })),
-    routes: outline.routes.map((route) => {
-      const { handler, ...unbound } = route;
-      const rest = { ...unbound, verb: boundLabel(route.verb), framework: boundLabel(route.framework) };
-      if (handler === undefined) return rest;
-      return {
-        ...rest,
-        handler:
-          handler.kind === "symbol"
-            ? { kind: "symbol" as const, qualifiedName: bound(handler.qualifiedName) }
-            : { kind: "member" as const, typeName: bound(handler.typeName), member: bound(handler.member) },
-      };
-    }),
+    routes: outline.routes.map(boundRoute),
+    ...(outline.routeLoads === undefined ? {} : { routeLoads: boundRouteLoads(outline.routeLoads) }),
     ...(outline.topLevelNames === undefined ? {} : { topLevelNames: outline.topLevelNames.map(bound) }),
     ...(outline.topLevelProperties === undefined ? {} : { topLevelProperties: outline.topLevelProperties.map(bound) }),
     referencedNames: outline.referencedNames.map(bound),
@@ -335,6 +370,28 @@ function hasFacts(outline: OutlineFile): boolean {
   );
 }
 
+/**
+ * Runs the optional `finish` step of the language support: it joins the files of the request (see `LanguageSupport.finish`). A step that throws leaves the outlines without the route facts
+ * (and without the routes of the files that held them) and the request incomplete: nothing that the step would have placed is a fact.
+ */
+function finishOutlines(
+  context: AnalyzeContext,
+  outlines: OutlineFile[],
+  incomplete: boolean,
+  budget: WorkBudget,
+  deadline: DeadlineView,
+): { readonly outlines: OutlineFile[]; readonly failed: boolean } {
+  const { support } = context;
+  if (support.finish === undefined) return { outlines, failed: false };
+  try {
+    return { outlines: support.finish(outlines, { incomplete, deadline, budget }), failed: false };
+  } catch (error) {
+    context.log(`the step that joins the files failed (${error instanceof Error ? error.name : "unknown error"})`);
+    // A file that holds route facts has its routes placed by the step: without it they have no known position, so none is kept.
+    return { outlines: outlines.map(({ routeLoads, ...rest }) => (routeLoads === undefined ? rest : { ...rest, routes: [] })), failed: true };
+  }
+}
+
 /** Analyzes a validated request and returns the response (never throws for file-level problems). */
 export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext): BuiltResponse {
   const { support } = context;
@@ -381,9 +438,15 @@ export function analyzeRequest(request: AnalyzeRequest, context: AnalyzeContext)
   }
   // A file the host withheld, the worker skipped or could not analyze is invisible: a resolution that rests on the absence of a closer declaration is not proven.
   const incomplete = request.incomplete === true || request.skipPaths.size > 0 || unanalyzed;
-  assembleFacts(outlines, { ...settingsOf(support), ...(incomplete ? { incomplete: true } : {}), ...(context.workLimit === undefined ? {} : { workLimit: context.workLimit }) }, builder, context.onWork);
+  // One work budget for the whole request: the `finish` step of the language support pays from it first, the resolvers pay what is left.
+  const budget = new WorkBudget(context.workLimit);
+  const resolved = finishOutlines(context, outlines, incomplete, budget, deadline);
+  assembleFacts(resolved.outlines, { ...settingsOf(support), ...(incomplete || resolved.failed ? { incomplete: true } : {}), budget, ...(context.workLimit === undefined ? {} : { workLimit: context.workLimit }) }, builder, context.onWork);
+  if (resolved.failed) {
+    builder.addDiagnostic({ relativePath: "", code: "ADAPTER_INTERNAL", message: "the step that joins the files of the request failed; the facts that depend on other files were not resolved", line: 0 });
+  }
   if (builder.wasStopped) {
-    for (const outline of outlines) {
+    for (const outline of resolved.outlines) {
       if (unfinished.has(outline.path) || !hasFacts(outline)) continue;
       builder.addDiagnostic({
         relativePath: outline.path,

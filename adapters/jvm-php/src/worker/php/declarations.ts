@@ -15,11 +15,13 @@ import type { ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike } from ".
 import { readAttributes } from "./attributes.js";
 import { collectAnonymousTraitUse, collectClauses, collectTraitUse, type TypeKind } from "./heritage.js";
 import { readParams, typeNameOf, type ParamInfo } from "./params.js";
-import { symfonyBindClass, symfonyEnterClass, symfonyLeaveClass, symfonyMethodRoutes, symfonyNoteMethod, symfonyNoteTrait } from "./symfony.js";
+import { forwardOf } from "./arg-exprs.js";
+import { attributeFlagsOf } from "./attribute-flags.js";
+import { symfonyBindClass, symfonyEnterClass, symfonyLeaveClass, symfonyMethod, symfonyNoteMethod, symfonyNoteTrait } from "./symfony.js";
 import { HERITAGE_CUT } from "../limits.js";
 import { currentClass, currentNamedClass, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
 import { NAME_TYPES, eachChild, simpleName, spanOf, compact, writtenName } from "./syntax.js";
-import { finishClass, noteMethod } from "./tests.js";
+import { finishClass, markerOf, noteMethod } from "./tests.js";
 
 /** Most supertypes of one anonymous class that are recorded. */
 const MAX_ANONYMOUS_BASES = 16;
@@ -171,11 +173,17 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
   eachChild(cursor, (child) => {
     if (child.nodeType === "base_clause") clauses.base = true;
   });
-  const symfony = kind === "class" ? symfonyEnterClass(state, cursor, readAttributes(cursor), modifiers.isAbstract) : undefined;
+  const attributes = kind === "class" ? readAttributes(cursor) : [];
+  const symfony = kind === "class" ? symfonyEnterClass(state, cursor, attributes, modifiers.isAbstract) : undefined;
+  if (symfony !== undefined) {
+    const flags = attributeFlagsOf(state, attributes);
+    state.symbols[state.symbols.length - 1] = { ...(state.symbols[state.symbols.length - 1] as SymbolDecl), routing: symfony.routing, ...(flags === undefined ? {} : { attributeFlags: flags }) };
+  }
   const frame: ClassFrame = {
     qualifiedName,
     kind,
     hasBase: kind === "class" && clauses.base && !modifiers.isAbstract,
+    extendsParent: kind === "class" && clauses.base,
     candidates: [],
   };
   if (symfony !== undefined) symfonyBindClass(frame, symfony);
@@ -271,7 +279,7 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
   };
   const index = state.symbols.push(symbol) - 1;
   for (const promoted of params.promoted) rememberProperty(state, frame.qualifiedName, promoted.name, promoted.type);
-  noteMethod(state, frame, {
+  const facts = {
     name,
     qualifiedName,
     span: spanOf(node),
@@ -280,11 +288,20 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
     hasBody,
     attributes,
     doc,
-  });
-  if (frame.kind === "class") {
-    symfonyNoteMethod(frame, name, qualifiedName);
-    symfonyMethodRoutes(state, frame, attributes, qualifiedName);
-  }
+  };
+  const carriesFacts = frame.kind === "class" || frame.kind === "trait";
+  const marker = carriesFacts ? markerOf(state, facts) : undefined;
+  noteMethod(state, frame, facts, marker);
+  const routing = carriesFacts ? symfonyMethod(state, frame, attributes, qualifiedName) : undefined;
+  if (frame.kind === "class") symfonyNoteMethod(frame, name, qualifiedName);
+  const forward = frame.extendsParent && name.toLowerCase() === "__construct" ? forwardOf(cursor) : undefined;
+  const extra: Partial<Pick<SymbolDecl, "testMarker" | "routeTemplates" | "attributeUsages" | "forward">> = {
+    ...(marker === undefined ? {} : { testMarker: marker }),
+    ...(routing === undefined || routing.templates.length === 0 ? {} : { routeTemplates: routing.templates }),
+    ...(routing === undefined || routing.usages.length === 0 ? {} : { attributeUsages: routing.usages }),
+    ...(forward === undefined ? {} : { forward }),
+  };
+  if (Object.keys(extra).length > 0) state.symbols[index] = { ...symbol, ...extra };
   if (hasBody) startBody(state, depth, qualifiedName, index, params, { kind: modifiers.isStatic ? "none" : "object" });
 }
 
@@ -353,6 +370,7 @@ export function enterAnonymousClass(state: PhpState, cursor: TreeCursorLike, dep
     qualifiedName: "",
     kind: "anonymous",
     hasBase: false,
+    extendsParent: false,
     candidates: [],
     bases,
   });

@@ -16,24 +16,28 @@
  *   seventh positional argument is the list of verbs. A position that the worker does not model for another version of the class is not guessed: an attribute with seven positional
  *   arguments or more, or an unpacked argument (`...$args`), has verbs that are unknown. An `env:` argument limits the route to some kernel environments: the route is `heuristic`;
  * - `Annotation\Route` (6.4 and 7.x) is not a route in 8.x, so a route written with it is `heuristic`.
- * The routes of a method that a class inherits from a parent or a trait are the routes of the class that inherits it, which one file cannot show: not emitted, and listed in
- * `unsupportedConstructs`.
+ * The routes of a method that a class inherits from a parent or a trait are the routes of the class that inherits it, which one file cannot show: the reader keeps the route attributes
+ * of every method on the method (`SymbolDecl.routeTemplates`) and the prefix and verbs of every class on the class (`SymbolDecl.routing`), and the step that joins the request gives
+ * a class the routes of its parents and traits (`common/php-inherited.ts`). An attribute that is not `Route` itself may be a class of the request that extends it (`IS_INSTANCEOF`): the
+ * reader keeps its arguments (`SymbolDecl.attributeUsages`), and the same step reads them with the constructor of that class (`common/php-route-attributes.ts`).
  */
+import { NO_VERBS, UNKNOWN_VERBS, combine, mergedVerbs, normalizePath, routeDoubt } from "../common/symfony-paths.js";
 import { codeChild, codeChildCount } from "../extras.js";
-import type { RouteDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
-import { hasUnreadAttributes, identify, isOneOf, resolveWritten, type AttributeInfo } from "./attributes.js";
+import type { AttributeUsage, ClassRouting, PathValue, RouteDecl, RouteTemplate, TreeCursorLike, TreeNodeLike, VerbList } from "../types.js";
+import { usageOf } from "./arg-exprs.js";
+import { UNREAD_ATTRIBUTE, hasUnreadAttributes, identify, isOneOf, resolveWritten, type AttributeInfo } from "./attributes.js";
 import { warn, type ClassFrame, type PhpState } from "./state.js";
 import { asciiUpper, compact, eachChild, literalString } from "./syntax.js";
+
+export { normalizePath };
 
 const ROUTE_ATTRIBUTE = "Symfony\\Component\\Routing\\Attribute\\Route";
 const ANNOTATION_ROUTE = "Symfony\\Component\\Routing\\Annotation\\Route";
 const ROUTE_CLASSES: readonly string[] = [ROUTE_ATTRIBUTE, ANNOTATION_ROUTE];
 const MAX_VERBS = 16;
 const MAX_LOCALES = 32;
-const VERBS_UNREAD_REASON = "the methods of the route are a constant, an expression or a list that was not read completely, so the verb of the route is not known";
-const ANNOTATION_REASON = "the route is written with Symfony\\Component\\Routing\\Annotation\\Route, which exists in Symfony 6.4 and 7 only";
-const MAPPING_REASON = "the path has an object mapping ({name:property}), which Symfony 7.1 and later takes out of the path and 6.4 keeps";
-const ENV_REASON = "the route has an env argument, so it exists only in some kernel environments";
+/** Most attributes of one declaration that are kept as usages of a class that may extend `Route`. */
+const MAX_USAGES = 8;
 const INHERITANCE_REASON = "the parent class or the traits of the class may add routes or an __invoke of their own, which is not read";
 
 /** One Route attribute that was identified, with how sure the identification is. */
@@ -54,9 +58,6 @@ function routeAttributes(state: PhpState, attributes: readonly AttributeInfo[]):
   }
   return found;
 }
-
-/** What a path argument holds: one string, a map of locale to path, or nothing that is read. */
-type PathValue = { readonly kind: "text"; readonly text: string } | { readonly kind: "map"; readonly entries: ReadonlyArray<readonly [string, string]> } | null;
 
 function mapOf(node: TreeNodeLike): PathValue {
   const count = codeChildCount(node);
@@ -91,15 +92,6 @@ function pathOf(state: PhpState, attribute: AttributeInfo): PathValue {
   return map;
 }
 
-/** The verbs that an attribute lists, and whether they were read: an attribute that lists none restricts nothing. */
-interface VerbList {
-  readonly verbs: readonly string[];
-  readonly read: boolean;
-}
-
-const NO_VERBS: VerbList = { verbs: [], read: true };
-const UNKNOWN_VERBS: VerbList = { verbs: [], read: false };
-
 /** Positional arguments of `Route::__construct` before `methods`: path, name, requirements, options, defaults, host. */
 const POSITIONAL_BEFORE_METHODS = 6;
 
@@ -133,44 +125,6 @@ function verbsOf(attribute: AttributeInfo): VerbList {
   return { verbs: [...new Set(verbs)].sort(), read: true };
 }
 
-/** The verbs of a method route: the union of the ones of its class and its own; none at all is `ANY`. */
-function mergedVerbs(own: VerbList, global: VerbList): VerbList {
-  const read = own.read && global.read;
-  const union = [...new Set([...global.verbs, ...own.verbs])].sort();
-  return { verbs: read && union.length > 0 ? union : ["ANY"], read };
-}
-
-/** The characters PHP's `trim` removes by default. */
-const PHP_TRIM = /^[ \t\n\r\0\u000b]+|[ \t\n\r\0\u000b]+$/gu;
-/** `Route::extractInlineDefaultsAndRequirements` of symfony/routing 6.4: `{name<requirement>?default}` becomes `{name}`. */
-const INLINE_64 = /\{(!?)([\w\u0080-￿]+)(<.*?>)?(\?[^}]*)?\}/gu;
-/** The same of 7.1 and later, which also takes `:property` out. */
-const INLINE_71 = /\{(!?)([\w\u0080-￿]+)(?::([\w\u0080-￿]+))?(<.*?>)?(\?[^}]*)?\}/gu;
-
-function setPath(pattern: string, expression: RegExp): string {
-  const inline = pattern.includes("{") ? pattern.replace(expression, (_whole, bang: string, name: string) => `{${bang}${name}}`) : pattern;
-  return `/${inline.replace(PHP_TRIM, "").replace(/^\/+/u, "")}`;
-}
-
-/** The path `Route::setPath` stores, in symfony/routing 7.1 and later, and whether 6.4 stores another one. */
-export function normalizePath(pattern: string): { readonly path: string; readonly mapping: boolean } {
-  const path = setPath(pattern, INLINE_71);
-  return { path, mapping: setPath(pattern, INLINE_64) !== path };
-}
-
-/** The paths of a route: the prefix of the class and the path of the method put together (by locale when either is a list); `undefined` when a locale is on one side only. */
-function combine(prefix: PathValue, path: PathValue): string[] | undefined {
-  if (prefix === null || path === null) return undefined;
-  if (prefix.kind === "text" && path.kind === "text") return [prefix.text + path.text];
-  if (prefix.kind === "text" && path.kind === "map") return path.entries.map(([, text]) => prefix.text + text);
-  if (prefix.kind === "map" && path.kind === "text") return prefix.entries.map(([, text]) => text + path.text);
-  if (prefix.kind !== "map" || path.kind !== "map") return undefined;
-  const own = new Map(path.entries);
-  const outer = new Map(prefix.entries);
-  if ([...outer.keys()].some((locale) => !own.has(locale)) || [...own.keys()].some((locale) => !outer.has(locale))) return undefined;
-  return path.entries.map(([locale, text]) => `${outer.get(locale) as string}${text}`);
-}
-
 /** What the Symfony route loaders see of one class: the routes of its methods and, for an invokable class, of the class itself. */
 export interface SymfonyClass {
   /** True when the file loader loads the class: the first class declared in its file, and not abstract. */
@@ -186,6 +140,8 @@ export interface SymfonyClass {
   invoke: string | undefined;
   /** The Route attributes found on methods of the class. */
   attributed: number;
+  /** What the step that joins the request needs of the class (see `SymbolDecl.routing`). */
+  readonly routing: ClassRouting;
 }
 
 /** The Symfony view of each class frame of the walk. */
@@ -235,15 +191,29 @@ export function symfonyEnterClass(state: PhpState, cursor: TreeCursorLike, attri
     const prefix = pathOf(state, head.attribute);
     globals = prefix === null ? null : { prefix, verbs: verbsOf(head.attribute), env: hasEnv(head.attribute) };
   }
-  return { loaded, abstract: isAbstract, globals, routes, open: baseIsOpen(state, cursor), invoke: undefined, attributed: 0 };
+  const routing: ClassRouting = { loaded, globals: globals === null ? null : { prefix: globals.prefix, verbs: globals.verbs, env: globals.env } };
+  return { loaded, abstract: isAbstract, globals, routes, open: baseIsOpen(state, cursor), invoke: undefined, attributed: 0, routing };
 }
 
-function pushRoutes(state: PhpState, args: { readonly attr: RouteAttr; readonly paths: readonly string[]; readonly verbs: VerbList; readonly env: boolean; readonly handler: string; readonly inherited: boolean }): number {
-  const { attr, paths, verbs, env, handler, inherited } = args;
+/** What a route attribute gives the routes made of it: how sure the attribute is, whether it is the old class, whether it has an `env` argument, and where it stands. */
+interface Written {
+  readonly classification: "verified" | "heuristic";
+  readonly old: boolean;
+  readonly env: boolean;
+  readonly line: number;
+  readonly endLine: number;
+}
+
+function writtenOf(attr: RouteAttr): Written {
+  return { classification: attr.classification, old: attr.old, env: hasEnv(attr.attribute), line: attr.attribute.line, endLine: attr.attribute.endLine };
+}
+
+function pushRoutes(state: PhpState, args: { readonly written: Written; readonly paths: readonly string[]; readonly verbs: VerbList; readonly env: boolean; readonly handler: string; readonly inherited: boolean }): number {
+  const { written: attr, paths, verbs, env, handler, inherited } = args;
   let count = 0;
   for (const written of paths) {
     const normalized = normalizePath(written);
-    const doubt = !verbs.read ? VERBS_UNREAD_REASON : attr.old ? ANNOTATION_REASON : normalized.mapping ? MAPPING_REASON : env || hasEnv(attr.attribute) ? ENV_REASON : inherited ? INHERITANCE_REASON : undefined;
+    const doubt = routeDoubt({ verbs, old: attr.old, mapping: normalized.mapping, env: env || attr.env }) ?? (inherited ? INHERITANCE_REASON : undefined);
     for (const verb of verbs.verbs) {
       const route: RouteDecl = {
         verb,
@@ -252,8 +222,8 @@ function pushRoutes(state: PhpState, args: { readonly attr: RouteAttr; readonly 
         framework: "symfony",
         classification: doubt === undefined ? attr.classification : "heuristic",
         ...(doubt === undefined ? {} : { doubt }),
-        line: attr.attribute.line,
-        endLine: attr.attribute.endLine,
+        line: attr.line,
+        endLine: attr.endLine,
       };
       state.routes.push(route);
       count += 1;
@@ -279,34 +249,74 @@ export function symfonyNoteMethod(frame: ClassFrame, name: string, qualifiedName
   if (symfony !== undefined && name.toLowerCase() === "__invoke") symfony.invoke = qualifiedName;
 }
 
-/** Routes of one method. */
-export function symfonyMethodRoutes(state: PhpState, frame: ClassFrame, attributes: readonly AttributeInfo[], methodName: string): void {
+/** The attributes that no import proves to be a class of a test framework or of PHP itself: any of them may be a class of the request that extends `Route`. */
+const NEVER_ROUTE = /^(?:PHPUnit\\|Pest\\|Attribute$|Override$|ReturnTypeWillChange$|AllowDynamicProperties$|SensitiveParameter$|Deprecated$)/u;
+
+function usagesOf(state: PhpState, attributes: readonly AttributeInfo[], routes: readonly RouteAttr[]): AttributeUsage[] {
+  const known = new Set(routes.map((route) => route.attribute));
+  const found: AttributeUsage[] = [];
+  for (const attribute of attributes) {
+    if (known.has(attribute) || attribute.written === "" || attribute.written === UNREAD_ATTRIBUTE) continue;
+    const resolved = resolveWritten(state, attribute.written);
+    if (resolved.proven && NEVER_ROUTE.test(resolved.qualified)) continue;
+    if (found.length >= MAX_USAGES) break;
+    found.push(usageOf(attribute));
+  }
+  return found;
+}
+
+/** What the Route attributes of one method give the step that joins the request. */
+export interface MethodRouting {
+  readonly templates: readonly RouteTemplate[];
+  readonly usages: readonly AttributeUsage[];
+}
+
+const NO_ROUTING: MethodRouting = { templates: [], usages: [] };
+
+function templatesOf(state: PhpState, found: readonly RouteAttr[]): RouteTemplate[] {
+  const templates: RouteTemplate[] = [];
+  for (const attr of found) {
+    const path = pathOf(state, attr.attribute);
+    if (path === null) continue;
+    templates.push({ path, verbs: verbsOf(attr.attribute), env: hasEnv(attr.attribute), classification: attr.classification, old: attr.old, line: attr.attribute.line, endLine: attr.attribute.endLine });
+  }
+  return templates;
+}
+
+/**
+ * The routes of one method of a class or a trait. A loaded class registers its own routes now; the attributes of every method are kept as templates and usages for the classes that
+ * inherit the method (`SymbolDecl.routeTemplates`, `SymbolDecl.attributeUsages`).
+ */
+export function symfonyMethod(state: PhpState, frame: ClassFrame, attributes: readonly AttributeInfo[], methodName: string): MethodRouting {
   const symfony = CLASSES.get(frame);
-  if (symfony === undefined) return;
+  if (symfony === undefined && frame.kind !== "trait") return NO_ROUTING;
   const found = routeAttributes(state, attributes);
-  if (found.length === 0) return;
+  const usages = usagesOf(state, attributes, found);
+  if (found.length === 0) return { templates: [], usages };
+  const templates = templatesOf(state, found);
+  if (symfony === undefined) return { templates, usages };
   symfony.attributed += found.length;
   if (!symfony.loaded) {
     warn(
       state,
       symfony.abstract
-        ? `the method ${methodName} of an abstract class has a Route attribute; Symfony registers its routes for the concrete subclasses, so no route was emitted`
+        ? `the method ${methodName} of an abstract class has a Route attribute; it is a route of each concrete subclass that the request declares, and none of the abstract class itself`
         : `the method ${methodName} is in a class that is not the first of its file; Symfony's attribute file loader reads the first class of a file only, so no route was emitted`,
     );
-    return;
+    return { templates, usages };
   }
-  if (symfony.globals === null) return;
+  if (symfony.globals === null) return { templates, usages };
   const globals = symfony.globals;
-  for (const attr of found) {
-    const path = pathOf(state, attr.attribute);
-    const paths = combine(globals.prefix, path);
+  for (const template of templates) {
+    const paths = combine(globals.prefix, template.path);
     if (paths === undefined) {
-      if (path !== null) warn(state, `line ${attr.attribute.line}: the locales of the class prefix and of the route path differ, which Symfony rejects; the route was skipped`);
+      warn(state, `line ${template.line}: the locales of the class prefix and of the route path differ, which Symfony rejects; the route was skipped`);
       continue;
     }
-    const verbs = mergedVerbs(verbsOf(attr.attribute), globals.verbs);
-    pushRoutes(state, { attr, paths, verbs, env: globals.env, handler: methodName, inherited: false });
+    const verbs = mergedVerbs(template.verbs, globals.verbs);
+    pushRoutes(state, { written: template, paths, verbs, env: globals.env, handler: methodName, inherited: false });
   }
+  return { templates, usages };
 }
 
 /**
@@ -320,6 +330,6 @@ export function symfonyLeaveClass(state: PhpState, frame: ClassFrame): void {
     const path = pathOf(state, attr.attribute);
     const paths = combine({ kind: "text", text: "" }, path);
     if (paths === undefined) continue;
-    pushRoutes(state, { attr, paths, verbs: mergedVerbs(verbsOf(attr.attribute), NO_VERBS), env: false, handler: symfony.invoke, inherited: symfony.open });
+    pushRoutes(state, { written: writtenOf(attr), paths, verbs: mergedVerbs(verbsOf(attr.attribute), NO_VERBS), env: false, handler: symfony.invoke, inherited: symfony.open });
   }
 }

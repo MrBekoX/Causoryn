@@ -6,7 +6,7 @@
     "symfony/routing v7.4.24 + framework-bundle v7.4.24",
     "symfony/routing v6.4.51 + framework-bundle v6.4.51"
   ],
-  "model": "outside",
+  "model": "positive",
   "routes": [
     "ANY /b -> App\\Controller\\ChildController::b",
     "ANY /a -> App\\Controller\\ChildController::a",

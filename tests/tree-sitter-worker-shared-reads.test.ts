@@ -51,6 +51,9 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       "common/imports.ts": { how: "output" },
       "common/inherited-specs.ts": CHARGED,
       "common/jaxrs-handlers.ts": CHARGED,
+      // `anyDeclares` is one pass over the declarations of the request, paid from the work budget; `concreteClasses` is the walk that the request deadline ends (`shouldStop`).
+      "common/php-inherited.ts": { how: "consumer" },
+      "common/php-levels.ts": CHARGED,
       "common/resolve-calls.ts": { how: "consumer" },
       "common/routes.ts": { how: "output" },
       "common/spring-handlers.ts": CHARGED,
@@ -104,6 +107,10 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       "common/hierarchy.ts": OWNER,
       "common/jaxrs-handlers.ts": CHARGED,
       "common/lookup-order.ts": { ...CHARGED, sites: { "OrderedSearch.walk": { how: "delegated", through: "this.distinct(" }, "OrderedSearch.interfaces": { how: "delegated", through: "this.distinct(" } } },
+      // `build` and `addTraits` charge each type they put among the levels of a class; `inheritsAny` charges the question it asks of each class (the links are kept by `supertypesOf`).
+      "common/php-levels.ts": CHARGED,
+      // The links of the classes between an attribute and `Route`: asked once for each attribute usage (the answer is kept in `answers`).
+      "common/php-route-attributes.ts": MEMOIZED,
       "common/runtime-validity.ts": MEMOIZED,
       "common/spring-handlers.ts": CHARGED,
       "common/trait-users.ts": CHARGED,
@@ -153,13 +160,16 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       "common/hierarchy.ts": { ...MEMOIZED, sites: { "Hierarchy.memberCollector": OWNER } },
       "common/member-types.ts": OWNER,
       "common/symbols.ts": OWNER,
+      // The constructor of an attribute class: one read of the members named `__construct` of each class between the attribute and `Route` (`readClass`, kept in `answers`).
+      "common/php-route-attributes.ts": CHARGED,
       // The binding of a name asks it once for the name (`tree-sitter-worker-class-call-scaling.test.ts`, the row of the member type probes).
       "common/type-identity.ts": { how: "delegated", through: ".length" },
     },
   },
   "members of a type (allMembersOf)": {
     pattern: /\.allMembersOf\(/g,
-    readers: { "common/hierarchy.ts": MEMOIZED },
+    // `methodsOf` groups the methods of a type once for the request.
+    readers: { "common/hierarchy.ts": MEMOIZED, "common/php-levels.ts": MEMOIZED },
   },
 };
 

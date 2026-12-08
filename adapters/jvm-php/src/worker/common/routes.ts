@@ -3,10 +3,12 @@
  * handler is a declaration of the request. Inline handlers and handlers that cannot be found keep
  * the endpoint and say so in a warning; no handler is ever invented.
  */
-import type { ResponseBuilder } from "../facts.js";
+import type { NodeRef, ResponseBuilder } from "../facts.js";
 import { boundedName, boundedQualifiedName } from "../names.js";
 import type { OutlineFile, RouteDecl } from "../types.js";
 import { edgeFact } from "./edge-fact.js";
+import { inheritedPhpRoutes } from "./php-inherited.js";
+import { PhpLevels } from "./php-levels.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { QUALIFIED_HEAD_REASON, routeWithHeads } from "./qualified-heads.js";
 import { jaxrsHandlerRoutes } from "./jaxrs-handlers.js";
@@ -49,8 +51,24 @@ function findHandler(
   return found === undefined ? { problem: `the handler ${label} was not found in the request` } : { entry: found };
 }
 
+/**
+ * The handler of a route that a class has by a method it inherits: a method of the class that has no declaration of its own (the framework reports the route under the class, `Class::method`).
+ * The node stands in the file of the class, with the span of the class when the method is in another file, and is contained by the class; it is emitted once for all the routes of the method.
+ */
+function inheritedHandler(index: SymbolIndex, builder: ResponseBuilder, emitted: Set<string>, given: { readonly owner: SymbolEntry; readonly method: SymbolEntry }): NodeRef {
+  const { owner, method } = given;
+  const ref: NodeRef = { kind: "Method", qualifiedName: `${owner.symbol.qualifiedName}.${method.symbol.name}`, relativePath: owner.file.path };
+  const key = `${ref.relativePath}\u0000${ref.qualifiedName}`;
+  if (emitted.has(key)) return ref;
+  emitted.add(key);
+  const span = method.file === owner.file ? method.symbol.span : owner.symbol.span;
+  builder.addNode({ ...ref, span, attributes: method.symbol.cyclomatic === undefined ? {} : { cyclomatic: method.symbol.cyclomatic } });
+  builder.addEdge(edgeFact("CONTAINS", index.refOf(owner), ref, "verified", { file: owner.file, ...span }, "declaration inside its container"));
+  return ref;
+}
+
 /** Emits Endpoint nodes and ROUTES_TO edges for every route of the request. */
-export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: ResponseBuilder): void {
+export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: ResponseBuilder, levels?: PhpLevels): void {
   // The Spring routes need the whole request (a mapping may be inherited from another file), so they are derived here and given to the file that holds their mapping annotation.
   const spring = springRoutes(index, hierarchy, () => builder.isStopped);
   const jaxrs = jaxrsHandlerRoutes(index, hierarchy, () => builder.isStopped);
@@ -64,6 +82,15 @@ export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: Re
   for (const { file, route } of extensions.routes) derived.set(file, [...(derived.get(file) ?? []), route]);
   for (const { file, text } of extensions.warnings) builder.addWarning(`${file.path}: ${text}`);
   for (const { file, text } of spring.warnings) builder.addWarning(`${file.path}: ${text}`);
+  // PHP: the routes that a concrete class has from the methods it inherits (a parent class, a trait) and from attributes that extend `Route`.
+  const inherited = new Map<RouteDecl, { readonly owner: SymbolEntry; readonly method: SymbolEntry }>();
+  const phpRoutes = index.settings.language === "php" ? inheritedPhpRoutes(index, hierarchy, levels ?? new PhpLevels(index, hierarchy), () => builder.isStopped) : undefined;
+  for (const { file, route, inherited: from } of phpRoutes?.routes ?? []) {
+    derived.set(file, [...(derived.get(file) ?? []), route]);
+    if (from !== undefined) inherited.set(route, from);
+  }
+  for (const { file, text } of phpRoutes?.warnings ?? []) builder.addWarning(`${file.path}: ${text}`);
+  const emittedHandlers = new Set<string>();
   for (const [file, count] of spring.skipped) builder.addWarning(`${file.path}: ${String(count)} route(s) were not emitted: ${UNREADABLE_ROUTES_REASON}`);
   for (const file of index.files) {
     if (builder.isStopped) return;
@@ -84,7 +111,8 @@ export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: Re
         span: { startLine: route.line, endLine: Math.max(route.line, route.endLine) },
         attributes: { method: route.verb, path },
       });
-      const found = findHandler(index, hierarchy, file, route);
+      const from = inherited.get(written);
+      const found = from === undefined ? findHandler(index, hierarchy, file, route) : { ref: inheritedHandler(index, builder, emittedHandlers, from) };
       if ("problem" in found) {
         builder.addWarning(`${file.path}: route ${name}: ${found.problem}`);
         continue;
@@ -93,14 +121,14 @@ export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: Re
         edgeFact(
           "ROUTES_TO",
           { kind: "Endpoint", qualifiedName: name, relativePath: file.path },
-          index.refOf(found.entry),
+          "ref" in found ? found.ref : index.refOf(found.entry),
           route.classification,
           { file, startLine: route.line, endLine: route.endLine },
           `${route.framework} route registration`,
           {
             evidenceKind: "route-attribute",
             ...(route.classification === "heuristic"
-              ? { ambiguity: { candidates: [found.entry.symbol.qualifiedName], reason: route.doubt ?? (written.classification === "verified" ? QUALIFIED_HEAD_REASON : "the framework is recognized only by a simple name, not by an import") } }
+              ? { ambiguity: { candidates: ["ref" in found ? found.ref.qualifiedName : found.entry.symbol.qualifiedName], reason: route.doubt ?? (written.classification === "verified" ? QUALIFIED_HEAD_REASON : "the framework is recognized only by a simple name, not by an import") } }
               : {}),
           },
         ),

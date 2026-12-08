@@ -25,6 +25,8 @@ export interface AttributeInfo {
   readonly written: string;
   readonly line: number;
   readonly endLine: number;
+  /** The offset of the attribute in the file (the `use` declarations before it bind its name). */
+  readonly at: number;
   readonly args: readonly AttributeArg[];
   /** True when the attribute has more arguments than are read (`MAX_ARGUMENTS`): an argument that is not among `args` may still be written. */
   readonly argsCut?: true;
@@ -62,7 +64,7 @@ function readAttribute(cursor: TreeCursorLike): AttributeInfo {
       read.cut = arguments_.cut;
     }
   });
-  return { written: read.written, line: node.startPosition.row + 1, endLine: node.endPosition.row + 1, args: read.args, ...(read.cut ? { argsCut: true as const } : {}) };
+  return { written: read.written, line: node.startPosition.row + 1, endLine: node.endPosition.row + 1, at: node.startIndex, args: read.args, ...(read.cut ? { argsCut: true as const } : {}) };
 }
 
 /** True when the attributes of a declaration end with the entry of an unread part. */
@@ -91,7 +93,7 @@ export function readAttributes(cursor: TreeCursorLike): AttributeInfo[] {
     });
     return false;
   });
-  if (overflow) found.push({ written: UNREAD_ATTRIBUTE, line: 0, endLine: 0, args: [] });
+  if (overflow) found.push({ written: UNREAD_ATTRIBUTE, line: 0, endLine: 0, at: 0, args: [] });
   return found;
 }
 

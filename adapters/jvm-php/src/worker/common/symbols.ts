@@ -74,6 +74,8 @@ export interface ResolverSettings {
   readonly incomplete?: boolean;
   /** The steps the work budget of the request takes; absent means `MAX_REQUEST_WORK` (a test shortens it to meet the budget with a small input). */
   readonly workLimit?: number;
+  /** The work budget of the request when a step before the resolvers (the `finish` step of a language support) has already paid from it; absent means a new one of `workLimit` steps. */
+  readonly budget?: WorkBudget;
 }
 
 function compare(left: string, right: string): number {
@@ -154,7 +156,7 @@ export class SymbolIndex {
     files: readonly OutlineFile[],
     readonly settings: ResolverSettings,
   ) {
-    this.budget = new WorkBudget(settings.workLimit);
+    this.budget = settings.budget ?? new WorkBudget(settings.workLimit);
     this.files = [...files].sort((left, right) => compare(left.path, right.path));
     for (const file of this.files) {
       this.outlines.set(file.path, file);
