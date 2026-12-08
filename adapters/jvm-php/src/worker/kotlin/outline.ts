@@ -5,6 +5,7 @@
  * code (an interpolation inside a string is code and is walked), so a raw string that contains
  * `@Test` or a commented-out route produces no fact.
  */
+import { codeChild, codeChildCount, nthChild } from "../extras.js";
 import { referenceKey } from "../names.js";
 import { walkPreOrder } from "../walk.js";
 import type { LanguageSupport, OutlineFile, SourceFile, TreeCursorLike, TreeNodeLike, WalkLimits } from "../types.js";
@@ -82,9 +83,9 @@ const DECLARATION_WORDS: ReadonlySet<string> = new Set(["class", "interface", "o
  * annotation in front of it (`@Suppress("x") context(Ctx)`) is the `modifiers` of that enum entry.
  */
 function isContextCall(node: TreeNodeLike): boolean {
-  const at = node.child(0)?.type === "modifiers" ? 1 : 0;
-  const head = node.child(at);
-  return head?.type === "identifier" && head.text === "context" && node.child(at + 1)?.type === "value_arguments";
+  const at = nthChild(node, 0)?.type === "modifiers" ? 1 : 0;
+  const head = nthChild(node, at);
+  return head?.type === "identifier" && head.text === "context" && nthChild(node, at + 1)?.type === "value_arguments";
 }
 
 /** Most annotations in front of a `context(...)` that are followed down. */
@@ -97,9 +98,9 @@ const MAX_ANNOTATIONS = 64;
  */
 function annotatedContext(node: TreeNodeLike): boolean {
   let current: TreeNodeLike | null = node;
-  for (let hops = 0; current !== null && current.type === "annotated_expression" && hops < MAX_ANNOTATIONS; hops += 1) current = current.namedChild(current.namedChildCount - 1);
+  for (let hops = 0; current !== null && current.type === "annotated_expression" && hops < MAX_ANNOTATIONS; hops += 1) current = codeChild(current, codeChildCount(current) - 1);
   if (current === null) return false;
-  if (current.type === "infix_expression") return current.child(1)?.text === "context" && current.child(2)?.type === "parenthesized_expression";
+  if (current.type === "infix_expression") return nthChild(current, 1)?.text === "context" && nthChild(current, 2)?.type === "parenthesized_expression";
   return current.type === "call_expression" && isContextCall(current);
 }
 
@@ -108,8 +109,8 @@ const STATEMENT_LISTS: ReadonlySet<string> = new Set(["source_file", "block", "s
 
 /** True for an annotation whose argument list is `context(...)` (`@B context(Ctx)` in front of a class in a class body, where the grammar reads the context call as a constructor invocation of the annotation). */
 function isContextInvocation(node: TreeNodeLike): boolean {
-  const head = node.child(0);
-  return head?.type === "user_type" && head.text === "context" && node.child(1)?.type === "value_arguments";
+  const head = nthChild(node, 0);
+  return head?.type === "user_type" && head.text === "context" && nthChild(node, 1)?.type === "value_arguments";
 }
 
 /** The nodes that hold a class body: a `context(...)` there is read as an error region that stands in front of the declaration. */
@@ -123,8 +124,8 @@ function isContextRegion(node: TreeNodeLike): boolean {
 
 /** True when an infix expression starts with `context(...)`: the call, or, after an annotation on the same line, the infix call `("x") context (Ctx)` the grammar reads it as. */
 function readsContextDeclaration(node: TreeNodeLike): boolean {
-  const first = node.child(0) ?? node;
-  return isContextCall(first) || (first.type === "infix_expression" && first.child(1)?.text === "context");
+  const first = nthChild(node, 0) ?? node;
+  return isContextCall(first) || (first.type === "infix_expression" && nthChild(first, 1)?.text === "context");
 }
 
 /**
@@ -147,7 +148,7 @@ function noteContext(state: KotlinState, cursor: TreeCursorLike, depth: number):
   else if (type === "constructor_invocation" && parent === "annotation" && state.kinds[depth - 2] === "modifiers" && CONTEXTUAL_DECLARATIONS.has(state.kinds[depth - 3] ?? "") && isContextInvocation(cursor.currentNode)) state.contextual.push(depth - 3);
   else if (type === "ERROR" && parent !== undefined && CLASS_BODIES.has(parent) && isContextRegion(cursor.currentNode)) state.contextDepth = depth;
   else if (type === "infix_expression" && readsContextDeclaration(cursor.currentNode)) {
-    const word = cursor.currentNode.child(1);
+    const word = nthChild(cursor.currentNode, 1);
     if (word !== null && DECLARATION_WORDS.has(word.text)) state.warn("a declaration with a context receiver was read as an expression, so it and its calls are missing");
   }
 }

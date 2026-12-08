@@ -18,6 +18,7 @@ import type { RouteDecl, RouteHandler, TreeCursorLike, TreeNodeLike } from "../t
 import { identify } from "./attributes.js";
 import { warn, type PhpState, type RouteGroup } from "./state.js";
 import { compact, literalString, writtenName } from "./syntax.js";
+import { codeChild, codeChildCount } from "../extras.js";
 
 const FACADES: readonly string[] = ["Illuminate\\Support\\Facades\\Route"];
 const VERBS: ReadonlyMap<string, string> = new Map([
@@ -81,9 +82,9 @@ function methodName(node: TreeNodeLike): string | undefined {
 /** The value of argument `index` of a call (`null` for a missing argument or the first-class callable syntax). */
 function argument(node: TreeNodeLike, index: number): TreeNodeLike | null {
   const list = node.childForFieldName("arguments");
-  const item = list?.namedChild(index);
-  if (item === null || item === undefined || item.type !== "argument") return null;
-  return item.childForFieldName("name") === null ? item.namedChild(0) : item.namedChild(1);
+  const item = list === null ? null : codeChild(list, index);
+  if (item === null || item.type !== "argument") return null;
+  return item.childForFieldName("name") === null ? codeChild(item, 0) : codeChild(item, 1);
 }
 
 function trimSlashes(text: string): string {
@@ -97,9 +98,9 @@ function joinPath(parts: readonly string[]): string {
 
 /** The class written in `X::class`, or `undefined` for any other expression. */
 function classConstant(state: PhpState, node: TreeNodeLike | null): string | undefined {
-  if (node === null || node.type !== "class_constant_access_expression" || node.namedChildCount !== 2) return undefined;
-  const owner = node.namedChild(0);
-  if (owner === null || node.namedChild(1)?.text !== "class") return undefined;
+  if (node === null || node.type !== "class_constant_access_expression" || codeChildCount(node) !== 2) return undefined;
+  const owner = codeChild(node, 0);
+  if (owner === null || codeChild(node, 1)?.text !== "class") return undefined;
   if (owner.type !== "name" && owner.type !== "qualified_name" && owner.type !== "relative_name") return undefined;
   return writtenName(owner, state.namespace);
 }
@@ -137,11 +138,11 @@ function readHandler(state: PhpState, node: TreeNodeLike | null, controller: str
   if (node.type === "anonymous_function" || node.type === "arrow_function") return { kind: "none" };
   const invokable = classConstant(state, node);
   if (invokable !== undefined) return { kind: "handler", handler: { kind: "member", typeName: invokable, member: "__invoke" } };
-  if (node.type === "array_creation_expression" && node.namedChildCount === 2) {
-    const first = node.namedChild(0);
-    const second = node.namedChild(1);
-    const owner = first?.namedChildCount === 1 ? first.namedChild(0) : null;
-    const member = second?.namedChildCount === 1 ? literalString(second.namedChild(0)) : undefined;
+  if (node.type === "array_creation_expression" && codeChildCount(node) === 2) {
+    const first = codeChild(node, 0);
+    const second = codeChild(node, 1);
+    const owner = first !== null && codeChildCount(first) === 1 ? codeChild(first, 0) : null;
+    const member = second !== null && codeChildCount(second) === 1 ? literalString(codeChild(second, 0)) : undefined;
     const literalOwner = owner === null ? undefined : literalString(owner);
     const typeName = classConstant(state, owner) ?? (literalOwner === undefined ? undefined : absolute(literalOwner));
     if (typeName !== undefined && member !== undefined) {
@@ -200,12 +201,12 @@ function registerVerb(state: PhpState, node: TreeNodeLike, chain: Chain, verb: s
 /** The `prefix` of `Route::group(['prefix' => 'v1'], ...)`: `undefined` without one, `null` when it is not a literal. */
 function arrayPrefix(node: TreeNodeLike | null): string | undefined | null {
   if (node === null || node.type !== "array_creation_expression") return undefined;
-  const count = Math.min(node.namedChildCount, MAX_ARRAY_ELEMENTS);
-  for (let index = 0; index < count; index += 1) {
-    const element = node.namedChild(index);
-    if (element === null || element.namedChildCount !== 2) continue;
-    if (literalString(element.namedChild(0)) !== "prefix") continue;
-    return literalString(element.namedChild(1)) ?? null;
+  for (let index = 0; index < MAX_ARRAY_ELEMENTS; index += 1) {
+    const element = codeChild(node, index);
+    if (element === null) break;
+    if (codeChildCount(element) !== 2) continue;
+    if (literalString(codeChild(element, 0)) !== "prefix") continue;
+    return literalString(codeChild(element, 1)) ?? null;
   }
   return undefined;
 }

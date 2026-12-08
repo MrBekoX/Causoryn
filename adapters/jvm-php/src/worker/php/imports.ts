@@ -10,6 +10,7 @@ import { boundedQualifiedName } from "../names.js";
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
 import type { PhpState } from "./state.js";
 import { compact, eachChild, lastSegment, literalString, stripLeading } from "./syntax.js";
+import { codeChild, codeChildCount } from "../extras.js";
 
 /** Nesting levels followed in an include expression (parentheses, concatenations in parentheses). */
 const MAX_EXPRESSION_DEPTH = 8;
@@ -92,7 +93,7 @@ function pathValue(state: PhpState, node: TreeNodeLike, depth: number): string |
     case "encapsed_string":
       return literalString(node);
     case "parenthesized_expression": {
-      const inner = node.namedChild(0);
+      const inner = codeChild(node, 0);
       return inner === null ? undefined : pathValue(state, inner, depth + 1);
     }
     case "name":
@@ -102,8 +103,9 @@ function pathValue(state: PhpState, node: TreeNodeLike, depth: number): string |
     case "function_call_expression": {
       const callee = node.childForFieldName("function");
       const args = node.childForFieldName("arguments");
-      if (callee === null || args === null || callee.text !== "dirname" || args.namedChildCount !== 1) return undefined;
-      const argument = args.namedChild(0)?.namedChild(0);
+      if (callee === null || args === null || callee.text !== "dirname" || codeChildCount(args) !== 1) return undefined;
+      const wrapper = codeChild(args, 0);
+      const argument = wrapper === null ? undefined : codeChild(wrapper, 0);
       const inner = argument === null || argument === undefined ? undefined : pathValue(state, argument, depth + 1);
       return inner === undefined ? undefined : path.posix.dirname(inner);
     }
@@ -148,7 +150,7 @@ function workspacePath(value: string): string | undefined {
 /** Records one `require` / `include` statement; the cursor is on the include expression. */
 export function collectInclude(state: PhpState, cursor: TreeCursorLike): void {
   const node = cursor.currentNode;
-  const operand = node.namedChild(0);
+  const operand = codeChild(node, 0);
   const value = operand === null ? undefined : pathValue(state, operand, 0);
   const target = value === undefined ? undefined : workspacePath(value);
   const line = node.startPosition.row + 1;

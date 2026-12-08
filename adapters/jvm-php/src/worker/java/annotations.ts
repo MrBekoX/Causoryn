@@ -4,6 +4,7 @@
  * path or an HTTP method; all other annotations keep just their name.
  */
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
+import { codeKids } from "../extras.js";
 import { compactText, eachChild, scopedName } from "./syntax.js";
 import type { AnnotationItem, RouteAnnotation } from "./spring-routes.js";
 
@@ -50,11 +51,11 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
       return text === undefined ? DYNAMIC : [{ kind: "name", value: text }];
     }
     case "element_value_array_initializer": {
-      if (depth > MAX_ARRAY_DEPTH || node.childCount > MAX_ARGUMENT_ENTRIES * 2) return DYNAMIC;
+      const children = depth > MAX_ARRAY_DEPTH ? [] : codeKids(node, MAX_ARGUMENT_ENTRIES * 2 + 1);
+      if (depth > MAX_ARRAY_DEPTH || children.length > MAX_ARGUMENT_ENTRIES * 2) return DYNAMIC;
       const items: AnnotationItem[] = [];
-      for (let index = 0; index < node.childCount; index += 1) {
-        const child = node.child(index);
-        if (child === null || !child.isNamed || child.type === "line_comment" || child.type === "block_comment") continue;
+      for (const child of children) {
+        if (!child.isNamed) continue;
         items.push(...itemsOf(child, depth + 1));
       }
       return items;
@@ -69,10 +70,8 @@ function argumentsOf(node: TreeNodeLike): Readonly<Record<string, readonly Annot
   if (list === null) return NO_ARGUMENTS;
   // No prototype: an annotation argument named `__proto__` is just a key.
   const values = Object.create(null) as Record<string, readonly AnnotationItem[]>;
-  const limit = Math.min(list.childCount, MAX_ARGUMENT_ENTRIES);
-  for (let index = 0; index < limit; index += 1) {
-    const child = list.child(index);
-    if (child === null || !child.isNamed) continue;
+  for (const child of codeKids(list, MAX_ARGUMENT_ENTRIES)) {
+    if (!child.isNamed) continue;
     if (child.type === "element_value_pair") {
       const key = child.childForFieldName("key");
       const value = child.childForFieldName("value");

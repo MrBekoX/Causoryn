@@ -24,6 +24,7 @@ import {
 import { collectInclude, collectUse } from "./imports.js";
 import { enterRoute } from "./routes.js";
 import { createState, type PhpState } from "./state.js";
+import { eachChild } from "./syntax.js";
 
 /** Node types whose children never contain code. The walk does not descend into them. */
 const OPAQUE: ReadonlySet<string> = new Set([
@@ -52,11 +53,14 @@ const INCLUDES: ReadonlySet<string> = new Set([
   "include_once_expression",
 ]);
 
+/** The start of a doc comment: `/**` followed by a white space character. */
+const DOC_COMMENT = /^\/\*\*\s/u;
+
 /** Longest doc comment kept for `@test` and `@dataProvider` detection; longer ones are searched not at all. */
 const MAX_DOC_KEEP = 100_001;
 
 /**
- * True when the statement the cursor is on is the halt of the file: a bare `__halt_compiler()` (ASCII case-insensitive, no argument) directly in the file. The grammar has no
+ * True when the statement the cursor is on is the halt of the file: a bare `__halt_compiler()` (ASCII case-insensitive, no argument; comments between the tokens are no arguments) directly in the file. The grammar has no
  * rule for it, so it parses as a call. PHP allows it from the outermost scope only (PHP manual, `__halt_compiler`), so one inside a function, a class or a braced namespace is a
  * compile error, never a halt; `\__halt_compiler()` is a name, not the keyword.
  */
@@ -68,8 +72,18 @@ function isFileHalt(state: PhpState, cursor: TreeCursorLike, depth: number): boo
   const node = cursor.currentNode;
   const callee = node.childForFieldName("function");
   if (callee === null || callee.type !== "name" || callee.text.toLowerCase() !== "__halt_compiler") return false;
-  const args = node.childForFieldName("arguments");
-  return args !== null && args.namedChildCount === 0;
+  // The argument list is empty when it holds no named node but comments: a comment is an extra, and PHP's lexer drops it before the parser reads `'(' ')'`.
+  let empty = false;
+  eachChild(cursor, (child) => {
+    if (child.currentFieldName !== "arguments") return true;
+    empty = true;
+    eachChild(child, (argument) => {
+      if (argument.nodeIsNamed && argument.nodeType !== "comment") empty = false;
+      return empty;
+    });
+    return false;
+  });
+  return empty;
 }
 
 function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean {
@@ -78,7 +92,9 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
   const type = cursor.nodeType;
   if (type === "comment") {
     const text = cursor.nodeText;
-    if (text.startsWith("/**")) state.pendingDoc = { depth, text: text.slice(0, MAX_DOC_KEEP) };
+    // A doc comment is `/**` and a white space character (Zend `zend_language_scanner.l`: `"/**"{WHITESPACE}`): `/**/` and `/***` are plain comments, and a plain comment
+    // between a doc comment and its declaration changes nothing (PHP keeps the last doc comment until a declaration takes it).
+    if (DOC_COMMENT.test(text)) state.pendingDoc = { depth, text: text.slice(0, MAX_DOC_KEEP) };
     return false;
   }
   const doc = state.pendingDoc?.depth === depth ? state.pendingDoc.text : undefined;

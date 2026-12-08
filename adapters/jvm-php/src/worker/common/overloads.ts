@@ -8,14 +8,14 @@
  * (`type-identity.ts`).
  */
 import type { ImplicitMember, SymbolDecl } from "../types.js";
-import { sameParameterType } from "./type-identity.js";
+import { isPlatformParameter, sameParameterType } from "./type-identity.js";
 import type { Selection, SymbolEntry, SymbolIndex } from "./symbols.js";
 
 export { UNREADABLE_PARAMETER } from "./type-identity.js";
 
-/** The methods that `java.lang.Object` gives every class and interface (JLS 4.3.2, 9.2), as lists of parameter types. */
+/** The methods that `java.lang.Object` gives every class and interface (JLS 4.3.2, 9.2), as lists of parameter types (a type of the platform by its qualified name). */
 const OBJECT_SIGNATURES: ReadonlyMap<string, readonly (readonly string[])[]> = new Map([
-  ["equals", [["Object"]]],
+  ["equals", [["java.lang.Object"]]],
   ["hashCode", [[]]],
   ["toString", [[]]],
   ["getClass", [[]]],
@@ -35,7 +35,7 @@ const PROTECTED_OBJECT_METHODS: ReadonlySet<string> = new Set(["clone", "finaliz
  * `hashCode` and `toString` only (https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Record.html).
  */
 const ANY_SIGNATURES: ReadonlyMap<string, readonly (readonly string[])[]> = new Map([
-  ["equals", [["Any?"]]],
+  ["equals", [["kotlin.Any?"]]],
   ["hashCode", [[]]],
   ["toString", [[]]],
 ]);
@@ -77,28 +77,52 @@ function mayReplace(decl: SymbolDecl, constructor = false): boolean {
 }
 
 /**
- * True when a member that `type` has without declaring it (an `Enum` method, `Object` or `Any` member) takes
+ * True when a member that `type` has without declaring it (an `Enum` method, `Object` or `Any` member, a generated member) takes
  * `arity` arguments and is not replaced by one of the declarations `own` (same parameter types): the call may
  * select it instead. A member marked `replaceable` (a record accessor) is replaced only by a declaration of its name
  * with the same signature: a function with no parameter that is not variable-arity, not generic and not static
  * (JLS 8.10.3: an explicit accessor is public, not generic and not static, and has no formal parameter); any other
  * declaration of the name is an overload, and the call selects among the candidates by their kind (JLS 15.12.2.2 to
  * 15.12.2.4: the strict and loose phases come before the variable-arity phase), so the implicit member stays a rival.
- * `from` is the kind of the type the lookup starts at and whether it asks for static members only. The `componentN` and `copy` of a Kotlin data class are never replaced: the specification says they cannot be explicified
+ * `from` is the type the lookup starts at, whether it asks for static members only, and whether the type itself is searched (a `super.` call is not). The `componentN` and `copy` of a Kotlin data class are never replaced: the specification says they cannot be explicified
  * (Declarations, Data class declaration), so any declaration of the name that compiles is an overload of them. The members
- * of `Object` and `Any` are replaced only by a declaration with the same erased parameter types that `mayReplace`
+ * of `Object` and `Any` are replaced only by a declaration whose parameter types are provably the ones of the member, each read
+ * where it is written (`isPlatformParameter`: an `Object` that a type of the package, a member type or an import names is another type), and that `mayReplace`
  * accepts (an override).
+ *
+ * A member that the type generates (`generated`: the `equals`, `hashCode` and `toString` of a Kotlin data class or data object) overrides an open or abstract function of a supertype that has
+ * the same signature. It is no rival of a declaration of the type's own body with that signature (the member is not generated then), nor of a `final` declaration of a supertype with it
+ * (Kotlin specification, Declarations, Data class declaration); the open or abstract declaration of a supertype is not the member the call binds, so the generated member stays a rival of it.
  */
-export function implicitRival(language: string, implicit: readonly ImplicitMember[], own: readonly SymbolDecl[], name: string, arity: number, from: { readonly kind: SymbolDecl["kind"]; readonly staticOnly: boolean }): boolean {
-  const replaced = (types: readonly string[]): boolean => own.some((decl) => mayReplace(decl) && decl.parameters !== undefined && decl.parameters.length === types.length && decl.parameters.every((type, at) => type === types[at]));
-  const sameSignatureDeclared = (member: ImplicitMember): boolean => own.some((decl) => mayReplace(decl) && decl.arity === member.arity && decl.variadic !== true);
+export function implicitRival(
+  index: SymbolIndex,
+  implicit: readonly ImplicitMember[],
+  own: readonly SymbolEntry[],
+  name: string,
+  arity: number,
+  from: { readonly start: SymbolEntry; readonly staticOnly: boolean; readonly includeSelf: boolean },
+): boolean {
+  const language = index.settings.language;
+  const signatures = (language === "java" ? OBJECT_SIGNATURES : language === "kotlin" ? ANY_SIGNATURES : undefined)?.get(name);
+  const sameTypes = (entry: SymbolEntry, types: readonly string[]): boolean => {
+    const parameters = entry.symbol.parameters;
+    return mayReplace(entry.symbol) && parameters !== undefined && parameters.length === types.length && parameters.every((written, at) => isPlatformParameter(index, entry, written, types[at] as string));
+  };
+  const replaced = (types: readonly string[]): boolean => own.some((entry) => sameTypes(entry, types));
+  // The declaration of the body of the type, or a final one of a supertype, with the signature of a generated member: the member is not generated.
+  const generatedAway = (): boolean => signatures?.filter((types) => types.length === arity).some((types) => own.some((entry) => (entry.symbol.parent === from.start.symbol.qualifiedName || entry.symbol.isFinal === true) && sameTypes(entry, types))) === true;
+  const sameSignatureDeclared = (member: ImplicitMember): boolean => own.some((entry) => mayReplace(entry.symbol) && entry.symbol.arity === member.arity && entry.symbol.variadic !== true);
   for (const member of implicit) {
+    if (member.generated === true) {
+      if (!from.includeSelf || !(member.arity === arity || member.arity < 0)) continue;
+      if (member.replaceable === true && generatedAway()) continue;
+      return true;
+    }
     if (member.replaceable === true && sameSignatureDeclared(member)) continue;
     if (member.arity === arity || member.arity < 0) return true;
   }
   // The methods of `Object` and `Any` are instance members: a lookup of static members (a static import) never reaches them, and an interface has only the public ones (JLS 9.2).
-  if (from.staticOnly || (language === "java" && from.kind === "Interface" && PROTECTED_OBJECT_METHODS.has(name))) return false;
-  const signatures = (language === "java" ? OBJECT_SIGNATURES : language === "kotlin" ? ANY_SIGNATURES : undefined)?.get(name);
+  if (from.staticOnly || (language === "java" && from.start.symbol.kind === "Interface" && PROTECTED_OBJECT_METHODS.has(name))) return false;
   return signatures?.some((types) => types.length === arity && !replaced(types)) === true;
 }
 

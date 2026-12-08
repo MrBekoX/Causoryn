@@ -5,8 +5,9 @@
  * whole file is known: a variable or field with a declared type gives a typed receiver, an upper-case
  * name a type, anything else an unknown receiver. No type is inferred.
  */
+import { nthChild } from "../extras.js";
 import { MAX_NAME_CHARS } from "../limits.js";
-import { boundedName } from "../names.js";
+import { boundedName, compactCode } from "../names.js";
 import type { CallReceiver, CallSite, TreeCursorLike, TreeNodeLike } from "../types.js";
 import { builderFromInner, builderFromString, lambdaOf, recordBuilder, type Builder } from "./tests.js";
 import { handleRouteCall, type RouteCallShape } from "./routes.js";
@@ -78,24 +79,32 @@ function chainOf(node: TreeNodeLike): string[] | undefined {
   return undefined;
 }
 
+/** Most source characters of a `this` or `super` expression that are read (the label, the type argument of `super<T>` and the comments in it): a longer one is an untyped receiver. */
+const MAX_KEYWORD_SOURCE = 256;
+
 function rawReceiver(expression: TreeNodeLike | undefined): RawReceiver {
   const unknown: RawReceiver = { kind: "ready", receiver: { kind: "unknown" } };
   if (expression === undefined) return unknown;
   switch (expression.type) {
     case "this_expression": {
+      if (expression.endIndex - expression.startIndex > MAX_KEYWORD_SOURCE) return unknown;
       // `this@Label` is the receiver of the labelled declaration (Kotlin specification, Expressions, This-expressions):
       // an enclosing type, an extension function, or a lambda. Only the type is looked for, and what it finds is a typed receiver.
-      const label = /^this@(\w+)$/.exec(expression.text)?.[1];
-      if (expression.text.includes("@")) return label === undefined ? unknown : { kind: "ready", receiver: { kind: "typed", typeName: label } };
+      const written = compactCode(expression.text, "kotlin");
+      const label = /^this@(\w+)$/.exec(written)?.[1];
+      if (written.includes("@")) return label === undefined ? unknown : { kind: "ready", receiver: { kind: "typed", typeName: label } };
       return { kind: "ready", receiver: { kind: "self" } };
     }
-    case "super_expression":
-      return expression.text.includes("@") || expression.text.includes("<") ? unknown : { kind: "ready", receiver: { kind: "super" } };
+    case "super_expression": {
+      if (expression.endIndex - expression.startIndex > MAX_KEYWORD_SOURCE) return unknown;
+      const written = compactCode(expression.text, "kotlin");
+      return written.includes("@") || written.includes("<") ? unknown : { kind: "ready", receiver: { kind: "super" } };
+    }
     case "identifier":
       return { kind: "variable", name: unquote(expression.text) };
     case "call_expression": {
       // `Type(...).member()` and `Outer.Type(...).member()`: the receiver is an instance of the constructed type.
-      const callee = expression.child(0);
+      const callee = nthChild(expression, 0);
       const chain = callee === null ? undefined : chainOf(callee);
       const last = chain?.[chain.length - 1];
       return chain !== undefined && last !== undefined && looksLikeType(last)
@@ -112,7 +121,7 @@ function rawReceiver(expression: TreeNodeLike | undefined): RawReceiver {
       const children = kids(expression, 4);
       const last = children[children.length - 1];
       // `this.x` reads a property of the class around the call; `this@Outer.x` reads one of `Outer`, so it is no property of the nearest class (Kotlin specification, This-expressions): its receiver is untyped.
-      if (children[0]?.type === "this_expression" && last?.type === "identifier") return children[0].text === "this" ? { kind: "thisField", name: unquote(last.text) } : unknown;
+      if (children[0]?.type === "this_expression" && last?.type === "identifier") return children[0].endIndex - children[0].startIndex <= MAX_KEYWORD_SOURCE && compactCode(children[0].text, "kotlin") === "this" ? { kind: "thisField", name: unquote(last.text) } : unknown;
       const chain = chainOf(expression);
       return chain === undefined || chain[0] === undefined ? unknown : { kind: "qualified", root: chain[0], text: chain.join(".") };
     }
@@ -123,9 +132,10 @@ function rawReceiver(expression: TreeNodeLike | undefined): RawReceiver {
 
 function countArguments(args: TreeNodeLike | undefined, lambdas: number): number {
   if (args === undefined) return lambdas;
-  if (args.childCount > MAX_COUNTED_ARGUMENTS) return -1;
+  const parts = kids(args, MAX_COUNTED_ARGUMENTS + 1);
+  if (parts.length > MAX_COUNTED_ARGUMENTS) return -1;
   let count = 0;
-  for (const part of kids(args, MAX_COUNTED_ARGUMENTS)) {
+  for (const part of parts) {
     if (part.type !== "value_argument") continue;
     if (kidOfType(part, ["spread_expression"], 4) !== undefined) return -1;
     count += 1;

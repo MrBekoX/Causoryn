@@ -6,6 +6,7 @@
  * produce no node, and their calls belong to the enclosing method (or to nothing, outside a method).
  */
 import type { AccessLevel, ImplicitMember, SymbolDecl, TreeCursorLike, TreeNodeLike, TypeVariableDecl } from "../types.js";
+import { codeKids, nthChild } from "../extras.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
 import { UNREADABLE_PARAMETER } from "../common/type-identity.js";
@@ -168,22 +169,20 @@ function typeVariablesOf(node: TreeNodeLike | null): { readonly list: TypeVariab
   let cut = false;
   if (node === null) return { list: found, cut };
   // More children than are read: a name past the cap may be a type variable, so the list is marked cut.
-  if (node.childCount > MAX_TYPE_VARIABLE_CHILDREN) cut = true;
-  const limit = Math.min(node.childCount, MAX_TYPE_VARIABLE_CHILDREN);
-  for (let index = 0; index < limit; index += 1) {
-    const parameter = node.child(index);
-    if (parameter?.type !== "type_parameter") continue;
-    const name = textOf(parameter.child(0));
+  const children = codeKids(node, MAX_TYPE_VARIABLE_CHILDREN + 1);
+  if (children.length > MAX_TYPE_VARIABLE_CHILDREN) cut = true;
+  for (const parameter of children.slice(0, MAX_TYPE_VARIABLE_CHILDREN)) {
+    if (parameter.type !== "type_parameter") continue;
+    const name = textOf(nthChild(parameter, 0));
     if (name === undefined) {
       cut = true;
       continue;
     }
     let bound = "";
-    for (let at = 1; at < Math.min(parameter.childCount, 4); at += 1) {
-      const part = parameter.child(at);
-      if (part?.type !== "type_bound") continue;
-      const first = Array.from({ length: Math.min(part.childCount, 4) }, (_unused, k) => part.child(k)).find((child) => child !== null && child.isNamed);
-      const text = first === undefined || first === null ? undefined : compactText(first);
+    for (const part of codeKids(parameter, 4).slice(1)) {
+      if (part.type !== "type_bound") continue;
+      const first = codeKids(part, 4).find((child) => child.isNamed);
+      const text = first === undefined ? undefined : compactText(first);
       // A bound that cannot be read is not "no bound": the erasure of the variable is unknown.
       bound = text === undefined ? UNREADABLE_PARAMETER : stripTypeArguments(text);
     }
@@ -200,19 +199,21 @@ function typeVariablesOf(node: TreeNodeLike | null): { readonly list: TypeVariab
 function erasedType(node: TreeNodeLike | null, spread: boolean, declarator: TreeNodeLike | null): string {
   const text = node === null ? undefined : compactText(node);
   const dims = declarator === null ? undefined : kidOfDimensions(declarator);
-  const written = dims === undefined ? "" : "[]".repeat((dims.text.match(/\[/gu) ?? []).length);
+  const written = dims === undefined ? "" : "[]".repeat(openBrackets(dims));
   if (text === undefined) return "?";
   return `${stripTypeArguments(text)}${written}${spread ? "[]" : ""}`;
 }
 
+/** The number of dims of a `dimensions` node: its `[` tokens. An annotation between them may hold a string that has a bracket, and a comment may hold one, so the text is not searched. */
+function openBrackets(dims: TreeNodeLike): number {
+  let count = 0;
+  for (let index = 0; index < dims.childCount; index += 1) if (dims.child(index)?.type === "[") count += 1;
+  return count;
+}
+
 /** The `dimensions` node a parameter or declarator has after its name. */
 function kidOfDimensions(node: TreeNodeLike): TreeNodeLike | undefined {
-  const limit = Math.min(node.childCount, 8);
-  for (let index = 0; index < limit; index += 1) {
-    const child = node.child(index);
-    if (child?.type === "dimensions") return child;
-  }
-  return undefined;
+  return codeKids(node, 8).find((child) => child.type === "dimensions");
 }
 
 /** Parameter count, parameter types, varargs and own type variables of the member under `cursor`. */
@@ -244,22 +245,12 @@ function parametersOf(cursor: TreeCursorLike): { readonly arity?: number; readon
 
 /** The `variable_declarator` of a `spread_parameter` (`int... n[]`), which holds the dims written after the name. */
 function kidDeclaratorOf(node: TreeNodeLike): TreeNodeLike | null {
-  const limit = Math.min(node.childCount, 8);
-  for (let index = 0; index < limit; index += 1) {
-    const child = node.child(index);
-    if (child?.type === "variable_declarator") return child;
-  }
-  return null;
+  return codeKids(node, 8).find((child) => child.type === "variable_declarator") ?? null;
 }
 
 /** The type child of a `spread_parameter` (`String... names`), which the grammar does not give a field name. */
 function kidTypeOf(node: TreeNodeLike): TreeNodeLike | null {
-  const limit = Math.min(node.childCount, 8);
-  for (let index = 0; index < limit; index += 1) {
-    const child = node.child(index);
-    if (child !== null && child.isNamed && child.type !== "modifiers" && child.type !== "variable_declarator") return child;
-  }
-  return null;
+  return codeKids(node, 8).find((child) => child.isNamed && child.type !== "modifiers" && child.type !== "variable_declarator") ?? null;
 }
 
 /**

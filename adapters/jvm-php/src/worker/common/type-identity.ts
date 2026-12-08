@@ -205,6 +205,28 @@ function sameKotlinType(index: SymbolIndex, left: SymbolEntry, first: string, ri
 }
 
 /**
+ * True when the parameter type written in the declaration `entry` is provably the platform type `platform`, bound where it is written: `java.lang.Object` (Java), `kotlin.Any?` (Kotlin), or a
+ * primitive type. A simple name stands for the platform type only when no type variable, local class, member type, import or type of the package binds it (JLS 6.4.1, 7.5; Kotlin
+ * specification, Scopes and identifiers, Packages and imports) and the request is complete (see `canonical`); the same name written in full is the platform type. A name that may be
+ * two types is not provably the platform type. A type variable is never one: its erasure is, but a method with a type variable parameter is no override of the method of the root
+ * (JLS 8.4.2: the signature must be the erasure of the other).
+ */
+export function isPlatformParameter(index: SymbolIndex, entry: SymbolEntry, written: string, platform: string): boolean {
+  if (written === UNREADABLE_PARAMETER) return false;
+  if (PRIMITIVES.has(platform)) return written === platform;
+  if (index.settings.language === "kotlin") {
+    const type = readKotlinType(written);
+    const wanted = readKotlinType(platform);
+    if (type === undefined || wanted === undefined || type.nullable !== wanted.nullable || type.arguments.length > 0) return false;
+    const identity = identityWithDims(index, entry, type.name);
+    return identity === `N:${wanted.name}` || identity === `N:${wanted.name.slice(wanted.name.lastIndexOf(".") + 1)}`;
+  }
+  if (typeVariableAt(index, entry, written) !== undefined) return false;
+  const identity = identityWithDims(index, entry, written);
+  return identity === `N:${platform}` || identity === `I:${platform}`;
+}
+
+/**
  * True when two parameter types written in the declarations `left` and `right` are provably one type: both are read, in the scope of their
  * own declaration, to the same type with the same array dims (see the header).
  */

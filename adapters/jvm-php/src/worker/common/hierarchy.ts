@@ -435,12 +435,13 @@ export class Hierarchy {
     // A member found at any level of the supertype graph can still be an overload of one the type has without declaring it
     // (an `Enum`, `Object` or `Any` method): the call picks one by its argument types (JLS 15.12.2).
     const language = this.index.settings.language;
-    const overloadsImplicit =
-      hit !== undefined && (language === "java" || language === "kotlin") && implicitRival(language, this.index.implicitMembersOf(start, name, callArity, staticOnly), this.replacing(start, hit).map((entry) => entry.symbol), name, callArity, { kind: start.symbol.kind, staticOnly });
+    const implicit = this.index.implicitMembersOf(start, name, callArity, staticOnly);
+    const overloadsImplicit = hit !== undefined && (language === "java" || language === "kotlin") && implicitRival(this.index, implicit, this.replacing(start, hit), name, callArity, { start, staticOnly, includeSelf });
     const result: MemberLookup =
       overloadsImplicit && hit !== undefined
         ? { found: selectFirst(hit), ...this.reachOf(start, includeSelf, hit, collect, callArity, name, ask), implicit: true as const }
-        : includeSelf && !declaredHere && this.index.hasImplicitMember(start, name, callArity, staticOnly)
+        : // A generated member (a data class's `toString`) is a member of the type only where `implicitRival` says that the call may select it: the one that a body declaration or a final supertype member replaces is not.
+        includeSelf && !declaredHere && implicit.some((member) => member.generated !== true)
         ? // A Java accessor or enum method implements or overrides what a supertype declares (JLS 8.10.3, 8.4.8); in PHP a
           // trait or parent method of an enum's implicit method name would be a fatal conflict, so it never is the target.
           hit === undefined || this.index.settings.language !== "java"
@@ -456,11 +457,14 @@ export class Hierarchy {
 
   /**
    * The declarations `hit` that can take the place of a member the language gives `start`. A class inherits no abstract method of an interface whose signature a concrete method of its
-   * superclass has, and every class has the methods of `Object`, so an interface that redeclares one (`String toString();`) is no replacement of it for a receiver that is no
-   * interface (JLS 8.4.8, 9.2); inside an interface the redeclaration is the member (JLS 9.2). Kotlin and PHP take every declaration.
+   * superclass has, and every class has the methods of `Object` (Java) or `Any` (Kotlin), so an interface that redeclares one (`String toString();`, `override fun toString(): String`) is no
+   * replacement of it for a receiver that is no interface (JLS 8.4.8, 9.2; Kotlin specification, Inheritance, Inheriting: "if a derived class type inherits a declaration from its
+   * superclass, no other matching abstract declarations from its superinterfaces are inherited"); inside an interface the redeclaration is the member (JLS 9.2). The rule holds for a
+   * class, an abstract class, a value class, an enum and an object alike: each has a superclass. PHP has no universal root class, so a class has only the members its parent chain, its
+   * traits and its interfaces declare, and it takes every declaration.
    */
   private replacing(start: SymbolEntry, hit: readonly SymbolEntry[]): readonly SymbolEntry[] {
-    if (this.index.settings.language !== "java" || start.symbol.kind === "Interface") return hit;
+    if (this.index.settings.language === "php" || start.symbol.kind === "Interface") return hit;
     return hit.filter((entry) => entry.symbol.parent === undefined || this.index.entryOf(entry.file.path, entry.symbol.parent)?.symbol.kind !== "Interface");
   }
 

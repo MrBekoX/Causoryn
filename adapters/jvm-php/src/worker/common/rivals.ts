@@ -87,6 +87,9 @@ export class Rivals {
   /** Whether a top-level property, constant or alias of a package has a name, by package and name (see `topLevelProperty`). */
   private readonly topLevelProperties = new Map<string, boolean>();
 
+  /** Whether a property or an extension property has a name anywhere in the request, by name (see `propertyNamed`). */
+  private readonly propertiesOfName = new Map<string, boolean>();
+
   constructor(
     private readonly index: SymbolIndex,
     private readonly hierarchy: Hierarchy,
@@ -136,8 +139,22 @@ export class Rivals {
     // The receiver of a lambda is not read: any property or extension property of the name may be one of its members (`with(h) { Log.d(e) }`). Nor is the receiver of an
     // extension function on a type that is not declared in the request, which is an implicit receiver too.
     const { list, opaque, gap } = this.receivers.of(caller);
-    if (opaque || ([memberScope, gap].includes("lambda") && (this.index.propertiesNamed(name).length > 0 || this.index.extensionsNamed(name).some((extension) => extension.symbol.extensionProperty === true)))) return true;
+    if (opaque || ([memberScope, gap].includes("lambda") && this.propertyNamed(name))) return true;
     return list.length > 0 && (this.shadows.propertyBinds(caller, name, list, list.length - 1) || this.shadows.extensionValueBinds(caller, name, list));
+  }
+
+  /**
+   * True when the request declares a property or an extension property named `name`: the member a lambda receiver that is not read may have. The scan of the extensions of the name is
+   * made once for the name and paid from the work budget; a scan the budget cannot pay answers true, the doubt.
+   */
+  private propertyNamed(name: string): boolean {
+    const known = this.propertiesOfName.get(name);
+    if (known !== undefined) return known;
+    const extensions = this.index.extensionsNamed(name);
+    const found = this.index.propertiesNamed(name).length > 0 || !this.index.budget.charge(extensions.length) || extensions.some((extension) => extension.symbol.extensionProperty === true);
+    if (this.propertiesOfName.size >= MAX_PROPERTY_MEMO) this.propertiesOfName.clear();
+    this.propertiesOfName.set(name, found);
+    return found;
   }
 
   /**

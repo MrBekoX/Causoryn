@@ -67,3 +67,6 @@ export function boundedName(text: string, limit: number = MAX_NAME_CHARS): strin
 export function boundedQualifiedName(text: string): string {
   return bounded(text, MAX_QUALIFIED_NAME_CHARS);
 }
+
+export { compactCode, withoutComments } from "./comments.js";
+export type { CommentLanguage } from "./comments.js";

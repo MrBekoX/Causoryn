@@ -256,6 +256,50 @@ export function kotlinSameNameDeclarations(count: number, calls: number): ShapeF
 }
 
 /**
+ * Kotlin: `count` extension functions `fun C<i>.f(a: Int)` of one name (none is a property), an object `Obj` with a member `f(a: Int)`, and `calls` calls `Obj.f(1)` written inside a lambda
+ * (`run { ... }`): the receiver of a lambda is not read, so each call asks whether an extension property named `f` could be one of its members.
+ */
+export function kotlinLambdaExplicitCalls(count: number, calls: number): ShapeFile[] {
+  const decls = Array.from({ length: count }, (_unused, at) => `class C${String(at)}${LF}fun C${String(at)}.f(a: Int) {}`).join(LF);
+  const body = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `    fun g${String(at)}() {${LF}        run {${LF}${"            Obj.f(1)\n".repeat(Math.min(100, calls - at * 100))}        }${LF}    }`).join(LF);
+  return [{ path: "src/main/kotlin/p/D.kt", content: `package p${LF}${decls}${LF}` }, { path: "src/main/kotlin/p/A.kt", content: `package p${LF}object Obj {${LF}    fun f(a: Int) {}${LF}}${LF}class A {${LF}${body}${LF}}${LF}` }];
+}
+
+/**
+ * Java: a class `P` with `count` methods named `T` (overloads, no member type), a class `A` that extends it, and `calls` creations `new T()` of a top-level class `T` in `A`: each one
+ * binds the name `T` in the scope of `A`, which asks the members of `P` named `T` whether one is a member type (JLS 6.4.1: a member type of a supertype shadows the top-level class).
+ */
+export function javaMemberTypeProbes(count: number, calls: number): ShapeFile[] {
+  const overloads = Array.from({ length: count }, (_unused, at) => `    void T(${Array.from({ length: at + 1 }, (_inner, index) => `int a${String(index)}`).join(", ")}) {}`).join(LF);
+  const body = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `    void g${String(at)}() {${LF}${"        new T();\n".repeat(Math.min(100, calls - at * 100))}    }`).join(LF);
+  return [
+    { path: "src/main/java/p/T.java", content: `package p;${LF}public class T {}${LF}` },
+    { path: "src/main/java/p/P.java", content: `package p;${LF}public class P {${LF}${overloads}${LF}}${LF}` },
+    { path: "src/main/java/p/A.java", content: `package p;${LF}public class A extends P {${LF}${body}${LF}}${LF}` },
+  ];
+}
+
+/**
+ * Java: a class `K` with `count` overloads `f(int a0 ... int a<i>)` of one name (one for each argument count) and `calls` calls `f(1)` from a method of `K` itself: the members of the owner
+ * of the caller with that name, and all of its members, are `count` declarations that a call must not walk again.
+ */
+export function javaOverloadedOwnerCalls(count: number, calls: number): ShapeFile[] {
+  const overloads = Array.from({ length: count }, (_unused, at) => `    void f(${Array.from({ length: at + 1 }, (_inner, index) => `int a${String(index)}`).join(", ")}) {}`).join(LF);
+  const body = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `    void g${String(at)}() {${LF}${"        f(1);\n".repeat(Math.min(100, calls - at * 100))}    }`).join(LF);
+  return [{ path: "src/main/java/p/K.java", content: `package p;${LF}public class K {${LF}${overloads}${LF}${body}${LF}}${LF}` }];
+}
+
+/**
+ * Kotlin: `count` top-level functions `f(a0 ... a<i>)` of one name and package (one for each argument count) and `calls` calls `f(1)` from another function of the package: the functions
+ * of that qualified name are `count` declarations that a call must not walk again.
+ */
+export function kotlinSameNameTopLevelCalls(count: number, calls: number): ShapeFile[] {
+  const functions = Array.from({ length: count }, (_unused, at) => `fun f(${Array.from({ length: at + 1 }, (_inner, index) => `a${String(index)}: Int`).join(", ")}) {}`).join(LF);
+  const body = Array.from({ length: Math.ceil(calls / 100) }, (_unused, at) => `fun g${String(at)}() {${LF}${"    f(1)\n".repeat(Math.min(100, calls - at * 100))}}`).join(LF);
+  return [{ path: "src/main/kotlin/p/F.kt", content: `package p${LF}${functions}${LF}` }, { path: "src/main/kotlin/p/A.kt", content: `package p${LF}${body}${LF}` }];
+}
+
+/**
  * Kotlin: an `internal` function `f()` whose module the layout of the paths does not tell, `others` methods named `f` that take two arguments (no other declaration can bind the call),
  * and `calls` calls `f()` (each one asks whether another declaration of the name could bind it).
  */

@@ -3,6 +3,7 @@
  * bounded: at most `MAX_ATTRIBUTES` attributes of one declaration and `MAX_ARGUMENTS` arguments of
  * one attribute are looked at. Attribute names are resolved through the `use` imports of the file.
  */
+import { isExtraType } from "../extras.js";
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
 import type { PhpState } from "./state.js";
 import { eachChild, lastSegment, nameOf } from "./syntax.js";
@@ -31,7 +32,7 @@ function readArguments(cursor: TreeCursorLike): AttributeArg[] {
     if (args.length >= MAX_ARGUMENTS) return false;
     const read: { label?: string; value?: TreeNodeLike } = {};
     eachChild(argument, (part) => {
-      if (!part.nodeIsNamed) return;
+      if (!part.nodeIsNamed || isExtraType(part.nodeType)) return;
       if (part.currentFieldName === "name") read.label = part.nodeText;
       else read.value ??= part.currentNode;
     });

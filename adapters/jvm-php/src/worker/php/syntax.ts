@@ -3,7 +3,7 @@
  * length (arguments, parameters, members) are read with the cursor, which is linear; the node API
  * `namedChild(i)` is only used for children that are bounded by the grammar or by an explicit cap.
  */
-import { boundedName, boundedQualifiedName } from "../names.js";
+import { boundedName, boundedQualifiedName, withoutComments } from "../names.js";
 import type { SourceSpan, TreeCursorLike, TreeNodeLike } from "../types.js";
 
 /** Longest list read through the node API (`namedChild(i)` costs `i`). */
@@ -13,9 +13,9 @@ export function spanOf(node: TreeNodeLike): SourceSpan {
   return { startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1 };
 }
 
-/** The text of a name node without whitespace or comments in between (`A \ B` is `A\B`). */
+/** The text of a name node without whitespace or comments in between (`A \ B` is `A\B`; a comment is an extra that may stand between any two tokens). */
 export function compact(text: string): string {
-  return text.replace(/\s+/gu, "");
+  return withoutComments(text, "php").replace(/\s+/gu, "");
 }
 
 /** A qualified name as written, without whitespace; a leading backslash is kept (it marks an absolute name). */

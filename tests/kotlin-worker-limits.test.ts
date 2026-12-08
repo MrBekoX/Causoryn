@@ -401,3 +401,25 @@ describe("kotlin thousands of classes that each declare and read a nested Builde
     expect(run.verified).toBeGreaterThanOrEqual(2 * 2000);
   }, 120_000);
 });
+
+describe("kotlin comment markers inside one long raw string that the parser puts in the type of a receiver", () => {
+  // The receiver of `f` is a type node (an annotated type in parentheses) whose text holds a raw string of `/*a` openers and no closer. The name of the receiver is a digest of that text
+  // with the comments taken out. A pattern for block comments retried at every opener and took the square of the length: 2.7 s at 240 KB, 12 s at 480 KB and 45 s at 960 KB, while the work budget
+  // could not stop it because the time was spent inside one step. The scan is linear, so four times the input takes about the same time (the parse dominates). The guard compares the two runs on
+  // the same machine; the 30 s backstop only ends a hung run.
+  const shape = (openers: number): string => {
+    const wrap = (text: string): string => `${"(".repeat(10)}${text}${")".repeat(10)}`;
+    const raw = `"""\n${"/*a".repeat(openers)}\n"""`;
+    return `annotation class A(val v: String)\nfun ${wrap(`@A(${raw}) Unknown`)}.f() {}\nfun g() { f() }\n`;
+  };
+
+  it("analyzes 80 KB and 320 KB of it in about the same time, and does not spend the work budget", async () => {
+    const small = await timed(() => measureWork("kotlin", [{ path: "App.kt", content: shape(26_000) }]));
+    const large = await timed(() => measureWork("kotlin", [{ path: "App.kt", content: shape(104_000) }]));
+    expect(["ready", "partial"]).toContain(large.value.response.status);
+    expect(large.value.response.diagnostics.some((entry) => entry.message === BUDGET_DIAGNOSTIC), "the work budget was spent").toBe(false);
+    expect(large.value.steps, `${String(small.value.steps)} steps, then ${String(large.value.steps)}`).toBeLessThanOrEqual(6 * small.value.steps + 16);
+    expect(large.ms, `80 KB took ${small.ms.toFixed(0)} ms, 320 KB took ${large.ms.toFixed(0)} ms`).toBeLessThan(8 * Math.max(small.ms, 300));
+    expect(large.ms).toBeLessThan(30_000);
+  }, 180_000);
+});

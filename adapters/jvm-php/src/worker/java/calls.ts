@@ -7,6 +7,7 @@
  * A receiver counts as typed only when a parameter, local or field with an explicit class type is
  * named; `var` and every other expression give an untyped receiver (no type inference is claimed).
  */
+import { codeKids, nthChild } from "../extras.js";
 import type { CallReceiver, CallSite, TreeCursorLike, TreeNodeLike } from "../types.js";
 import { anonymousSupersOf, type BodyScope, type JavaState, type PendingCall, type RawReceiver } from "./state.js";
 import { argumentCount, compactText, typeNameOf } from "./syntax.js";
@@ -28,11 +29,7 @@ const MAX_TEXT_LINKS = 6;
  */
 function readsSuperField(node: TreeNodeLike, object: TreeNodeLike | null): boolean {
   if (object === null || object.type === "super") return false;
-  for (let at = 0; at < node.childCount && at < MAX_CHAIN; at += 1) {
-    const part = node.child(at);
-    if (part !== null && part.type === "super" && part.startIndex >= object.endIndex) return true;
-  }
-  return false;
+  return codeKids(node, MAX_CHAIN).some((part) => part.type === "super" && part.startIndex >= object.endIndex);
 }
 
 /**
@@ -93,11 +90,7 @@ function classifyReceiver(node: TreeNodeLike | null): RawReceiver {
  */
 function qualifiedSuperOf(node: TreeNodeLike, object: TreeNodeLike | null): RawReceiver | undefined {
   if (object === null || object.type === "super") return undefined;
-  let hasKeyword = false;
-  for (let at = 0; at < node.childCount && at < MAX_CHAIN; at += 1) {
-    const part = node.child(at);
-    if (part !== null && part.type === "super" && part.startIndex >= object.endIndex) hasKeyword = true;
-  }
+  const hasKeyword = codeKids(node, MAX_CHAIN).some((part) => part.type === "super" && part.startIndex >= object.endIndex);
   if (!hasKeyword) return undefined;
   const raw = classifyReceiver(object);
   const typeName = raw.kind === "variable" ? raw.name : raw.kind === "qualified" ? raw.text : undefined;
@@ -106,7 +99,7 @@ function qualifiedSuperOf(node: TreeNodeLike, object: TreeNodeLike | null): RawR
 
 /** The primary of a qualified class instance creation (`o.new Inner()`), which comes before the `new` keyword; `null` for a plain creation. */
 export function qualifierOf(node: TreeNodeLike): TreeNodeLike | null {
-  const first = node.child(0);
+  const first = nthChild(node, 0);
   return first === null || first.type === "new" ? null : first;
 }
 

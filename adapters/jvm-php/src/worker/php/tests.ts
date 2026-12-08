@@ -12,6 +12,7 @@ import type { TestDecl } from "../types.js";
 import { identify, type AttributeInfo } from "./attributes.js";
 import type { ClassFrame, PhpState } from "./state.js";
 import { lastSegment } from "./syntax.js";
+import { codeChild, codeChildCount } from "../extras.js";
 
 /** Base classes that make a class a PHPUnit test class (PHPUnit itself and the framework bridges built on it). */
 export const TEST_BASES: readonly string[] = [
@@ -46,8 +47,8 @@ function noteProviders(frame: ClassFrame, facts: MethodFacts): void {
   for (const attribute of facts.attributes) {
     if (lastSegment(attribute.written) !== "DataProvider") continue;
     const first = attribute.args[0]?.value;
-    if (first === undefined || first.type !== "string" || first.namedChildCount !== 1) continue;
-    const name = first.namedChild(0)?.text;
+    if (first === undefined || first.type !== "string" || codeChildCount(first) !== 1) continue;
+    const name = codeChild(first, 0)?.text;
     if (name !== undefined) frame.providers.add(name);
   }
   if (facts.doc === undefined || facts.doc.length > MAX_DOC_CHARS) return;

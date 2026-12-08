@@ -5,6 +5,7 @@
  */
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
 import { compact, eachChild, writtenName } from "./syntax.js";
+import { codeChild } from "../extras.js";
 
 /** Most variables remembered per parameter list. */
 const MAX_TRACKED_PARAMETERS = 256;
@@ -26,9 +27,9 @@ export interface ParamInfo {
 /** The class type of a type node, or `null`. `selfName` is the qualified name of the enclosing class. */
 export function typeNameOf(node: TreeNodeLike | null, selfName: string | undefined, namespace: string): string | null {
   if (node === null) return null;
-  if (node.type === "optional_type") return typeNameOf(node.namedChild(0), selfName, namespace);
+  if (node.type === "optional_type") return typeNameOf(codeChild(node, 0), selfName, namespace);
   if (node.type !== "named_type") return null;
-  const inner = node.namedChild(0);
+  const inner = codeChild(node, 0);
   if (inner === null) return null;
   const text = compact(inner.text);
   if (text === "self" || text === "static") return selfName === undefined ? null : `\\${selfName}`;

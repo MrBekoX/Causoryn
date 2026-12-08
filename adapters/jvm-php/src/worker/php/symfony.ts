@@ -8,6 +8,7 @@ import type { RouteDecl } from "../types.js";
 import { identify, type AttributeInfo } from "./attributes.js";
 import { warn, type ClassFrame, type PhpState } from "./state.js";
 import { literalString } from "./syntax.js";
+import { codeChild, codeChildCount } from "../extras.js";
 
 const ROUTE_CLASSES: readonly string[] = [
   "Symfony\\Component\\Routing\\Attribute\\Route",
@@ -47,10 +48,10 @@ function verbsOf(attribute: AttributeInfo): string[] {
   if (single !== undefined) return single === "" ? ["ANY"] : [single.toUpperCase()];
   if (arg.value.type !== "array_creation_expression") return ["ANY"];
   const verbs: string[] = [];
-  const count = Math.min(arg.value.namedChildCount, MAX_VERBS);
-  for (let index = 0; index < count; index += 1) {
-    const element = arg.value.namedChild(index);
-    const literal = element?.namedChildCount === 1 ? literalString(element.namedChild(0)) : undefined;
+  for (let index = 0; index < MAX_VERBS; index += 1) {
+    const element = codeChild(arg.value, index);
+    if (element === null) break;
+    const literal = codeChildCount(element) === 1 ? literalString(codeChild(element, 0)) : undefined;
     if (literal === undefined) return ["ANY"];
     verbs.push(literal.toUpperCase());
   }

@@ -43,8 +43,9 @@ export function readHeritage(declaration: TreeNodeLike, owner: string, ownerIsIn
   const names: string[] = [];
   if (list === undefined) return { decls, names };
   const limit = MAX_SUPERTYPES * 2 + 4;
-  let cut = list.childCount > limit;
-  for (const specifier of kids(list, limit)) {
+  const specifiers = kids(list, limit + 1);
+  let cut = specifiers.length > limit;
+  for (const specifier of specifiers.slice(0, limit)) {
     if (specifier.type !== "delegation_specifier") continue;
     const found = specifierTarget(specifier, owner, ownerIsInterface);
     if (found === undefined) {

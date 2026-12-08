@@ -10,6 +10,7 @@
  * constructors merge into the same symbol, as overloads do.
  */
 import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike, TypeVariableDecl } from "../types.js";
+import { nthChild } from "../extras.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationsOf } from "./annotations.js";
 import { outerScopeOf } from "./calls.js";
@@ -50,17 +51,24 @@ export interface ParameterList {
   readonly cut?: true;
 }
 
+/** Whether a modifier list holds the `vararg` modifier: a `parameter_modifier` child whose token is `vararg`. An annotation argument that spells the word is a string, and a comment is no child. */
+function hasVarargModifier(modifiers: TreeNodeLike): boolean {
+  // More children than are read (annotations or comments): `vararg` may stand past them, so the parameter takes any number of arguments, as a cut list does.
+  if (modifiers.childCount > MAX_CHILDREN) return true;
+  return kids(modifiers).some((child) => child.type === "parameter_modifier" && hasToken(child, "vararg", 2));
+}
+
 /** Reads the flat parameter list of `function_value_parameters` or `class_parameters`. */
 export function readParameters(list: TreeNodeLike | undefined): ParameterList {
   const entries: ParameterInfo[] = [];
-  let cut = list !== undefined && list.childCount > PARAMETER_CHILDREN;
+  let cut = list !== undefined && kids(list, PARAMETER_CHILDREN + 1).length > PARAMETER_CHILDREN;
   if (list !== undefined) {
     let pendingVararg = false;
     for (const part of kids(list, PARAMETER_CHILDREN)) {
       if (part.type === "parameter" || part.type === "class_parameter") {
         const name = nameOf(kidOfType(part, ["identifier"], 8));
         const modifiers = kidOfType(part, ["parameter_modifiers", "modifiers"], 8);
-        const vararg = pendingVararg || (modifiers !== undefined && modifiers.endIndex - modifiers.startIndex < 64 && modifiers.text.includes("vararg"));
+        const vararg = pendingVararg || (modifiers !== undefined && hasVarargModifier(modifiers));
         pendingVararg = false;
         if (name !== undefined && entries.length >= MAX_PARAMETERS) cut = true;
         if (name !== undefined && entries.length < MAX_PARAMETERS) {
@@ -75,7 +83,7 @@ export function readParameters(list: TreeNodeLike | undefined): ParameterList {
           });
         }
       } else if (part.type === "parameter_modifiers") {
-        pendingVararg = part.endIndex - part.startIndex < 64 && part.text.includes("vararg");
+        pendingVararg = hasVarargModifier(part);
       } else if (part.isNamed && entries.length > 0) {
         // An expression after a parameter is its default value.
         const last = entries[entries.length - 1];
@@ -101,21 +109,30 @@ function parametersAsVars(parameters: ParameterList): Vars {
 }
 
 /** The visibility and the `inner` marker of a declaration, read from its modifiers (Kotlin spec, Declarations, Declaration visibility). */
-function modifiersOf(node: TreeNodeLike): { readonly access: AccessLevel | undefined; readonly inner: boolean; readonly enumClass: boolean; readonly dataClass: boolean; readonly annotationClass: boolean } {
+function modifiersOf(node: TreeNodeLike): {
+  readonly access: AccessLevel | undefined;
+  readonly inner: boolean;
+  readonly enumClass: boolean;
+  readonly dataClass: boolean;
+  readonly annotationClass: boolean;
+  readonly final: boolean;
+} {
   const list = kidOfType(node, ["modifiers"], 4);
   let access: AccessLevel | undefined;
   let inner = false;
   let enumClass = false;
   let dataClass = false;
   let annotationClass = false;
+  let final = false;
   for (const modifier of list === undefined ? [] : kids(list, 16)) {
-    if (modifier.type === "class_modifier" && modifier.text === "inner") inner = true;
+    if (modifier.type === "inheritance_modifier" && modifier.text === "final") final = true;
+    else if (modifier.type === "class_modifier" && modifier.text === "inner") inner = true;
     else if (modifier.type === "class_modifier" && modifier.text === "enum") enumClass = true;
     else if (modifier.type === "class_modifier" && modifier.text === "data") dataClass = true;
     else if (modifier.type === "class_modifier" && modifier.text === "annotation") annotationClass = true;
     else if (modifier.type === "visibility_modifier" && (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal")) access = modifier.text;
   }
-  return { access, inner, enumClass, dataClass, annotationClass };
+  return { access, inner, enumClass, dataClass, annotationClass, final };
 }
 
 /**
@@ -141,12 +158,22 @@ const ENUM_LIBRARY_BASES: readonly string[] = ["Enum", "Comparable", "Serializab
 const ANNOTATION_LIBRARY_BASES: readonly string[] = ["Annotation"];
 
 /**
- * The members of a data class that its declaration does not show: `copy` and one `componentN` per primary-constructor parameter (Kotlin specification, Declarations, Data class
- * declaration). Neither is `replaceable`: "Other functions (copy, componentN) cannot be explicified", so a declaration of such a name that compiles is an overload of the
- * generated function, never its replacement.
+ * The members of a data class that its declaration does not show (Kotlin specification, Declarations, Data class declaration):
+ * - `copy` and one `componentN` per primary-constructor parameter. Neither is `replaceable`: "Other functions (copy, componentN) cannot be explicified", so a declaration of such a name that
+ *   compiles is an overload of the generated function, never its replacement.
+ * - `equals`, `hashCode` and `toString`, generated unless the body declares them or a supertype provides a `final` one with the same signature, and then they override an open or abstract
+ *   function of a supertype "as if it was generated with an override modifier": `generated` and `replaceable` (by a body declaration or a final inherited one).
+ * A data object has no primary constructor, so no `copy` and no `componentN`; its `toString` is generated like the one of a data class, and its `equals` and `hashCode` are always
+ * generated (a data object cannot declare them), so they are `generated` and never `replaceable`.
  */
-function dataImplicitMembers(parameters: number): readonly ImplicitMember[] {
-  return [{ name: "copy", arity: -1 }, ...Array.from({ length: parameters }, (_unused, at): ImplicitMember => ({ name: `component${String(at + 1)}`, arity: 0 }))];
+function dataImplicitMembers(parameters: number, dataObject: boolean): readonly ImplicitMember[] {
+  const generated: readonly ImplicitMember[] = [
+    { name: "equals", arity: 1, generated: true, ...(dataObject ? {} : { replaceable: true as const }) },
+    { name: "hashCode", arity: 0, generated: true, ...(dataObject ? {} : { replaceable: true as const }) },
+    { name: "toString", arity: 0, generated: true, replaceable: true },
+  ];
+  if (dataObject) return generated;
+  return [{ name: "copy", arity: -1 }, ...Array.from({ length: parameters }, (_unused, at): ImplicitMember => ({ name: `component${String(at + 1)}`, arity: 0 })), ...generated];
 }
 
 /** Most children of a `type_parameters` node that are read. */
@@ -155,7 +182,7 @@ const MAX_TYPE_PARAMETER_CHILDREN = 64;
 /** True when the declaration has more type parameters than are read: a name past the cap may be a type parameter, which shadows a classifier of that name. */
 function typeParametersCut(node: TreeNodeLike): boolean {
   const list = kidOfType(node, ["type_parameters"], 8);
-  return list !== undefined && list.childCount > MAX_TYPE_PARAMETER_CHILDREN;
+  return list !== undefined && kids(list, MAX_TYPE_PARAMETER_CHILDREN + 1).length > MAX_TYPE_PARAMETER_CHILDREN;
 }
 
 /** The names of the type parameters of a function (`fun <T> T.f()`). */
@@ -336,15 +363,16 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const primary = kidOfType(node, ["primary_constructor"], 12);
   const parameters = readParameters(primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4));
   const body = kidOfType(node, ["class_body", "enum_class_body"], 16);
-  if (parameters.cut === true || typeParametersCut(node) || (body !== undefined && body.childCount > MAX_CHILDREN)) state.cut = true;
-  const members = body === undefined ? [] : kids(body, MAX_CHILDREN);
+  const bodyKids = body === undefined ? [] : kids(body, MAX_CHILDREN + 1);
+  if (parameters.cut === true || typeParametersCut(node) || bodyKids.length > MAX_CHILDREN) state.cut = true;
+  const members = bodyKids.slice(0, MAX_CHILDREN);
   const hasSecondary = members.some((member) => member.type === "secondary_constructor");
   const hasProperty = members.some((member) => member.type === "property_declaration");
   const hasConstructor = keyword === "class" && (primary !== undefined || (!hasSecondary && hasProperty));
   const span = spanOf(node);
   const { access, inner, enumClass, dataClass, annotationClass } = modifiersOf(node);
-  const implicitMembers = enumClass ? ENUM_IMPLICIT_MEMBERS : dataClass ? dataImplicitMembers(parameters.entries.length) : undefined;
   const singleton = keyword === "object" || keyword === "companion";
+  const implicitMembers = enumClass ? ENUM_IMPLICIT_MEMBERS : dataClass ? dataImplicitMembers(parameters.entries.length, singleton) : undefined;
   const outerScope = local ? outerScopeOf(state) : state.contextual[state.contextual.length - 1] === depth ? ("receiver" as const) : undefined;
   recordConstructorProperties(state, qualified, primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4));
   const scope: TypeScope = {
@@ -438,7 +466,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     return;
   }
   const receiver = receiverOf(node, nameNode);
-  const { access } = modifiersOf(node);
+  const { access, final } = modifiersOf(node);
   // A member extension is a symbol of its own: it has an extension receiver that comes before the dispatch receiver (Kotlin specification,
   // Overload resolution, Receivers), so it is not an overload of a member or of a member extension on another type that has the same name; its
   // qualified name has a separator that no member name can contain (`EXTENSION_SEPARATOR`).
@@ -460,6 +488,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
       typeParameters: typeParameterNames(node).size,
       ...typeVariablesOf(node),
       ...(parameters.variadic ? { variadic: true } : {}),
+      ...(final ? { isFinal: true as const } : {}),
       ...optionalAccess(access),
       ...(receiver === undefined ? {} : { receiver, ...(universalReceiver(state, node, receiver) ? { receiverAny: true as const } : {}) }),
     },
@@ -521,7 +550,7 @@ export function enterSecondaryConstructor(state: KotlinState, node: TreeNodeLike
 function constructedType(declaration: TreeNodeLike): string | undefined {
   for (const part of kids(declaration, 12)) {
     if (part.type !== "call_expression") continue;
-    const callee = part.child(0);
+    const callee = nthChild(part, 0);
     if (callee?.type === "identifier" && looksLikeType(callee.text)) return nameOf(callee);
   }
   return undefined;

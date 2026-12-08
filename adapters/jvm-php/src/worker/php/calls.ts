@@ -55,10 +55,14 @@ function variableType(state: PhpState, name: string): string | undefined {
   return undefined;
 }
 
-/** Text of a short expression for `CallSite.text`; long ones (call chains) are not read at all. */
+/** Most source characters of an expression that are read to find out whether its code is short: the comments and the white space inside it count, the code is what is measured. */
+const MAX_RECEIVER_SOURCE = MAX_RECEIVER_TEXT * 8;
+
+/** Text of a short expression for `CallSite.text`; long ones (call chains) are not read at all. The length is the one of the code: a comment inside the expression is an extra and does not make it long. */
 function shortText(node: TreeNodeLike): string {
-  if (node.endIndex - node.startIndex > MAX_RECEIVER_TEXT) return "(expression)";
-  return compact(node.text);
+  if (node.endIndex - node.startIndex > MAX_RECEIVER_SOURCE) return "(expression)";
+  const text = compact(node.text);
+  return text.length > MAX_RECEIVER_TEXT ? "(expression)" : text;
 }
 
 interface Pending {
@@ -184,7 +188,7 @@ function enterScopedCall(state: PhpState, caller: string, cursor: TreeCursorLike
   if (args.placeholder) return;
   const arity = args.spread ? -1 : args.count;
   const method = boundedName(name.text);
-  const text = scope.endIndex - scope.startIndex > MAX_RECEIVER_TEXT ? `(expression)::${method}` : `${compact(scope.text)}::${method}`;
+  const text = `${shortText(scope)}::${method}`;
   let receiver: CallReceiver = { kind: "unknown" };
   if (scope.type === "relative_scope") {
     const word = scope.text.toLowerCase();
@@ -205,7 +209,7 @@ function enterConstruct(state: PhpState, caller: string, cursor: TreeCursorLike)
   const args = readArguments(cursor, false);
   const target = { value: undefined as TreeNodeLike | undefined, other: false };
   eachChild(cursor, (child) => {
-    if (!child.nodeIsNamed || child.nodeType === "arguments" || child.nodeType === "attribute_list") return;
+    if (!child.nodeIsNamed || child.nodeType === "arguments" || child.nodeType === "attribute_list" || child.nodeType === "comment") return;
     if (target.value === undefined && !target.other) {
       if (NAME_TYPES.has(child.nodeType)) target.value = child.currentNode;
       else target.other = true;

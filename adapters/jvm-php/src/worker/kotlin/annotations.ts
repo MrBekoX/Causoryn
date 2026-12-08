@@ -4,6 +4,8 @@
  * or any other expression is read as `dynamic`, never guessed.
  */
 import type { AnnotationItem, RouteAnnotation } from "../java/spring-routes.js";
+import { nthChild } from "../extras.js";
+import { compactCode } from "../names.js";
 import type { TreeNodeLike } from "../types.js";
 import { dottedText, endLine, kidOfType, kids, startLine } from "./shapes.js";
 
@@ -80,7 +82,7 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
     case "identifier":
     case "navigation_expression": {
       if (node.endIndex - node.startIndex > MAX_NAME_SOURCE) return DYNAMIC;
-      const text =node.type === "identifier" ? node.text : node.text.replace(/\s+/gu, "");
+      const text = node.type === "identifier" ? node.text : compactCode(node.text, "kotlin");
       return text.length > 128 ? DYNAMIC : [{ kind: "name", value: text }];
     }
     case "collection_literal": {
@@ -88,7 +90,7 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
       return kids(node, MAX_ARGUMENTS).flatMap((child) => (child.isNamed ? itemsOf(child, depth + 1) : []));
     }
     case "call_expression": {
-      const callee = node.child(0);
+      const callee = nthChild(node, 0);
       const args = kidOfType(node, ["value_arguments"], 4);
       if (depth > 1 || callee === null || callee.type !== "identifier" || !COLLECTION_CALLS.has(callee.text) || args === undefined) return DYNAMIC;
       return kids(args, MAX_ARGUMENTS).flatMap((argument) => {

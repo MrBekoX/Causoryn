@@ -54,6 +54,13 @@ export interface ImplicitMember {
   readonly replaceable?: true;
   /** The parameter types, when a declaration with the same ones overrides the member. */
   readonly parameters?: readonly string[];
+  /**
+   * True for a member that the language generates in the type itself (the `equals`, `hashCode` and `toString` of a Kotlin data class and data object; Kotlin specification,
+   * Declarations, Data class declaration). The generated function overrides an open or abstract function of a supertype that has the same signature, so a call finds the generated
+   * member and not the supertype's declaration. It is not generated when the body of the type declares it (`replaceable`: only the data class and the `toString` of a data object
+   * allow that) or when a supertype provides a `final` one with the same signature.
+   */
+  readonly generated?: true;
 }
 
 /** A type variable of a Java declaration: its name and the leftmost bound as written, without type arguments (`""` when it has none; the erasure is then `Object`). */
@@ -92,6 +99,8 @@ export interface SymbolDecl {
   readonly access?: AccessLevel;
   /** True for a Java method declared `static` (a static method of an interface is not inherited) and for a PHP `static` method (which has no `$this`). */
   readonly isStatic?: true;
+  /** Kotlin: true for a function declared `final`; a data class does not generate a member that a supertype provides as final (Kotlin specification, Declarations, Data class declaration). */
+  readonly isFinal?: true;
   /**
    * PHP only: true for an abstract class, and for a method that has no body (an abstract method, a method of an interface). The method
    * cannot be called with `::` (Zend `zend_std_get_static_method` throws `Cannot call abstract method`), and the class cannot be instantiated

@@ -52,31 +52,30 @@
  * make the parser produce an ERROR subtree. Such a file is analyzed from the parts that parsed and
  * gets a warning.
  */
-import { boundedName, digest12 } from "../names.js";
+import { codeKids, isExtraType, MAX_SCAN } from "../extras.js";
+import { boundedName, compactCode, digest12 } from "../names.js";
 import type { TreeNodeLike } from "../types.js";
 
 /** Most children of one node that are inspected by index (`child(i)` is linear in `i`). */
 export const MAX_CHILDREN = 512;
 
-const COMMENT_TYPES: ReadonlySet<string> = new Set(["line_comment", "block_comment"]);
-
-/** The non-comment children of `node`, at most `limit` of them inspected. */
+/**
+ * The non-comment children of `node`, at most `limit` of them. Comments are extras (see `extras.ts`): they stand between any two tokens and are not counted against `limit`,
+ * so a comment never pushes a child out of the read. At most `limit + MAX_SCAN` children are read, so a node with a flood of comments costs a bounded scan.
+ */
 export function kids(node: TreeNodeLike, limit: number = MAX_CHILDREN): TreeNodeLike[] {
-  const out: TreeNodeLike[] = [];
-  const count = Math.min(node.childCount, limit);
-  for (let index = 0; index < count; index += 1) {
-    const child = node.child(index);
-    if (child !== null && !COMMENT_TYPES.has(child.type)) out.push(child);
-  }
-  return out;
+  return codeKids(node, limit);
 }
 
-/** The first child of one of the given types. */
+/** The first non-comment child of one of the given types, among the first `limit` non-comment children. */
 export function kidOfType(node: TreeNodeLike, types: readonly string[], limit: number = 16): TreeNodeLike | undefined {
-  const count = Math.min(node.childCount, limit);
-  for (let index = 0; index < count; index += 1) {
+  const count = Math.min(node.childCount, limit + MAX_SCAN);
+  let seen = 0;
+  for (let index = 0; index < count && seen < limit; index += 1) {
     const child = node.child(index);
-    if (child !== null && types.includes(child.type)) return child;
+    if (child === null || isExtraType(child.type)) continue;
+    if (types.includes(child.type)) return child;
+    seen += 1;
   }
   return undefined;
 }
@@ -135,6 +134,9 @@ export const UNREADABLE_RECEIVER = "unreadable#";
 /** The wrapper types that are followed to a receiver type, and how far. */
 const RECEIVER_WRAPPER_HOPS = 8;
 
+/** Most source characters of a receiver type that are read for the digest of an unreadable one (see `receiverNameOf`). */
+const MAX_DIGEST_SOURCE = 1_024;
+
 /**
  * What an extension receiver type stands for, as the text that the declaration keeps: the class it names, `kotlin.Function` for a function type (found by following the
  * wrappers to their end), and otherwise a receiver that is not read (more wrappers than are followed, or a type the reader does not know): it may be any type, never a library
@@ -149,7 +151,10 @@ export function receiverNameOf(node: TreeNodeLike): string {
     if (current.type !== "nullable_type" && current.type !== "parenthesized_type" && current.type !== "non_nullable_type") break;
     current = kidOfType(current, [...TYPE_WRAPPERS, "function_type"]);
   }
-  return `${UNREADABLE_RECEIVER}${digest12(node.text)}`;
+  // A type of many characters is digested as written: reading it token by token costs its length for a name that only tells one unreadable receiver from another, and two spellings of one
+  // very long type may then be two names, which is no more than an unreadable receiver is.
+  const written = node.endIndex - node.startIndex > MAX_DIGEST_SOURCE ? node.text : compactCode(node.text, "kotlin");
+  return `${UNREADABLE_RECEIVER}${digest12(written)}`;
 }
 
 /** Most nesting of type arguments that is read into a parameter type; deeper types are unreadable. */

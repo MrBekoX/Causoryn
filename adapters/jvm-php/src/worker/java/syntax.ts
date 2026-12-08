@@ -4,6 +4,8 @@
  * that may have thousands of them by index (`namedChild(i)` costs `i`), so a very wide node costs one
  * pass, not a quadratic one.
  */
+import { codeKids } from "../extras.js";
+import { withoutComments } from "../names.js";
 import type { SourceSpan, TreeCursorLike, TreeNodeLike } from "../types.js";
 
 /** Node types of comments; they carry no facts. */
@@ -19,10 +21,10 @@ export function spanOf(node: TreeNodeLike): SourceSpan {
   return { startLine: node.startPosition.row + 1, endLine: node.endPosition.row + 1 };
 }
 
-/** The text of a node when it is short enough to be a name, without whitespace; otherwise `undefined`. */
+/** The text of a node when it is short enough to be a name, without whitespace and comments (a comment is an extra that may stand between any two tokens); otherwise `undefined`. */
 export function compactText(node: TreeNodeLike): string | undefined {
   if (node.endIndex - node.startIndex > MAX_NAME_SOURCE) return undefined;
-  return node.text.replace(/\s+/gu, "");
+  return withoutComments(node.text, "java").replace(/\s+/gu, "");
 }
 
 /** Removes balanced `<...>` type arguments from a compact type name (`Map.Entry<K,V>` -> `Map.Entry`). */
@@ -90,13 +92,7 @@ export function typeNameOf(node: TreeNodeLike | null): string | undefined {
 }
 
 function firstTypeChild(node: TreeNodeLike): TreeNodeLike | null {
-  const limit = Math.min(node.childCount, 12);
-  for (let index = 0; index < limit; index += 1) {
-    const child = node.child(index);
-    if (child === null || !child.isNamed) continue;
-    if (child.type !== "annotation" && child.type !== "marker_annotation" && child.type !== "type_arguments") return child;
-  }
-  return null;
+  return codeKids(node, 12).find((child) => child.isNamed && child.type !== "annotation" && child.type !== "marker_annotation" && child.type !== "type_arguments") ?? null;
 }
 
 /**
