@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: a top-level test function outside any class is not a test.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (IsTestMethod, IsTestFactoryMethod, IsTestTemplateMethod, IsTestClassWithTests, IsInnerClass, IsNestedTestClass) and junit-platform-commons ReflectionUtils (findMethods, isNotPrivate/isNotStatic); Kotlin 2.5.0 kotlin-test-junit5 (kotlin.test.Test is a typealias of org.junit.jupiter.api.Test)",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5, kotlinc 2.5.0",
+  "model": "positive",
+  "tests": [
+    "p.Other :: inClass"
+  ]
+}

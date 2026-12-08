@@ -1,0 +1,9 @@
+{
+  "rule": "A class-level @Test with a method-level @Test(enabled = false).",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, IAnnotationFinder), org/testng/internal/MethodHelper",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.MixTest :: a"
+  ]
+}

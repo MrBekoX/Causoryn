@@ -1,0 +1,16 @@
+{
+  "rule": "DescribeSpec: describe / it, nested describe and context.",
+  "source": "Kotest 6.2.7 kotest-framework-engine-jvm, io/kotest/core/spec/style (spec style classes and scopes)",
+  "oracle": "Kotest 6.2.7 and 5.9.1, kotlinc 2.5.0",
+  "model": "positive",
+  "tests": [
+    "p.S :: calc > adds",
+    "p.S :: calc > ctx > in ctx",
+    "p.S :: calc > nested > deep"
+  ],
+  "display": {
+    "p.S :: calc > adds": "calc > It: adds",
+    "p.S :: calc > ctx > in ctx": "calc > ctx > It: in ctx",
+    "p.S :: calc > nested > deep": "calc > nested > It: deep"
+  }
+}

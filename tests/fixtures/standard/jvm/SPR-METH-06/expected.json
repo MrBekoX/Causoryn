@@ -1,0 +1,11 @@
+{
+  "rule": "HEAD, OPTIONS and TRACE can be mapped with @RequestMapping(method=...).",
+  "source": "Spring Framework 7.1.0 spring-web GetMapping.java:52 (@RequestMapping(method = RequestMethod.GET) as meta-annotation), RequestMapping.java:103 and :123 (@AliasFor path/value)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "HEAD /h -> p.A.h",
+    "OPTIONS /o -> p.A.o",
+    "TRACE /t -> p.A.t"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "rule": "Java EE / JAX-RS 2.1 (javax.ws.rs, Jersey 2.47): sub-resource locator.",
+  "source": "Jakarta RESTful Web Services 4.0.0 jakarta.ws.rs-api GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS (each meta-annotated @HttpMethod); Jersey 4.0.3 IntrospectionModeller.java:318 (methods with meta-annotation HttpMethod and no @Path), :346 (with @Path: child resource), :372 (no HttpMethod, with @Path: sub-resource locator)",
+  "oracle": "Jersey 2.47 with javax.ws.rs (jakarta.ws.rs-api 2.1.6)",
+  "model": "outside",
+  "routes": [
+    "GET /r/sub/z -> p.S.z"
+  ]
+}

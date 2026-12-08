@@ -1,0 +1,9 @@
+{
+  "rule": "Fully qualified annotation name.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, IAnnotationFinder), org/testng/internal/MethodHelper",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.QTest :: t"
+  ]
+}

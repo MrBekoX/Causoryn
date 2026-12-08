@@ -1,0 +1,9 @@
+{
+  "rule": "A class pattern ending in `/**` merges with a method path: '/a/**' + '/b' => '/a/b'.",
+  "source": "Spring Framework 7.1.0 spring-web org/springframework/web/util/pattern/PathPattern.java:399 combine() Javadoc (:366-398) and PathPatternParser",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/b -> p.A.b"
+  ]
+}

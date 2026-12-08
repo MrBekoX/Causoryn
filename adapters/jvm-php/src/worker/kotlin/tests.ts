@@ -7,7 +7,8 @@
  * test is named `Suite > name`. A builder only counts when the class reaches a spec supertype, which
  * the shared resolvers check through the request.
  */
-import type { TestDecl, TreeNodeLike } from "../types.js";
+import { discovers } from "../common/test-annotations.js";
+import type { SymbolDecl, TestDecl, TreeNodeLike } from "../types.js";
 import type { AnnotationInfo } from "./annotations.js";
 import { literalText } from "./annotations.js";
 import { explicitImport, importedFrom, isQualified, lastSegment } from "./imports.js";
@@ -101,18 +102,23 @@ export function annotationTest(
   state: KotlinState,
   type: TypeScope,
   annotations: readonly AnnotationInfo[],
-  fn: { readonly qualified: string; readonly name: string; readonly span: { readonly startLine: number; readonly endLine: number } },
+  fn: { readonly qualified: string; readonly name: string; readonly span: { readonly startLine: number; readonly endLine: number }; readonly symbol: SymbolDecl },
 ): TestDecl | undefined {
   for (const annotation of annotations) {
     const found = classifyAnnotation(state, type, annotation);
     if (found === undefined) continue;
+    // The rules of the framework (see `discovers`): a method it does not run is no test; a return type that the outline cannot read (an expression body without a declared type) leaves the
+    // question open, so the test is kept as a guess. A guess by simple name says nothing about the framework, so it keeps no rule.
+    const rule = found.classification === "heuristic" || found.spec ? true : discovers(found.framework, lastSegment(annotation.name), fn.symbol, false);
+    if (rule === false) return undefined;
     return {
       qualifiedName: fn.qualified,
       name: fn.name,
       parent: type.qualified,
       span: fn.span,
       framework: found.framework,
-      classification: found.classification,
+      classification: rule === "unknown" ? "heuristic" : found.classification,
+      ...(type.keyword === "interface" ? { abstractOwner: "interface" as const } : type.abstract ? { abstractOwner: "class" as const } : {}),
       ...(found.head === undefined ? {} : { qualifiedHead: found.head }),
       replaces: true,
       ...(found.spec ? { requiresBase: { owner: type.qualified, baseNames: SPEC_BASE_NAMES } } : {}),
@@ -242,35 +248,56 @@ function specClassification(state: KotlinState, type: TypeScope): "verified" | "
 export interface Builder {
   readonly label: string;
   readonly container: boolean;
+  /** A disabled container (`xdescribe`, `xcontext`): registered as one leaf whose body registers nothing. */
+  readonly closed?: boolean;
 }
 
 function stringOf(node: TreeNodeLike | undefined): string | undefined {
   return node === undefined || node.type !== "string_literal" ? undefined : literalText(node);
 }
 
-/** Builder name and label of `name("label")` from the inner call of a trailing-lambda call. */
+/** The label of the first argument of `args` when it is a string literal (`name("label")`); a named first argument has none. */
+function firstLabel(args: TreeNodeLike): string | undefined {
+  const first = kids(args, 4).find((part) => part.type === "value_argument");
+  if (first === undefined) return undefined;
+  const parts = kids(first, 4);
+  return parts.some((part) => part.type === "=") ? undefined : stringOf(parts.find((part) => part.isNamed));
+}
+
+/** Builder of the call `name("label")` (the callee and its argument list). */
+function builderOfCall(call: TreeNodeLike): Builder | undefined {
+  const parts = kids(call, 6);
+  const callee = parts[0];
+  const args = parts.find((part) => part.type === "value_arguments");
+  if (callee?.type !== "identifier" || args === undefined) return undefined;
+  const label = firstLabel(args);
+  if (label === undefined) return undefined;
+  const name = callee.text.replace(/^`|`$/gu, "");
+  if (name.startsWith("x") && CONTAINERS.has(name)) return { label, container: false, closed: true };
+  if (CONTAINERS.has(name)) return { label, container: true };
+  if (LEAVES.has(name)) return { label, container: false };
+  return undefined;
+}
+
+/**
+ * Builder from the inner call of a trailing-lambda call: `name("label") { }`, and the forms that configure a test:
+ * `"label".config(...) { }` and `leaf("label").config(...) { }` (a test with its own settings, whose label is the one of the
+ * string or of the leaf builder).
+ */
 export function builderFromInner(inner: TreeNodeLike): Builder | undefined {
   const parts = kids(inner, 6);
   const callee = parts[0];
-  const args = parts.find((part) => part.type === "value_arguments");
-  if (callee === undefined || args === undefined) return undefined;
-  const first = kids(args, 4).find((part) => part.type === "value_argument");
-  const label = stringOf(first === undefined ? undefined : kids(first, 4).find((part) => part.isNamed));
-  if (label === undefined) return undefined;
-  if (callee.type === "identifier") {
-    const name = callee.text.replace(/^`|`$/gu, "");
-    if (CONTAINERS.has(name)) return { label, container: true };
-    if (LEAVES.has(name)) return { label, container: false };
-    return undefined;
-  }
-  // `"name".config(...) { }` keeps the string as the test name.
-  if (callee.type === "navigation_expression") {
-    const receiver = kids(callee, 4)[0];
-    const member = kids(callee, 4).filter((part) => part.type === "identifier").pop();
+  if (callee?.type === "navigation_expression") {
+    const members = kids(callee, 4);
+    const receiver = members[0];
+    const member = members.filter((part) => part.type === "identifier").pop();
+    if (receiver === undefined || member?.text !== "config") return undefined;
     const text = stringOf(receiver);
-    if (text !== undefined && member?.text === "config") return { label: text, container: false };
+    if (text !== undefined) return { label: text, container: false };
+    const leaf = receiver.type === "call_expression" ? builderOfCall(receiver) : undefined;
+    return leaf === undefined || leaf.container ? undefined : leaf;
   }
-  return undefined;
+  return builderOfCall(inner);
 }
 
 /** The label of a string-keyed builder written `"name" { }`. */
@@ -279,20 +306,23 @@ export function builderFromString(callee: TreeNodeLike): Builder | undefined {
   return label === undefined ? undefined : { label, container: false };
 }
 
-/** Builder of the infix forms: FreeSpec `"x" - { }` (binary) and WordSpec `"x" should { }` (infix). */
+/**
+ * Builder of the infix forms: FreeSpec `"x" - { }` (a binary expression) and WordSpec `"x" should { }` (an infix call). The label is
+ * the string as written: the word is part of the display name of the test, not of its path.
+ */
 export function builderFromInfix(node: TreeNodeLike): { readonly builder: Builder; readonly lambda: TreeNodeLike } | undefined {
   const parts = kids(node, 8).filter((part) => part.isNamed);
   if (node.type === "binary_expression") {
     const left = parts[0];
-    const right = parts[1];
-    if (node.childForFieldName("operator")?.type !== "-" || right?.type !== "lambda_literal") return undefined;
+    const right = parts[parts.length - 1];
+    if (node.childForFieldName("operator")?.type !== "-" || left === undefined || right?.type !== "lambda_literal" || parts.length !== 2) return undefined;
     const label = stringOf(left);
     return label === undefined ? undefined : { builder: { label, container: true }, lambda: right };
   }
   const [left, word, lambda] = parts;
-  if (left === undefined || word?.type !== "identifier" || lambda?.type !== "lambda_literal" || !INFIX_CONTAINERS.has(word.text)) return undefined;
+  if (parts.length !== 3 || left === undefined || word?.type !== "identifier" || lambda?.type !== "lambda_literal" || !INFIX_CONTAINERS.has(word.text)) return undefined;
   const label = stringOf(left);
-  return label === undefined ? undefined : { builder: { label: `${label} ${word.text.toLowerCase()}`, container: true }, lambda };
+  return label === undefined ? undefined : { builder: { label, container: true }, lambda };
 }
 
 /**
@@ -319,13 +349,21 @@ export function recordBuilder(state: KotlinState, builder: Builder, lambda: Tree
     framework: "kotest",
     classification: specClassification(state, type),
     replaces: false,
+    ...(type.keyword === "interface" ? { abstractOwner: "interface" as const } : type.abstract ? { abstractOwner: "class" as const } : {}),
     requiresBase: { owner: type.qualified, baseNames: SPEC_BASE_NAMES },
   });
-  state.pendingLambdas.set(lambda.startIndex, { kind: "test", caller: qualified, suite: path, body: qualified });
+  state.pendingLambdas.set(lambda.startIndex, { kind: "test", caller: qualified, suite: path, body: qualified, ...(builder.closed === true ? { closed: true } : {}) });
   return true;
 }
 
 /** The `lambda_literal` inside an `annotated_lambda` (or the node itself when it is one). */
 export function lambdaOf(node: TreeNodeLike): TreeNodeLike | undefined {
   return node.type === "lambda_literal" ? node : kidOfType(node, ["lambda_literal"], 4);
+}
+
+/** Registers the builder an infix or binary expression is (`"x" - { }`, `"x" should { }`), when the walk is in a spec body. */
+export function handleInfix(state: KotlinState, node: TreeNodeLike): void {
+  if (state.suite === undefined) return;
+  const found = builderFromInfix(node);
+  if (found !== undefined) recordBuilder(state, found.builder, found.lambda, node);
 }

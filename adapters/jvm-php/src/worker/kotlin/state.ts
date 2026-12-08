@@ -8,7 +8,6 @@
  * a call site keeps one frame reference instead of a copy of the scope chain.
  */
 import { CyclomaticCounter } from "../common/complexity.js";
-import type { SpringTypeContext } from "../java/spring-routes.js";
 import type {
   CallReceiver,
   CallSite,
@@ -16,6 +15,7 @@ import type {
   ImportDecl,
   ExtensionPropertyDecl,
   PropertyDecl,
+  RouteCall,
   RouteDecl,
   SourceFile,
   SymbolDecl,
@@ -50,10 +50,10 @@ export interface TypeScope {
   readonly topLevel: boolean;
   /** Supertypes as written (generic arguments removed). */
   readonly superNames: readonly string[];
+  /** True for an `abstract` or `sealed` class. */
+  readonly abstract: boolean;
   /** True when the class has secondary constructors but no primary one. */
   readonly secondaryOnly: boolean;
-  /** Spring controller context; absent for other types. */
-  readonly spring: SpringTypeContext | undefined;
   /** The names of the type parameters of the type: in scope in its body, where they shadow a classifier of the same name. */
   readonly typeParameters: ReadonlySet<string>;
   /** Qualified name of the constructor symbol (types with the `class` keyword). */
@@ -67,6 +67,8 @@ export interface RouteScope {
   /** True inside a `route` block that was skipped: nothing below it can be given a path. */
   readonly blocked: boolean;
   readonly classification: "verified" | "heuristic";
+  /** The name of the `Route` extension function the block is in: its routes and calls are relative to the place the function is called from. */
+  readonly via?: string;
 }
 
 export type FrameKind = "type" | "member" | "scope" | "anonymous" | "suppressed" | "suite" | "test";
@@ -121,6 +123,8 @@ export interface FrameSpec {
   /** Qualified name of the symbol that owns the calls of this frame (`member` and `test`). */
   readonly caller?: string;
   readonly suite?: readonly string[];
+  /** True for the body of a disabled container: it registers no builders. */
+  readonly closed?: boolean;
   readonly route?: RouteScope;
   /** Complexity counter body this frame enters. */
   readonly body?: string;
@@ -157,6 +161,8 @@ export interface PendingLambda {
   readonly kind: "suite" | "test" | "route";
   readonly caller?: string;
   readonly suite?: readonly string[];
+  /** True for the body of a disabled container: it registers no builders. */
+  readonly closed?: boolean;
   readonly route?: RouteScope;
   /** Complexity counter body of a test lambda. */
   readonly body?: string;
@@ -181,6 +187,8 @@ export class KotlinState {
   readonly extensionProperties: ExtensionPropertyDecl[] = [];
   readonly tests: TestDecl[] = [];
   readonly routes: RouteDecl[] = [];
+  /** The calls in routing blocks that may call a `Route` extension function. */
+  readonly routeCalls: RouteCall[] = [];
   readonly warnings: string[] = [];
   /** True when a bound dropped data a proof may rest on (see `OutlineFile.cut`). */
   cut = false;
@@ -296,7 +304,7 @@ export class KotlinState {
     if (spec.kind === "suppressed") owner = NO_OWNER;
     else if ((spec.kind === "member" || spec.kind === "test") && spec.caller !== undefined) owner = { kind: "symbol", name: spec.caller };
     else if (spec.kind === "type" && spec.type !== undefined) owner = { kind: "type", type: spec.type };
-    const suite = spec.kind === "suite" || spec.kind === "test" ? (spec.suite ?? []) : stops ? undefined : parent?.suite;
+    const suite = spec.closed === true ? undefined : spec.kind === "suite" || spec.kind === "test" ? (spec.suite ?? []) : stops ? undefined : parent?.suite;
     if (spec.body !== undefined) this.counter.enter(spec.body);
     this.frames.push({
       parent,

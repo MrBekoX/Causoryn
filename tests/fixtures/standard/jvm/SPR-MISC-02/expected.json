@@ -1,0 +1,9 @@
+{
+  "rule": "A private method with @GetMapping.",
+  "source": "Spring Framework 7.1.0 spring-webmvc AbstractHandlerMethodMapping.detectHandlerMethods (:270) with spring-core MethodIntrospector.selectMethods (:60, ReflectionUtils.USER_DECLARED_METHODS)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /x -> p.A.x"
+  ]
+}

@@ -1,0 +1,229 @@
+/**
+ * Tests that no annotation on the method itself declares, found from the types of the request:
+ *  - a method that carries a composed annotation (a request annotation type that is itself annotated with a test annotation, at most `MAX_META_DEPTH` levels deep): the framework runs it,
+ *    and the evidence rests on a type that was followed, so the test is `heuristic`;
+ *  - TestNG, a class that carries a class-level `@Test`: every public `void` method of the class that has no TestNG annotation of its own is a test, statics included (the test annotation
+ *    of the class is `@Inherited`): `verified` for the class that carries it, `heuristic` for the methods of a subclass that does not.
+ * Everything is computed from the symbols the readers recorded (`SymbolDecl.annotations` and the access and return flags) and the shared resolution of the names written in a file.
+ */
+import { MAX_HERITAGE_HOPS } from "../limits.js";
+import type { OutlineFile, RouteAnnotation, SymbolDecl, TestDecl } from "../types.js";
+import type { Hierarchy } from "./hierarchy.js";
+import { TESTNG_PACKAGE, discovers, resolveAnnotation, testAnnotationNamed } from "./test-annotations.js";
+import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
+
+/** A test together with the file that declares it. */
+export interface DerivedTest {
+  readonly file: OutlineFile;
+  readonly test: TestDecl;
+}
+
+/** Most levels of composed annotations that are followed (an annotation that carries an annotation that carries `@Test`). */
+const MAX_META_DEPTH = 4;
+
+interface Found {
+  readonly framework: string;
+  readonly simple: string;
+}
+
+function lastSegment(name: string): string {
+  return name.slice(name.lastIndexOf(".") + 1);
+}
+
+/** The symbols of a file grouped by the type that declares them. */
+function membersByParent(file: OutlineFile): Map<string, SymbolDecl[]> {
+  const found = new Map<string, SymbolDecl[]>();
+  for (const symbol of file.symbols) {
+    if (symbol.parent === undefined) continue;
+    const list = found.get(symbol.parent);
+    if (list === undefined) found.set(symbol.parent, [symbol]);
+    else list.push(symbol);
+  }
+  return found;
+}
+
+/** The test annotation that `annotation`, written on `entry`, names, with whether an import or a qualified name proves it. */
+function directTest(index: SymbolIndex, entry: SymbolEntry, annotation: RouteAnnotation): (Found & { readonly proven: boolean }) | undefined {
+  const target = resolveAnnotation(index, entry, annotation.name, entry.file.imports);
+  if (target.kind !== "external") return undefined;
+  const hits = target.names.map((name) => testAnnotationNamed(name)).filter((hit) => hit !== undefined);
+  // Two annotations of one name that the wildcard imports could both give: nothing proves which one is meant.
+  const first = hits[0];
+  return hits.length === 1 && first !== undefined ? { framework: first.framework, simple: first.simple, proven: true } : undefined;
+}
+
+class Derivation {
+  private readonly composed = new Map<string, Found>();
+  private readonly composedNames = new Set<string>();
+  private readonly out: DerivedTest[] = [];
+
+  constructor(
+    private readonly index: SymbolIndex,
+    private readonly hierarchy: Hierarchy,
+    private readonly shouldStop: () => boolean,
+  ) {}
+
+  run(): DerivedTest[] {
+    this.findComposed();
+    this.composedTests();
+    this.classLevelTests();
+    return this.out;
+  }
+
+  /** The annotation types of the request that stand for a test annotation: the ones annotated with one, then the ones annotated with those. */
+  private findComposed(): void {
+    const types: SymbolEntry[] = [];
+    for (const file of this.index.files) {
+      for (const symbol of file.symbols) {
+        if (symbol.annotationType !== true || symbol.annotations === undefined) continue;
+        const entry = this.index.entryOf(file.path, symbol.qualifiedName);
+        if (entry !== undefined) types.push(entry);
+      }
+    }
+    for (let round = 0; round < MAX_META_DEPTH && types.length > 0; round += 1) {
+      let changed = false;
+      for (const entry of types) {
+        const key = entryKey(entry);
+        if (this.composed.has(key)) continue;
+        if (!this.index.budget.charge()) return;
+        for (const annotation of entry.symbol.annotations ?? []) {
+          const direct = directTest(this.index, entry, annotation);
+          let found: Found | undefined = direct;
+          if (found === undefined) {
+            const target = resolveAnnotation(this.index, entry, annotation.name, entry.file.imports);
+            if (target.kind === "declared") found = this.composed.get(entryKey(target.entry));
+          }
+          if (found === undefined) continue;
+          this.composed.set(key, found);
+          this.composedNames.add(entry.symbol.name);
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return;
+    }
+  }
+
+  /** The framework of the composed annotation `annotation` written on `entry`, when it is one. */
+  private composedFor(entry: SymbolEntry, annotation: RouteAnnotation): Found | undefined {
+    if (!this.composedNames.has(lastSegment(annotation.name))) return undefined;
+    const target = resolveAnnotation(this.index, entry, annotation.name, entry.file.imports);
+    return target.kind === "declared" ? this.composed.get(entryKey(target.entry)) : undefined;
+  }
+
+  private add(file: OutlineFile, symbol: SymbolDecl, found: Found, classification: "verified" | "heuristic", head?: string): void {
+    const owner = symbol.parent === undefined ? undefined : this.index.entryOf(file.path, symbol.parent)?.symbol;
+    const abstractOwner = owner?.abstractType === true ? "class" : owner?.kind === "Interface" ? "interface" : undefined;
+    this.out.push({
+      file,
+      test: {
+        qualifiedName: symbol.qualifiedName,
+        name: symbol.name,
+        ...(symbol.parent === undefined ? {} : { parent: symbol.parent }),
+        span: symbol.span,
+        framework: found.framework,
+        classification,
+        ...(head === undefined || classification !== "verified" ? {} : { qualifiedHead: head }),
+        replaces: true,
+        ...(abstractOwner === undefined ? {} : { abstractOwner }),
+        ...(symbol.cyclomatic === undefined ? {} : { cyclomatic: symbol.cyclomatic }),
+      },
+    });
+  }
+
+  /** The methods that carry a composed test annotation. */
+  private composedTests(): void {
+    if (this.composed.size === 0) return;
+    for (const file of this.index.files) {
+      this.index.budget.charge(file.symbols.length);
+      if (this.shouldStop()) return;
+      const declared = new Set(file.tests.map((test) => test.qualifiedName));
+      const done = new Set<string>();
+      for (const symbol of file.symbols) {
+        if (symbol.kind !== "Method" || symbol.annotations === undefined || symbol.isConstructor === true || declared.has(symbol.qualifiedName) || done.has(symbol.qualifiedName)) continue;
+        const entry = this.index.entryOf(file.path, symbol.qualifiedName);
+        if (entry === undefined) continue;
+        for (const annotation of symbol.annotations) {
+          const found = this.composedFor(entry, annotation);
+          if (found === undefined) continue;
+          if (discovers(found.framework, found.simple, symbol, false) !== false) {
+            done.add(symbol.qualifiedName);
+            this.add(file, symbol, found, "heuristic");
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  /** True when `symbol` carries an annotation of the TestNG package (`@Test` itself, `@BeforeMethod`, `@DataProvider`, ...). */
+  private hasTestngAnnotation(entry: SymbolEntry): boolean {
+    return (entry.symbol.annotations ?? []).some((annotation) => {
+      const target = resolveAnnotation(this.index, entry, annotation.name, entry.file.imports);
+      return target.kind === "external" && target.names.some((name) => name.startsWith(`${TESTNG_PACKAGE}.`));
+    });
+  }
+
+  /** The class-level `@Test` of TestNG on a type: the annotation, and the first segment of its name when it is written qualified. */
+  private classLevel(entry: SymbolEntry): { readonly head?: string } | undefined {
+    for (const annotation of entry.symbol.annotations ?? []) {
+      if (lastSegment(annotation.name) !== "Test") continue;
+      const direct = directTest(this.index, entry, annotation);
+      if (direct?.framework !== "testng") continue;
+      return annotation.name.includes(".") ? { head: annotation.name.slice(0, annotation.name.indexOf(".")) } : {};
+    }
+    return undefined;
+  }
+
+  /** The tests a class-level `@Test` makes of the methods of the class `type` (see the header). */
+  private classMethods(file: OutlineFile, type: SymbolDecl, members: readonly SymbolDecl[], declared: ReadonlySet<string>, classification: "verified" | "heuristic", head?: string): void {
+    const done = new Set<string>();
+    for (const symbol of members) {
+      if (symbol.kind !== "Method" || symbol.isConstructor === true || symbol.access !== undefined || symbol.voidReturn !== true || symbol.bodiless === true) continue;
+      if (declared.has(symbol.qualifiedName) || done.has(symbol.qualifiedName) || symbol.parent !== type.qualifiedName) continue;
+      const entry = this.index.entryOf(file.path, symbol.qualifiedName);
+      if (entry === undefined || this.hasTestngAnnotation(entry)) continue;
+      done.add(symbol.qualifiedName);
+      this.add(file, symbol, { framework: "testng", simple: "Test" }, classification, head);
+    }
+  }
+
+  private classLevelTests(): void {
+    const levels = new Map<string, { readonly head?: string }>();
+    for (const file of this.index.files) {
+      for (const symbol of file.symbols) {
+        if (symbol.kind !== "Class" || symbol.annotations === undefined || !symbol.annotations.some((annotation) => lastSegment(annotation.name) === "Test")) continue;
+        const entry = this.index.entryOf(file.path, symbol.qualifiedName);
+        const level = entry === undefined ? undefined : this.classLevel(entry);
+        if (entry !== undefined && level !== undefined) levels.set(entryKey(entry), level);
+      }
+    }
+    if (levels.size === 0) return;
+    for (const file of this.index.files) {
+      if (this.shouldStop()) return;
+      const declared = new Set(file.tests.map((test) => test.qualifiedName));
+      const members = membersByParent(file);
+      for (const type of file.symbols) {
+        if (type.kind !== "Class" || type.annotationType === true) continue;
+        const own = members.get(type.qualifiedName);
+        const entry = this.index.entryOf(file.path, type.qualifiedName);
+        if (own === undefined || entry === undefined) continue;
+        const level = levels.get(entryKey(entry));
+        if (level !== undefined) {
+          // An abstract class runs through its subclasses, which inherit the class-level annotation along with the methods: what they run is the guess, so the methods stay `heuristic`.
+          this.classMethods(file, type, own, declared, type.abstractType === true ? "heuristic" : "verified", level.head);
+          continue;
+        }
+        if (!this.index.budget.charge(MAX_HERITAGE_HOPS)) return;
+        if (this.hierarchy.superclassesOf(entry).some((ancestor) => levels.has(entryKey(ancestor)))) this.classMethods(file, type, own, declared, "heuristic");
+      }
+    }
+  }
+}
+
+/** The tests of the request that no annotation on the method declares (see the header). */
+export function derivedTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop: () => boolean = () => false): DerivedTest[] {
+  // The annotations are those of the JVM frameworks: a request in another language has none of these tests and pays nothing for them.
+  if (index.settings.language === "php") return [];
+  return new Derivation(index, hierarchy, shouldStop).run();
+}

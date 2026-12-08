@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: internal function of the same module.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Visibility",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Function:p.util"
+  ]
+}

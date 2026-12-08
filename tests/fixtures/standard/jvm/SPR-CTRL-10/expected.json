@@ -1,0 +1,10 @@
+{
+  "rule": "Two controllers with a method of the same name are told apart by class.",
+  "source": "Spring Framework 7.1.0 spring-webmvc, org/springframework/web/servlet/mvc/method/annotation/RequestMappingHandlerMapping.java:177 isHandler() = AnnotatedElementUtils.hasAnnotation(beanType, Controller.class) (6.2.19: same, line 299)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a -> p.A.go",
+    "GET /b -> p.B.go"
+  ]
+}

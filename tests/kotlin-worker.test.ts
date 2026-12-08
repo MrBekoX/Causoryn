@@ -49,6 +49,10 @@ describe("kotlin support registration", () => {
       "annotation-processors-and-generated-sources",
       "reflection-and-dynamic-dispatch",
       "calls-in-property-accessors-and-object-initializers",
+      "route-paths-built-from-constants-or-templates",
+      "kotest-data-driven-and-dynamic-test-names",
+      "ktor-routes-built-in-loops-and-static-content",
+      "two-members-on-one-line-of-a-class-body (the parser reports an error and the file is damaged)",
     ]);
   });
 });

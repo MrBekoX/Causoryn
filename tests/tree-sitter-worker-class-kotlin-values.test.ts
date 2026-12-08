@@ -84,8 +84,13 @@ describe("Kotlin: a value of an extension function type is a callable of an expl
     expect(capped(from(response, "Method:p.C.run"))).toBe(true);
   });
 
-  it("a call with no argument keeps the member (control: a member of no parameter is applicable)", async () => {
+  it("a call with no argument is capped when a local value of the name is in scope: Kotlin 1.9 binds the member of no parameter, Kotlin 2.5 binds the value", async () => {
     const response = await one("package p", "object Log {", "    fun d() {}", "}", "fun run(d: Log.() -> Unit) {", "    Log.d()", "}");
+    expect(from(response, "Function:p.run")).toEqual(["Function:p.run -> Method:p.Log.d [heuristic]"]);
+  });
+
+  it("a call with no argument keeps the member when no local value of the name is in scope (control)", async () => {
+    const response = await one("package p", "object Log {", "    fun d() {}", "}", "fun run(e: Log.() -> Unit) {", "    Log.d()", "}");
     expect(from(response, "Function:p.run")).toEqual(["Function:p.run -> Method:p.Log.d [verified]"]);
   });
 

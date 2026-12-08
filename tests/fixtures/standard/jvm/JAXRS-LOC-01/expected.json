@@ -1,0 +1,10 @@
+{
+  "rule": "A sub-resource locator (a method with @Path and no verb) returns a class whose verb methods are served under the locator path; the sub-resource's own class-level @Path is ignored.",
+  "source": "Jakarta RESTful Web Services 4.0.0 jakarta.ws.rs-api GET/POST/PUT/DELETE/PATCH/HEAD/OPTIONS (each meta-annotated @HttpMethod); Jersey 4.0.3 IntrospectionModeller.java:318 (methods with meta-annotation HttpMethod and no @Path), :346 (with @Path: child resource), :372 (no HttpMethod, with @Path: sub-resource locator)",
+  "oracle": "Jersey 4.0.3 with jakarta.ws.rs-api 4.0.0 and Jersey 3.1.12",
+  "model": "outside",
+  "routes": [
+    "GET /r/sub -> p.S.list",
+    "GET /r/sub/{id} -> p.S.get"
+  ]
+}

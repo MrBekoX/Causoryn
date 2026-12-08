@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: class delegation: member of the delegated interface before a top-level function.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "outside",
+  "calls": []
+}

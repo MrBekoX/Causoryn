@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: this inside an extension function.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call with an explicit receiver",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Box;double -> Method:p.Box.size"
+  ]
+}

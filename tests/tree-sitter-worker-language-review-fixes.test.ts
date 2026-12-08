@@ -89,7 +89,8 @@ describe("Kotest BehaviorSpec capitalised builders", () => {
         "",
       ].join("\n"),
     );
-    expect(names(response, "Test")).toEqual(["p.S.c > g > w > t"]);
+    // `xGiven` is disabled: one leaf whose body is closed, so nothing below it is a test (rows KST-DESC-02, KST-FUN-02).
+    expect(names(response, "Test")).toEqual(["p.S.c > g"]);
   });
 });
 

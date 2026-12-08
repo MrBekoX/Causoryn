@@ -1,0 +1,10 @@
+{
+  "rule": "@RequestMapping(method = ...) maps that verb only.",
+  "source": "Spring Framework 7.1.0 spring-web GetMapping.java:52 (@RequestMapping(method = RequestMethod.GET) as meta-annotation), RequestMapping.java:103 and :123 (@AliasFor path/value)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /x -> p.A.x",
+    "POST /y -> p.A.y"
+  ]
+}

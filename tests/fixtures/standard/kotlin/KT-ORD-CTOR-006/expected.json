@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: class and a nested class of the same simple name in another class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Class:p.Item",
+    "Method:p.Outer.make -> Class:p.Outer.Item"
+  ]
+}

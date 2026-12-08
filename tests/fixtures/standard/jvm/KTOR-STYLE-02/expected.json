@@ -1,0 +1,10 @@
+{
+  "rule": "A handler that is a function call, with comments and the trailing lambda on the next line.",
+  "source": "Ktor 3.6.2 ktor-server-core-jvm io/ktor/server/routing (RoutingBuilder.kt, Route.kt, RouteSelector.kt, RoutingPath.kt:31-33 drops empty path segments)",
+  "oracle": "Ktor 3.6.2, kotlinc 2.5.0",
+  "model": "positive",
+  "routes": [
+    "GET /h -> -",
+    "GET /multi -> -"
+  ]
+}

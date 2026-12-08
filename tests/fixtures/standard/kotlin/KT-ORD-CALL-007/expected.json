@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: operator call through a convention.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "outside",
+  "calls": [
+    "Method:p.V.plus -> Method:p.V.V"
+  ]
+}

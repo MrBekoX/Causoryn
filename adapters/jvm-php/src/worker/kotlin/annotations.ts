@@ -3,7 +3,7 @@
  * annotations in the language-neutral `RouteAnnotation` shape. A path that is a constant, a template
  * or any other expression is read as `dynamic`, never guessed.
  */
-import { UNREAD_ANNOTATION, type AnnotationItem, type RouteAnnotation } from "../java/spring-routes.js";
+import { UNREAD_ANNOTATION, type AnnotationItem, type RouteAnnotation } from "../common/annotation-evidence.js";
 import { nthChild, scanLedger } from "../extras.js";
 import { compactCode } from "../names.js";
 import type { TreeNodeLike } from "../types.js";
@@ -14,23 +14,13 @@ const MAX_ARGUMENTS = 64;
 /** Children of an argument list or a collection literal that hold that many entries: the brackets and a comma between two entries. */
 const ENTRY_CHILDREN = MAX_ARGUMENTS * 2 + 2;
 /** The arguments that a route reads: an argument past the entries that were read may be any of them. */
-const ROUTE_ARGUMENTS: readonly string[] = ["value", "path", "method"];
+const ROUTE_ARGUMENTS: readonly string[] = ["value", "path", "url", "method"];
 /** Longest name or qualified name read from an annotation argument. */
 const MAX_NAME_SOURCE = 512;
 /** Longest string literal read as a path. */
 const MAX_LITERAL_SOURCE = 1_024;
 /** Most children of a string literal that are read: the parts of a literal of at most `MAX_LITERAL_SOURCE` characters. */
 const MAX_LITERAL_PARTS = 1_024;
-
-/** Annotations whose arguments are read: the Spring mappings. */
-const MAPPING_ANNOTATIONS: ReadonlySet<string> = new Set([
-  "RequestMapping",
-  "GetMapping",
-  "PostMapping",
-  "PutMapping",
-  "DeleteMapping",
-  "PatchMapping",
-]);
 
 const COLLECTION_CALLS: ReadonlySet<string> = new Set(["arrayOf", "listOf", "setOf"]);
 const DYNAMIC: readonly AnnotationItem[] = [{ kind: "dynamic" }];
@@ -49,6 +39,16 @@ export function modifiersOf(declaration: TreeNodeLike): TreeNodeLike | undefined
   return kidOfType(declaration, ["modifiers"], 4);
 }
 
+/** One `annotation` node: its name and arguments, `"skipped"` for a use-site targeted one, `"unread"` when its name cannot be read (it may be a mapping). */
+export function readAnnotation(child: TreeNodeLike): AnnotationInfo | "skipped" | "unread" {
+  if (kidOfType(child, ["use_site_target"], 4) !== undefined) return "skipped";
+  const invocation = kidOfType(child, ["constructor_invocation"], 4);
+  const typeNode = kidOfType(invocation ?? child, ["user_type"], 4);
+  const name = typeNode === undefined ? undefined : dottedText(typeNode);
+  if (name === undefined) return "unread";
+  return { name, node: child, args: invocation === undefined ? undefined : kidOfType(invocation, ["value_arguments"], 4) };
+}
+
 /** The annotations of a declaration (use-site targeted ones such as `@field:Inject` are skipped). */
 export function annotationsOf(declaration: TreeNodeLike): AnnotationInfo[] {
   const modifiers = modifiersOf(declaration);
@@ -60,16 +60,10 @@ export function annotationsOf(declaration: TreeNodeLike): AnnotationInfo[] {
   if (unread) scanLedger.unreadScans += 1;
   for (const child of scan.kids) {
     if (child.type !== "annotation") continue;
-    if (kidOfType(child, ["use_site_target"], 4) !== undefined) continue;
-    const invocation = kidOfType(child, ["constructor_invocation"], 4);
-    const typeNode = kidOfType(invocation ?? child, ["user_type"], 4);
-    const name = typeNode === undefined ? undefined : dottedText(typeNode);
-    if (name === undefined) {
-      // An annotation whose name cannot be read is not absent: it may be a mapping.
-      unread = true;
-      continue;
-    }
-    found.push({ name, node: child, args: invocation === undefined ? undefined : kidOfType(invocation, ["value_arguments"], 4) });
+    const read = readAnnotation(child);
+    if (read === "skipped") continue;
+    if (read === "unread") unread = true;
+    else found.push(read);
   }
   // Annotations that were not read are unknown, never absent: the list ends with the marker of an unread part (see `UNREAD_ANNOTATION`).
   if (unread) found.push({ name: UNREAD_ANNOTATION, node: modifiers, args: undefined });
@@ -128,8 +122,22 @@ export function literalText(node: TreeNodeLike): string | undefined {
   return text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? decodeBody(text.slice(1, -1)) : undefined;
 }
 
+/** The value of a raw string literal (`"""..."""`): no escape means anything in it, and a `$` may start a template, so the value is unknown then. */
+function rawLiteralText(node: TreeNodeLike): string | undefined {
+  if (node.endIndex - node.startIndex > MAX_LITERAL_SOURCE) return undefined;
+  const scan = kidsScan(node, MAX_LITERAL_PARTS);
+  if (!scan.complete || scan.kids.some((child) => child.isNamed && child.type !== "string_content")) return undefined;
+  const text = node.text;
+  const body = text.length >= 6 && text.startsWith('"""') && text.endsWith('"""') ? text.slice(3, -3) : undefined;
+  return body === undefined || body.includes("$") || body.includes('"""') || /[\ud800-\udfff\u0000-\u001f\u007f]/u.test(body) ? undefined : body;
+}
+
 function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
   switch (node.type) {
+    case "multiline_string_literal": {
+      const text = rawLiteralText(node);
+      return text === undefined ? DYNAMIC : [{ kind: "string", value: text }];
+    }
     case "string_literal": {
       const text = literalText(node);
       return text === undefined ? DYNAMIC : [{ kind: "string", value: text }];
@@ -166,7 +174,6 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
 function argumentsOf(args: TreeNodeLike | undefined): Record<string, readonly AnnotationItem[]> {
   const result: Record<string, readonly AnnotationItem[]> = {};
   if (args === undefined) return result;
-  let position = 0;
   const scan = kidsScan(args, ENTRY_CHILDREN);
   for (const argument of scan.kids) {
     if (argument.type !== "value_argument") continue;
@@ -175,10 +182,10 @@ function argumentsOf(args: TreeNodeLike | undefined): Record<string, readonly An
     if (first === undefined) continue;
     if (second !== undefined && first.type === "identifier") {
       result[first.text] = itemsOf(second);
-    } else if (position === 0) {
-      result["value"] = itemsOf(first);
+    } else {
+      // The positional arguments of an annotation are the values of its vararg `value`: every one of them counts, none is dropped.
+      result["value"] = [...(result["value"] ?? []), ...itemsOf(first)];
     }
-    position += 1;
   }
   // Arguments past the ones that were read may be any of the arguments of a route: the ones not found are unknown, not absent (the route is not emitted, with a warning).
   if (!scan.complete) for (const name of ROUTE_ARGUMENTS) result[name] ??= DYNAMIC;
@@ -188,10 +195,10 @@ function argumentsOf(args: TreeNodeLike | undefined): Record<string, readonly An
 /** The annotations as route annotation data (arguments are read for the mapping annotations only). */
 export function routeAnnotations(infos: readonly AnnotationInfo[]): RouteAnnotation[] {
   return infos.map((info) => {
-    const simple = info.name.slice(info.name.lastIndexOf(".") + 1);
     return {
       name: info.name,
-      arguments: MAPPING_ANNOTATIONS.has(simple) ? argumentsOf(info.args) : {},
+      // The name may be an import alias of a mapping (`import ...GetMapping as Get`), so the arguments of every annotation are read.
+      arguments: argumentsOf(info.args),
       line: startLine(info.node),
       endLine: endLine(info.node),
     };

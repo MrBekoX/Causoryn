@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: overloaded constructor call chooses by type.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Choosing the most specific candidate",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Method:p.Box.Box"
+  ]
+}

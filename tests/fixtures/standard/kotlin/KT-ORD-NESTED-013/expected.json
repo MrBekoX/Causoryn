@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: nested class cannot call a member of the outer class: the function of the package binds.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Outer.Nested.go -> Function:p.a"
+  ]
+}

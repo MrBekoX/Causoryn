@@ -1,0 +1,14 @@
+{
+  "rule": "A concrete base class with tests and a subclass: tests are discovered for both classes.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (IsTestMethod, IsTestFactoryMethod, IsTestTemplateMethod, IsTestClassWithTests, IsInnerClass, IsNestedTestClass) and junit-platform-commons ReflectionUtils (findMethods, isNotPrivate/isNotStatic)",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5",
+  "model": "positive",
+  "tests": [
+    "p.BaseTest :: shared",
+    "p.ChildTest :: own",
+    "p.ChildTest :: shared"
+  ],
+  "declared": {
+    "p.ChildTest :: shared": "p.BaseTest"
+  }
+}

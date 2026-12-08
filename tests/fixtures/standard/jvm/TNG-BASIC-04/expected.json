@@ -1,0 +1,9 @@
+{
+  "rule": "Configuration methods (@BeforeMethod, @AfterMethod, @BeforeClass, @AfterClass, @BeforeSuite) are not tests.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, IAnnotationFinder), org/testng/internal/MethodHelper",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.CfgTest :: t"
+  ]
+}

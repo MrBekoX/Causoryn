@@ -1,0 +1,12 @@
+{
+  "rule": "DescribeSpec: `it(...).config(...) { }` is a test named by the string.",
+  "source": "Kotest 6.2.7 kotest-framework-engine-jvm, io/kotest/core/spec/style (spec style classes and scopes)",
+  "oracle": "Kotest 6.2.7 and 5.9.1, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.S :: d > cfg"
+  ],
+  "display": {
+    "p.S :: d > cfg": "d > It: cfg"
+  }
+}

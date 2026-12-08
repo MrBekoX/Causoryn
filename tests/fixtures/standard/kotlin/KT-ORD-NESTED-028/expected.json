@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: companion object calls a top-level function, not the member of the outer class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Box.Companion.build -> Function:p.make"
+  ]
+}

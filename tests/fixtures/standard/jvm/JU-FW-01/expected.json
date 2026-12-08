@@ -1,0 +1,7 @@
+{
+  "rule": "An annotation named Test from an unrelated package is not a test.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (IsTestMethod, IsTestFactoryMethod, IsTestTemplateMethod, IsTestClassWithTests, IsInnerClass, IsNestedTestClass) and junit-platform-commons ReflectionUtils (findMethods, isNotPrivate/isNotStatic)",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5",
+  "model": "negative",
+  "tests": []
+}

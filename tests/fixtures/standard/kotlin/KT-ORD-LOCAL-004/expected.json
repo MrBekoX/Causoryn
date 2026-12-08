@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: local variable of function type shadows a member.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Scopes and identifiers",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": []
+}

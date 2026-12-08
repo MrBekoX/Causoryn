@@ -335,8 +335,9 @@ function pendingCall(state: KotlinState, site: Omit<CallSite, "receiver">, raw: 
   // A declaration that a `context(...)` call precedes has implicit receivers that are not read.
   const memberScope = memberScopeOf(state, state.top) ?? (state.contextual.length > 0 ? ("receiver" as const) : undefined);
   const local = raw.kind === "ready" && raw.receiver.kind === "none" && isLocalName(state.top, site.name);
-  // A local value of an extension function type (`val d: Log.(Throwable) -> Unit`, a parameter, a lambda parameter) is called on a receiver like a local extension function (spec, Overload resolution, Call with an explicit receiver); a call with no argument is taken by a member of no parameter first.
-  const explicit = !(raw.kind === "ready" && raw.receiver.kind === "none") && (isLocalExtension(state.top, site.name) || (site.arity !== 0 && isLocalName(state.top, site.name, true)));
+  // A local value of an extension function type (`val d: Log.(Throwable) -> Unit`, a parameter, a lambda parameter) is called on a receiver like a local extension function (spec, Overload resolution, Call with an explicit receiver); a call with no argument
+  // binds the member of no parameter in Kotlin 1.9 and the local value in Kotlin 2.5, so the call is capped too (the answer depends on the compiler version).
+  const explicit = !(raw.kind === "ready" && raw.receiver.kind === "none") && (isLocalExtension(state.top, site.name) || isLocalName(state.top, site.name, true));
   const marked = {
     ...site,
     at,

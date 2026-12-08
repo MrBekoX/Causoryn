@@ -6,9 +6,12 @@
 import type { TreeCursorLike, TreeNodeLike } from "../types.js";
 import { scanKids, scanLedger } from "../extras.js";
 import { compactText, eachChild, scopedName } from "./syntax.js";
-import { UNREAD_ANNOTATION, type AnnotationItem, type RouteAnnotation } from "./spring-routes.js";
+import { UNREAD_ANNOTATION, type AnnotationItem, type RouteAnnotation } from "../common/annotation-evidence.js";
 
-/** Annotations whose arguments are read: Spring mappings and JAX-RS `@Path`. */
+/**
+ * Annotations whose arguments decide a route or a test, read strictly (a list that was cut marks the file as having an unread part): Spring mappings and exchanges, `@AliasFor`, JAX-RS `@Path`, and TestNG `@Test` (its `enabled` flag).
+ * The arguments of every other annotation are read too, without that mark, because the name may stand for one of these (a composed annotation of the request, an import alias).
+ */
 const ARGUMENT_ANNOTATIONS: ReadonlySet<string> = new Set([
   "RequestMapping",
   "GetMapping",
@@ -16,7 +19,15 @@ const ARGUMENT_ANNOTATIONS: ReadonlySet<string> = new Set([
   "PutMapping",
   "DeleteMapping",
   "PatchMapping",
+  "HttpExchange",
+  "GetExchange",
+  "PostExchange",
+  "PutExchange",
+  "DeleteExchange",
+  "PatchExchange",
+  "AliasFor",
   "Path",
+  "Test",
 ]);
 
 /** Most annotations read from one declaration. */
@@ -26,7 +37,7 @@ const MAX_ARGUMENT_ENTRIES = 64;
 /** Children of an argument list that hold that many entries: the parentheses and a comma between two entries. */
 const ARGUMENT_CHILDREN = MAX_ARGUMENT_ENTRIES * 2 + 2;
 /** The arguments that a route reads: an argument past the entries that were read may be any of them. */
-const ROUTE_ARGUMENTS: readonly string[] = ["value", "path", "method"];
+const ROUTE_ARGUMENTS: readonly string[] = ["value", "path", "url", "method", "enabled", "annotation", "attribute"];
 /** Longest string literal read as a path. */
 const MAX_LITERAL_SOURCE = 1_024;
 /** Deepest array initializer nesting that is read; a deeper one is dynamic (annotation values nest once at most). */
@@ -44,7 +55,8 @@ function stringItem(node: TreeNodeLike): AnnotationItem {
   return content.includes("\\") ? { kind: "dynamic" } : { kind: "string", value: content };
 }
 
-function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
+/** `strict`: a list that was cut also marks the file as having an unread part (for the annotations whose arguments decide a route or a test); a composed annotation of the request only makes the list unknown. */
+function itemsOf(node: TreeNodeLike, strict: boolean, depth = 0): readonly AnnotationItem[] {
   switch (node.type) {
     case "string_literal":
       return [stringItem(node)];
@@ -54,18 +66,25 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
       const text = compactText(node);
       return text === undefined ? DYNAMIC : [{ kind: "name", value: text }];
     }
+    case "true":
+    case "false":
+      return [{ kind: "name", value: node.type }];
+    case "class_literal": {
+      const text = compactText(node);
+      return text === undefined || !text.endsWith(".class") ? DYNAMIC : [{ kind: "class", value: text.slice(0, -".class".length) }];
+    }
     case "element_value_array_initializer": {
       if (depth > MAX_ARRAY_DEPTH) return DYNAMIC;
       // A list that was read only in part (more items than are kept, or a scan that ended in a flood of comments) is unknown: it is not a shorter list.
       const scan = scanKids(node, MAX_ARGUMENT_ENTRIES * 2 + 1);
       if (!scan.complete || scan.kids.length > MAX_ARGUMENT_ENTRIES * 2) {
-        scanLedger.unreadScans += 1;
+        if (strict) scanLedger.unreadScans += 1;
         return DYNAMIC;
       }
       const items: AnnotationItem[] = [];
       for (const child of scan.kids) {
         if (!child.isNamed) continue;
-        items.push(...itemsOf(child, depth + 1));
+        items.push(...itemsOf(child, strict, depth + 1));
       }
       return items;
     }
@@ -74,7 +93,7 @@ function itemsOf(node: TreeNodeLike, depth = 0): readonly AnnotationItem[] {
   }
 }
 
-function argumentsOf(node: TreeNodeLike): Readonly<Record<string, readonly AnnotationItem[]>> {
+function argumentsOf(node: TreeNodeLike, strict: boolean): Readonly<Record<string, readonly AnnotationItem[]>> {
   const list = node.childForFieldName("arguments");
   if (list === null) return NO_ARGUMENTS;
   // No prototype: an annotation argument named `__proto__` is just a key.
@@ -86,9 +105,9 @@ function argumentsOf(node: TreeNodeLike): Readonly<Record<string, readonly Annot
       const key = child.childForFieldName("key");
       const value = child.childForFieldName("value");
       const name = key === null ? undefined : compactText(key);
-      if (name !== undefined && value !== null) values[name] = itemsOf(value);
+      if (name !== undefined && value !== null) values[name] = itemsOf(value, strict);
     } else if (child.type !== "line_comment" && child.type !== "block_comment") {
-      values["value"] = itemsOf(child);
+      values["value"] = itemsOf(child, strict);
     }
   }
   // Entries past the ones that were read may be any of the arguments of a route: the ones not found are unknown, not absent (the route is not emitted, with a warning).
@@ -103,7 +122,7 @@ export function readAnnotation(node: TreeNodeLike): RouteAnnotation | undefined 
   const simple = name.slice(name.lastIndexOf(".") + 1);
   return {
     name,
-    arguments: node.type === "annotation" && ARGUMENT_ANNOTATIONS.has(simple) ? argumentsOf(node) : NO_ARGUMENTS,
+    arguments: node.type === "annotation" ? argumentsOf(node, ARGUMENT_ANNOTATIONS.has(simple)) : NO_ARGUMENTS,
     line: node.startPosition.row + 1,
     endLine: node.endPosition.row + 1,
   };

@@ -9,6 +9,9 @@ import type { OutlineFile, RouteDecl } from "../types.js";
 import { edgeFact } from "./edge-fact.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { QUALIFIED_HEAD_REASON, routeWithHeads } from "./qualified-heads.js";
+import { jaxrsHandlerRoutes } from "./jaxrs-handlers.js";
+import { ktorExtensionRoutes } from "./ktor-extensions.js";
+import { springRoutes } from "./spring-handlers.js";
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
 /** Why the routes of an unreadable file are not emitted. */
@@ -29,7 +32,7 @@ function findHandler(
   const handler = route.handler;
   if (handler === undefined) return { problem: "the handler is inline (a closure or lambda), so there is no ROUTES_TO edge" };
   if (handler.kind === "symbol") {
-    const entry = index.entryOf(file.path, handler.qualifiedName) ?? index.lookup(handler.qualifiedName)[0];
+    const entry = index.entryOf(handler.file ?? file.path, handler.qualifiedName) ?? index.lookup(handler.qualifiedName)[0];
     return entry === undefined
       ? { problem: `the handler ${boundedName(handler.qualifiedName)} was not found in the request` }
       : { entry };
@@ -48,13 +51,29 @@ function findHandler(
 
 /** Emits Endpoint nodes and ROUTES_TO edges for every route of the request. */
 export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: ResponseBuilder): void {
+  // The Spring routes need the whole request (a mapping may be inherited from another file), so they are derived here and given to the file that holds their mapping annotation.
+  const spring = springRoutes(index, hierarchy, () => builder.isStopped);
+  const jaxrs = jaxrsHandlerRoutes(index, hierarchy, () => builder.isStopped);
+  spring.routes.push(...jaxrs.routes);
+  spring.warnings.push(...jaxrs.warnings);
+  for (const [file, count] of jaxrs.skipped) spring.skipped.set(file, (spring.skipped.get(file) ?? 0) + count);
+  const derived = new Map<OutlineFile, RouteDecl[]>();
+  for (const { file, route } of spring.routes) derived.set(file, [...(derived.get(file) ?? []), route]);
+  // The Ktor routes of a `Route` extension function take the prefix of the routing block that calls it.
+  const extensions = ktorExtensionRoutes(index.files);
+  for (const { file, route } of extensions.routes) derived.set(file, [...(derived.get(file) ?? []), route]);
+  for (const { file, text } of extensions.warnings) builder.addWarning(`${file.path}: ${text}`);
+  for (const { file, text } of spring.warnings) builder.addWarning(`${file.path}: ${text}`);
+  for (const [file, count] of spring.skipped) builder.addWarning(`${file.path}: ${String(count)} route(s) were not emitted: ${UNREADABLE_ROUTES_REASON}`);
   for (const file of index.files) {
     if (builder.isStopped) return;
     // A file with an unread part may have misread the path, the verb or the prefix of any of its routes: unknown is not a value, so such a route is not emitted (the treatment of a
     // route whose argument is not a literal, `spring-routes.ts`). The reader that knows which input it did not read has already skipped that route, or capped it with a doubt of its
     // own (`RouteDecl.doubt`: a route whose verbs were not read is `heuristic`, and stays so); this is the backstop for every other route of the file.
-    const routes = file.unreadable === true ? file.routes.filter((route) => route.doubt !== undefined) : file.routes;
-    if (routes.length < file.routes.length) builder.addWarning(`${file.path}: ${String(file.routes.length - routes.length)} route(s) were not emitted: ${UNREADABLE_ROUTES_REASON}`);
+    const written = file.routes.filter((route) => route.via === undefined);
+    const own = file.unreadable === true ? written.filter((route) => route.doubt !== undefined) : written;
+    const routes = [...own, ...(derived.get(file) ?? [])];
+    if (own.length < written.length) builder.addWarning(`${file.path}: ${String(written.length - own.length)} route(s) were not emitted: ${UNREADABLE_ROUTES_REASON}`);
     for (const written of routes) {
       const route = routeWithHeads(index, file, written);
       const { name, path } = endpointName(route);

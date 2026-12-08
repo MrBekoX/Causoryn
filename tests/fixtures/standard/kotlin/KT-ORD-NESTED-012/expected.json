@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: inner class calls a member of the outer class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Outer.In.go -> Method:p.Outer.a"
+  ]
+}

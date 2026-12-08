@@ -15,6 +15,7 @@ import { enterCall, qualifierOf, settleCalls } from "./calls.js";
 import {
   enterAnonymousBody,
   enterBinding,
+  enterAnnotationElement,
   enterEnumConstant,
   enterMember,
   enterType,
@@ -112,7 +113,8 @@ function enterNode(state: JavaState, cursor: TreeCursorLike, depth: number): boo
     else enterMember(state, cursor, depth);
     // A declaration whose header the parser could not read is misread, not missing: its name and its type are not proven (see `common/damaged-headers.ts`).
     if (state.damaged.length > 0 || headerDamaged(cursor.currentNode, BODY_NODES)) noteDamagedHeader(state, cursor.currentNode);
-  } else if (VARIABLE_NODES.has(type)) enterVariables(state, cursor);
+  } else if (type === "annotation_type_element_declaration") enterAnnotationElement(state, cursor);
+  else if (VARIABLE_NODES.has(type)) enterVariables(state, cursor);
   else if (type === "enum_constant") enterEnumConstant(state, cursor);
   else if (BINDING_NODES.has(type)) enterBinding(state, cursor, depth);
   else if (CALL_NODES.has(type)) enterCall(state, cursor);
@@ -158,7 +160,9 @@ export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: Walk
     hash: file.hash,
     namespace: state.namespace,
     symbols: state.symbols.map(({ symbol: declared, bodyKey }) => {
-      const symbol = state.cappedOwners.has(declared.qualifiedName) ? { ...declared, membersCut: true as const } : declared;
+      const aliases = state.aliases.get(declared.qualifiedName);
+      const capped = state.cappedOwners.has(declared.qualifiedName) ? { ...declared, membersCut: true as const } : declared;
+      const symbol = aliases === undefined ? capped : { ...capped, attributeAliases: aliases };
       const cyclomatic = bodyKey === undefined ? undefined : state.counter.valueOf(bodyKey);
       return cyclomatic === undefined ? symbol : { ...symbol, cyclomatic };
     }),
@@ -186,8 +190,10 @@ export const JAVA_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
   "junit3-naming-convention-tests (extends TestCase)",
   "route-paths-built-from-constants-or-expressions",
   "spring-functional-endpoints (RouterFunction)",
-  "composed-route-annotations (meta-annotations)",
+  "composed-route-annotations-declared-outside-the-request (meta-annotations)",
   "jaxrs-sub-resource-locators",
+  "route-paths-with-regular-expression-segments",
+  "jaxrs-custom-http-method-annotations (@HttpMethod)",
 ];
 
 /** The Java language support of the tree-sitter worker. */

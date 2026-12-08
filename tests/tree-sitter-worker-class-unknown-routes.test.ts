@@ -170,7 +170,7 @@ describe("Kotlin Spring: an annotation list that was not read makes the prefix a
 
 describe("Kotlin Ktor: a path that was not read is unknown: the route and the block under it are skipped, never given the path empty (finding 10)", () => {
   const file = (body: string): Record<string, string> => ({
-    "src/main/kotlin/p/R.kt": lines("package p", "import io.ktor.server.routing.*", "fun Route.api() {", body, "}"),
+    "src/main/kotlin/p/R.kt": lines("package p", "import io.ktor.server.routing.*", "fun Route.api() {", body, "}", "fun module() { routing { api() } }"),
   });
 
   it("control: a path after 5 comments is read", async () => {
@@ -258,8 +258,8 @@ describe("PHP: a read cut by the attribute cap leaves the Symfony prefix unknown
  * | java/annotations.ts `itemsOf` | an annotation array initializer | a short list (the cut array read as complete) | `dynamic`: the route is not emitted | "a method list cut by comments" and four more rows |
  * | java/annotations.ts `argumentsOf` | the pairs of an annotation | `value`, `path` and `method` unknown | unchanged (already unknown) | tree-sitter-worker-class-bounded-lists |
  * | java/annotations.ts `annotationsOf` | the annotations of a declaration | absent past 64 | an unread marker: the class has no routes, the member has none | "64 annotations before the class-level" |
- * | java/spring-routes.ts `springTypeContext`, `springMemberRoutes` | the marker | n/a | blocked class, a member without a route | same |
- * | java/routes.ts `jaxrsClass`, `jaxrsRoutes` | the marker | n/a | no resource, no route | "JAX-RS" below |
+ * | common/spring-handlers.ts `Walk.handle`, `Walk.route` | the marker | n/a | blocked class, a member without a route | same |
+ * | common/jaxrs-routes.ts `jaxrsClass`, `jaxrsRoutes` (read by java/routes.ts and common/jaxrs-handlers.ts) | the marker | n/a | no resource, no route | "JAX-RS" below |
  * | kotlin/annotations.ts `annotationsOf` | the modifiers of a declaration | absent past 512 children or a comment flood | an unread marker | "520 annotations", "800 comment lines" |
  * | kotlin/annotations.ts `itemsOf`, `argumentsOf` | collection literals and argument lists | `dynamic` (already unknown) | unchanged | tree-sitter-worker-class-bounded-lists |
  * | kotlin/routes.ts `firstArgument`, `handleRouteCall` | the path of a Ktor route | the path empty | unknown: the route and its block are skipped | the Ktor describe |

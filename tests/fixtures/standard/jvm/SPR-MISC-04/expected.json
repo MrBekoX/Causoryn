@@ -1,0 +1,9 @@
+{
+  "rule": "A @GetMapping default method of an interface annotated @RestController, implemented by a class.",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMappingHandlerMapping.createRequestMappingInfo (:265-285, MergedAnnotations.from(element, SearchStrategy.TYPE_HIERARCHY)); spring-core AnnotatedElementUtils.hasAnnotation (:537)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /x -> p.I.x"
+  ]
+}

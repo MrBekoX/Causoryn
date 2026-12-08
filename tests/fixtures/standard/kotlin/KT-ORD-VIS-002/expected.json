@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: private top-level function in two files.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Visibility",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.a -> Function:p.util",
+    "Function:p.b -> Function:p.util"
+  ]
+}

@@ -4,10 +4,10 @@
  * walk is over, from the records kept here.
  */
 import { CyclomaticCounter } from "../common/complexity.js";
-import type { CallReceiver, CallSite, FieldDecl, HeritageDecl, ImportDecl, SymbolDecl, TypeVariableDecl } from "../types.js";
+import type { AttributeAlias, CallReceiver, CallSite, FieldDecl, HeritageDecl, ImportDecl, SymbolDecl, TypeVariableDecl } from "../types.js";
 import { MAX_ANONYMOUS_SUPERS } from "../limits.js";
 import { JAVA_DECISIONS } from "./complexity.js";
-import type { RouteAnnotation } from "./spring-routes.js";
+import type { RouteAnnotation } from "../common/annotation-evidence.js";
 
 /** A named type being walked. */
 export interface TypeScope {
@@ -29,6 +29,8 @@ export interface TypeScope {
    * declared after it (JLS 6.3), which may use it (JLS 8.1.3). The maps are read whole, wherever the variable is declared in its body, which only makes a name less certain.
    */
   readonly captured: readonly Map<string, string | undefined>[];
+  /** The declaration of the type, set when the type is entered. */
+  symbol?: SymbolDecl;
 }
 
 /** A method or constructor body being walked: the variables a receiver may name. */
@@ -88,6 +90,8 @@ export class JavaState {
   constructor(readonly path: string = "") {}
   namespace = "";
   readonly symbols: SymbolRecord[] = [];
+  /** The `@AliasFor` elements of each annotation type of the file, by the qualified name of the type. */
+  readonly aliases = new Map<string, AttributeAlias[]>();
   readonly members: MemberRecord[] = [];
   readonly imports: ImportDecl[] = [];
   readonly heritage: HeritageDecl[] = [];

@@ -1,0 +1,10 @@
+{
+  "rule": "With a class-level @Test, public helper methods are tests too.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, IAnnotationFinder), org/testng/internal/MethodHelper",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.HelperTest :: helper",
+    "p.HelperTest :: real"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: inline function with a lambda.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Function:p.helper",
+    "Function:p.run -> Function:p.twice"
+  ]
+}

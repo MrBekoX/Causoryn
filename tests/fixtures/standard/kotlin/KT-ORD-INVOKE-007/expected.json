@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: nested object with invoke next to a top-level function of the same name.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "outside",
+  "calls": []
+}

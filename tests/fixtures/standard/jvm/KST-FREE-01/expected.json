@@ -1,0 +1,10 @@
+{
+  "rule": "FreeSpec: \"a\" - { \"b\" { } } containers with the minus operator.",
+  "source": "Kotest 6.2.7 kotest-framework-engine-jvm, io/kotest/core/spec/style (spec style classes and scopes)",
+  "oracle": "Kotest 6.2.7 and 5.9.1, kotlinc 2.5.0",
+  "model": "positive",
+  "tests": [
+    "p.S :: outer > inner > leaf",
+    "p.S :: outer > leaf2"
+  ]
+}

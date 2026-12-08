@@ -69,6 +69,27 @@ export interface TypeVariableDecl {
   readonly bound: string;
 }
 
+/** One value inside an annotation argument. */
+export type AnnotationItem =
+  /** A string literal without escapes or interpolation. */
+  | { readonly kind: "string"; readonly value: string }
+  /** A name or qualified name (`GET`, `RequestMethod.GET`, `false`). */
+  | { readonly kind: "name"; readonly value: string }
+  /** A class literal (`Foo.class`, `Foo::class`): the type name as written. */
+  | { readonly kind: "class"; readonly value: string }
+  /** Anything else: a constant, a concatenation, a call. */
+  | { readonly kind: "dynamic" };
+
+/** An annotation with the arguments a route or a test needs. */
+export interface RouteAnnotation {
+  /** The name as written (`GetMapping` or `org.springframework.web.bind.annotation.GetMapping`). */
+  readonly name: string;
+  /** Argument values by name; the single unnamed argument is stored under `value`. An array gives several items. */
+  readonly arguments: Readonly<Record<string, readonly AnnotationItem[]>>;
+  readonly line: number;
+  readonly endLine: number;
+}
+
 /** A declaration that becomes a graph node (Class, Interface, Function or Method). */
 export interface SymbolDecl {
   /** Graph kind. Traits and enums are mapped by the language support (see the parity table). */
@@ -200,6 +221,35 @@ export interface SymbolDecl {
   readonly receiverAny?: true;
   /** Kotlin: true for the declaration the index makes of an extension property (it is no node of the graph, and a value, not a function). */
   readonly extensionProperty?: true;
+  /**
+   * Java and Kotlin: the annotations of the declaration as the route and test logic reads them (the arguments only of the ones whose arguments matter); absent when it has none.
+   * The list ends with the marker of an unread part when the reader did not read all of them (see `UNREAD_ANNOTATION`).
+   */
+  readonly annotations?: readonly RouteAnnotation[];
+  /** Java and Kotlin: true for a class that cannot be instantiated by itself (`abstract`, a Kotlin `sealed` class): the framework never registers it, a subclass is registered instead. */
+  readonly abstractType?: true;
+  /** Java and Kotlin: true for an annotation type (`@interface`, `annotation class`). */
+  readonly annotationType?: true;
+  /** Java: true for a member class that is not static (it needs an enclosing instance, JLS 8.1.3). */
+  readonly instanceMember?: true;
+  /** Java and Kotlin: true for a method or function that has no body (abstract, or declared in an interface without a default). */
+  readonly bodiless?: true;
+  /** Java: true for a method declared `void`. Kotlin: true for a function with a block body and no declared type, or with the declared type `Unit`. */
+  readonly voidReturn?: true;
+  /** Kotlin: true for a function with an expression body and no declared type: its return type is the type of the expression, which the outline does not infer. */
+  readonly inferredReturn?: true;
+  /** Java, on an annotation type: the elements that are aliases of an attribute of a meta-annotation (`@AliasFor`), so that a composed annotation can be read. */
+  readonly attributeAliases?: readonly AttributeAlias[];
+}
+
+/** An element of an annotation type that `@AliasFor` ties to an attribute of another annotation (or of the same one). */
+export interface AttributeAlias {
+  /** The name of the element. */
+  readonly element: string;
+  /** The annotation type the attribute belongs to, as written in `annotation = X.class` (absent: the annotation type itself). */
+  readonly annotation?: string;
+  /** The attribute of that annotation (absent: the element's own name). */
+  readonly attribute?: string;
 }
 
 /** A Kotlin property that a call `name(...)` may reach through `invoke`; it is not a graph node. */
@@ -395,12 +445,17 @@ export interface TestDecl {
    * whose resolved name equals one of `baseNames`.
    */
   readonly requiresBase?: { readonly owner: string; readonly baseNames: readonly string[] };
+  /**
+   * Set when the class that declares the test cannot run by itself: an abstract class or an interface. The framework runs such a test through a concrete subclass, so the test is accepted only when
+   * the request declares one; a test of an interface stays `heuristic` (the framework reports it under the implementing class).
+   */
+  readonly abstractOwner?: "class" | "interface";
 }
 
 /** The handler a route points to. */
 export type RouteHandler =
   /** A symbol declared in the same file (annotation on the handler). */
-  | { readonly kind: "symbol"; readonly qualifiedName: string }
+  | { readonly kind: "symbol"; readonly qualifiedName: string; /** The file that declares it, when it is not the file of the route. */ readonly file?: string }
   /** `[Controller::class, 'method']`: a method of a type named as written in this file. */
   | { readonly kind: "member"; readonly typeName: string; readonly member: string };
 
@@ -424,8 +479,22 @@ export interface RouteDecl {
   readonly qualifiedHeads?: readonly string[];
   /** The fixed reason a `heuristic` route carries when a part of its registration was not read completely (the verbs of a `methods` list that is cut, past the scan window or not made of literals). */
   readonly doubt?: string;
+  /** Kotlin Ktor: the name of the `Route` extension function that holds the registration; its path is relative to the place the function is called from (`RouteCall`). */
+  readonly via?: string;
   readonly line: number;
   readonly endLine: number;
+}
+
+/** A call written in a Ktor routing block (Kotlin): the call of a `Route` extension function takes the prefix of the block it is called in. */
+export interface RouteCall {
+  /** The name of the function called. */
+  readonly name: string;
+  /** The path of the block the call is in, relative to the root of the routing block or to the extension function that holds it. */
+  readonly prefix: string;
+  /** The name of the `Route` extension function that holds the call; absent in a `routing { }` block. */
+  readonly via?: string;
+  readonly classification: "verified" | "heuristic";
+  readonly line: number;
 }
 
 /** Everything the resolvers need to know about one parsed file. */
@@ -442,6 +511,8 @@ export interface OutlineFile {
   readonly callSites: CallSite[];
   readonly tests: TestDecl[];
   readonly routes: RouteDecl[];
+  /** Kotlin: the calls in Ktor routing blocks that may call a `Route` extension function. */
+  readonly routeCalls?: readonly RouteCall[];
   /**
    * Simple names of top-level declarations that have no node of their own (Kotlin properties, constants
    * and type aliases). An import of one resolves to the file instead of being reported as missing.
@@ -511,6 +582,8 @@ export interface TreeNodeLike {
   child(index: number): TreeNodeLike | null;
   namedChild(index: number): TreeNodeLike | null;
   childForFieldName(fieldName: string): TreeNodeLike | null;
+  /** The S-expression of the node. */
+  toString(): string;
 }
 
 /** The part of a tree-sitter cursor the worker uses. `web-tree-sitter`'s `TreeCursor` satisfies it. */

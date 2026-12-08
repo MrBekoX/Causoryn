@@ -1,38 +1,18 @@
 /**
- * Routes. Spring annotations on Kotlin controllers go through the shared Spring implementation, so
- * Java and Kotlin agree. Ktor registrations (`routing { get("/p") { } }`, nested `route("/p") { }`)
+ * Routes. Ktor registrations (`routing { get("/p") { } }`, nested `route("/p") { }`)
  * give an `Endpoint` node but no handler link: the handler is an anonymous lambda, and a handler that
  * cannot be proven is never invented. Only literal paths are modelled.
  */
-import { joinRoutePaths, springMemberRoutes, springTypeContext, type SpringTypeContext } from "../java/spring-routes.js";
+import { joinRoutePaths } from "../common/annotation-evidence.js";
 import type { ImportDecl, TreeNodeLike } from "../types.js";
-import { routeAnnotations, literalText, type AnnotationInfo } from "./annotations.js";
-import type { KotlinState, RouteScope, TypeScope } from "./state.js";
+import { literalText } from "./annotations.js";
+import type { KotlinState, RouteScope } from "./state.js";
 import { endLine, kids, kidsScan, startLine } from "./shapes.js";
 
 const KTOR_VERBS: ReadonlySet<string> = new Set(["get", "post", "put", "delete", "patch", "head", "options"]);
 /** Longest composed route path; nested `route` blocks cannot grow a path without bound. */
 const MAX_ROUTE_PATH_CHARS = 2_048;
 const KTOR_PACKAGES: readonly string[] = ["io.ktor.server.routing", "io.ktor.routing"];
-
-/** The Spring context of a class from its annotations, or `undefined` when it is no controller. */
-export function springContext(imports: readonly ImportDecl[], annotations: readonly AnnotationInfo[]): SpringTypeContext | undefined {
-  return annotations.length === 0 ? undefined : springTypeContext(imports, routeAnnotations(annotations));
-}
-
-/** Records the Spring routes of one member of a controller. */
-export function recordSpringRoutes(
-  state: KotlinState,
-  type: TypeScope,
-  annotations: readonly AnnotationInfo[],
-  handler: string,
-  span: { readonly startLine: number; readonly endLine: number },
-): void {
-  if (type.spring === undefined || annotations.length === 0) return;
-  const found = springMemberRoutes(type.spring, routeAnnotations(annotations), handler, span);
-  state.routes.push(...found.routes);
-  for (const warning of found.warnings) state.warn(warning);
-}
 
 /** `verified` when an import proves the routing DSL is Ktor's; `heuristic` when only the names say so. */
 function ktorEvidence(imports: readonly ImportDecl[]): "verified" | "heuristic" {
@@ -42,11 +22,35 @@ function ktorEvidence(imports: readonly ImportDecl[]): "verified" | "heuristic" 
   return proven ? "verified" : "heuristic";
 }
 
-/** The route scope of a function that is an extension of `Route` or `Routing`. */
-export function receiverRouteScope(state: KotlinState, receiver: string | undefined): RouteScope | undefined {
+/**
+ * The route scope of a function that is an extension of `Route` or `Routing`. The routes written in it are relative to the place the
+ * function is called from, which is settled with the whole request (`common/ktor-extensions.ts`); `name` is the function.
+ */
+export function receiverRouteScope(state: KotlinState, receiver: string | undefined, name: string): RouteScope | undefined {
   if (receiver === undefined) return undefined;
   const simple = receiver.slice(receiver.lastIndexOf(".") + 1);
-  return simple === "Route" || simple === "Routing" ? { prefix: "", blocked: false, classification: ktorEvidence(state.imports) } : undefined;
+  return simple === "Route" || simple === "Routing" ? { prefix: "", blocked: false, classification: ktorEvidence(state.imports), via: name } : undefined;
+}
+
+/** The names of the Ktor DSL calls: a call of one of them is never the call of a `Route` extension function of the request. */
+const DSL_NAMES: ReadonlySet<string> = new Set(["routing", "route", "method", "handle", ...KTOR_VERBS]);
+/** Most calls of a file that are kept as calls that may reach a `Route` extension function. */
+const MAX_ROUTE_CALLS = 512;
+
+/** The upper-case verb of `HttpMethod.Get` (also written in full), or `undefined` when the node is not that. */
+function methodVerb(node: TreeNodeLike | undefined | null): string | undefined {
+  if (node === undefined || node === null || node.type !== "navigation_expression") return undefined;
+  const match = /(?:^|\.)HttpMethod\.([A-Za-z]+)$/u.exec(node.text);
+  const verb = match?.[1]?.toLowerCase();
+  return verb !== undefined && KTOR_VERBS.has(verb) ? verb.toUpperCase() : undefined;
+}
+
+/** The value of the argument at `index` of a call, `undefined` when there is none. */
+function argumentAt(args: TreeNodeLike | undefined, index: number): TreeNodeLike | undefined {
+  if (args === undefined) return undefined;
+  const list = kids(args, 16).filter((part) => part.type === "value_argument");
+  const argument = list[index];
+  return argument === undefined ? undefined : kids(argument, 4).find((part) => part.isNamed);
 }
 
 /** The name written in front of a call: the identifier, or the member after the dot. */
@@ -90,6 +94,32 @@ function skipBlock(state: KotlinState, shape: RouteCallShape, scope: RouteScope,
   return true;
 }
 
+/** Keeps a call in a routing block: it may be the call of a `Route` extension function, which then takes the prefix of the block. */
+function noteCall(state: KotlinState, shape: RouteCallShape, name: string, scope: RouteScope): void {
+  if (scope.blocked || DSL_NAMES.has(name)) return;
+  if (state.routeCalls.length >= MAX_ROUTE_CALLS) {
+    state.warn("the file has more calls in routing blocks than are followed into extension functions, so routes of an extension function may have no path");
+    return;
+  }
+  state.routeCalls.push({ name, prefix: scope.prefix, ...(scope.via === undefined ? {} : { via: scope.via }), classification: scope.classification, line: startLine(shape.node) });
+}
+
+/** Registers a route of `verb` at `path` in the scope, and the block of the call (when it has one) with the same prefix. */
+function addRoute(state: KotlinState, shape: RouteCallShape, scope: RouteScope, verb: string, path: string, opensBlock: boolean): void {
+  state.routes.push({
+    verb,
+    path,
+    framework: "ktor",
+    classification: scope.classification,
+    ...(scope.via === undefined ? {} : { via: scope.via }),
+    line: startLine(shape.node),
+    endLine: Math.max(startLine(shape.node), endLine(shape.node)),
+  });
+  if (opensBlock) addBlock(state, shape, scope, path);
+  // The body of a handler holds no routes and no extension calls: the calls in it are the handler's own.
+  else if (shape.lambda !== undefined) state.pendingLambdas.set(shape.lambda.startIndex, { kind: "route", route: { prefix: "", blocked: true, classification: scope.classification } });
+}
+
 /**
  * Handles `routing { }`, `route("/p") { }` and the verb calls inside a routing scope. Returns true
  * when the call is a route call (it then produces no call site).
@@ -106,9 +136,23 @@ export function handleRouteCall(state: KotlinState, shape: RouteCallShape): bool
     return true;
   }
   if (scope === undefined || shape.head.type !== "identifier") return false;
+  // `method(HttpMethod.Put) { }` selects the verb of the path of the block it is in.
+  if (name === "method" && shape.lambda !== undefined && /HttpMethod\.\w+$/u.test(firstArgument(shape.args)?.text ?? "")) {
+    if (scope.blocked) return skipBlock(state, shape, scope, true);
+    const verb = methodVerb(firstArgument(shape.args));
+    if (verb === undefined) {
+      state.warn(`line ${startLine(shape.node)}: the method of this method block is not a standard verb, so no route was emitted`);
+      return skipBlock(state, shape, scope, true);
+    }
+    addRoute(state, shape, scope, verb, scope.prefix === "" ? "/" : scope.prefix, true);
+    return true;
+  }
   const isRoute = name === "route" && shape.lambda !== undefined;
   const isVerb = KTOR_VERBS.has(name) && (shape.lambdaCount > 0 || argumentCount(shape.args) >= 2);
-  if (!isRoute && !isVerb) return false;
+  if (!isRoute && !isVerb) {
+    noteCall(state, shape, name, scope);
+    return false;
+  }
   // Inside a skipped block the routes have no known prefix; the warning of the block says so.
   if (scope.blocked) return skipBlock(state, shape, scope, isRoute);
   const argument = firstArgument(shape.args);
@@ -124,18 +168,26 @@ export function handleRouteCall(state: KotlinState, shape: RouteCallShape): bool
   }
   const path = joinRoutePaths(scope.prefix, written);
   if (isRoute) {
-    if (shape.lambda !== undefined) {
-      state.pendingLambdas.set(shape.lambda.startIndex, { kind: "route", route: { prefix: path, blocked: false, classification: scope.classification } });
+    // `route(path, HttpMethod.X) { }` is a route of that verb; a second argument of another form leaves the verb unknown.
+    const second = argumentAt(shape.args, 1);
+    if (second === undefined) {
+      addBlock(state, shape, scope, path);
+      return true;
     }
+    const verb = methodVerb(second);
+    if (verb === undefined) {
+      state.warn(`line ${startLine(shape.node)}: the method of this route is not a standard verb, so no route was emitted`);
+      return skipBlock(state, shape, scope, true);
+    }
+    addRoute(state, shape, scope, verb, path, true);
     return true;
   }
-  state.routes.push({
-    verb: name.toUpperCase(),
-    path,
-    framework: "ktor",
-    classification: scope.classification,
-    line: startLine(shape.node),
-    endLine: Math.max(startLine(shape.node), endLine(shape.node)),
-  });
+  addRoute(state, shape, scope, name.toUpperCase(), path, false);
   return true;
+}
+
+/** Opens the block of a `route(path) { }` call: its routes are below `path`. */
+function addBlock(state: KotlinState, shape: RouteCallShape, scope: RouteScope, path: string): void {
+  if (shape.lambda === undefined) return;
+  state.pendingLambdas.set(shape.lambda.startIndex, { kind: "route", route: { prefix: path, blocked: false, classification: scope.classification, ...(scope.via === undefined ? {} : { via: scope.via }) } });
 }

@@ -1,0 +1,10 @@
+{
+  "rule": "JUnit 3 style: a class extending junit.framework.TestCase, methods named test*.",
+  "source": "@JU4_SRC",
+  "oracle": "JUnit 4.13.2 on JUnit Vintage Engine 6.1.3 and 5.14.5",
+  "model": "outside",
+  "tests": [
+    "p.ThreeTest :: testA",
+    "p.ThreeTest :: testB"
+  ]
+}

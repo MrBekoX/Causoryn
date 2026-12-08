@@ -1,0 +1,11 @@
+{
+  "rule": "Mappings inherited from an unannotated generic base class apply to the @RestController subclass (CRUD base controller).",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMappingHandlerMapping.createRequestMappingInfo (:265-285, MergedAnnotations.from(element, SearchStrategy.TYPE_HIERARCHY)); spring-core AnnotatedElementUtils.hasAnnotation (:537)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "DELETE /users/{id} -> p.CrudBase.delete",
+    "GET /users -> p.UserController.list",
+    "GET /users/{id} -> p.CrudBase.get"
+  ]
+}

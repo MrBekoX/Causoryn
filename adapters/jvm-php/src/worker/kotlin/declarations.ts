@@ -13,10 +13,11 @@ import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike,
 import { nthChild, scanLedger } from "../extras.js";
 import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
-import { annotationsOf } from "./annotations.js";
+import { annotationsOf, routeAnnotations } from "./annotations.js";
+import { modifiersOf, returnShape } from "./modifiers.js";
 import { outerScopeOf } from "./calls.js";
 import { readHeritage } from "./heritage.js";
-import { receiverRouteScope, recordSpringRoutes, springContext } from "./routes.js";
+import { receiverRouteScope } from "./routes.js";
 import { extensionSegment } from "../common/entries.js";
 import { declareVar, type KotlinState, type SymbolDraft, type TypeScope, type Vars } from "./state.js";
 import { annotationTest, maySpec } from "./tests.js";
@@ -142,36 +143,6 @@ export function noteDamagedHeader(state: KotlinState, node: TreeNodeLike, owner:
   if (name === undefined) unnamedDamage();
   else state.damagedNames.add(name);
   if (holder !== undefined) state.openTypes.add(holder.qualified);
-}
-
-/** The visibility and the `inner` marker of a declaration, read from its modifiers (Kotlin spec, Declarations, Declaration visibility). */
-function modifiersOf(node: TreeNodeLike): {
-  readonly access: AccessLevel | undefined;
-  readonly inner: boolean;
-  readonly enumClass: boolean;
-  readonly dataClass: boolean;
-  readonly annotationClass: boolean;
-  readonly final: boolean;
-  /** True when the list has more children than are read: a modifier may stand past them, so none of the fields above is known to be what it reads. */
-  readonly unread: boolean;
-} {
-  const list = kidOfType(node, ["modifiers"], 4);
-  let access: AccessLevel | undefined;
-  let inner = false;
-  let enumClass = false;
-  let dataClass = false;
-  let annotationClass = false;
-  let final = false;
-  const scan = list === undefined ? undefined : kidsScan(list, MAX_CHILDREN);
-  for (const modifier of scan?.kids ?? []) {
-    if (modifier.type === "inheritance_modifier" && modifier.text === "final") final = true;
-    else if (modifier.type === "class_modifier" && modifier.text === "inner") inner = true;
-    else if (modifier.type === "class_modifier" && modifier.text === "enum") enumClass = true;
-    else if (modifier.type === "class_modifier" && modifier.text === "data") dataClass = true;
-    else if (modifier.type === "class_modifier" && modifier.text === "annotation") annotationClass = true;
-    else if (modifier.type === "visibility_modifier" && (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal")) access = modifier.text;
-  }
-  return { access, inner, enumClass, dataClass, annotationClass, final, unread: scan !== undefined && !scan.complete };
 }
 
 /**
@@ -421,7 +392,8 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const hasProperty = members.some((member) => member.type === "property_declaration");
   const hasConstructor = keyword === "class" && (primary !== undefined || (!hasSecondary && hasProperty));
   const span = spanOf(node);
-  const { access, inner, enumClass, dataClass, annotationClass, unread } = modifiersOf(node);
+  const { access, inner, enumClass, dataClass, annotationClass, abstract, unread } = modifiersOf(node);
+  const annotations = routeAnnotations(annotationsOf(node));
   // Modifiers that were not read completely may hold `data`, `inner`, `enum` or a visibility: the class is open, and a call of its name is not proven (see `noteUnread`).
   if (unread || parameters.unread === true) noteUnread(state, name, unread ? qualified : undefined);
   const singleton = keyword === "object" || keyword === "companion";
@@ -438,8 +410,8 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     outer,
     topLevel: state.frames.length === 0,
     superNames: heritage.names,
+    abstract,
     secondaryOnly: hasSecondary && primary === undefined,
-    spring: springContext(state.imports, annotationsOf(node)),
     typeParameters: typeParameterNames(node),
     ctorName: `${qualified}.${name}`,
     ctor: undefined,
@@ -454,6 +426,9 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       ...(keyword === "companion" && outer !== undefined ? { companion: true as const } : {}),
       ...optionalAccess(access),
       ...(inner ? { inner: true as const } : {}),
+      ...(annotations.length === 0 ? {} : { annotations }),
+      ...(abstract && !isInterface ? { abstractType: true as const } : {}),
+      ...(annotationClass ? { annotationType: true as const } : {}),
       ...(implicitMembers === undefined ? {} : { implicitMembers }),
       ...(enumClass ? { libraryBases: ENUM_LIBRARY_BASES } : annotationClass ? { libraryBases: ANNOTATION_LIBRARY_BASES } : {}),
       ...(singleton ? { singleton: true as const } : {}),
@@ -527,36 +502,37 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
   const written = receiver === undefined ? name : extensionSegment(receiver, name);
   const qualified = owner !== undefined ? `${owner.qualified}.${written}` : qualify(state.namespace, written);
   const span = spanOf(node);
-  const hasBody = kidOfType(node, ["function_body"], 64) !== undefined;
-  state.symbols.push({
-    decl: {
-      kind: owner !== undefined || receiver !== undefined ? "Method" : "Function",
-      qualifiedName: qualified,
-      name,
-      ...(owner === undefined ? {} : { parent: owner.qualified }),
-      span,
-      arity: parameters.arity,
-      minArity: parameters.minArity,
-      parameters: parameters.entries.map((entry) => entry.text ?? "?"),
-      parameterNames: parameters.entries.map((entry) => entry.name),
-      typeParameters: typeParameterNames(node).size,
-      ...typeVariablesOf(node),
-      ...(parameters.variadic ? { variadic: true } : {}),
-      ...(final ? { isFinal: true as const } : {}),
-      ...optionalAccess(access),
-      ...(receiver === undefined ? {} : { receiver, ...(universalReceiver(state, node, receiver) ? { receiverAny: true as const } : {}) }),
-    },
-    body: hasBody ? qualified : undefined,
-  });
-  if (owner !== undefined) {
-    const annotations = annotationsOf(node);
-    if (annotations.length > 0) {
-      const test = annotationTest(state, owner, annotations, { qualified, name, span });
-      if (test !== undefined) state.tests.push(test);
-      recordSpringRoutes(state, owner, annotations, qualified, span);
-    }
+  const bodyNode = kidOfType(node, ["function_body"], 64);
+  const hasBody = bodyNode !== undefined;
+  const annotationInfos = owner === undefined ? [] : annotationsOf(node);
+  const annotations = routeAnnotations(annotationInfos);
+  const returns = returnShape(node, bodyNode);
+  const decl: SymbolDecl = {
+    kind: owner !== undefined || receiver !== undefined ? "Method" : "Function",
+    qualifiedName: qualified,
+    name,
+    ...(owner === undefined ? {} : { parent: owner.qualified }),
+    span,
+    arity: parameters.arity,
+    minArity: parameters.minArity,
+    parameters: parameters.entries.map((entry) => entry.text ?? "?"),
+    parameterNames: parameters.entries.map((entry) => entry.name),
+    typeParameters: typeParameterNames(node).size,
+    ...typeVariablesOf(node),
+    ...(parameters.variadic ? { variadic: true } : {}),
+    ...(final ? { isFinal: true as const } : {}),
+    ...optionalAccess(access),
+    ...(annotations.length === 0 ? {} : { annotations }),
+    ...(owner !== undefined && !hasBody ? { bodiless: true as const } : {}),
+    ...(owner !== undefined ? returns : {}),
+    ...(receiver === undefined ? {} : { receiver, ...(universalReceiver(state, node, receiver) ? { receiverAny: true as const } : {}) }),
+  };
+  state.symbols.push({ decl, body: hasBody ? qualified : undefined });
+  if (owner !== undefined && annotationInfos.length > 0) {
+    const test = annotationTest(state, owner, annotationInfos, { qualified, name, span, symbol: decl });
+    if (test !== undefined) state.tests.push(test);
   }
-  const route = receiverRouteScope(state, receiver);
+  const route = receiverRouteScope(state, receiver, name);
   state.push({
     depth,
     kind: "member",

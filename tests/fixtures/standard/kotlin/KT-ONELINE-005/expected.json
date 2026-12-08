@@ -1,0 +1,9 @@
+{
+  "rule": "A data class with a one-line body that holds a function is read like any other data class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Syntax, classMemberDeclarations (a semicolon between members is optional, none is needed before the closing brace)",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Method:p.D.f"
+  ]
+}

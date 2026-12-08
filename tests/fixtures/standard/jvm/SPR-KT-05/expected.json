@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: a raw string literal as path.",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMappingHandlerMapping.getMappingForMethod (:200, typeInfo.combine(info)); RequestMappingInfo.combine (:374); PathPatternsRequestCondition.combine (:160); spring-web PathPattern.combine (PathPattern.java:399)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19, kotlinc 2.5.0",
+  "model": "positive",
+  "routes": [
+    "GET /raw/{id} -> p.A.x"
+  ]
+}

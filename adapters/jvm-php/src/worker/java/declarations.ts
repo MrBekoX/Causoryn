@@ -147,6 +147,10 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
     ...(parent !== undefined && !local && (parent.isInterface || kind === "Interface" || cursor.nodeType === "enum_declaration" || cursor.nodeType === "record_declaration" || modifiersOf(cursor, false).isStatic) ? { staticMember: true as const } : {}),
     ...(cursor.nodeType === "enum_declaration" ? { isEnum: true as const } : {}),
     ...(cursor.nodeType === "record_declaration" ? canonicalOf(cursor) : {}),
+    ...(scope.annotations.length === 0 ? {} : { annotations: scope.annotations }),
+    ...(cursor.nodeType === "class_declaration" && modifiersOf(cursor, false).isAbstract ? { abstractType: true as const } : {}),
+    ...(cursor.nodeType === "annotation_type_declaration" ? { annotationType: true as const } : {}),
+    ...(cursor.nodeType === "class_declaration" && parent !== undefined && !local && !parent.isInterface && !modifiersOf(cursor, false).isStatic ? { instanceMember: true as const } : {}),
     // The access of a member type decides whether a subclass inherits it (JLS 8.5): private, package access, protected, or public.
     // A top-level type is public or has package access: an import on demand brings in only the public ones from another package (JLS 7.5.2, 6.6.1).
     ...(local ? {} : memberTypeAccess(cursor, parent?.isInterface ?? false)),
@@ -154,6 +158,7 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
     ...(state.anonymousDepth > 0 ? { outerScope: "anonymous" as const, anonymousSupers: anonymousSupersOf(state.anonymousSupers) } : {}),
   };
   state.symbols.push({ symbol, bodyKey: undefined });
+  scope.symbol = symbol;
   state.heritage.push(...readHeritage(cursor, qualifiedName));
   state.typeStack.push(scope);
   state.bodyStack.push(undefined);
@@ -277,9 +282,10 @@ function kidTypeOf(node: TreeNodeLike): TreeNodeLike | null {
  * package access in a class and public in an interface (JLS 9.4), `private` and `protected` are
  * kept, `public` is the absent access.
  */
-function modifiersOf(cursor: TreeCursorLike, inInterface: boolean): { readonly access: AccessLevel | undefined; readonly isStatic: boolean } {
+function modifiersOf(cursor: TreeCursorLike, inInterface: boolean): { readonly access: AccessLevel | undefined; readonly isStatic: boolean; readonly isAbstract: boolean } {
   let access: AccessLevel | undefined = inInterface ? undefined : "package";
   let isStatic = false;
+  let isAbstract = false;
   eachChild(cursor, (child) => {
     if (child.nodeType !== "modifiers") return true;
     eachChild(child, (modifier) => {
@@ -296,12 +302,15 @@ function modifiersOf(cursor: TreeCursorLike, inInterface: boolean): { readonly a
         case "static":
           isStatic = true;
           break;
+        case "abstract":
+          isAbstract = true;
+          break;
         default:
       }
     });
     return false;
   });
-  return { access, isStatic };
+  return { access, isStatic, isAbstract };
 }
 
 /** The `access` field of the symbol of a member type: absent for a public one, and for any member of an interface (JLS 9.5). */
@@ -341,12 +350,16 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
   const hasBody = node.childForFieldName("body") !== null;
   const bodyKey = hasBody ? state.nextBodyKey() : undefined;
   const { access, isStatic } = modifiersOf(cursor, owner.isInterface);
+  const annotations = isMethod ? annotationsOf(cursor) : [];
   const symbol: SymbolDecl = {
     kind: "Method",
     qualifiedName,
     name,
     parent: owner.qualifiedName,
     span: spanOf(node),
+    ...(annotations.length === 0 ? {} : { annotations }),
+    ...(isMethod && !hasBody ? { bodiless: true as const } : {}),
+    ...(isMethod && node.childForFieldName("type")?.type === "void_type" ? { voidReturn: true as const } : {}),
     ...(arity === undefined ? {} : { arity, parameters: types }),
     ...(variadic ? { variadic: true } : {}),
     ...(typeVariables.length === 0 ? {} : { typeVariables }),
@@ -355,7 +368,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     ...(isStatic ? { isStatic: true as const } : {}),
   };
   state.symbols.push({ symbol, bodyKey });
-  state.members.push({ symbol, bodyKey, owner, isMethod, annotations: isMethod ? annotationsOf(cursor) : [] });
+  state.members.push({ symbol, bodyKey, owner, isMethod, annotations });
   if (bodyKey === undefined) return;
   state.bodyStack.push({ caller: qualifiedName, chain: owner.chain, variables: new Map(), typeVariables, captured: owner.captured });
   state.counter.enter(bodyKey);
@@ -363,6 +376,25 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     state.counter.exit();
     state.bodyStack.pop();
   });
+}
+
+/** Records an element of an annotation type that is an alias of an attribute (`@AliasFor(annotation = X.class, attribute = "path")`). */
+export function enterAnnotationElement(state: JavaState, cursor: TreeCursorLike): void {
+  const owner = state.currentType;
+  if (owner === undefined || state.anonymousDepth > 0) return;
+  const element = textOf(cursor.currentNode.childForFieldName("name"));
+  if (element === undefined) return;
+  const alias = annotationsOf(cursor).find((annotation) => annotation.name.slice(annotation.name.lastIndexOf(".") + 1) === "AliasFor");
+  if (alias === undefined) return;
+  const target = alias.arguments["annotation"]?.[0];
+  const named = alias.arguments["attribute"]?.[0] ?? alias.arguments["value"]?.[0];
+  const list = state.aliases.get(owner.qualifiedName) ?? [];
+  list.push({
+    element,
+    ...(target?.kind === "class" ? { annotation: target.value } : {}),
+    ...(named?.kind === "string" ? { attribute: named.value } : {}),
+  });
+  state.aliases.set(owner.qualifiedName, list);
 }
 
 /** Opens the scope of an anonymous class body (`new T() { ... }`, an enum constant body). */

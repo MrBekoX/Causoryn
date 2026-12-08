@@ -480,6 +480,17 @@ describe("Test and TESTS", () => {
     expect(edges(response, "CONTAINS", "j5.Five", "j5.Five.plain")[0]?.resolution).toBe("verified");
   });
 
+  it("keeps a JUnit 4 method that the default runner would reject as a guess when the class names a runner of its own", async () => {
+    const own = (runner: string): string =>
+      `package t;\nimport org.junit.Test;\nimport org.junit.runner.RunWith;\n@RunWith(${runner}.class)\npublic class T {\n  @Test public void plain() { real(); }\n  @Test public void withArgument(int a) { real(); }\n  void real() {}\n}\n`;
+    const custom = await analyzeOne(own("Parameterized"), "T.java");
+    expect(names(custom, "Test")).toEqual(["t.T.plain", "t.T.withArgument"]);
+    expect(edgeLines(custom, "TESTS").sort()).toEqual(["t.T.plain -> t.T.real verified", "t.T.withArgument -> t.T.real heuristic"]);
+    // The default runner rejects the class: no method of it is a test.
+    const standard = await analyzeOne(own("JUnit4"), "T.java");
+    expect(names(standard, "Test")).toEqual([]);
+  });
+
   it("keeps a disabled test a test and a non-test helper a method", async () => {
     const response = await analyzeOne(
       "package t;\nimport org.junit.jupiter.api.Disabled;\nimport org.junit.jupiter.api.Test;\nclass T {\n  @Disabled @Test void skipped() {}\n  void helper() {}\n  @Deprecated void old() {}\n}\n",
@@ -727,8 +738,10 @@ describe("contract of the response", () => {
       "junit3-naming-convention-tests (extends TestCase)",
       "route-paths-built-from-constants-or-expressions",
       "spring-functional-endpoints (RouterFunction)",
-      "composed-route-annotations (meta-annotations)",
+      "composed-route-annotations-declared-outside-the-request (meta-annotations)",
       "jaxrs-sub-resource-locators",
+      "route-paths-with-regular-expression-segments",
+      "jaxrs-custom-http-method-annotations (@HttpMethod)",
     ]);
     expect([...JAVA_UNSUPPORTED_CONSTRUCTS]).toEqual(response.unsupportedConstructs);
     expect(response.worker).toEqual({ analyzerId: "java-worker", analyzerVersion: "0.1.0" });

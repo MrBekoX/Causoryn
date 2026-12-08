@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: toString overridden in the class and called.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Method:p.Box.toString"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: supertype outside the request supplies a member that a top-level function also names.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Visibility",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": []
+}

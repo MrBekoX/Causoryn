@@ -1,0 +1,12 @@
+{
+  "rule": "@RequestMapping on the class and also @RequestMapping with `value` array of two on the method, plus `method` as array of one.",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMappingHandlerMapping.getMappingForMethod (:200, typeInfo.combine(info)); RequestMappingInfo.combine (:374); PathPatternsRequestCondition.combine (:160); spring-web PathPattern.combine (PathPattern.java:399)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "DELETE /a/x -> p.A.d",
+    "DELETE /a/y -> p.A.d",
+    "DELETE /b/x -> p.A.d",
+    "DELETE /b/y -> p.A.d"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "rule": "@RequestMapping without `method` matches every HTTP method (the oracle prints ANY).",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMethodsRequestCondition.combine (:101, union of class-level and method-level request methods); RequestMappingHandlerMapping.getMappingForMethod (:200)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "ANY /x -> p.A.x"
+  ]
+}

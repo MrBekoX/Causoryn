@@ -5,6 +5,9 @@
  */
 import type { ResponseBuilder } from "../facts.js";
 import type { OutlineFile, TestDecl } from "../types.js";
+import { ConcreteSubtypes } from "./concrete-subtypes.js";
+import { derivedTests } from "./derived-tests.js";
+import { inheritedSpecTests } from "./inherited-specs.js";
 import { edgeFact } from "./edge-fact.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { testWithHead } from "./qualified-heads.js";
@@ -30,26 +33,48 @@ const STOP_CHECK_INTERVAL = 256;
  */
 export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop: () => boolean = () => false): AcceptedTest[] {
   const accepted: AcceptedTest[] = [];
+  const subtypes = new ConcreteSubtypes(index, hierarchy);
+  /** The test as it counts, or `undefined` when its owner or its base type says it does not run. */
+  const accept = (file: OutlineFile, test: TestDecl): AcceptedTest | undefined => {
+    const required = test.requiresBase;
+    if (required !== undefined) {
+      const owner = index.entryOf(file.path, required.owner);
+      if (owner === undefined) return undefined;
+      const wanted = new Set(required.baseNames.map((name) => stripLeading(name, index.settings.separator)));
+      const reached = hierarchy
+        .externalAncestors(owner)
+        .some((name) => wanted.has(stripLeading(name, index.settings.separator)));
+      if (!reached) return undefined;
+    }
+    // A test that an unreadable file declares may have been recognized from a misread annotation: it is never stronger than `heuristic`.
+    let head = testWithHead(index, file, test);
+    let weak = file.unreadable === true;
+    if (test.abstractOwner !== undefined) {
+      // An abstract class or an interface runs through a concrete subclass: without one in the request the test does not run; a request that may lack files, or a spent budget, cannot tell.
+      const owner = test.parent === undefined ? undefined : index.entryOf(file.path, test.parent);
+      const known = owner !== undefined && !subtypes.unknown && !index.settings.incomplete;
+      if (known && !subtypes.has(owner)) return undefined;
+      // The tests that an abstract spec registers belong to its concrete subclasses (`inheritedSpecTests`), not to the spec.
+      if (known && test.framework === "kotest" && test.abstractOwner === "class") return undefined;
+      // A test of an interface is reported under the class that implements it, which the request may not show whole.
+      weak = weak || !known || test.abstractOwner === "interface";
+    }
+    if (weak && head.classification === "verified") head = { ...head, classification: "heuristic" };
+    return { file, test: head };
+  };
   let looked = 0;
   for (const file of index.files) {
     if (shouldStop()) return accepted;
     for (const test of file.tests) {
       looked += 1;
       if (looked % STOP_CHECK_INTERVAL === 0 && shouldStop()) return accepted;
-      const required = test.requiresBase;
-      if (required !== undefined) {
-        const owner = index.entryOf(file.path, required.owner);
-        if (owner === undefined) continue;
-        const wanted = new Set(required.baseNames.map((name) => stripLeading(name, index.settings.separator)));
-        const reached = hierarchy
-          .externalAncestors(owner)
-          .some((name) => wanted.has(stripLeading(name, index.settings.separator)));
-        if (!reached) continue;
-      }
-      // A test that an unreadable file declares may have been recognized from a misread annotation: it is never stronger than `heuristic`.
-      const head = testWithHead(index, file, test);
-      accepted.push({ file, test: file.unreadable === true && head.classification === "verified" ? { ...head, classification: "heuristic" } : head });
+      const found = accept(file, test);
+      if (found !== undefined) accepted.push(found);
     }
+  }
+  for (const { file, test } of [...derivedTests(index, hierarchy, shouldStop), ...inheritedSpecTests(index, subtypes)]) {
+    const found = accept(file, test);
+    if (found !== undefined) accepted.push(found);
   }
   return accepted;
 }

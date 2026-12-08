@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: interface method on an interface-typed parameter.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Method:p.Greeter.hi"
+  ]
+}

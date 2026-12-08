@@ -28,7 +28,9 @@ import { headerDamaged } from "../common/damaged-headers.js";
 import { KotlinState, type TypeScope } from "./state.js";
 import { dottedText, kidOfType, kids, nameOf } from "./shapes.js";
 import { prescanSupertypes } from "./prescan.js";
-import { maySpec } from "./tests.js";
+import { handleInfix, maySpec } from "./tests.js";
+import { declareMisreadAnnotationClass } from "./annotation-classes.js";
+import { hasRealError } from "./benign-errors.js";
 
 /** Longest identifier kept as a referenced name. */
 
@@ -56,6 +58,7 @@ function enterLambda(state: KotlinState, cursor: TreeCursorLike, depth: number):
         kind: "test",
         ...(pending.caller === undefined ? {} : { caller: pending.caller }),
         suite: pending.suite ?? [],
+        ...(pending.closed === true ? { closed: true } : {}),
         ...(pending.body === undefined ? {} : { body: pending.body }),
       });
       return;
@@ -293,6 +296,14 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
     case "call_expression":
       handleCall(state, cursor);
       return true;
+    case "annotated_expression":
+      // At the top level an annotated `annotation class` is read as an expression: the class is read back from it.
+      if (state.frames.length === 0 && state.kinds[depth - 1] === "source_file") declareMisreadAnnotationClass(state, cursor.currentNode);
+      return true;
+    case "infix_expression":
+    case "binary_expression":
+      handleInfix(state, cursor.currentNode);
+      return true;
     case "constructor_delegation_call":
       handleDelegationCall(state, cursor.currentNode);
       return true;
@@ -301,10 +312,23 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
   }
 }
 
+/**
+ * A file that declares its own `routing` function and imports nothing of Ktor's routing writes a look-alike DSL, not Ktor's: its routing blocks are not routes.
+ * (With an import of Ktor's routing package the name is Ktor's, and a function of the same name is an overload the file's calls may reach: the routes stay.)
+ */
+function dropOwnDsl(state: KotlinState): void {
+  if (state.routes.length === 0 && state.routeCalls.length === 0) return;
+  if (state.imports.some((decl) => decl.target === "io.ktor.server.routing" || decl.target.startsWith("io.ktor.server.routing."))) return;
+  if (!state.symbols.some((symbol) => symbol.decl.name === "routing" && symbol.decl.receiver === undefined)) return;
+  state.routes.length = 0;
+  state.routeCalls.length = 0;
+  state.warn("the file declares its own routing function, so its routing blocks are not read as Ktor routes");
+}
+
 /** The outline of one parsed Kotlin file. */
 export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): OutlineFile {
   const state = new KotlinState(file);
-  const damaged = root.currentNode.hasError;
+  const damaged = hasRealError(root.currentNode);
   prescanSupertypes(root, limits, state);
   walkPreOrder(
     root,
@@ -318,6 +342,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     },
   );
   state.closeAll();
+  dropOwnDsl(state);
   // A lone CR is a newline that ends a line comment (Kotlin grammar: `NL`), and tree-sitter-kotlin reads it as comment text: the file is unreadable (see `comments.ts`).
   if (hidesAfterLoneCarriageReturn(file.content, "kotlin")) scanLedger.unreadScans += 1;
   const warnings = [
@@ -346,6 +371,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
       return cyclomatic === undefined ? test : { ...test, cyclomatic };
     }),
     routes: state.routes,
+    ...(state.routeCalls.length === 0 ? {} : { routeCalls: state.routeCalls }),
     topLevelNames: [...state.topLevelNames].sort(),
     topLevelProperties: [...state.topLevelProperties].sort(),
     typeAliases: [...state.typeAliases].sort(),
@@ -366,6 +392,10 @@ export const KOTLIN_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
   "annotation-processors-and-generated-sources",
   "reflection-and-dynamic-dispatch",
   "calls-in-property-accessors-and-object-initializers",
+  "route-paths-built-from-constants-or-templates",
+  "kotest-data-driven-and-dynamic-test-names",
+  "ktor-routes-built-in-loops-and-static-content",
+  "two-members-on-one-line-of-a-class-body (the parser reports an error and the file is damaged)",
 ];
 
 /** The Kotlin language support of the tree-sitter worker. */

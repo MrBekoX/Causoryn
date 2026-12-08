@@ -1,0 +1,56 @@
+/**
+ * What the modifiers and the signature of a Kotlin declaration say: its visibility and kind (`modifiersOf`) and whether it returns nothing (`returnShape`).
+ */
+import type { AccessLevel, TreeNodeLike } from "../types.js";
+import { MAX_CHILDREN, kidOfType, kids, kidsScan } from "./shapes.js";
+
+/** The visibility and the `inner` marker of a declaration, read from its modifiers (Kotlin spec, Declarations, Declaration visibility). */
+export function modifiersOf(node: TreeNodeLike): {
+  readonly access: AccessLevel | undefined;
+  readonly inner: boolean;
+  readonly enumClass: boolean;
+  readonly dataClass: boolean;
+  readonly annotationClass: boolean;
+  readonly final: boolean;
+  /** True for an `abstract` or `sealed` class: it is never instantiated by itself, a subclass is. */
+  readonly abstract: boolean;
+  /** True when the list has more children than are read: a modifier may stand past them, so none of the fields above is known to be what it reads. */
+  readonly unread: boolean;
+} {
+  const list = kidOfType(node, ["modifiers"], 4);
+  let access: AccessLevel | undefined;
+  let inner = false;
+  let enumClass = false;
+  let dataClass = false;
+  let annotationClass = false;
+  let final = false;
+  let abstract = false;
+  const scan = list === undefined ? undefined : kidsScan(list, MAX_CHILDREN);
+  for (const modifier of scan?.kids ?? []) {
+    if (modifier.type === "inheritance_modifier" && modifier.text === "final") final = true;
+    else if ((modifier.type === "inheritance_modifier" && modifier.text === "abstract") || (modifier.type === "class_modifier" && modifier.text === "sealed")) abstract = true;
+    else if (modifier.type === "class_modifier" && modifier.text === "inner") inner = true;
+    else if (modifier.type === "class_modifier" && modifier.text === "enum") enumClass = true;
+    else if (modifier.type === "class_modifier" && modifier.text === "data") dataClass = true;
+    else if (modifier.type === "class_modifier" && modifier.text === "annotation") annotationClass = true;
+    else if (modifier.type === "visibility_modifier" && (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal")) access = modifier.text;
+  }
+  return { access, inner, enumClass, dataClass, annotationClass, final, abstract, unread: scan !== undefined && !scan.complete };
+}
+
+/**
+ * What a function's return type is, when that decides whether it is `void`: a block body without a declared type, or the declared type `Unit`, returns nothing; an expression body without a declared
+ * type returns what the expression is, which the outline does not infer (`inferredReturn`); any other declared type returns a value.
+ */
+export function returnShape(node: TreeNodeLike, body: TreeNodeLike | undefined): { readonly voidReturn?: true; readonly inferredReturn?: true } {
+  const parts = kids(node, 24);
+  const parameters = parts.findIndex((part) => part.type === "function_value_parameters");
+  const declared = parts.slice(parameters + 1).find((part) => part.isNamed && part.type !== "function_body" && part.type !== "type_constraints");
+  if (declared !== undefined) {
+    const text = declared.text.replace(/\s+/gu, "");
+    return text === "Unit" || text === "kotlin.Unit" ? { voidReturn: true } : {};
+  }
+  if (body === undefined) return {};
+  const first = kids(body, 4).find((part) => part.isNamed);
+  return first?.type === "block" ? { voidReturn: true } : { inferredReturn: true };
+}

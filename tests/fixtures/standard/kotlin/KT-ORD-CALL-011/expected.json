@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: file-level main calling a function.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.main -> Function:p.helper"
+  ]
+}

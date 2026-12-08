@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: constructor call of a nested class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Class:p.Outer.Item",
+    "Method:p.Outer.make -> Class:p.Outer.Item"
+  ]
+}

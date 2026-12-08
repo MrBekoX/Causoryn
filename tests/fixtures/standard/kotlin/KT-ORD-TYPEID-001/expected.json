@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: overload by parameter type.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Choosing the most specific candidate",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Function:p.show"
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "rule": "ShouldSpec: should(\"x\") and context nesting.",
+  "source": "Kotest 6.2.7 kotest-framework-engine-jvm, io/kotest/core/spec/style (spec style classes and scopes)",
+  "oracle": "Kotest 6.2.7 and 5.9.1, kotlinc 2.5.0",
+  "model": "positive",
+  "tests": [
+    "p.S :: c > inner",
+    "p.S :: top"
+  ],
+  "display": {
+    "p.S :: c > inner": "context c > should inner",
+    "p.S :: top": "should top"
+  }
+}

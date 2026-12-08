@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: toString and equals of Any on a class of the request.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": []
+}

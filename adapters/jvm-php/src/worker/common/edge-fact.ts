@@ -59,7 +59,7 @@ export const FIELD_RECEIVER_REASON =
 
 /** Why a Kotlin call with an explicit receiver is capped when a local extension function, or a local value, of its name is in scope. */
 export const LOCAL_EXTENSION_REASON =
-  "a local extension function, or a local value of an extension function type, of this name is in scope and may bind the call on the receiver when no member takes the arguments; local declarations are not graph nodes";
+  "a local extension function, or a local value of an extension function type, of this name is in scope and may bind the call on the receiver when no member takes the arguments (a call with no argument binds the local value in Kotlin 2.x and the member in Kotlin 1.9); local declarations are not graph nodes";
 
 /**
  * Why a call is capped when its file, or a declaration of its name, was not read completely: a bound of the reader cut it, the parser could not read its header, or the text may be
