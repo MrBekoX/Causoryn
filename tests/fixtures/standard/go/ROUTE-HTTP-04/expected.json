@@ -1,0 +1,28 @@
+{
+ "rule": "A Go 1.22 pattern '[METHOD ]/path' registers the method together with the path (method-only match).",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /items -> pattern=\"GET /items\" handler=app.getItem status=200\nPROBE POST /items -> pattern=\"POST /items\" handler=app.postItem status=200\nPROBE DELETE /items -> pattern=\"\" handler=http.ServeMux.findHandler.func1 status=405\nROUTE GET /items handler=app.getItem\nROUTE POST /items handler=app.postItem\n",
+  "probes": "GET /items\nPOST /items\nDELETE /items\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/items",
+    "app.getItem"
+   ],
+   [
+    "POST",
+    "/items",
+    "app.postItem"
+   ]
+  ]
+ }
+}

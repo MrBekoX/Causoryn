@@ -1,0 +1,18 @@
+{
+ "rule": "A package variable of function type (util.Hook) called as pkg.Hook() is a dynamic call, not a call of a declared function.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Qualified identifiers' (#Qualified_identifiers); Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Calls' (#Calls)",
+ "kind": "calls",
+ "model": "negative",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> dynamic func-value Hook\nFILE main.go pkg=main compiled\nFILE util/util.go pkg=util compiled\nIMPORT main.go example.com/row/util -> pkg=util files=util/util.go\n"
+ },
+ "facts": {
+  "calls": [],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

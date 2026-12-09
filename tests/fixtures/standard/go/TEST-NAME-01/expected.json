@@ -1,0 +1,33 @@
+{
+ "rule": "The name rule: Test followed by nothing or by a character that is not a lowercase letter (Test, Test_x, Test1, TestA, TestÄ) is a test; Testfoo / Testé are not.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/testing/testing.go: package doc: 'func TestXxx(*testing.T) where Xxx does not start with a lowercase letter'; tests live in files whose name ends in _test.go; examples/benchmarks/fuzz targets are described in the same doc; Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/cmd/go/internal/load/test.go: (*testFuncs).load (discovery loop), isTest (name rule), isTestFunc/checkTestFunc (signature rule), loadTestFuncs; runtime behaviour observed with `go test -list` and `go test -json`",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=1\nfoo/foo_test.go:10:6: Testfoo has malformed name: first letter after 'Test' must not be lowercase\nfoo/foo_test.go:11:6: Testé has malformed name: first letter after 'Test' must not be lowercase\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTest\nTest_x\nTest1\nTestÄrger\nTestX\nok  \texample.com/row/foo\t0.008s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo Test pass\nRAN foo Test1 pass\nRAN foo TestX pass\nRAN foo Test_x pass\nRAN foo TestÄrger pass\nLIST foo Test\nLIST foo Test1\nLIST foo TestX\nLIST foo Test_x\nLIST foo TestÄrger\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "listed": [
+   "foo|Test",
+   "foo|Test1",
+   "foo|TestX",
+   "foo|Test_x",
+   "foo|TestÄrger"
+  ],
+  "required": [
+   "foo|Test",
+   "foo|Test1",
+   "foo|TestX",
+   "foo|Test_x",
+   "foo|TestÄrger"
+  ],
+  "subtests": []
+ }
+}

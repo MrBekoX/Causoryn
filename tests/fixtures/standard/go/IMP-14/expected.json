@@ -1,0 +1,39 @@
+{
+ "rule": "A package with more than eight source files: the import links every non-test file of the package.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).Import: GoFiles lists the files compiled for the build context, TestGoFiles/XTestGoFiles the _test files, IgnoredGoFiles the files excluded by build constraints; observed through `go list -f '{{.GoFiles}}'` / go/packages",
+ "kind": "imports",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func big/f1.go::big.F1\nFILE big/f1.go pkg=big compiled\nFILE big/f10.go pkg=big compiled\nFILE big/f2.go pkg=big compiled\nFILE big/f3.go pkg=big compiled\nFILE big/f4.go pkg=big compiled\nFILE big/f5.go pkg=big compiled\nFILE big/f6.go pkg=big compiled\nFILE big/f7.go pkg=big compiled\nFILE big/f8.go pkg=big compiled\nFILE big/f9.go pkg=big compiled\nFILE main.go pkg=main compiled\nIMPORT main.go example.com/row/big -> pkg=big files=big/f1.go,big/f10.go,big/f2.go,big/f3.go,big/f4.go,big/f5.go,big/f6.go,big/f7.go,big/f8.go,big/f9.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|big/f1.go::big.F1|5"
+  ],
+  "alts": [],
+  "ignoredFiles": [],
+  "imports": [
+   {
+    "file": "main.go",
+    "path": "example.com/row/big",
+    "kind": "workspace",
+    "files": [
+     "big/f1.go",
+     "big/f10.go",
+     "big/f2.go",
+     "big/f3.go",
+     "big/f4.go",
+     "big/f5.go",
+     "big/f6.go",
+     "big/f7.go",
+     "big/f8.go",
+     "big/f9.go"
+    ]
+   }
+  ]
+ }
+}

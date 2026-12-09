@@ -1,0 +1,22 @@
+{
+ "rule": "A parameter that is named like an imported package hides the import: `config.Validate()` is a method call on the parameter, not a call of the package function.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Declarations and scope' (#Declarations_and_scope): scope of package-block, file-block, parameter and function-local identifiers; an inner declaration hides the outer one; Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block",
+ "kind": "calls",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:10 main.main -> func main.go::main.check\nCALL main.go:11 main.main -> func config/config.go::config.Validate\nCALL main.go:6 main.check -> method config/config.go::config.Config.Validate\nFILE config/config.go pkg=config compiled\nFILE main.go pkg=main compiled\nIMPORT main.go example.com/row/config -> pkg=config files=config/config.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.check|config/config.go::config.Config.Validate|6",
+   "main.go::main.main|config/config.go::config.Validate|11",
+   "main.go::main.main|main.go::main.check|10"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

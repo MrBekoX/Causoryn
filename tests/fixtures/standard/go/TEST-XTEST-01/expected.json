@@ -1,0 +1,30 @@
+{
+ "rule": "A test in package foo_test (black-box tests) is run together with the internal tests of the same directory.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/testing/testing.go: package doc: 'func TestXxx(*testing.T) where Xxx does not start with a lowercase letter'; tests live in files whose name ends in _test.go; examples/benchmarks/fuzz targets are described in the same doc (black box testing)",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestInternal\nTestExternal\nok  \texample.com/row/foo\t0.003s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo TestExternal pass\nRAN foo TestInternal pass\nLIST foo TestExternal\nLIST foo TestInternal\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo_ext_test.go:9 foo_test.TestExternal -> func foo/foo.go::foo.Add\nCALL foo/foo_test.go:6 foo.TestInternal -> external testing.common.Log\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_ext_test.go pkg=foo_test compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_ext_test.go example.com/row/foo -> pkg=foo files=foo/foo.go\nIMPORT foo/foo_ext_test.go testing -> external pkg=testing\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/foo_ext_test.go::foo_test.TestExternal|foo/foo.go::foo.Add|9"
+  ],
+  "listed": [
+   "foo|TestExternal",
+   "foo|TestInternal"
+  ],
+  "required": [
+   "foo|TestExternal",
+   "foo|TestInternal"
+  ],
+  "subtests": []
+ }
+}

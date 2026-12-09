@@ -170,7 +170,8 @@ const RouteDetectionCapability = "go-http-handlefunc-and-gin-echo-chi-registrati
 // UnsupportedConstructs — bu dilimde modellenmeyen kurulumların AÇIK beyanı
 // (sessiz eksiklik yok; Roslyn worker unsupportedConstructs disiplini):
 //   - semantic-type-resolution: go/types semantik model YOK; package adı ve
-//     benzersiz metot adı kuralı heuristic'tir (belgelenmiştir).
+//     benzersiz metot adı kuralı heuristic'tir (belgelenmiştir). Yerel
+//     bağlamalar (gölgeleme) dosyanın kendi kapsamlarından okunur.
 //   - inline-anonymous-route-handlers: func literal handler'da Endpoint
 //     korunur, ROUTES_TO üretilmez + uyarı verilir (Roslyn paraleli).
 //   - builtin-function-calls: len/make/append... çağrıları CALLS üretmez.
@@ -178,9 +179,9 @@ const RouteDetectionCapability = "go-http-handlefunc-and-gin-echo-chi-registrati
 //     adlı fonksiyona Yazılır (AST yaklaşımı, belgelenmiştir).
 //   - interface-satisfaction: bir tipin arayüzü karşılaması (IMPLEMENTS)
 //     go/types gerektirir; yalnızca gömme (INHERITS) üretilir.
-//   - build-constraints: //go:build satırları ve GOOS/GOARCH dosya adı
-//     son ekleri değerlendirilmez; IMPORTS hedefi ve Test tespiti tüm
-//     dosyaları sayar.
+//   - build-constraints: //go:build satırları, GOOS/GOARCH dosya adı son
+//     ekleri ve cgo değerlendirilmez (build bağlamı bilinmez); bu dosyalar
+//     "gated" sayılır ve onlardan/onlara giden olgular en çok heuristic'tir.
 var UnsupportedConstructs = []string{
 	"semantic-type-resolution",
 	"inline-anonymous-route-handlers",

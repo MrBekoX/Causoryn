@@ -1,0 +1,28 @@
+{
+ "rule": "'/{$}' matches only the root path while '/' matches every path.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET / -> pattern=\"/{$}\" handler=app.home status=200\nPROBE GET /anything -> pattern=\"/\" handler=app.fallback status=200\nROUTE / handler=app.fallback\nROUTE /{$} handler=app.home\n",
+  "probes": "GET /\nGET /anything\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "*",
+    "/",
+    "app.fallback"
+   ],
+   [
+    "*",
+    "/{$}",
+    "app.home"
+   ]
+  ]
+ }
+}

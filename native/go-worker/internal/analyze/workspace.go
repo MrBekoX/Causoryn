@@ -25,8 +25,15 @@ type fileCtx struct {
 	imports      map[string]importSpec // import local adı → importSpec ("_"/"." hariç)
 	importList   []importSpec
 	f            *ast.File
-	testing      *testingBinding // cached "testing" import binding (test_funcs.go)
-	depthFlagged bool
+	// gated — why the file's membership in its package depends on the build
+	// configuration (buildctx.go); "" when it does not.
+	gated string
+	// noScopes — the file was parsed without object resolution (see parseWorkspaceFiles).
+	noScopes bool
+	// outsidePattern — the file lies in a directory that `./...` skips (testdata, vendor, _x, .x).
+	outsidePattern bool
+	testing        *testingBinding // cached "testing" import binding (test_funcs.go)
+	depthFlagged   bool
 	// spanDigests — digests of the call-expression texts of this file that
 	// exceed MaxRenderedTextBytes, keyed by byte range (see prepareSpanDigests).
 	spanDigests map[spanKey]string
@@ -152,6 +159,9 @@ type funcInfo struct {
 	recv   string // "" → top-level func; değilse alıcı tip adı
 	qname  string
 	isTest bool // `go test` unit test (TestXxx / FuzzXxx in a _test.go file): a Test node
+	// testCandidate — why a function of the shape of a test is NOT a Test node: its file depends on the
+	// build configuration or lies in a directory that `./...` skips (the runner may not collect it).
+	testCandidate string
 	// scanned — the cached walk over the body (depth + decision points); see complexity.go.
 	scanned *bodyScan
 }
@@ -219,7 +229,14 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 			imports:      map[string]importSpec{},
 		}
 		out.fileCtxs = append(out.fileCtxs, ctx)
-		parsed, err := parser.ParseFile(fset, sf.RelativePath, sf.Content, parser.SkipObjectResolution)
+		parsed, err := parser.ParseFile(fset, sf.RelativePath, sf.Content, 0)
+		if err != nil && strings.Contains(err.Error(), "exceeded max scope depth during object resolution") {
+			// Object resolution gives up on a body nested deeper than its scope limit (and
+			// then drops every declaration): parse again without it. The scopes of such a
+			// file are unknown, so none of its identifiers is taken to be package-level.
+			parsed, err = parser.ParseFile(fset, sf.RelativePath, sf.Content, parser.SkipObjectResolution)
+			ctx.noScopes = true
+		}
 		if err != nil {
 			if list, ok := err.(scanner.ErrorList); ok {
 				for _, e := range list {
@@ -248,6 +265,7 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 			continue
 		}
 		ctx.f = parsed
+		ctx.outsidePattern = skippedByPackagePattern(sf.RelativePath)
 		ctx.pkgName = parsed.Name.Name
 		ctx.pkgNameText = boundName(ctx.pkgName)
 		ctx.pkgKey = pkgKey{dir: ctx.dir, name: ctx.pkgName}
@@ -270,16 +288,39 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 			}
 			if local != "_" && local != "." && local != "" {
 				out.importCount++
-				spec := newImportSpec(out.importCount, local, pathValue, aliased, modRoots)
+				spec := newImportSpec(out.importCount, local, pathValue, aliased, modRoots, ctx.dir)
 				ctx.imports[local] = spec
 				ctx.importList = append(ctx.importList, spec)
+				// A major-version path ("…/echo/v4", "…/chi/v5") declares the package
+				// under the name of the element before the version (the module
+				// convention): the file calls it `echo`, `chi`.
+				if !aliased && !spec.modMatched {
+					if versionless := versionlessName(pathValue); versionless != "" {
+						if _, taken := ctx.imports[versionless]; !taken {
+							out.importCount++
+							ctx.imports[versionless] = newImportSpec(out.importCount, versionless, pathValue, false, modRoots, ctx.dir)
+						}
+					}
+				}
 			}
 		}
+		_, importsC := ctx.imports["C"]
+		ctx.gated = gateReason(sf.RelativePath, sf.Content, importsC)
 		for _, decl := range parsed.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
 				recv := receiverTypeName(d)
-				fi := &funcInfo{file: ctx, decl: d, pkg: ctx.pkgName, pkgKey: ctx.pkgKey, name: d.Name.Name, recv: recv, isTest: isGoTestFunc(ctx, d)}
+				fi := &funcInfo{file: ctx, decl: d, pkg: ctx.pkgName, pkgKey: ctx.pkgKey, name: d.Name.Name, recv: recv}
+				if isGoTestFunc(ctx, d) {
+					switch {
+					case ctx.gated != "":
+						fi.testCandidate = ctx.gated
+					case ctx.outsidePattern:
+						fi.testCandidate = gateTestDir
+					default:
+						fi.isTest = true
+					}
+				}
 				// Qualified names are bounded once here; lookups use the raw names.
 				if recv != "" {
 					fi.qname = boundName(ctx.pkgName + "." + recv + "." + d.Name.Name)
@@ -314,7 +355,7 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 }
 
 type workspaceIndex struct {
-	pkgFuncs             map[pkgKey]map[string]*funcInfo
+	pkgFuncs             map[pkgKey]map[string][]*funcInfo
 	methodsByName        map[string][]*funcInfo
 	ifaceMethods         map[string][]string
 	typeIndex            map[pkgKey]map[string]*typeInfo
@@ -327,18 +368,32 @@ type workspaceIndex struct {
 // Aynı dizindeki çok-dosyalı paketler birleşir, farklı dizinlerdeki aynı adlı
 // paketler asla karışmaz.
 func buildWorkspaceIndex(ws *parsedWorkspace, modRoots []goModRoot) workspaceIndex {
-	pkgFuncs := map[pkgKey]map[string]*funcInfo{} // pkgKey(dir, name) → top-level func adı
-	methodsByName := map[string][]*funcInfo{}     // metot adı → adaylar (belge sıralı)
-	ifaceMethods := map[string][]string{}         // arayüz metodu adı → arayüz qname'leri
+	pkgFuncs := map[pkgKey]map[string][]*funcInfo{} // pkgKey(dir, name) → top-level func adı → bildirimler (derleme kısıtıyla birden çok olabilir)
+	methodsByName := map[string][]*funcInfo{}       // metot adı → adaylar (belge sıralı)
+	ifaceMethods := map[string][]string{}           // arayüz metodu adı → arayüz qname'leri
 	typeIndex := map[pkgKey]map[string]*typeInfo{}
 	pkgsByDirSet := map[string]map[pkgKey]bool{}
 	importablePkgSet := map[pkgKey]bool{}
 
+	// A file that depends on the build configuration can only join the package of
+	// the files that every configuration compiles (a second package name in one
+	// directory is not a valid build), so when a directory has such files the package
+	// names of the other files alone decide (a `//go:build ignore` generator of
+	// `package main` next to a library does not make the directory ambiguous).
+	ungatedDirs := map[string]bool{}
+	for _, ctx := range ws.fileCtxs {
+		if ctx.f != nil && ctx.pkgName != "" && ctx.gated == "" && !strings.HasSuffix(ctx.pkgName, "_test") {
+			ungatedDirs[ctx.dir] = true
+		}
+	}
 	for _, ctx := range ws.fileCtxs {
 		if ctx.f == nil || ctx.pkgName == "" {
 			continue
 		}
 		if !strings.HasSuffix(ctx.pkgName, "_test") {
+			if ctx.gated != "" && ungatedDirs[ctx.dir] && !pkgNameOfUngated(ws.fileCtxs, ctx.dir, ctx.pkgName) {
+				continue
+			}
 			if pkgsByDirSet[ctx.dir] == nil {
 				pkgsByDirSet[ctx.dir] = map[pkgKey]bool{}
 			}
@@ -394,7 +449,7 @@ func buildWorkspaceIndex(ws *parsedWorkspace, modRoots []goModRoot) workspaceInd
 					if declared != "" && declared != "_" && declared != "." {
 						if _, exists := ctx.imports[declared]; !exists {
 							ws.importCount++
-							ctx.imports[declared] = newImportSpec(ws.importCount, declared, spec.importPath, false, modRoots)
+							ctx.imports[declared] = newImportSpec(ws.importCount, declared, spec.importPath, false, modRoots, ctx.dir)
 						}
 					}
 				}
@@ -424,10 +479,10 @@ func buildWorkspaceIndex(ws *parsedWorkspace, modRoots []goModRoot) workspaceInd
 		if fi.recv == "" {
 			m := pkgFuncs[fi.pkgKey]
 			if m == nil {
-				m = map[string]*funcInfo{}
+				m = map[string][]*funcInfo{}
 				pkgFuncs[fi.pkgKey] = m
 			}
-			m[fi.name] = fi
+			m[fi.name] = append(m[fi.name], fi)
 		} else {
 			methodsByName[fi.name] = append(methodsByName[fi.name], fi)
 		}
@@ -442,4 +497,54 @@ func buildWorkspaceIndex(ws *parsedWorkspace, modRoots []goModRoot) workspaceInd
 		importablePkgs:       importablePkgs,
 		importablePkgsByName: importablePkgsByName,
 	}
+}
+
+// boundLocally — whether id is bound by a declaration inside a function (a
+// parameter, named result, local variable or constant, local type, type
+// parameter, `for` / `if` / `switch` / `select` binding) and so hides the
+// package-level and imported name of the same spelling. The scopes come from
+// go/parser object resolution (the rules of "Declarations and scope" in the
+// language specification): an identifier it resolves to the file's own
+// package scope, or does not resolve (another file of the package, an import,
+// the universe), is not bound locally.
+func (f *fileCtx) boundLocally(id *ast.Ident) bool {
+	if id == nil || f.f == nil {
+		return false
+	}
+	if f.noScopes {
+		return true // the scopes are unknown: nothing is proven to be package-level
+	}
+	if id.Obj == nil {
+		return false
+	}
+	return f.f.Scope == nil || f.f.Scope.Lookup(id.Name) != id.Obj
+}
+
+// versionlessName — for an import path that ends in a major-version element
+// (`/v2`, `/v10`), the element before it; "" otherwise.
+func versionlessName(importPath string) string {
+	elements := strings.Split(importPath, "/")
+	if len(elements) < 2 {
+		return ""
+	}
+	last := elements[len(elements)-1]
+	if len(last) < 2 || last[0] != 'v' {
+		return ""
+	}
+	for _, r := range last[1:] {
+		if r < '0' || r > '9' {
+			return ""
+		}
+	}
+	return elements[len(elements)-2]
+}
+
+// pkgNameOfUngated — a file of dir that every configuration compiles declares the package name.
+func pkgNameOfUngated(files []*fileCtx, dir, name string) bool {
+	for _, f := range files {
+		if f.dir == dir && f.gated == "" && f.pkgName == name {
+			return true
+		}
+	}
+	return false
 }

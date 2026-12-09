@@ -240,6 +240,25 @@ file and the result becomes `partial`.
 - For an unaliased import resolved through `go.mod` to a directory that holds exactly one
   package, the declared package name is also accepted as the local name when it differs from
   the last path segment (for example directory `my-pkg` with `package mypkg`, or a `/v2` path).
+  An unaliased import path that ends in a major-version element (`/v2`, `/v5`) also binds the
+  element before it (`github.com/labstack/echo/v4` binds `echo`).
+- **Module `replace`.** The `replace` directives of the go.mod that governs the importing file
+  (single-line and block form) are read. A *local* replacement (`=> ./dir`, `../dir`, `/dir`)
+  makes the import resolve to that directory of the analysis set (a module path that two
+  go.mod files of the workspace declare is followed only through such a replacement). Any other
+  replacement (another module version), or a module path that two go.mod roots declare without
+  a replace, points at code the worker does not follow: the import is not mapped to a directory
+  and the call is classified like an import outside the analysis set (row 8: `heuristic` +
+  ambiguity, `UnknownExternal`).
+- **Gated files.** A file is *gated* when whether it is compiled depends on the build
+  configuration, which the worker does not know (no GOOS, GOARCH, tags or cgo setting): its name
+  ends in a GOOS and/or GOARCH element (`go/build` `goodOSArchFile`, a trailing `_test`
+  removed), its leading comments hold a `//go:build` or a legacy `// +build` line (whatever the
+  expression says: `ignore`, `tools`, `linux`, `!windows` all gate it), or it imports `"C"`
+  (cgo). A package-level name that several files of one package declare (possible only under
+  build constraints) is ambiguous: every declaration is a candidate. A package name that only
+  gated files declare does not make a directory ambiguous when an ungated file declares another
+  one (a `//go:build ignore` `package main` next to a library).
 
 ### Resolution rules — honesty table
 
@@ -269,11 +288,27 @@ Bare identifier calls and selector calls (`X.Sel(...)`) are classified as follow
 | 19 | Selector with no match at all, a selector whose base is not an identifier, or another call form (func literal call, generic instantiation, ...) | `unresolved` | UnknownExternal(call text) |
 
 `verified` is used only in rows 1 and 4 (and for named route handlers, below). Row 1 matches the
-name to a top-level func declaration in the same package scope through `go/ast`; local
-shadowing cannot be told apart from the AST alone and is a documented boundary
-(`semantic-type-resolution` in `unsupportedConstructs`). Row 4 requires the exact `go.mod`
-module-path mapping; without `go.mod`, package-qualified calls are at most `heuristic`.
-Candidate labels include the file path when two candidates share a `qualifiedName`.
+name to a top-level func declaration in the same package scope through `go/ast`. Row 4 requires
+the exact `go.mod` module-path mapping; without `go.mod`, package-qualified calls are at most
+`heuristic`. Candidate labels include the file path when two candidates share a `qualifiedName`.
+
+**Local bindings (shadowing).** Before rows 1-4 apply, the name is looked up in the scopes of its
+own file (go/parser object resolution, the scoping rules of the language specification). A
+parameter, named result, local variable or constant, `for`/`if`/`switch`/`select` binding, local
+type or type parameter hides the package-level function and the import of the same spelling:
+a bare call `f()` whose `f` is bound locally is a call of a function value or a conversion and is
+`unresolved` (UnknownExternal(name)); a selector call `alias.F()` whose `alias` is bound locally
+is a call on a value (the method rules, rows 16-18), never a package call. A route handler
+identifier follows the same rule. When go/parser drops the scopes of a file (nesting deeper than
+its resolver limit) every name of that file counts as locally bound, so its calls are never
+`verified`.
+
+**Gated files.** `verified` (rows 1 and 4, handler and embedding targets) requires a single
+declaration in a file that is not gated (see Package identity) reached from a file that is not
+gated. Otherwise the fact is `heuristic` with an ambiguity whose reason names the build
+configuration, and a name declared in several files of the package gets one `heuristic` edge per
+declaration, each listing every candidate. A package-qualified call (row 4) into a directory
+that holds several packages of which only gated files define `F` follows the same rule.
 
 ### Cyclomatic complexity (`attributes.cyclomatic`)
 
@@ -307,14 +342,18 @@ still skipped for call extraction (`GO_AST_DEPTH`) but keeps its exact value.
 These follow the TypeScript adapter conventions (node names, edge direction, evidence spans);
 the resolution labels stay honest because there is no `go/types`.
 
-**Test / TESTS.** A function is a Test node when `go test` would run it as a unit test
+**Test / TESTS.** A function is a Test node when `go test ./...` would run it as a unit test
 (`cmd/go` `isTest` + `isTestFunc`): it lives in a `_test.go` file whose name does not start with
-`_` or `.`; it has no receiver, no type parameters and no results; its name is `Test` or `Fuzz`
+`_` or `.`, that is not gated (see Package identity) and whose directory the `./...` pattern
+enters (no `testdata`, `vendor` or `_`/`.`-prefixed element in the path); it has no receiver, no type parameters and no results; its name is `Test` or `Fuzz`
 followed by nothing or by a rune that is not a lowercase letter (`Test`, `Test_x`, `TestÄ` yes;
 `Testfoo`, `Testé` no); and its single parameter (at most one name) is `*testing.T` (Test) or
 `*testing.F` (Fuzz), where `testing` is the local name the file binds to the import path
 `"testing"` (or the unqualified `*T` / `*F` under a dot import). `TestMain`, `BenchmarkXxx`
-(not run by a plain `go test`) and `ExampleXxx` stay Function nodes. The Test node has the
+(not run by a plain `go test`) and `ExampleXxx` stay Function nodes. A function of the Test shape in a gated file or in a
+directory that `./...` skips is also a Function node (a Test node carries no resolution, and the
+worker cannot say that `go test` collects it); it carries the attribute
+`goTestCandidate` with the reason (build-configuration or `./...` pattern). The Test node has the
 declaration `span`, `File CONTAINS Test` is `verified`, and every call in the test body is a
 `CALLS` edge whose `from` is the Test node. When the call resolves to an in-workspace Function or
 Method (not another Test, not UnknownExternal) a `TESTS` edge Test → target is also emitted with the
@@ -338,8 +377,10 @@ pseudo-package and is skipped):
 
 Standard-library and third-party paths cannot be `verified` because the worker cannot prove the
 package exists (the TypeScript adapter can, through the TypeChecker). `//go:build` lines and
-GOOS/GOARCH file-name suffixes are not evaluated, so every non-test file of a directory counts
-(`build-constraints` in `unsupportedConstructs`). Edges with the same (kind, from, to) merge as
+GOOS/GOARCH file-name suffixes are not evaluated; they only mark a file as gated, so every
+non-test file of a directory counts and an import whose target files are all gated is at most
+`heuristic` (`build-constraints` in `unsupportedConstructs`). The directory an import resolves to
+follows the `replace` rules above. Edges with the same (kind, from, to) merge as
 usual. A directory that holds its own go.mod belongs to that module: the outer module path does
 not reach into it. A spec repeated on the same lines (same path) is processed once.
 
@@ -355,7 +396,7 @@ elements are not embeddings and are skipped):
 
 | Embedded type | resolution | Target |
 |---|---|---|
-| Bare name declared in the same directory and package | `verified` | the Class/Interface/Type node |
+| Bare name declared in the same directory and package (one declaration, ungated files; a gated file or several declarations make it `heuristic` with every candidate) | `verified` | the Class/Interface/Type node |
 | `pkg.T` where the import maps through go.mod to a directory with exactly one package declaring `T` | `verified` | that node |
 | Same, directory holds several packages and one declares `T` | `heuristic` + ambiguity | that node |
 | `pkg.T` through the go.mod-less suffix/name match, one package declares `T` | `heuristic` + ambiguity | that node |
@@ -369,25 +410,63 @@ and is not reported (`interface-satisfaction` in `unsupportedConstructs`).
 
 ### Route detection (L3)
 
-Recognized registration calls (`routes.go`): a selector call `x.Name(...)` on an identifier where
-`Name` is, case-insensitively, `Handle` or `HandleFunc` (method `"*"`), `GET`, `POST`, `PUT`,
-`DELETE`, `PATCH`, `HEAD` or `OPTIONS` (so chi `Get` and gin/echo `GET` both match). Two guards
-are required: (1) the first argument is a string literal starting with `/`, and (2) there are at
-least two arguments. Recognized registration calls produce NO `CALLS` edge; they are fully
-represented by the Endpoint node and its `ROUTES_TO` edge.
+A call is a route registration only when its receiver is **proven** to be a router of a claimed
+framework, and a route becomes an Endpoint only when its **full path** is proven (`routes.go`, `routes_env.go`).
 
-Handler resolution: an identifier naming a top-level func of the same package → `verified`; any
-other identifier → `unresolved` (UnknownExternal); a selector or other expression → the CALLS
-table above; a func literal (inline anonymous handler) → the Endpoint is KEPT, no `ROUTES_TO` is
-produced, and a warning is added (`inline-anonymous-route-handlers`).
+Recognized registration calls: a selector call `x.Name(...)` where `Name` is, case-insensitively,
+`Handle` or `HandleFunc` (method `"*"`), `GET`, `POST`, `PUT`, `DELETE`, `PATCH`, `HEAD` or
+`OPTIONS` (chi `Get` and gin/echo `GET` both match), at least two arguments, and the first
+argument a string literal starting with `/`. Recognized registrations produce NO `CALLS` edge;
+the Endpoint node and its `ROUTES_TO` edge represent them. The receiver must be an identifier
+(`r.Group("/x").GET(...)` is not read, except gorilla `.Methods` chains); anything else, including a call on a
+receiver that is not proven (an HTTP client, a path-keyed store, an in-house object with a
+`Get`/`Put`/`Handle` method), is an ordinary call (CALLS table above) and yields no Endpoint.
+
+**Receiver proof.** The receiver is an identifier that go/parser object resolution binds to
+(1) a value created by a constructor of the framework, resolved through the file's imports
+(`gin.New`, `gin.Default`, `echo.New`, `chi.NewRouter`, `http.NewServeMux`, `mux.NewRouter`;
+`echo/v4`, `chi/v5` import paths bind `echo`, `chi`), or `http.HandleFunc`/`http.Handle` and
+`http.DefaultServeMux` (the default mux); chi `Group`/`With` keep the router and its prefix; (2) a group, sub-router or closure parameter derived from such a value with a
+literal prefix (below); (3) a function parameter declared as the framework's root router
+(`*gin.Engine`, `*echo.Echo`, `*http.ServeMux`). A variable that is assigned more than once, or
+whose address is taken, is not proven. A constructor name that is bound locally, or a package
+whose import path is not the framework's, proves nothing.
+
+**Path rules.** Prefixes are joined by the rule of the framework: gin `RouterGroup.Group`
+(`path.Join` of the prefix and the relative path, a trailing `/` of the relative path kept, the
+root prefix `/`); echo `Group.prefix + path` (plain concatenation, no cleaning); chi `Route`
+(the closure parameter is a sub-router) and `Mount` of a literal-pattern router, and gorilla
+`PathPrefix(p).Subrouter()` (`TrimRight(prefix, "/") + relative`). Gorilla `.Methods(m...)` after
+`HandleFunc`/`Handle` selects the verbs of the Endpoint(s) (one Endpoint per verb, a route
+without it has verb `*`); other chain calls (`Name`, `Queries`, `Headers`) do not change the
+path. A chain whose route value is used otherwise (stored and restricted later) is not read.
+
+**Handlers.** The handler of a registration is its second argument; for gin it is the last
+argument (a handler chain `GET(path, mw1, mw2, h)` ends with the route's handler). An identifier naming a top-level func of the same package →
+`verified` (ungated, see above); any other identifier → `unresolved` (UnknownExternal); a
+selector or other expression → the CALLS table above; a func literal (inline anonymous handler)
+→ the Endpoint is KEPT, no `ROUTES_TO` is produced, and a warning is added
+(`inline-anonymous-route-handlers`).
+
+**Capped registrations (no Endpoint, one warning).** A registration on a proven router whose
+full path cannot be read emits no Endpoint, only the warning `route registration '<call>'
+(<file>:<line>) is on a router whose full path cannot be proven (<reason>); no Endpoint is
+emitted`. Reasons: the prefix of a group or router is not a literal, or is reassigned; the
+router is a parameter of a helper that is not a root type (a group, `chi.Router`,
+`gin.IRouter`), so every call site may apply another prefix; a chi or gorilla router is created in
+a function whose result is passed to `Mount`/`Handle`/`Handler`/`StripPrefix` (it may be mounted
+under a prefix the worker does not follow); the route value is used in a way that is not read.
 
 ### `unsupportedConstructs` (not modeled)
 
 `semantic-type-resolution` (no `go/types` — naming and path rules only),
 `inline-anonymous-route-handlers`, `builtin-function-calls`, `closure-call-attribution` (calls
 inside a func literal are attributed to the enclosing named function),
-`interface-satisfaction` (no `IMPLEMENTS`), `build-constraints` (`//go:build` and GOOS/GOARCH
-file-name suffixes are not evaluated by IMPORTS targets or Test detection).
+`interface-satisfaction` (no `IMPLEMENTS`), `build-constraints` (`//go:build` lines, GOOS/GOARCH
+file-name suffixes and cgo are not evaluated: they mark a file as gated, and facts from or to a
+gated file are at most `heuristic`, see Package identity). Local shadowing is read from the file's
+own scopes; types are not (`semantic-type-resolution`): a receiver of unknown type is still
+matched by the method-name rules.
 
 ## 4. Error response — `status: "error"`
 

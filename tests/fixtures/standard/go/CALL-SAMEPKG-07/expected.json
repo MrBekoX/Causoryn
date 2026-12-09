@@ -1,0 +1,18 @@
+{
+ "rule": "A function-typed variable declared at package level is called dynamically; a same-named function in ANOTHER directory is not a candidate.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Calls' (#Calls)",
+ "kind": "calls",
+ "model": "negative",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL a/a.go:3 a.Run -> dynamic func-value hook\nFILE a/a.go pkg=a compiled\nFILE b/b.go pkg=b compiled\n"
+ },
+ "facts": {
+  "calls": [],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

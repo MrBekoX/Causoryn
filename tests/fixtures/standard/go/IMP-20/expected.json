@@ -1,0 +1,30 @@
+{
+ "rule": "Two nested modules where the inner module path is under the outer one: imports of the inner path resolve to the inner module's directory.",
+ "source": "go help mod, `replace` directive",
+ "kind": "imports",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# [sub] go build exit=0\n# [sub] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func sub/sub.go::sub.S\nFILE main.go pkg=main compiled\nFILE sub/sub.go pkg=sub compiled\nIMPORT main.go example.com/row/sub -> pkg=sub files=sub/sub.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|sub/sub.go::sub.S|5"
+  ],
+  "alts": [],
+  "ignoredFiles": [],
+  "imports": [
+   {
+    "file": "main.go",
+    "path": "example.com/row/sub",
+    "kind": "workspace",
+    "files": [
+     "sub/sub.go"
+    ]
+   }
+  ]
+ }
+}

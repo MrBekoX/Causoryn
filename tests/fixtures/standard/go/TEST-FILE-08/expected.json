@@ -1,0 +1,24 @@
+{
+ "rule": "A _test.go file under vendor/ belongs to a dependency, not to the main module: ./... does not match it.",
+ "source": "go help packages / go help modules ('vendor' packages are not matched by ./... of the main module)",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row\t.\tmain\n# $ go test -vet=off -list '.*' ./...\n# exit=0\n?   \texample.com/row\t[no test files]\n# $ go test -vet=off -json -run . ./...\n# exit=0\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL main.go:5 main.main -> func vendor/example.com/acme/lib/lib.go::lib.F\nFILE main.go pkg=main compiled\nIMPORT main.go example.com/acme/lib -> pkg=lib files=vendor/example.com/acme/lib/lib.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|vendor/example.com/acme/lib/lib.go::lib.F|5"
+  ],
+  "listed": [],
+  "required": [],
+  "subtests": []
+ }
+}

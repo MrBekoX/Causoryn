@@ -1,0 +1,30 @@
+{
+ "rule": "A directory under testdata/ can be imported by its full path; the go tool only skips it for ./... patterns.",
+ "source": "`go help packages`: 'Directory and file names that begin with \".\" or \"_\" are ignored by the go tool, as are directories named \"testdata\"'",
+ "kind": "imports",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func testdata/fixture/fixture.go::fixture.Data\nFILE main.go pkg=main compiled\nIMPORT main.go example.com/row/testdata/fixture -> pkg=fixture files=testdata/fixture/fixture.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|testdata/fixture/fixture.go::fixture.Data|5"
+  ],
+  "alts": [],
+  "ignoredFiles": [],
+  "imports": [
+   {
+    "file": "main.go",
+    "path": "example.com/row/testdata/fixture",
+    "kind": "workspace",
+    "files": [
+     "testdata/fixture/fixture.go"
+    ]
+   }
+  ]
+ }
+}

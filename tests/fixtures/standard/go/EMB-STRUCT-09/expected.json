@@ -1,0 +1,39 @@
+{
+ "rule": "The same type name declared in two files under complementary build constraints: the embedding refers to the declaration compiled in the build context.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Struct types' (#Struct_types): an embedded field is a field declared with a type but no explicit field name: T or *T or pkg.T, optionally instantiated; Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: a file is compiled only if its GOOS/GOARCH file-name suffix and its //go:build line match the build context; documented in `go doc go/build` 'Build Constraints'",
+ "kind": "embed",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nEMBED client.go::main.Client -> conn_unix.go::main.conn\nFILE client.go pkg=main compiled\nFILE conn_other.go ignored-by-build-constraints\nFILE conn_unix.go pkg=main compiled\n# ALT-CONFIG 1: goos=windows\nEMBED client.go::main.Client -> conn_other.go::main.conn\nFILE client.go pkg=main compiled\nFILE conn_other.go pkg=main compiled\nFILE conn_unix.go ignored-by-build-constraints\n"
+ },
+ "facts": {
+  "calls": [],
+  "alts": [
+   {
+    "compiled": [
+     "client.go",
+     "conn_other.go"
+    ],
+    "calls": [],
+    "embeds": [
+     "client.go::main.Client|conn_other.go::main.conn"
+    ],
+    "imports": []
+   }
+  ],
+  "ignoredFiles": [
+   "conn_other.go"
+  ],
+  "embeds": [
+   [
+    "client.go::main.Client",
+    "conn_unix.go::main.conn",
+    "workspace"
+   ]
+  ]
+ }
+}

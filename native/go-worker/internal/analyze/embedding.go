@@ -68,12 +68,66 @@ type embeddedTarget struct {
 	resolution string
 	ambiguity  *Ambiguity
 	rationale  string
+	// also — the further declarations of a type name that several files of one
+	// package declare under build constraints: each candidate gets an edge.
+	also []NodeRef
 }
 
 type embeddingResolver struct {
 	actx      *analysisContext
 	gb        *graphBuilder
 	typeIndex map[pkgKey]map[string]*typeInfo
+	// typeDecls — every declaration of a type name (a name that build
+	// constraints declare in several files has several).
+	typeDecls map[pkgKey]map[string][]*typeInfo
+}
+
+// declared — the decision for a type that decls declare in one package: a single
+// declaration in a file that does not depend on the build configuration, embedded
+// from such a file, is `verified` when verifiedOK; every other case is
+// `heuristic` and lists each declaration as a candidate.
+func (r *embeddingResolver) declared(owner *typeInfo, decls []*typeInfo, verifiedOK bool, how string) embeddedTarget {
+	first := decls[0]
+	gatedBy := ""
+	switch {
+	case owner.file.gated != "":
+		gatedBy = fmt.Sprintf("the file '%s' depends on the build configuration (%s)", boundName(owner.file.relativePath), owner.file.gated)
+	case first.file.gated != "":
+		gatedBy = fmt.Sprintf("the declaring file '%s' depends on the build configuration (%s)", boundName(first.file.relativePath), first.file.gated)
+	}
+	if len(decls) == 1 && gatedBy == "" && verifiedOK {
+		return r.found(owner, first, ResolutionVerified, how, false)
+	}
+	labels := make([]string, 0, len(decls))
+	counts := map[string]int{}
+	for _, d := range decls {
+		counts[d.qname]++
+	}
+	for _, d := range decls {
+		if counts[d.qname] > 1 {
+			labels = append(labels, fmt.Sprintf("%s (%s)", d.qname, d.file.relativePath))
+		} else {
+			labels = append(labels, d.qname)
+		}
+	}
+	sortStrings(labels)
+	reason := how
+	switch {
+	case len(decls) > 1:
+		reason = fmt.Sprintf("the type is declared %d times in the package (files that depend on the build configuration); the build context that selects one is not known", len(decls))
+	case gatedBy != "":
+		reason = how + "; " + gatedBy + "; the build context is not known"
+	}
+	out := embeddedTarget{
+		ref:        r.gb.typeRef(first),
+		resolution: ResolutionHeuristic,
+		rationale:  fmt.Sprintf("INHERITS: %s embeds %s; %s (heuristic).", owner.qname, first.qname, reason),
+		ambiguity:  capCandidates(labels).ambiguity(reason + " (heuristic)."),
+	}
+	for _, d := range decls[1:] {
+		out.also = append(out.also, r.gb.typeRef(d))
+	}
+	return out
 }
 
 func (r *embeddingResolver) external(owner *typeInfo, text, resolution, why string) embeddedTarget {
@@ -100,22 +154,30 @@ func (r *embeddingResolver) found(owner *typeInfo, target *typeInfo, resolution,
 	return out
 }
 
-// lookupIn — the packages among pks that declare name.
+// lookupIn — the declarations of name in the packages among pks (every
+// declaration of a package, in package order).
 func (r *embeddingResolver) lookupIn(pks []pkgKey, name string) []*typeInfo {
 	var hits []*typeInfo
 	for _, pk := range pks {
-		if ti, ok := r.typeIndex[pk][name]; ok {
-			hits = append(hits, ti)
-		}
+		hits = append(hits, r.typeDecls[pk][name]...)
 	}
 	return hits
 }
 
+// packagesOf — the number of distinct packages among the declarations.
+func packagesOf(decls []*typeInfo) int {
+	seen := map[pkgKey]bool{}
+	for _, d := range decls {
+		seen[d.pkgKey] = true
+	}
+	return len(seen)
+}
+
 func (r *embeddingResolver) resolve(owner *typeInfo, ident, pkg *ast.Ident, inInterface bool) embeddedTarget {
 	if pkg == nil {
-		if target, ok := r.typeIndex[owner.pkgKey][ident.Name]; ok {
-			return r.found(owner, target, ResolutionVerified,
-				fmt.Sprintf("the type is declared in package '%s' in the same directory (go/ast)", owner.file.pkgNameText), false)
+		if decls := r.typeDecls[owner.pkgKey][ident.Name]; len(decls) > 0 {
+			return r.declared(owner, decls, true,
+				fmt.Sprintf("the type is declared in package '%s' in the same directory (go/ast)", owner.file.pkgNameText))
 		}
 		predeclared := structPredeclared
 		if inInterface {
@@ -144,9 +206,9 @@ func (r *embeddingResolver) resolveImported(owner *typeInfo, imp importSpec, nam
 		case len(pks) == 0:
 			return r.external(owner, text, ResolutionHeuristic,
 				fmt.Sprintf("import path '%s' resolves to directory '%s' outside the analysis set", imp.pathText, imp.modDirText))
-		case len(pks) == 1 && len(hits) == 1:
-			return r.found(owner, hits[0], ResolutionVerified,
-				fmt.Sprintf("import path '%s' resolved exactly to directory '%s' via go.mod", imp.pathText, imp.modDirText), false)
+		case len(pks) == 1 && len(hits) >= 1:
+			return r.declared(owner, hits, true,
+				fmt.Sprintf("import path '%s' resolved exactly to directory '%s' via go.mod", imp.pathText, imp.modDirText))
 		case len(pks) > 1 && len(hits) == 1:
 			return r.found(owner, hits[0], ResolutionHeuristic,
 				fmt.Sprintf("directory '%s' holds several packages and only one declares the type", imp.modDirText), true)
@@ -164,6 +226,10 @@ func (r *embeddingResolver) resolveImported(owner *typeInfo, imp importSpec, nam
 			fmt.Sprintf("no go.mod governs the file and no workspace package matches import path '%s'", imp.pathText))
 	}
 	hits := r.lookupIn(match.pkgs, name)
+	if len(hits) >= 1 && packagesOf(hits) == 1 {
+		return r.declared(owner, hits, false,
+			"the import path was matched to a workspace package without go.mod verification")
+	}
 	if len(hits) == 1 {
 		return r.found(owner, hits[0], ResolutionHeuristic,
 			"the import path was matched to a workspace package without go.mod verification", true)
@@ -175,7 +241,13 @@ func (r *embeddingResolver) resolveImported(owner *typeInfo, imp importSpec, nam
 // emitInheritsEdges — INHERITS for every embedded field of a struct and every
 // embedded named type of an interface.
 func emitInheritsEdges(actx *analysisContext, gb *graphBuilder, types []*typeInfo, typeIndex map[pkgKey]map[string]*typeInfo) {
-	r := &embeddingResolver{actx: actx, gb: gb, typeIndex: typeIndex}
+	r := &embeddingResolver{actx: actx, gb: gb, typeIndex: typeIndex, typeDecls: map[pkgKey]map[string][]*typeInfo{}}
+	for _, ti := range types {
+		if r.typeDecls[ti.pkgKey] == nil {
+			r.typeDecls[ti.pkgKey] = map[string][]*typeInfo{}
+		}
+		r.typeDecls[ti.pkgKey][ti.name] = append(r.typeDecls[ti.pkgKey][ti.name], ti)
+	}
 	for _, ti := range types {
 		var fields *ast.FieldList
 		inInterface := false
@@ -200,23 +272,25 @@ func emitInheritsEdges(actx *analysisContext, gb *graphBuilder, types []*typeInf
 				return
 			}
 			target := r.resolve(ti, ident, pkg, inInterface)
-			if target.ref == (NodeRef{Kind: ti.kind, QualifiedName: ti.qname, RelativePath: ti.file.relativePath}) {
-				continue
+			for _, to := range append([]NodeRef{target.ref}, target.also...) {
+				if to == (NodeRef{Kind: ti.kind, QualifiedName: ti.qname, RelativePath: ti.file.relativePath}) {
+					continue
+				}
+				gb.addEdge(Edge{
+					Kind:       EdgeInherits,
+					From:       gb.typeRef(ti),
+					To:         to,
+					Resolution: target.resolution,
+					Evidence: []Evidence{{
+						Kind:            EvidenceKindAstSpan,
+						Span:            gb.declSpan(ti.file, field.Type.Pos(), field.Type.End()),
+						AnalyzerID:      AnalyzerID,
+						AnalyzerVersion: AnalyzerVersion,
+						Rationale:       target.rationale,
+					}},
+					Ambiguity: target.ambiguity,
+				})
 			}
-			gb.addEdge(Edge{
-				Kind:       EdgeInherits,
-				From:       gb.typeRef(ti),
-				To:         target.ref,
-				Resolution: target.resolution,
-				Evidence: []Evidence{{
-					Kind:            EvidenceKindAstSpan,
-					Span:            gb.declSpan(ti.file, field.Type.Pos(), field.Type.End()),
-					AnalyzerID:      AnalyzerID,
-					AnalyzerVersion: AnalyzerVersion,
-					Rationale:       target.rationale,
-				}},
-				Ambiguity: target.ambiguity,
-			})
 		}
 	}
 }

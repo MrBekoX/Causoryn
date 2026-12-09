@@ -1,0 +1,34 @@
+{
+ "rule": "A //go:build tag-gated file (integration) declares a helper that a compiled file calls only under that tag; without the tag the call target is the other declaration.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: a file is compiled only if its GOOS/GOARCH file-name suffix and its //go:build line match the build context; documented in `go doc go/build` 'Build Constraints'",
+ "kind": "calls",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:3 main.main -> func dsn_default.go::main.dsn\nFILE dsn_default.go pkg=main compiled\nFILE dsn_integration.go ignored-by-build-constraints\nFILE main.go pkg=main compiled\n# ALT-CONFIG 1: tags=integration\nCALL main.go:3 main.main -> func dsn_integration.go::main.dsn\nFILE dsn_default.go ignored-by-build-constraints\nFILE dsn_integration.go pkg=main compiled\nFILE main.go pkg=main compiled\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|dsn_default.go::main.dsn|3"
+  ],
+  "alts": [
+   {
+    "compiled": [
+     "dsn_integration.go",
+     "main.go"
+    ],
+    "calls": [
+     "main.go::main.main|dsn_integration.go::main.dsn|3"
+    ],
+    "embeds": [],
+    "imports": []
+   }
+  ],
+  "ignoredFiles": [
+   "dsn_integration.go"
+  ]
+ }
+}

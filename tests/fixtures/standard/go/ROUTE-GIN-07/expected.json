@@ -1,0 +1,27 @@
+{
+ "rule": "r.Handle(method, path, h) registers the method given by its first argument on the path given by the second.",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go (*RouterGroup).Handle(httpMethod, relativePath string, handlers ...HandlerFunc)",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\nROUTE GET /cache handler=app.purge\nROUTE PURGE /cache handler=app.purge\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/cache",
+    "app.purge"
+   ],
+   [
+    "PURGE",
+    "/cache",
+    "app.purge"
+   ]
+  ]
+ }
+}

@@ -1,0 +1,28 @@
+{
+ "rule": "A trailing-slash pattern is a subtree pattern: '/static/' matches every path below it; '/static' matches only itself.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /static/css/site.css -> pattern=\"/static/\" handler=app.assets status=200\nPROBE GET /static/ -> pattern=\"/static/\" handler=app.assets status=200\nPROBE GET /static -> pattern=\"/static\" handler=app.index status=200\nROUTE /static handler=app.index\nROUTE /static/ handler=app.assets\n",
+  "probes": "GET /static/css/site.css\nGET /static/\nGET /static\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "*",
+    "/static",
+    "app.index"
+   ],
+   [
+    "*",
+    "/static/",
+    "app.assets"
+   ]
+  ]
+ }
+}

@@ -214,11 +214,8 @@ describe.skipIf(!goAvailable)("real Go worker: http.HandleFunc carries no method
   });
 
   it("a Go HTTP client call with a relative path never becomes a verified producer", async () => {
-    // `http.Post(path, contentType, body)` and `client.Post(path, contentType, body)` look like a route
-    // registration to the go-worker when the first argument is a "/"-prefixed literal: it emits an
-    // `Endpoint` named after the verb (`POST /client-orders`) and a `ROUTES_TO` edge whose target is an
-    // unresolved external name (the content-type literal stands in the handler position). The contract
-    // layer must not call the calling function a verified producer of the operation it merely calls.
+    // `http.Post(path, contentType, body)` and `client.Post(path, contentType, body)` call an operation; they
+    // register nothing. The contract layer must not call the calling function a verified producer of it.
     const clientGo = `package main
 
 import "net/http"
@@ -241,16 +238,10 @@ func submitOrder(client *http.Client) {
       .filter((node) => node.kind === "Endpoint" && node.qualifiedName.includes("/client-"))
       .map((node) => node.qualifiedName)
       .sort();
-    // What the worker really emits: the verb of the call becomes the Endpoint method.
-    expect(endpoints).toEqual(["POST /client-items", "POST /client-orders"]);
-    for (const [contract, line] of [
-      ["createClientOrder", "client.go:6"],
-      ["createClientItem", "client.go:7"],
-    ] as const) {
-      const producer = onlyProducer(result.snapshot, contract);
-      expect(producer).toMatchObject({ from: "main.submitOrder", fromKind: "Function", resolution: "heuristic" });
-      expect(producer.spans[0]).toBe(line);
-      expect(producer.rationale).toContain("handler is not proven by the adapter");
+    // The worker reads a registration only on a receiver it proves to be a router, so a client call gives no Endpoint.
+    expect(endpoints).toEqual([]);
+    for (const contract of ["createClientOrder", "createClientItem"]) {
+      for (const producer of producersOf(result.snapshot, contract)) expect(producer.resolution).not.toBe("verified");
     }
   });
 

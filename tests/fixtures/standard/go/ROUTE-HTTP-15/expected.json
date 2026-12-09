@@ -1,0 +1,23 @@
+{
+ "rule": "http.StripPrefix routes a subtree: the pattern is registered, the handler is the StripPrefix wrapper.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /assets/app.css -> pattern=\"/assets/\" handler=app.Handler.StripPrefix.func1 status=404\nROUTE /assets/ handler=app.Handler.StripPrefix.func1\n",
+  "probes": "GET /assets/app.css\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "*",
+    "/assets/",
+    "app.Handler.StripPrefix.func1"
+   ]
+  ]
+ }
+}

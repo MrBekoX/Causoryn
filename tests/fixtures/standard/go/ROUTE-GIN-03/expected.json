@@ -1,0 +1,22 @@
+{
+ "rule": "A route registered on a group is registered under the group's path prefix (group '/v1', route '/users' => '/v1/users').",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go: (*RouterGroup).Group / calculateAbsolutePath / handle (absolute path = group base path joined with the relative path), observed through (*Engine).Routes() in gin.go",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\nROUTE GET /v1/users handler=app.listUsers\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/v1/users",
+    "app.listUsers"
+   ]
+  ]
+ }
+}

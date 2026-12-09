@@ -1,0 +1,16 @@
+{
+ "rule": "An HTTP client wrapper's Get/Post taking a '/'-prefixed path is not a route registration (gin registers nothing).",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go (*RouterGroup).handle / GET / POST / ... and gin.go (*Engine).Routes (RouteInfo.Handler = the LAST handler of the chain, root.handlers.Last())",
+ "kind": "routes",
+ "model": "negative",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\n\n"
+ },
+ "facts": {
+  "routes": []
+ }
+}

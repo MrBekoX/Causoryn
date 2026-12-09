@@ -96,6 +96,7 @@ func AnalyzeWithModules(files []SourceFile, moduleFiles []ModuleFile, maxNodes i
 		addEdge:              gb.addEdge,
 		addWarning:           gb.addWarning,
 		declSpan:             gb.declSpan,
+		mountedNames:         collectMountedNames(ws.funcs),
 	}
 	// Phase order is a priority order: the shared response budget is spent by
 	// the body edges (CALLS / ROUTES_TO / TESTS) first, then by the file-level
@@ -143,10 +144,14 @@ func extractBodyEdges(
 			continue
 		}
 		calls := collectCallExprs(fi.decl.Body)
+		var routes *routeEnv
+		if len(calls) > 0 {
+			routes = newRouteEnv(actx, fi)
+		}
 		matches := make([]*routeMatch, len(calls))
 		spans := make([]spanKey, 0, len(calls))
 		for i, call := range calls {
-			matches[i] = matchRoute(call)
+			matches[i] = routes.matchRoute(call)
 			if key, ok := quotedTextSpan(actx.fset, fi.file.content, call, matches[i]); ok {
 				spans = append(spans, key)
 			}

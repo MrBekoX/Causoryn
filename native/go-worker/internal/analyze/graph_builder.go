@@ -80,6 +80,10 @@ func (gb *graphBuilder) funcRef(fi *funcInfo) NodeRef {
 	if cyclomatic := fi.cyclomatic(); cyclomatic > 0 {
 		attributes["cyclomatic"] = cyclomatic // absent for a declaration without a body
 	}
+	if fi.testCandidate != "" {
+		// Shaped like a test, but the runner may not collect it (see buildctx.go): not a Test node.
+		attributes["goTestCandidate"] = fi.testCandidate
+	}
 	return gb.addNode(Node{Kind: funcKind(fi), QualifiedName: fi.qname, Language: "go", RelativePath: fi.file.relativePath, Span: gb.nodeSpan(fi.decl.Pos(), fi.decl.End()), Attributes: attributes})
 }
 

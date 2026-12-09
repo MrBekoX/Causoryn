@@ -1,0 +1,34 @@
+{
+ "rule": "The same function declared under //go:build linux and //go:build !linux in two files of ONE package, called by bare name from a third file.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: a file is compiled only if its GOOS/GOARCH file-name suffix and its //go:build line match the build context; documented in `go doc go/build` 'Build Constraints'",
+ "kind": "calls",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:3 main.main -> func name_unix.go::main.platformName\nFILE main.go pkg=main compiled\nFILE name_other.go ignored-by-build-constraints\nFILE name_unix.go pkg=main compiled\n# ALT-CONFIG 1: goos=windows\nCALL main.go:3 main.main -> func name_other.go::main.platformName\nFILE main.go pkg=main compiled\nFILE name_other.go pkg=main compiled\nFILE name_unix.go ignored-by-build-constraints\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|name_unix.go::main.platformName|3"
+  ],
+  "alts": [
+   {
+    "compiled": [
+     "main.go",
+     "name_other.go"
+    ],
+    "calls": [
+     "main.go::main.main|name_other.go::main.platformName|3"
+    ],
+    "embeds": [],
+    "imports": []
+   }
+  ],
+  "ignoredFiles": [
+   "name_other.go"
+  ]
+ }
+}

@@ -1,0 +1,27 @@
+{
+ "rule": "A struct that embeds an implementation implements the interface through the promoted methods.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Implementing an interface' (#Implementing_an_interface); Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Struct types' (#Struct_types); Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Method sets' (#Method_sets)",
+ "kind": "embed",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:15 main.main -> func main.go::main.use\nEMBED main.go::main.Audited -> main.go::main.Disk\nFILE main.go pkg=main compiled\nIMPL main.go::main.Audited implements main.go::main.Store (value receiver)\nIMPL main.go::main.Disk implements main.go::main.Store (value receiver)\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|main.go::main.use|15"
+  ],
+  "alts": [],
+  "ignoredFiles": [],
+  "embeds": [
+   [
+    "main.go::main.Audited",
+    "main.go::main.Disk",
+    "workspace"
+   ]
+  ]
+ }
+}

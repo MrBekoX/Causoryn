@@ -1,0 +1,27 @@
+{
+ "rule": "Two groups with the same variable name in different functions keep their own prefixes.",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go: (*RouterGroup).Group / calculateAbsolutePath / handle (absolute path = group base path joined with the relative path), observed through (*Engine).Routes() in gin.go",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\nROUTE GET /a/x handler=app.a1\nROUTE GET /b/x handler=app.b1\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/a/x",
+    "app.a1"
+   ],
+   [
+    "GET",
+    "/b/x",
+    "app.b1"
+   ]
+  ]
+ }
+}

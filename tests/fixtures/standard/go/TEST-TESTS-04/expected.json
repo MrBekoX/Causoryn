@@ -1,0 +1,28 @@
+{
+ "rule": "Calls inside t.Run closures belong to the enclosing test function.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/cmd/go/internal/load/test.go: (*testFuncs).load (discovery loop), isTest (name rule), isTestFunc/checkTestFunc (signature rule), loadTestFuncs; runtime behaviour observed with `go test -list` and `go test -json`; Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Calls' (#Calls)",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestAdd\nok  \texample.com/row/foo\t0.002s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo TestAdd pass\nRAN foo TestAdd/sub pass\nLIST foo TestAdd\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo_test.go:6 foo.TestAdd -> external testing.T.Run\nCALL foo/foo_test.go:6 foo.TestAdd -> func foo/foo.go::foo.Add\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/foo_test.go::foo.TestAdd|foo/foo.go::foo.Add|6"
+  ],
+  "listed": [
+   "foo|TestAdd"
+  ],
+  "required": [
+   "foo|TestAdd"
+  ],
+  "subtests": []
+ }
+}

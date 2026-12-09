@@ -1,0 +1,26 @@
+{
+ "rule": "A third-party import (chi) resolves to a module package outside the workspace.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block",
+ "kind": "imports",
+ "model": "negative",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> external github.com/go-chi/chi/v5.NewRouter\nFILE main.go pkg=main compiled\nIMPORT main.go github.com/go-chi/chi/v5 -> external pkg=chi\n"
+ },
+ "facts": {
+  "calls": [],
+  "alts": [],
+  "ignoredFiles": [],
+  "imports": [
+   {
+    "file": "main.go",
+    "path": "github.com/go-chi/chi/v5",
+    "kind": "external",
+    "files": []
+   }
+  ]
+ }
+}

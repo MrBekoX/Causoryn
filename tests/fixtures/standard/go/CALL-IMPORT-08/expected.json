@@ -1,0 +1,23 @@
+{
+ "rule": "Two files of one package import different packages under the same local name: each call binds in its own file.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block (the import name is declared in the FILE block)",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.one -> func a/a.go::a.Name\nCALL main.go:7 main.main -> func main.go::main.one\nCALL main.go:7 main.main -> func two.go::main.two\nCALL two.go:5 main.two -> func b/b.go::b.Name\nFILE a/a.go pkg=a compiled\nFILE b/b.go pkg=b compiled\nFILE main.go pkg=main compiled\nFILE two.go pkg=main compiled\nIMPORT main.go example.com/row/a -> pkg=a files=a/a.go\nIMPORT two.go example.com/row/b -> pkg=b files=b/b.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|main.go::main.one|7",
+   "main.go::main.main|two.go::main.two|7",
+   "main.go::main.one|a/a.go::a.Name|5",
+   "two.go::main.two|b/b.go::b.Name|5"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

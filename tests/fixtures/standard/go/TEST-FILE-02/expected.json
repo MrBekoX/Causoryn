@@ -1,0 +1,26 @@
+{
+ "rule": "Files whose name starts with '_' or '.' are ignored by the go tool, test files included.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: files whose name starts with '_' or '.', whose GOOS/GOARCH suffix or //go:build line does not match, are not part of the package (also for _test.go files)",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestReal\nok  \texample.com/row/foo\t0.005s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo TestReal pass\nLIST foo TestReal\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo_test.go:6 foo.TestReal -> external testing.common.Log\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [],
+  "listed": [
+   "foo|TestReal"
+  ],
+  "required": [
+   "foo|TestReal"
+  ],
+  "subtests": []
+ }
+}

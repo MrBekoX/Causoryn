@@ -1,0 +1,20 @@
+{
+ "rule": "Replaced module that exists twice in the tree (a stale copy and the replacement): only the replacement directory is the import target.",
+ "source": "go help mod, `replace` directive",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# [old/lib] go build exit=0\n# [old/lib] go vet exit=0\n# [third_party/lib] go build exit=0\n# [third_party/lib] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func third_party/lib/lib.go::lib.Do\nFILE main.go pkg=main compiled\nFILE old/lib/lib.go pkg=lib compiled\nFILE third_party/lib/lib.go pkg=lib compiled\nIMPORT main.go example.com/lib -> pkg=lib files=third_party/lib/lib.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|third_party/lib/lib.go::lib.Do|5"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

@@ -1,0 +1,37 @@
+{
+ "rule": "An external test package (foo_test) imports the package under test: the import links the package's non-test files.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).Import: GoFiles lists the files compiled for the build context, TestGoFiles/XTestGoFiles the _test files, IgnoredGoFiles the files excluded by build constraints; observed through `go list -f '{{.GoFiles}}'` / go/packages",
+ "kind": "imports",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL foo/foo_test.go:9 foo_test.TestAdd -> func foo/foo.go::foo.Add\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo2.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo_test compiled\nIMPORT foo/foo_test.go example.com/row/foo -> pkg=foo files=foo/foo.go,foo/foo2.go\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/foo_test.go::foo_test.TestAdd|foo/foo.go::foo.Add|9"
+  ],
+  "alts": [],
+  "ignoredFiles": [],
+  "imports": [
+   {
+    "file": "foo/foo_test.go",
+    "path": "example.com/row/foo",
+    "kind": "workspace",
+    "files": [
+     "foo/foo.go",
+     "foo/foo2.go"
+    ]
+   },
+   {
+    "file": "foo/foo_test.go",
+    "path": "testing",
+    "kind": "external",
+    "files": []
+   }
+  ]
+ }
+}

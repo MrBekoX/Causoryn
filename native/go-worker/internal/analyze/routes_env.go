@@ -1,0 +1,371 @@
+// routes_env.go — which identifiers are proven routers: the framework constructors,
+// the prefixes of groups and sub-routers, and the join rule of each framework.
+// routes.go uses it to read a registration.
+package analyze
+
+import (
+	"go/ast"
+	"go/token"
+	"path"
+	"strconv"
+	"strings"
+)
+
+// Frameworks whose registrations are read.
+const (
+	fwGin     = "gin"
+	fwEcho    = "echo"
+	fwChi     = "chi"
+	fwHTTP    = "net/http"
+	fwGorilla = "gorilla/mux"
+)
+
+// frameworkOf — the framework an import path belongs to.
+func frameworkOf(importPath string) string {
+	switch {
+	case importPath == "github.com/gin-gonic/gin":
+		return fwGin
+	case importPath == "github.com/labstack/echo" || strings.HasPrefix(importPath, "github.com/labstack/echo/v"):
+		return fwEcho
+	case importPath == "github.com/go-chi/chi" || strings.HasPrefix(importPath, "github.com/go-chi/chi/v"):
+		return fwChi
+	case importPath == "net/http":
+		return fwHTTP
+	case importPath == "github.com/gorilla/mux":
+		return fwGorilla
+	}
+	return ""
+}
+
+// routerInfo — what the worker proves about a router value: the framework and
+// the path prefix of the routes registered on it (known = the prefix is read).
+type routerInfo struct {
+	fw     string
+	prefix string
+	known  bool
+}
+
+// routeEnv — the router values of one function body.
+type routeEnv struct {
+	actx    *analysisContext
+	fi      *funcInfo
+	objs    map[*ast.Object]*routerInfo
+	tainted map[*ast.Object]bool    // reassigned or address-taken: not a proven value
+	mounts  map[*ast.Object][]mount // `recv.Mount(pattern, sub)` calls that mount a local router
+	parents map[ast.Node]ast.Node   // the parent of every call and selector expression
+}
+
+type mount struct {
+	recv    ast.Expr
+	pattern ast.Expr
+}
+
+// importPathOf — the import path an identifier names in the file, when it is an
+// import and not hidden by a local declaration.
+func (e *routeEnv) importPathOf(id *ast.Ident) (string, bool) {
+	if id == nil || e.fi.file.boundLocally(id) {
+		return "", false
+	}
+	imp, ok := e.fi.file.imports[id.Name]
+	return imp.importPath, ok
+}
+
+// typeRouter — the router that a declared parameter type proves.
+func (e *routeEnv) typeRouter(t ast.Expr) *routerInfo {
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	sel, ok := t.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	importPath, ok := e.importPathOf(pkg)
+	if !ok {
+		return nil
+	}
+	fw := frameworkOf(importPath)
+	switch {
+	case fw == fwGin && sel.Sel.Name == "Engine", fw == fwEcho && sel.Sel.Name == "Echo", fw == fwHTTP && sel.Sel.Name == "ServeMux":
+		return &routerInfo{fw: fw, known: true}
+	case fw == fwGin && (sel.Sel.Name == "RouterGroup" || sel.Sel.Name == "IRouter" || sel.Sel.Name == "IRoutes"),
+		fw == fwEcho && sel.Sel.Name == "Group",
+		fw == fwChi && (sel.Sel.Name == "Router" || sel.Sel.Name == "Mux"),
+		fw == fwGorilla && sel.Sel.Name == "Router":
+		return &routerInfo{fw: fw}
+	}
+	return nil
+}
+
+func literalString(e ast.Expr) (string, bool) {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	value, err := strconv.Unquote(lit.Value)
+	return value, err == nil
+}
+
+// joinPrefix — the path a framework registers for `rel` under `prefix`.
+func joinPrefix(fw, prefix, rel string) string {
+	switch fw {
+	case fwGin:
+		// gin routergroup.go joinPaths; the engine's base path is "/".
+		base := prefix
+		if base == "" {
+			base = "/"
+		}
+		if rel == "" {
+			return base
+		}
+		final := path.Join(base, rel)
+		if rel[len(rel)-1] == '/' && final[len(final)-1] != '/' {
+			return final + "/"
+		}
+		return final
+	case fwChi, fwGorilla:
+		// chi Mount registers `pattern + "*"` and Walk joins it with the sub-route
+		// after replacing "/*/" by "/"; gorilla trims the right "/" of the prefix.
+		return strings.TrimRight(prefix, "/") + rel
+	}
+	return prefix + rel // echo Group.prefix + path; net/http patterns as written
+}
+
+// eval — the router that expr evaluates to (nil: not proven).
+func (e *routeEnv) eval(expr ast.Expr) *routerInfo {
+	switch v := expr.(type) {
+	case *ast.ParenExpr:
+		return e.eval(v.X)
+	case *ast.Ident:
+		if v.Obj == nil || !e.fi.file.boundLocally(v) || e.tainted[v.Obj] {
+			return nil
+		}
+		return e.objs[v.Obj]
+	case *ast.SelectorExpr:
+		if pkg, ok := v.X.(*ast.Ident); ok && v.Sel.Name == "DefaultServeMux" {
+			if importPath, ok := e.importPathOf(pkg); ok && importPath == "net/http" {
+				return &routerInfo{fw: fwHTTP, known: true}
+			}
+		}
+	case *ast.CallExpr:
+		return e.evalCall(v)
+	}
+	return nil
+}
+
+func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return nil
+	}
+	if pkg, isIdent := sel.X.(*ast.Ident); isIdent {
+		if importPath, isImport := e.importPathOf(pkg); isImport {
+			return e.constructor(frameworkOf(importPath), sel.Sel.Name)
+		}
+	}
+	// gorilla: base.PathPrefix("/p").Subrouter()
+	if sel.Sel.Name == "Subrouter" {
+		inner, ok := sel.X.(*ast.CallExpr)
+		if !ok {
+			return nil
+		}
+		prefixSel, ok := inner.Fun.(*ast.SelectorExpr)
+		if !ok || prefixSel.Sel.Name != "PathPrefix" {
+			return nil
+		}
+		base := e.eval(prefixSel.X)
+		if base == nil || base.fw != fwGorilla {
+			return nil
+		}
+		lit, isLit := firstArgLiteral(inner)
+		if !isLit || !base.known {
+			return &routerInfo{fw: fwGorilla}
+		}
+		return &routerInfo{fw: fwGorilla, prefix: joinPrefix(fwGorilla, base.prefix, lit), known: true}
+	}
+	base := e.eval(sel.X)
+	if base == nil {
+		return nil
+	}
+	switch {
+	case (base.fw == fwGin || base.fw == fwEcho) && sel.Sel.Name == "Group":
+		lit, isLit := firstArgLiteral(call)
+		if !isLit || !base.known {
+			return &routerInfo{fw: base.fw}
+		}
+		return &routerInfo{fw: base.fw, prefix: joinPrefix(base.fw, base.prefix, lit), known: true}
+	case base.fw == fwChi && (sel.Sel.Name == "Group" || sel.Sel.Name == "With"):
+		return base // an inline router: the prefix does not change
+	}
+	return nil
+}
+
+func firstArgLiteral(call *ast.CallExpr) (string, bool) {
+	if len(call.Args) == 0 {
+		return "", false
+	}
+	return literalString(call.Args[0])
+}
+
+// constructor — the root router that `pkg.name()` creates.
+func (e *routeEnv) constructor(fw, name string) *routerInfo {
+	switch {
+	case fw == fwGin && (name == "New" || name == "Default"), fw == fwEcho && name == "New", fw == fwHTTP && name == "NewServeMux":
+		return &routerInfo{fw: fw, known: true}
+	case fw == fwChi && (name == "NewRouter" || name == "NewMux"), fw == fwGorilla && name == "NewRouter":
+		// A router that a Mount/Handle call elsewhere may mount under a prefix is not a root.
+		if e.actx.mountedNames[e.fi.name] {
+			return &routerInfo{fw: fw}
+		}
+		return &routerInfo{fw: fw, known: true}
+	}
+	return nil
+}
+
+// newRouteEnv — two passes over the body. The first records the parents of
+// the calls (a gorilla chain), the variables that are reassigned or address-taken
+// and the local routers that a Mount call mounts. The second binds the router
+// values in source order (a closure parameter is bound when its call is visited,
+// before the closure body).
+func newRouteEnv(actx *analysisContext, fi *funcInfo) *routeEnv {
+	env := &routeEnv{
+		actx:    actx,
+		fi:      fi,
+		objs:    map[*ast.Object]*routerInfo{},
+		tainted: map[*ast.Object]bool{},
+		mounts:  map[*ast.Object][]mount{},
+		parents: map[ast.Node]ast.Node{},
+	}
+	if params := fi.decl.Type.Params; params != nil {
+		for _, field := range params.List {
+			info := env.typeRouter(field.Type)
+			for _, name := range field.Names {
+				if info != nil && name.Obj != nil {
+					env.objs[name.Obj] = info
+				}
+			}
+		}
+	}
+	var stack []ast.Node
+	ast.Inspect(fi.decl.Body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		switch n.(type) {
+		case *ast.CallExpr, *ast.SelectorExpr:
+			if len(stack) > 0 {
+				env.parents[n] = stack[len(stack)-1]
+			}
+		}
+		stack = append(stack, n)
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range s.Lhs {
+				if id, ok := lhs.(*ast.Ident); ok && id.Obj != nil && id.Obj.Decl != ast.Node(s) {
+					env.tainted[id.Obj] = true // `x = ...` or a redeclaring `:=`
+				}
+			}
+		case *ast.UnaryExpr:
+			if id, ok := s.X.(*ast.Ident); ok && s.Op == token.AND && id.Obj != nil {
+				env.tainted[id.Obj] = true
+			}
+		case *ast.RangeStmt:
+			for _, x := range []ast.Expr{s.Key, s.Value} {
+				if id, ok := x.(*ast.Ident); ok && id != nil && id.Obj != nil {
+					env.tainted[id.Obj] = true
+				}
+			}
+		case *ast.CallExpr:
+			if sel, ok := s.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Mount" && len(s.Args) >= 2 {
+				if id, ok := s.Args[1].(*ast.Ident); ok && id.Obj != nil {
+					env.mounts[id.Obj] = append(env.mounts[id.Obj], mount{recv: sel.X, pattern: s.Args[0]})
+				}
+			}
+		}
+		return true
+	})
+	ast.Inspect(fi.decl.Body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			if s.Tok == token.DEFINE && len(s.Lhs) == len(s.Rhs) {
+				for i, lhs := range s.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok && id.Obj != nil && id.Obj.Decl == ast.Node(s) {
+						env.bind(id.Obj, s.Rhs[i])
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if len(s.Names) == len(s.Values) {
+				for i, id := range s.Names {
+					if id.Obj != nil && id.Obj.Decl == ast.Node(s) {
+						env.bind(id.Obj, s.Values[i])
+					}
+				}
+			}
+		case *ast.CallExpr:
+			env.bindClosure(s)
+		}
+		return true
+	})
+	return env
+}
+
+// bind — the variable obj holds the router that expr evaluates to.
+func (e *routeEnv) bind(obj *ast.Object, expr ast.Expr) {
+	info := e.eval(expr)
+	if info == nil {
+		return
+	}
+	copied := *info
+	if mounts := e.mounts[obj]; len(mounts) > 0 && (copied.fw == fwChi || copied.fw == fwGorilla) {
+		// A router mounted under a pattern: its routes are registered below that pattern.
+		copied.known = false
+		if len(mounts) == 1 {
+			if recv := e.eval(mounts[0].recv); recv != nil && recv.known && recv.fw == copied.fw {
+				if pattern, isLit := literalString(mounts[0].pattern); isLit {
+					copied.prefix, copied.known = joinPrefix(copied.fw, recv.prefix, pattern), true
+				}
+			}
+		}
+	}
+	e.objs[obj] = &copied
+}
+
+// bindClosure — chi `r.Route(pattern, func(r chi.Router) { ... })` and
+// `r.Group(func(r chi.Router) { ... })`: the closure parameter is a router with
+// the prefix of the call.
+func (e *routeEnv) bindClosure(call *ast.CallExpr) {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || (sel.Sel.Name != "Route" && sel.Sel.Name != "Group") || len(call.Args) == 0 {
+		return
+	}
+	base := e.eval(sel.X)
+	if base == nil || base.fw != fwChi {
+		return
+	}
+	lit, ok := call.Args[len(call.Args)-1].(*ast.FuncLit)
+	if !ok || lit.Type.Params == nil || len(lit.Type.Params.List) != 1 || len(lit.Type.Params.List[0].Names) != 1 {
+		return
+	}
+	param := lit.Type.Params.List[0].Names[0]
+	if param.Obj == nil {
+		return
+	}
+	info := *base
+	if sel.Sel.Name == "Route" {
+		pattern, isLit := "", false
+		if len(call.Args) == 2 {
+			pattern, isLit = literalString(call.Args[0])
+		}
+		if !isLit || !base.known {
+			info = routerInfo{fw: fwChi}
+		} else {
+			info.prefix = joinPrefix(fwChi, base.prefix, pattern)
+		}
+	}
+	e.objs[param.Obj] = &info
+}

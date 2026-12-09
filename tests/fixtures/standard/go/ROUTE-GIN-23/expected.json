@@ -1,0 +1,27 @@
+{
+ "rule": "A parameter named like an imported package hides it: `handlers.ListUsers` is the method value of the parameter.",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go (*RouterGroup).handle / GET / POST / ... and gin.go (*Engine).Routes (RouteInfo.Handler = the LAST handler of the chain, root.handlers.Last())",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\nROUTE GET /legacy handler=app.handlersLegacy\nROUTE GET /users handler=app.Handlers.ListUsers\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/legacy",
+    "app.handlersLegacy"
+   ],
+   [
+    "GET",
+    "/users",
+    "app.Handlers.ListUsers"
+   ]
+  ]
+ }
+}

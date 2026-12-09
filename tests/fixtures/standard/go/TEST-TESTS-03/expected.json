@@ -1,0 +1,30 @@
+{
+ "rule": "A test whose local variable hides the production function it appears to call: the call is of the local function value.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Declarations and scope' (#Declarations_and_scope): scope of package-block, file-block, parameter and function-local identifiers; an inner declaration hides the outer one; Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Calls' (#Calls)",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestStubbed\nTestReal\nok  \texample.com/row/foo\t0.018s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo TestReal pass\nRAN foo TestStubbed pass\nLIST foo TestReal\nLIST foo TestStubbed\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo_test.go:13 foo.TestReal -> func foo/foo.go::foo.Compute\nCALL foo/foo_test.go:7 foo.TestStubbed -> dynamic func-value Compute\nCALL foo/foo_test.go:8 foo.TestStubbed -> external testing.common.Fatal\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/foo_test.go::foo.TestReal|foo/foo.go::foo.Compute|13"
+  ],
+  "listed": [
+   "foo|TestReal",
+   "foo|TestStubbed"
+  ],
+  "required": [
+   "foo|TestReal",
+   "foo|TestStubbed"
+  ],
+  "subtests": []
+ }
+}

@@ -1,0 +1,28 @@
+{
+ "rule": "The pattern '/items/{id}' with a trailing method on a wildcard-named group is registered once per distinct method+path.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /items/ -> pattern=\"GET /items/{$}\" handler=app.items status=200\nPROBE GET /items/9 -> pattern=\"GET /items/{id}\" handler=app.item status=200\nROUTE GET /items/{$} handler=app.items\nROUTE GET /items/{id} handler=app.item\n",
+  "probes": "GET /items/\nGET /items/9\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/items/{$}",
+    "app.items"
+   ],
+   [
+    "GET",
+    "/items/{id}",
+    "app.item"
+   ]
+  ]
+ }
+}

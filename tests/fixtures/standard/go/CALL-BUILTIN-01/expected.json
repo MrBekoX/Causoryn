@@ -1,0 +1,18 @@
+{
+ "rule": "Predeclared functions (len, make, append, new, panic, print ...) are builtin calls, never calls of workspace functions.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Predeclared identifiers' (#Predeclared_identifiers): len, make, max, min, new, print, copy, ... are declared in the universe block, so a package-level function of the same name hides them (Declarations_and_scope)",
+ "kind": "calls",
+ "model": "negative",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:4 main.main -> builtin make\nCALL main.go:5 main.main -> builtin append\nCALL main.go:5 main.main -> builtin len\nCALL main.go:6 main.main -> builtin new\nCALL main.go:7 main.main -> builtin cap\nCALL main.go:8 main.main -> builtin min\nCALL main.go:8 main.main -> builtin println\nFILE main.go pkg=main compiled\n"
+ },
+ "facts": {
+  "calls": [],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "rule": "A group created with middleware prefixes its routes and the middleware precedes the handler; the route handler stays the last function.",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go: (*RouterGroup).Group / calculateAbsolutePath / handle (absolute path = group base path joined with the relative path), observed through (*Engine).Routes() in gin.go",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\nROUTE GET /admin/dashboard handler=app.dashboard\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/admin/dashboard",
+    "app.dashboard"
+   ]
+  ]
+ }
+}

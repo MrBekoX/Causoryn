@@ -1,0 +1,21 @@
+{
+ "rule": "A package-level function named like a predeclared function (max, min, print, copy, ...) hides the builtin: a bare call binds to the package function.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Predeclared identifiers' (#Predeclared_identifiers): len, make, max, min, new, print, copy, ... are declared in the universe block, so a package-level function of the same name hides them (Declarations_and_scope); Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Declarations and scope' (#Declarations_and_scope): scope of package-block, file-block, parameter and function-local identifiers; an inner declaration hides the outer one",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:18 main.main -> func main.go::main.max\nCALL main.go:19 main.main -> func main.go::main.min\nFILE main.go pkg=main compiled\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|main.go::main.max|18",
+   "main.go::main.main|main.go::main.min|19"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

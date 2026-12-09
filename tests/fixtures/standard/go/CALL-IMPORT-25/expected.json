@@ -1,0 +1,22 @@
+{
+ "rule": "A `//go:build ignore` script (package main) next to the real package main files of a directory declares helpers with the same names; they are not part of the program.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: a file is compiled only if its GOOS/GOARCH file-name suffix and its //go:build line match the build context; documented in `go doc go/build` 'Build Constraints'",
+ "kind": "calls",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL app.go:3 main.fatal -> builtin panic\nCALL app.go:5 main.main -> func app.go::main.fatal\nFILE app.go pkg=main compiled\nFILE gen.go ignored-by-build-constraints\n"
+ },
+ "facts": {
+  "calls": [
+   "app.go::main.main|app.go::main.fatal|5"
+  ],
+  "alts": [],
+  "ignoredFiles": [
+   "gen.go"
+  ]
+ }
+}

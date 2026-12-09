@@ -1,0 +1,27 @@
+{
+ "rule": "(v5) e.Match registers each listed method on the path.",
+ "source": "echo v5.4.7 (github.com/labstack/echo/v5), echo.go (*Echo).Add / Any / Match and group.go (*Group).AddRoute / Group, observed through e.Router().Routes()",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "echo5",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=echo5  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=echo5  (go1.26.0 linux/amd64)\nROUTE GET /form handler=app.form\nROUTE POST /form handler=app.form\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/form",
+    "app.form"
+   ],
+   [
+    "POST",
+    "/form",
+    "app.form"
+   ]
+  ]
+ }
+}

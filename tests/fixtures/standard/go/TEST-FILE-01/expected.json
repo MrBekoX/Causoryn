@@ -1,0 +1,22 @@
+{
+ "rule": "A TestXxx(*testing.T) function in a NON-test file (foo.go) is not a test.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/testing/testing.go: package doc: 'func TestXxx(*testing.T) where Xxx does not start with a lowercase letter'; tests live in files whose name ends in _test.go; examples/benchmarks/fuzz targets are described in the same doc ('give that file a name ending in _test.go')",
+ "kind": "tests",
+ "model": "negative",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\n?   \texample.com/row/foo\t[no test files]\n# $ go test -vet=off -json -run . ./...\n# exit=0\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo.go:6 foo.TestHelper -> external testing.common.Log\nFILE foo/foo.go pkg=foo compiled\nIMPORT foo/foo.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [],
+  "listed": [],
+  "required": [],
+  "subtests": []
+ }
+}

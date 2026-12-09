@@ -1,0 +1,20 @@
+{
+ "rule": "An example module inside the library repo with `replace example.com/lib => ../..`: the library's root import path resolves to the repository root.",
+ "source": "go help mod, `replace` directive",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# [examples/basic] go build exit=0\n# [examples/basic] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL examples/basic/main.go:5 main.main -> func lib.go::lib.Hello\nFILE examples/basic/main.go pkg=main compiled\nFILE lib.go pkg=lib compiled\nIMPORT examples/basic/main.go example.com/lib -> pkg=lib files=lib.go\n"
+ },
+ "facts": {
+  "calls": [
+   "examples/basic/main.go::main.main|lib.go::lib.Hello|5"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

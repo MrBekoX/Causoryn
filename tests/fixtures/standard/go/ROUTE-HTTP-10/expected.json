@@ -1,0 +1,23 @@
+{
+ "rule": "A '{name...}' wildcard matches the remainder of the path, slashes included.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /files/a/b/c.txt -> pattern=\"/files/{path...}\" handler=app.files status=200\nPROBE GET /files -> pattern=\"/files/{path...}\" handler=*http.redirectHandler status=307\nROUTE /files/{path...} handler=app.files\n",
+  "probes": "GET /files/a/b/c.txt\nGET /files\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "*",
+    "/files/{path...}",
+    "app.files"
+   ]
+  ]
+ }
+}

@@ -1,0 +1,20 @@
+{
+ "rule": "Directory name different from the package clause (my-pkg / package mypkg): the package is referred to by its clause name.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block ('the PackageName is the package clause name' when no alias is given)",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func my-pkg/my.go::mypkg.Hello\nFILE main.go pkg=main compiled\nFILE my-pkg/my.go pkg=mypkg compiled\nIMPORT main.go example.com/row/my-pkg -> pkg=mypkg files=my-pkg/my.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|my-pkg/my.go::mypkg.Hello|5"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

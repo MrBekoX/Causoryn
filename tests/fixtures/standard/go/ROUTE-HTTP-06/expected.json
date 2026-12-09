@@ -1,0 +1,28 @@
+{
+ "rule": "A method pattern with a wildcard ('GET /items/{id}') registers GET (and HEAD) on that path only.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /items/42 -> pattern=\"GET /items/{id}\" handler=app.getItem status=200\nPROBE HEAD /items/42 -> pattern=\"GET /items/{id}\" handler=app.getItem status=200\nPROBE DELETE /items/42 -> pattern=\"DELETE /items/{id}\" handler=app.deleteItem status=200\nPROBE POST /items/42 -> pattern=\"\" handler=http.ServeMux.findHandler.func1 status=405\nROUTE DELETE /items/{id} handler=app.deleteItem\nROUTE GET /items/{id} handler=app.getItem\n",
+  "probes": "GET /items/42\nHEAD /items/42\nDELETE /items/42\nPOST /items/42\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "DELETE",
+    "/items/{id}",
+    "app.deleteItem"
+   ],
+   [
+    "GET",
+    "/items/{id}",
+    "app.getItem"
+   ]
+  ]
+ }
+}
