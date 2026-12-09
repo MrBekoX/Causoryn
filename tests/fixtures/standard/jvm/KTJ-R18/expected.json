@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin + TestNG: the visibility is taken through a chain of overrides that write none, up to the `internal` member, so a test two levels below it is registered as `name$module`.",
+  "source": "TestNG 7.12.0 org/testng/internal/ClassImpl (getClasses lists the member classes that are public in the bytecode) and org/testng/internal/annotations/AnnotationHelper; Kotlin 2.5.0 documentation, Visibility modifiers (class members) and Java to Kotlin interop (Visibility, Function names of value classes), JVM method names read with javap",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.C :: r$main"
+  ]
+}

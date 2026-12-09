@@ -131,16 +131,21 @@ describe("php: edges into a declaration that another declaration of the name may
       expect(await edges(nested)).toEqual([`${CALL} heuristic`]);
     });
 
-    it("a constant that is defined twice, under a condition, after the include or in a namespace is not resolved, and its end caps only a conditional site", async () => {
+    it("a constant that is defined twice, under a condition, after the include or in a namespace is not resolved, and every site that uses it is conditional with its end", async () => {
       const include = "\nif (! class_exists('Other')) {\n    require_once LIB_DIR . 'lib.php';\n}\n";
       const always = "\nrequire_once LIB_DIR . 'lib.php';\n";
       for (const definition of ["if (PHP_VERSION_ID > 1) { define('LIB_DIR', __DIR__ . '/'); } else { define('LIB_DIR', __DIR__ . '/'); }", "define('LIB_DIR', __DIR__ . '/'); define('LIB_DIR', __DIR__ . '/');", "if (! defined('LIB_DIR')) { define('LIB_DIR', __DIR__ . '/'); }", "define('LIB_DIR', $dir . '/');"]) {
-        // Unresolved, the guarded include is still capped by its end, and the one that always runs caps nothing.
+        // Unresolved but defined, the constant may hold any path: a site that uses it is conditional with its end, wherever it stands.
         expect(await edges([{ path: "boot.php", content: `<?php\n${definition}${include}` }, ...LIBS]), definition).toEqual([`${CALL} heuristic`]);
-        expect(await edges([{ path: "boot.php", content: `<?php\n${definition}${always}` }, ...LIBS]), definition).toEqual([`${CALL} verified`]);
+        expect(await edges([{ path: "boot.php", content: `<?php\n${definition}${always}` }, ...LIBS]), definition).toEqual([`${CALL} heuristic`]);
       }
       expect(await edges([{ path: "boot.php", content: `<?php${include}define('LIB_DIR', __DIR__ . '/');\n` }, ...LIBS])).toEqual([`${CALL} heuristic`]);
-      expect(await edges([{ path: "boot.php", content: `<?php\nnamespace Acme;\nconst LIB_DIR = __DIR__ . '/';${always}` }, ...LIBS])).toEqual([`${CALL} verified`]);
+      expect(await edges([{ path: "boot.php", content: `<?php\nnamespace Acme;\nconst LIB_DIR = __DIR__ . '/';${always}` }, ...LIBS])).toEqual([`${CALL} heuristic`]);
+    });
+
+    it("a constant that the request does not define (a constant of the host) keeps the old rule: a site that always runs caps nothing", async () => {
+      expect(await edges([{ path: "boot.php", content: "<?php\nrequire_once ABSPATH . 'lib.php';\n" }, ...LIBS])).toEqual([`${CALL} verified`]);
+      expect(await edges([{ path: "boot.php", content: GUARD("require_once ABSPATH . 'lib.php';") }, ...LIBS])).toEqual([`${CALL} heuristic`]);
     });
 
     it("the same include with a path that names the file marks it", async () => {

@@ -1,0 +1,9 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+req-utilreq-util
+other-lib
+class-acme-util.php other.php
+$ php oracle/run-alone.php
+req-utilreq-util
+req-lib
+class-acme-util.php class-acme-lib.php

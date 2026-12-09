@@ -420,7 +420,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     abstract,
     junitShape: junitShape(state, outer, { access, inner, unread, annotations: annotationsOf(node) }),
     otherEngines: otherEngines(outer, { access, inner }),
-    insidePrivate: outer !== undefined && (access === "private" || outer.insidePrivate),
+    outsideTestng: outer !== undefined && (access === "private" || access === "protected" || outer.outsideTestng || (outer.topLevel && (outer.abstract || outer.keyword === "interface"))),
     junitNested: inner || outer?.junitNested === true,
     secondaryOnly: hasSecondary && primary === undefined,
     typeParameters: typeParameterNames(node),
@@ -513,7 +513,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     return;
   }
   const receiver = receiverOf(node, nameNode);
-  const { access, final, suspend, unread } = modifiersOf(node);
+  const { access, final, suspend, inheritsAccess, unread } = modifiersOf(node);
   if (unread || parameters.unread === true) noteUnread(state, name);
   // A member extension is a symbol of its own: it has an extension receiver that comes before the dispatch receiver (Kotlin specification,
   // Overload resolution, Receivers), so it is not an overload of a member or of a member extension on another type that has the same name; its
@@ -541,6 +541,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     ...(parameters.variadic ? { variadic: true } : {}),
     ...(final ? { isFinal: true as const } : {}),
     ...optionalAccess(access),
+    ...(owner !== undefined && inheritsAccess ? { inheritsAccess: true as const } : {}),
     ...(annotations.length === 0 ? {} : { annotations }),
     ...(owner !== undefined && parameters.annotations.length > 0 ? { parameterAnnotations: parameters.annotations } : {}),
     ...(owner !== undefined && !hasBody ? { bodiless: true as const } : {}),

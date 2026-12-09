@@ -1,0 +1,16 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other copy: 5 | other-util | other-util | req-util
+A_Format other.php
+B_Util other.php
+C_Util other.php
+D_Util class-d-util.php
+$ php oracle/run-alone.php
+request copy: 5 | req-util | req-util | req-util
+A_Format class-a-format.php
+B_Util class-b-lib.php
+C_Util class-c-lib.php
+D_Util class-d-util.php
+$ php oracle/run-cwd.php
+cwd-util
+oracle/cwd

@@ -179,6 +179,10 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
     case "const_declaration":
       noteConstants(state, cursor.currentNode, depth);
       return !OPAQUE.has(type);
+    case "augmented_assignment_expression":
+      // Only `??=` short-circuits: its right operand, and an include in it, runs only when the left operand is null (`includes.ts`).
+      state.coalesceAt[depth] = cursor.currentNode.childForFieldName("operator")?.type === "??=";
+      return true;
     case "return_statement":
       readRegistrations(state, cursor, depth);
       return true;
@@ -308,6 +312,9 @@ export const PHP_SUPPORT: LanguageSupport = {
     "calls-and-supertype-clauses-into-types-declared-in-files-that-are-included-under-a-condition",
     "supertype-clauses-and-constructors-of-types-declared-under-a-condition-or-after-a-return-or-throw-of-their-file",
     "declarations-of-files-that-only-a-dynamic-include-or-an-autoloader-loads",
+    "files-loaded-by-a-test-bootstrap-outside-a-tests-directory-or-named-only-in-phpunit-xml",
+    "bare-relative-include-paths-resolved-by-the-include-path-and-the-working-directory",
+    "constants-defined-before-the-request-or-by-the-host",
     "existence-checks-whose-name-is-not-a-literal",
     "pest-project-root-outside-the-request",
     "qualified-function-calls",

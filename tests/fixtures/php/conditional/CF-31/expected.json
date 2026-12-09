@@ -1,0 +1,13 @@
+{
+  "rule": "Only ??= short-circuits among the compound assignments: an include on its right is skipped when the left side is not null, so the file it loads may never be included and another copy of its classes is the one a call binds; the other operators evaluate the include whenever the statement runs.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); PHP manual, Operators, Assignment Operators and Null Coalescing Assignment Operator (the right operand of ??= is evaluated only when the left one is null)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS a_render -> A_Sanitizer.clean heuristic",
+    "CALLS b_render -> B_Sanitizer.clean heuristic",
+    "CALLS c_render -> C_Sanitizer.clean verified",
+    "CALLS d_render -> D_Sanitizer.clean verified"
+  ]
+}

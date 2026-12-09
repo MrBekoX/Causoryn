@@ -1,0 +1,7 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other-core+req-util
+$ php oracle/run-alone.php
+req-core+req-util
+$ php oracle/run-uninstall.php
+req-core+req-util

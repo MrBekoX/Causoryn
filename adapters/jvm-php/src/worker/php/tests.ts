@@ -57,6 +57,11 @@ export function markerOf(state: PhpState, facts: MethodFacts): "verified" | "heu
   return classification;
 }
 
+/** True for a file of a `tests` or `test` directory: test code and its bootstrap, which run in a program of their own (the include map does not read their sites, `includes.ts`). */
+export function isTestSupportFile(path: string): boolean {
+  return IN_TESTS_DIRECTORY.test(path);
+}
+
 /** True for a file that the default test suite does not load: a file of a `tests` directory whose name does not end in `Test.php`. */
 export function outsideDefaultSuite(path: string): boolean {
   return IN_TESTS_DIRECTORY.test(path) && !DEFAULT_SUITE_FILE.test(path);

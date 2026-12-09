@@ -28,7 +28,7 @@ import { headerDamaged, unnamedDamage } from "../common/damaged-headers.js";
 import { KotlinState, type TypeScope } from "./state.js";
 import { dottedText, kidOfType, kids, nameOf } from "./shapes.js";
 import { prescanSupertypes } from "./prescan.js";
-import { handleInfix, maySpec } from "./tests.js";
+import { capClassesJunit4Rejects, handleInfix, maySpec } from "./tests.js";
 import { readMisreadAnnotation } from "./annotation-classes.js";
 import { hasRealError } from "./benign-errors.js";
 
@@ -378,6 +378,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
   );
   state.closeAll();
   dropOwnDsl(state);
+  capClassesJunit4Rejects(state);
   // A lone CR is a newline that ends a line comment (Kotlin grammar: `NL`), and tree-sitter-kotlin reads it as comment text: the file is unreadable (see `comments.ts`).
   if (hidesAfterLoneCarriageReturn(file.content, "kotlin")) scanLedger.unreadScans += 1;
   const warnings = [
@@ -436,9 +437,9 @@ export const KOTLIN_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
   "annotated-declarations-that-the-parser-reads-as-one-expression (an annotation class or stacked annotations, with the declaration after them; the file is damaged)",
   "testng-ignore-on-a-subclass-of-a-concrete-test-class (TestNG decides it by the order of the classes)",
   "overrides-whose-parameter-types-cannot-be-compared (type aliases, names the request does not declare)",
-  "kotlin-test-engine (kotlin.test.Test is JUnit 5's, JUnit 4's or TestNG's by the classpath: a class that only @Nested lets Jupiter run, an inner class, a class inside a private class and a local class are guesses)",
+  "kotlin-test-engine (kotlin.test.Test is JUnit 5's, JUnit 4's or TestNG's by the classpath, and a test that only some of them run is a guess: a class that only @Nested lets Jupiter run, an inner class, a local class, an object, a class inside a private or protected class or under an abstract, sealed or interface class at the top level, a protected, private or parameterized function, and every test of a class in which JUnit 4 rejects one test)",
   "testng-class-level-test-methods-that-kotlin-generates (property setters, companion @JvmStatic members)",
-  "kotlin-jvm-method-names (a test whose JVM name is not its source name is a guess: an internal function is name$module, @JvmName, a value class as a parameter or receiver gives name-hash, an extension function has no receiver in its name, a @JvmStatic function and a member of a value class are static)",
+  "kotlin-jvm-method-names (a test whose JVM name is not its source name is a guess: an internal function is name$module, and so is an override that writes no visibility of an internal member, which is a guess when the member is not in the request; @JvmName, a value class as a parameter or receiver gives name-hash, and a parameter of a type the request cannot see may be one; an extension function has no receiver in its name, a @JvmStatic function and a member of a value class are static)",
 ];
 
 /** The Kotlin language support of the tree-sitter worker. */

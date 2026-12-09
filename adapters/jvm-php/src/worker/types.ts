@@ -254,6 +254,11 @@ export interface SymbolDecl {
    * a `reified` type parameter is not callable from Java); `renamed`: `@JvmName` gives the method another name than the function has.
    */
   readonly jvmMethod?: "absent" | "renamed";
+  /**
+   * Kotlin, on a function: true when it has the `override` modifier and writes no visibility (no `public`, `protected`, `internal` and no `private`). It then takes the visibility of the member it overrides,
+   * up the hierarchy to the first declaration that writes one (Kotlin documentation, "Visibility modifiers", class members), so `access` stays absent here and does not say it is public.
+   */
+  readonly inheritsAccess?: true;
   /** Java and Kotlin, on an annotation type: its elements with their defaults and their `@AliasFor`, so that a composed annotation can be read. */
   readonly annotationElements?: readonly AnnotationElement[];
   /** Java and Kotlin, on an annotation type: true when it has more elements than are kept, so a composed annotation that rests on it cannot be read. */
@@ -562,9 +567,11 @@ export interface TestDecl {
   /**
    * Kotlin: set when the JVM method of the test is not the one its source name says, so a framework registers the test under another name or does not run it as written: `module` (an `internal`
    * function: `name$module`, and the module name is not in the source), `renamed` (`@JvmName`), `hash` (a value class as a parameter or receiver: `name-hash`), `static` (`@JvmStatic`: a static
-   * method), `owner` (a member of a value class: a static method), `extension` (an extension function: the framework registers it under its plain name, and this node is named with its receiver). The test stays a test, as `heuristic`, and both of its edges show the doubt (`jvmNameDoubt`).
+   * method), `owner` (a member of a value class: a static method), `extension` (an extension function: the framework registers it under its plain name, and this node is named with its receiver),
+   * `possible` (a parameter of a type that the request cannot see: it may be a value class), `inherited` (an `override` that writes no visibility, whose overridden member is not in the request or is `protected`: the name is not known).
+   * The test stays a test, as `heuristic`, and both of its edges show the doubt (`jvmNameDoubt`).
    */
-  readonly jvmName?: "module" | "renamed" | "hash" | "static" | "owner" | "extension";
+  readonly jvmName?: "module" | "renamed" | "hash" | "static" | "owner" | "extension" | "possible" | "inherited";
 }
 
 /** The handler a route points to. */

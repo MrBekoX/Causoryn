@@ -165,6 +165,7 @@ export function annotationTest(
     // TestNG: `enabled = false` turns the method off, and an `enabled` that is a constant may.
     const written = found.framework === "testng" ? routeAnnotations([annotation])[0] : undefined;
     const rule = found.classification === "heuristic" || found.spec ? true : discovers(found.framework, lastSegment(annotation.name), fn.symbol, written !== undefined && isDisabledTestng(written));
+    if (found.framework === "kotlin-test" && fn.symbol.bodiless !== true && fn.symbol.jvmMethod !== "absent" && discovers("junit4", "Test", fn.symbol, false) === false) state.junit4Rejects.add(type.qualified);
     if (rule === false) return undefined;
     // A `suspend` test is run by JUnit 6 and is not run by JUnit 5 or JUnit 4 (it returns a value), so what it is depends on the version.
     // JUnit 5 does not run a test of a class that it does not discover; whether it does is open when the shape is not proven.
@@ -172,10 +173,11 @@ export function annotationTest(
     // `otherEngines`), and a class that only `@Nested` lets Jupiter run is a guess.
     const jupiter = found.classification === "verified" && (found.framework === "junit5" || found.framework === "kotlin-test");
     // A class that JUnit 5 does not run may still be run by the engine that `kotlin.test.Test` stands for (an `inner` class by TestNG, a public class inside a private one by JUnit 4): the test stays as a guess.
+    // A class that JUnit 5 runs may not be run by another one: TestNG does not reach a class inside a private, protected, abstract, sealed or interface class, and JUnit 4 does not run an `object`.
     let shape = jupiter ? type.junitShape : "yes";
     if (shape === "no" && found.framework === "kotlin-test" && type.otherEngines !== "no") shape = "maybe";
     if (shape === "no") return undefined;
-    if (shape === "yes" && found.framework === "kotlin-test" && type.insidePrivate) shape = "maybe";
+    if (shape === "yes" && found.framework === "kotlin-test" && (type.outsideTestng || type.keyword === "object")) shape = "maybe";
     const uncertain = rule === "unknown" || shape === "maybe" || (jupiter && found.framework === "kotlin-test" && type.junitNested) || fn.suspend === true || (written !== undefined && isUncertainTestng(written));
     return {
       qualifiedName: fn.qualified,
@@ -192,6 +194,18 @@ export function annotationTest(
     };
   }
   return undefined;
+}
+
+/**
+ * JUnit 4 (vintage) rejects a whole class when one of its `@Test` methods is not `public void` without parameters, and runs none of its tests. `kotlin.test.Test` may be JUnit 4's, so a test of a class
+ * that declares such a method (`KotlinState.junit4Rejects`, filled by `annotationTest`, also by a method that no engine runs, but not by one that has no JVM method: a synthetic or reified function) is a guess, whatever it is itself. Only the methods of the class in this file are
+ * looked at (an inherited one is not).
+ */
+export function capClassesJunit4Rejects(state: KotlinState): void {
+  if (state.junit4Rejects.size === 0) return;
+  state.tests.forEach((test, at) => {
+    if (test.framework === "kotlin-test" && test.classification === "verified" && state.junit4Rejects.has(test.parent ?? "")) state.tests[at] = { ...test, classification: "heuristic", mayNotRun: true };
+  });
 }
 
 /** Most types of one file looked at while following supertypes; past it the answer is `maybe`. */

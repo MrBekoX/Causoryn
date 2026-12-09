@@ -53,7 +53,8 @@ export interface JupiterContext {
   readonly subtypes?: ConcreteSubtypes;
   /**
    * True when the engine that runs the test is not known (`kotlin.test.Test` is JUnit 5's, JUnit 4's or TestNG's, by the classpath): `@Nested` is Jupiter's alone, so a class that runs only as a `@Nested` one
-   * is `maybe`. A class that Jupiter never runs may still be run by another engine (`otherEngines`), so it is `maybe` too, and `no` only when none does.
+   * is `maybe`. A class that Jupiter never runs may still be run by another engine (`otherEngines`), so it is `maybe` too, and `no` only when none does. A class that Jupiter runs and TestNG does not
+   * reach (`outsideTestng`) is `maybe` as well: one of the engines runs the test and another does not.
    */
   readonly anyEngine?: boolean;
 }
@@ -87,17 +88,28 @@ function otherEngines(index: SymbolIndex, entry: SymbolEntry, depth: number): "m
   return outer === undefined || depth >= MAX_ENCLOSING ? "maybe" : otherEngines(index, outer, depth + 1);
 }
 
-/** Whether a class around `entry` is a `private` member class: TestNG lists the member classes that are public in the bytecode, so it does not reach a class inside one, while JUnit 5 and JUnit 4 do. */
-function insidePrivate(index: SymbolIndex, entry: SymbolEntry, depth: number): boolean {
+/**
+ * Whether TestNG does not reach the member class `entry`, which JUnit 5 and JUnit 4 do. TestNG starts from the classes it is given (a class that is not abstract and not an interface, at the top level) and
+ * reaches a member class through a class it runs, which lists the member classes that are public in the bytecode (`Class.getClasses`): a member class that is `private` or `protected`, or has such a class
+ * around it, is not reached, and neither is any class under a top-level class that is abstract, sealed or an interface (it is never given). An abstract class in the middle of the chain is no obstacle.
+ * Measured with TestNG 7.12.0 on the oracle's classes: the nested subclasses of an abstract or sealed top-level class and the member classes of a top-level interface run under JUnit 5 and JUnit 4 and under
+ * no test of TestNG, while a member class under an abstract member class of a concrete class runs under all of them.
+ */
+function outsideTestng(index: SymbolIndex, entry: SymbolEntry, depth: number): boolean {
+  if (entry.symbol.parent !== undefined && entry.symbol.access === "protected") return true;
   const outer = entry.symbol.parent === undefined ? undefined : index.entryOf(entry.file.path, entry.symbol.parent);
   if (outer === undefined || depth >= MAX_ENCLOSING) return false;
-  return (outer.symbol.parent !== undefined && outer.symbol.access === "private") || insidePrivate(index, outer, depth + 1);
+  if (outer.symbol.parent === undefined) return outer.symbol.abstractType === true || outer.symbol.kind === "Interface";
+  return outer.symbol.access === "private" || outsideTestng(index, outer, depth + 1);
 }
 
 /** `yes` when Jupiter runs the concrete class `entry` as a test class, `no` when it never does, `maybe` when that rests on something that is not read (or, with `anyEngine`, when another engine may run it). */
 export function jupiterRuns(index: SymbolIndex, entry: SymbolEntry, context: JupiterContext = {}, depth = 0): "yes" | "maybe" | "no" {
   const answer = jupiterOnly(index, entry, context, depth);
-  return answer === "no" && context.anyEngine === true ? otherEngines(index, entry, depth) : answer;
+  if (context.anyEngine !== true) return answer;
+  // An `object` is run by Jupiter and by TestNG, and not by JUnit 4 (a test class needs a public constructor): with the engine open, a class that Jupiter runs may not be run.
+  if (answer === "yes" && entry.symbol.singleton === true) return "maybe";
+  return answer === "no" ? otherEngines(index, entry, depth) : answer;
 }
 
 function jupiterOnly(index: SymbolIndex, entry: SymbolEntry, context: JupiterContext, depth: number): "yes" | "maybe" | "no" {
@@ -105,7 +117,7 @@ function jupiterOnly(index: SymbolIndex, entry: SymbolEntry, context: JupiterCon
   if (symbol.visible !== undefined || symbol.local === true || symbol.annotationType === true) return "no";
   if (symbol.parent === undefined) return "yes";
   if (symbol.access === "private") return "no";
-  if (symbol.instanceMember !== true && symbol.inner !== true) return context.anyEngine === true && insidePrivate(index, entry, depth) ? "maybe" : "yes";
+  if (symbol.instanceMember !== true && symbol.inner !== true) return context.anyEngine === true && outsideTestng(index, entry, depth) ? "maybe" : "yes";
   // An inner class is run only as a `@Nested` class, through an enclosing class that Jupiter runs as well.
   const nested = nestedOf(index, entry);
   if (nested === "no") return "no";

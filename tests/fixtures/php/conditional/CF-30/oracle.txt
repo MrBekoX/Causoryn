@@ -1,0 +1,15 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run-legacy.php
+compat-x compat-y compat-x Acme_Compat both-legacy-x both-legacy-y legacy base-y
+43 Acme_Compat
+acme-sole
+Acme_Compat extends -
+Acme_Both extends -
+Acme_Same extends Acme_Base
+$ php oracle/run-modern.php
+base-x base-y base-x Acme_Compat both-modern-x both-modern-y modern base-y
+14 Acme_Base
+ext-sole
+Acme_Compat extends Acme_Base
+Acme_Both extends Acme_Base
+Acme_Same extends Acme_Base

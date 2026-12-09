@@ -1,0 +1,5 @@
+# Extra class path: none. The Java stand-in classes under src/test/java are compiled together with the Kotlin sources and are not part of the Kotlin request.
+# JUnit Jupiter 6.1.3
+TEST p.C :: r   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.C :: r   {junit-jupiter, test}

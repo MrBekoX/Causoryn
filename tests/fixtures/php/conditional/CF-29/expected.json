@@ -1,0 +1,15 @@
+{
+  "rule": "A constant that the request defines but does not surely resolve (defined under a guard, in a file that is loaded under a guard, or in two places) may hold the value of another copy of the library that defined it first: an include that uses it names a file by its end only, and is capped wherever it sits. A constant defined once without a condition, also through another such constant, is resolved; a constant of the host that the request does not define keeps the place of the include.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); PHP manual, `define` and Constants (a constant holds the value of the statement that ran first; defining a name in use is a warning and keeps the first value)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS a_run -> A_Client.v heuristic",
+    "CALLS b_run -> B_Client.v heuristic",
+    "CALLS c1_run -> C1_Client.v heuristic",
+    "CALLS c2_run -> C2_Client.v heuristic",
+    "CALLS d_run -> D_Client.v verified",
+    "CALLS e_run -> E_Client.v verified"
+  ]
+}

@@ -107,6 +107,8 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       "common/concrete-subtypes.ts": CHARGED,
       "common/hierarchy.ts": OWNER,
       "common/jaxrs-handlers.ts": CHARGED,
+      // `inheritedAccess` charges each type it climbs through, for the visibility that an override takes from the member it overrides.
+      "common/jvm-names.ts": CHARGED,
       "common/lookup-order.ts": { ...CHARGED, sites: { "OrderedSearch.walk": { how: "delegated", through: "this.distinct(" }, "OrderedSearch.interfaces": { how: "delegated", through: "this.distinct(" } } },
       // `build` and `addTraits` charge each type they put among the levels of a class; `inheritsAny` charges the question it asks of each class (the links are kept by `supertypesOf`).
       "common/php-levels.ts": CHARGED,
@@ -159,8 +161,12 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
   "members of one type with one name (membersOf, memberTypesNamed)": {
     pattern: /\.(?:membersOf|memberTypesNamed)\(/g,
     readers: {
+      // The members of a class that the file declares twice are read once for the file, the class, the name and the arity (kept in `paths`).
+      "common/call-caps.ts": MEMOIZED,
       // The collector is a function that a walk calls once for each type it visits, and every walk that calls it charges each type (`OrderedSearch.distinct`, `buildShared`).
       "common/hierarchy.ts": { ...MEMOIZED, sites: { "Hierarchy.memberCollector": OWNER } },
+      // The members that an override may override, one read for each supertype `inheritedAccess` climbs through (each type is charged).
+      "common/jvm-names.ts": CHARGED,
       "common/member-types.ts": OWNER,
       "common/symbols.ts": OWNER,
       // The constructor of an attribute class: one read of the members named `__construct` of each class between the attribute and `Route` (`readClass`, kept in `answers`).

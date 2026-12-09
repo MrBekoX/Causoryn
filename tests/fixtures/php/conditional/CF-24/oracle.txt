@@ -1,0 +1,13 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+<input value="v1: x ">
+old.php
+$ php oracle/run-alone.php
+<input value="v2:x">
+class-acme-forms-sanitizer.php
+$ php oracle/run-tests.php
+<input value="v2:x">
+class-acme-forms-sanitizer.php
+$ php oracle/run-tests-after-other.php
+
+Fatal error: Cannot declare class Acme_Forms, because the name is already in use in request/acme-forms/includes/class-acme-forms.php on line 2

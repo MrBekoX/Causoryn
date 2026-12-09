@@ -1,0 +1,14 @@
+{
+  "rule": "A path that does not start with /, ./ or ../ is looked up in include_path (the working directory first) and then in the directory of the script, and ./ and ../ are relative to the working directory: it names every file that ends like it and never makes one sure; under a guard, the files it may load are capped; an include that always runs in a sure file names nothing.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); PHP manual, `include` (a path that does not start with /, ./ or ../ is looked up in include_path, then in the directory of the calling script; ./ and ../ are relative to the working directory); php-src 8.3 main/fopen_wrappers.c php_resolve_path",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS a_price -> A_Format.price heuristic",
+    "CALLS b_run -> B_Util.x heuristic",
+    "CALLS c_run -> C_Util.x heuristic",
+    "CALLS d_run -> D_Util.x verified",
+    "CALLS e_run -> E_Util.x heuristic"
+  ]
+}

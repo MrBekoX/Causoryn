@@ -1,0 +1,14 @@
+{
+  "rule": "An include whose path is read only by its literal end (an unresolved constant, a variable, DIRECTORY_SEPARATOR) caps the file it names when the file that holds it is itself loaded under a guard: the guarded require is skipped when another copy was loaded first, and the file it would have loaded is never included.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); PHP manual, `define` and Constants (a constant holds the value of the statement that ran first; defining a name in use is a warning and keeps the first value)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS a_render -> A_Sanitizer.clean heuristic",
+    "CALLS b_render -> B_Sanitizer.clean heuristic",
+    "CALLS c_render -> C_Sanitizer.clean heuristic",
+    "CALLS d_render -> D_Sanitizer.clean heuristic",
+    "CALLS e_render -> E_Sanitizer.clean verified"
+  ]
+}

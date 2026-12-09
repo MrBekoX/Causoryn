@@ -56,8 +56,12 @@ export interface TypeScope {
   readonly junitShape: "yes" | "maybe" | "no";
   /** Whether an engine other than JUnit 5 (TestNG, JUnit 4) may run the tests of this class when `junitShape` is `no`: `no` for a private nested class, and for an `inner` class that one holds. */
   readonly otherEngines: "maybe" | "no";
-  /** True when this class or a class around it is a `private` member class (not a private class at the top level): TestNG does not reach a class inside one (it lists the member classes that are public in the bytecode), JUnit 5 and JUnit 4 do. */
-  readonly insidePrivate: boolean;
+  /**
+   * True when TestNG does not reach this class, which JUnit 5 and JUnit 4 do: TestNG starts from the top-level classes that are not abstract, sealed or an interface, and reaches a member class only
+   * through a class it runs, which lists the member classes that are public in the bytecode (`Class.getClasses`). So a member class that is `private` or `protected`, or that has such a class around it, or an
+   * abstract class, a sealed class or an interface at the top level, is not reached. A private class at the top level is not a member class.
+   */
+  readonly outsideTestng: boolean;
   /** True when the type or a type around it is an `inner` class that only `@Nested` lets JUnit 5 discover: no other engine runs it (`kotlin.test.Test` may be on one). */
   readonly junitNested: boolean;
   /** True when the class has secondary constructors but no primary one. */
@@ -186,6 +190,8 @@ export function declareVar(vars: Vars, name: string, typeName: string | undefine
 export class KotlinState {
   namespace = "";
   readonly symbols: SymbolDraft[] = [];
+  /** The classes that hold a `kotlin.test` method which JUnit 4 rejects (`capClassesJunit4Rejects`). */
+  readonly junit4Rejects = new Set<string>();
   readonly imports: ImportDecl[] = [];
   readonly heritage: HeritageDecl[] = [];
   readonly calls: PendingCall[] = [];

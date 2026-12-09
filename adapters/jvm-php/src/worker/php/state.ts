@@ -228,6 +228,8 @@ export interface PhpState {
   pendingDoc: { readonly depth: number; readonly text: string } | undefined;
   /** The node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
   readonly kinds: string[];
+  /** At each depth where the walk last entered an `augmented_assignment_expression`: true for `??=`, whose right operand runs only when the left one is null (`includes.ts`). */
+  readonly coalesceAt: boolean[];
   bodyCount: number;
   /** True once a file-level `__halt_compiler()` was read: the rest of the file is data (PHP manual, `__halt_compiler`), and the walk skips every later node. */
   halted: boolean;
@@ -291,6 +293,7 @@ export function createState(file: SourceFile): PhpState {
     openTypes: new Set(),
     pendingDoc: undefined,
     kinds: [],
+    coalesceAt: [],
     bodyCount: 0,
     halted: false,
     testClassUndeclared: false,

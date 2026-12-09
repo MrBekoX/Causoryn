@@ -92,7 +92,7 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
     if ((weak || placed) && head.classification === "verified") head = { ...head, classification: "heuristic", ...(index.settings.language === "php" || !weak ? {} : { mayNotRun: true as const }) };
     else if (doubtful) head = { ...head, mayNotRun: true as const };
     // A Kotlin test whose JVM method is not the one its name says is registered by the framework under another name: the test stays, as a guess.
-    const jvmName = jvmNameOf(index, file, head);
+    const jvmName = jvmNameOf(index, hierarchy, file, head);
     if (jvmName !== undefined) head = { ...head, classification: "heuristic", jvmName };
     return { file, test: head };
   };

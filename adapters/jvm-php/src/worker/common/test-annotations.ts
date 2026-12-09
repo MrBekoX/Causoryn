@@ -131,9 +131,12 @@ export function discovers(framework: string, simple: string, symbol: SymbolDecl,
       if (symbol.voidReturn !== true) return false;
       return symbol.jvmMethod === undefined ? true : "unknown";
     }
-    case "kotlin-test":
-      // `kotlin.test.Test` is JUnit 5's, JUnit 4's or TestNG's by the classpath: TestNG runs a synthetic or reified method that the other two leave out.
-      return symbol.jvmMethod === "absent" ? "unknown" : true;
+    case "kotlin-test": {
+      // `kotlin.test.Test` is JUnit 5's, JUnit 4's or TestNG's by the classpath, and the test is certain only when every one of them runs it: a method that only some run (a `protected` or `private` one, one that takes
+      // a parameter, a synthetic or reified one that TestNG runs) is a guess, and one that none runs is no test. A return type that is not read leaves an engine's answer open and decides nothing here.
+      const answers = [discovers("junit5", simple, symbol, false, names), discovers("junit4", simple, symbol, false, names), discovers("testng", simple, symbol, false, names)];
+      return answers.every((answer) => answer === false) ? false : answers.includes(false) ? "unknown" : true;
+    }
     default:
       return true;
   }

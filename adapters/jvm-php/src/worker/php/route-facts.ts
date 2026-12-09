@@ -79,8 +79,10 @@ export interface IncludeSite {
   readonly conditional: boolean;
   /** Present when the path is `NAME . 'literal'` for a constant: the map resolves the constant after every file is read. */
   readonly constant?: { readonly name: string; readonly tail: string };
-  /** Present when the path ends in a literal file name and its beginning is not read: it can only make a file conditional (`includes.ts`). */
+  /** Present when the path ends in a literal file name and its beginning is not read (a path that starts with a literal, a variable, a constant that the map cannot read): it can only make a file conditional (`include-map.ts`). */
   readonly tail?: string;
+  /** The names of the constants that the path uses anywhere but at its start (`$base . ACME_DIR . 'x.php'`, `trailingslashit( ACME_DIR ) . 'x.php'`); a constant that the request defines and the map cannot resolve makes the site conditional. */
+  readonly uses?: readonly string[];
 }
 
 /** A constant that `define()` or a top-level `const` defines (`includes.ts`). */
@@ -88,6 +90,8 @@ export interface ConstantDefinition {
   readonly name: string;
   /** The path it holds, when the value is a path the map reads. */
   readonly value: string | undefined;
+  /** Present when the value is another constant followed by a literal (`define( 'B', A . 'inc/' )`): the map resolves `A` after every file is read. */
+  readonly via?: { readonly name: string; readonly tail: string };
   /** True when the statement runs only if other code does (see `IncludeSite.conditional`). */
   readonly conditional: boolean;
   readonly line: number;

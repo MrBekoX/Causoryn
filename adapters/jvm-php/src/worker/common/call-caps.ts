@@ -81,6 +81,7 @@ export class ScopeCaps {
   private readonly fields: FieldDoubts;
   /** The answers of `pathIsConditional` by the class the call names, the classes that declare what it found and whether the code itself is that class. */
   private readonly paths = new Map<string, boolean>();
+  private readonly repeated = new Map<string, ReadonlyMap<string, readonly SymbolEntry["symbol"][]>>();
 
   constructor(
     private readonly index: SymbolIndex,
@@ -92,7 +93,7 @@ export class ScopeCaps {
 
   /** Java: a call on a name written like a type is not proven when a field of that name may be in scope, which obscures the type (JLS 6.4.2; see `FieldDoubts`). */
   fieldReceiver(caller: SymbolEntry, site: CallSite, target: Target): Target {
-    if (this.index.settings.language === "php") return this.ownName(caller, site, target);
+    if (this.index.settings.language === "php") return this.ownDeclaration(caller, site, this.ownName(caller, site, target));
     if (site.receiver.kind !== "type" || target.kind !== "inset" || target.base !== "verified") return target;
     return this.fields.mayBeField(caller, site, site.receiver.typeName) ? boundByDoubt("fieldReceiver", target) : target;
   }
@@ -211,6 +212,66 @@ export class ScopeCaps {
     if (site.receiver.kind !== "type" && site.form !== "construct") return target;
     const holder = this.index.enclosingTypes(caller)[0];
     return holder !== undefined && entryKey(holder) === entryKey(target.named) ? { ...target, own: true } : target;
+  }
+
+  /**
+   * PHP: the exemption of the code of a class from the doubt of its own declaration (`own`) is made for a class that has one declaration. A class that a file declares twice (`if`/`else` on
+   * `PHP_VERSION_ID` or `method_exists`) has one declaration that runs (php-src 8.3 `zend_do_link_class`: a name in use is a fatal error, so the other declaration is never made), and the
+   * graph names the members of both the same way: a call from a member of one declaration to a member that only the other declaration has is not what `$this->`, `self::` or the class's own
+   * name reaches there, and an edge between two names that holds for one declaration only is not an edge of the request. So a member of the class that the search found keeps the exemption
+   * only when every declaration of the name in the file declares a member of that name that takes the call; otherwise the call is capped as a call into a conditional declaration is. A member
+   * that a supertype supplies is not looked at here: the usual caps of the path to it apply.
+   */
+  private ownDeclaration(caller: SymbolEntry, site: CallSite, target: Target): Target {
+    if (target.kind !== "inset" || target.base !== "verified" || target.own !== true || target.named === undefined) return target;
+    const owner = target.named.symbol.qualifiedName.toLowerCase();
+    for (const entry of target.found.first) {
+      const parent = entry.symbol.parent;
+      if (entry.symbol.kind === "Class" || entry.symbol.kind === "Interface" || parent === undefined || parent.toLowerCase() !== owner || entry.file.path !== caller.file.path) continue;
+      if (!this.everyDeclarationHas(caller.file, owner, parent, entry.symbol.name, site.arity)) return boundByDoubt("conditional", target);
+    }
+    return target;
+  }
+
+  /**
+   * The classes and interfaces that `file` declares more than once, by lower-cased qualified name: one pass over the symbols of the file, paid from the work budget and kept for the file
+   * (at most `MAX_PATH_ANSWERS` files). A file that the budget cannot pay for answers `undefined`: the caller then caps the call.
+   */
+  private repeatedIn(file: SymbolEntry["file"]): ReadonlyMap<string, readonly SymbolEntry["symbol"][]> | undefined {
+    const known = this.repeated.get(file.path);
+    if (known !== undefined) return known;
+    if (!this.index.budget.charge(file.symbols.length + 1)) return undefined;
+    const byName = new Map<string, SymbolEntry["symbol"][]>();
+    for (const symbol of file.symbols) {
+      if (symbol.kind !== "Class" && symbol.kind !== "Interface") continue;
+      const key = symbol.qualifiedName.toLowerCase();
+      const list = byName.get(key);
+      if (list === undefined) byName.set(key, [symbol]);
+      else list.push(symbol);
+    }
+    const answer = new Map([...byName].filter(([, list]) => list.length > 1));
+    if (this.repeated.size >= MAX_PATH_ANSWERS) this.repeated.clear();
+    this.repeated.set(file.path, answer);
+    return answer;
+  }
+
+  /**
+   * True when every declaration of the class `owner` in `file` (one when it has no copy) holds a member called `name` that takes `arity` arguments. The members are read only for a class
+   * that the file declares more than once, so a file without a copy costs one lookup.
+   */
+  private everyDeclarationHas(file: SymbolEntry["file"], owner: string, parent: string, name: string, arity: CallSite["arity"]): boolean {
+    const repeated = this.repeatedIn(file);
+    if (repeated === undefined) return false;
+    const declarations = repeated.get(owner);
+    if (declarations === undefined) return true;
+    const key = `${file.path}\u0000${owner}\u0000${name}\u0000${String(arity)}\u0000d`;
+    const known = this.paths.get(key);
+    if (known !== undefined) return known;
+    const members = this.index.membersOf(parent, name).filter((member) => member.file.path === file.path && this.index.accepts(member.symbol, arity));
+    const answer = declarations.every((declaration) => members.some((member) => member.symbol.span.startLine >= declaration.span.startLine && member.symbol.span.endLine <= declaration.span.endLine));
+    if (this.paths.size >= MAX_PATH_ANSWERS) this.paths.clear();
+    this.paths.set(key, answer);
+    return answer;
   }
 
   /**

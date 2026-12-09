@@ -1,0 +1,10 @@
+# JUnit Jupiter 6.1.3
+TEST p.Contract.Cached :: saves   [declared p.Contract]   {junit-jupiter, test}
+TEST p.Contract.InMemory :: saves   [declared p.Contract]   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.Contract.Cached :: saves   [declared p.Contract]   {junit-jupiter, test}
+TEST p.Contract.InMemory :: saves   [declared p.Contract]   {junit-jupiter, test}
+# JUnit 4.13.2 (junit-vintage-engine 6.1.3, kotlin-test-junit 2.5.0)
+TEST p.Contract.Cached :: saves   [declared p.Contract]   {junit-vintage, test}
+TEST p.Contract.InMemory :: saves   [declared p.Contract]   {junit-vintage, test}
+# TestNG 7.12.0
