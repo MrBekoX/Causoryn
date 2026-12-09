@@ -1,0 +1,16 @@
+### oracle pu125 (primary): phpunit/phpunit 12.5.48
+$ phpunit --no-configuration --list-tests tests   # three files with a parent and a child: the child after a return, the child in an if that is taken, and a plain child
+PHPUnit 12.5.48 by Sebastian Bergmann and contributors.
+
+Available tests:
+ - Tests\GuardedChildTest::testShared
+ - Tests\OwnChildTest::testShared
+ - Tests\ReturnChildTest::testShared
+### oracle pu115: phpunit/phpunit 11.5.58
+$ phpunit --no-configuration --list-tests tests   # three files with a parent and a child: the child after a return, the child in an if that is taken, and a plain child
+PHPUnit 11.5.58 by Sebastian Bergmann and contributors.
+
+Available tests:
+ - Tests\GuardedChildTest::testShared
+ - Tests\OwnChildTest::testShared
+ - Tests\ReturnChildTest::testShared

@@ -7,7 +7,8 @@
  * - `positive`: the worker emits exactly the expected facts, every one of them verified;
  * - `outside`: the form is not read as the tool reads it (a form that depends on the version, on the configuration or on a file the request does not show, or one that is not read yet):
  *   the worker never emits a verified fact that the tool does not register for the input (a fact that is not read is heuristic or absent; a verified fact in the same files that
- *   the tool registers too, the `routes/web.php` route of a loader row, is right and allowed);
+ *   the tool registers too, the `routes/web.php` route of a loader row, is right and allowed); `notVerified` lists the facts the tool registers only in some runs (a guard that is not taken, a class that
+ *   may not be declared), which the worker must not call verified either;
  * - `negative`: the tool registers no route and no test for the input, and the worker emits none.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -26,6 +27,8 @@ interface Expected {
   readonly model: (typeof MODELS)[number];
   readonly routes?: readonly string[];
   readonly tests?: readonly string[];
+  /** For an `outside` fixture: facts the tool registers that the worker must not call verified either (the input is read only in part: a guard that is not taken, a class that may not be declared). */
+  readonly notVerified?: readonly string[];
 }
 
 interface Fact {
@@ -169,6 +172,7 @@ describe("the PHP standard: the worker agrees with the tools", () => {
     } else if (expected.model === "outside") {
       const verifiedHere = facts.filter((fact) => fact.classification === "verified").map((fact) => fact.text);
       expect(verifiedHere.filter((text) => !wanted.includes(text)), `${row}: nothing is verified that the tool does not register`).toEqual([]);
+      expect(verifiedHere.filter((text) => (expected.notVerified ?? []).includes(text)), `${row}: nothing is verified that the tool registers only in some runs`).toEqual([]);
     } else {
       expect(wanted, `${row}: a negative row lists no fact`).toEqual([]);
       expect(facts.map((fact) => fact.text), `${row}: the tools register nothing`).toEqual([]);

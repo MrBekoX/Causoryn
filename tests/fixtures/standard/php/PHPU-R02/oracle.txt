@@ -1,0 +1,20 @@
+### oracle pu125 (primary): phpunit/phpunit 12.5.48
+$ phpunit --no-configuration --list-tests tests   # a class after a return that is taken, one that uses a trait after it, one after a bare exit that is not taken, one after a guard that is not taken, one before a guard that is taken, and one after a function that returns
+PHPUnit 12.5.48 by Sebastian Bergmann and contributors.
+
+Available tests:
+ - Tests\AfterExitTest::testA
+ - Tests\AfterGuardTest::testA
+ - Tests\AfterReturnTest::testA
+ - Tests\BeforeGuardTest::testA
+ - Tests\HelperTest::testA
+### oracle pu115: phpunit/phpunit 11.5.58
+$ phpunit --no-configuration --list-tests tests   # a class after a return that is taken, one that uses a trait after it, one after a bare exit that is not taken, one after a guard that is not taken, one before a guard that is taken, and one after a function that returns
+PHPUnit 11.5.58 by Sebastian Bergmann and contributors.
+
+Available tests:
+ - Tests\AfterExitTest::testA
+ - Tests\AfterGuardTest::testA
+ - Tests\AfterReturnTest::testA
+ - Tests\BeforeGuardTest::testA
+ - Tests\HelperTest::testA

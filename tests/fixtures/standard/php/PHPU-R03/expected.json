@@ -1,0 +1,15 @@
+{
+  "rule": "A parent class that is declared after a return of its file may not exist when its children are loaded, so the tests that a child inherits from it are never sure.",
+  "source": "phpunit/phpunit 12.5.48 and 11.5.58, src/Runner/TestSuiteLoader.php::load() (the file is included, then the classes it declared are read); PHP manual, Classes and Objects (\"a class declared inside a condition or a function exists only when that code runs\"), `return`",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58"
+  ],
+  "model": "outside",
+  "tests": [
+    "Tests\\ChildTest :: testShared"
+  ],
+  "notVerified": [
+    "Tests\\ChildTest :: testShared"
+  ]
+}

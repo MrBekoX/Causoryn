@@ -1,0 +1,14 @@
+### oracle pu125 (primary): phpunit/phpunit 12.5.48
+$ phpunit --no-configuration --list-tests tests   # the parent holds the test and follows a return that is taken; the child is an ordinary class in another file
+PHPUnit 12.5.48 by Sebastian Bergmann and contributors.
+
+Available test:
+ - Tests\ChildTest::testShared
+### oracle pu115: phpunit/phpunit 11.5.58
+$ phpunit --no-configuration --list-tests tests   # the parent holds the test and follows a return that is taken; the child is an ordinary class in another file
+PHPUnit 11.5.58 by Sebastian Bergmann and contributors.
+
+An error occurred inside PHPUnit.
+
+Message:  Class "Tests\BaseCase" not found
+(the location and the stack trace of the error are left out)

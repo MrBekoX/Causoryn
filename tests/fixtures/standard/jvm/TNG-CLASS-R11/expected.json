@@ -1,0 +1,16 @@
+{
+  "rule": "A public method without an annotation takes its attributes, `enabled` included, from the nearest class-level @Test above the class that declares it: an override declared in a class with @Test(enabled = false) is run for no one, and the abstract base keeps its tests for the classes that do not override them.",
+  "source": "TestNG 7.12.0 org/testng/internal/MethodHelper (isEnabled), org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, JDK15AnnotationFinder.findAnnotationInSuperClasses)",
+  "oracle": "TestNG 7.12.0",
+  "model": "negative",
+  "tests": [
+    "p.MemRepoTest :: reads",
+    "p.PgRepoTest :: reads",
+    "p.PgRepoTest :: saves"
+  ],
+  "declared": {
+    "p.MemRepoTest :: reads": "p.AbstractRepoTest",
+    "p.PgRepoTest :: reads": "p.AbstractRepoTest",
+    "p.PgRepoTest :: saves": "p.AbstractRepoTest"
+  }
+}

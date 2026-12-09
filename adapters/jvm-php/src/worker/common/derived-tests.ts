@@ -3,13 +3,14 @@
  *  - a method that carries a composed annotation (a request annotation type that is itself annotated with a test annotation, at most `MAX_META_DEPTH` levels deep): the framework runs it,
  *    and the evidence rests on a type that was followed, so the test is `heuristic`;
  *  - TestNG, a class that carries a class-level `@Test`: every public `void` method of the class that has no TestNG annotation of its own is a test, statics included (the test annotation
- *    of the class is `@Inherited`): `verified` for the class that carries it, `heuristic` for the methods of a subclass that does not.
+ *    of the class is `@Inherited`): `verified` for the class that carries it, `heuristic` for the methods of a subclass that does not. The nearest class-level `@Test` decides, and one that
+ *    carries `enabled = false` makes no test of the plain methods of its class and of the classes below it.
  * Everything is computed from the symbols the readers recorded (`SymbolDecl.annotations` and the access and return flags) and the shared resolution of the names written in a file.
  */
 import { MAX_HERITAGE_HOPS } from "../limits.js";
 import type { OutlineFile, RouteAnnotation, SymbolDecl, TestDecl } from "../types.js";
 import type { Hierarchy } from "./hierarchy.js";
-import { TESTNG_PACKAGE, discovers, isDisabledTestng, resolveAnnotation, testAnnotationNamed } from "./test-annotations.js";
+import { TESTNG_PACKAGE, discovers, isDisabledTestng, isUncertainTestng, resolveAnnotation, testAnnotationNamed } from "./test-annotations.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** A test together with the file that declares it. */
@@ -17,6 +18,12 @@ export interface DerivedTest {
   readonly file: OutlineFile;
   readonly test: TestDecl;
 }
+
+/** The annotation types of `org.testng.annotations` (`@Ignore` apart, which is not one that configures a method): a name that the wildcard import could give but that is not among them (`@Override`) is not TestNG's. */
+const TESTNG_ANNOTATIONS: ReadonlySet<string> = new Set([
+  "AfterClass", "AfterGroups", "AfterMethod", "AfterSuite", "AfterTest", "BeforeClass", "BeforeGroups", "BeforeMethod", "BeforeSuite", "BeforeTest",
+  "CustomAttribute", "DataProvider", "Factory", "Guice", "Listeners", "NoInjection", "ObjectFactory", "Optional", "Parameters", "Test", "TestInstance",
+]);
 
 /** Most levels of composed annotations that are followed (an annotation that carries an annotation that carries `@Test`). */
 const MAX_META_DEPTH = 4;
@@ -125,6 +132,7 @@ class Derivation {
         classification,
         ...(head === undefined || classification !== "verified" ? {} : { qualifiedHead: head }),
         replaces: true,
+        ...(classification === "heuristic" && found.framework === "testng" ? { mayNotRun: true as const } : {}),
         ...(abstractOwner === undefined ? {} : { abstractOwner }),
         ...(symbol.cyclomatic === undefined ? {} : { cyclomatic: symbol.cyclomatic }),
       },
@@ -163,24 +171,25 @@ class Derivation {
   private hasTestngAnnotation(entry: SymbolEntry): boolean {
     return (entry.symbol.annotations ?? []).some((annotation) => {
       const target = resolveAnnotation(this.index, entry, annotation.name, entry.file.imports);
-      return target.kind === "external" && target.names.some((name) => name.startsWith(`${TESTNG_PACKAGE}.`) && lastSegment(name) !== "Ignore");
+      return target.kind === "external" && target.names.some((name) => name.startsWith(`${TESTNG_PACKAGE}.`) && TESTNG_ANNOTATIONS.has(lastSegment(name)));
     });
   }
 
   /**
-   * The class-level `@Test` of TestNG on a type: the first segment of its name when it is written qualified, and whether `enabled` is something other than the literal `true` (a constant:
-   * the class may be off). A class-level `@Test(enabled = false)` makes no test of its plain methods (`MethodHelper.isEnabled`: with no `@Test` of its own, the method takes the `enabled`
-   * of the class annotation), so it gives no level at all.
+   * The class-level `@Test` of TestNG written on a type: whether it switches the class off, the first segment of its name when it is written qualified, and `uncertain` when the answer rests on a
+   * value that is not a literal (`enabled = SOME_CONSTANT`) or on a name that the imports do not prove to be TestNG's. `undefined` when the type carries none. An un-annotated method takes the
+   * `enabled` of the nearest class-level `@Test` above its declaring class (`MethodHelper.isEnabled` asks `AnnotationHelper.findTest(finder, m.getDeclaringClass())`, which walks the superclasses in
+   * `JDK15AnnotationFinder.findAnnotationInSuperClasses`), so a class that is switched off makes no test of the plain methods of the classes below it either.
    */
-  private classLevel(entry: SymbolEntry): { readonly head?: string; readonly uncertain?: true } | undefined {
+  private classLevel(entry: SymbolEntry): { readonly state: "on" | "off" | "uncertain"; readonly head?: string } | undefined {
     for (const annotation of entry.symbol.annotations ?? []) {
       if (lastSegment(annotation.name) !== "Test") continue;
-      const direct = directTest(this.index, entry, annotation);
-      if (direct?.framework !== "testng") continue;
-      if (isDisabledTestng(annotation)) return undefined;
-      const enabled = annotation.arguments["enabled"];
-      const uncertain = enabled !== undefined && !(enabled.length === 1 && enabled[0]?.kind === "name" && enabled[0].value === "true");
-      return { ...(annotation.name.includes(".") ? { head: annotation.name.slice(0, annotation.name.indexOf(".")) } : {}), ...(uncertain ? { uncertain: true as const } : {}) };
+      const target = resolveAnnotation(this.index, entry, annotation.name, entry.file.imports);
+      if (target.kind !== "external" || !target.names.includes(`${TESTNG_PACKAGE}.Test`)) continue;
+      if (directTest(this.index, entry, annotation)?.framework !== "testng") return { state: "uncertain" };
+      const head = annotation.name.includes(".") ? { head: annotation.name.slice(0, annotation.name.indexOf(".")) } : {};
+      if (isDisabledTestng(annotation)) return { state: "off", ...head };
+      return { state: isUncertainTestng(annotation) ? "uncertain" : "on", ...head };
     }
     return undefined;
   }
@@ -199,7 +208,7 @@ class Derivation {
   }
 
   private classLevelTests(): void {
-    const levels = new Map<string, { readonly head?: string; readonly uncertain?: true }>();
+    const levels = new Map<string, { readonly state: "on" | "off" | "uncertain"; readonly head?: string }>();
     for (const file of this.index.files) {
       for (const symbol of file.symbols) {
         if (symbol.kind !== "Class" || symbol.annotations === undefined || !symbol.annotations.some((annotation) => lastSegment(annotation.name) === "Test")) continue;
@@ -220,12 +229,15 @@ class Derivation {
         if (own === undefined || entry === undefined) continue;
         const level = levels.get(entryKey(entry));
         if (level !== undefined) {
+          if (level.state === "off") continue;
           // An abstract class runs through its subclasses, which inherit the class-level annotation along with the methods: what they run is the guess, so the methods stay `heuristic`.
-          this.classMethods(file, type, own, declared, type.abstractType === true || level.uncertain === true ? "heuristic" : "verified", level.head);
+          this.classMethods(file, type, own, declared, type.abstractType === true || level.state === "uncertain" ? "heuristic" : "verified", level.head);
           continue;
         }
         if (!this.index.budget.charge(MAX_HERITAGE_HOPS)) return;
-        if (this.hierarchy.superclassesOf(entry).some((ancestor) => levels.has(entryKey(ancestor)))) this.classMethods(file, type, own, declared, "heuristic");
+        // The nearest class-level `@Test` above decides, the one that switches the class off included.
+        const above = this.hierarchy.superclassesOf(entry).find((ancestor) => levels.has(entryKey(ancestor)));
+        if (above !== undefined && levels.get(entryKey(above))?.state !== "off") this.classMethods(file, type, own, declared, "heuristic");
       }
     }
   }

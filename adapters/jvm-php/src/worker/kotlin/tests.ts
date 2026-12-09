@@ -164,6 +164,7 @@ export function annotationTest(
       span: fn.span,
       framework: found.framework,
       classification: uncertain ? "heuristic" : found.classification,
+      ...(uncertain && found.framework === "testng" ? { mayNotRun: true as const } : {}),
       ...(type.keyword === "interface" ? { abstractOwner: "interface" as const } : type.abstract ? { abstractOwner: "class" as const } : {}),
       ...(found.head === undefined ? {} : { qualifiedHead: found.head }),
       replaces: true,

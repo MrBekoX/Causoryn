@@ -1,0 +1,17 @@
+{
+  "rule": "A return that is taken ends the file or, inside a describe() closure, the closure only: the test calls before it are registered, the ones after it in the same body are not, and a return after the last test changes nothing.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); overrides/Runner/TestSuiteLoader.php::load() (`include_once $suiteClassFile;`); PHP manual, `return` (\"if called from within an included file, return ends execution of that file\")",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "outside",
+  "tests": [
+    "P\\Tests\\Feature\\DescribeTest :: plain_after_the_describe",
+    "P\\Tests\\Feature\\ExampleTest :: adds_up",
+    "P\\Tests\\Feature\\ExampleTest :: it_works",
+    "P\\Tests\\Feature\\LastTest :: it_two",
+    "P\\Tests\\Feature\\LastTest :: one",
+    "P\\Tests\\Feature\\LaterDescribeTest :: _group__→_it_first_nested",
+    "P\\Tests\\Feature\\MiddleTest :: before_the_guard"
+  ]
+}

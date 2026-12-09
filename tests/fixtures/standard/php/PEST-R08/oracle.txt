@@ -1,0 +1,14 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # the guards of PEST-R07 and the throw, exit, die and goto forms, each in a file of its own; no guard is taken, so every test is listed
+   INFO  Available tests:
+
+ - P\Tests\Feature\DieTest::__pest_evaluable_after_the_die_guard
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_adds_up
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_it_works
+ - P\Tests\Feature\ExitTest::__pest_evaluable_after_the_exit_guard
+ - P\Tests\Feature\GotoTest::__pest_evaluable_after_the_label
+ - P\Tests\Feature\GroupTest::__pest_evaluable__group__→_it_nested_after_the_guard
+ - P\Tests\Feature\OrExitTest::__pest_evaluable_after_the_bare_exit_guard
+ - P\Tests\Feature\ReturnTest::__pest_evaluable_after_the_return_guard
+ - P\Tests\Feature\TernaryTest::__pest_evaluable_after_the_ternary_guard
+ - P\Tests\Feature\ThrowTest::__pest_evaluable_after_the_throw_guard.

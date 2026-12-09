@@ -1,0 +1,6 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # RedisTest.php returns at its top because an extension is not loaded; ExampleTest.php is an ordinary file
+   INFO  Available tests:
+
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_adds_up
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_it_works.

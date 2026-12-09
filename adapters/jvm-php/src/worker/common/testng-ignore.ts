@@ -92,7 +92,9 @@ export function testngIgnore(index: SymbolIndex, hierarchy: Hierarchy, file: Out
   if (owner !== undefined) {
     const ownerAnswers = [owner, ...hierarchy.superclassesOf(owner)].map((entry) => carriesIgnore(index, entry, entry.symbol.annotations));
     for (const answer of ownerAnswers) note(answer, true);
-    const runners = result === "unaffected" && inheritance !== undefined && anyIgnore(index) ? inheritance.of(file, test, owner) : undefined;
+    // Only a method with a `@Test` of its own is decided by the classes that run it: the listener acts on that annotation. A method that is a test only through a class-level `@Test` (`ownAnnotation`
+    // false) keeps the annotation of its declaring class, and `@Ignore` of a subclass does not reach it (the oracle runs it).
+    const runners = ownAnnotation && result === "unaffected" && inheritance !== undefined && anyIgnore(index) ? inheritance.of(file, test, owner) : undefined;
     if (runners !== undefined) {
       // The classes that run the test: each is ignored when it or one of its superclasses carries `@Ignore`.
       const through = new Set(runners.overridden);

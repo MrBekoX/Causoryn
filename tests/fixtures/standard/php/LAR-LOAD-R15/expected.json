@@ -1,0 +1,20 @@
+{
+  "rule": "A statement after code that may end the routes file (die, exit written without parentheses as the operand of or, || or ?:) runs only when that code is not taken; when it is not taken the routes after it are registered, and a worker that cannot know must not call them verified.",
+  "source": "PHP manual, exit and die; laravel/framework v13.45.0 and v12.75.0 src/Illuminate/Routing/Router.php::loadRoutes() (a require of the file)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /a -> App\\Http\\Controllers\\PageController::a",
+    "GET /b -> App\\Http\\Controllers\\PageController::b",
+    "GET /c -> App\\Http\\Controllers\\PageController::c",
+    "GET /d -> App\\Http\\Controllers\\PageController::d"
+  ],
+  "notVerified": [
+    "GET /b -> App\\Http\\Controllers\\PageController::b",
+    "GET /c -> App\\Http\\Controllers\\PageController::c",
+    "GET /d -> App\\Http\\Controllers\\PageController::d"
+  ]
+}

@@ -16,11 +16,13 @@
  * CONTAINS edge that carries the reason (`common/php-pest-doubt.ts`), and `pest-roots.ts` names the tests below a `tests/Pest.php` that is not at the workspace root by the root that
  * file shows, or leaves them `heuristic` when no root is known.
  * The call is verified when it stands alone as a statement in a file without a namespace; a chained call (`->with(...)`, `->skip()`), a file that has a namespace (a function of that
- * namespace may be the one called) and a `describe` that is chained are `heuristic`. Calls inside the closures of the tests are not followed.
+ * namespace may be the one called) and a `describe` that is chained are `heuristic`, and so is a call that follows a `return`, `throw`, `exit` or `die` of its body (`exits.ts`): the file is
+ * loaded with `include_once`, so a guard such as `if (! extension_loaded('redis')) { return; }` ends it, and the calls after it are registered only in the runs where it is not taken.
+ * Calls inside the closures of the tests are not followed.
  */
 import { codeChild, codeChildCount } from "../extras.js";
 import type { TestDecl, TreeCursorLike, TreeNodeLike } from "../types.js";
-import { warn, type PestScope, type PhpState } from "./state.js";
+import { mayHaveLeft, warn, type PestScope, type PhpState } from "./state.js";
 import { asciiLower, asciiUpper, literalString } from "./syntax.js";
 
 const TEST_FILE = /(?:^|\/)[^/]*Test\.php$/u;
@@ -128,7 +130,9 @@ export function enterPest(state: PhpState, cursor: TreeCursorLike, depth: number
   if (where === undefined) return;
   const read = arguments_(node);
   const surround = where === null ? [] : scopes;
-  const sure = surround.every((scope) => scope.sure) && links === 0 && state.namespace === "";
+  // A call that follows a `return`, a `throw` or an `exit` of its body (a guard such as `if (! extension_loaded('redis')) { return; }`) runs only when that one was not taken: a test file is
+  // loaded with `include_once`, so a `return` of the file ends it, and a `return` of a `describe` closure ends that closure.
+  const sure = surround.every((scope) => scope.sure) && links === 0 && state.namespace === "" && !mayHaveLeft(state);
   if (kind === "describe") {
     if (read === undefined || read.closure.type !== "anonymous_function") {
       warn(state, `line ${node.startPosition.row + 1}: a describe call is not a literal description and a closure; the tests in it were skipped`);

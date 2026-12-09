@@ -1,0 +1,2 @@
+kotlinc 2.5.0, 2.2.21 and 1.9.25 (javap -c -p, p.ScreenKt.gallery):
+  invokestatic tasksPreview:()V (the private function of the same class)

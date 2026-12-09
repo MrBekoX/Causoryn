@@ -1,0 +1,9 @@
+{
+  "rule": "Two annotations in front of a top-level function with an expression body are read by tree-sitter-kotlin as one expression, which hides the function; the file is damaged, so a same-package call is not verified against the star-imported function of the same name.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call without an explicit receiver (the declarations of the same package come before the star imports)",
+  "oracle": "kotlinc 2.5.0, 2.2.21 and 1.9.25, javap: all bind p.ScreenKt",
+  "model": "outside",
+  "calls": [
+    "Function:p.gallery -> Function:p.tasksPreview"
+  ]
+}

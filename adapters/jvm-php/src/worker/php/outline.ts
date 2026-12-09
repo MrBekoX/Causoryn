@@ -249,7 +249,8 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
     tests: state.tests,
     routes: state.routes,
     ...(routeLoads === undefined ? {} : { routeLoads }),
-    ...(outsideDefaultSuite(file.path) ? { outsideDefaultSuite: true as const } : {}),
+    // Not only a file the default suite does not load: a file that has a class that may not be declared when it runs is read the same way (the tests the classes of the file inherit are not sure).
+    ...(outsideDefaultSuite(file.path) || state.testClassUndeclared ? { outsideDefaultSuite: true as const } : {}),
     referencedNames: [],
     warnings: state.warnings,
   };
@@ -284,6 +285,8 @@ export const PHP_SUPPORT: LanguageSupport = {
     "symfony-routing-config-other-than-the-stock-controller-directory",
     "phpunit-tests-through-trait-insteadof-and-as-rules",
     "pest-test-bodies-and-datasets",
+    "pest-tests-registered-after-conditions-or-early-exits",
+    "phpunit-test-classes-declared-under-conditions-or-after-early-exits",
     "pest-project-root-outside-the-request",
     "qualified-function-calls",
     "calls-outside-function-and-method-bodies",

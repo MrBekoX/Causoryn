@@ -30,6 +30,12 @@ export interface ClassFrame {
   /** True for a class with an `extends` clause (abstract or not): its constructor may pass its arguments to the constructor of the parent (see `SymbolDecl.forward`). */
   readonly extendsParent: boolean;
   readonly candidates: TestDecl[];
+  /** True for a concrete class with an `extends` clause that may not be declared when the file runs: it is inside a condition, or after a `return`, `throw` or `exit` that may be taken (`tests.ts`). */
+  readonly undeclared?: true;
+  /** The index in `PhpState.symbols` of a class or trait that is declared after a `return`, `throw` or `exit` of the file that may be taken (`finishClass` marks it when it holds a test). */
+  readonly afterExitAt?: number;
+  /** True once a method of the type was read that may be a test (`SymbolDecl.testMarker`). */
+  testMarked?: true;
   /** For an anonymous class: the supertypes it names (`extends`, `implements`), as written. */
   readonly bases?: readonly string[];
   /** The parent class as written (`extends X`), for the facts of a service provider (`provider-facts.ts`). */
@@ -208,6 +214,8 @@ export interface PhpState {
   bodyCount: number;
   /** True once a file-level `__halt_compiler()` was read: the rest of the file is data (PHP manual, `__halt_compiler`), and the walk skips every later node. */
   halted: boolean;
+  /** True once a class that may be a test class (concrete, with an `extends` clause) was read that may not be declared when the file runs (`ClassFrame.undeclared`). */
+  testClassUndeclared: boolean;
   /** True once a class declaration was entered: the first class of a file is the one the Symfony file loader reads. */
   classSeen: boolean;
   warningsCut: boolean;
@@ -260,6 +268,7 @@ export function createState(file: SourceFile): PhpState {
     kinds: [],
     bodyCount: 0,
     halted: false,
+    testClassUndeclared: false,
     classSeen: false,
     warningsCut: false,
     unreadableImport: false,

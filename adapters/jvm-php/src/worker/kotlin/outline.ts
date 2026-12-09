@@ -24,7 +24,7 @@ import {
   typeVariablesOf,
 } from "./declarations.js";
 import { readImport, readPackage } from "./imports.js";
-import { headerDamaged } from "../common/damaged-headers.js";
+import { headerDamaged, unnamedDamage } from "../common/damaged-headers.js";
 import { KotlinState, type TypeScope } from "./state.js";
 import { dottedText, kidOfType, kids, nameOf } from "./shapes.js";
 import { prescanSupertypes } from "./prescan.js";
@@ -182,11 +182,46 @@ function noteHeader(state: KotlinState, node: TreeNodeLike, owner: TypeScope | u
   if (state.damaged.length > 0 || headerDamaged(node, BODY_NODES)) noteDamagedHeader(state, node, owner);
 }
 
+/**
+ * The nodes that stand at the top level of a Kotlin file: the declarations, the package header, the imports, the file annotations and the comments (Kotlin grammar, `kotlinFile`: package header,
+ * imports, top-level objects, which are declarations). An annotated expression is read by `readMisreadAnnotation`, an error region by the walk.
+ */
+const TOP_LEVEL_NODES: ReadonlySet<string> = new Set([
+  "package_header",
+  "import",
+  "class_declaration",
+  "object_declaration",
+  "function_declaration",
+  "property_declaration",
+  "type_alias",
+  "file_annotation",
+  "shebang_line",
+  "line_comment",
+  "block_comment",
+  "annotated_expression",
+  "ERROR",
+]);
+
+/**
+ * Any other node at the top level of a `.kt` file is a declaration that the parser read as an expression: annotations in front of `const val X = 1` or `internal fun f() = g()` swallow the
+ * words of the declaration, and what is left (`= 1`, the body) is an assignment or a call of its own. The declaration and the calls in it are missing, and a call that resolves past it may
+ * resolve to the wrong function, so the file is damaged and says so. A `context(...)` call in front of a declaration on the next line is read back as that declaration, and a declaration with a
+ * context receiver on one line is reported where it is read (`noteContext`); a script (`.kts`) may hold expressions at the top level.
+ */
+function noteTopLevel(state: KotlinState, cursor: TreeCursorLike, depth: number): void {
+  const type = cursor.nodeType;
+  if (TOP_LEVEL_NODES.has(type) || state.file.path.endsWith(".kts")) return;
+  if (state.contextDepth === depth || (type === "infix_expression" && readsContextDeclaration(cursor.currentNode))) return;
+  unnamedDamage();
+  state.warn("annotations and the declaration after them are read by the parser as one expression; declarations and calls in the damaged region may be missing");
+}
+
 function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): boolean {
   const type = cursor.nodeType;
   state.kinds[depth] = type;
   state.ends[depth] = cursor.endIndex;
   noteContext(state, cursor, depth);
+  if (state.frames.length === 0 && state.kinds[depth - 1] === "source_file") noteTopLevel(state, cursor, depth);
   state.counter.visit(type, cursor);
   switch (type) {
     case "line_comment":

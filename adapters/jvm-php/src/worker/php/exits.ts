@@ -27,7 +27,27 @@ export function noteExitCall(state: PhpState, call: TreeNodeLike): void {
   if (callee !== null && (callee.type === "name" || callee.type === "qualified_name") && endsScript(callee.text)) noteLeave(state);
 }
 
-/** Called for a name that is a whole statement (`die;`, `exit;` written as a constant). */
+/**
+ * The nodes whose child `die` or `exit`, written without parentheses, is an expression: a statement (`die;`), an operand (`defined('X') or exit;`, `$ok ?: die`, `$a && exit`), a branch
+ * (`fn () => exit`, `default => die`) or an argument. The name of a member, of a scoped call or of a constant (`$o->exit`, `Foo::exit()`) is a child of another node and is no exit.
+ */
+const EXIT_OPERAND_PARENTS: ReadonlySet<string> = new Set([
+  "expression_statement",
+  "binary_expression",
+  "conditional_expression",
+  "parenthesized_expression",
+  "assignment_expression",
+  "augmented_assignment_expression",
+  "unary_op_expression",
+  "argument",
+  "array_element_initializer",
+  "arrow_function",
+  "match_default_expression",
+  "match_conditional_expression",
+]);
+
+/** Called for a name that is an expression of its own (`die;`, `x or exit;`: `die` and `exit` are written like a constant). */
 export function noteBareExit(state: PhpState, cursor: TreeCursorLike, depth: number): void {
-  if (state.kinds[depth - 1] === "expression_statement" && endsScript(cursor.nodeText)) noteLeave(state);
+  const parent = state.kinds[depth - 1];
+  if (parent !== undefined && EXIT_OPERAND_PARENTS.has(parent) && endsScript(cursor.nodeText)) noteLeave(state);
 }

@@ -1,0 +1,18 @@
+{
+  "rule": "A concrete class that inherits its tests from a parent in the same file is as sure as its own declaration: after a taken return, or inside an if, it is not; a plain child is.",
+  "source": "phpunit/phpunit 12.5.48 and 11.5.58, src/Runner/TestSuiteLoader.php::load() (the file is included, then the classes it declared are read); PHP manual, Classes and Objects (\"a class declared inside a condition or a function exists only when that code runs\"), `return`",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58"
+  ],
+  "model": "outside",
+  "tests": [
+    "Tests\\GuardedChildTest :: testShared",
+    "Tests\\OwnChildTest :: testShared",
+    "Tests\\ReturnChildTest :: testShared"
+  ],
+  "notVerified": [
+    "Tests\\GuardedChildTest :: testShared",
+    "Tests\\ReturnChildTest :: testShared"
+  ]
+}

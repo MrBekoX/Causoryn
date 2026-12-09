@@ -68,11 +68,19 @@ describe("a statement after code that may leave the method", () => {
     ["a top-level throw", `      throw new \\RuntimeException('off');\n      ${GROUP_LOAD}`],
     ["a top-level exit", `      exit(1);\n      ${GROUP_LOAD}`],
     ["a throw that is an expression", `      config('a') ?: throw new \\RuntimeException('off');\n      ${GROUP_LOAD}`],
+    ["an exit that is an operand (or exit)", `      config('features.admin') or exit;\n      ${GROUP_LOAD}`],
+    ["a die that is an operand (and die)", `      config('features.admin') && die;\n      ${GROUP_LOAD}`],
+    ["an exit in a ternary", `      config('features.admin') ? null : exit;\n      ${GROUP_LOAD}`],
+    ["an exit that is an argument", `      config(exit);\n      ${GROUP_LOAD}`],
     ["a load after another load that follows a return", `      if (! config('features.admin')) {\n        return;\n      }\n      Route::prefix('x')->group(base_path('routes/web.php'));\n      ${GROUP_LOAD}`],
   ])("%s: the load is heuristic", async (_label, boot) => {
     const found = await read(plainProvider(boot));
     expect(found.filter((line) => line.startsWith("routes/admin.php")).every((line) => line.endsWith(" heuristic"))).toBe(true);
     expect(found.some((line) => line.startsWith("routes/admin.php"))).toBe(true);
+  });
+
+  it("a method or a constant named exit is no exit of the method", async () => {
+    expect(await read(plainProvider(`      $this->exit();\n      $this->exit;\n      Mode::exit();\n      Mode::DIE;\n      ${GROUP_LOAD}`))).toEqual(["routes/admin.php: GET /admin/users verified", HOME]);
   });
 
   it("a routes() closure after an early return is heuristic as well", async () => {

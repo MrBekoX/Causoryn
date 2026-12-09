@@ -1,0 +1,2 @@
+# TestNG 7.12.0
+TEST p.ReadOnlyTest :: saves   [declared p.AbstractContractTest]   {testng, passed}

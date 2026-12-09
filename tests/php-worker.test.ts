@@ -740,6 +740,8 @@ describe("php: determinism and declared capability", () => {
       "symfony-routing-config-other-than-the-stock-controller-directory",
       "phpunit-tests-through-trait-insteadof-and-as-rules",
       "pest-test-bodies-and-datasets",
+      "pest-tests-registered-after-conditions-or-early-exits",
+      "phpunit-test-classes-declared-under-conditions-or-after-early-exits",
       "pest-project-root-outside-the-request",
       "qualified-function-calls",
       "calls-outside-function-and-method-bodies",

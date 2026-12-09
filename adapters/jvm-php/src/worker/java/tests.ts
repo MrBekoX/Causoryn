@@ -147,6 +147,7 @@ export function buildTests(
       classification,
       ...(best.head === undefined || classification !== "verified" ? {} : { qualifiedHead: best.head }),
       replaces: true,
+      ...(best.framework === "testng" && best.classification === "verified" && classification === "heuristic" ? { mayNotRun: true as const } : {}),
       ...(abstractOwner === undefined ? {} : { abstractOwner }),
       ...(cyclomatic === undefined ? {} : { cyclomatic }),
     });

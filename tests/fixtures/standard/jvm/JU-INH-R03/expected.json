@@ -1,0 +1,6 @@
+{
+  "rule": "A non-static inner class that is not annotated with @Nested is not a test class, so the test it would inherit from an abstract base is not run.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery (ClassSelectorResolver, predicates/TestClassPredicates: isAnnotatedWithNested, isInnerClass, isPrivate)",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5",
+  "model": "negative"
+}

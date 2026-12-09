@@ -19,7 +19,7 @@ import { forwardOf } from "./arg-exprs.js";
 import { attributeFlagsOf } from "./attribute-flags.js";
 import { symfonyBindClass, symfonyEnterClass, symfonyLeaveClass, symfonyMethod, symfonyNoteMethod, symfonyNoteTrait } from "./symfony.js";
 import { HERITAGE_CUT } from "../limits.js";
-import { currentClass, currentNamedClass, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
+import { currentClass, currentNamedClass, mayHaveLeft, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
 import { NAME_TYPES, eachChild, simpleName, spanOf, compact, writtenName } from "./syntax.js";
 import { noteProviderClass, noteProviderMethod } from "./provider-facts.js";
 import { finishClass, markerOf, noteMethod } from "./tests.js";
@@ -164,7 +164,7 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
   const name = simpleName(nameNode);
   const qualifiedName = join(state.namespace, name);
   const modifiers = readModifiers(cursor);
-  state.symbols.push({
+  const symbolIndex = state.symbols.push({
     kind: kind === "interface" || kind === "trait" ? "Interface" : "Class",
     qualifiedName,
     name,
@@ -175,7 +175,7 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     ...(kind === "class" && modifiers.isAbstract ? { isAbstract: true as const } : {}),
     ...(isConditional(state, depth) ? { conditional: true as const } : {}),
     ...namespaceOverride(state),
-  });
+  }) - 1;
   collectClauses(state, cursor, qualifiedName, kind);
   const clauses: { base: boolean; parent: string | undefined } = { base: false, parent: undefined };
   eachChild(cursor, (child) => {
@@ -193,12 +193,20 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     const flags = attributeFlagsOf(state, attributes);
     state.symbols[state.symbols.length - 1] = { ...(state.symbols[state.symbols.length - 1] as SymbolDecl), routing: symfony.routing, ...(flags === undefined ? {} : { attributeFlags: flags }) };
   }
+  const hasBase = kind === "class" && clauses.base && !modifiers.isAbstract;
+  // A class that may be a test class and is declared inside a condition, or after a `return`, `throw` or `exit` of the file that may be taken, exists only when that code runs (PHP defines a
+  // top-level class at compile time only when it can, and PHPUnit 11 and 12 differ on one that follows a `return`): its tests are not sure.
+  const undeclared = hasBase && (isConditional(state, depth) || mayHaveLeft(state));
+  if (undeclared) state.testClassUndeclared = true;
   const frame: ClassFrame = {
     qualifiedName,
     kind,
-    hasBase: kind === "class" && clauses.base && !modifiers.isAbstract,
+    hasBase,
     extendsParent: kind === "class" && clauses.base,
     candidates: [],
+    ...(undeclared ? { undeclared: true as const } : {}),
+    // A class or a trait that holds a test and follows a point where the file may end: a class that extends it, in another file, may not find it (`finishClass`).
+    ...((kind === "class" || kind === "trait") && mayHaveLeft(state) ? { afterExitAt: symbolIndex } : {}),
     ...(kind === "class" && clauses.parent !== undefined ? { parentWritten: clauses.parent } : {}),
   };
   if (symfony !== undefined) symfonyBindClass(frame, symfony);

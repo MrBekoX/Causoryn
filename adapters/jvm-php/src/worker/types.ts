@@ -543,6 +543,11 @@ export interface TestDecl {
    * the request declares one; a test of an interface stays `heuristic` (the framework reports it under the implementing class).
    */
   readonly abstractOwner?: "class" | "interface";
+  /**
+   * Set on a `heuristic` TestNG test that the framework may not run: it was guessed from a class-level annotation, or its `enabled` is not a literal. The CONTAINS edge of the test shows the doubt
+   * too (see `testContainsDoubt`).
+   */
+  readonly mayNotRun?: true;
 }
 
 /** The handler a route points to. */
@@ -660,8 +665,8 @@ export interface OutlineFile {
   /** PHP: the routes and the loads of routes files that the `finish` step of the support places (see `RouteLoadFacts`); only the PHP support fills it, and the step removes it. */
   readonly routeLoads?: RouteLoadFacts;
   /**
-   * PHP: true when the test runner does not load this file by default (a file of a `tests` directory whose name does not end in `Test.php`): the tests that a class of the file inherits
-   * are then `heuristic`, as the ones it declares.
+   * PHP: true when the test runner may not load a test class of this file: a file of a `tests` directory whose name does not end in `Test.php`, or a test class that may not be
+   * declared (under a condition or after an early exit of the file). The tests that a class of the file inherits are then `heuristic`, as the ones it declares.
    */
   readonly outsideDefaultSuite?: true;
   /**

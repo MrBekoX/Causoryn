@@ -1,0 +1,16 @@
+### oracle pu125 (primary): phpunit/phpunit 12.5.48
+$ phpunit --no-configuration --list-tests tests   # four files: a class in an if that is not taken, in a function that is called, in a class_exists guard, and a plain one
+PHPUnit 12.5.48 by Sebastian Bergmann and contributors.
+
+Available tests:
+ - Tests\ControlTest::testA
+ - Tests\ExistsTest::testA
+ - Tests\FunctionTest::testA
+### oracle pu115: phpunit/phpunit 11.5.58
+$ phpunit --no-configuration --list-tests tests   # four files: a class in an if that is not taken, in a function that is called, in a class_exists guard, and a plain one
+PHPUnit 11.5.58 by Sebastian Bergmann and contributors.
+
+Available tests:
+ - Tests\ControlTest::testA
+ - Tests\ExistsTest::testA
+ - Tests\FunctionTest::testA

@@ -1,0 +1,19 @@
+{
+  "rule": "A class below a disabled one that has its own class-level @Test(enabled = true) runs the plain methods it declares itself; the methods of the disabled class stay off.",
+  "source": "TestNG 7.12.0 org/testng/internal/MethodHelper (isEnabled), org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, JDK15AnnotationFinder.findAnnotationInSuperClasses)",
+  "oracle": "TestNG 7.12.0",
+  "model": "negative",
+  "tests": [
+    "p.MemRepoTest :: reads",
+    "p.MemRepoTest :: saves",
+    "p.SubRepoTest :: more",
+    "p.SubRepoTest :: reads",
+    "p.SubRepoTest :: saves"
+  ],
+  "declared": {
+    "p.MemRepoTest :: reads": "p.AbstractRepoTest",
+    "p.MemRepoTest :: saves": "p.AbstractRepoTest",
+    "p.SubRepoTest :: reads": "p.AbstractRepoTest",
+    "p.SubRepoTest :: saves": "p.AbstractRepoTest"
+  }
+}

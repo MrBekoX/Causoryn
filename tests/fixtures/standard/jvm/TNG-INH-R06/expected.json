@@ -1,0 +1,12 @@
+{
+  "rule": "A public method that a subclass overrides without an @Test of its own is covered by the class-level @Test of the subclass and replaces the base method, so the base test is not run for that subclass; with enabled = false on the class the override is run for no one, and the inherited test that has its own @Test enabled is still run.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, findAnnotationInSuperClasses), org/testng/internal/MethodHelper (isEnabled, collectAndOrderMethods)",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.ReadOnlyTest :: saves"
+  ],
+  "declared": {
+    "p.ReadOnlyTest :: saves": "p.AbstractContractTest"
+  }
+}

@@ -89,6 +89,10 @@ interface Override {
   readonly annotation: string;
   readonly attribute: string;
   readonly items: readonly AnnotationItem[];
+  /** The composed annotation whose element gives the value. */
+  readonly from: string;
+  /** True when the value is the default of that element (nothing that differs from it was written, here or in an annotation above). */
+  readonly fromDefault: boolean;
 }
 
 /** What the composed annotations above a declaration set in the annotations below them (see `through`). */
@@ -153,6 +157,15 @@ interface Candidate {
   readonly attribute: string;
   readonly written: readonly AnnotationItem[] | undefined;
   readonly element: AnnotationElement;
+  /** Set when an element of an annotation above gave this element its value through `@AliasFor`: the value was decided higher up, written or default. */
+  readonly decided: { readonly from: string; readonly fromDefault: boolean } | undefined;
+}
+
+/** What `resolveMirrorSet` gives: the value, whether it is not certain, and whether it is the default of the element (or elements) that gave it. */
+interface Resolved {
+  readonly items: readonly AnnotationItem[];
+  readonly doubt: boolean;
+  readonly fromDefault: boolean;
 }
 
 /**
@@ -175,27 +188,48 @@ function sameItems(first: readonly AnnotationItem[], second: readonly Annotation
 /**
  * The value that a set of implicit aliases gives the meta-annotation attribute (spring-core `AnnotationTypeMapping.MirrorSets.MirrorSet.resolve`): the value that was written and is not
  * the default of its element; the default when nothing was; two different written values fail at startup, which is a `doubt`. A single element is its own set. Defaults that differ or
- * are unknown make the answer a `doubt` too.
+ * are unknown make the answer a `doubt` too. An element that an annotation above sets through `@AliasFor` is in the alias chain of every element of its set (`processAliases` maps the
+ * whole chain to the first attribute of the root, `TypeMappedAnnotation.getValue` reads that attribute's written or default value), so its value decides the set, also when it equals the
+ * default of the element; the values written for the other elements of the set do not count (two written values that clash are still a startup failure, so a `doubt`).
  */
-function resolveMirrorSet(members: readonly Candidate[]): { readonly items: readonly AnnotationItem[]; readonly doubt: boolean } {
+function resolveMirrorSet(members: readonly Candidate[]): Resolved {
   const only = members[0] as Candidate;
-  if (members.length === 1) return { items: only.written ?? only.element.default ?? DYNAMIC_ITEMS, doubt: false };
+  const isDefault = (member: Candidate): boolean => {
+    if (member.decided !== undefined) return member.decided.fromDefault;
+    return member.written === undefined || (member.element.default !== undefined && sameItems(member.written, member.element.default));
+  };
+  if (members.length === 1) return { items: only.written ?? only.element.default ?? DYNAMIC_ITEMS, doubt: false, fromDefault: isDefault(only) };
   const set: AnnotationItem[][] = [];
+  const decided: Candidate[] = [];
   for (const member of members) {
     const items = member.written;
     if (items === undefined) continue;
+    if (member.decided !== undefined) {
+      decided.push(member);
+      continue;
+    }
     const fallback = member.element.default;
     if (fallback !== undefined && sameItems(items, fallback)) continue;
     set.push([...items]);
+  }
+  if (decided.length > 0) {
+    // The attribute of the root that the alias chain ends at decides: a value that differs from its default wins over a default, and values that come from different annotations are not told apart.
+    const explicit = decided.filter((member) => member.decided?.fromDefault !== true);
+    const pool = explicit.length > 0 ? explicit : decided;
+    const first = pool[0] as Candidate;
+    const items = first.written as readonly AnnotationItem[];
+    const clash = set.some((other) => !sameItems(set[0] as AnnotationItem[], other));
+    const doubt = clash || pool.some((other) => !sameItems(items, other.written as readonly AnnotationItem[])) || decided.some((other) => other.decided?.from !== first.decided?.from);
+    return { items, doubt, fromDefault: explicit.length === 0 };
   }
   const defaults = members.map((member) => member.element.default);
   if (set.length === 0) {
     const common = defaults[0];
     const agree = common !== undefined && defaults.every((other) => other !== undefined && sameItems(common, other));
-    return { items: common ?? DYNAMIC_ITEMS, doubt: !agree };
+    return { items: common ?? DYNAMIC_ITEMS, doubt: !agree, fromDefault: true };
   }
   const chosen = set[0] as AnnotationItem[];
-  return { items: chosen, doubt: set.some((other) => !sameItems(chosen, other)) };
+  return { items: chosen, doubt: set.some((other) => !sameItems(chosen, other)), fromDefault: false };
 }
 
 /**
@@ -212,7 +246,12 @@ function throughComposed(target: SymbolEntry, written: Readonly<Record<string, r
   const values = new Map<string, readonly AnnotationItem[]>();
   for (const [name, items] of Object.entries(written)) values.set(name, items);
   // An outer annotation that overrides an element of this one gives it its value; of several, the outermost wins (see `applyOverrides`).
-  for (const override of [...(outer?.overrides ?? [])].reverse()) if (override.annotation === target.symbol.name) values.set(override.attribute, override.items);
+  const decided = new Map<string, { readonly from: string; readonly fromDefault: boolean }>();
+  for (const override of [...(outer?.overrides ?? [])].reverse()) {
+    if (override.annotation !== target.symbol.name) continue;
+    values.set(override.attribute, override.items);
+    decided.set(override.attribute, { from: override.from, fromDefault: override.fromDefault });
+  }
   // The unnamed argument of a Kotlin annotation is the first parameter, whatever its name; it is the `value` of a Java one.
   const positional = values.get("value");
   if (target.file.language === "kotlin" && positional !== undefined && !elements.some((element) => element.name === "value")) {
@@ -246,7 +285,7 @@ function throughComposed(target: SymbolEntry, written: Readonly<Record<string, r
       continue;
     }
     const written = values.get(element.name);
-    candidates.push({ annotation: lastSegment(alias.annotation), attribute: alias.attribute ?? element.name, written, element });
+    candidates.push({ annotation: lastSegment(alias.annotation), attribute: alias.attribute ?? element.name, written, element, decided: decided.get(element.name) });
   }
   const found: Override[] = [];
   const grouped = new Map<string, Candidate[]>();
@@ -260,7 +299,7 @@ function throughComposed(target: SymbolEntry, written: Readonly<Record<string, r
     const first = members[0] as Candidate;
     const resolved = resolveMirrorSet(members);
     if (resolved.doubt) doubt ??= ALIAS_REASON;
-    found.push({ annotation: first.annotation, attribute: first.attribute, items: resolved.items });
+    found.push({ annotation: first.annotation, attribute: first.attribute, items: resolved.items, from: target.symbol.name, fromDefault: resolved.fromDefault });
   }
   // The names of the elements of the types below the root that the root may set by convention are found where each type is read (`scanAnnotations`).
   return { overrides: [...(outer?.overrides ?? []), ...found], convention: root ? convention : (outer?.convention ?? new Set<string>()), ...(doubt === undefined ? {} : { doubt }) };

@@ -1,0 +1,21 @@
+{
+  "rule": "A class that follows a return, throw or exit of its file may not be declared: PHP defines a top-level class at compile time only when it can, and PHPUnit 12.5 and 11.5 list a class after a taken return differently, so the tests of such a class are never sure (PHPUnit 11.5 does not list the class of the first file it loads when that file returns before it, see the next row); a class before the guard and a return inside a function change nothing.",
+  "source": "phpunit/phpunit 12.5.48 and 11.5.58, src/Runner/TestSuiteLoader.php::load() (the file is included, then the classes it declared are read); PHP manual, Classes and Objects (\"a class declared inside a condition or a function exists only when that code runs\"), `return`",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58"
+  ],
+  "model": "outside",
+  "tests": [
+    "Tests\\AfterExitTest :: testA",
+    "Tests\\AfterGuardTest :: testA",
+    "Tests\\AfterReturnTest :: testA",
+    "Tests\\BeforeGuardTest :: testA",
+    "Tests\\HelperTest :: testA"
+  ],
+  "notVerified": [
+    "Tests\\AfterExitTest :: testA",
+    "Tests\\AfterGuardTest :: testA",
+    "Tests\\AfterReturnTest :: testA"
+  ]
+}

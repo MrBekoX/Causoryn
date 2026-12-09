@@ -1,0 +1,10 @@
+# spring-webmvc 7.1.0
+ROUTE GET /a -> p.A.d
+ROUTE GET /a/j -> p.A.j
+ROUTE GET /a/o -> p.A.o
+ROUTE GET /a/x -> p.A.x
+# spring-webmvc 6.2.19
+ROUTE GET /a -> p.A.d
+ROUTE GET /a/j -> p.A.j
+ROUTE GET /a/o -> p.A.o
+ROUTE GET /a/x -> p.A.x

@@ -5,7 +5,7 @@
  *   (`->skip()`, `->with(...)`), a file that has a namespace and a call inside a `describe` that has one of those.
  */
 import { describe, expect, it } from "vitest";
-import { PEST_NAME_REASON } from "../adapters/jvm-php/src/worker/common/php-pest-doubt.js";
+import { PEST_NAME_REASON, PHPUNIT_DOUBT_REASON } from "../adapters/jvm-php/src/worker/common/php-pest-doubt.js";
 import { analyzePhp, type PhpFile } from "./fixtures/php/harness.js";
 
 const PLAIN = "<?php\n\ntest('posts can be listed', function () {\n    expect(true)->toBeTrue();\n});\n";
@@ -53,11 +53,20 @@ describe("the level of a Pest test in the response", () => {
     expect(found).toEqual(["P\\Tests\\Feature\\PostTest.a verified", "P\\Tests\\Feature\\PostTest.b heuristic (the reason of the name)"]);
   });
 
-  it("a PHPUnit test keeps a verified CONTAINS edge: its level is on its TESTS edges", async () => {
+  it("a PHPUnit test the reader is sure of keeps a verified CONTAINS edge", async () => {
+    const files: PhpFile[] = [
+      { path: "tests/Unit/CalcTest.php", content: "<?php\nnamespace Tests\\Unit;\nuse PHPUnit\\Framework\\TestCase;\nclass CalcTest extends TestCase {\n    public function testAdds() {}\n}\n" },
+    ];
+    expect(await containment(files)).toEqual(["Tests\\Unit\\CalcTest.testAdds verified"]);
+  });
+
+  it("a PHPUnit test that is heuristic shows it on its CONTAINS edge too, with the reason of PHPUnit: a test that calls nothing has no TESTS edge", async () => {
     const files: PhpFile[] = [
       { path: "tests/Unit/CalcTest.php", content: "<?php\nnamespace Tests\\Unit;\nuse PHPUnit\\Framework\\TestCase;\nclass CalcTest extends TestCase {\n    /** @test */\n    public function adds() {}\n}\n" },
     ];
-    expect(await containment(files)).toEqual(["Tests\\Unit\\CalcTest.adds verified"]);
+    const response = await analyzePhp(files);
+    const edges = response.edges.filter((edge) => edge.kind === "CONTAINS" && edge.to.kind === "Test");
+    expect(edges.map((edge) => [edge.to.qualifiedName, edge.resolution, edge.ambiguity?.reason])).toEqual([["Tests\\Unit\\CalcTest.adds", "heuristic", PHPUNIT_DOUBT_REASON]]);
   });
 });
 

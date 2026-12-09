@@ -4,13 +4,15 @@
  *  - JUnit Jupiter discovers the methods of a class with the overridden ones left out (`ReflectionUtils.findMethods`), and an override that carries no test annotation is no test, so a test
  *    that every concrete subclass overrides is not run (table row JU-INH-05);
  *  - TestNG finds the `@Test` of an overridden method through the override, so an override without an annotation of its own still runs the test, and an override that carries its own `@Test`
- *    replaces it (a `@Test(enabled = false)` switches it off).
+ *    replaces it (a `@Test(enabled = false)` switches it off); so does a public override of a class that a class-level `@Test` covers (that class or a superclass of it carries one), which is
+ *    a test of the class with the `enabled` of the class-level annotation.
  * Methods are the same method when their parameter types are the same (`signatureRelation`: the erased classes, which is how both frameworks match them); a pair that may be one method makes the
  * answer unsure. The answer is a set of runners and a set of classes that may or may not run the test.
  */
 import type { OutlineFile, SymbolDecl, TestDecl } from "../types.js";
 import type { ConcreteSubtypes } from "./concrete-subtypes.js";
 import type { Hierarchy } from "./hierarchy.js";
+import { jupiterRuns } from "./jupiter-classes.js";
 import { signatureRelation } from "./overloads.js";
 import { TESTNG_PACKAGE, resolveAnnotation } from "./test-annotations.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
@@ -94,8 +96,49 @@ export class TestInheritance {
     return same.length === 1 ? same[0] : undefined;
   }
 
-  /** Whether the override `method` replaces the test of the framework `framework`: `yes`, `no` (the test is inherited through it), or `maybe`. */
-  private replaces(framework: string, method: SymbolEntry): "yes" | "no" | "maybe" {
+  /**
+   * True when the class `type` or a superclass of it carries TestNG's class-level `@Test` (`JDK15AnnotationFinder.findAnnotationInSuperClasses`: the nearest class that has one), `maybe` when a
+   * name that may be it was found, when the chain of superclasses leaves the request without one, or when the work budget ran out.
+   */
+  private classLevelTest(type: SymbolEntry): "yes" | "maybe" | "no" {
+    if (!this.index.budget.charge()) return "maybe";
+    const chain = [type, ...this.hierarchy.superclassesOf(type)];
+    let answer: "maybe" | "no" = "no";
+    for (const entry of chain) {
+      for (const annotation of entry.symbol.annotations ?? []) {
+        if (lastSegment(annotation.name) !== "Test") continue;
+        const target = resolveAnnotation(this.index, entry, annotation.name, entry.file.imports);
+        if (target.kind === "external" && target.names.length === 1 && target.proven && target.names[0] === `${TESTNG_PACKAGE}.Test`) return "yes";
+        if (target.kind === "declared" || target.names.includes(`${TESTNG_PACKAGE}.Test`)) answer = "maybe";
+      }
+    }
+    const last = chain[chain.length - 1] as SymbolEntry;
+    return answer === "no" && this.hierarchy.supertypesOf(last).unknownParent ? "maybe" : answer;
+  }
+
+  /**
+   * Whether an override `method` of the class `type` that has no `@Test` of its own is a test of `type` through the class-level `@Test` that covers `type` (`AnnotationHelper.findMethodsWithAnnotation`:
+   * while a class-level `@Test` is in force, each public method of a class that has no TestNG configuration annotation is a test, and a method of a class that is found first replaces the one of
+   * a superclass with the same name and parameter types; its `enabled` is the one of the class-level annotation, `MethodHelper.isEnabled`). A method that is not public, or that returns a
+   * value, is not one.
+   */
+  private coveredByClassLevel(method: SymbolEntry, type: SymbolEntry): "yes" | "maybe" | "no" {
+    const symbol = method.symbol;
+    if (symbol.access !== undefined || symbol.isStatic === true) return "no";
+    const covered = this.classLevelTest(type);
+    if (covered === "no") return "no";
+    // Another annotation of TestNG on the method (a configuration annotation keeps it from being a test; a data provider does not): not read further.
+    const configured = (symbol.annotations ?? []).some((annotation) => {
+      const target = resolveAnnotation(this.index, method, annotation.name, method.file.imports);
+      return target.kind === "external" && target.names.some((name) => name.startsWith(`${TESTNG_PACKAGE}.`) && lastSegment(name) !== "Ignore");
+    });
+    if (configured || symbol.inferredReturn === true || symbol.bodiless === true) return "maybe";
+    if (symbol.voidReturn !== true) return "no";
+    return covered;
+  }
+
+  /** Whether the override `method`, declared by the type `type`, replaces the test of the framework `framework`: `yes`, `no` (the test is inherited through it), or `maybe`. */
+  private replaces(framework: string, method: SymbolEntry, type: SymbolEntry): "yes" | "no" | "maybe" {
     if (framework === "junit5") return "yes";
     if (framework !== "testng") return "maybe";
     let answer: "no" | "maybe" = "no";
@@ -105,7 +148,9 @@ export class TestInheritance {
       if (target.kind === "external" && target.names.length === 1 && target.proven && target.names[0] === `${TESTNG_PACKAGE}.Test`) return "yes";
       if (target.kind === "declared" || target.names.includes(`${TESTNG_PACKAGE}.Test`)) answer = "maybe";
     }
-    return answer;
+    if (answer === "maybe") return answer;
+    // No `@Test` of its own: the class-level `@Test` that covers the declaring class may make the override a test of its own.
+    return this.coveredByClassLevel(method, type);
   }
 
   /**
@@ -132,8 +177,13 @@ export class TestInheritance {
     const overridden: SymbolEntry[] = [];
     // A subtype list that was cut is not every subtype: the owner's own run is the only certain one.
     const cut = candidates.length >= MAX_SUBTYPES;
+    // A test that is JUnit Jupiter's (proven by its annotation) runs only in a class that Jupiter runs itself; a class it does not run is no runner (JUnit 4 and TestNG have rules of their own).
+    const jupiter = test.framework === "junit5" && test.classification === "verified";
     for (const candidate of candidates) {
-      const state = this.inherits(self, test.framework, owner, candidate);
+      const runs = jupiter ? jupiterRuns(this.index, candidate) : "yes";
+      if (runs === "no") continue;
+      const found = this.inherits(self, test.framework, owner, candidate);
+      const state = runs === "maybe" && (found === "yes" || found === "overridden") ? "maybe" : found;
       if (state === "yes" || state === "overridden") runners.push(candidate);
       if (state === "overridden") overridden.push(candidate);
       else if (state === "maybe") maybe.push(candidate);
@@ -165,7 +215,7 @@ export class TestInheritance {
           answer = "maybe";
           continue;
         }
-        const replaced = this.replaces(framework, { symbol, file: type.file });
+        const replaced = this.replaces(framework, { symbol, file: type.file }, type);
         if (replaced === "yes") return "no";
         if (replaced === "maybe") answer = "maybe";
         else if (answer === "yes") answer = "overridden";

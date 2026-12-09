@@ -58,6 +58,33 @@ describe("stacked annotations that hide a top-level function", () => {
     expect(damaged(response)).toBe(false);
   });
 
+  it("flags stacked annotations in front of a function with an expression body, which the parser reads as an assignment", async () => {
+    for (const body of [
+      ["@A", "@B", "internal fun f() = println()"],
+      ["@A", "@B", "private fun f() = g {", "    println()", "}"],
+      ["@A @B inline fun f() = println()"],
+      ['@C("x")', "@B", "operator fun f() = println()"],
+      ["@A", "@B", "internal fun String.f() = length"],
+    ]) {
+      const response = await run(body);
+      expect(damaged(response), body.join(" / ")).toBe(true);
+      expect(edgeLines(response, "CALLS").filter((line) => line.includes("use"))).not.toContain("Function:p.use -> Function:other.f [verified]");
+    }
+  });
+
+  it("flags annotations in front of a constant or a property without a type that the parser reads as an assignment, and not a property with a type, which it reads as a declaration", async () => {
+    expect(damaged(await run(["@A", "@B", "const val LIMIT = 1"]))).toBe(true);
+    expect(damaged(await run(["@A", "const val LIMIT = 1"]))).toBe(true);
+    expect(damaged(await run(["@A", "@B", "internal val flag = true"]))).toBe(true);
+    expect(damaged(await run(["@A", "@B", "internal val flag: Boolean = true"]))).toBe(false);
+  });
+
+  it("does not flag one annotation in front of a function with an expression body, which is read as a declaration", async () => {
+    const response = await run(["@A", "internal fun f() = println()"]);
+    expect(damaged(response)).toBe(false);
+    expect(edgeLines(response, "CALLS")).toContain("Function:p.use -> Function:p.f [verified]");
+  });
+
   it("does not flag a script expression", async () => {
     const response = await run(["@A", "@B", 'val x = "a"'], "src/main/kotlin/p/Decl.kts");
     expect(damaged(response)).toBe(false);

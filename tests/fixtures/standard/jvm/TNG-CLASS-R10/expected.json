@@ -1,0 +1,12 @@
+{
+  "rule": "@Ignore on a subclass does not turn off a test that the subclass gets only through the class-level @Test of its abstract base (IgnoreListener acts on the annotation of the declaring class); the worker never claims the test as verified.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (IgnoreListener.transform), org/testng/internal/MethodHelper (isEnabled)",
+  "oracle": "TestNG 7.12.0",
+  "model": "outside",
+  "tests": [
+    "p.PgTest :: saves"
+  ],
+  "declared": {
+    "p.PgTest :: saves": "p.AbstractContractTest"
+  }
+}
