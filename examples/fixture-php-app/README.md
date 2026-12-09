@@ -9,6 +9,7 @@ PHPUnit do not have to be installed.
 | File | Content |
 |---|---|
 | `composer.json` | gives the `Package` layer its name (`shop/fixture-php-app`) |
+| `bootstrap/app.php` | the stock Laravel 11+ application file: `Application::configure()->withRouting(web: ...)` loads `routes/web.php` |
 | `routes/web.php` | `Route::get` / `Route::post` with `[OrdersController::class, 'index']` handlers, one `Route::prefix('admin')->group(...)`, and a closure route `/health` |
 | `app/Http/Controllers/OrdersController.php` | `index` and `store` |
 | `app/Services/OrdersService.php` | promoted constructor parameter, `create` (same-class `validate`, then the repository) and `list` |
@@ -18,7 +19,8 @@ PHPUnit do not have to be installed.
 ## Expected facts
 
 - Routes: `GET /orders`, `POST /orders` and `GET /admin/orders` each have a `verified`
-  `ROUTES_TO` to the controller method (the `use` statement proves the `Route` facade). `GET /health`
+  `ROUTES_TO` to the controller method (the `use` statement proves the `Route` facade, and
+  `bootstrap/app.php` shows how the file is loaded; without it the routes are `heuristic`). `GET /health`
   is an `Endpoint` without `ROUTES_TO` (inline closure) and one warning.
 - Calls: `OrdersService.create -> validate` is `verified`; calls through the promoted, typed
   property (`$this->repository->save`) and the typed controller property are `heuristic`.

@@ -152,7 +152,7 @@ function expectThreeLanguageLayers(snapshot: SnapshotGraph): void {
     "shop.orders.OrdersServiceTest.listing > list returns what was created",
   ]);
   // PHP: Laravel routes, PHPUnit tests.
-  expect(filesOf(snapshot, "php")).toHaveLength(5);
+  expect(filesOf(snapshot, "php")).toHaveLength(6);
   expect(endpointNames(snapshot, "php")).toEqual(["GET /admin/orders", "GET /health", "GET /orders", "POST /orders"]);
   expect(testNodeNames(snapshot, "php")).toEqual([
     "Tests\\Unit\\OrdersServiceTest.testCreateStoresTheItem",
@@ -286,7 +286,7 @@ describe.skipIf(!olderToolchainsAvailable)("all eight languages in one snapshot"
       ["rust", 3],
       ["java", 5],
       ["kotlin", 5],
-      ["php", 5],
+      ["php", 6],
     ] as const) {
       expect(filesOf(result.snapshot, language), language).toHaveLength(count);
     }
