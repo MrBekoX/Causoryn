@@ -9,7 +9,7 @@ import { ConcreteSubtypes } from "./concrete-subtypes.js";
 import { derivedTests } from "./derived-tests.js";
 import { inheritedSpecTests } from "./inherited-specs.js";
 import { jvmNameOf, jvmNameReason } from "./jvm-names.js";
-import { jupiterRuns, runsOnJupiter } from "./jupiter-classes.js";
+import { jupiterRuns, rejectedByJunit4, runsOnJupiter } from "./jupiter-classes.js";
 import { edgeFact } from "./edge-fact.js";
 import { inheritedPhpTests } from "./php-inherited.js";
 import { PhpLevels } from "./php-levels.js";
@@ -79,7 +79,7 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
       const owner = index.entryOf(file.path, test.parent);
       const runs = owner === undefined ? "yes" : jupiterRuns(index, owner, { subtypes, anyEngine: test.framework !== "junit5" });
       if (runs === "no" && !guessed) return undefined;
-      weak = weak || runs === "maybe";
+      weak = weak || runs === "maybe" || (test.framework === "kotlin-test" && owner !== undefined && rejectedByJunit4(hierarchy, owner) === "maybe");
       doubtful = guessed && runs !== "yes";
     }
     if (test.framework === "testng") {

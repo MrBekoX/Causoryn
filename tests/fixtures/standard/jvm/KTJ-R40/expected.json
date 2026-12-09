@@ -1,0 +1,13 @@
+{
+  "rule": "Kotlin + TestNG class-level `@Test`: the override of a `protected` member is no test of its class, so the test that the base declares on it is run as the inherited one.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations/AnnotationHelper (findMethodsWithAnnotation: a class-level `@Test` takes the public methods of the class) and org/testng/internal/reflect/ReflectionHelper (getLocalMethods); Kotlin 2.5.0 documentation, Visibility modifiers (class members) and Java to Kotlin interop (Visibility, Function names), JVM methods read with javap",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0",
+  "model": "positive",
+  "tests": [
+    "p.T :: x",
+    "p.T :: y"
+  ],
+  "declared": {
+    "p.T :: x": "p.Base"
+  }
+}

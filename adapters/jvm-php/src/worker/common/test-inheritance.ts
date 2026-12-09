@@ -12,9 +12,10 @@
 import type { OutlineFile, SymbolDecl, TestDecl } from "../types.js";
 import type { ConcreteSubtypes } from "./concrete-subtypes.js";
 import type { Hierarchy } from "./hierarchy.js";
-import { jupiterRuns, runsOnJupiter } from "./jupiter-classes.js";
+import { jupiterRuns, rejectedByJunit4, runsOnJupiter } from "./jupiter-classes.js";
 import { signatureRelation } from "./overloads.js";
-import { TESTNG_PACKAGE, publicInBytecode, resolveAnnotation } from "./test-annotations.js";
+import { bytecodeAccess } from "./jvm-names.js";
+import { TESTNG_PACKAGE, resolveAnnotation } from "./test-annotations.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** The concrete classes that run an inherited test. */
@@ -124,7 +125,9 @@ export class TestInheritance {
    */
   private coveredByClassLevel(method: SymbolEntry, type: SymbolEntry): "yes" | "maybe" | "no" {
     const symbol = method.symbol;
-    if (!publicInBytecode(symbol) || symbol.isStatic === true) return "no";
+    // An `override` that writes no visibility has the one of the member it overrides: the override of a `protected` member is not public in the bytecode, and one whose base is not found may or may not be.
+    const access = bytecodeAccess(this.index, this.hierarchy, method);
+    if (access === "closed" || symbol.isStatic === true) return "no";
     const covered = this.classLevelTest(type);
     if (covered === "no") return "no";
     // Another annotation of TestNG on the method (a configuration annotation keeps it from being a test; a data provider does not): not read further.
@@ -132,7 +135,7 @@ export class TestInheritance {
       const target = resolveAnnotation(this.index, method, annotation.name, method.file.imports);
       return target.kind === "external" && target.names.some((name) => name.startsWith(`${TESTNG_PACKAGE}.`) && lastSegment(name) !== "Ignore");
     });
-    if (configured || symbol.inferredReturn === true || symbol.bodiless === true) return "maybe";
+    if (configured || access === "unknown" || symbol.inferredReturn === true || symbol.bodiless === true) return "maybe";
     if (symbol.voidReturn !== true || symbol.suspend === true || symbol.jvmMethod === "absent") return "no";
     return covered;
   }
@@ -182,7 +185,8 @@ export class TestInheritance {
     const jupiter = runsOnJupiter(test);
     const context = { subtypes: this.subtypes, anyEngine: test.framework !== "junit5" };
     for (const candidate of candidates) {
-      const runs = jupiter ? jupiterRuns(this.index, candidate, context) : "yes";
+      let runs = jupiter ? jupiterRuns(this.index, candidate, context) : "yes";
+      if (runs === "yes" && test.framework === "kotlin-test") runs = rejectedByJunit4(this.hierarchy, candidate);
       if (runs === "no") continue;
       const found = this.inherits(self, test.framework, owner, candidate);
       const state = runs === "maybe" && (found === "yes" || found === "overridden") ? "maybe" : found;

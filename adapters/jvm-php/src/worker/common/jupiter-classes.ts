@@ -10,6 +10,7 @@
  */
 import { UNREAD_ANNOTATION } from "./annotation-evidence.js";
 import type { ConcreteSubtypes } from "./concrete-subtypes.js";
+import type { Hierarchy } from "./hierarchy.js";
 import { resolveAnnotation } from "./test-annotations.js";
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
@@ -45,6 +46,24 @@ function nestedOf(index: SymbolIndex, entry: SymbolEntry): "yes" | "maybe" | "no
 /** True for a test that Jupiter may run, proven by its annotation: JUnit 5's own, and `kotlin.test.Test`, which is JUnit 5's under `kotlin-test-junit5` (and JUnit 4's or TestNG's under the other bindings). */
 export function runsOnJupiter(test: { readonly framework: string; readonly classification: string }): boolean {
   return test.classification === "verified" && (test.framework === "junit5" || test.framework === "kotlin-test");
+}
+
+/**
+ * `maybe` for a Kotlin class that does not have exactly one public constructor without parameters (`SymbolDecl.constructorShape`), `yes` otherwise. JUnit 4 (`BlockJUnit4ClassRunner.validateOnlyOneConstructor` and
+ * `validateZeroArgConstructor`) rejects such a class, and TestNG instantiates only a constructor without parameters (or one that `@Parameters` or `@Factory` feeds), while Jupiter resolves the parameters of
+ * a constructor and runs the class: the engines disagree, so a `kotlin.test` test of the class (the annotation of any of them) is a guess. A test that names JUnit 4 or TestNG itself is left alone: a class that
+ * `@RunWith(Parameterized::class)` or a `@Factory` feeds takes constructor parameters legitimately. Java classes carry no such mark.
+ */
+function instantiable(entry: SymbolEntry): "yes" | "maybe" {
+  return entry.symbol.constructorShape === "other" ? "maybe" : "yes";
+}
+
+/**
+ * `maybe` when JUnit 4 may reject the class `entry` as a whole: it, or a superclass of it in the request, declares a `kotlin.test` `@Test` method that JUnit 4 does not accept (`SymbolDecl.junit4Rejects`;
+ * `TestClass` collects the `@Test` methods of every superclass and `validateTestMethods` fails the class on one). Only a `kotlin.test` test, which may be JUnit 4's, depends on it.
+ */
+export function rejectedByJunit4(hierarchy: Hierarchy, entry: SymbolEntry): "yes" | "maybe" {
+  return entry.symbol.junit4Rejects === true || hierarchy.superclassesOf(entry).some((above) => above.symbol.junit4Rejects === true) ? "maybe" : "yes";
 }
 
 /** What `jupiterRuns` may use besides the class. */
@@ -95,20 +114,30 @@ function otherEngines(index: SymbolIndex, entry: SymbolEntry, depth: number): "m
  * Measured with TestNG 7.12.0 on the oracle's classes: the nested subclasses of an abstract or sealed top-level class and the member classes of a top-level interface run under JUnit 5 and JUnit 4 and under
  * no test of TestNG, while a member class under an abstract member class of a concrete class runs under all of them.
  */
-function outsideTestng(index: SymbolIndex, entry: SymbolEntry, depth: number): boolean {
+function outsideTestng(index: SymbolIndex, entry: SymbolEntry, context: JupiterContext, depth: number): boolean {
   if (entry.symbol.parent !== undefined && entry.symbol.access === "protected") return true;
   const outer = entry.symbol.parent === undefined ? undefined : index.entryOf(entry.file.path, entry.symbol.parent);
   if (outer === undefined || depth >= MAX_ENCLOSING) return false;
-  if (outer.symbol.parent === undefined) return outer.symbol.abstractType === true || outer.symbol.kind === "Interface";
-  return outer.symbol.access === "private" || outsideTestng(index, outer, depth + 1);
+  if (outer.symbol.parent === undefined) return outer.symbol.kind === "Interface" || (outer.symbol.abstractType === true && !hasTopLevelSubclass(outer, context));
+  return outer.symbol.access === "private" || outsideTestng(index, outer, context, depth + 1);
+}
+
+/**
+ * True when a concrete class at the top level of the request extends the abstract or sealed class `outer`. TestNG runs that class, and `Class.getClasses` of it lists the public member classes it inherits from
+ * its superclasses, so the member classes of `outer` are reached through it (measured with TestNG 7.12.0: the nested subclasses of an abstract or sealed class run when a top-level class, an `object` or a
+ * `private` one, extends it, directly or through other abstract classes; none runs when only abstract classes extend it, or when the subclass is itself nested; an interface passes none of its member classes on).
+ */
+function hasTopLevelSubclass(outer: SymbolEntry, context: JupiterContext): boolean {
+  return context.subtypes?.below(outer).some((candidate) => candidate.symbol.parent === undefined && candidate.symbol.visible === undefined && candidate.symbol.local !== true) === true;
 }
 
 /** `yes` when Jupiter runs the concrete class `entry` as a test class, `no` when it never does, `maybe` when that rests on something that is not read (or, with `anyEngine`, when another engine may run it). */
 export function jupiterRuns(index: SymbolIndex, entry: SymbolEntry, context: JupiterContext = {}, depth = 0): "yes" | "maybe" | "no" {
   const answer = jupiterOnly(index, entry, context, depth);
   if (context.anyEngine !== true) return answer;
-  // An `object` is run by Jupiter and by TestNG, and not by JUnit 4 (a test class needs a public constructor): with the engine open, a class that Jupiter runs may not be run.
-  if (answer === "yes" && entry.symbol.singleton === true) return "maybe";
+  // An `object` is run by Jupiter and by TestNG, and not by JUnit 4 (a test class needs a public constructor): with the engine open, a class that Jupiter runs may not be run. The same holds for a class
+  // that does not have exactly one public constructor without parameters (`instantiable`).
+  if (answer === "yes" && (entry.symbol.singleton === true || instantiable(entry) === "maybe")) return "maybe";
   return answer === "no" ? otherEngines(index, entry, depth) : answer;
 }
 
@@ -117,7 +146,7 @@ function jupiterOnly(index: SymbolIndex, entry: SymbolEntry, context: JupiterCon
   if (symbol.visible !== undefined || symbol.local === true || symbol.annotationType === true) return "no";
   if (symbol.parent === undefined) return "yes";
   if (symbol.access === "private") return "no";
-  if (symbol.instanceMember !== true && symbol.inner !== true) return context.anyEngine === true && outsideTestng(index, entry, depth) ? "maybe" : "yes";
+  if (symbol.instanceMember !== true && symbol.inner !== true) return context.anyEngine === true && outsideTestng(index, entry, context, depth) ? "maybe" : "yes";
   // An inner class is run only as a `@Nested` class, through an enclosing class that Jupiter runs as well.
   const nested = nestedOf(index, entry);
   if (nested === "no") return "no";

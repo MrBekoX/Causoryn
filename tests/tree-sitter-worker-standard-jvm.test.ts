@@ -110,7 +110,7 @@ const rows = readdirSync(ROOT).sort();
 
 describe("the JVM framework standard", () => {
   it("has a fixture for every row of the table", () => {
-    expect(rows.length).toBe(361);
+    expect(rows.length).toBe(396);
   });
 
   for (const id of rows) {

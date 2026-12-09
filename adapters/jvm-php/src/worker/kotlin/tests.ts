@@ -165,7 +165,7 @@ export function annotationTest(
     // TestNG: `enabled = false` turns the method off, and an `enabled` that is a constant may.
     const written = found.framework === "testng" ? routeAnnotations([annotation])[0] : undefined;
     const rule = found.classification === "heuristic" || found.spec ? true : discovers(found.framework, lastSegment(annotation.name), fn.symbol, written !== undefined && isDisabledTestng(written));
-    if (found.framework === "kotlin-test" && fn.symbol.bodiless !== true && fn.symbol.jvmMethod !== "absent" && discovers("junit4", "Test", fn.symbol, false) === false) state.junit4Rejects.add(type.qualified);
+    if (found.framework === "kotlin-test" && fn.symbol.bodiless !== true && fn.symbol.jvmMethod !== "absent" && discovers("junit4", "Test", fn.symbol, false) !== true) state.junit4Rejects.add(type.qualified);
     if (rule === false) return undefined;
     // A `suspend` test is run by JUnit 6 and is not run by JUnit 5 or JUnit 4 (it returns a value), so what it is depends on the version.
     // JUnit 5 does not run a test of a class that it does not discover; whether it does is open when the shape is not proven.
@@ -198,11 +198,15 @@ export function annotationTest(
 
 /**
  * JUnit 4 (vintage) rejects a whole class when one of its `@Test` methods is not `public void` without parameters, and runs none of its tests. `kotlin.test.Test` may be JUnit 4's, so a test of a class
- * that declares such a method (`KotlinState.junit4Rejects`, filled by `annotationTest`, also by a method that no engine runs, but not by one that has no JVM method: a synthetic or reified function) is a guess, whatever it is itself. Only the methods of the class in this file are
- * looked at (an inherited one is not).
+ * that declares such a method (`KotlinState.junit4Rejects`, filled by `annotationTest`, also by a method that no engine runs and by one whose return type is not read, an expression body that may return a value, but not by one that has no JVM method: a synthetic or reified function) is a guess, whatever it is itself. Only the methods of the class in this file are
+ * looked at here; the classes below it are judged across the request (`rejectedByJunit4`).
  */
 export function capClassesJunit4Rejects(state: KotlinState): void {
   if (state.junit4Rejects.size === 0) return;
+  // The classes that hold such a method are marked for the request-wide rules (`rejectedByJunit4`): the tests that a subclass inherits, and the tests of a class below one.
+  state.symbols.forEach((draft, at) => {
+    if (draft.decl.kind === "Class" && state.junit4Rejects.has(draft.decl.qualifiedName)) state.symbols[at] = { ...draft, decl: { ...draft.decl, junit4Rejects: true } };
+  });
   state.tests.forEach((test, at) => {
     if (test.framework === "kotlin-test" && test.classification === "verified" && state.junit4Rejects.has(test.parent ?? "")) state.tests[at] = { ...test, classification: "heuristic", mayNotRun: true };
   });

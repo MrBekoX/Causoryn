@@ -132,10 +132,11 @@ export function discovers(framework: string, simple: string, symbol: SymbolDecl,
       return symbol.jvmMethod === undefined ? true : "unknown";
     }
     case "kotlin-test": {
-      // `kotlin.test.Test` is JUnit 5's, JUnit 4's or TestNG's by the classpath, and the test is certain only when every one of them runs it: a method that only some run (a `protected` or `private` one, one that takes
-      // a parameter, a synthetic or reified one that TestNG runs) is a guess, and one that none runs is no test. A return type that is not read leaves an engine's answer open and decides nothing here.
+      // `kotlin.test.Test` is JUnit 5's, JUnit 4's or TestNG's by the classpath. The answer is `true` only when every engine's answer is `true`, `false` only when every one is `false`, and `unknown` otherwise: a
+      // method that only some run (a `protected` or `private` one, one that takes a parameter, a synthetic or reified one that TestNG runs) is a guess, and so is one whose return type is not read (an
+      // expression body without a declared type: each engine's answer is `unknown`, and three unknowns are not a `true`).
       const answers = [discovers("junit5", simple, symbol, false, names), discovers("junit4", simple, symbol, false, names), discovers("testng", simple, symbol, false, names)];
-      return answers.every((answer) => answer === false) ? false : answers.includes(false) ? "unknown" : true;
+      return answers.every((answer) => answer === true) ? true : answers.every((answer) => answer === false) ? false : "unknown";
     }
     default:
       return true;

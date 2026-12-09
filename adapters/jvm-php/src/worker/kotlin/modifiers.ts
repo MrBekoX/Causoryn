@@ -81,3 +81,29 @@ export function jvmMethodOf(node: TreeNodeLike, annotationNames: readonly string
   if (reified) return { jvmMethod: "absent" };
   return annotationNames.some((name) => simple(name) === "JvmName") ? { jvmMethod: "renamed" } : {};
 }
+
+/** Whether the modifier list of a constructor node writes `private` or `protected` (a constructor that is not public in the bytecode; `internal` is public there). */
+function closedConstructor(constructor: TreeNodeLike): boolean {
+  const list = kidOfType(constructor, ["modifiers"], 4);
+  return list !== undefined && kids(list, MAX_CHILDREN).some((part) => part.type === "visibility_modifier" && (part.text === "private" || part.text === "protected"));
+}
+
+/** Whether a constructor node takes parameters (`class_parameters` of a primary one, `function_value_parameters` of a secondary one). */
+function takesParameters(constructor: TreeNodeLike): boolean {
+  const list = kidOfType(constructor, ["class_parameters", "function_value_parameters"], 4);
+  return list === undefined || kids(list, 2).some((part) => part.type === "class_parameter" || part.type === "parameter");
+}
+
+/**
+ * `other` for a class that does not have exactly one public constructor without parameters, `undefined` for one that does (`SymbolDecl.constructorShape`): a class with no constructor written (the
+ * implicit one), a primary constructor with no parameters, or one secondary constructor with none and no primary one. Any parameter (a default value included: Kotlin then writes a second, public
+ * constructor without parameters), a `private` or `protected` constructor, or a second constructor of any kind makes it `other`. `unread` is true when the class body has more members than are read.
+ */
+export function constructorShape(primary: TreeNodeLike | undefined, members: readonly TreeNodeLike[], unread: boolean): "other" | undefined {
+  if (unread) return "other";
+  const secondary = members.filter((member) => member.type === "secondary_constructor");
+  const written = primary === undefined ? secondary : [primary, ...secondary];
+  if (written.length === 0) return undefined;
+  const only = written[0];
+  return written.length === 1 && only !== undefined && !takesParameters(only) && !closedConstructor(only) ? undefined : "other";
+}

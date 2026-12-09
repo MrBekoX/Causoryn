@@ -15,7 +15,7 @@ import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationElementsOf } from "./annotation-elements.js";
 import { annotationsOf, noteParameterAnnotations, routeAnnotations } from "./annotations.js";
-import { jvmMethodOf, modifiersOf, returnShape } from "./modifiers.js";
+import { constructorShape, jvmMethodOf, modifiersOf, returnShape } from "./modifiers.js";
 import { outerScopeOf } from "./calls.js";
 import { readHeritage } from "./heritage.js";
 import { receiverRouteScope } from "./routes.js";
@@ -438,6 +438,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       ...optionalAccess(access),
       ...(inner ? { inner: true as const } : {}),
       ...(valueClass ? { valueClass: true as const } : {}),
+      ...(keyword === "class" && !enumClass && !annotationClass && constructorShape(primary, members, bodyKids.length > MAX_CHILDREN) !== undefined ? { constructorShape: "other" as const } : {}),
       ...(annotations.length === 0 ? {} : { annotations }),
       ...(abstract && !isInterface ? { abstractType: true as const } : {}),
       ...(annotationClass ? { annotationType: true as const } : {}),

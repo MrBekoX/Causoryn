@@ -105,9 +105,9 @@ describe("a kotlin.test test that only some of the engines it may stand for run"
     }
   });
 
-  it("stays a guess when a top-level class inherits it too (the nested ones are still in doubt), and is verified for JUnit 5's own annotation", async () => {
-    const guessed = await foundIn([outer("abstract", "    class InMemory : Contract()\n"), "package p\n\nclass Direct : Contract()\n"]);
-    expect(guessed["Contract.saves"]?.contains).toBe("heuristic");
+  it("is verified when a concrete top-level class extends the abstract class too (TestNG reaches the nested ones through it), and for JUnit 5's own annotation", async () => {
+    const reached = await foundIn([outer("abstract", "    class InMemory : Contract()\n"), "package p\n\nclass Direct : Contract()\n"]);
+    expect(reached["Contract.saves"]?.contains).toBe("verified");
     const own = await foundIn([outer("abstract", "    class InMemory : Contract()\n").replace("kotlin.test.Test", "org.junit.jupiter.api.Test")]);
     expect(resolutions(own)).toEqual({ "Contract.saves": "verified/verified" });
   });

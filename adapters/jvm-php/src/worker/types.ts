@@ -259,6 +259,16 @@ export interface SymbolDecl {
    * up the hierarchy to the first declaration that writes one (Kotlin documentation, "Visibility modifiers", class members), so `access` stays absent here and does not say it is public.
    */
   readonly inheritsAccess?: true;
+  /**
+   * Kotlin, on a class: `other` when the class does not have exactly one public constructor without parameters (a constructor that takes parameters, with or without defaults, a `private` or `protected` one,
+   * or more than one constructor). JUnit 4 and TestNG instantiate only a class of the other shape, so a test they may run is a guess for it.
+   */
+  readonly constructorShape?: "other";
+  /**
+   * Kotlin, on a class: true when it declares a `kotlin.test` `@Test` method that JUnit 4 rejects (not `public void` without parameters, or one whose return type is not read). JUnit 4 collects the `@Test`
+   * methods of the superclasses as well and rejects the whole class on one error, so every class below this one is rejected too.
+   */
+  readonly junit4Rejects?: true;
   /** Java and Kotlin, on an annotation type: its elements with their defaults and their `@AliasFor`, so that a composed annotation can be read. */
   readonly annotationElements?: readonly AnnotationElement[];
   /** Java and Kotlin, on an annotation type: true when it has more elements than are kept, so a composed annotation that rests on it cannot be read. */

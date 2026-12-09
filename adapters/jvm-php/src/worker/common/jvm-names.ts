@@ -158,6 +158,21 @@ function inheritedAccess(index: SymbolIndex, hierarchy: Hierarchy, method: Symbo
   return only ?? (found.size === 0 && !open ? "public" : "unknown");
 }
 
+/**
+ * The access that the JVM method of `method` has, for a reader that asks whether a framework sees a public method: `public` (no visibility written, an `internal` one under `@PublishedApi`, or an
+ * `override` that takes `public`), `internal` (public in the bytecode, under the name `name$module`), `closed` (`protected`, `private` or package-private: a framework that wants a public method leaves
+ * it out) and `unknown` (an `override` that writes none and whose overridden member is not found in the request, or cannot be compared: `inheritedAccess`).
+ */
+export function bytecodeAccess(index: SymbolIndex, hierarchy: Hierarchy, method: SymbolEntry): "public" | "internal" | "closed" | "unknown" {
+  const symbol = method.symbol;
+  if (symbol.access === "private" || symbol.access === "protected" || symbol.access === "package") return "closed";
+  const published = hasAnnotation(symbol, "PublishedApi");
+  if (symbol.access === "internal") return published ? "public" : "internal";
+  if (symbol.inheritsAccess !== true || published) return "public";
+  const taken = inheritedAccess(index, hierarchy, method);
+  return taken === "protected" ? "closed" : taken;
+}
+
 /** The methods of each file by qualified name, built on the first question about the file. */
 const METHODS = new WeakMap<OutlineFile, Map<string, SymbolDecl[]>>();
 
