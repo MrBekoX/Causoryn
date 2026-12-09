@@ -1,0 +1,20 @@
+{
+  "rule": "A `use` declaration inside the function body (a statement item) shadows the module-level function of the same name.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rule names.scopes.items.statement: an item declared as a statement is scoped to its block)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::other::helper\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::other::helper"
+  ],
+  "allowVerified": []
+}

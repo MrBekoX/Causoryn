@@ -1,0 +1,20 @@
+{
+  "rule": "A module loaded through `#[path = \"sub/z.rs\"]` owns its directory: `mod w;` inside it loads src/sub/w.rs.",
+  "source": "https://doc.rust-lang.org/reference/items/modules.html#the-path-attribute (rules items.mod.outlined.path.search, items.mod.outlined.path.search-nested)",
+  "realistic": false,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nIMPORT src/main.rs -> src/sub/z.rs\nIMPORT src/sub/z.rs -> src/sub/w.rs\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "imports"
+  ],
+  "facts": [
+    "IMPORT src/main.rs -> src/sub/z.rs",
+    "IMPORT src/sub/z.rs -> src/sub/w.rs"
+  ]
+}

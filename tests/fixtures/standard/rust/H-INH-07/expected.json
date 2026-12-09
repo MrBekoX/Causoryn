@@ -1,0 +1,20 @@
+{
+  "rule": "Supertraits across files: `use crate::base::A; trait B: A`.",
+  "source": "https://doc.rust-lang.org/reference/items/traits.html#supertraits (rules items.traits.supertraits.decl, items.traits.supertraits.subtrait: `trait B: A` makes A a supertrait of B)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "INHERITS crate::B -> crate::base::A"
+  ]
+}

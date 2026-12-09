@@ -1,0 +1,27 @@
+{
+  "rule": "Several verbs: `get post put patch delete head options` attributes register their method.",
+  "source": "rocket_codegen 0.5.4 src/attribute/route/mod.rs (`route_attribute`) and parse.rs (`#[route(METHOD, uri = \"..\")]`, `#[get(\"..\")]` forms), rocket 0.5.4 src/rkt.rs (`Rocket::mount` joins the base to each route uri; `Rocket::routes` = the registered table, used as the oracle), src/route/uri.rs (`RouteUri::path`, `::query`)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "rocket 0.5.4"
+    ],
+    "output": "$ cargo run --quiet\nROUTE GET /a -> crate::a\nROUTE POST /a -> crate::b\nROUTE PUT /a -> crate::c\nROUTE PATCH /a -> crate::d\nROUTE DELETE /a -> crate::e\nROUTE HEAD /a -> crate::f\nROUTE OPTIONS /a -> crate::g\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /a -> crate::a",
+    "ROUTE POST /a -> crate::b",
+    "ROUTE PUT /a -> crate::c",
+    "ROUTE PATCH /a -> crate::d",
+    "ROUTE DELETE /a -> crate::e",
+    "ROUTE HEAD /a -> crate::f",
+    "ROUTE OPTIONS /a -> crate::g"
+  ]
+}

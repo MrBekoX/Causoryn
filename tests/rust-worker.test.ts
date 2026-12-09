@@ -726,7 +726,9 @@ describe.skipIf(!workerReady)("rust-worker M1 (PROTOCOL.md v1)", () => {
 
   /* ---------------- L3: ROUTES_TO ---------------- */
 
-  it("pozitif: ROUTES_TO GET /orders→list_orders verified + endpoint öznitelikleri", () => {
+  // Fixture hiçbir kayıt (App::new().service(..)) içermez: handler'ın kayıt yolu/prefix'i
+  // görünmez → rota heuristic (tablo satırı R-ACT-07; verified yalnızca kayıt görüldüğünde).
+  it("pozitif: ROUTES_TO GET /orders→list_orders heuristic (kayıt görünmez) + endpoint öznitelikleri", () => {
     const expectedLine = fixtureLine("main.rs", '#[get("/orders")]');
     const edge = findEdge(
       analyzeResponse,
@@ -737,7 +739,8 @@ describe.skipIf(!workerReady)("rust-worker M1 (PROTOCOL.md v1)", () => {
         edge.to.kind === "Function" &&
         edge.to.qualifiedName === "crate::list_orders",
     );
-    expect(edge?.resolution).toBe("verified");
+    expect(edge?.resolution).toBe("heuristic");
+    expect(edge?.ambiguity?.reason.length).toBeGreaterThan(0);
     expect(edge?.evidence[0]?.kind).toBe("route-attribute");
     expect(edge?.evidence[0]?.span?.relativePath).toBe("main.rs");
     expect(edge?.evidence[0]?.span?.startLine).toBe(expectedLine);
@@ -750,7 +753,7 @@ describe.skipIf(!workerReady)("rust-worker M1 (PROTOCOL.md v1)", () => {
     expect(endpoint?.attributes.path).toBe("/orders");
   });
 
-  it("pozitif: ROUTES_TO POST /orders→create_order verified", () => {
+  it("pozitif: ROUTES_TO POST /orders→create_order", () => {
     expect(
       findEdge(
         analyzeResponse,

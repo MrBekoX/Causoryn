@@ -1,0 +1,20 @@
+{
+  "rule": "Calls in methods of a blanket impl (`impl<T: Display> Describe for T`) bind to the module's functions.",
+  "source": "https://doc.rust-lang.org/reference/items/implementations.html#generic-implementations (rule items.impl.generics.intro) and items/implementations.html#trait-implementations (rule items.impl.trait.implemented-trait)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::T::describe\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::T::describe -> crate::helper"
+  ],
+  "allowVerified": []
+}

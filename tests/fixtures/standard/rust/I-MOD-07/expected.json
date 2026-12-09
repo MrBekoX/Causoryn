@@ -1,0 +1,19 @@
+{
+  "rule": "`#[path]` on a module inside an inline `mod a` of main.rs is relative to src/a/.",
+  "source": "https://doc.rust-lang.org/reference/items/modules.html#the-path-attribute (rules items.mod.outlined.path.search, items.mod.outlined.path.search-nested)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nIMPORT src/main.rs -> src/a/z.rs\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "imports"
+  ],
+  "facts": [
+    "IMPORT src/main.rs -> src/a/z.rs"
+  ]
+}

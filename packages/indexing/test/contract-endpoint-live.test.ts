@@ -269,7 +269,9 @@ func submitOrder(client *http.Client) {
 });
 
 describe.skipIf(!cargoAvailable)("real Rust worker: virtual Endpoint nodes link through their edge evidence", { timeout: 600_000 }, () => {
-  it("links #[get] and #[post] routes to their operations, verified", async () => {
+  // The example never registers its handlers on an App (`App::new().service(..)`), so the worker cannot prove the
+  // full path and the route, and with it the producer link, stays heuristic.
+  it("links #[get] and #[post] routes to their operations, heuristic while no registration is seen", async () => {
     const root = rootWith("fixture-rust-app", {
       "openapi.yaml": spec([
         { route: "/orders", method: "get", id: "listOrdersRs" },
@@ -279,10 +281,10 @@ describe.skipIf(!cargoAvailable)("real Rust worker: virtual Endpoint nodes link 
     const result = await service(root).runIndexAsync(root);
     expect(result.published).toBe(true);
     const list = onlyProducer(result.snapshot, "listOrdersRs");
-    expect(list).toMatchObject({ from: "crate::list_orders", resolution: "verified" });
+    expect(list).toMatchObject({ from: "crate::list_orders", resolution: "heuristic" });
     expect(list.spans[0]).toBe("main.rs:12");
     const create = onlyProducer(result.snapshot, "createOrderRs");
-    expect(create).toMatchObject({ from: "crate::create_order", resolution: "verified" });
+    expect(create).toMatchObject({ from: "crate::create_order", resolution: "heuristic" });
     expect(create.spans[0]).toBe("main.rs:20");
   });
 });

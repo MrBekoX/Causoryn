@@ -1,0 +1,21 @@
+{
+  "rule": "A blanket impl `impl<T: Display> Tr for T` makes every Display type implement Tr.",
+  "source": "https://doc.rust-lang.org/reference/items/implementations.html#generic-implementations (rule items.impl.generics.constrain) and trait-bounds.html (rule bound.satisfaction): a blanket `impl<T: Bound> Tr for T` implements Tr for every type satisfying the bound",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "IMPLEMENTS crate::S -> crate::Tr"
+  ],
+  "allowVerified": []
+}

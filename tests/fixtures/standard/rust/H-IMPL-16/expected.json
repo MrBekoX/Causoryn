@@ -1,0 +1,21 @@
+{
+  "rule": "`impl Tr for Alias` where `type Alias = S;` implements Tr for S.",
+  "source": "https://doc.rust-lang.org/reference/items/type-aliases.html (rule items.type.intro) and items/implementations.html#trait-implementations (rule items.impl.trait.implemented-trait)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "IMPLEMENTS crate::S -> crate::Tr"
+  ],
+  "allowVerified": []
+}

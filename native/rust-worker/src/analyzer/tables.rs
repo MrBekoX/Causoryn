@@ -7,8 +7,10 @@ use syn::spanned::Spanned;
 
 use crate::protocol::{ANALYZER_ID, ANALYZER_VERSION};
 
-use super::modtree::ModuleTree;
+use super::cfgs::Gates;
+use super::modtree::{ModId, ModuleTree};
 use super::resolve::ModTypes;
+use super::routes::RouteDecl;
 
 pub struct FileEntry {
     pub path: String,
@@ -156,6 +158,16 @@ pub(super) struct Tables {
     pub(super) tree: ModuleTree,
     /// (module, name) -> struct/enum/trait nodes declared there (exact path resolution).
     pub(super) mod_types: ModTypes,
+    /// (module, name) -> free fn nodes declared there (exact path resolution of handlers).
+    pub(super) mod_fns: BTreeMap<(ModId, String), Vec<NodeKey>>,
+    /// (file, module, fn name) -> the own cfg predicates of each declaration of the name
+    /// (an empty list is an ungated declaration), for the `verified` check of a bare call.
+    pub(super) fn_gates: BTreeMap<(String, String, String), Vec<Vec<String>>>,
+    /// Node -> the normalised cfg predicates it exists under (its own, its modules', its file's;
+    /// the common ones when the node is declared more than once).
+    pub(super) item_gates: BTreeMap<NodeKey, Gates>,
+    /// Handlers with a route attribute, resolved against the registrations in `routes.rs`.
+    pub(super) route_decls: Vec<RouteDecl>,
     /// Trait name -> trait nodes anywhere in the analysis set (name-based fallback).
     pub(super) traits_by_name: BTreeMap<String, Vec<NodeKey>>,
     /// File path -> SHA-256 of its content (evidence `sourceHash`).
@@ -178,6 +190,17 @@ pub(super) struct Tables {
 const MAX_WARNINGS: usize = 50;
 
 impl Tables {
+    /// Records the cfg predicates a node exists under; a node declared twice (competing
+    /// declarations) keeps the predicates both share.
+    pub(super) fn note_gates(&mut self, key: &NodeKey, gates: Gates) {
+        match self.item_gates.get_mut(key) {
+            Some(known) => known.retain(|predicate| gates.contains(predicate)),
+            None => {
+                self.item_gates.insert(key.clone(), gates);
+            }
+        }
+    }
+
     pub(super) fn with_fact_budget(fact_budget: usize) -> Self {
         Tables {
             fact_budget,

@@ -1,0 +1,21 @@
+{
+  "rule": "Same as C-SHAD-01 but in a `Test` caller whose module declares the function: CALLS and TESTS edges must not bind to the module function.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#pattern-binding-scopes (rules names.scopes.pattern-bindings.*) and #pattern-binding-shadowing",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test --quiet -- --nocapture --test-threads=1"
+    ],
+    "tools": [],
+    "output": "$ cargo test --quiet -- --nocapture --test-threads=1\n\nrunning 1 test\nCALLER crate::tests::t\nBIND crate::tests::t::<closure helper>\n.\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls",
+    "testedges"
+  ],
+  "facts": [
+    "CALL crate::tests::t -> crate::tests::t::<closure helper>"
+  ],
+  "allowVerified": []
+}

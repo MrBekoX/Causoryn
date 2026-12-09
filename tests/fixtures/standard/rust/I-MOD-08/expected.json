@@ -1,0 +1,20 @@
+{
+  "rule": "`#[path]` on a module of the non-mod-rs file src/x.rs is relative to the directory of x.rs (src/), not src/x/.",
+  "source": "https://doc.rust-lang.org/reference/items/modules.html#the-path-attribute (rules items.mod.outlined.path.search, items.mod.outlined.path.search-nested)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nIMPORT src/main.rs -> src/x.rs\nIMPORT src/x.rs -> src/z.rs\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "imports"
+  ],
+  "facts": [
+    "IMPORT src/main.rs -> src/x.rs",
+    "IMPORT src/x.rs -> src/z.rs"
+  ]
+}

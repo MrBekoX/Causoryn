@@ -1,0 +1,26 @@
+{
+  "rule": "`#[rstest]` + `#[tokio::test]` on an async case function.",
+  "source": "rstest 0.29.1 (crates.io): rstest_macros src/render/mod.rs (each `#[case]` becomes `mod <fn>` with `fn case_<n>_<desc>` annotated `#[test]`), README 'Cases'",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [
+      "tokio 1.54.1",
+      "rstest 0.29.1",
+      "async-std 1.13.2",
+      "actix-web 4.22.0",
+      "test-case 3.4.1",
+      "proptest 1.12.0"
+    ],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::runs::case_1: test\n\n1 test, 0 benchmarks\n   Doc-tests r_t_test_19\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::runs::case_1"
+  ]
+}

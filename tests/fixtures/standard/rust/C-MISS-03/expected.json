@@ -1,0 +1,20 @@
+{
+  "rule": "Calls in methods of an impl for a std type (`impl Ext for Vec<i32>`) bind to the module's functions.",
+  "source": "https://doc.rust-lang.org/reference/items/implementations.html#trait-implementations (rule items.impl.trait.implemented-trait: the implementing type can be any type, here a std type)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::Vec::go\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::Vec::go -> crate::helper"
+  ],
+  "allowVerified": []
+}

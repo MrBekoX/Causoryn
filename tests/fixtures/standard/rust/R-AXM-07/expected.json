@@ -1,0 +1,21 @@
+{
+  "rule": "`/:id` in axum 0.8 is rejected (the 0.7 syntax panics at `route`).",
+  "source": "axum 0.8.9 src/routing/mod.rs (`Router::route`, `Router::nest`, `Router::merge`), src/routing/path_router.rs (`validate_path`/`validate_v07_paths`: `:`/`*` segments rejected unless `without_v07_checks`; matchit 0.8.4 `{capture}` syntax), src/extract/matched_path.rs (`MatchedPath`, used as the oracle)",
+  "realistic": false,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "axum 0.8.9",
+      "tokio 1.54.1",
+      "tower 0.5.3"
+    ],
+    "output": "$ cargo run --quiet\n\nthread 'main' (13784) panicked at src/main.rs:21:29:\nPath segments must not start with `:`. For capture groups, use `{capture}`. If you meant to literally match a segment starting with a colon, call `without_v07_checks` on the router.\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n[exit 101]"
+  },
+  "model": "negative",
+  "scope": [
+    "routes"
+  ],
+  "facts": []
+}

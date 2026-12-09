@@ -1,0 +1,21 @@
+{
+  "rule": "A handler with a route attribute that is never registered with the `App` serves nothing.",
+  "source": "actix-web-codegen 4.6.0 src/route.rs (`Args::new`, `Route::new`, `impl ToTokens for Route`: the attribute makes `struct <fn>` with `impl HttpServiceFactory { fn register }`, so the route exists only once the factory is passed to `App::service`/`Scope::service`/`ServiceConfig::service`); actix-web 4.22.0 src/app.rs (`App::service`, `App::configure`), src/scope.rs (`Scope::service`: the scope path prefixes every registered resource), src/request.rs (`HttpRequest::match_pattern`, used as the oracle)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "actix-web 4.22.0"
+    ],
+    "output": "$ cargo run --quiet\nROUTE GET /p -> crate::p\nNOROUTE GET /q 404\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /p -> crate::p"
+  ]
+}

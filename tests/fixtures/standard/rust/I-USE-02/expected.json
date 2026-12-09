@@ -1,0 +1,20 @@
+{
+  "rule": "`use self::a::f;` and bare `use a::f;` (2018 uniform paths) in main.rs depend on module `a`.",
+  "source": "https://doc.rust-lang.org/reference/items/use-declarations.html (rules items.use.path.intro, items.use.path.edition2018, items.use.forms-multiple, items.use.forms-glob, items.use.forms-as) and paths.html#path-qualifiers",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nIMPORT src/main.rs -> src/a.rs\nIMPORT src/main.rs -> src/b.rs\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "imports"
+  ],
+  "facts": [
+    "IMPORT src/main.rs -> src/a.rs",
+    "IMPORT src/main.rs -> src/b.rs"
+  ]
+}

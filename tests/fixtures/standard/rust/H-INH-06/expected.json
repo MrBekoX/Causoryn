@@ -1,0 +1,20 @@
+{
+  "rule": "A supertrait behind a disabled cfg: `#[cfg(feature = \"x\")] trait B: A {}` -- B does not exist in the default build.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: a cfg-false item is not included in the crate)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet",
+      "RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]\n$ RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet\nerror[E0405]: cannot find trait `B` in this scope\n --> src/main.rs:5:11\n  |\n1 | trait A {}\n  | ------- similarly named trait `A` defined here\n...\n5 | fn neg<T: B>() {}\n  |           ^\n  |\nnote: found an item that was configured out\n --> src/main.rs:3:7\n  |\n2 | #[cfg(feature = \"x\")]\n  |       ------------- the item is gated behind the `x` feature\n3 | trait B: A {}\n  |       ^\nhelp: a trait with a similar name exists\n  |\n5 - fn neg<T: B>() {}\n5 + fn neg<T: A>() {}\n  |\n\nFor more information about this error, try `rustc --explain E0405`.\nerror: could not compile `r_h_inh_06` (bin \"r_h_inh_06\") due to 1 previous error\n[exit 101]"
+  },
+  "model": "negative",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [],
+  "manifest": "[features]\nx = []"
+}

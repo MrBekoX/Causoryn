@@ -1,0 +1,27 @@
+{
+  "rule": "`#[actix_web::test]` generates a `#[test]`.",
+  "source": "actix-web-codegen 4.6.0 (crates.io): src/lib.rs `#[actix_web::test]` -> `#[::core::prelude::v1::test]` + actix-rt runtime",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [
+      "tokio 1.54.1",
+      "rstest 0.29.1",
+      "async-std 1.13.2",
+      "actix-web 4.22.0",
+      "test-case 3.4.1",
+      "proptest 1.12.0"
+    ],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::runs: test\n\n1 test, 0 benchmarks\n   Doc-tests r_t_test_26\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::runs"
+  ],
+  "allowVerified": []
+}

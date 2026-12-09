@@ -1,0 +1,20 @@
+{
+  "rule": "`#[test]` in both src/lib.rs and src/main.rs: each target lists its own.",
+  "source": "https://doc.rust-lang.org/cargo/reference/cargo-targets.html#target-auto-discovery and https://doc.rust-lang.org/cargo/commands/cargo-test.html (target selection: library and binary unit tests, tests/*.rs and tests/*/main.rs integration tests, doc tests; examples are built, not run)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::in_lib: test\n\n1 test, 0 benchmarks\n     Running unittests src/main.rs\ntests::in_main: test\n\n1 test, 0 benchmarks\n   Doc-tests r_t_test_30\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::in_lib@src/lib.rs",
+    "TEST crate::tests::in_main@src/main.rs"
+  ]
+}

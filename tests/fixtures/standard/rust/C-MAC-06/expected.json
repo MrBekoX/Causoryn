@@ -1,0 +1,20 @@
+{
+  "rule": "A call inside a user `macro_rules!` expansion in a function body binds to the module's function.",
+  "source": "https://doc.rust-lang.org/reference/macros-by-example.html (rule macro.decl.intro: macros expand to items) and macros.html#macro-invocation (rule macro.invocation.item)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::helper"
+  ],
+  "allowVerified": []
+}

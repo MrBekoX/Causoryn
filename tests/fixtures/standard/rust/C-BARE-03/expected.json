@@ -1,0 +1,20 @@
+{
+  "rule": "Same-named functions in sibling modules: each bare call binds to its own module's function.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rules names.scopes.items.module, names.scopes.items.nested-modules)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::a::probe\nBIND crate::a::f\nCALLER crate::b::probe\nBIND crate::b::f\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::a::probe -> crate::a::f",
+    "CALL crate::b::probe -> crate::b::f"
+  ]
+}

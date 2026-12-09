@@ -1,0 +1,20 @@
+{
+  "rule": "A `#[test]` attribute behind `cfg_attr`: `#[cfg_attr(test, test)]` makes the fn a test under test cfg.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg_attr-attribute (rule cfg.cfg_attr.behavior)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\nflagged: test\n\n1 test, 0 benchmarks\n   Doc-tests r_t_test_31\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::flagged"
+  ],
+  "allowVerified": []
+}

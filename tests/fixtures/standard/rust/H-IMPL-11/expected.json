@@ -1,0 +1,21 @@
+{
+  "rule": "An impl inside a function body is an item of that block; the type still implements the trait.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rule names.scopes.items.statement: a statement item is scoped to its block; impls are not scope-limited, they apply globally) and items/implementations.html#trait-implementations (rule items.impl.trait.implemented-trait)",
+  "realistic": false,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "IMPLEMENTS crate::S -> crate::Tr"
+  ],
+  "allowVerified": []
+}

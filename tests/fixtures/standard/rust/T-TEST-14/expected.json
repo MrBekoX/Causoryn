@@ -1,0 +1,17 @@
+{
+  "rule": "A source file that no `mod` declaration reaches is not compiled; its `#[test]` fns do not run.",
+  "source": "https://doc.rust-lang.org/reference/items/modules.html#module-source-filenames (rule items.mod.outlined.intro: a module without a body is loaded from its file; no other file belongs to the crate)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\n0 tests, 0 benchmarks\n   Doc-tests r_t_test_14\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "negative",
+  "scope": [
+    "tests"
+  ],
+  "facts": []
+}

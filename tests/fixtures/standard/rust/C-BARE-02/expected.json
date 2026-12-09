@@ -1,0 +1,19 @@
+{
+  "rule": "Inside an inline `mod`, a bare call binds to the function of that module, not to a same-named function of the parent.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rules names.scopes.items.module, names.scopes.items.nested-modules)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::inner::probe\nBIND crate::inner::helper\nCALLER -\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::inner::probe -> crate::inner::helper"
+  ]
+}

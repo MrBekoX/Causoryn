@@ -1,0 +1,17 @@
+{
+  "rule": "`#[test]` on a function with parameters does not compile; the runner lists nothing.",
+  "source": "https://doc.rust-lang.org/reference/attributes/testing.html#the-test-attribute (rules attributes.testing.test.intro, attributes.testing.test.allowed-positions: only free, monomorphic, parameterless functions returning a Termination type; attributes.testing.test.enabled: compiled only in test mode)",
+  "realistic": false,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\nerror: functions used as tests can not have any arguments\n --> src/lib.rs:4:5\n  |\n4 |     fn takes_arg(x: i32) { let _ = x; }\n  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nerror: could not compile `r_t_test_06` (lib test) due to 1 previous error\nwarning: build failed, waiting for other jobs to finish...\n[exit 101]"
+  },
+  "model": "negative",
+  "scope": [
+    "tests"
+  ],
+  "facts": []
+}

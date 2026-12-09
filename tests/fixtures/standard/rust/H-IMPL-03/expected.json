@@ -1,0 +1,21 @@
+{
+  "rule": "Two traits named `Tr` in modules a and b: `impl a::Tr for S` implements a::Tr only.",
+  "source": "https://doc.rust-lang.org/reference/items/implementations.html#trait-implementations (rule items.impl.trait.implemented-trait: the implementing type implements the implemented trait) and items/implementations.html#generic-implementations (items.impl.generics.intro)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet",
+      "RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]\n$ RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet\nerror[E0277]: the trait bound `S: b::Tr` is not satisfied\n  --> src/main.rs:10:21\n   |\n10 | fn neg() { need_b::<S>(); }\n   |                     ^ unsatisfied trait bound\n   |\nhelp: the trait `b::Tr` is not implemented for `S`\n  --> src/main.rs:3:1\n   |\n 3 | struct S;\n   | ^^^^^^^^\n   = note: `S` implements similarly named trait `a::Tr`, but not `b::Tr`\nhelp: this trait has no implementations, consider adding one\n  --> src/main.rs:2:9\n   |\n 2 | mod b { pub trait Tr {} }\n   |         ^^^^^^^^^^^^\nnote: required by a bound in `need_b`\n  --> src/main.rs:8:14\n   |\n 8 | fn need_b<T: b::Tr>() {}\n   |              ^^^^^ required by this bound in `need_b`\n\nFor more information about this error, try `rustc --explain E0277`.\nerror: could not compile `r_h_impl_03` (bin \"r_h_impl_03\") due to 1 previous error\n[exit 101]"
+  },
+  "model": "positive",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "IMPLEMENTS crate::S -> crate::a::Tr"
+  ]
+}

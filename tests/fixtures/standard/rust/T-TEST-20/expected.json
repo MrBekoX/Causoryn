@@ -1,0 +1,20 @@
+{
+  "rule": "Doc tests (`/// ```` code blocks) are tests listed by `cargo test -- --list` (Doc-tests section).",
+  "source": "https://doc.rust-lang.org/rustdoc/write-documentation/documentation-tests.html (rustdoc doc tests are run by `cargo test`)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\n0 tests, 0 benchmarks\n   Doc-tests r_t_test_20\nsrc/lib.rs - inc (line 3): test\n\n1 test, 0 benchmarks\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST doc:src/lib.rs - inc (line 3)"
+  ],
+  "allowVerified": []
+}

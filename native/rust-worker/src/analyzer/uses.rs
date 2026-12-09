@@ -22,6 +22,8 @@ pub(super) struct UseEntry {
     pub(super) leading_colon: bool,
     pub(super) file: String,
     pub(super) lines: (usize, usize),
+    /// Gates of the `use` item and of the modules around it.
+    pub(super) gates: super::cfgs::Gates,
 }
 
 struct Flat<'a> {
@@ -71,6 +73,7 @@ fn push(
         leading_colon: flat.leading_colon,
         file: flat.file.to_string(),
         lines: flat.lines,
+        gates: super::cfgs::Gates::new(),
     });
 }
 

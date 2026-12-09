@@ -140,7 +140,12 @@ When the analysis completes:
   paths are resolved only through the syntactic module tree (see "Graph facts" below).
 - `warnings` lists (at most 50, then one summary line) unresolved IMPORTS / IMPLEMENTS /
   INHERITS targets and `RUST_PATH_ATTR_SKIPPED` / `RUST_USE_LIMIT` / `RUST_INLINE_MOD_DEPTH`
-  notes; warnings never change `status`. Source text echoed into warnings is clipped.
+  notes, plus the three honesty notes of the build-configuration, route and test rules:
+  `RUST_TEST_NOT_COLLECTED` (a fn marked `#[test]` that `cargo test` does not list stays a
+  Function), `RUST_ROUTE_CFG_GATED` (a route handler that exists only in some build
+  configurations gets no route) and `RUST_ROUTE_NOT_REGISTERED` (a handler that no readable
+  registration of the request serves gets no route); warnings never change `status`. Source
+  text echoed into warnings is clipped.
 
 ### Node fields (domain GraphNode equivalent — no IDs)
 
@@ -253,48 +258,79 @@ and every candidate is listed in `ambiguity.candidates` and in the rationale.
 | Method call `x.foo()` | several methods named `foo` (for example a trait declaration and its `impl`) | `unresolved` + ambiguity | UnknownExternal (no edge to any candidate); `candidates` lists all of them |
 | Any of the above | no candidate (for example `std::env::var`, `Vec::new`) | `unresolved` | UnknownExternal (call text or method name); **no invented target** |
 | Callee that is not a path (closure call, `f()()`, ...) | — | `unresolved` | UnknownExternal `(anonymous-call)` |
+| Bare call `foo()` where a local binding named `foo` is in scope (see "Local scopes") | — | `unresolved` | UnknownExternal `(anonymous-call)`; never an edge to the module-level `fn foo` |
+| Path call `T::f()` whose first segment is a type parameter of the fn, its `impl` or its trait | — | `unresolved` | UnknownExternal (call text); never a workspace type named `T` |
+| Any call whose gates (see "Build configuration") do not all hold wherever its caller exists | as above | at most `heuristic` | `ambiguity.reason` states the gate; a `verified` candidate becomes `heuristic` |
 
-`verified` CALLS edges come only from same-module bare calls. Qualified paths are never
+`verified` CALLS edges come only from same-module bare calls to a function that no local binding
+hides and that exists in every configuration the call exists in. Qualified paths are never
 `verified`, even with a single candidate, because the match ignores the module prefix (the unit
 test `two_segment_suffix_match_emits_heuristic_with_explicit_ambiguity_never_verified` in
 `src/analyzer/tests.rs` pins this). CONTAINS edges are always `verified`.
 
+**Local scopes.** A bare name is looked up the way rustc does (Reference `names.scopes`): the
+parameters of the fn (patterns included) and of closures, `let` bindings (visible after the
+statement, not in their own initializer), the bindings of `if let`, `while let`, `for`, `match`
+arms (including guards) and `let ... else`, and the items of a block (`fn`, `const`, `static`,
+block-level `use`; visible in the whole block, also before their declaration) hide the module
+function of the same name. A block that holds a glob `use` or a macro the worker cannot read may
+bind any name: every bare call in it is not `verified`. A binding that ended with its block does
+not hide the function after the block.
+
+**Build configuration.** The graph is a view of the code in every configuration. A fact keeps its
+resolution when it holds in every configuration in which its source exists (`cfgs.rs`). Let `G(x)`
+be the set of normalised cfg predicates (the text of the predicate, compared as text only) on an
+item and on every enclosing module and file. Every `#[cfg(P)]` contributes `P` except `cfg(test)`
+exactly (the test build compiles it, and Test intelligence needs it); so do a `#![cfg(P)]` file
+attribute, a `cfg_attr` that can add `cfg` or `path`, and the gates of every enclosing module
+(gating propagates to the file a gated `mod x;` loads). Let `G(F)` be the gates on the syntax that
+creates the fact: the statement, expression or match arm around a call, the `mod` item of an
+IMPORTS edge, the `use` item, the `impl` item of an IMPLEMENTS edge, the trait item of a
+supertrait bound. A fact from `S` to `T` is capped to `heuristic` (with `ambiguity.reason`) only
+when `G(F) ∪ G(T)` is not a subset of `G(S)`, or when competing gated declarations of the called
+name exist. So a call inside a feature-gated module to a function of the same module, or of a
+module with the same or a weaker gate, stays `verified`; `#[cfg(windows)] mod win;` in an ungated
+`main.rs` is capped; `#[cfg(feature = "x")] impl Tr for S` is capped for an ungated `S` and
+`verified` when `S` carries the same gate. For INHERITS the source gates are those of the trait's
+module (a gate on the trait item itself is part of the fact), so a gated trait with a supertrait
+stays capped. Predicates are never evaluated: the only logic beyond subset of predicate sets is
+that a declaration pair `#[cfg(P)]` / `#[cfg(not(P))]` of one name is exhaustive (the call to it
+stays `verified`). The worker reads no `Cargo.toml`, so a cargo feature is a gate like any other
+predicate.
+
 **Route detection (L3):** an attribute whose last path segment is `get`, `post`, `put`, `delete`,
 `patch`, `head`, `options`, `connect` or `trace` (case-insensitive; `actix_web::get` works too)
 with a string-literal path, or `#[route("…", method = …)]` / `method(…)` (axum / actix / rocket
-patterns), produces an Endpoint node and a `verified` `ROUTES_TO` edge to the attributed `fn`
-(`route-attribute` evidence: the attribute is syntactically bound to the item). A path without a
-leading `/` gets one.
+patterns), declares a route handler. The framework serves the handler only when a registration
+passes it on, under the path the registration builds, so the worker reads the registrations of
+the request (`route_scan.rs`, `route_emit.rs`):
 
-### Cyclomatic complexity (`attributes.cyclomatic`)
-
-Every Function, Method and Test node whose declaration has a body carries `attributes.cyclomatic`:
-a JSON integer `1 + D` in `1..100000`, where `D` is the number of decision points inside that
-node's own body. A trait method without a default body carries **no** key — never `0`. The value is
-a pure function of the source text (same file, same value on every platform). It is counted inside
-the existing call-extraction walk (`CallVisitor`): no second walk, no second parse, and no recursion
-beyond the existing one, so the nesting guard of `nesting.rs` still bounds the stack.
-
-| Construct | Counts |
-|---|---|
-| `if` (each one; an `else if` is a nested `if`, an `if let` is an `if`, a plain `else` adds nothing) | +1 |
-| `let PAT = EXPR else { .. }` | +1 |
-| `while` (including `while let`), `loop`, `for` | +1 each |
-| each `match` arm except an arm whose pattern is exactly `_` (an or-pattern `A \| B` is one arm; an identifier catch-all such as `other =>` is an ordinary arm) | +1 |
-| an arm guard (`pat if cond =>`) | +1 more |
-| `&&`, `\|\|` | +1 per operator |
-
-Not counted: `?`, `break` / `continue` / `return`, plain `else`.
-
-Nested bodies: closures and `async` blocks are not nodes, so their decision points count toward the
-enclosing node. Nested `fn` / `impl` / `trait` / `mod` items inside a body are neither nodes nor walked
-(`nested-fn-items`), so their decision points are counted nowhere. Only the `assert*!` macros are parsed
-by the walk (their decision points count); every other macro body is opaque and counts nothing. A node
-that several bodies share (one method name in two impl blocks) is one node with a widened `span`; its
-value is `1 + D1 + D2`.
-
-Bounds: one linear pass per body (bodies never overlap); a larger value is capped at `100000` with no
-diagnostic and no extra error code.
+- Actix-Web: `App::new().service(h)`, `web::scope("/p")` (nested, also in `configure(f)` where
+  `f(cfg: &mut web::ServiceConfig)` is a function of the request); the path is
+  `scope prefix(es) + handler path`, each part given a leading `/` (`scope("api")` is `/api`,
+  `scope("/")` and `get("/p")` give `//p`). A handler registered under two scopes serves two
+  routes.
+- Rocket: `rocket::build().mount("/base", routes![h, ...])`; the path is the base joined with the
+  route path, empty segments dropped (`/api/` + `/p` is `/api/p`), the query part (`?<a>&<b>`)
+  removed. A handler mounted under two bases serves two routes.
+- `verified`: the handler resolves exactly (module tree) to a registration whose every prefix is
+  a string literal and whose chain ends at `App::new()` / `rocket::build()` (or at a `configure`
+  function applied to such a chain). The `route-attribute` evidence is the attribute.
+- `heuristic` + `ambiguity`: the registration sits in code that exists only in some build
+  configurations, the handler path in the registration matched by name only, the handler is a
+  method, or the request holds no registration of the framework at all (a library crate whose
+  handlers an application mounts) or one the worker cannot read (a router returned by a call, a
+  closure given to `configure`). The path of such a route is the attribute's own.
+- No edge: the registration's prefix cannot be read (a non-literal `scope` or `mount` base, a
+  router built elsewhere, a `configure` function applied from a place the worker does not read,
+  such as a public one that nothing in the request applies): a partial path would name a route
+  the framework does not serve, so the worker emits no `Endpoint` and a warning
+  `RUST_ROUTE_PREFIX_UNREADABLE` naming the file and line of the registration (the Go worker
+  does the same); the request registers handlers through readable registrations and this one is
+  in none (`RUST_ROUTE_NOT_REGISTERED`, also for a handler registered only in a private
+  `configure` function that nothing applies); or the handler exists only in some build
+  configurations (`RUST_ROUTE_CFG_GATED`, e.g. `#[cfg(feature = "x")]`). A handler with other
+  readable registrations keeps those routes.
 
 ### Graph facts: Test / TESTS, IMPLEMENTS / INHERITS, IMPORTS
 
@@ -321,6 +357,18 @@ yields a `TESTS` edge (Test → target) with the same resolution and ambiguity. 
 UnknownExternal targets yield no TESTS edge. The arguments of `assert!`, `assert_eq!`,
 `assert_ne!` and the `debug_assert*` forms are walked as expressions; other macro bodies are not.
 
+A `fn` marked as a test is a `Test` node only when `cargo test` lists it in its default
+configuration; otherwise it stays a Function and a `RUST_TEST_NOT_COLLECTED` warning gives the
+reason: the fn or a module around it carries a configuration gate (`#[cfg(windows)]`,
+`#[cfg(feature = "slow")]`, `#![cfg(unix)]`; `cfg(test)` alone is not one), its file is an
+orphan (no `mod` declaration and no Cargo target layout reaches it: a file under `src/` that
+nothing declares, `tests/sub/helper.rs` next to a `tests/sub/main.rs`), its crate root is an
+`examples/` or `benches/` target (`cargo test` builds examples and does not run them), or a
+plain `#[test]` takes arguments (rustc rejects it). A `Cargo.toml` is not read: `test = false`,
+`harness = false`, `autotests = false`, `[[test]] path = ...` and the features of a run are
+runner settings the worker does not see, and a module declared by a macro (`automod::dir!`) is
+not followed; the tests of such files are Functions, never listed as tests.
+
 **IMPLEMENTS / INHERITS.** `impl Trait for Type` → `IMPLEMENTS` (type → trait); `trait A: B + C` →
 `INHERITS` (trait → supertrait). The trait path is resolved through the module tree (`crate::`,
 `self::`, `super::`, child modules, `use` aliases and glob imports of known modules):
@@ -338,6 +386,11 @@ The owner type of an `impl` is the struct/enum the module tree proves; a name ma
 when the path is not provable AND exactly one struct/enum has that name. A type that resolves
 outside the set (`use std::io::Error; impl Display for Error`) is `IMPL_UNKNOWN_TYPE` and several
 same-named types are `IMPL_AMBIGUOUS_TYPE`; neither draws an IMPLEMENTS edge or binds methods.
+An `impl` or a trait whose gates do not all hold wherever its source exists (see "Build
+configuration") draws its edge as `heuristic` with the gate in `ambiguity.reason`; so does a trait
+whose only declarations are gated. An `impl`
+whose self type is a generic parameter of the impl (`impl<T: Marker> Tr for T` next to a
+`struct T`) is not an impl for the struct: it emits no IMPLEMENTS edge and binds no methods.
 Negative impls and impls for non-path self types (`&T`, `[T]`) emit no IMPLEMENTS edge;
 `#[derive]` generated impls and `where Self: Trait` bounds are not modeled. Trait-dispatch call
 resolution is NOT implemented. Ambiguity blocks of IMPLEMENTS, INHERITS and of unresolved
@@ -368,7 +421,10 @@ exceed the limit is not made smaller by it.
 + UnknownExternal `module::x`). `use crate|self|super::…` and `use child::…` → the file of the module
 the path reaches: `verified` when the path ends at a module or the imported item is declared there,
 `heuristic` when only the module is proven (the item may be re-exported / macro-generated),
-`unresolved` when the path leaves the tree earlier. `std`/`core`/`alloc` and unknown first segments
+`unresolved` when the path leaves the tree earlier. A `mod x;`, a `use` or a `use` through a
+module whose gates do not all hold wherever the importing file exists (see "Build configuration")
+are `heuristic` with the gate in `ambiguity.reason` (two `#[cfg]` alternatives of one `mod sys;` both stay `heuristic`).
+`std`/`core`/`alloc` and unknown first segments
 (external crates; `Cargo.toml` is not read, so workspace crates are not matched by name) become an
 UnknownExternal named by the crate with `heuristic` + ambiguity. Self edges are skipped. A module
 with more than 32 glob imports is "blind": names no explicit binding provides stay unresolved.
@@ -379,7 +435,10 @@ with more than 32 glob imports is "blind": names no explicit binding provides st
 `macro-defined-items` (macro bodies other than the assert family and macro-defined items are not
 walked; a diagnostic is emitted), `use-reexport-resolution` (re-export chains, `cfg_attr(path)`),
 `cross-crate-symbol-resolution` (symbols outside the set become UnknownExternal),
-`nested-fn-items` (bodies of nested fn/trait/impl items inside a function are not walked),
+`nested-fn-items` (bodies of nested fn/trait/impl items inside a function are not walked; the
+names they declare do hide module functions, see "Local scopes"), `cargo-runner-settings` (the
+worker reads no `Cargo.toml`: features, `test = false`, `harness = false`, `[[test]]` paths),
+`macro-declared-modules` (`automod::dir!`, `include!`: the files they bring in count as orphans),
 `struct-literal-references` (`Order { .. }` produces no edge), `derive-generated-impls`,
 `where-clause-heritage`.
 
@@ -431,7 +490,8 @@ legitimate only when `cargo` is not found (reported as not run). Rust unit tests
 `native/rust-worker`.
 
 - **Positive:** `GET /orders → list_orders` and `POST /orders → create_order` `ROUTES_TO` edges
-  are `verified`; `list_orders → create_audit_entry` (same module) is a `verified` CALLS edge; the
+  are `heuristic` (the fixture holds no registration: a library crate; the path is the
+  attribute's own, see "Route detection"); `list_orders → create_audit_entry` (same module) is a `verified` CALLS edge; the
   qualified-path calls `list_orders → OrdersService::new` and
   `OrdersService::new → OrderRepository::new` are `heuristic` with
   `ambiguity.candidates = [<the single match>]` and a reason containing
@@ -455,3 +515,9 @@ legitimate only when `cargo` is not found (reported as not run). Rust unit tests
   symbol-heavy input (8,000 distinct same-module calls) finishes within the time budget in one run
   (`push_edge` uses a `BTreeMap` index — no O(E²) linear scan).
 - **Determinism:** the same request gives a byte-identical response line in two runs.
+- **Standard table:** `tests/rust-worker-standard.test.ts` runs every row of the Rust rules table
+  (`tests/fixtures/standard/rust/<ROW-ID>/`: the example files and an `expected.json` with the
+  rule, its source, the oracle command with the literal output it printed, and the model the
+  worker owes: `positive`, `outside` or `negative`) through the built worker, one NDJSON request
+  per fixture. The worker emits nothing the oracle (rustc, `cargo test -- --list`, the framework)
+  does not register; `positive` rows are proven, `outside` rows are never claimed `verified`.

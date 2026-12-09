@@ -1,0 +1,20 @@
+{
+  "rule": "A call in a nested inline module binds to that module's function even when ancestors declare the same name.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rules names.scopes.items.module, names.scopes.items.nested-modules)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::outer::probe\nBIND crate::outer::f\nCALLER crate::outer::inner::probe\nBIND crate::outer::inner::f\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::outer::probe -> crate::outer::f",
+    "CALL crate::outer::inner::probe -> crate::outer::inner::f"
+  ]
+}

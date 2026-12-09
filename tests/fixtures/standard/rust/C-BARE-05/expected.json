@@ -1,0 +1,19 @@
+{
+  "rule": "`mod x;` in its own file: a bare call in x.rs binds to the function of x.rs, not to the same-named function of main.rs.",
+  "source": "https://doc.rust-lang.org/reference/items/modules.html#module-source-filenames (rule items.mod.outlined.search)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::x::probe\nBIND crate::x::helper\nCALLER -\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::x::probe -> crate::x::helper"
+  ]
+}

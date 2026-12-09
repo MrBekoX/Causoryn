@@ -1,0 +1,24 @@
+{
+  "rule": "axum 0.7 captures use `/:id`.",
+  "source": "axum 0.7.9 src/routing/mod.rs (`Router::route`, `nest`, `merge`), src/routing/path_router.rs (matchit 0.7.3 `:capture` / `*wildcard` syntax), src/extract/matched_path.rs (`MatchedPath`, used as the oracle)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "axum 0.7.9",
+      "tokio 1.54.1",
+      "tower 0.5.3"
+    ],
+    "output": "$ cargo run --quiet\nROUTE GET /users/:id -> crate::h\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /users/:id -> crate::h"
+  ],
+  "allowVerified": []
+}

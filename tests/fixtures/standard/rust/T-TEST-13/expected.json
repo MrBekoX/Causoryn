@@ -1,0 +1,20 @@
+{
+  "rule": "`#![cfg(feature = \"integration\")]` at the top of tests/integration.rs removes the whole file when the feature is off.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rules cfg.attr.intro, cfg.attr.crate-level-attrs: cfg-false items and inner `#![cfg]` content are not included, so the test harness never sees them)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\n0 tests, 0 benchmarks\n     Running tests/basic.rs\nbasic: test\n\n1 test, 0 benchmarks\n     Running tests/integration.rs\n0 tests, 0 benchmarks\n   Doc-tests r_t_test_13\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::basic::basic"
+  ],
+  "manifest": "[features]\nintegration = []"
+}

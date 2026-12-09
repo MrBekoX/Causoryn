@@ -1,0 +1,24 @@
+{
+  "rule": "`.nest(\"/api\", router)` prefixes every route of the inner router.",
+  "source": "axum 0.8.9 src/routing/mod.rs (`Router::route`, `Router::nest`, `Router::merge`), src/routing/path_router.rs (`validate_path`/`validate_v07_paths`: `:`/`*` segments rejected unless `without_v07_checks`; matchit 0.8.4 `{capture}` syntax), src/extract/matched_path.rs (`MatchedPath`, used as the oracle)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "axum 0.8.9",
+      "tokio 1.54.1",
+      "tower 0.5.3"
+    ],
+    "output": "$ cargo run --quiet\nNOROUTE GET /p 404\nROUTE GET /api/p -> crate::h\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /api/p -> crate::h"
+  ],
+  "allowVerified": []
+}

@@ -1,0 +1,19 @@
+{
+  "rule": "A module's own function shadows a same-named function brought in by a glob import.",
+  "source": "https://doc.rust-lang.org/reference/items/use-declarations.html#glob-imports (rule items.use.glob.shadowing: items and named imports shadow glob-imported names) and names/scopes.html#item-scopes (rule names.scopes.items.module)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::helper"
+  ]
+}

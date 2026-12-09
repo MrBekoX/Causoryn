@@ -55,3 +55,6 @@ native/rust-worker/test-build.lock
 
 # Built tree-sitter worker bundles and assets (scripts/build-tree-sitter-worker.mjs)
 native/tree-sitter-worker/dist/
+
+# The Rust standard fixtures keep the layout of real crates, such as a src/bin/ target
+!tests/fixtures/standard/rust/**/bin/

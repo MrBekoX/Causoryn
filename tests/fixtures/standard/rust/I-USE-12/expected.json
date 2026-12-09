@@ -1,0 +1,17 @@
+{
+  "rule": "A `use` of an item defined in the same file produces no file dependency.",
+  "source": "https://doc.rust-lang.org/reference/items/use-declarations.html (rules items.use.path.intro, items.use.path.edition2018, items.use.forms-multiple, items.use.forms-glob, items.use.forms-as) and paths.html#path-qualifiers",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\n[exit 0]"
+  },
+  "model": "negative",
+  "scope": [
+    "imports"
+  ],
+  "facts": []
+}

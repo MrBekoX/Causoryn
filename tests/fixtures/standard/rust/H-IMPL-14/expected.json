@@ -1,0 +1,21 @@
+{
+  "rule": "Two cfg-alternative definitions of struct S with a single `impl Tr for S`: the impl belongs to the active S.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: a cfg-false item is not included in the crate)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "IMPLEMENTS crate::S -> crate::Tr"
+  ],
+  "allowVerified": []
+}
