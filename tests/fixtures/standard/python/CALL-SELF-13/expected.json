@@ -1,0 +1,21 @@
+{
+  "kind": "calls",
+  "rule": "`self.m()` in a multiple-inheritance class resolves along the MRO of the instance's class: C.hook before A.hook.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions) | Python 3.13 HOWTO 'The Python 2.3 Method Resolution Order' (https://docs.python.org/3.13/howto/mro.html) and Language Reference 3.3.3.4 Resolving MRO entries / type.__mro__ (https://docs.python.org/3.13/reference/datamodel.html)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.A.run_job -> main.C.hook",
+      "CALL main.drive -> main.A.run_job",
+      "CLASS main.A noinit",
+      "CLASS main.B noinit",
+      "CLASS main.C noinit",
+      "CLASS main.D noinit",
+      "RAN main.A.run_job",
+      "RAN main.C.hook",
+      "RAN main.drive",
+      "REACH main.drive -> main.C.hook"
+    ]
+  },
+  "model": "outside"
+}

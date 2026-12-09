@@ -1,0 +1,14 @@
+{
+  "kind": "calls",
+  "rule": "`functools.singledispatch`: the call of the generic function runs the implementation registered for the argument type, not the base function.",
+  "source": "Python 3.13 Library Reference functools.singledispatch (https://docs.python.org/3.13/library/functools.html#functools.singledispatch)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.run -> main._render_int",
+      "RAN main._render_int",
+      "RAN main.run"
+    ]
+  },
+  "model": "outside"
+}

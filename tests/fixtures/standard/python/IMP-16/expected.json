@@ -1,0 +1,14 @@
+{
+  "kind": "imports",
+  "rule": "src layout: with `src` on the import path, `import pkg.mod` finds src/pkg/mod.py (the module's name is pkg.mod, not src.pkg.mod).",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 5.5 The Path Based Finder: sys.path (https://docs.python.org/3.13/reference/import.html#the-path-based-finder)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS=src python tools/oracle.py imports . app",
+    "facts": [
+      "IMPORT src/app.py -> src/pkg/mod.py",
+      "IMPORT-PARENT src/app.py -> src/pkg/__init__.py"
+    ]
+  },
+  "model": "outside",
+  "entry": "app"
+}

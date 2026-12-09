@@ -1,0 +1,24 @@
+{
+  "kind": "calls",
+  "rule": "A `with ... as name` target is a local binding: it shadows a module-level function of the same name.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 8.5 The with statement (https://docs.python.org/3.13/reference/compound_stmts.html#the-with-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.use",
+      "CALL main.opened -> main.make",
+      "CALL main.use -> main.make.mine",
+      "CALL main.use -> main.opened",
+      "RAN main.drive",
+      "RAN main.make",
+      "RAN main.make.mine",
+      "RAN main.opened",
+      "RAN main.use",
+      "REACH main.drive -> main.make",
+      "REACH main.drive -> main.make.mine",
+      "REACH main.drive -> main.opened",
+      "REACH main.use -> main.make"
+    ]
+  },
+  "model": "outside"
+}

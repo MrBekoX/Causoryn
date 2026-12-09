@@ -1,0 +1,23 @@
+{
+  "kind": "calls",
+  "rule": "A decorator expression and default argument values of a nested def are evaluated by the enclosing function when the def statement runs.",
+  "source": "Python 3.13 Language Reference 8.7 Function definitions (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.outer",
+      "CALL main.outer -> main.deco",
+      "CALL main.outer -> main.default_value",
+      "CALL main.outer -> main.outer.inner",
+      "RAN main.deco",
+      "RAN main.default_value",
+      "RAN main.drive",
+      "RAN main.outer",
+      "RAN main.outer.inner",
+      "REACH main.drive -> main.deco",
+      "REACH main.drive -> main.default_value",
+      "REACH main.drive -> main.outer.inner"
+    ]
+  },
+  "model": "outside"
+}

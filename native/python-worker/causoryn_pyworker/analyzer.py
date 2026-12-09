@@ -9,17 +9,12 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .calls import resolve_file_calls
 from .collector import RequestCollector
+from .bindings import exports_of
 from .complexity import cyclomatic
-from .discovery import (
-    FRAMEWORK_PYTEST,
-    FRAMEWORK_UNITTEST,
-    DiscoveryStyle,
-    has_test_prefix,
-    is_pytest_class,
-    module_classification,
-)
-from .heritage import declared_classes, emit_inherits, testcase_basis
+from .discovery import DiscoveryStyle, module_classification
+from .heritage import declared_classes, emit_inherits
 from .imports import emit_imports, register_import_bindings
+from .runner import RunnerModel
 from .protocol import (
     ANALYZER_ID,
     ANALYZER_VERSION,
@@ -35,7 +30,10 @@ from .protocol import (
     module_name_from_path,
     sha256_hex,
 )
-from .routes import collect_routes
+from .routes import collect_routes, emit_routes
+from .scopes import ScopeTree, build_scopes
+from .teststyle import class_style as class_style_of
+from .teststyle import function_style
 
 
 class FileAnalyzer:
@@ -73,7 +71,11 @@ class FileAnalyzer:
         self.test_module = self.test_module_basis is not None
         # Test qualified name -> classification ("verified" | "heuristic").
         self.test_classification: Dict[str, str] = {}
+        # Collection state of the module itself (testrules.module_state), set on first use.
+        self.module_collect_state: Optional[str] = None
         self._prepared = False
+        # Lexical scopes of the file (scopes.py); None when they could not be built.
+        self.scopes: Optional[ScopeTree] = None
         # Callable owners: (ast node, kind, qn, class_qn)
         self.callables: List[Tuple[ast.stmt, str, str, Optional[str]]] = []
         self.depth_exceeded = False
@@ -86,6 +88,13 @@ class FileAnalyzer:
         self._render_bytes_left = MAX_RENDER_SOURCE_BYTES_PER_FILE
         # Call-walk depth of the call being resolved (0 outside the walk).
         self._walk_depth = 0
+
+    def module_function_node(self, name: str) -> Optional[ast.AST]:
+        """The last `def` statement that binds `name` at module level."""
+        if self.scopes is None:
+            return None
+        found = [b for b in self.scopes.root.bindings.get(name, []) if b.kind == "def"]
+        return max(found, key=lambda b: b.pos).node if found else None
 
     def file_ref(self) -> Dict[str, Any]:
         return {"kind": "File", "qualifiedName": self.path, "relativePath": self.path}
@@ -224,6 +233,13 @@ class FileAnalyzer:
             return
         self._prepared = True
         self.collector.add_file_node(self.path, self.source_hash)
+        try:
+            self.scopes = build_scopes(self.tree, self.module)
+        except (RecursionError, MemoryError):
+            self.scopes = None
+        self.collector.analyzers[self.path] = self
+        if self.scopes is not None:
+            self.collector.file_exports[self.path] = exports_of(self.scopes.root)
         register_import_bindings(self, self.tree.body)
         self.collector.file_origins[self.path] = self.import_origins
         self.declared_classes = declared_classes(self)
@@ -276,7 +292,7 @@ class FileAnalyzer:
             # Bounded once here (CPython has no identifier length limit); the
             # name tables below keep the raw name as the lookup key.
             qualified = bounded_name(f"{prefix}.{name}")
-            test_style = self._test_style(name, prefix, in_class, class_style)
+            test_style = function_style(self, statement, prefix, class_qn if in_class else None, class_style)
             # Cyclomatic complexity of the body (complexity.py); a def always has one.
             attributes: Dict[str, Any] = {"cyclomatic": cyclomatic(statement)}
             if test_style is not None:
@@ -335,7 +351,7 @@ class FileAnalyzer:
                 self.module_symbols[name] = ("Class", qualified)
             self.class_members.setdefault(qualified, {})
             class_ref = self.ref("Class", qualified)
-            style = self._class_style(statement, qualified, prefix, in_class, class_style)
+            style = class_style_of(self, statement, qualified, prefix, in_class, class_style)
             for child in statement.body:
                 self._declare(
                     child,
@@ -350,46 +366,6 @@ class FileAnalyzer:
 
         # Other statement bodies are skipped during declaration pass (L1-focused).
         return
-
-    def _test_style(
-        self,
-        name: str,
-        prefix: str,
-        in_class: bool,
-        class_style: Optional[DiscoveryStyle],
-    ) -> Optional[DiscoveryStyle]:
-        """Style of a `test*` definition: a module-level function of a test
-        module (pytest), or a method of a collected class; None otherwise."""
-        if not has_test_prefix(name):
-            return None
-        if in_class:
-            return class_style
-        if self.test_module_basis is not None and prefix == self.module:
-            return DiscoveryStyle(FRAMEWORK_PYTEST, self.test_module_basis)
-        return None
-
-    def _class_style(
-        self,
-        statement: ast.ClassDef,
-        qualified: str,
-        prefix: str,
-        in_class: bool,
-        parent_style: Optional[DiscoveryStyle],
-    ) -> Optional[DiscoveryStyle]:
-        """Whether the class is collected as a test class. unittest finds
-        module-level TestCase subclasses in any file; pytest collects `Test*`
-        classes of test modules, and nested ones only inside a collected class."""
-        if not in_class and prefix == self.module:
-            basis = testcase_basis(self, qualified)
-            if basis is not None:
-                return DiscoveryStyle(FRAMEWORK_UNITTEST, basis)
-        if not is_pytest_class(statement):
-            return None
-        if in_class and parent_style is not None:
-            return DiscoveryStyle(FRAMEWORK_PYTEST, parent_style.classification)
-        if not in_class and self.test_module_basis is not None and prefix == self.module:
-            return DiscoveryStyle(FRAMEWORK_PYTEST, self.test_module_basis)
-        return None
 
     def _collect_routes(self, function_node: ast.stmt, handler_qn: str, handler_kind: str) -> None:
         collect_routes(self, function_node, handler_qn, handler_kind)
@@ -454,6 +430,16 @@ def analyze_request(
             FileAnalyzer(relative_path, content, tree, collector, spine_depth_fn=spine_depth_fn)
         )
 
+    # The test runner of the request: which files a bare pytest run collects.
+    collector.runner = RunnerModel(
+        [entry["path"] for entry in files],
+        request.get("runnerConfig", []),
+        {a.path: a.tree for a in analyzers if a.path.rsplit("/", 1)[-1] == "conftest.py"},  # type: ignore[misc]
+    )
+    for analyzer in analyzers:
+        analyzer.test_module_basis = collector.runner.module_state(analyzer.path)
+        analyzer.test_module = analyzer.test_module_basis is not None
+
     # Pass 0: import tables and the class table of the whole request.
     for analyzer in analyzers:
         analyzer.prepare()
@@ -462,6 +448,9 @@ def analyze_request(
     # + ROUTES_TO) and global symbol registration.
     for analyzer in analyzers:
         analyzer.analyze()
+
+    # Pass 1b: routes, once every container, include and handler is known.
+    emit_routes(collector)
 
     # Pass 2a: call (and TESTS) resolution after all module symbols are
     # registered. Pass 2b: IMPORTS/INHERITS. Emission order is the budget

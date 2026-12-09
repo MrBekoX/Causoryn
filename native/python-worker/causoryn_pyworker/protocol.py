@@ -114,8 +114,9 @@ UNSUPPORTED_CONSTRUCTS = [
     "module-level-calls (no caller)",
     "decorator-arg-non-literal-path",
     "function-level-imports (module-level import table only)",
-    "pytest-configuration-overrides (python_files / python_classes / python_functions "
-    "of pytest.ini or pyproject.toml are not read)",
+    "pytest-configuration-overrides (only python_files, python_classes, python_functions, testpaths, "
+    "norecursedirs and the --ignore, --ignore-glob and --import-mode words of addopts are read; "
+    "a configuration option that changes collection and is not read makes the tests heuristic)",
 ]
 
 

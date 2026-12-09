@@ -1,0 +1,23 @@
+{
+  "kind": "calls",
+  "rule": "A method wrapped by a decorator that returns a wrapper: `self.m()` calls the wrapper, which calls the method.",
+  "source": "Python 3.13 Language Reference 8.7 Function definitions: decorators evaluate to the object bound to the name (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions) | Python 3.13 Language Reference 8.7 Function definitions (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions) | Python 3.13 Library Reference functools.wraps / update_wrapper (https://docs.python.org/3.13/library/functools.html#functools.wraps)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.Service.go -> main.logged.wrapper",
+      "CALL main.drive -> main.Service.go",
+      "CALL main.logged.wrapper -> main.Service.step",
+      "CLASS main.Service noinit",
+      "RAN main.Service.go",
+      "RAN main.Service.step",
+      "RAN main.drive",
+      "RAN main.logged",
+      "RAN main.logged.wrapper",
+      "REACH main.Service.go -> main.Service.step",
+      "REACH main.drive -> main.Service.step",
+      "REACH main.drive -> main.logged.wrapper"
+    ]
+  },
+  "model": "outside"
+}

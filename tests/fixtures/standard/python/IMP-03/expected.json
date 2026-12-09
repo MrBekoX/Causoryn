@@ -1,0 +1,13 @@
+{
+  "kind": "imports",
+  "rule": "`from p import s` where s is a submodule that p's `__init__` does not define: the import system imports p.s.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 7.11 The import statement: 'from ... import' looks for an attribute first and tries a submodule only if it is missing (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5.4.2 Submodules: a submodule is bound as an attribute of its parent (https://docs.python.org/3.13/reference/import.html#submodules)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py imports . main",
+    "facts": [
+      "IMPORT main.py -> pkg/sub.py",
+      "IMPORT-PARENT main.py -> pkg/__init__.py"
+    ]
+  },
+  "model": "positive"
+}

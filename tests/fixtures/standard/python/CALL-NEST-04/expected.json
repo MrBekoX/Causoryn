@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "A call in a lambda body is made by whoever calls the lambda; a lambda created and called inside a function makes the call from that function's frame (nearest named function).",
+  "source": "Python 3.13 Language Reference 6.14 Lambdas (https://docs.python.org/3.13/reference/expressions.html#lambda)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.work",
+      "CALL main.work -> main.helper",
+      "RAN main.drive",
+      "RAN main.helper",
+      "RAN main.work",
+      "REACH main.drive -> main.helper"
+    ]
+  },
+  "model": "positive"
+}

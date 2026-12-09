@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "`@app.route(path)` without `methods` registers GET; Flask adds HEAD and OPTIONS by itself.",
+  "source": "Flask docs API: Flask.route / Flask.add_url_rule / Flask.get ... (https://flask.palletsprojects.com/en/stable/api/#flask.Flask.route); flask 3.1.3 source: flask/sansio/app.py App.add_url_rule (methods default ('GET',), provide_automatic_options) | werkzeug 3.1.9 source: werkzeug/routing/rules.py Rule.__init__ (HEAD is added when GET is present); Flask docs Flask.add_url_rule: 'OPTIONS is added automatically'",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET / -> main.index",
+      "ROUTE-AUTO HEAD / -> main.index",
+      "ROUTE-AUTO OPTIONS / -> main.index"
+    ]
+  },
+  "model": "positive"
+}

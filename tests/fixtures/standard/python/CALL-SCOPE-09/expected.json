@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "A lambda parameter shadows a module-level function of the same name inside the lambda body.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 6.14 Lambdas (https://docs.python.org/3.13/reference/expressions.html#lambda)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.apply -> main.one",
+      "CALL main.drive -> main.apply",
+      "RAN main.apply",
+      "RAN main.drive",
+      "RAN main.one",
+      "REACH main.drive -> main.one"
+    ]
+  },
+  "model": "outside"
+}

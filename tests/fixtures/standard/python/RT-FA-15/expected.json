@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "`app.mount(\"/sub\", sub_app)`: the sub-application's routes are served below the mount path.",
+  "source": "FastAPI docs 'Sub Applications - Mounts' (https://fastapi.tiangolo.com/advanced/sub-applications/); starlette 1.10.0 source: starlette/routing.py Mount",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /sub/status -> main.status"
+    ]
+  },
+  "model": "positive"
+}

@@ -1,0 +1,18 @@
+{
+  "kind": "calls",
+  "rule": "Calling a class creates an instance and runs `__init__` of the class (also when `__init__` is defined in a base class).",
+  "source": "Python 3.13 Language Reference 3.3.1 Basic customization: object.__new__ / object.__init__ (https://docs.python.org/3.13/reference/datamodel.html#object.__new__) | Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CLASS main.Base init",
+      "CLASS main.Child noinit",
+      "CLASS main.Plain noinit",
+      "CTOR main.run -> main.Child",
+      "RAN main.Base.__init__",
+      "RAN main.run",
+      "REACH main.run -> main.Base.__init__"
+    ]
+  },
+  "model": "positive"
+}

@@ -1,0 +1,12 @@
+{
+  "kind": "tests",
+  "rule": "A `Test*` class imported into a test module is collected there; the definition lives in the other module.",
+  "source": "pytest 9.2.0 docs: 'Conventions for Python test discovery' (https://docs.pytest.org/en/stable/explanation/goodpractices.html#conventions-for-python-test-discovery) | pytest 9.2.0 source: _pytest/python.py PyCollector.istestfunction / istestclass / collect, pytest_pycollect_makeitem, pytest_collect_directory / pytest_collect_file (pytest_ignore_collect), hasinit/hasnew",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_ROOT=. PYTHONPATH=tools python -m pytest --collect-only -q -p defs_plugin -p no:cacheprovider\ncd <fixture> && python tools/oracle_unittest.py . . test*.py\ncd <fixture> && python -m unittest discover -v -s . -p test*.py",
+    "facts": [
+      "TEST-DEF suites.TestShared.test_shared [pytest]"
+    ]
+  },
+  "model": "outside"
+}

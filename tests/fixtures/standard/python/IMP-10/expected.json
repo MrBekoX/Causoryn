@@ -1,0 +1,12 @@
+{
+  "kind": "imports",
+  "rule": "An import inside a function body runs when the function is called; it executes the module and binds a local name.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py imports . main",
+    "facts": [
+      "IMPORT main.py -> helpers.py"
+    ]
+  },
+  "model": "outside"
+}

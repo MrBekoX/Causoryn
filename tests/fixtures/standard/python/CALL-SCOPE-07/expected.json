@@ -1,0 +1,18 @@
+{
+  "kind": "calls",
+  "rule": "An `except ... as name` target is a local binding (and is deleted at the end of the clause); a call inside the clause goes to the exception object, not to a module-level function of the same name.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 8.4 The try statement (https://docs.python.org/3.13/reference/compound_stmts.html#the-try-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.use",
+      "CALL main.use -> main.Boom.__call__",
+      "CLASS main.Boom noinit",
+      "RAN main.Boom.__call__",
+      "RAN main.drive",
+      "RAN main.use",
+      "REACH main.drive -> main.Boom.__call__"
+    ]
+  },
+  "model": "outside"
+}

@@ -1,0 +1,13 @@
+{
+  "kind": "tests",
+  "rule": "A TestCase in a package directory (`tests/` with `__init__.py`) found by `unittest discover` from the root (module `tests.test_a`).",
+  "source": "Python 3.13 Library Reference unittest: 'Test Discovery' (https://docs.python.org/3.13/library/unittest.html#unittest-test-discovery) and TestLoader.getTestCaseNames / loadTestsFromModule (https://docs.python.org/3.13/library/unittest.html#unittest.TestLoader) | CPython 3.13 Lib/unittest/loader.py: TestLoader.loadTestsFromModule, getTestCaseNames, _find_tests, _match_path (testMethodPrefix = 'test', pattern 'test*.py')",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_ROOT=. PYTHONPATH=tools python -m pytest --collect-only -q -p defs_plugin -p no:cacheprovider\ncd <fixture> && python tools/oracle_unittest.py . . test*.py\ncd <fixture> && python -m unittest discover -v -s . -p test*.py",
+    "facts": [
+      "TEST-DEF tests.test_a.T.test_x [pytest]",
+      "TEST-DEF tests.test_a.T.test_x [unittest]"
+    ]
+  },
+  "model": "positive"
+}

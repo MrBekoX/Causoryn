@@ -1,0 +1,15 @@
+{
+  "kind": "tests",
+  "rule": "`unittest.skip`/`skipIf` decorators and `@unittest.expectedFailure` keep the method a test.",
+  "source": "Python 3.13 Library Reference unittest: 'Test Discovery' (https://docs.python.org/3.13/library/unittest.html#unittest-test-discovery) and TestLoader.getTestCaseNames / loadTestsFromModule (https://docs.python.org/3.13/library/unittest.html#unittest.TestLoader) | CPython 3.13 Lib/unittest/loader.py: TestLoader.loadTestsFromModule, getTestCaseNames, _find_tests, _match_path (testMethodPrefix = 'test', pattern 'test*.py')",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_ROOT=. PYTHONPATH=tools python -m pytest --collect-only -q -p defs_plugin -p no:cacheprovider\ncd <fixture> && python tools/oracle_unittest.py . . test*.py\ncd <fixture> && python -m unittest discover -v -s . -p test*.py",
+    "facts": [
+      "TEST-DEF test_a.T.test_skipped [pytest]",
+      "TEST-DEF test_a.T.test_skipped [unittest]",
+      "TEST-DEF test_a.T.test_xfail [pytest]",
+      "TEST-DEF test_a.T.test_xfail [unittest]"
+    ]
+  },
+  "model": "positive"
+}

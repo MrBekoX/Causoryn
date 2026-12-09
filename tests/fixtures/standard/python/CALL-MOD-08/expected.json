@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "A conditional def after an unconditional def of the same name overrides it when the condition holds (both defs have one qualified name, so the edge target is the same node either way).",
+  "source": "Python 3.13 Language Reference 8.1 The if statement (https://docs.python.org/3.13/reference/compound_stmts.html#the-if-statement) | Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.work",
+      "CALL main.work -> main.open_path",
+      "RAN main.drive",
+      "RAN main.open_path",
+      "RAN main.work",
+      "REACH main.drive -> main.open_path"
+    ]
+  },
+  "model": "positive"
+}

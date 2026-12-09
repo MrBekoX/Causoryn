@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "Starlette 1.10 routes are declared as `Route(path, endpoint, methods=...)` objects in `routes=[...]`; a route without `methods` answers GET (and HEAD).",
+  "source": "Starlette docs 'Routing' (https://www.starlette.io/routing/); starlette 1.10.0 source: starlette/routing.py Route.__init__ / Mount / Router",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET / -> main.homepage",
+      "ROUTE POST /submit -> main.submit",
+      "ROUTE-AUTO HEAD / -> main.homepage"
+    ]
+  },
+  "model": "outside"
+}

@@ -1,97 +1,54 @@
 # -*- coding: utf-8 -*-
-"""Framework route decorator L3 extraction (FastAPI/Flask-style decorators)."""
+"""Framework route decorators (FastAPI and Flask): Endpoint nodes and ROUTES_TO edges.
+
+Pass 1 records every decorator of the form `@carrier.verb(...)`; once all
+files are declared, `emit_routes` resolves the carrier to an application,
+router or blueprint of the request and applies the prefixes on the way up
+(routegraph.py). A route is emitted only when its whole path is proven;
+anything else produces a warning and no endpoint.
+"""
 
 from __future__ import annotations
 
 import ast
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional
 
+from .calls_util import dotted_chain
 from .protocol import (
     HTTP_VERB_DECORATORS,
     MAX_ROUTE_METHODS,
     ROUTE_NAMED_DECORATORS,
-    bounded_name,
     bounded_text,
     escape_lone_surrogates,
+)
+from .routeadd import emit_added_routes, emit_endpoints, method_names, registered_late
+from .routefactory import collect_factory_links
+from .routegraph import (
+    _graph,
+    collect_containers,
+    collect_links,
+    keyword,
+    paths_of,
+    resolve_container,
 )
 
 if TYPE_CHECKING:
     from .analyzer import FileAnalyzer
+    from .collector import RequestCollector
+
+_FASTAPI_VERBS = HTTP_VERB_DECORATORS
+_FLASK_VERBS = frozenset({"get", "post", "put", "patch", "delete"})
+_PATH_KEYWORD = {"fastapi": "path", "flask": "rule", "starlette": "path"}
 
 
-def collect_routes(
-    analyzer: FileAnalyzer,
-    function_node: ast.stmt,
-    handler_qn: str,
-    handler_kind: str,
-) -> None:
-    """Extracts Endpoint nodes and ROUTES_TO edges from literal route decorators."""
+def collect_routes(analyzer: FileAnalyzer, function_node: ast.stmt, handler_qn: str, handler_kind: str) -> None:
+    """Records the route decorators of a handler (Pass 1)."""
     for decorator in getattr(function_node, "decorator_list", []):
-        if not isinstance(decorator, ast.Call):
-            continue
-        func = decorator.func
-        if not isinstance(func, ast.Attribute):
-            # Bare decorator names (@get, @property, etc.) are not route carriers.
-            continue
-        if not isinstance(func.value, ast.Name):
-            # Non-simple carrier expressions (e.g. @routers['main'].get('/x'))
-            # emit an explicit warning instead of silently dropping routes.
-            if func.attr in HTTP_VERB_DECORATORS or func.attr in ROUTE_NAMED_DECORATORS:
-                analyzer.collector.add_warning(
-                    f"{analyzer.path}: decorator carrier '{analyzer.render(func)}' is not a simple name; "
-                    f"no endpoint was produced for {handler_qn}"
-                )
-            continue
-        carrier = func.value.id
-        attr = func.attr
-        verbs: List[str] = []
-        path: Optional[str] = None
-
-        if attr in HTTP_VERB_DECORATORS:
-            verbs = [attr.upper()]
-            path = literal_str(decorator, 0)
-        elif attr in ROUTE_NAMED_DECORATORS:
-            path = literal_str(decorator, 0)
-            verbs = methods_kwarg(decorator)
-        else:
-            continue
-
-        decorator_label = bounded_text(f"{carrier}.{attr}")
-        if path is None:
-            analyzer.collector.add_warning(
-                f"{analyzer.path}: the route path of decorator '{decorator_label}' is not a "
-                f"literal string; no endpoint was produced for {handler_qn}"
-            )
-            continue
-        # The literal path is copied into every Endpoint of the decorator:
-        # escape lone surrogates (they cannot be written as UTF-8) and bound it.
-        path = bounded_name(escape_lone_surrogates(path))
-        if len(verbs) > MAX_ROUTE_METHODS:
-            analyzer.collector.add_warning(
-                f"{analyzer.path}: the methods list of decorator '{decorator_label}' on "
-                f"{handler_qn} has {len(verbs)} distinct entries; only the first "
-                f"{MAX_ROUTE_METHODS} were used"
-            )
-            verbs = verbs[:MAX_ROUTE_METHODS]
-
-        for verb in verbs:
-            endpoint_qn = f"{verb} {path}"
-            analyzer.collector.add_node(
-                "Endpoint",
-                endpoint_qn,
-                analyzer.path,
-                attributes={"method": verb, "path": path},
-            )
-            analyzer.collector.add_route(
-                analyzer.ref("Endpoint", endpoint_qn),
-                analyzer.ref(handler_kind, handler_qn),
-                analyzer.evidence(
-                    "route-attribute",
-                    decorator,
-                    f"ROUTES_TO: {analyzer.render(decorator)} is bound to handler "
-                    f"{handler_qn} (verified).",
-                ),
-            )
+        if not (isinstance(decorator, ast.Call) and isinstance(decorator.func, ast.Attribute)):
+            continue  # bare decorator names (@property, @get) are not route carriers
+        attr = decorator.func.attr
+        if attr in HTTP_VERB_DECORATORS or attr in ROUTE_NAMED_DECORATORS:
+            _graph(analyzer.collector).candidates.append((analyzer, function_node, handler_qn, handler_kind, decorator))
 
 
 def literal_str(call: ast.Call, position: int) -> Optional[str]:
@@ -102,19 +59,104 @@ def literal_str(call: ast.Call, position: int) -> Optional[str]:
     return None
 
 
-def methods_kwarg(call: ast.Call) -> List[str]:
-    """Distinct methods of a `methods=[...]` list, in source order (each one
-    escaped and bounded like the path)."""
-    for keyword in call.keywords:
-        if keyword.arg == "methods" and isinstance(keyword.value, ast.List):
-            verbs: List[str] = []
-            seen: set = set()
-            for element in keyword.value.elts:
-                if isinstance(element, ast.Constant) and isinstance(element.value, str):
-                    verb = bounded_text(escape_lone_surrogates(element.value.strip().upper()))
-                    if verb and verb not in seen:
-                        seen.add(verb)
-                        verbs.append(verb)
-            if verbs:
-                return verbs
-    return ["GET"]  # Flask default when methods is omitted.
+def _verbs(analyzer: FileAnalyzer, scope: Any, call: ast.Call, attr: str) -> Optional[List[str]]:
+    if attr not in ROUTE_NAMED_DECORATORS:
+        return [attr.upper()]
+    present, value = keyword(call, "methods")
+    if not present:
+        return ["GET"]  # FastAPI and Flask default
+    names = method_names(analyzer, scope, value)
+    if not names:
+        return None
+    verbs: List[str] = []
+    for name in names:
+        verb = bounded_text(escape_lone_surrogates(name.strip().upper()))
+        if verb and verb not in verbs:
+            verbs.append(verb)
+    return verbs or None
+
+
+def _direct_definition(outer: Any, function_node: ast.AST) -> bool:
+    """The handler is a `def` statement that sits directly in a module body."""
+    name = getattr(function_node, "name", "")
+    return outer is not None and outer.kind == "module" and any(
+        binding.node is function_node and binding.direct for binding in outer.bindings.get(name, [])
+    )
+
+
+def emit_routes(collector: RequestCollector) -> None:
+    """Pass 1b: Endpoint nodes and ROUTES_TO edges of the recorded decorators."""
+    graph = _graph(collector)
+    for analyzer in list(collector.analyzers.values()):
+        collect_containers(analyzer)
+    for analyzer in list(collector.analyzers.values()):
+        collect_links(analyzer)
+    collect_factory_links(collector)
+    for analyzer, function_node, handler_qn, handler_kind, decorator in graph.candidates:
+        _emit(analyzer, function_node, handler_qn, handler_kind, decorator)
+    emit_added_routes(collector)
+
+
+def _skip(analyzer: FileAnalyzer, label: str, handler_qn: str, reason: str) -> None:
+    if reason == "the route path is not a literal string":
+        message = f"{analyzer.path}: the route path of decorator '{label}' is not a literal string; no endpoint was produced for {handler_qn}"
+    else:
+        message = f"{analyzer.path}: decorator '{label}' on {handler_qn} gives no endpoint: {reason}"
+    analyzer.collector.add_warning(bounded_text(message))
+
+
+def _emit(analyzer: FileAnalyzer, function_node: ast.AST, handler_qn: str, handler_kind: str, decorator: ast.Call) -> None:
+    func = decorator.func
+    assert isinstance(func, ast.Attribute)
+    attr = func.attr
+    label = bounded_text(f"{analyzer.render(func.value)}.{attr}")
+    scopes = analyzer.scopes
+    own = scopes.scope_of(function_node) if scopes is not None else None
+    outer = own.parent if own is not None else None
+    container = resolve_container(analyzer, outer, func.value) if outer is not None else None
+    if container is None and dotted_chain(func.value) is None:
+        analyzer.collector.add_warning(
+            f"{analyzer.path}: decorator carrier '{analyzer.render(func)}' is not a simple name; "
+            f"no endpoint was produced for {handler_qn}"
+        )
+        return
+    if container is None:
+        _skip(analyzer, label, handler_qn, "the carrier is not proven to be a FastAPI, Starlette or Flask application, router or blueprint")
+        return
+    valid = {
+        "fastapi": _FASTAPI_VERBS | {"api_route"},
+        "flask": _FLASK_VERBS | {"route"},
+        "starlette": frozenset({"route"}),  # Starlette before 1.0
+    }[container.framework]
+    if attr not in valid:
+        _skip(analyzer, label, handler_qn, f"'{attr}' is not a route decorator of {container.framework}")
+        return
+    present, value = keyword(decorator, _PATH_KEYWORD[container.framework])
+    node = value if present else (decorator.args[0] if decorator.args else None)
+    if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        _skip(analyzer, label, handler_qn, "the route path is not a literal string")
+        return
+    verbs = _verbs(analyzer, outer, decorator, attr)
+    if verbs is None:
+        _skip(analyzer, label, handler_qn, "the methods are not a literal collection of strings")
+        return
+    if not container.local and not _direct_definition(outer, function_node):
+        _skip(analyzer, label, handler_qn, "the handler is not a plain definition of a module body")
+        return
+    line = getattr(function_node, "lineno", 0)
+    if container.framework != "flask" and registered_late(analyzer.collector, container.key, analyzer.path, line):
+        _skip(analyzer, label, handler_qn, "the router is included before the handler is declared")
+        return
+    paths, reason = paths_of(_graph(analyzer.collector), container.key, node.value)
+    paths = sorted({path for path in paths if path.startswith("/")})
+    if not paths:
+        _skip(analyzer, label, handler_qn, reason or "the full path does not start with '/'")
+        return
+    if len(verbs) > MAX_ROUTE_METHODS:
+        analyzer.collector.add_warning(
+            f"{analyzer.path}: the methods list of decorator '{label}' on {handler_qn} has "
+            f"{len(verbs)} distinct entries; only the first {MAX_ROUTE_METHODS} were used"
+        )
+        verbs = verbs[:MAX_ROUTE_METHODS]
+    handler = analyzer.ref(handler_kind, handler_qn)
+    emit_endpoints(analyzer, decorator, paths, [(verb, handler, handler_qn) for verb in verbs], analyzer.render(decorator))

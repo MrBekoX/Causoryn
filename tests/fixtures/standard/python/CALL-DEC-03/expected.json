@@ -1,0 +1,15 @@
+{
+  "kind": "calls",
+  "rule": "A decorator that returns a different function replaces the def: the original never runs.",
+  "source": "Python 3.13 Language Reference 8.7 Function definitions: decorators evaluate to the object bound to the name (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions) | Python 3.13 Language Reference 8.7 Function definitions (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.run -> main.disabled.noop",
+      "RAN main.disabled",
+      "RAN main.disabled.noop",
+      "RAN main.run"
+    ]
+  },
+  "model": "outside"
+}

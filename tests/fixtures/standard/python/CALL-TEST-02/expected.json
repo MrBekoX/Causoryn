@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "A test whose parameter has the name of a module-level function (a pytest fixture of that name, or any argument): the call goes to the parameter's value.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | pytest 9.2.0 docs: 'How to use fixtures' (https://docs.pytest.org/en/stable/how-to/fixtures.html)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> test_a.test_x",
+      "CALL test_a.test_x -> test_a.fake",
+      "RAN main.drive",
+      "RAN test_a.fake",
+      "RAN test_a.test_x",
+      "REACH main.drive -> test_a.fake"
+    ]
+  },
+  "model": "outside"
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "tests",
+  "rule": "`skip`, `skipif`, `xfail` marks and `parametrize` do not change collection: the function is a test (parametrized items share one definition).",
+  "source": "pytest 9.2.0 docs: 'How to parametrize fixtures and test functions' (https://docs.pytest.org/en/stable/how-to/parametrize.html), 'Skip and xfail' (https://docs.pytest.org/en/stable/how-to/skipping.html)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_ROOT=. PYTHONPATH=tools python -m pytest --collect-only -q -p defs_plugin -p no:cacheprovider\ncd <fixture> && python tools/oracle_unittest.py . . test*.py\ncd <fixture> && python -m unittest discover -v -s . -p test*.py",
+    "facts": [
+      "TEST-DEF test_a.test_param [pytest]",
+      "TEST-DEF test_a.test_skipped [pytest]",
+      "TEST-DEF test_a.test_stacked [pytest]",
+      "TEST-DEF test_a.test_xfail [pytest]"
+    ]
+  },
+  "model": "positive"
+}

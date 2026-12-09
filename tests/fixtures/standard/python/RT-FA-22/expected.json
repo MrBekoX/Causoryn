@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "An empty path on a router with a prefix is the prefix itself.",
+  "source": "fastapi 0.166.0 source: fastapi/routing.py APIRouter.include_router / APIRouter.add_api_route / APIRoute.__init__ (path = prefix + path)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /things -> main.things"
+    ]
+  },
+  "model": "positive"
+}

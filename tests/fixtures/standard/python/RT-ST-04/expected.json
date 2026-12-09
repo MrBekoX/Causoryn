@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "A class-based `HTTPEndpoint` registered with `Route`: each HTTP verb method of the class handles its method.",
+  "source": "Starlette docs 'Routing' (https://www.starlette.io/routing/); starlette 1.10.0 source: starlette/routing.py Route.__init__ / Mount / Router",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /users -> main.Users.get",
+      "ROUTE POST /users -> main.Users.post"
+    ]
+  },
+  "model": "outside"
+}

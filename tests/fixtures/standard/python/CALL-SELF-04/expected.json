@@ -1,0 +1,18 @@
+{
+  "kind": "calls",
+  "rule": "A later class-body assignment rebinds the member name: `self.m()` runs the assigned function, not the earlier def.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.Service.go -> main.fast_step",
+      "CALL main.drive -> main.Service.go",
+      "CLASS main.Service noinit",
+      "RAN main.Service.go",
+      "RAN main.drive",
+      "RAN main.fast_step",
+      "REACH main.drive -> main.fast_step"
+    ]
+  },
+  "model": "outside"
+}

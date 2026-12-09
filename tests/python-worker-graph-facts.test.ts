@@ -216,10 +216,18 @@ describe.skipIf(!pythonAvailable)("python worker graph facts (WP3-Python)", () =
         "tests.test_unittest_styles.FromImportCase.test_from_import",
         "tests.test_unittest_styles.AsyncCase.test_async",
         "tests.test_unittest_styles.ChainedCase.test_chained",
-        "lib.base_case.LibCase.test_from_library",
       ]) {
         expect(nodeOf(response, name, "Test")?.attributes, name).toEqual({ framework: "unittest", cyclomatic: 1 });
       }
+    });
+
+    it("unittest: a TestCase in a file that neither pytest nor unittest discovery reads is heuristic (table TST-UT-02, TST-UT-04)", () => {
+      // lib/base_case.py matches neither `test_*.py` / `*_test.py` nor `test*.py`.
+      expect(nodeOf(response, "lib.base_case.LibCase.test_from_library", "Test")?.attributes).toEqual({
+        framework: "unittest",
+        cyclomatic: 1,
+        classification: "heuristic",
+      });
     });
 
     it("unittest: an external *TestCase base is heuristic", () => {
@@ -675,22 +683,35 @@ describe.skipIf(!pythonAvailable)("python worker graph facts (WP3-Python)", () =
     });
 
     it("a 20-class TestCase chain is classified within the depth cap in either declaration order", () => {
-      const classes = Array.from({ length: 20 }, (_, index) => {
-        const base = index === 19 ? "unittest.TestCase" : `C${String(index + 1)}`;
-        return `class C${String(index)}(${base}):\n    def test_${String(index)}(self):\n        pass\n`;
-      });
-      const derivedFirst = analyze([{ path: "chain.py", content: `import unittest\n\n${classes.join("\n")}` }]);
-      const baseFirst = analyze([{ path: "chain.py", content: `import unittest\n\n${[...classes].reverse().join("\n")}` }]);
-      const names = (response: WorkerResponse): string[] =>
-        response.nodes
+      // A base class must be bound before the class statement that names it (a
+      // forward reference is a NameError), so the declaration order of the
+      // files is what varies: the lower half of the chain lives in a module
+      // that sorts before or after the module with the upper half.
+      const classes = (from: number, to: number): string[] =>
+        Array.from({ length: to - from + 1 }, (_, offset) => {
+          const index = to - offset;
+          const base = index === 19 ? "unittest.TestCase" : `C${String(index + 1)}`;
+          return `class C${String(index)}(${base}):\n    def test_${String(index)}(self):\n        pass\n`;
+        });
+      const upper = `import unittest\n\n${classes(10, 19).join("\n")}`;
+      const run = (upperPath: string, lowerPath: string): string[] => {
+        const upperModule = upperPath.replace(".py", "");
+        const lower = `from ${upperModule} import C10\n\n${classes(0, 9).join("\n")}`;
+        return analyze([
+          { path: upperPath, content: upper },
+          { path: lowerPath, content: lower },
+        ]).nodes
           .filter((node) => node.kind === "Test")
-          .map((node) => node.qualifiedName)
+          .map((node) => node.qualifiedName.replace(/^[a-z_]+\./, ""))
           .sort();
+      };
+      const upperFirst = run("a_upper.py", "z_lower.py");
+      const lowerFirst = run("z_upper.py", "a_lower.py");
       // C19 is the TestCase; C3..C19 are within 16 hops of it. C0..C2 are 17-19
       // hops away: past MAX_BASE_CHAIN_DEPTH in either order, never half-cached.
-      expect(names(derivedFirst)).toEqual(names(baseFirst));
+      expect(upperFirst).toEqual(lowerFirst);
       for (let index = 3; index <= 19; index += 1) {
-        expect(names(derivedFirst)).toContain(`chain.C${String(index)}.test_${String(index)}`);
+        expect(upperFirst).toContain(`C${String(index)}.test_${String(index)}`);
       }
     });
 

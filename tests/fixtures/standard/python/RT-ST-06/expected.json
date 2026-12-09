@@ -1,0 +1,15 @@
+{
+  "kind": "routes",
+  "rule": "A FastAPI application is a Starlette application: Starlette `Route`s added with `app.router.routes.append` / `app.add_route` next to decorated routes are routes of the table.",
+  "source": "Starlette docs 'Routing' (https://www.starlette.io/routing/); starlette 1.10.0 source: starlette/routing.py Route.__init__ / Mount / Router | fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /decorated -> main.decorated",
+      "ROUTE GET /raw -> main.raw",
+      "ROUTE-AUTO HEAD /raw -> main.raw"
+    ]
+  },
+  "model": "outside"
+}

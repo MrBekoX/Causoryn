@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "A module-level assignment after a def rebinds the name; a call made later goes to the new object, not to the def.",
+  "source": "Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names) | Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.dispatch -> main.fast_handler",
+      "CALL main.drive -> main.dispatch",
+      "RAN main.dispatch",
+      "RAN main.drive",
+      "RAN main.fast_handler",
+      "REACH main.drive -> main.fast_handler"
+    ]
+  },
+  "model": "outside"
+}

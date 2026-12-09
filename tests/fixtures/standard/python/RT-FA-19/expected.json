@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "A route function defined in a module-level `if` that holds is registered.",
+  "source": "fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /debug -> main.debug_route"
+    ]
+  },
+  "model": "outside"
+}

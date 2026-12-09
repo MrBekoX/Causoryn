@@ -1,0 +1,13 @@
+{
+  "kind": "imports",
+  "rule": "A dotted import of a file that exists only as a stub name: `import pkg.missing` fails with ModuleNotFoundError; the import of an existing sibling succeeds.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 8.4 The try statement (https://docs.python.org/3.13/reference/compound_stmts.html#the-try-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py imports . main",
+    "facts": [
+      "IMPORT main.py -> pkg/real.py",
+      "IMPORT-PARENT main.py -> pkg/__init__.py"
+    ]
+  },
+  "model": "positive"
+}

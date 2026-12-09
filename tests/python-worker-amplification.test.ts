@@ -191,6 +191,10 @@ describe.skipIf(!pythonAvailable)("python worker output amplification", () => {
     const longPath = `/${"p".repeat(20_000)}`;
     const verbs = [...Array.from({ length: 600 }, (_, i) => `"V${String(i)}"`), '"get"', '"GET"', '" post "'];
     const content = [
+      "from flask import Flask",
+      "",
+      "app = Flask(__name__)",
+      "",
       `@app.route("${longPath}", methods=[${verbs.join(", ")}])`,
       "def flood():",
       "    pass",
@@ -230,7 +234,12 @@ describe.skipIf(!pythonAvailable)("python worker output amplification", () => {
       {
         path: "surrogate.py",
         content: [
-          '@app.get("\\ud800")',
+          "from flask import Flask",
+          "",
+          "app = Flask(__name__)",
+          "",
+          // A Flask rule must start with a slash (table RT-FL-*; Flask raises ValueError otherwise).
+          '@app.get("/\\ud800")',
           "def lone():",
           "    pass",
           "",
@@ -251,9 +260,9 @@ describe.skipIf(!pythonAvailable)("python worker output amplification", () => {
     const response = JSON.parse(lines[0] ?? "{}") as WorkerResponse;
     expect(response.error).toBeUndefined();
     const endpoints = (response.nodes ?? []).filter((node) => node.kind === "Endpoint").map((node) => node.qualifiedName).sort();
-    expect(endpoints).toEqual(["GET \\ud800", "\\udfff /r"]);
-    expect((response.nodes ?? []).find((node) => node.qualifiedName === "GET \\ud800")?.attributes?.["path"]).toBe("\\ud800");
-    const lone = (response.edges ?? []).find((edge) => edge.kind === "ROUTES_TO" && edge.from.qualifiedName === "GET \\ud800");
+    expect(endpoints).toEqual(["GET /\\ud800", "\\udfff /r"]);
+    expect((response.nodes ?? []).find((node) => node.qualifiedName === "GET /\\ud800")?.attributes?.["path"]).toBe("/\\ud800");
+    const lone = (response.edges ?? []).find((edge) => edge.kind === "ROUTES_TO" && edge.from.qualifiedName === "GET /\\ud800");
     expect(lone?.to.qualifiedName).toBe("surrogate.lone");
     expect(
       (response.edges ?? []).some((edge) => edge.from.qualifiedName === "healthy.run" && edge.to.qualifiedName === "healthy.helper"),

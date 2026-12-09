@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "`app.add_route(path, endpoint, methods=...)` registers a route.",
+  "source": "Starlette docs 'Routing' (https://www.starlette.io/routing/); starlette 1.10.0 source: starlette/routing.py Route.__init__ / Mount / Router",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /ping -> main.ping",
+      "ROUTE-AUTO HEAD /ping -> main.ping"
+    ]
+  },
+  "model": "outside"
+}

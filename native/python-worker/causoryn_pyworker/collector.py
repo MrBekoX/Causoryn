@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 from .complexity import merge_cyclomatic_attribute
+from .runner import empty_runner
 from .protocol import (
     ANALYZER_ID,
     ANALYZER_VERSION,
@@ -46,6 +47,16 @@ class RequestCollector:
         # the TestCase proof of every class (built once, on first use).
         self.class_table: Dict[str, Any] = {}
         self.file_origins: Dict[str, Dict[str, str]] = {}
+        # relative path -> FileAnalyzer, and -> predicate of the names a star
+        # import of the module binds (bindings.exports_of).
+        self.analyzers: Dict[str, Any] = {}
+        self.file_exports: Dict[str, Any] = {}
+        self.class_graph: Optional[Any] = None
+        # The test runner model (runner.py); analyze_request replaces the empty one.
+        self.runner: Any = empty_runner()
+        # The route graph (routegraph.py), created by the first route decorator.
+        self.route_graph: Optional[Any] = None
+        self._path_set: Optional[set] = None
         self.testcase_table: Optional[Dict[str, str]] = None
         self._workspace_roots: Optional[set] = None
         self._namespace_packages: Optional[set] = None
@@ -118,6 +129,16 @@ class RequestCollector:
                 self.module_paths[module] = relative_path
             self._workspace_roots = None
             self._namespace_packages = None
+            self._path_set = None
+
+    def path_set(self) -> set:
+        """Relative paths of the importable module files of the request."""
+        if self._path_set is None:
+            self._path_set = set(self.module_paths.values())
+        return self._path_set
+
+    def has_node(self, kind: str, qualified_name: str, relative_path: str) -> bool:
+        return (kind, qualified_name, relative_path) in self._nodes
 
     def add_contains(
         self,

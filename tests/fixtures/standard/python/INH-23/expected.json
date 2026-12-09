@@ -1,0 +1,14 @@
+{
+  "kind": "inherits",
+  "rule": "A package `__init__` that rebinds the name of a submodule to a class (`from .base import Base as base`) makes `pkg.base` the class, not the module.",
+  "source": "Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions) | Python 3.13 HOWTO 'The Python 2.3 Method Resolution Order' (https://docs.python.org/3.13/howto/mro.html) and Language Reference 3.3.3.4 Resolving MRO entries / type.__mro__ (https://docs.python.org/3.13/reference/datamodel.html) | Python 3.13 Language Reference 5.4.2 Submodules: a submodule is bound as an attribute of its parent (https://docs.python.org/3.13/reference/import.html#submodules) | Python 3.13 Language Reference 7.11 The import statement: 'from ... import' looks for an attribute first and tries a submodule only if it is missing (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py inherits . main",
+    "facts": [
+      "INHERITS main.Child -> pkg.base.Base",
+      "MRO main.Child : main.Child pkg.base.Base",
+      "MRO pkg.base.Base : pkg.base.Base"
+    ]
+  },
+  "model": "positive"
+}

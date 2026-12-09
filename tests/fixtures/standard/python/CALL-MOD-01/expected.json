@@ -1,0 +1,23 @@
+{
+  "kind": "calls",
+  "rule": "A call of a module-level function or class by its bare name inside a function binds to the module-level definition of that name.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 8.7 Function definitions (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.Box.__init__ -> main.work",
+      "CALL main.work -> main.helper",
+      "CLASS main.Box init",
+      "CTOR main.drive -> main.Box",
+      "RAN main.Box.__init__",
+      "RAN main.drive",
+      "RAN main.helper",
+      "RAN main.work",
+      "REACH main.Box.__init__ -> main.helper",
+      "REACH main.drive -> main.Box.__init__",
+      "REACH main.drive -> main.helper",
+      "REACH main.drive -> main.work"
+    ]
+  },
+  "model": "positive"
+}

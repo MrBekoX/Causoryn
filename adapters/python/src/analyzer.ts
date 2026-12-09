@@ -40,6 +40,7 @@ import {
   nodeSpanWarnings,
   type NodeSpanSource,
 } from "./node-span.js";
+import { readRunnerConfig } from "./runner-config.js";
 import { runWorkerAnalyze, type WorkerRunOutcome } from "./worker-process.js";
 import {
   DEFAULT_PYTHON_COMMAND,
@@ -485,6 +486,10 @@ export async function analyzePythonWorkspace(
   );
 
   const options = resolveOptions(input.options);
+  const runnerConfig = await readRunnerConfig(
+    input.workspaceRoot,
+    entries.map((entry) => entry.relativePath),
+  );
   const request = {
     id: `analyze:${workspaceId}`,
     type: "analyze",
@@ -493,6 +498,7 @@ export async function analyzePythonWorkspace(
       path: entry.relativePath,
       content: entry.content,
     })),
+    runnerConfig: runnerConfig.request,
   };
 
   const outcome: WorkerRunOutcome = await runWorkerAnalyze({
@@ -524,7 +530,7 @@ export async function analyzePythonWorkspace(
         coverageRatio: mapped.coverageRatio,
         capabilities: mapped.capabilities,
         unsupportedConstructs: mapped.unsupportedConstructs,
-        warnings: [...mapped.workerWarnings, ...skipped],
+        warnings: [...mapped.workerWarnings, ...skipped, ...runnerConfig.warnings],
         diagnostics: mapped.diagnostics,
         nodes: mapped.nodes,
         edges: mapped.edges,

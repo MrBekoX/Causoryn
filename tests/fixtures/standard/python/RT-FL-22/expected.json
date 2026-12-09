@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "Blueprints factory: a function creates and returns a blueprint with the rules inside it (rules are registered when the factory runs).",
+  "source": "Flask docs 'Modular Applications with Blueprints' (https://flask.palletsprojects.com/en/stable/blueprints/); flask 3.1.3 source: flask/sansio/blueprints.py BlueprintSetupState.add_url_rule, Blueprint.register",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /admin/panel -> admin.make_admin.panel",
+      "ROUTE-AUTO HEAD /admin/panel -> admin.make_admin.panel",
+      "ROUTE-AUTO OPTIONS /admin/panel -> admin.make_admin.panel"
+    ]
+  },
+  "model": "outside"
+}

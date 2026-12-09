@@ -1,0 +1,17 @@
+{
+  "kind": "routes",
+  "rule": "A blueprint defined in another module and imported, registered with `url_prefix`.",
+  "source": "Flask docs 'Modular Applications with Blueprints' (https://flask.palletsprojects.com/en/stable/blueprints/); flask 3.1.3 source: flask/sansio/blueprints.py BlueprintSetupState.add_url_rule, Blueprint.register",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /users/ -> views.users.index",
+      "ROUTE GET /users/<int:user_id> -> views.users.show",
+      "ROUTE-AUTO HEAD /users/ -> views.users.index",
+      "ROUTE-AUTO HEAD /users/<int:user_id> -> views.users.show",
+      "ROUTE-AUTO OPTIONS /users/ -> views.users.index",
+      "ROUTE-AUTO OPTIONS /users/<int:user_id> -> views.users.show"
+    ]
+  },
+  "model": "positive"
+}

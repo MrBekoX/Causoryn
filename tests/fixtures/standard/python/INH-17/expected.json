@@ -1,0 +1,14 @@
+{
+  "kind": "inherits",
+  "rule": "`try: from fast import Base` / `except ImportError: class Base` : the base is the imported class when the import succeeds.",
+  "source": "Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions) | Python 3.13 HOWTO 'The Python 2.3 Method Resolution Order' (https://docs.python.org/3.13/howto/mro.html) and Language Reference 3.3.3.4 Resolving MRO entries / type.__mro__ (https://docs.python.org/3.13/reference/datamodel.html) | Python 3.13 Language Reference 8.4 The try statement (https://docs.python.org/3.13/reference/compound_stmts.html#the-try-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py inherits . main",
+    "facts": [
+      "INHERITS main.Child -> fast.Base",
+      "MRO fast.Base : fast.Base",
+      "MRO main.Child : main.Child fast.Base"
+    ]
+  },
+  "model": "outside"
+}

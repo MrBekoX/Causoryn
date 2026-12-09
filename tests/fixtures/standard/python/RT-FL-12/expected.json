@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "Nested blueprints (Flask >= 2.0): the child's rules get the parent's prefix and the child's.",
+  "source": "Flask docs 'Modular Applications with Blueprints' (https://flask.palletsprojects.com/en/stable/blueprints/); flask 3.1.3 source: flask/sansio/blueprints.py BlueprintSetupState.add_url_rule, Blueprint.register",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /parent/child/leaf -> main.leaf",
+      "ROUTE-AUTO HEAD /parent/child/leaf -> main.leaf",
+      "ROUTE-AUTO OPTIONS /parent/child/leaf -> main.leaf"
+    ]
+  },
+  "model": "positive"
+}

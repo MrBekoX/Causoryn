@@ -1,0 +1,15 @@
+{
+  "kind": "routes",
+  "rule": "`@app.api_route(path, methods=[...])` registers one route for the listed methods; without `methods` the route is GET.",
+  "source": "fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount | fastapi 0.166.0 source: fastapi/routing.py APIRouter.include_router / APIRouter.add_api_route / APIRoute.__init__ (path = prefix + path)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /default -> main.default_method",
+      "ROUTE GET /multi -> main.multi",
+      "ROUTE POST /multi -> main.multi"
+    ]
+  },
+  "model": "positive"
+}

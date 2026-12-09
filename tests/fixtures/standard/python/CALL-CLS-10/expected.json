@@ -1,0 +1,20 @@
+{
+  "kind": "calls",
+  "rule": "A class body is executed when the class statement runs; a call in the class body has no enclosing function. The `__init__` of an instance made inside a method runs from that method.",
+  "source": "Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.Holder.make",
+      "CLASS main.Config init",
+      "CLASS main.Holder noinit",
+      "CTOR main.Holder.make -> main.Config",
+      "RAN main.Config.__init__",
+      "RAN main.Holder.make",
+      "RAN main.drive",
+      "REACH main.Holder.make -> main.Config.__init__",
+      "REACH main.drive -> main.Config.__init__"
+    ]
+  },
+  "model": "positive"
+}

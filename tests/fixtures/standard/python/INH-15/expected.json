@@ -1,0 +1,16 @@
+{
+  "kind": "inherits",
+  "rule": "Cycle-free chain over modules: A(B), B(C) across files.",
+  "source": "Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions) | Python 3.13 HOWTO 'The Python 2.3 Method Resolution Order' (https://docs.python.org/3.13/howto/mro.html) and Language Reference 3.3.3.4 Resolving MRO entries / type.__mro__ (https://docs.python.org/3.13/reference/datamodel.html)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py inherits . main",
+    "facts": [
+      "INHERITS b.B -> c.C",
+      "INHERITS main.A -> b.B",
+      "MRO b.B : b.B c.C",
+      "MRO c.C : c.C",
+      "MRO main.A : main.A b.B c.C"
+    ]
+  },
+  "model": "positive"
+}

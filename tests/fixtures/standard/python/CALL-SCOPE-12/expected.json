@@ -1,0 +1,18 @@
+{
+  "kind": "calls",
+  "rule": "A method name is not a name in the scopes of its own body: a bare call inside the method binds to the module-level function.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.Worker.process -> main.process",
+      "CALL main.drive -> main.Worker.process",
+      "CLASS main.Worker noinit",
+      "RAN main.Worker.process",
+      "RAN main.drive",
+      "RAN main.process",
+      "REACH main.drive -> main.process"
+    ]
+  },
+  "model": "positive"
+}

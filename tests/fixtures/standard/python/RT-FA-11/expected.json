@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "A router defined in another module and imported (`from routers.items import router`), included with a prefix: the framework's path is the prefixed one.",
+  "source": "FastAPI docs 'Bigger Applications - Multiple Files' (https://fastapi.tiangolo.com/tutorial/bigger-applications/) | fastapi 0.166.0 source: fastapi/routing.py APIRouter.include_router / APIRouter.add_api_route / APIRoute.__init__ (path = prefix + path)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /api/items/ -> routers.items.read_items",
+      "ROUTE GET /api/items/{item_id} -> routers.items.read_item"
+    ]
+  },
+  "model": "positive"
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "Path parameters are kept as written: `{item_id}`, `{file_path:path}`.",
+  "source": "FastAPI docs 'Path Parameters' (https://fastapi.tiangolo.com/tutorial/path-params/) | fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /files/{file_path:path} -> main.read_file",
+      "ROUTE GET /items/{item_id} -> main.read_item"
+    ]
+  },
+  "model": "positive"
+}

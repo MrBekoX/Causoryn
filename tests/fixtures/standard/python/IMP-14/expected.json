@@ -1,0 +1,14 @@
+{
+  "kind": "imports",
+  "rule": "Import cycle: a imports b, b imports a; both statements are executed.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py imports . main",
+    "facts": [
+      "IMPORT a.py -> b.py",
+      "IMPORT b.py -> a.py",
+      "IMPORT main.py -> a.py"
+    ]
+  },
+  "model": "positive"
+}

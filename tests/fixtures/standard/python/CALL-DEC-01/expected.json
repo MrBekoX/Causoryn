@@ -1,0 +1,15 @@
+{
+  "kind": "calls",
+  "rule": "A decorator that registers and returns the same function leaves the name bound to the function: the call runs it directly.",
+  "source": "Python 3.13 Language Reference 8.7 Function definitions: decorators evaluate to the object bound to the name (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions) | Python 3.13 Language Reference 8.7 Function definitions (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.run -> main.task",
+      "RAN main.register",
+      "RAN main.run",
+      "RAN main.task"
+    ]
+  },
+  "model": "positive"
+}

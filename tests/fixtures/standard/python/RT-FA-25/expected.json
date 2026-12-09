@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "Routes declared on the app and on an included router with the same path and different methods are separate registrations.",
+  "source": "fastapi 0.166.0 source: fastapi/routing.py APIRouter.include_router / APIRouter.add_api_route / APIRoute.__init__ (path = prefix + path)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /same -> main.get_same",
+      "ROUTE POST /same -> main.post_same"
+    ]
+  },
+  "model": "positive"
+}

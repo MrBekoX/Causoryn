@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "`app.add_api_route(path, endpoint, methods=...)` registers a route without a decorator.",
+  "source": "fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount | fastapi 0.166.0 source: fastapi/routing.py APIRouter.include_router / APIRouter.add_api_route / APIRoute.__init__ (path = prefix + path)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /health -> main.health"
+    ]
+  },
+  "model": "positive"
+}

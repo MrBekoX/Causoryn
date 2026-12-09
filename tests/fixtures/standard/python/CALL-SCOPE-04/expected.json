@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "A function-level import binds a local name that shadows the module-level function of the same name.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.load",
+      "CALL main.load -> other.parse",
+      "RAN main.drive",
+      "RAN main.load",
+      "RAN other.parse",
+      "REACH main.drive -> other.parse"
+    ]
+  },
+  "model": "outside"
+}

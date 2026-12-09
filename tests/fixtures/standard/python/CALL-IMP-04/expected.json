@@ -1,0 +1,14 @@
+{
+  "kind": "calls",
+  "rule": "A name re-exported by a package `__init__` (`from .impl import f`) is the function defined in the submodule.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 5.8 Package Relative Imports (https://docs.python.org/3.13/reference/import.html#package-relative-imports)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.run -> pkg.impl.f",
+      "RAN main.run",
+      "RAN pkg.impl.f"
+    ]
+  },
+  "model": "outside"
+}

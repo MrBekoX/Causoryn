@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "Nested routers: a router included in another router, then in the app, accumulates every prefix on the way.",
+  "source": "fastapi 0.166.0 source: fastapi/routing.py APIRouter.include_router / APIRouter.add_api_route / APIRoute.__init__ (path = prefix + path) | FastAPI docs 'Bigger Applications - Multiple Files' (https://fastapi.tiangolo.com/tutorial/bigger-applications/)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /v1/parent/child/leaf -> main.leaf"
+    ]
+  },
+  "model": "positive"
+}
