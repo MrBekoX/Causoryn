@@ -124,8 +124,12 @@ const GIT_FIXTURE_ENV: NodeJS.ProcessEnv = {
   GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
 };
 
+// No automatic maintenance: newer git runs it detached after a commit, and its lock file in `.git/objects` would
+// race the tree digest of the read-only tests.
+const GIT_FIXTURE_CONFIG = ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+
 function git(root: string, args: readonly string[]): void {
-  execFileSync("git", ["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", "-C", root, ...args], {
+  execFileSync("git", [...GIT_FIXTURE_CONFIG, "-C", root, ...args], {
     shell: false,
     stdio: "ignore",
     env: GIT_FIXTURE_ENV,
