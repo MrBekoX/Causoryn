@@ -341,28 +341,37 @@ func classifyIdent(actx *analysisContext, fi *funcInfo, id *ast.Ident, kind stri
 }
 
 // funcDeclsTarget — the decision for a name that the top-level functions decls
-// of one package declare. A single declaration in a file that does not depend
-// on the build configuration, reached from such a file, is `verified`. Every
-// other case is `heuristic`: the declaring file or the calling file is gated
-// (go/build constraints are not evaluated), or several files declare the name
-// (only possible under build constraints), in which case every declaration is a
-// candidate and each one gets an edge.
+// of one package declare. The declarations whose file name suffix excludes the
+// calling file's (a `_windows.go` declaration for a `_linux.go` caller) are not
+// competitors. A single remaining declaration whose file's build-constraint terms
+// are a subset of the calling file's (gateset.go: it exists wherever the caller
+// exists; an ungated file has none) is `verified`. Every other case is
+// `heuristic`: the declaring file depends on a constraint the calling file does
+// not carry, or several files declare the name (only possible under build
+// constraints), in which case every declaration is a candidate and each one gets
+// an edge.
 func funcDeclsTarget(fi *funcInfo, decls []*funcInfo, kind, how string) *callTarget {
+	var competing []*funcInfo
+	for _, d := range decls {
+		if !gateExcludes(fi.file, d.file) {
+			competing = append(competing, d)
+		}
+	}
+	if len(competing) > 0 {
+		decls = competing
+	}
 	first := decls[0]
 	ref := func(d *funcInfo) NodeRef {
 		return NodeRef{Kind: funcKind(d), QualifiedName: d.qname, RelativePath: d.file.relativePath}
 	}
-	gatedBy := ""
-	switch {
-	case fi.file.gated != "":
-		gatedBy = fmt.Sprintf("the file '%s' depends on the build configuration (%s)", boundName(fi.file.relativePath), fi.file.gated)
-	case first.file.gated != "":
-		gatedBy = fmt.Sprintf("the declaring file '%s' depends on the build configuration (%s)", boundName(first.file.relativePath), first.file.gated)
-	}
-	if len(decls) == 1 && gatedBy == "" {
+	covered := gateCovers(fi.file, first.file)
+	if len(decls) == 1 && covered {
 		rationale := fmt.Sprintf("%s: %s → %s; %s (verified).", kind, fi.qname, first.qname, how)
 		if kind == "ROUTES_TO" {
 			rationale = fmt.Sprintf("ROUTES_TO: %s, verified).", how)
+		}
+		if len(first.file.gate.terms) > 0 {
+			rationale = rationale[:len(rationale)-len(" (verified).")] + "; the declaring file's build constraints are among the calling file's (verified)."
 		}
 		return &callTarget{ref: ref(first), resolution: ResolutionVerified, rationale: rationale}
 	}
@@ -371,7 +380,7 @@ func funcDeclsTarget(fi *funcInfo, decls []*funcInfo, kind, how string) *callTar
 	if len(decls) > 1 {
 		reason = fmt.Sprintf("the name '%s' is declared %d times in the package (files that depend on the build configuration); the build context that selects one is not known (heuristic).", boundName(first.name), len(decls))
 	} else {
-		reason = fmt.Sprintf("%s; the build context is not known (heuristic).", gatedBy)
+		reason = fmt.Sprintf("the declaring file '%s' depends on the build constraint %s that the calling file '%s' does not carry; the build context is not known (heuristic).", boundName(first.file.relativePath), gateWhy(fi.file, first.file), boundName(fi.file.relativePath))
 	}
 	target := &callTarget{
 		ref:        ref(first),

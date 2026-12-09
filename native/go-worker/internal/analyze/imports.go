@@ -306,15 +306,11 @@ func emitImportSpec(
 	}
 	for _, target := range out.targets {
 		resolution, ambiguity, ev, keys := out.resolution, out.ambiguity, evidence, evKeys
-		if resolution == ResolutionVerified && (f.gated != "" || target.gated != "") {
+		if resolution == ResolutionVerified && !gateCovers(f, target) {
 			// A file that depends on the build configuration is not proven to be
 			// part of the package (or to import it) in every configuration.
 			resolution = ResolutionHeuristic
-			gatedFile, why := target, "the imported file"
-			if f.gated != "" {
-				gatedFile, why = f, "the importing file"
-			}
-			reason := fmt.Sprintf("%s '%s' depends on the build configuration (%s); the build context is not known (heuristic).", why, boundName(gatedFile.relativePath), gatedFile.gated)
+			reason := fmt.Sprintf("the imported file '%s' depends on the build constraint %s that the importing file '%s' does not carry; the build context is not known (heuristic).", boundName(target.relativePath), gateWhy(f, target), boundName(f.relativePath))
 			ambiguity = &Ambiguity{Candidates: []string{boundName(target.relativePath)}, Reason: reason}
 			ev = []Evidence{{
 				Kind:            EvidenceKindAstSpan,

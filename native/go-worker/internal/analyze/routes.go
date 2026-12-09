@@ -40,6 +40,10 @@ type routeMatch struct {
 	// readable: no Endpoint is emitted.
 	unplaced bool
 	why      string
+	// gate — a build constraint on the registration file, on the file of the router
+	// it uses or on a helper call site that leads to it: the route exists only in some
+	// configurations, so its ROUTES_TO is at most `heuristic` (protocol: Routes and gates).
+	gate string
 }
 
 // analysisContext — tek Analyze koşumunun paylaşılan indeksleri ve
@@ -61,6 +65,10 @@ type analysisContext struct {
 	// Mount/Handle/Handler/StripPrefix call: a chi or gorilla router that such a
 	// function creates may be mounted under a prefix that the worker does not follow.
 	mountedNames map[string]bool
+	// pkgRouters — the package-level router variables (pkg_routers.go).
+	pkgRouters *pkgRouterIndex
+	// helpers — the functions that take a router group (route_helpers.go).
+	helpers *helperIndex
 	// Candidate lists and package matches are computed once per key instead
 	// of once per call (lazily allocated; see analyze.go).
 	methodCandidates map[string]candidateList
@@ -129,9 +137,12 @@ func (e *routeEnv) matchRoute(call *ast.CallExpr) *routeMatch {
 	if info.fw == fwGin {
 		handler = call.Args[len(call.Args)-1] // the chain's last function is the route's handler
 	}
-	match := &routeMatch{verbs: []string{verb}, handler: handler}
+	match := &routeMatch{verbs: []string{verb}, handler: handler, gate: firstGate(info.gate, e.fi.file)}
 	if !info.known {
 		match.unplaced, match.why = true, "the path prefix of the group or router is not read"
+		if info.why != "" {
+			match.why += ": " + info.why
+		}
 		return match
 	}
 	match.path = joinPrefix(info.fw, info.prefix, lit)
@@ -223,6 +234,10 @@ func handleRouteVerb(ctx *analysisContext, fi *funcInfo, match *routeMatch, verb
 		return
 	}
 
+	if match.gate != "" && target.resolution == ResolutionVerified {
+		target = gatedRouteTarget(target, match.gate)
+	}
+
 	resolutionText := map[string]string{
 		ResolutionVerified:   "verified",
 		ResolutionHeuristic:  "heuristic",
@@ -248,6 +263,16 @@ func handleRouteVerb(ctx *analysisContext, fi *funcInfo, match *routeMatch, verb
 			Ambiguity: target.ambiguity,
 		})
 	}
+}
+
+// gatedRouteTarget — the handler edge of a route that exists only under a build
+// constraint: `heuristic`, with the gate as the ambiguity reason. The Endpoint is kept.
+func gatedRouteTarget(target *callTarget, gate string) *callTarget {
+	reason := gate + "; whether the route is registered depends on the build context, which is not known (heuristic)."
+	capped := *target
+	capped.resolution = ResolutionHeuristic
+	capped.ambiguity = &Ambiguity{Candidates: []string{target.ref.QualifiedName}, Reason: reason}
+	return &capped
 }
 
 // classifyHandler — route handler ifadesi için resolution tablosu

@@ -48,6 +48,7 @@ type goModRoot struct {
 	modulePath string
 	rootDir    string
 	replaces   []replaceDirective
+	goMinor    int // minor version of the `go` line (1.N); 0 when absent
 }
 
 // replaceDirective — one `replace old [version] => new [version]` of a go.mod.
@@ -143,6 +144,7 @@ func parseModuleFiles(moduleFiles []ModuleFile) []goModRoot {
 			modulePath: modPath,
 			rootDir:    pkgDirOf(mf.RelativePath),
 			replaces:   parseGoModReplaces(mf.Content),
+			goMinor:    parseGoModGoMinor(mf.Content),
 		})
 	}
 	// Uzun modül yolu öneki önce gelir (iç içe go.mod modülleri için deterministik).
@@ -156,6 +158,30 @@ func parseModuleFiles(moduleFiles []ModuleFile) []goModRoot {
 		return roots[i].rootDir < roots[j].rootDir
 	})
 	return roots
+}
+
+// parseGoModGoMinor — N of the `go 1.N[.P]` directive of a go.mod (0 when there is none).
+func parseGoModGoMinor(content string) int {
+	for _, rawLine := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		fields := strings.Fields(stripLineCommentOutsideQuotes(rawLine))
+		if len(fields) != 2 || fields[0] != "go" {
+			continue
+		}
+		rest, ok := strings.CutPrefix(fields[1], "1.")
+		if !ok {
+			return 0
+		}
+		digits := 0
+		for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+			digits++
+		}
+		minor, err := strconv.Atoi(rest[:digits])
+		if err != nil || digits == 0 {
+			return 0
+		}
+		return minor
+	}
+	return 0
 }
 
 // isCanonicalImportPath — a non-empty import path with no leading or trailing

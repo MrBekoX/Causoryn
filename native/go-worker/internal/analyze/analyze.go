@@ -97,7 +97,9 @@ func AnalyzeWithModules(files []SourceFile, moduleFiles []ModuleFile, maxNodes i
 		addWarning:           gb.addWarning,
 		declSpan:             gb.declSpan,
 		mountedNames:         collectMountedNames(ws.funcs),
+		pkgRouters:           buildPkgRouters(ws.fileCtxs),
 	}
+	actx.helpers = buildHelpers(actx, ws.funcs, ws.fileCtxs)
 	// Phase order is a priority order: the shared response budget is spent by
 	// the body edges (CALLS / ROUTES_TO / TESTS) first, then by the file-level
 	// IMPORTS and INHERITS edges. A budget cut therefore removes the later,
@@ -144,14 +146,15 @@ func extractBodyEdges(
 			continue
 		}
 		calls := collectCallExprs(fi.decl.Body)
-		var routes *routeEnv
+		// One environment per call site of a router-group helper, otherwise one.
+		var envs []*routeEnv
 		if len(calls) > 0 {
-			routes = newRouteEnv(actx, fi)
+			envs = actx.helpers.envsOf(actx, fi)
 		}
 		matches := make([]*routeMatch, len(calls))
 		spans := make([]spanKey, 0, len(calls))
 		for i, call := range calls {
-			matches[i] = routes.matchRoute(call)
+			matches[i] = envs[0].matchRoute(call)
 			if key, ok := quotedTextSpan(actx.fset, fi.file.content, call, matches[i]); ok {
 				spans = append(spans, key)
 			}
@@ -163,6 +166,11 @@ func extractBodyEdges(
 			}
 			if matches[i] != nil {
 				handleRoute(actx, fi, matches[i], call)
+				for _, env := range envs[1:] {
+					if again := env.matchRoute(call); again != nil {
+						handleRoute(actx, fi, again, call)
+					}
+				}
 				continue
 			}
 			resolveAndAddCallEdge(actx, fi, call)

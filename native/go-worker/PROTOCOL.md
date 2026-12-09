@@ -259,6 +259,23 @@ file and the result becomes `partial`.
   build constraints) is ambiguous: every declaration is a candidate. A package name that only
   gated files declare does not make a directory ambiguous when an ungated file declares another
   one (a `//go:build ignore` `package main` next to a library).
+- **Gate sets (`gateset.go`).** `G(file)` is the set of normalised build-constraint *terms* of a
+  file: the top-level `&&` operands of its `//go:build` expression (or, without one, of every
+  `// +build` line, read exactly as `go/build` `parseFileHeader` does: a `+build` line counts
+  only inside the header that ends at a blank line), each other sub-expression being one term
+  compared as text (`linux || darwin` and `darwin || linux` differ); the GOOS and GOARCH of the
+  `_GOOS`, `_GOARCH`, `_GOOS_GOARCH` file name suffix, spelled as the tag (`linux`, `amd64`); and
+  `cgo` for a file that imports `"C"`. An ungated file has the empty set. A fact from a source
+  file S to a declaration in a file T keeps its resolution when `G(T)` is a subset of `G(S)`
+  (T exists wherever S exists); otherwise it is capped as above. Terms are never evaluated.
+  Two exact narrowings, both from the official source: (1) file name suffixes are exclusive: a
+  candidate declaration whose GOOS suffix differs from the caller's (or GOARCH suffix differs)
+  never builds together with it and is no competitor, except the pairs `matchTag` maps
+  (`android`/`linux`, `illumos`/`solaris`, `ios`/`darwin`); `unix` is a tag, not a suffix;
+  (2) when the governing go.mod has a `go` line 1.21 or later, a `go1.N` term with `N` at most
+  that minor version is always true (the toolchain is at least the `go` line) and is dropped from
+  the set; below 1.21, above the line, or negated (`!go1.N`) it stays a term. Tests do not use
+  gate sets: a test in a gated file stays a Function node (Test / TESTS below).
 
 ### Resolution rules — honesty table
 
@@ -304,11 +321,14 @@ its resolver limit) every name of that file counts as locally bound, so its call
 `verified`.
 
 **Gated files.** `verified` (rows 1 and 4, handler and embedding targets) requires a single
-declaration in a file that is not gated (see Package identity) reached from a file that is not
-gated. Otherwise the fact is `heuristic` with an ambiguity whose reason names the build
-configuration, and a name declared in several files of the package gets one `heuristic` edge per
-declaration, each listing every candidate. A package-qualified call (row 4) into a directory
-that holds several packages of which only gated files define `F` follows the same rule.
+declaration (after the declarations that the caller's file name suffix excludes are removed)
+whose gate set is a subset of the gate set of the calling file (see Gate sets in Package
+identity): a call inside a gated file to a function of the same file, of an ungated file or of
+a file with the same or fewer terms stays `verified`; a call from an ungated file to a function
+that exists only in gated files, or to a file with a term the caller lacks, is `heuristic` with
+an ambiguity whose reason names the term. A name declared in several files of the package that
+remain competitors gets one `heuristic` edge per declaration, each listing every candidate. A
+package-qualified call (row 4) follows the same rule against the files of the imported package.
 
 ### Cyclomatic complexity (`attributes.cyclomatic`)
 
@@ -377,9 +397,13 @@ pseudo-package and is skipped):
 
 Standard-library and third-party paths cannot be `verified` because the worker cannot prove the
 package exists (the TypeScript adapter can, through the TypeChecker). `//go:build` lines and
-GOOS/GOARCH file-name suffixes are not evaluated; they only mark a file as gated, so every
-non-test file of a directory counts and an import whose target files are all gated is at most
-`heuristic` (`build-constraints` in `unsupportedConstructs`). The directory an import resolves to
+GOOS/GOARCH file-name suffixes are not evaluated; they only form the gate set of a file, so
+every non-test file of a directory counts. One IMPORTS edge goes to each file of the imported
+package, and it keeps its resolution when the gate set of the imported file is a subset of the
+gate set of the importing file (an import in a gated file of a package that has ungated files is
+`verified` for those files); an edge to a file with another term, and an import whose target
+files are all gated from an ungated file, is at most `heuristic` (`build-constraints` in
+`unsupportedConstructs`). The directory an import resolves to
 follows the `replace` rules above. Edges with the same (kind, from, to) merge as
 usual. A directory that holds its own go.mod belongs to that module: the outer module path does
 not reach into it. A spec repeated on the same lines (same path) is processed once.
@@ -396,7 +420,7 @@ elements are not embeddings and are skipped):
 
 | Embedded type | resolution | Target |
 |---|---|---|
-| Bare name declared in the same directory and package (one declaration, ungated files; a gated file or several declarations make it `heuristic` with every candidate) | `verified` | the Class/Interface/Type node |
+| Bare name declared in the same directory and package (one declaration whose gate set is a subset of the embedding file's; another gate term or several competing declarations make it `heuristic` with every candidate) | `verified` | the Class/Interface/Type node |
 | `pkg.T` where the import maps through go.mod to a directory with exactly one package declaring `T` | `verified` | that node |
 | Same, directory holds several packages and one declares `T` | `heuristic` + ambiguity | that node |
 | `pkg.T` through the go.mod-less suffix/name match, one package declares `T` | `heuristic` + ambiguity | that node |
@@ -428,8 +452,9 @@ receiver that is not proven (an HTTP client, a path-keyed store, an in-house obj
 `echo/v4`, `chi/v5` import paths bind `echo`, `chi`), or `http.HandleFunc`/`http.Handle` and
 `http.DefaultServeMux` (the default mux); chi `Group`/`With` keep the router and its prefix; (2) a group, sub-router or closure parameter derived from such a value with a
 literal prefix (below); (3) a function parameter declared as the framework's root router
-(`*gin.Engine`, `*echo.Echo`, `*http.ServeMux`). A variable that is assigned more than once, or
-whose address is taken, is not proven. A constructor name that is bound locally, or a package
+(`*gin.Engine`, `*echo.Echo`, `*http.ServeMux`); (4) a package-level variable (below); (5) the
+group parameter of a helper function that every call site fills with a read prefix (below). A
+local variable that is assigned more than once, or whose address is taken, is not proven. A constructor name that is bound locally, or a package
 whose import path is not the framework's, proves nothing.
 
 **Path rules.** Prefixes are joined by the rule of the framework: gin `RouterGroup.Group`
@@ -448,12 +473,60 @@ selector or other expression → the CALLS table above; a func literal (inline a
 → the Endpoint is KEPT, no `ROUTES_TO` is produced, and a warning is added
 (`inline-anonymous-route-handlers`).
 
+**Package-level router variable (`pkg_routers.go`).** `var router = gin.Default()` (a proven
+constructor read through the imports of its file, or a group of another proven package variable)
+is the router of every registration whose identifier resolves to it: a local, parameter or result
+of the same name hides it (go/parser scopes), and the registration may sit in any file of the
+package. It is proven only when it is declared once in the package, no assignment to the name
+exists in the package (`name = ...`, `name++`, `for name = range`, `&name`, an assignment in any
+closure; an exported name is also not assigned through any selector `x.Name = ...` of the
+analysed set). A declaring file with a non-empty gate set caps the route (Routes and gates below). A chi or
+gorilla variable is also not placed when the name is used other than as a selector receiver, the
+handler argument of `ListenAndServe`/`Serve`, or the result of a function that no `Mount`/`Handle`/
+`Handler`/`StripPrefix` call takes (it may be mounted under a prefix that is not read). Prefixes,
+groups and mounts join as for a local router. A variable that fails a condition is not proven:
+its registrations are ordinary calls and yield no Endpoint.
+
+**Router group passed to a helper (`route_helpers.go`).** The registrations in
+`func registerUsers(g *gin.RouterGroup) { g.GET("/users", list) }` are placed once per call site,
+with the prefix of the argument at that call site (`registerUsers(r.Group("/api"))` gives
+`GET /api/users`; a root router argument gives the empty prefix). The helper qualifies when: it
+is a top-level function (not a method) with exactly one parameter whose type is a group or
+router type whose prefix the type does not give (`*gin.RouterGroup`, `gin.IRouter`,
+`gin.IRoutes`, `*echo.Group`, `chi.Router`, `*chi.Mux`, `*mux.Router`), read through its file's
+imports; the parameter is never assigned or address-taken and is used only as a selector receiver
+in the helper body itself (not inside a nested function literal), or as the argument of another
+helper of this form; the function is never used as a value anywhere in the analysed set (not
+assigned, passed, stored, instantiated, nor called from a package-level initialiser); it has at
+least one call site, each resolved `verified` to it (the same package, or another package of the
+module through a go.mod import); the argument at every call site is a router or group of the
+same framework with a read full prefix (rules of a local router, evaluated in the calling
+function); and no helper calls itself, directly or through other helpers. A call site inside
+another helper is read once for each call site of that helper; the chain may nest **3 helper
+levels** (`maxHelperDepth`), a deeper chain is capped. If any condition fails for any call site,
+every registration of the helper is capped (the warning names the reason: no call site, used as
+a value, parameter assigned or stored, unreadable prefix at a call site, recursion, chain too
+deep, a call site in a `_test.go` file). A call site, or the helper file, with a non-empty gate set
+caps that call site's route (Routes and gates below). One Endpoint (and its `ROUTES_TO`) is
+emitted per call site.
+
+**Routes and gates.** The subset rule of Gate sets applies to `CALLS`, `IMPORTS`, `INHERITS`
+and embedding only. A route exists only when the registration is compiled, so a `ROUTES_TO` is
+at most `heuristic` (the Endpoint node is kept; the ambiguity reason names the file and its
+build constraints, and says that whether the route is registered depends on the build context)
+when the gate set (after the `go1.N` narrowing) is non-empty for any of: the file of the
+registration call; the file that declares the router or group variable it uses, a package-level
+variable included (a group derived from a gated router keeps the cap); or a call site on the
+chain of helpers that leads to the registration (judged per call site: another call site of the
+same helper in an ungated file keeps its `verified` route). A handler that itself sits behind a
+gate follows the `CALLS` table (resolution of the handler identifier) on top of this cap.
+
 **Capped registrations (no Endpoint, one warning).** A registration on a proven router whose
 full path cannot be read emits no Endpoint, only the warning `route registration '<call>'
 (<file>:<line>) is on a router whose full path cannot be proven (<reason>); no Endpoint is
 emitted`. Reasons: the prefix of a group or router is not a literal, or is reassigned; the
-router is a parameter of a helper that is not a root type (a group, `chi.Router`,
-`gin.IRouter`), so every call site may apply another prefix; a chi or gorilla router is created in
+router is a parameter of a helper that does not meet the conditions above (a group, `chi.Router`,
+`gin.IRouter`: no call site, used as a value, an unreadable argument prefix, recursion, ...); a chi or gorilla router is created in
 a function whose result is passed to `Mount`/`Handle`/`Handler`/`StripPrefix` (it may be mounted
 under a prefix the worker does not follow); the route value is used in a way that is not read.
 
@@ -463,8 +536,8 @@ under a prefix the worker does not follow); the route value is used in a way tha
 `inline-anonymous-route-handlers`, `builtin-function-calls`, `closure-call-attribution` (calls
 inside a func literal are attributed to the enclosing named function),
 `interface-satisfaction` (no `IMPLEMENTS`), `build-constraints` (`//go:build` lines, GOOS/GOARCH
-file-name suffixes and cgo are not evaluated: they mark a file as gated, and facts from or to a
-gated file are at most `heuristic`, see Package identity). Local shadowing is read from the file's
+file-name suffixes and cgo are not evaluated: they form the gate set of a file, and a fact whose
+target has a gate term that its source file lacks is at most `heuristic`, see Package identity). Local shadowing is read from the file's
 own scopes; types are not (`semantic-type-resolution`): a receiver of unknown type is still
 matched by the method-name rules.
 

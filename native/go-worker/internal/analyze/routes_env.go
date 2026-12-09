@@ -43,6 +43,11 @@ type routerInfo struct {
 	fw     string
 	prefix string
 	known  bool
+	why    string // why the prefix is not read (a router parameter of a helper that is not read)
+	// gate — the first file on the way to this router (the file that declares the
+	// package variable, a call site of a helper) that depends on the build
+	// configuration: "" when there is none. A route on it is at most `heuristic`.
+	gate string
 }
 
 // routeEnv — the router values of one function body.
@@ -140,7 +145,10 @@ func (e *routeEnv) eval(expr ast.Expr) *routerInfo {
 	case *ast.ParenExpr:
 		return e.eval(v.X)
 	case *ast.Ident:
-		if v.Obj == nil || !e.fi.file.boundLocally(v) || e.tainted[v.Obj] {
+		if !e.fi.file.boundLocally(v) {
+			return e.actx.pkgRouter(e.fi.file, v.Name) // not hidden by a local declaration: a package-level variable
+		}
+		if v.Obj == nil || e.tainted[v.Obj] {
 			return nil
 		}
 		return e.objs[v.Obj]
@@ -182,9 +190,9 @@ func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
 		}
 		lit, isLit := firstArgLiteral(inner)
 		if !isLit || !base.known {
-			return &routerInfo{fw: fwGorilla}
+			return &routerInfo{fw: fwGorilla, gate: base.gate}
 		}
-		return &routerInfo{fw: fwGorilla, prefix: joinPrefix(fwGorilla, base.prefix, lit), known: true}
+		return &routerInfo{fw: fwGorilla, prefix: joinPrefix(fwGorilla, base.prefix, lit), known: true, gate: base.gate}
 	}
 	base := e.eval(sel.X)
 	if base == nil {
@@ -194,9 +202,9 @@ func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
 	case (base.fw == fwGin || base.fw == fwEcho) && sel.Sel.Name == "Group":
 		lit, isLit := firstArgLiteral(call)
 		if !isLit || !base.known {
-			return &routerInfo{fw: base.fw}
+			return &routerInfo{fw: base.fw, gate: base.gate}
 		}
-		return &routerInfo{fw: base.fw, prefix: joinPrefix(base.fw, base.prefix, lit), known: true}
+		return &routerInfo{fw: base.fw, prefix: joinPrefix(base.fw, base.prefix, lit), known: true, gate: base.gate}
 	case base.fw == fwChi && (sel.Sel.Name == "Group" || sel.Sel.Name == "With"):
 		return base // an inline router: the prefix does not change
 	}
@@ -225,12 +233,14 @@ func (e *routeEnv) constructor(fw, name string) *routerInfo {
 	return nil
 }
 
-// newRouteEnv — two passes over the body. The first records the parents of
+// newRouteEnv — binding is the router that the parameter of a helper function
+// (route_helpers.go) receives at one call site; nil reads every parameter by its type.
+// Two passes over the body. The first records the parents of
 // the calls (a gorilla chain), the variables that are reassigned or address-taken
 // and the local routers that a Mount call mounts. The second binds the router
 // values in source order (a closure parameter is bound when its call is visited,
 // before the closure body).
-func newRouteEnv(actx *analysisContext, fi *funcInfo) *routeEnv {
+func newRouteEnv(actx *analysisContext, fi *funcInfo, binding *routerInfo) *routeEnv {
 	env := &routeEnv{
 		actx:    actx,
 		fi:      fi,
@@ -239,13 +249,20 @@ func newRouteEnv(actx *analysisContext, fi *funcInfo) *routeEnv {
 		mounts:  map[*ast.Object][]mount{},
 		parents: map[ast.Node]ast.Node{},
 	}
+	helper := actx.helpers.of(fi)
 	if params := fi.decl.Type.Params; params != nil {
 		for _, field := range params.List {
 			info := env.typeRouter(field.Type)
 			for _, name := range field.Names {
-				if info != nil && name.Obj != nil {
-					env.objs[name.Obj] = info
+				if info == nil || name.Obj == nil {
+					continue
 				}
+				if binding != nil && helper != nil && name.Obj == helper.param {
+					copied := *binding // the router passed at one call site of the helper
+					env.objs[name.Obj] = &copied
+					continue
+				}
+				env.objs[name.Obj] = info
 			}
 		}
 	}
@@ -326,6 +343,9 @@ func (e *routeEnv) bind(obj *ast.Object, expr ast.Expr) {
 		copied.known = false
 		if len(mounts) == 1 {
 			if recv := e.eval(mounts[0].recv); recv != nil && recv.known && recv.fw == copied.fw {
+				if copied.gate == "" {
+					copied.gate = recv.gate
+				}
 				if pattern, isLit := literalString(mounts[0].pattern); isLit {
 					copied.prefix, copied.known = joinPrefix(copied.fw, recv.prefix, pattern), true
 				}
@@ -362,7 +382,7 @@ func (e *routeEnv) bindClosure(call *ast.CallExpr) {
 			pattern, isLit = literalString(call.Args[0])
 		}
 		if !isLit || !base.known {
-			info = routerInfo{fw: fwChi}
+			info = routerInfo{fw: fwChi, gate: base.gate}
 		} else {
 			info.prefix = joinPrefix(fwChi, base.prefix, pattern)
 		}

@@ -11,8 +11,10 @@
 //     `ignore`, `tools`, `integration`, `linux` and `!windows` all gate it;
 //   - it imports the pseudo-package "C" (cgo files are compiled only with CGO_ENABLED=1).
 //
-// A fact from or to a gated file is at most `heuristic`, and a declaration that
-// several files of one package declare under one name is ambiguous.
+// A gated file is not trusted as a package member (tests, package names). Whether a
+// fact between two files keeps its resolution is decided by their gate sets
+// (gateset.go); a declaration that several competing files of one package declare
+// under one name is ambiguous.
 package analyze
 
 import (

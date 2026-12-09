@@ -181,7 +181,8 @@ const RouteDetectionCapability = "go-http-handlefunc-and-gin-echo-chi-registrati
 //     go/types gerektirir; yalnızca gömme (INHERITS) üretilir.
 //   - build-constraints: //go:build satırları, GOOS/GOARCH dosya adı son
 //     ekleri ve cgo değerlendirilmez (build bağlamı bilinmez); bu dosyalar
-//     "gated" sayılır ve onlardan/onlara giden olgular en çok heuristic'tir.
+//     "gated" sayılır. Hedef dosyanın kapı terimleri kaynak dosyanınkilerin
+//     alt kümesi değilse olgu en çok heuristic'tir (gateset.go).
 var UnsupportedConstructs = []string{
 	"semantic-type-resolution",
 	"inline-anonymous-route-handlers",

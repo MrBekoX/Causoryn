@@ -2,7 +2,7 @@
  "rule": "A registration helper that receives the group as a parameter registers under the prefix of the group passed by its caller.",
  "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go: (*RouterGroup).Group / calculateAbsolutePath / handle (absolute path = group base path joined with the relative path), observed through (*Engine).Routes() in gin.go",
  "kind": "routes",
- "model": "outside",
+ "model": "positive",
  "driver": "gin",
  "oracle": {
   "command": [

@@ -82,18 +82,26 @@ type embeddingResolver struct {
 	typeDecls map[pkgKey]map[string][]*typeInfo
 }
 
-// declared — the decision for a type that decls declare in one package: a single
-// declaration in a file that does not depend on the build configuration, embedded
-// from such a file, is `verified` when verifiedOK; every other case is
-// `heuristic` and lists each declaration as a candidate.
+// declared — the decision for a type that decls declare in one package. The
+// declarations whose file name suffix excludes the owner's file's are not
+// competitors. A single remaining declaration whose file's build-constraint
+// terms are a subset of the owner's file's (gateset.go) is `verified` when
+// verifiedOK; every other case is `heuristic` and lists each declaration as a
+// candidate.
 func (r *embeddingResolver) declared(owner *typeInfo, decls []*typeInfo, verifiedOK bool, how string) embeddedTarget {
+	var competing []*typeInfo
+	for _, d := range decls {
+		if !gateExcludes(owner.file, d.file) {
+			competing = append(competing, d)
+		}
+	}
+	if len(competing) > 0 {
+		decls = competing
+	}
 	first := decls[0]
 	gatedBy := ""
-	switch {
-	case owner.file.gated != "":
-		gatedBy = fmt.Sprintf("the file '%s' depends on the build configuration (%s)", boundName(owner.file.relativePath), owner.file.gated)
-	case first.file.gated != "":
-		gatedBy = fmt.Sprintf("the declaring file '%s' depends on the build configuration (%s)", boundName(first.file.relativePath), first.file.gated)
+	if !gateCovers(owner.file, first.file) {
+		gatedBy = fmt.Sprintf("the declaring file '%s' depends on the build constraint %s that the file '%s' does not carry", boundName(first.file.relativePath), gateWhy(owner.file, first.file), boundName(owner.file.relativePath))
 	}
 	if len(decls) == 1 && gatedBy == "" && verifiedOK {
 		return r.found(owner, first, ResolutionVerified, how, false)

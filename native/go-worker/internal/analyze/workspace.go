@@ -28,6 +28,8 @@ type fileCtx struct {
 	// gated — why the file's membership in its package depends on the build
 	// configuration (buildctx.go); "" when it does not.
 	gated string
+	// gate — the build-constraint terms that gate the file (gateset.go).
+	gate buildGate
 	// noScopes — the file was parsed without object resolution (see parseWorkspaceFiles).
 	noScopes bool
 	// outsidePattern — the file lies in a directory that `./...` skips (testdata, vendor, _x, .x).
@@ -306,6 +308,11 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 		}
 		_, importsC := ctx.imports["C"]
 		ctx.gated = gateReason(sf.RelativePath, sf.Content, importsC)
+		goMinor := 0
+		if root := governingRoot(modRoots, ctx.dir); root != nil {
+			goMinor = root.goMinor
+		}
+		ctx.gate = fileGate(sf.RelativePath, sf.Content, importsC, goMinor)
 		for _, decl := range parsed.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
