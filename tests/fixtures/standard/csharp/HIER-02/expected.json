@@ -1,0 +1,26 @@
+{
+  "rule": "An interface's base-list entries are base interfaces; a struct's entries are implemented interfaces.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §18.2 Interface declarations (interface base list): https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/interfaces.md#182-interface-declarations",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H2.Cell|struct|src relation=interface target=T:H2.IReadWrite|interface|src explicit=true",
+        "BASE Program.cs derived=T:H2.IReadWrite|interface|src relation=interface target=T:H2.IRead|interface|src explicit=true",
+        "BASE Program.cs derived=T:H2.IReadWrite|interface|src relation=interface target=T:H2.IWrite|interface|src explicit=true"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Type:H2.Cell -> Interface:H2.IReadWrite",
+        "INHERITS Interface:H2.IReadWrite -> Interface:H2.IRead",
+        "INHERITS Interface:H2.IReadWrite -> Interface:H2.IWrite"
+      ]
+    }
+  }
+}

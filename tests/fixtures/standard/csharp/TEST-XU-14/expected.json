@@ -1,0 +1,42 @@
+{
+  "rule": "[Fact] on a method of a static class; a [Fact] helper that is not public in a nested type etc. are not discovered per class rules; async void tests.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.AsyncVoid AsyncTask Calc.Tests.AsyncVoid.AsyncTask Passed",
+        "TRX Calc.Tests.AsyncVoid AsyncVoidFact Calc.Tests.AsyncVoid.AsyncVoidFact Passed",
+        "TRX Calc.Tests.StaticHolder InStaticClass Calc.Tests.StaticHolder.InStaticClass Passed",
+        "listed: Calc.Tests.StaticHolder.InStaticClass",
+        "listed: Calc.Tests.AsyncVoid.AsyncVoidFact",
+        "listed: Calc.Tests.AsyncVoid.AsyncTask"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.AsyncVoid AsyncTask Calc.Tests.AsyncVoid.AsyncTask Passed",
+        "TRX Calc.Tests.AsyncVoid AsyncVoidFact Calc.Tests.AsyncVoid.AsyncVoidFact Failed",
+        "TRX Calc.Tests.StaticHolder InStaticClass Calc.Tests.StaticHolder.InStaticClass Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.AsyncVoid.AsyncTask",
+        "Calc.Tests.AsyncVoid.AsyncVoidFact",
+        "Calc.Tests.StaticHolder.InStaticClass"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.AsyncVoid.AsyncTask",
+        "Calc.Tests.AsyncVoid.AsyncVoidFact",
+        "Calc.Tests.StaticHolder.InStaticClass"
+      ]
+    }
+  }
+}

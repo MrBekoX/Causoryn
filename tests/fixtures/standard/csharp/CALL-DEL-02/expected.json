@@ -1,0 +1,36 @@
+{
+  "rule": "Calls inside a lambda belong to the enclosing member; the lambda is not a member of its own.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.19 Anonymous function expressions: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#1219-anonymous-function-expressions",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:10 site=invocation caller=M:Lam.Pipeline::Run|Ordinary|src|class local=- callee=M:Lam.Pipeline::Render|Ordinary|src|class",
+        "CALL Program.cs:10 site=invocation caller=M:Lam.Pipeline::Run|Ordinary|src|class local=- callee=M:System.Collections.Generic.List::Add|Ordinary|ext|class",
+        "CALL Program.cs:10 site=invocation caller=M:Lam.Pipeline::Run|Ordinary|src|class local=- callee=M:System.Collections.Generic.List::ForEach|Ordinary|ext|class",
+        "CALL Program.cs:11 site=invocation caller=M:Lam.Pipeline::Run|Ordinary|src|class local=- callee=M:Lam.Pipeline::Log|Ordinary|src|class",
+        "CALL Program.cs:12 site=invocation caller=M:Lam.Pipeline::Run|Ordinary|src|class local=- callee=M:System.Action::Invoke|DelegateInvoke|ext|delegate",
+        "CALL Program.cs:15 site=invocation caller=M:Lam.Pipeline::Render|Ordinary|src|class local=- callee=M:System.Int32::ToString|Ordinary|ext|struct",
+        "CALL Program.cs:16 site=invocation caller=M:Lam.Pipeline::Log|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:9 site=creation caller=M:Lam.Pipeline::Run|Ordinary|src|class local=- callee=CTOR:T:System.Collections.Generic.List|class|ext"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Lam.Pipeline.Log -> UnknownExternal:System.Console.WriteLine",
+        "Method:Lam.Pipeline.Render -> UnknownExternal:System.Int32.ToString",
+        "Method:Lam.Pipeline.Run -> Method:Lam.Pipeline.Log",
+        "Method:Lam.Pipeline.Run -> Method:Lam.Pipeline.Render",
+        "Method:Lam.Pipeline.Run -> UnknownExternal:System.Action.Invoke",
+        "Method:Lam.Pipeline.Run -> UnknownExternal:System.Collections.Generic.List",
+        "Method:Lam.Pipeline.Run -> UnknownExternal:System.Collections.Generic.List.Add",
+        "Method:Lam.Pipeline.Run -> UnknownExternal:System.Collections.Generic.List.ForEach"
+      ]
+    }
+  }
+}

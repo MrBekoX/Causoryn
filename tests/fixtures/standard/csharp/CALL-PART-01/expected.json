@@ -1,0 +1,30 @@
+{
+  "rule": "A member of a partial class declared in another file is the same member: calls resolve to it from both files.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.2.7 Partial declarations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1527-partial-declarations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Order.Core.cs:6 site=invocation caller=M:Part.Order::Total|Ordinary|src|class local=- callee=M:Part.Order::Sum|Ordinary|src|class",
+        "CALL Order.Core.cs:6 site=invocation caller=M:Part.Order::Total|Ordinary|src|class local=- callee=M:Part.Order::Tax|Ordinary|src|class",
+        "CALL Order.Tax.cs:5 site=invocation caller=M:Part.Order::Tax|Ordinary|src|class local=- callee=M:Part.Order::Sum|Ordinary|src|class",
+        "NEEDS Order.Core.cs Order.Tax.cs",
+        "NEEDS Order.Tax.cs Order.Core.cs",
+        "REF Order.Core.cs Order.Tax.cs",
+        "REF Order.Tax.cs Order.Core.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Part.Order.Tax -> Method:Part.Order.Sum",
+        "Method:Part.Order.Total -> Method:Part.Order.Sum",
+        "Method:Part.Order.Total -> Method:Part.Order.Tax"
+      ]
+    }
+  }
+}

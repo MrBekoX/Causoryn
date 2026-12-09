@@ -1,0 +1,26 @@
+{
+  "rule": "A file that names a class declared in another file depends on that file.",
+  "source": "Documented semantics (docs/en/language-analyzers.md §3.1 and PROTOCOL.md 'IMPORTS'): a file imports every other analysed file that declares a type its names resolve to. Independent checks: Roslyn symbol binding (REF) and compile-dependence (compilation without file B must break file A).",
+  "feature": "imports",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL A.cs:1 site=creation caller=M:P.A::F|Ordinary|src|class local=- callee=CTOR:T:P.B|class|src",
+        "CALL A.cs:1 site=invocation caller=M:P.A::F|Ordinary|src|class local=- callee=M:P.B::G|Ordinary|src|class",
+        "NEEDS A.cs B.cs",
+        "REF A.cs B.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "imports": [
+        "A.cs -> B.cs"
+      ],
+      "compileOnly": []
+    }
+  }
+}

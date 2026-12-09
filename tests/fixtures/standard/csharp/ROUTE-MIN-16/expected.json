@@ -1,0 +1,25 @@
+{
+  "rule": "Health checks mapped with MapHealthChecks register a GET endpoint.",
+  "source": "https://learn.microsoft.com/aspnet/core/host-and-deploy/health-checks ; dotnet/aspnetcore src/Middleware/HealthChecks/src/Builder/HealthCheckEndpointRouteBuilderExtensions.cs",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=/healthz verbs=* handler=? declaring=- controller=-"
+      ],
+      "web9": [
+        "ENDPOINT pattern=/healthz verbs=* handler=? declaring=- controller=-"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "* /healthz -> -"
+      ]
+    }
+  }
+}

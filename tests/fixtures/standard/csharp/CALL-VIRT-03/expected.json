@@ -1,0 +1,30 @@
+{
+  "rule": "A `new` (hiding) member is selected by the compile-time type: base-typed receiver binds to the base member, derived-typed receiver to the hiding member.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.6.4 Virtual methods: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1564-virtual-methods",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Hide.D|class|src relation=base target=T:Hide.B|class|src explicit=true",
+        "CALL Program.cs:10 site=creation caller=M:Hide.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Hide.D|class|src",
+        "CALL Program.cs:12 site=invocation caller=M:Hide.Program::Main|Ordinary|src|class local=- callee=M:Hide.B::Id|Ordinary|src|class",
+        "CALL Program.cs:12 site=invocation caller=M:Hide.Program::Main|Ordinary|src|class local=- callee=M:Hide.D::Id|Ordinary|src|class",
+        "CALL Program.cs:12 site=invocation caller=M:Hide.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "RUNTIME BD"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Hide.Program.Main -> Class:Hide.D",
+        "Method:Hide.Program.Main -> Method:Hide.B.Id",
+        "Method:Hide.Program.Main -> Method:Hide.D.Id",
+        "Method:Hide.Program.Main -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  }
+}

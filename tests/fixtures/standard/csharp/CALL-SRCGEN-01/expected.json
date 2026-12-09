@@ -1,0 +1,32 @@
+{
+  "rule": "A call of a source-generated partial method binds to the partial definition; the generated body is invisible to a compilation without the generator.",
+  "source": "Regex source generator: https://learn.microsoft.com/dotnet/standard/base-types/regular-expression-source-generators",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:11 site=creation caller=M:Sg.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Sg.Validator|class|src",
+        "CALL Program.cs:11 site=invocation caller=M:Sg.Program::Main|Ordinary|src|class local=- callee=M:Sg.Validator::Check|Ordinary|src|class",
+        "CALL Program.cs:11 site=invocation caller=M:Sg.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:9 site=invocation caller=M:Sg.Validator::Check|Ordinary|src|class local=- callee=M:Sg.Validator::Lower|Ordinary|src|class",
+        "CALL Program.cs:9 site=invocation caller=M:Sg.Validator::Check|Ordinary|src|class local=- callee=M:System.Text.RegularExpressions.Regex::IsMatch|Ordinary|ext|class",
+        "RUNTIME True"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Sg.Program.Main -> Class:Sg.Validator",
+        "Method:Sg.Program.Main -> Method:Sg.Validator.Check",
+        "Method:Sg.Program.Main -> UnknownExternal:System.Console.WriteLine",
+        "Method:Sg.Validator.Check -> Method:Sg.Validator.Lower",
+        "Method:Sg.Validator.Check -> UnknownExternal:System.Text.RegularExpressions.Regex.IsMatch"
+      ]
+    }
+  },
+  "notes": "Oracle compile without the generator reports CS8795 (no implementation); the build with the generator runs. The binding of the call is unaffected."
+}

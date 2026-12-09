@@ -1,0 +1,57 @@
+{
+  "rule": "Tests of an abstract [TestClass] base run for the derived [TestClass] classes.",
+  "source": "microsoft/testfx tags v3.11.1 and v4.5.3 src/Adapter/MSTestAdapter.PlatformServices/Discovery/AssemblyEnumerator.cs, TypeEnumerator.cs, TypeValidator.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; mstest3: MSTest 3.11.1 | mstest4: MSTest 4.5.3; Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "mstest3": [
+        "TRX Calc.Tests.FileRepositoryTests Adds Adds Passed",
+        "TRX Calc.Tests.FileRepositoryTests StartsEmpty StartsEmpty Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests Adds Adds Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests MemorySpecific MemorySpecific Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests StartsEmpty StartsEmpty Passed",
+        "listed: MemorySpecific",
+        "listed: StartsEmpty",
+        "listed: Adds",
+        "listed: StartsEmpty",
+        "listed: Adds"
+      ],
+      "mstest4": [
+        "TRX Calc.Tests.FileRepositoryTests Adds Adds Passed",
+        "TRX Calc.Tests.FileRepositoryTests StartsEmpty StartsEmpty Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests Adds Adds Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests MemorySpecific MemorySpecific Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests StartsEmpty StartsEmpty Passed",
+        "listed: MemorySpecific",
+        "listed: StartsEmpty",
+        "listed: Adds",
+        "listed: StartsEmpty",
+        "listed: Adds"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "mstest3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.FileRepositoryTests.Adds",
+        "Calc.Tests.FileRepositoryTests.StartsEmpty",
+        "Calc.Tests.MemoryRepositoryTests.Adds",
+        "Calc.Tests.MemoryRepositoryTests.MemorySpecific",
+        "Calc.Tests.MemoryRepositoryTests.StartsEmpty"
+      ]
+    },
+    "mstest4": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.FileRepositoryTests.Adds",
+        "Calc.Tests.FileRepositoryTests.StartsEmpty",
+        "Calc.Tests.MemoryRepositoryTests.Adds",
+        "Calc.Tests.MemoryRepositoryTests.MemorySpecific",
+        "Calc.Tests.MemoryRepositoryTests.StartsEmpty"
+      ]
+    }
+  }
+}

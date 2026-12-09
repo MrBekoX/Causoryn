@@ -1,0 +1,26 @@
+{
+  "rule": "A class's first base-list entry that is a class is its base class (INHERITS); the interface entries are implemented interfaces (IMPLEMENTS).",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.2.4 Class base specification: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1524-class-base-specification",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H1.C|class|src relation=base target=T:H1.Base|class|src explicit=true",
+        "BASE Program.cs derived=T:H1.C|class|src relation=interface target=T:H1.IA|interface|src explicit=true",
+        "BASE Program.cs derived=T:H1.C|class|src relation=interface target=T:H1.IB|interface|src explicit=true"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Class:H1.C -> Interface:H1.IA",
+        "IMPLEMENTS Class:H1.C -> Interface:H1.IB",
+        "INHERITS Class:H1.C -> Class:H1.Base"
+      ]
+    }
+  }
+}

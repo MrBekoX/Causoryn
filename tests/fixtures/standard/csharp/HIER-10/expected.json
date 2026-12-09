@@ -1,0 +1,31 @@
+{
+  "rule": "The parts of a partial class each contribute base-list entries; the type has the union.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.2.7 Partial declarations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1527-partial-declarations",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE A.cs derived=T:H10.Mix|class|src relation=base target=T:H10.Base|class|src explicit=true",
+        "BASE A.cs derived=T:H10.Mix|class|src relation=interface target=T:H10.IA|interface|src explicit=true",
+        "BASE A.cs derived=T:H10.Mix|class|src relation=interface target=T:H10.IB|interface|src explicit=false",
+        "BASE B.cs derived=T:H10.Mix|class|src relation=base target=T:H10.Base|class|src explicit=false",
+        "BASE B.cs derived=T:H10.Mix|class|src relation=interface target=T:H10.IA|interface|src explicit=false",
+        "BASE B.cs derived=T:H10.Mix|class|src relation=interface target=T:H10.IB|interface|src explicit=true",
+        "NEEDS B.cs A.cs",
+        "REF B.cs A.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Class:H10.Mix -> Interface:H10.IA",
+        "IMPLEMENTS Class:H10.Mix -> Interface:H10.IB",
+        "INHERITS Class:H10.Mix -> Class:H10.Base"
+      ]
+    }
+  }
+}

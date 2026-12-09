@@ -1,0 +1,23 @@
+{
+  "rule": "Calls inside operators, indexers, finalizers and event accessors have a caller that is not a method, property or constructor.",
+  "source": "ECMA-334 7th ed. §15.10 Operators / §15.9 Indexers / §15.13 Finalizers: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1510-operators",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:13 site=invocation caller=INDEXER local=- callee=M:Unm.Table::Read|Ordinary|src|class",
+        "CALL Program.cs:13 site=invocation caller=INDEXER local=- callee=M:Unm.Table::Write|Ordinary|src|class",
+        "CALL Program.cs:16 site=invocation caller=DESTRUCTOR local=- callee=M:Unm.Table::Cleanup|Ordinary|src|class",
+        "CALL Program.cs:7 site=invocation caller=OPERATOR local=- callee=M:Unm.Money::Make|Ordinary|src|struct"
+      ]
+    }
+  },
+  "model": "outside",
+  "variants": {
+    "console": {
+      "model": "outside",
+      "calls": []
+    }
+  }
+}

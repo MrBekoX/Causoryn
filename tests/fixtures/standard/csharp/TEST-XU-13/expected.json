@@ -1,0 +1,32 @@
+{
+  "rule": "Test methods in code excluded by #if for the project's target framework are not compiled and not discovered.",
+  "source": "ECMA-334 7th ed. §6.5.4 Conditional compilation directives",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.PpTests Modern Calc.Tests.PpTests.Modern Passed",
+        "listed: Calc.Tests.PpTests.Modern"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.PpTests Modern Calc.Tests.PpTests.Modern Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.PpTests.Modern"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.PpTests.Modern"
+      ]
+    }
+  }
+}

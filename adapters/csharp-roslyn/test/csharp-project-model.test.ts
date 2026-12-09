@@ -99,7 +99,7 @@ describe("resolveCSharpProjects: SDK implicit global usings", () => {
       "App/Program.cs": "class P { }",
     });
     const result = resolveCSharpProjects(root, ["App/Program.cs"]);
-    expect(result.projects).toEqual([{ path: "App/App.csproj", globalUsings: [], projectReferences: [] }]);
+    expect(result.projects).toEqual([{ path: "App/App.csproj", globalUsings: [], projectReferences: [], preprocessorSymbols: ["DEBUG", "TRACE"] }]);
   });
 
   it("an absent ImplicitUsings property adds nothing", () => {
@@ -283,7 +283,7 @@ describe("resolveCSharpProjects: Using items and Directory.Build.props", () => {
   it("other conditions are not evaluated and say so explicitly", () => {
     const root = workspace({
       "App/App.csproj": project(
-        "  <PropertyGroup Condition=\"'$(Configuration)' == 'Debug'\">\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n" +
+        "  <PropertyGroup Condition=\"'$(Platform)' == 'x64'\">\n    <ImplicitUsings>enable</ImplicitUsings>\n  </PropertyGroup>\n" +
           "  <ItemGroup Condition=\"'$(TargetFramework)' == 'net8.0'\"><Using Include=\"System.Text\" /></ItemGroup>",
       ),
       "App/a.cs": "",
@@ -291,7 +291,7 @@ describe("resolveCSharpProjects: Using items and Directory.Build.props", () => {
     const result = resolveCSharpProjects(root, ["App/a.cs"]);
     expect(names(result.projects[0])).toEqual([]);
     expect(result.warnings).toEqual([
-      "C# project 'App/App.csproj': <ImplicitUsings> in App/App.csproj is set under a condition that is not evaluated ('$(Configuration)' == 'Debug'); the setting was ignored",
+      "C# project 'App/App.csproj': <ImplicitUsings> in App/App.csproj is set under a condition that is not evaluated ('$(Platform)' == 'x64'); the setting was ignored",
       "C# project 'App/App.csproj': a Using item in App/App.csproj is conditional ('$(TargetFramework)' == 'net8.0') and not evaluated; the item was skipped",
     ]);
   });
@@ -386,8 +386,8 @@ describe("resolveCSharpProjects: ownership, references and safety", () => {
     });
     const result = resolveCSharpProjects(root, ["src/App/a.cs", "src/Lib/b.cs"]);
     expect(result.projects).toEqual([
-      { path: "src/App/App.csproj", globalUsings: [], projectReferences: ["src/Lib/Lib.csproj"] },
-      { path: "src/Lib/Lib.csproj", assemblyName: "Company.Lib", globalUsings: [], projectReferences: [] },
+      { path: "src/App/App.csproj", globalUsings: [], projectReferences: ["src/Lib/Lib.csproj"], preprocessorSymbols: ["DEBUG", "TRACE"] },
+      { path: "src/Lib/Lib.csproj", assemblyName: "Company.Lib", globalUsings: [], projectReferences: [], preprocessorSymbols: ["DEBUG", "TRACE"] },
     ]);
     expect(result.warnings).toEqual([
       "C# project 'src/App/App.csproj': ProjectReference '..\\..\\..\\Outside\\Outside.csproj' points outside the workspace; skipped",

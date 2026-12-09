@@ -1,0 +1,34 @@
+{
+  "rule": "A generic method call binds to the generic method definition; a call on a constructed generic type binds to the member of the generic type definition.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.2 Method invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12892-method-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:14 site=creation caller=M:Gen.Util::Many|Ordinary|src|class local=- callee=CTOR:T:System.Collections.Generic.List|class|ext",
+        "CALL Program.cs:14 site=invocation caller=M:Gen.Util::Many|Ordinary|src|class local=- callee=M:System.Collections.Generic.List::Add|Ordinary|ext|class",
+        "CALL Program.cs:20 site=creation caller=M:Gen.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Gen.Box|class|src",
+        "CALL Program.cs:20 site=invocation caller=M:Gen.Program::Main|Ordinary|src|class local=- callee=M:Gen.Util::Id|Ordinary|src|class",
+        "CALL Program.cs:21 site=invocation caller=M:Gen.Program::Main|Ordinary|src|class local=- callee=M:Gen.Box::Get|Ordinary|src|class",
+        "CALL Program.cs:21 site=invocation caller=M:Gen.Program::Main|Ordinary|src|class local=- callee=M:Gen.Util::Many|Ordinary|src|class",
+        "CALL Program.cs:21 site=invocation caller=M:Gen.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Gen.Program.Main -> Class:Gen.Box",
+        "Method:Gen.Program.Main -> Method:Gen.Box.Get",
+        "Method:Gen.Program.Main -> Method:Gen.Util.Id",
+        "Method:Gen.Program.Main -> Method:Gen.Util.Many",
+        "Method:Gen.Program.Main -> UnknownExternal:System.Console.WriteLine",
+        "Method:Gen.Util.Many -> UnknownExternal:System.Collections.Generic.List",
+        "Method:Gen.Util.Many -> UnknownExternal:System.Collections.Generic.List.Add"
+      ]
+    }
+  }
+}

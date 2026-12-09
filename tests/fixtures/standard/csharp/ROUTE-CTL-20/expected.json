@@ -1,0 +1,25 @@
+{
+  "rule": "Only public top-level classes are controllers: a nested public class and an internal class register nothing.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/Controllers/ControllerFeatureProvider.cs (IsController: public, top-level, non-abstract, non-generic, no [NonController], name ends with 'Controller' (OrdinalIgnoreCase) or has [Controller])",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/visible verbs=GET handler=Shop.Controllers.VisibleController::Get declaring=Shop.Controllers.VisibleController controller=Shop.Controllers.VisibleController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/visible verbs=GET handler=Shop.Controllers.VisibleController::Get declaring=Shop.Controllers.VisibleController controller=Shop.Controllers.VisibleController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/visible -> Method:Shop.Controllers.VisibleController.Get"
+      ]
+    }
+  }
+}

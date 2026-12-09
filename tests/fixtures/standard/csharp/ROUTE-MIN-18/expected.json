@@ -1,0 +1,28 @@
+{
+  "rule": "Controllers and minimal endpoints in one app: both sets are registered; the minimal GET shares a path with a controller route under another verb.",
+  "source": "dotnet/aspnetcore v10.0.15 src/Http/Routing/src/Builder/EndpointRouteBuilderExtensions.cs (MapGet/MapPost/... and MapMethods) and src/Http/Routing/src/Builder/RouteGroupBuilder.cs + RouteGroupContext (group prefix is prepended with RoutePatternFactory.Combine); dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (CreateSelectors / IsSilentRouteAttribute: one selector per route-defining attribute, silent verb attributes grouped)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=/api/mixed verbs=GET handler=Program+<>c::<<Main>$>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=api/Mixed verbs=POST handler=Shop.MixedController::Post declaring=Shop.MixedController controller=Shop.MixedController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=/api/mixed verbs=GET handler=Program+<>c::<<Main>$>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=api/Mixed verbs=POST handler=Shop.MixedController::Post declaring=Shop.MixedController controller=Shop.MixedController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/mixed -> -",
+        "POST /api/Mixed -> Method:Shop.MixedController.Post"
+      ]
+    }
+  }
+}

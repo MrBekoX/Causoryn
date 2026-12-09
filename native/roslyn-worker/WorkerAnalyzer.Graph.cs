@@ -177,6 +177,14 @@ public static partial class WorkerAnalyzer
                 return;
             }
 
+            // One edge per (kind, from, to) is as certain as its most certain evidence: a call that
+            // stands in a conditional-compilation region (heuristic) next to a call outside every
+            // region (verified) is a verified edge, whichever call the walk reaches first.
+            if (ResolutionRank(resolution) > ResolutionRank(record.Resolution))
+            {
+                record.Upgrade(resolution, ambiguity);
+            }
+
             if (!record.HasEvidence(evidence) && !Charge(EvidenceResponseChars(evidence)))
             {
                 return; // the edge keeps the evidence it already has (>= 1)
@@ -234,6 +242,13 @@ public static partial class WorkerAnalyzer
             return seen.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Value).ToList();
         }
 
+        private static int ResolutionRank(string resolution) => resolution switch
+        {
+            "verified" => 2,
+            "heuristic" => 1,
+            _ => 0,
+        };
+
         private static string EdgeSortKey(EdgeRecord e) => $"{e.Kind}\u001e{e.From.Key}\u001e{e.To.Key}";
 
         private static string NodeKey(string kind, string qualifiedName, string? relativePath) =>
@@ -263,9 +278,15 @@ public static partial class WorkerAnalyzer
             public NodeRecord From { get; }
             public NodeRecord To { get; }
             public string Kind { get; }
-            public string Resolution { get; }
-            public AmbiguityOut? Ambiguity { get; }
+            public string Resolution { get; private set; }
+            public AmbiguityOut? Ambiguity { get; private set; }
             public IReadOnlyCollection<EvidenceOut> Evidence => _evidence.Values;
+
+            public void Upgrade(string resolution, AmbiguityOut? ambiguity)
+            {
+                Resolution = resolution;
+                Ambiguity = ambiguity;
+            }
 
             public bool HasEvidence(EvidenceOut evidence) => _evidence.ContainsKey(GraphAssembler.EvidenceKey(evidence));
 

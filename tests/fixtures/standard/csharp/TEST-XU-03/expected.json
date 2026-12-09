@@ -1,0 +1,47 @@
+{
+  "rule": "Non-public [Fact] methods (private, internal, protected) of a public class.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs (FactDiscoverer: IsPublic is not required for discovery in v2; v3 reports them as not runnable) ; xunit/xunit tag v3-4.0.4 src/xunit.v3.core/Framework/Reflection/XunitTestFrameworkDiscoverer_reflection.cs (GetExportedTypes) and FactDiscoverer_reflection.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.VisibilityTests InternalFact Calc.Tests.VisibilityTests.InternalFact Passed",
+        "TRX Calc.Tests.VisibilityTests PrivateFact Calc.Tests.VisibilityTests.PrivateFact Passed",
+        "TRX Calc.Tests.VisibilityTests ProtectedFact Calc.Tests.VisibilityTests.ProtectedFact Passed",
+        "TRX Calc.Tests.VisibilityTests PublicFact Calc.Tests.VisibilityTests.PublicFact Passed",
+        "listed: Calc.Tests.VisibilityTests.PublicFact",
+        "listed: Calc.Tests.VisibilityTests.InternalFact",
+        "listed: Calc.Tests.VisibilityTests.PrivateFact",
+        "listed: Calc.Tests.VisibilityTests.ProtectedFact"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.VisibilityTests InternalFact Calc.Tests.VisibilityTests.InternalFact Passed",
+        "TRX Calc.Tests.VisibilityTests PrivateFact Calc.Tests.VisibilityTests.PrivateFact Passed",
+        "TRX Calc.Tests.VisibilityTests ProtectedFact Calc.Tests.VisibilityTests.ProtectedFact Passed",
+        "TRX Calc.Tests.VisibilityTests PublicFact Calc.Tests.VisibilityTests.PublicFact Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.VisibilityTests.InternalFact",
+        "Calc.Tests.VisibilityTests.PrivateFact",
+        "Calc.Tests.VisibilityTests.ProtectedFact",
+        "Calc.Tests.VisibilityTests.PublicFact"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.VisibilityTests.InternalFact",
+        "Calc.Tests.VisibilityTests.PrivateFact",
+        "Calc.Tests.VisibilityTests.ProtectedFact",
+        "Calc.Tests.VisibilityTests.PublicFact"
+      ]
+    }
+  }
+}

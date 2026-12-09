@@ -1,0 +1,30 @@
+{
+  "rule": "A nested type is `Outer.Inner`: a call of a member of a nested type binds to that nested type's member.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.3.9 Nested types: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1539-nested-types",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:12 site=creation caller=M:Nest.Outer::Run|Ordinary|src|class local=- callee=CTOR:T:Nest.Outer.Inner|class|src",
+        "CALL Program.cs:12 site=invocation caller=M:Nest.Outer::Run|Ordinary|src|class local=- callee=M:Nest.Outer.Inner::Greet|Ordinary|src|class",
+        "CALL Program.cs:12 site=invocation caller=M:Nest.Outer::Run|Ordinary|src|class local=- callee=M:Nest.Outer.Inner::Name|Ordinary|src|class",
+        "CALL Program.cs:9 site=invocation caller=M:Nest.Outer.Inner::Greet|Ordinary|src|class local=- callee=M:Nest.Outer.Inner::Name|Ordinary|src|class",
+        "CALL Program.cs:9 site=invocation caller=M:Nest.Outer.Inner::Greet|Ordinary|src|class local=- callee=M:Nest.Outer.Inner::Suffix|Ordinary|src|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Nest.Outer.Inner.Greet -> Method:Nest.Outer.Inner.Name",
+        "Method:Nest.Outer.Inner.Greet -> Method:Nest.Outer.Inner.Suffix",
+        "Method:Nest.Outer.Run -> Class:Nest.Outer.Inner",
+        "Method:Nest.Outer.Run -> Method:Nest.Outer.Inner.Greet",
+        "Method:Nest.Outer.Run -> Method:Nest.Outer.Inner.Name"
+      ]
+    }
+  }
+}

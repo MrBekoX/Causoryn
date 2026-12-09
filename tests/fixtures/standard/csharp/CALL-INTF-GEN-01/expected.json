@@ -1,0 +1,29 @@
+{
+  "rule": "A generic interface method call binds to the generic interface member; a class implementing it with a closed type is reached only through the interface type.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §18.6.5 Interface mapping: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/interfaces.md#1865-interface-mapping",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Gi.StringHandler|class|src relation=interface target=T:Gi.IHandler|interface|src explicit=true",
+        "CALL Program.cs:10 site=creation caller=M:Gi.Bus::.ctor|Constructor|src|class local=- callee=CTOR:T:System.Collections.Generic.List|class|ext",
+        "CALL Program.cs:11 site=invocation caller=M:Gi.Bus::Subscribe|Ordinary|src|class local=- callee=M:System.Collections.Generic.List::Add|Ordinary|ext|class",
+        "CALL Program.cs:12 site=invocation caller=M:Gi.Bus::Publish|Ordinary|src|class local=- callee=M:Gi.IHandler::Handle|Ordinary|src|interface",
+        "CALL Program.cs:6 site=invocation caller=M:Gi.StringHandler::Handle|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Gi.Bus.Publish -> Method:Gi.IHandler.Handle",
+        "Method:Gi.Bus.Subscribe -> UnknownExternal:System.Collections.Generic.List.Add",
+        "Method:Gi.Bus.constructor -> UnknownExternal:System.Collections.Generic.List",
+        "Method:Gi.StringHandler.Handle -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  }
+}

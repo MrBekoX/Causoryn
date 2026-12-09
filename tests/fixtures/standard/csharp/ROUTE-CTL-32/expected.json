@@ -1,0 +1,31 @@
+{
+  "rule": "Templates with constraints, catch-all and optional parameters are kept verbatim.",
+  "source": "https://learn.microsoft.com/aspnet/core/mvc/controllers/routing (Route constraints; catch-all)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Files/opt/{name?} verbs=GET handler=Shop.Controllers.FilesController::Opt declaring=Shop.Controllers.FilesController controller=Shop.Controllers.FilesController",
+        "ENDPOINT pattern=api/Files/tree/{**path} verbs=GET handler=Shop.Controllers.FilesController::Tree declaring=Shop.Controllers.FilesController controller=Shop.Controllers.FilesController",
+        "ENDPOINT pattern=api/Files/{id:int:min(1)} verbs=GET handler=Shop.Controllers.FilesController::ById declaring=Shop.Controllers.FilesController controller=Shop.Controllers.FilesController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Files/opt/{name?} verbs=GET handler=Shop.Controllers.FilesController::Opt declaring=Shop.Controllers.FilesController controller=Shop.Controllers.FilesController",
+        "ENDPOINT pattern=api/Files/tree/{**path} verbs=GET handler=Shop.Controllers.FilesController::Tree declaring=Shop.Controllers.FilesController controller=Shop.Controllers.FilesController",
+        "ENDPOINT pattern=api/Files/{id:int:min(1)} verbs=GET handler=Shop.Controllers.FilesController::ById declaring=Shop.Controllers.FilesController controller=Shop.Controllers.FilesController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Files/opt/{name?} -> Method:Shop.Controllers.FilesController.Opt",
+        "GET /api/Files/tree/{**path} -> Method:Shop.Controllers.FilesController.Tree",
+        "GET /api/Files/{id:int:min(1)} -> Method:Shop.Controllers.FilesController.ById"
+      ]
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "rule": "A call with a `dynamic` argument is bound at run time among the overloads.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.3.3 Dynamic binding: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#1233-dynamic-binding",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:6 site=invocation caller=M:Dyn2.Handler::Handle|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:7 site=invocation caller=M:Dyn2.Handler::Handle|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:8 site=invocation caller=M:Dyn2.Handler::Dispatch|Ordinary|src|class local=- callee=NONE:LateBound:candidates=2"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Dyn2.Handler.Handle -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  }
+}

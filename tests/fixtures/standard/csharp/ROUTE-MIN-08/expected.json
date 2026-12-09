@@ -1,0 +1,34 @@
+{
+  "rule": "A route-group extension method maps endpoints relative to the group it is called on: the full pattern includes the caller's prefix.",
+  "source": "https://learn.microsoft.com/aspnet/core/fundamentals/minimal-apis/route-handlers ; dotnet/aspnetcore v10.0.15 src/Http/Routing/src/Builder/EndpointRouteBuilderExtensions.cs (MapGet/MapPost/... and MapMethods) and src/Http/Routing/src/Builder/RouteGroupBuilder.cs + RouteGroupContext (group prefix is prepended with RoutePatternFactory.Combine)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=/invoices/ verbs=GET handler=Shop.OrderEndpoints+<>c::<MapOrderEndpoints>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=/invoices/{id} verbs=GET handler=Shop.OrderEndpoints+<>c::<MapOrderEndpoints>b__0_1 declaring=- controller=-",
+        "ENDPOINT pattern=/orders/ verbs=GET handler=Shop.OrderEndpoints+<>c::<MapOrderEndpoints>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=/orders/{id} verbs=GET handler=Shop.OrderEndpoints+<>c::<MapOrderEndpoints>b__0_1 declaring=- controller=-"
+      ],
+      "web9": [
+        "ENDPOINT pattern=/invoices/ verbs=GET handler=Shop.OrderEndpoints+<>c::<MapOrderEndpoints>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=/invoices/{id} verbs=GET handler=Shop.OrderEndpoints+<>c::<MapOrderEndpoints>b__0_1 declaring=- controller=-",
+        "ENDPOINT pattern=/orders/ verbs=GET handler=Shop.OrderEndpoints+<>c::<MapOrderEndpoints>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=/orders/{id} verbs=GET handler=Shop.OrderEndpoints+<>c::<MapOrderEndpoints>b__0_1 declaring=- controller=-"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /invoices/ -> -",
+        "GET /invoices/{id} -> -",
+        "GET /orders/ -> -",
+        "GET /orders/{id} -> -"
+      ]
+    }
+  }
+}

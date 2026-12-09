@@ -1,0 +1,20 @@
+{
+  "rule": "A creation whose type is a type parameter (`new T()`) has no static constructor target.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.16.2 Object creation expressions: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#128162-object-creation-expressions",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:6 site=creation caller=M:Ctor4.Pool::Rent|Ordinary|src|class local=- callee=NONE:None"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": []
+    }
+  }
+}

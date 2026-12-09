@@ -1,0 +1,42 @@
+{
+  "rule": "A custom attribute that derives from FactAttribute makes the method a test.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs (FactDiscoverer is bound through [XunitTestCaseDiscoverer] inherited by derived attributes) ; https://xunit.net/docs/getting-started/v2/getting-started ; https://xunit.net/docs/getting-started/v3/getting-started",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.CustomTests Custom Calc.Tests.CustomTests.Custom Passed",
+        "TRX Calc.Tests.CustomTests Plain Calc.Tests.CustomTests.Plain Passed",
+        "TRX Calc.Tests.CustomTests WithTrait Calc.Tests.CustomTests.WithTrait Passed",
+        "listed: Calc.Tests.CustomTests.Custom",
+        "listed: Calc.Tests.CustomTests.Plain",
+        "listed: Calc.Tests.CustomTests.WithTrait"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.CustomTests Custom Calc.Tests.CustomTests.Custom Passed",
+        "TRX Calc.Tests.CustomTests Plain Calc.Tests.CustomTests.Plain Passed",
+        "TRX Calc.Tests.CustomTests WithTrait Calc.Tests.CustomTests.WithTrait Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.CustomTests.Custom",
+        "Calc.Tests.CustomTests.Plain",
+        "Calc.Tests.CustomTests.WithTrait"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.CustomTests.Custom",
+        "Calc.Tests.CustomTests.Plain",
+        "Calc.Tests.CustomTests.WithTrait"
+      ]
+    }
+  }
+}

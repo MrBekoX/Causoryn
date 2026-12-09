@@ -1,0 +1,45 @@
+{
+  "rule": "xUnit: TESTS edges for calls from test bodies (direct, through a test-file helper, in a lambda, constructor).",
+  "source": "Documented rule (PROTOCOL.md 'Test ve IMPORTS kenarları'): a call in a test body that Roslyn binds to a symbol of the analysed set gives TESTS(test -> target); calls to BCL/package symbols and to other tests give none. Oracle: Roslyn call sites inside the TRX-listed test methods.",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX App.Tests.CalcTests Adds App.Tests.CalcTests.Adds Passed",
+        "TRX App.Tests.CalcTests InLambda App.Tests.CalcTests.InLambda Passed",
+        "TRX App.Tests.CalcTests Twices App.Tests.CalcTests.Twices Passed",
+        "CALL App.cs:11 site=invocation caller=M:App.Util::Fmt|Ordinary|src|class local=- callee=M:System.Int32::ToString|Ordinary|ext|struct",
+        "CALL CalcTests.cs:10 site=invocation caller=M:App.Tests.CalcTests::InLambda|Ordinary|src|class local=- callee=M:App.Util::Fmt|Ordinary|src|class",
+        "CALL CalcTests.cs:10 site=invocation caller=M:App.Tests.CalcTests::InLambda|Ordinary|src|class local=- callee=M:System.Func::Invoke|DelegateInvoke|ext|delegate",
+        "CALL CalcTests.cs:10 site=invocation caller=M:App.Tests.CalcTests::InLambda|Ordinary|src|class local=- callee=M:Xunit.Assert::Equal|Ordinary|ext|class",
+        "CALL CalcTests.cs:7 site=creation caller=M:App.Tests.CalcTests::Make|Ordinary|src|class local=- callee=CTOR:T:App.Calculator|class|src",
+        "CALL CalcTests.cs:8 site=invocation caller=M:App.Tests.CalcTests::Adds|Ordinary|src|class local=- callee=M:App.Calculator::Add|Ordinary|src|class",
+        "CALL CalcTests.cs:8 site=invocation caller=M:App.Tests.CalcTests::Adds|Ordinary|src|class local=- callee=M:App.Tests.CalcTests::Make|Ordinary|src|class",
+        "CALL CalcTests.cs:8 site=invocation caller=M:App.Tests.CalcTests::Adds|Ordinary|src|class local=- callee=M:Xunit.Assert::Equal|Ordinary|ext|class",
+        "CALL CalcTests.cs:9 site=invocation caller=M:App.Tests.CalcTests::Twices|Ordinary|src|class local=- callee=M:App.Calculator::Twice|Ordinary|src|class",
+        "CALL CalcTests.cs:9 site=invocation caller=M:App.Tests.CalcTests::Twices|Ordinary|src|class local=- callee=M:Xunit.Assert::Equal|Ordinary|ext|class",
+        "listed: App.Tests.CalcTests.Adds",
+        "listed: App.Tests.CalcTests.Twices",
+        "listed: App.Tests.CalcTests.InLambda"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "App.Tests.CalcTests.Adds",
+        "App.Tests.CalcTests.InLambda",
+        "App.Tests.CalcTests.Twices"
+      ],
+      "testEdges": [
+        "Test:App.Tests.CalcTests.Adds -> Method:App.Calculator.Add",
+        "Test:App.Tests.CalcTests.Adds -> Method:App.Tests.CalcTests.Make",
+        "Test:App.Tests.CalcTests.InLambda -> Method:App.Util.Fmt",
+        "Test:App.Tests.CalcTests.Twices -> Method:App.Calculator.Twice"
+      ]
+    }
+  }
+}

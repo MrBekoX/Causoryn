@@ -1,0 +1,28 @@
+{
+  "rule": "Overloaded action methods each register their own template.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (CreateSelectors / IsSilentRouteAttribute: one selector per route-defining attribute, silent verb attributes grouped)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Search/by-id/{id:int} verbs=GET handler=Shop.Controllers.SearchController::Find declaring=Shop.Controllers.SearchController controller=Shop.Controllers.SearchController",
+        "ENDPOINT pattern=api/Search/by-name/{name} verbs=GET handler=Shop.Controllers.SearchController::Find declaring=Shop.Controllers.SearchController controller=Shop.Controllers.SearchController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Search/by-id/{id:int} verbs=GET handler=Shop.Controllers.SearchController::Find declaring=Shop.Controllers.SearchController controller=Shop.Controllers.SearchController",
+        "ENDPOINT pattern=api/Search/by-name/{name} verbs=GET handler=Shop.Controllers.SearchController::Find declaring=Shop.Controllers.SearchController controller=Shop.Controllers.SearchController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Search/by-id/{id:int} -> Method:Shop.Controllers.SearchController.Find",
+        "GET /api/Search/by-name/{name} -> Method:Shop.Controllers.SearchController.Find"
+      ]
+    }
+  }
+}

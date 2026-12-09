@@ -1,0 +1,30 @@
+{
+  "rule": "Calls inside property accessors and expression-bodied properties belong to the property; static constructors are constructors too.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.2 Method invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12892-method-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:10 site=invocation caller=P:Prop.Settings::Value local=- callee=M:Prop.Settings::Fetch|Ordinary|src|class",
+        "CALL Program.cs:10 site=invocation caller=P:Prop.Settings::Value local=- callee=M:Prop.Settings::Store|Ordinary|src|class",
+        "CALL Program.cs:11 site=invocation caller=P:Prop.Settings::Upper local=- callee=M:Prop.Settings::Fetch|Ordinary|src|class",
+        "CALL Program.cs:11 site=invocation caller=P:Prop.Settings::Upper local=- callee=M:System.String::ToUpperInvariant|Ordinary|ext|class",
+        "CALL Program.cs:7 site=invocation caller=M:Prop.Settings::.cctor|StaticConstructor|src|class local=- callee=M:Prop.Settings::Load|Ordinary|src|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Prop.Settings.Upper -> Method:Prop.Settings.Fetch",
+        "Method:Prop.Settings.Upper -> UnknownExternal:System.String.ToUpperInvariant",
+        "Method:Prop.Settings.Value -> Method:Prop.Settings.Fetch",
+        "Method:Prop.Settings.Value -> Method:Prop.Settings.Store",
+        "Method:Prop.Settings.constructor -> Method:Prop.Settings.Load"
+      ]
+    }
+  }
+}

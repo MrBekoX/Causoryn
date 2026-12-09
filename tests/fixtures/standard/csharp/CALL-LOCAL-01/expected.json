@@ -1,0 +1,24 @@
+{
+  "rule": "A call of a local function binds to the local function symbol; a call inside the local function belongs to the host method.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §13.6.4 Local function declarations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/statements.md#1364-local-function-declarations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:12 site=invocation caller=M:Loc.Parser::Parse|Ordinary|src|class local=Digits callee=M:Loc.Parser::Value|Ordinary|src|class",
+        "CALL Program.cs:8 site=invocation caller=M:Loc.Parser::Parse|Ordinary|src|class local=- callee=M:Loc.Parser::Digits|LocalFunction|src|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Loc.Parser.Parse -> Function:Loc.Parser.Digits",
+        "Method:Loc.Parser.Parse -> Method:Loc.Parser.Value"
+      ]
+    }
+  }
+}

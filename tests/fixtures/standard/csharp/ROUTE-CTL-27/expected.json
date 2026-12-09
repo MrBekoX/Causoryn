@@ -1,0 +1,28 @@
+{
+  "rule": "[action] inside a method template is replaced by the method name; the template is combined with the class prefix.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/AttributeRouteModel.cs (ReplaceTokens: [controller]/[action]/[area] replaced; controller name = type name minus 'Controller' suffix)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Case/Ping verbs=GET handler=Shop.Controllers.CaseController::Ping declaring=Shop.Controllers.CaseController controller=Shop.Controllers.CaseController",
+        "ENDPOINT pattern=api/Case/{id}/Details verbs=GET handler=Shop.Controllers.CaseController::Details declaring=Shop.Controllers.CaseController controller=Shop.Controllers.CaseController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Case/Ping verbs=GET handler=Shop.Controllers.CaseController::Ping declaring=Shop.Controllers.CaseController controller=Shop.Controllers.CaseController",
+        "ENDPOINT pattern=api/Case/{id}/Details verbs=GET handler=Shop.Controllers.CaseController::Details declaring=Shop.Controllers.CaseController controller=Shop.Controllers.CaseController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Case/Ping -> Method:Shop.Controllers.CaseController.Ping",
+        "GET /api/Case/{id}/Details -> Method:Shop.Controllers.CaseController.Details"
+      ]
+    }
+  }
+}

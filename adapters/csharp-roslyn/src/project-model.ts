@@ -46,6 +46,7 @@ import {
   findNearestPropsFile,
   type ProjectFileSource,
 } from "./project-file-source.js";
+import { resolvePreprocessorSymbols } from "./preprocessor-symbols.js";
 import { resolveProjectGlobalUsings } from "./sdk-global-usings.js";
 import {
   MAX_CSHARP_PROJECTS,
@@ -205,7 +206,12 @@ export function resolveCSharpProjectsFrom(
       propsFile = parsedProps.get(nearestProps.path) ?? null;
     }
 
-    const properties = new Map<string, string>();
+    // The Debug configuration, as `dotnet build` and `dotnet test` build by default: the
+    // SDK sets `Configuration=Debug` and `DefineConstants=TRACE` before the project body.
+    const properties = new Map<string, string>([
+      ["configuration", "Debug"],
+      ["defineconstants", "TRACE"],
+    ]);
     if (propsFile !== null) evaluateProperties(propsFile, label, properties, warnings);
     evaluateProperties(parsedProject, label, properties, warnings);
 
@@ -264,6 +270,7 @@ export function resolveCSharpProjectsFrom(
       ...(assemblyName !== undefined ? { assemblyName } : {}),
       globalUsings,
       projectReferences: sortedReferences,
+      preprocessorSymbols: resolvePreprocessorSymbols(properties),
     });
   }
 

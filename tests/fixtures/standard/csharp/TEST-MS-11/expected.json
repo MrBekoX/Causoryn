@@ -1,0 +1,45 @@
+{
+  "rule": "A concrete [TestClass] base: its tests run for the base and again for the derived [TestClass].",
+  "source": "microsoft/testfx tags v3.11.1 and v4.5.3 src/Adapter/MSTestAdapter.PlatformServices/Discovery/AssemblyEnumerator.cs, TypeEnumerator.cs, TypeValidator.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; mstest3: MSTest 3.11.1 | mstest4: MSTest 4.5.3; Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "mstest3": [
+        "TRX Calc.Tests.BaseTests Shared Shared Passed",
+        "TRX Calc.Tests.DerivedTests Extra Extra Passed",
+        "TRX Calc.Tests.DerivedTests Shared Shared Passed",
+        "listed: Shared",
+        "listed: Extra",
+        "listed: Shared"
+      ],
+      "mstest4": [
+        "TRX Calc.Tests.BaseTests Shared Shared Passed",
+        "TRX Calc.Tests.DerivedTests Extra Extra Passed",
+        "TRX Calc.Tests.DerivedTests Shared Shared Passed",
+        "listed: Shared",
+        "listed: Extra",
+        "listed: Shared"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "mstest3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.BaseTests.Shared",
+        "Calc.Tests.DerivedTests.Extra",
+        "Calc.Tests.DerivedTests.Shared"
+      ]
+    },
+    "mstest4": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.BaseTests.Shared",
+        "Calc.Tests.DerivedTests.Extra",
+        "Calc.Tests.DerivedTests.Shared"
+      ]
+    }
+  }
+}

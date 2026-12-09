@@ -1,0 +1,52 @@
+{
+  "rule": "Tests of an abstract base class run once per concrete derived class, as members of the derived class; the abstract class itself runs nothing.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs (IsValidTestClass) ; xunit/xunit tag v3-4.0.4 src/xunit.v3.core/Framework/Reflection/XunitTestFrameworkDiscoverer_reflection.cs (GetExportedTypes) and FactDiscoverer_reflection.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.FileRepositoryTests Adds Calc.Tests.FileRepositoryTests.Adds Passed",
+        "TRX Calc.Tests.FileRepositoryTests StartsEmpty Calc.Tests.FileRepositoryTests.StartsEmpty Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests Adds Calc.Tests.MemoryRepositoryTests.Adds Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests MemorySpecific Calc.Tests.MemoryRepositoryTests.MemorySpecific Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests StartsEmpty Calc.Tests.MemoryRepositoryTests.StartsEmpty Passed",
+        "listed: Calc.Tests.MemoryRepositoryTests.MemorySpecific",
+        "listed: Calc.Tests.MemoryRepositoryTests.StartsEmpty",
+        "listed: Calc.Tests.MemoryRepositoryTests.Adds",
+        "listed: Calc.Tests.FileRepositoryTests.StartsEmpty",
+        "listed: Calc.Tests.FileRepositoryTests.Adds"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.FileRepositoryTests Adds Calc.Tests.FileRepositoryTests.Adds Passed",
+        "TRX Calc.Tests.FileRepositoryTests StartsEmpty Calc.Tests.FileRepositoryTests.StartsEmpty Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests Adds Calc.Tests.MemoryRepositoryTests.Adds Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests MemorySpecific Calc.Tests.MemoryRepositoryTests.MemorySpecific Passed",
+        "TRX Calc.Tests.MemoryRepositoryTests StartsEmpty Calc.Tests.MemoryRepositoryTests.StartsEmpty Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.FileRepositoryTests.Adds",
+        "Calc.Tests.FileRepositoryTests.StartsEmpty",
+        "Calc.Tests.MemoryRepositoryTests.Adds",
+        "Calc.Tests.MemoryRepositoryTests.MemorySpecific",
+        "Calc.Tests.MemoryRepositoryTests.StartsEmpty"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.FileRepositoryTests.Adds",
+        "Calc.Tests.FileRepositoryTests.StartsEmpty",
+        "Calc.Tests.MemoryRepositoryTests.Adds",
+        "Calc.Tests.MemoryRepositoryTests.MemorySpecific",
+        "Calc.Tests.MemoryRepositoryTests.StartsEmpty"
+      ]
+    }
+  }
+}

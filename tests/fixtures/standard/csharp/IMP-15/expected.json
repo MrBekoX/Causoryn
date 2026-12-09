@@ -1,0 +1,24 @@
+{
+  "rule": "A same-named type in another namespace is not the referenced type: the dependency is on the one the name binds to.",
+  "source": "Documented semantics (docs/en/language-analyzers.md §3.1 and PROTOCOL.md 'IMPORTS'): a file imports every other analysed file that declares a type its names resolve to. Independent checks: Roslyn symbol binding (REF) and compile-dependence (compilation without file B must break file A).",
+  "feature": "imports",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "NEEDS A.cs One.cs",
+        "REF A.cs One.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "imports": [
+        "A.cs -> One.cs"
+      ],
+      "compileOnly": []
+    }
+  }
+}

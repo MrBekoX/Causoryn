@@ -1,0 +1,31 @@
+{
+  "rule": "A method template starting with '/' is also an override pattern: it replaces the controller prefix (health endpoints written as [HttpGet(\"/health\")]).",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/AttributeRouteModel.cs (CombineTemplates / IsOverridePattern: a template starting with '~/' or '/' overrides the controller prefix)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern= verbs=GET handler=Shop.Controllers.HealthController::Root declaring=Shop.Controllers.HealthController controller=Shop.Controllers.HealthController",
+        "ENDPOINT pattern=api/Health/detail verbs=GET handler=Shop.Controllers.HealthController::Detail declaring=Shop.Controllers.HealthController controller=Shop.Controllers.HealthController",
+        "ENDPOINT pattern=health verbs=GET handler=Shop.Controllers.HealthController::Health declaring=Shop.Controllers.HealthController controller=Shop.Controllers.HealthController"
+      ],
+      "web9": [
+        "ENDPOINT pattern= verbs=GET handler=Shop.Controllers.HealthController::Root declaring=Shop.Controllers.HealthController controller=Shop.Controllers.HealthController",
+        "ENDPOINT pattern=api/Health/detail verbs=GET handler=Shop.Controllers.HealthController::Detail declaring=Shop.Controllers.HealthController controller=Shop.Controllers.HealthController",
+        "ENDPOINT pattern=health verbs=GET handler=Shop.Controllers.HealthController::Health declaring=Shop.Controllers.HealthController controller=Shop.Controllers.HealthController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET / -> Method:Shop.Controllers.HealthController.Root",
+        "GET /api/Health/detail -> Method:Shop.Controllers.HealthController.Detail",
+        "GET /health -> Method:Shop.Controllers.HealthController.Health"
+      ]
+    }
+  }
+}

@@ -15,7 +15,7 @@ public static partial class WorkerAnalyzer
         IReadOnlyList<SourceEntry> entries,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry)
+        SymbolRegistry registry)
     {
         if (entry.Tree.GetRoot() is not CompilationUnitSyntax unit)
         {
@@ -34,7 +34,7 @@ public static partial class WorkerAnalyzer
         SyntaxNode member,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry,
+        SymbolRegistry registry,
         int depth)
     {
         if (depth > MaxTraversalDepth)
@@ -80,7 +80,7 @@ public static partial class WorkerAnalyzer
         TypeDeclarationSyntax typeDecl,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry)
+        SymbolRegistry registry)
     {
         if (typeDecl.BaseList is null || typeDecl.BaseList.Types.Count == 0)
         {

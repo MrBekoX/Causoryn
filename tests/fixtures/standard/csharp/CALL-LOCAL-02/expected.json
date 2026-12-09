@@ -1,0 +1,29 @@
+{
+  "rule": "Same-named local functions of two methods are two symbols; the analyzer keys local functions by `Type.name` only.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §13.6.4 Local function declarations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/statements.md#1364-local-function-declarations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:13 site=invocation caller=M:Loc2.Reports::Weekly|Ordinary|src|class local=- callee=M:Loc2.Reports::Format|LocalFunction|src|class",
+        "CALL Program.cs:14 site=invocation caller=M:Loc2.Reports::Weekly|Ordinary|src|class local=Format callee=M:Loc2.Reports::Suffix|Ordinary|src|class",
+        "CALL Program.cs:8 site=invocation caller=M:Loc2.Reports::Daily|Ordinary|src|class local=- callee=M:Loc2.Reports::Format|LocalFunction|src|class",
+        "CALL Program.cs:9 site=invocation caller=M:Loc2.Reports::Daily|Ordinary|src|class local=Format callee=M:Loc2.Reports::Prefix|Ordinary|src|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Loc2.Reports.Daily -> Function:Loc2.Reports.Format",
+        "Method:Loc2.Reports.Daily -> Method:Loc2.Reports.Prefix",
+        "Method:Loc2.Reports.Weekly -> Function:Loc2.Reports.Format",
+        "Method:Loc2.Reports.Weekly -> Method:Loc2.Reports.Suffix"
+      ]
+    }
+  },
+  "notes": "Documented limit: local functions are not registered (unsupportedConstructs: function-local-declarations)."
+}

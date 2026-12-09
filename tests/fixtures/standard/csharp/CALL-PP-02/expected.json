@@ -1,0 +1,27 @@
+{
+  "rule": "Code under `#if DEBUG` is compiled in the Debug configuration only (config-dependent; the oracle uses the Debug DefineConstants).",
+  "source": "Same as CALL-PP-01; DEBUG is defined by the SDK for Configuration=Debug: https://learn.microsoft.com/dotnet/core/project-sdk/msbuild-props#defineconstants",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:11 site=invocation caller=M:Pp2.Worker::Run|Ordinary|src|class local=- callee=M:Pp2.Worker::Work|Ordinary|src|class",
+        "CALL Program.cs:13 site=invocation caller=M:Pp2.Worker::Trace|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:9 site=invocation caller=M:Pp2.Worker::Run|Ordinary|src|class local=- callee=M:Pp2.Worker::Trace|Ordinary|src|class"
+      ]
+    }
+  },
+  "model": "outside",
+  "variants": {
+    "console": {
+      "model": "outside",
+      "calls": [
+        "Method:Pp2.Worker.Run -> Method:Pp2.Worker.Trace",
+        "Method:Pp2.Worker.Run -> Method:Pp2.Worker.Work",
+        "Method:Pp2.Worker.Trace -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  },
+  "notes": "Config-dependent: under Release the DEBUG branch is not compiled and the analyzer's view (no symbol defined) would agree."
+}

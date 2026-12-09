@@ -1,0 +1,75 @@
+{
+  "rule": "[Test], [TestCase], [TestCaseSource] and [Theory] methods are tests; [Ignore]d and [Explicit] tests are still discovered.",
+  "source": "nunit/nunit tags v4.6.1 and v5.0.0 src/NUnitFramework/framework/Internal/Builders/DefaultSuiteBuilder.cs (CanBuildFrom/BuildFrom), NUnitTestFixtureBuilder.cs, DefaultTestCaseBuilder.cs ; https://docs.nunit.org/articles/nunit/writing-tests/attributes/test.html ; https://docs.nunit.org/articles/nunit/writing-tests/attributes/testfixture.html",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; nunit4: NUnit 4.6.1 (NUnit3TestAdapter 6.4.0) | nunit5: NUnit 5.0.0 (NUnit3TestAdapter 6.4.0); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "nunit4": [
+        "TRX Calc.Tests.CalcTests Adds Adds Passed",
+        "TRX Calc.Tests.CalcTests FromSource(1) FromSource(1) Passed",
+        "TRX Calc.Tests.CalcTests FromSource(2) FromSource(2) Passed",
+        "TRX Calc.Tests.CalcTests Ignored Ignored NotExecuted",
+        "TRX Calc.Tests.CalcTests Manual Manual NotExecuted",
+        "TRX Calc.Tests.CalcTests Sums(1,2) Sums(1,2) Passed",
+        "TRX Calc.Tests.CalcTests Sums(3,4) Sums(3,4) Passed",
+        "TRX Calc.Tests.CalcTests TheoryTest(1) TheoryTest(1) Passed",
+        "TRX Calc.Tests.CalcTests TheoryTest(2) TheoryTest(2) Passed",
+        "listed: Adds",
+        "listed: FromSource(1)",
+        "listed: FromSource(2)",
+        "listed: Ignored",
+        "listed: Manual",
+        "listed: Sums(1,2)",
+        "listed: Sums(3,4)",
+        "listed: TheoryTest(1)",
+        "listed: TheoryTest(2)"
+      ],
+      "nunit5": [
+        "TRX Calc.Tests.CalcTests Adds Adds Passed",
+        "TRX Calc.Tests.CalcTests FromSource(1) FromSource(1) Passed",
+        "TRX Calc.Tests.CalcTests FromSource(2) FromSource(2) Passed",
+        "TRX Calc.Tests.CalcTests Ignored Ignored NotExecuted",
+        "TRX Calc.Tests.CalcTests Manual Manual NotExecuted",
+        "TRX Calc.Tests.CalcTests Sums(1,2) Sums(1,2) Passed",
+        "TRX Calc.Tests.CalcTests Sums(3,4) Sums(3,4) Passed",
+        "TRX Calc.Tests.CalcTests TheoryTest(1) TheoryTest(1) Passed",
+        "TRX Calc.Tests.CalcTests TheoryTest(2) TheoryTest(2) Passed",
+        "listed: Adds",
+        "listed: FromSource(1)",
+        "listed: FromSource(2)",
+        "listed: Ignored",
+        "listed: Manual",
+        "listed: Sums(1,2)",
+        "listed: Sums(3,4)",
+        "listed: TheoryTest(1)",
+        "listed: TheoryTest(2)"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "nunit4": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.CalcTests.Adds",
+        "Calc.Tests.CalcTests.FromSource",
+        "Calc.Tests.CalcTests.Ignored",
+        "Calc.Tests.CalcTests.Manual",
+        "Calc.Tests.CalcTests.Sums",
+        "Calc.Tests.CalcTests.TheoryTest"
+      ]
+    },
+    "nunit5": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.CalcTests.Adds",
+        "Calc.Tests.CalcTests.FromSource",
+        "Calc.Tests.CalcTests.Ignored",
+        "Calc.Tests.CalcTests.Manual",
+        "Calc.Tests.CalcTests.Sums",
+        "Calc.Tests.CalcTests.TheoryTest"
+      ]
+    }
+  }
+}

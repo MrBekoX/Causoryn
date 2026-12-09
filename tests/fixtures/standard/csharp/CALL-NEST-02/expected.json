@@ -1,0 +1,26 @@
+{
+  "rule": "Two nested types with the same simple name in different outer types are two types.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.3.9 Nested types: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1539-nested-types",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:12 site=invocation caller=M:Nest2.UserService::Go|Ordinary|src|class local=- callee=M:Nest2.UserService.Options::Limit|Ordinary|src|class",
+        "CALL Program.cs:12 site=invocation caller=M:Nest2.UserService::Go|Ordinary|src|class local=- callee=M:Nest2.UserService.Options::Other|Ordinary|src|class",
+        "CALL Program.cs:7 site=invocation caller=M:Nest2.OrderService::Go|Ordinary|src|class local=- callee=M:Nest2.OrderService.Options::Limit|Ordinary|src|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Nest2.OrderService.Go -> Method:Nest2.OrderService.Options.Limit",
+        "Method:Nest2.UserService.Go -> Method:Nest2.UserService.Options.Limit",
+        "Method:Nest2.UserService.Go -> Method:Nest2.UserService.Options.Other"
+      ]
+    }
+  }
+}

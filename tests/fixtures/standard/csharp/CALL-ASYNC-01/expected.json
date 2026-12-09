@@ -1,0 +1,30 @@
+{
+  "rule": "Awaited calls and calls inside `Task.Run` lambdas are ordinary invocations of their symbols.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.2 Method invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12892-method-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:10 site=invocation caller=M:Asy.Client::Fetch|Ordinary|src|class local=- callee=M:Asy.Client::Clean|Ordinary|src|class",
+        "CALL Program.cs:10 site=invocation caller=M:Asy.Client::Fetch|Ordinary|src|class local=- callee=M:System.Threading.Tasks.Task::Run|Ordinary|ext|class",
+        "CALL Program.cs:12 site=invocation caller=M:Asy.Client::Download|Ordinary|src|class local=- callee=M:System.Threading.Tasks.Task::FromResult|Ordinary|ext|class",
+        "CALL Program.cs:13 site=invocation caller=M:Asy.Client::Clean|Ordinary|src|class local=- callee=M:System.String::Trim|Ordinary|ext|class",
+        "CALL Program.cs:9 site=invocation caller=M:Asy.Client::Fetch|Ordinary|src|class local=- callee=M:Asy.Client::Download|Ordinary|src|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Asy.Client.Clean -> UnknownExternal:System.String.Trim",
+        "Method:Asy.Client.Download -> UnknownExternal:System.Threading.Tasks.Task.FromResult",
+        "Method:Asy.Client.Fetch -> Method:Asy.Client.Clean",
+        "Method:Asy.Client.Fetch -> Method:Asy.Client.Download",
+        "Method:Asy.Client.Fetch -> UnknownExternal:System.Threading.Tasks.Task.Run"
+      ]
+    }
+  }
+}

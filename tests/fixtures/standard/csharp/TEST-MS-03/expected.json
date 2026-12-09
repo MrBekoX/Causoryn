@@ -1,0 +1,29 @@
+{
+  "rule": "Non-public and static [TestMethod]s: a private, an internal and a static test method are not valid test methods; an internal [TestClass] is not discovered without DiscoverInternals.",
+  "source": "microsoft/testfx tags v3.11.1 and v4.5.3 src/Adapter/MSTestAdapter.PlatformServices/Discovery/AssemblyEnumerator.cs, TypeEnumerator.cs, TypeValidator.cs ; https://learn.microsoft.com/dotnet/core/testing/unit-testing-mstest-writing-tests-attributes",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; mstest3: MSTest 3.11.1 | mstest4: MSTest 4.5.3; Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "mstest3": [
+        "TRX Calc.Tests.VisibilityTests PublicTest PublicTest Passed",
+        "listed: PublicTest"
+      ],
+      "mstest4": []
+    }
+  },
+  "model": "outside",
+  "variants": {
+    "mstest3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.VisibilityTests.PublicTest"
+      ]
+    },
+    "mstest4": {
+      "model": "negative",
+      "tests": []
+    }
+  },
+  "notes": "Oracle detail: MSTest 3.11.1 silently skips the invalid members and runs only PublicTest. MSTest 4.5.3 fails discovery of the whole assembly (UTA007 for the three invalid methods, UTA001 for the internal [TestClass]) and runs no test at all, so the 'wrong' verdict on PublicTest for mstest4 is a consequence of that all-or-nothing discovery, not of the analyzer's view of PublicTest."
+}

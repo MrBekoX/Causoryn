@@ -1,0 +1,32 @@
+{
+  "rule": "A call through an interface-typed receiver binds to the interface member, not to the implementing class member.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §18.6.5 Interface mapping: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/interfaces.md#1865-interface-mapping",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Mail.SmtpSender|class|src relation=interface target=T:Mail.ISender|interface|src explicit=true",
+        "CALL Program.cs:10 site=invocation caller=M:Mail.Notifier::Notify|Ordinary|src|class local=- callee=M:Mail.ISender::Send|Ordinary|src|interface",
+        "CALL Program.cs:12 site=creation caller=M:Mail.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Mail.Notifier|class|src",
+        "CALL Program.cs:12 site=creation caller=M:Mail.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Mail.SmtpSender|class|src",
+        "CALL Program.cs:12 site=invocation caller=M:Mail.Program::Main|Ordinary|src|class local=- callee=M:Mail.Notifier::Notify|Ordinary|src|class",
+        "CALL Program.cs:5 site=invocation caller=M:Mail.SmtpSender::Send|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "RUNTIME smtp a"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Mail.Notifier.Notify -> Method:Mail.ISender.Send",
+        "Method:Mail.Program.Main -> Class:Mail.Notifier",
+        "Method:Mail.Program.Main -> Class:Mail.SmtpSender",
+        "Method:Mail.Program.Main -> Method:Mail.Notifier.Notify",
+        "Method:Mail.SmtpSender.Send -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  }
+}

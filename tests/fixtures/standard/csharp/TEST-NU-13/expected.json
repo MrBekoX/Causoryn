@@ -1,0 +1,39 @@
+{
+  "rule": "A [Test] that overrides a virtual base test: the derived fixture runs the override.",
+  "source": "nunit/nunit tags v4.6.1 and v5.0.0 src/NUnitFramework/framework/Internal/Builders/DefaultSuiteBuilder.cs (CanBuildFrom/BuildFrom), NUnitTestFixtureBuilder.cs, DefaultTestCaseBuilder.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; nunit4: NUnit 4.6.1 (NUnit3TestAdapter 6.4.0) | nunit5: NUnit 5.0.0 (NUnit3TestAdapter 6.4.0); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "nunit4": [
+        "TRX Calc.Tests.BaseVirtual Overridable Overridable Passed",
+        "TRX Calc.Tests.DerivedOverride Overridable Overridable Passed",
+        "listed: Overridable",
+        "listed: Overridable"
+      ],
+      "nunit5": [
+        "TRX Calc.Tests.BaseVirtual Overridable Overridable Passed",
+        "TRX Calc.Tests.DerivedOverride Overridable Overridable Passed",
+        "listed: Overridable",
+        "listed: Overridable"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "nunit4": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.BaseVirtual.Overridable",
+        "Calc.Tests.DerivedOverride.Overridable"
+      ]
+    },
+    "nunit5": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.BaseVirtual.Overridable",
+        "Calc.Tests.DerivedOverride.Overridable"
+      ]
+    }
+  }
+}

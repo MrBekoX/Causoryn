@@ -1,0 +1,33 @@
+{
+  "rule": "A [TestMethod] in a class without [TestClass] is not discovered.",
+  "source": "microsoft/testfx tags v3.11.1 and v4.5.3 src/Adapter/MSTestAdapter.PlatformServices/Discovery/AssemblyEnumerator.cs, TypeEnumerator.cs, TypeValidator.cs (TypeValidator.IsValidTestClass: the class needs a TestClassAttribute) ; https://learn.microsoft.com/dotnet/core/testing/unit-testing-mstest-writing-tests-attributes",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; mstest3: MSTest 3.11.1 | mstest4: MSTest 4.5.3; Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "mstest3": [
+        "TRX Calc.Tests.WithClassAttribute Discovered Discovered Passed",
+        "listed: Discovered"
+      ],
+      "mstest4": [
+        "TRX Calc.Tests.WithClassAttribute Discovered Discovered Passed",
+        "listed: Discovered"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "mstest3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.WithClassAttribute.Discovered"
+      ]
+    },
+    "mstest4": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.WithClassAttribute.Discovered"
+      ]
+    }
+  }
+}

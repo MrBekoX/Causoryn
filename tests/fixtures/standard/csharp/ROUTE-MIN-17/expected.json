@@ -1,0 +1,28 @@
+{
+  "rule": "Endpoint registration helper: MapGet calls inside a static method that receives the app are the same endpoints.",
+  "source": "dotnet/aspnetcore v10.0.15 src/Http/Routing/src/Builder/EndpointRouteBuilderExtensions.cs (MapGet/MapPost/... and MapMethods) and src/Http/Routing/src/Builder/RouteGroupBuilder.cs + RouteGroupContext (group prefix is prepended with RoutePatternFactory.Combine)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=/one verbs=GET handler=Shop.Routes+<>c::<Map>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=/two/{id} verbs=GET handler=Shop.Routes::Two declaring=- controller=-"
+      ],
+      "web9": [
+        "ENDPOINT pattern=/one verbs=GET handler=Shop.Routes+<>c::<Map>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=/two/{id} verbs=GET handler=Shop.Routes::Two declaring=- controller=-"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /one -> -",
+        "GET /two/{id} -> Method:Shop.Routes.Two"
+      ]
+    }
+  }
+}

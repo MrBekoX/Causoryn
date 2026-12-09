@@ -1,0 +1,26 @@
+{
+  "rule": "A record may derive from a record; a record struct implements interfaces; compiler-synthesized interfaces (IEquatable) are not in the base list.",
+  "source": "C# 9/10 records: https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/record",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H3.Dog|record|src relation=base target=T:H3.Animal|record|src explicit=true",
+        "BASE Program.cs derived=T:H3.Dog|record|src relation=interface target=T:System.IEquatable|interface|ext explicit=false",
+        "BASE Program.cs derived=T:H3.Tag|recordstruct|src relation=interface target=T:H3.ITagged|interface|src explicit=true",
+        "BASE Program.cs derived=T:H3.Tag|recordstruct|src relation=interface target=T:System.IEquatable|interface|ext explicit=false"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Type:H3.Tag -> Interface:H3.ITagged",
+        "INHERITS Class:H3.Dog -> Class:H3.Animal"
+      ]
+    }
+  }
+}

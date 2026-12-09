@@ -1,0 +1,26 @@
+{
+  "rule": "A class that implements the interface members only through a base class still lists the interface in its own base list.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §18.6.5 Interface mapping: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/interfaces.md#1865-interface-mapping",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H11.FileStream2|class|src relation=base target=T:H11.Stream|class|src explicit=true",
+        "BASE Program.cs derived=T:H11.FileStream2|class|src relation=interface target=T:H11.IClose|interface|src explicit=true",
+        "BASE Program.cs derived=T:H11.Shape|class|src relation=interface target=T:System.IComparable|interface|ext explicit=true"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Class:H11.FileStream2 -> Interface:H11.IClose",
+        "IMPLEMENTS Class:H11.Shape -> UnknownExternal:System.IComparable",
+        "INHERITS Class:H11.FileStream2 -> Class:H11.Stream"
+      ]
+    }
+  }
+}

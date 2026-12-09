@@ -1,0 +1,28 @@
+{
+  "rule": "A partial controller: the [Route] and actions may be in different parts of the class declaration.",
+  "source": "ECMA-334 7th ed. §15.2.7 Partial declarations (attributes of all parts are combined) ; dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (IsAction: not special-name, no [NonAction], not object's, not static/abstract/generic, public)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Parts/one verbs=GET handler=Shop.Controllers.PartsController::One declaring=Shop.Controllers.PartsController controller=Shop.Controllers.PartsController",
+        "ENDPOINT pattern=api/Parts/two verbs=GET handler=Shop.Controllers.PartsController::Two declaring=Shop.Controllers.PartsController controller=Shop.Controllers.PartsController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Parts/one verbs=GET handler=Shop.Controllers.PartsController::One declaring=Shop.Controllers.PartsController controller=Shop.Controllers.PartsController",
+        "ENDPOINT pattern=api/Parts/two verbs=GET handler=Shop.Controllers.PartsController::Two declaring=Shop.Controllers.PartsController controller=Shop.Controllers.PartsController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Parts/one -> Method:Shop.Controllers.PartsController.One",
+        "GET /api/Parts/two -> Method:Shop.Controllers.PartsController.Two"
+      ]
+    }
+  }
+}

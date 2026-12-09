@@ -1,0 +1,28 @@
+{
+  "rule": "A call of a default interface method through the interface binds to the interface member that carries the body.",
+  "source": "C# 8 default interface members: https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-8.0/default-interface-methods (spec text: https://github.com/dotnet/csharplang/blob/main/proposals/csharp-8.0/default-interface-methods.md)",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Dim.ConsoleLogger|class|src relation=interface target=T:Dim.ILogger|interface|src explicit=true",
+        "CALL Program.cs:4 site=invocation caller=M:Dim.ILogger::Log|Ordinary|src|interface local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:8 site=creation caller=M:Dim.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Dim.ConsoleLogger|class|src",
+        "CALL Program.cs:8 site=invocation caller=M:Dim.Program::Main|Ordinary|src|class local=- callee=M:Dim.ILogger::Log|Ordinary|src|interface",
+        "RUNTIME default x"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Dim.ILogger.Log -> UnknownExternal:System.Console.WriteLine",
+        "Method:Dim.Program.Main -> Class:Dim.ConsoleLogger",
+        "Method:Dim.Program.Main -> Method:Dim.ILogger.Log"
+      ]
+    }
+  }
+}

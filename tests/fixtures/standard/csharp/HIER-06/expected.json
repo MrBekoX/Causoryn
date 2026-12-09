@@ -1,0 +1,22 @@
+{
+  "rule": "A derived type nested in another type inherits from a sibling nested type.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.3.9 Nested types: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1539-nested-types",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H6.Shapes.Square|class|src relation=base target=T:H6.Shapes.Shape|class|src explicit=true"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "INHERITS Class:H6.Shapes.Square -> Class:H6.Shapes.Shape"
+      ]
+    }
+  }
+}

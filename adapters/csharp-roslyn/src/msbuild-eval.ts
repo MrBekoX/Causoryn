@@ -23,6 +23,7 @@ const MODELED_PROPERTIES: ReadonlySet<string> = new Set([
   "targetframework",
   "targetframeworks",
   "assemblyname",
+  "defineconstants",
 ]);
 
 /** Properties whose value may be compared by SIMPLE_CONDITION_PATTERN. */
@@ -31,6 +32,7 @@ const CONDITION_PROPERTIES: ReadonlySet<string> = new Set([
   "usewpf",
   "usewindowsforms",
   "assemblyname",
+  "configuration",
 ]);
 
 const SETTING_ELEMENTS: ReadonlySet<string> = new Set([
@@ -155,7 +157,11 @@ export function evaluateProperties(
         }
       }
       if (!applies) continue;
-      const value = property.text.trim();
+      let value = property.text.trim();
+      if (name === "defineconstants") {
+        // `$(DefineConstants);FOO` appends to the value the SDK (or an earlier file) set.
+        value = value.replace(/\$\(DefineConstants\)/gi, properties.get("defineconstants") ?? "");
+      }
       if (isUnevaluated(value)) {
         warnings.push(
           `${label}: <${property.name}> in ${file.relativePath} uses an MSBuild expression that is not evaluated (${snippet(value)}); the setting was ignored`,

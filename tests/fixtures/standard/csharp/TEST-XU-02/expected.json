@@ -1,0 +1,42 @@
+{
+  "rule": "A skipped [Fact(Skip = ...)] is still discovered and listed by the runner.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs ; https://xunit.net/docs/getting-started/v2/getting-started ; https://xunit.net/docs/getting-started/v3/getting-started",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.SkipTests Runs Calc.Tests.SkipTests.Runs Passed",
+        "TRX Calc.Tests.SkipTests Skipped Calc.Tests.SkipTests.Skipped NotExecuted",
+        "TRX Calc.Tests.SkipTests SkippedTheory Calc.Tests.SkipTests.SkippedTheory NotExecuted",
+        "listed: Calc.Tests.SkipTests.Skipped",
+        "listed: Calc.Tests.SkipTests.SkippedTheory",
+        "listed: Calc.Tests.SkipTests.Runs"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.SkipTests Runs Calc.Tests.SkipTests.Runs Passed",
+        "TRX Calc.Tests.SkipTests Skipped Calc.Tests.SkipTests.Skipped NotExecuted",
+        "TRX Calc.Tests.SkipTests SkippedTheory Calc.Tests.SkipTests.SkippedTheory NotExecuted"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.SkipTests.Runs",
+        "Calc.Tests.SkipTests.Skipped",
+        "Calc.Tests.SkipTests.SkippedTheory"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.SkipTests.Runs",
+        "Calc.Tests.SkipTests.Skipped",
+        "Calc.Tests.SkipTests.SkippedTheory"
+      ]
+    }
+  }
+}

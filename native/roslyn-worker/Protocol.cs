@@ -76,6 +76,9 @@ public static class ProtocolConstants
 
     /** Upper bound for `projects[].projectReferences` entries of a single project. */
     public const int MaxProjectReferencesPerProject = 512;
+
+    /** Upper bound for `projects[].preprocessorSymbols` entries of a single project. */
+    public const int MaxPreprocessorSymbolsPerProject = 1024;
 }
 
 /**
@@ -176,6 +179,14 @@ public sealed class ProjectIn
     /** Workspace-relative POSIX paths of referenced `.csproj` files. */
     [JsonPropertyName("projectReferences")]
     public List<string>? ProjectReferences { get; set; }
+
+    /**
+     * Conditional compilation symbols of the build configuration the adapter chose for this
+     * project (`DefineConstants` plus the symbols the SDK adds for the target framework and the
+     * Debug configuration). Absent: no symbol is defined.
+     */
+    [JsonPropertyName("preprocessorSymbols")]
+    public List<string>? PreprocessorSymbols { get; set; }
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }

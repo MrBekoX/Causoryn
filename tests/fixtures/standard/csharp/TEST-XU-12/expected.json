@@ -1,0 +1,37 @@
+{
+  "rule": "A generic abstract test base with closed derived classes: tests run for the closed classes.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.ListContract Creates Calc.Tests.ListContract.Creates Passed",
+        "TRX Calc.Tests.StringBuilderContract Creates Calc.Tests.StringBuilderContract.Creates Passed",
+        "listed: Calc.Tests.StringBuilderContract.Creates",
+        "listed: Calc.Tests.ListContract.Creates"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.ListContract Creates Calc.Tests.ListContract.Creates Passed",
+        "TRX Calc.Tests.StringBuilderContract Creates Calc.Tests.StringBuilderContract.Creates Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.ListContract.Creates",
+        "Calc.Tests.StringBuilderContract.Creates"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.ListContract.Creates",
+        "Calc.Tests.StringBuilderContract.Creates"
+      ]
+    }
+  }
+}

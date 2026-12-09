@@ -1,0 +1,24 @@
+{
+  "rule": "`nameof`, `typeof` and attribute uses are not calls.",
+  "source": "ECMA-334 7th ed. §12.8.22 Nameof expressions: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12822-nameof-expressions",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:8 site=creation caller=M:Nm.Validator::Check|Ordinary|src|class local=- callee=CTOR:T:System.ArgumentNullException|class|ext",
+        "CALL Program.cs:9 site=invocation caller=M:Nm.Validator::Check|Ordinary|src|class local=- callee=M:Nm.Validator::Log|Ordinary|src|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Nm.Validator.Check -> Method:Nm.Validator.Log",
+        "Method:Nm.Validator.Check -> UnknownExternal:System.ArgumentNullException"
+      ]
+    }
+  }
+}

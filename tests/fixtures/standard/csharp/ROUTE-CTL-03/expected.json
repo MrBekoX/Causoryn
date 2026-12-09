@@ -1,0 +1,28 @@
+{
+  "rule": "[action] is replaced by the action method name (method name, not the verb attribute).",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/AttributeRouteModel.cs (ReplaceTokens: [controller]/[action]/[area] replaced; controller name = type name minus 'Controller' suffix)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Reports/Daily verbs=GET handler=Shop.Controllers.ReportsController::Daily declaring=Shop.Controllers.ReportsController controller=Shop.Controllers.ReportsController",
+        "ENDPOINT pattern=api/Reports/Rebuild verbs=POST handler=Shop.Controllers.ReportsController::Rebuild declaring=Shop.Controllers.ReportsController controller=Shop.Controllers.ReportsController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Reports/Daily verbs=GET handler=Shop.Controllers.ReportsController::Daily declaring=Shop.Controllers.ReportsController controller=Shop.Controllers.ReportsController",
+        "ENDPOINT pattern=api/Reports/Rebuild verbs=POST handler=Shop.Controllers.ReportsController::Rebuild declaring=Shop.Controllers.ReportsController controller=Shop.Controllers.ReportsController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Reports/Daily -> Method:Shop.Controllers.ReportsController.Daily",
+        "POST /api/Reports/Rebuild -> Method:Shop.Controllers.ReportsController.Rebuild"
+      ]
+    }
+  }
+}

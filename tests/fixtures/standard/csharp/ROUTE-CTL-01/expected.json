@@ -1,0 +1,37 @@
+{
+  "rule": "Class [Route(\"api/[controller]\")] + method [HttpGet]/[HttpGet(\"{id}\")]/[HttpPost]/[HttpPut(\"{id}\")]/[HttpDelete(\"{id}\")] give one endpoint per verb attribute with the combined template.",
+  "source": "https://learn.microsoft.com/aspnet/core/mvc/controllers/routing (Attribute routing for REST APIs; Token replacement in route templates) ; dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/AttributeRouteModel.cs (ReplaceTokens: [controller]/[action]/[area] replaced; controller name = type name minus 'Controller' suffix)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Orders verbs=GET handler=Shop.Controllers.OrdersController::List declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController",
+        "ENDPOINT pattern=api/Orders verbs=POST handler=Shop.Controllers.OrdersController::Create declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController",
+        "ENDPOINT pattern=api/Orders/{id} verbs=DELETE handler=Shop.Controllers.OrdersController::Delete declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController",
+        "ENDPOINT pattern=api/Orders/{id} verbs=GET handler=Shop.Controllers.OrdersController::Get declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController",
+        "ENDPOINT pattern=api/Orders/{id} verbs=PUT handler=Shop.Controllers.OrdersController::Update declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Orders verbs=GET handler=Shop.Controllers.OrdersController::List declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController",
+        "ENDPOINT pattern=api/Orders verbs=POST handler=Shop.Controllers.OrdersController::Create declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController",
+        "ENDPOINT pattern=api/Orders/{id} verbs=DELETE handler=Shop.Controllers.OrdersController::Delete declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController",
+        "ENDPOINT pattern=api/Orders/{id} verbs=GET handler=Shop.Controllers.OrdersController::Get declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController",
+        "ENDPOINT pattern=api/Orders/{id} verbs=PUT handler=Shop.Controllers.OrdersController::Update declaring=Shop.Controllers.OrdersController controller=Shop.Controllers.OrdersController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "DELETE /api/Orders/{id} -> Method:Shop.Controllers.OrdersController.Delete",
+        "GET /api/Orders -> Method:Shop.Controllers.OrdersController.List",
+        "GET /api/Orders/{id} -> Method:Shop.Controllers.OrdersController.Get",
+        "POST /api/Orders -> Method:Shop.Controllers.OrdersController.Create",
+        "PUT /api/Orders/{id} -> Method:Shop.Controllers.OrdersController.Update"
+      ]
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "rule": "A closed generic base is the generic definition: the edge goes to the base type definition.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.2.4 Class base specification: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1524-class-base-specification",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H4.Names|class|src relation=base target=T:System.Collections.Generic.List|class|ext explicit=true",
+        "BASE Program.cs derived=T:H4.User|class|src relation=base target=T:H4.Entity|class|src explicit=true",
+        "BASE Program.cs derived=T:H4.User|class|src relation=interface target=T:H4.IRepo|interface|src explicit=true"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Class:H4.User -> Interface:H4.IRepo",
+        "INHERITS Class:H4.Names -> UnknownExternal:System.Collections.Generic.List",
+        "INHERITS Class:H4.User -> Class:H4.Entity"
+      ]
+    }
+  }
+}

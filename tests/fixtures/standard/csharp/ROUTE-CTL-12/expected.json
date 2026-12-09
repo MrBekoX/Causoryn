@@ -1,0 +1,28 @@
+{
+  "rule": "A controller without a class-level route attribute still registers actions that carry a route template of their own.",
+  "source": "https://learn.microsoft.com/aspnet/core/mvc/controllers/routing (attribute routing on actions only) ; dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (CreateSelectors / IsSilentRouteAttribute: one selector per route-defining attribute, silent verb attributes grouped)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/pong verbs=GET handler=Shop.Controllers.PingController::Pong declaring=Shop.Controllers.PingController controller=Shop.Controllers.PingController",
+        "ENDPOINT pattern=ping verbs=GET handler=Shop.Controllers.PingController::Ping declaring=Shop.Controllers.PingController controller=Shop.Controllers.PingController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/pong verbs=GET handler=Shop.Controllers.PingController::Pong declaring=Shop.Controllers.PingController controller=Shop.Controllers.PingController",
+        "ENDPOINT pattern=ping verbs=GET handler=Shop.Controllers.PingController::Ping declaring=Shop.Controllers.PingController controller=Shop.Controllers.PingController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/pong -> Method:Shop.Controllers.PingController.Pong",
+        "GET /ping -> Method:Shop.Controllers.PingController.Ping"
+      ]
+    }
+  }
+}

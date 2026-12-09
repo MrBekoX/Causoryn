@@ -1,0 +1,24 @@
+{
+  "rule": "A nested base class or interface is `Outer.Inner`.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.3.9 Nested types: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1539-nested-types",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H5.Leaf|class|src relation=base target=T:H5.Outer.Node|class|src explicit=true",
+        "BASE Program.cs derived=T:H5.Leaf|class|src relation=interface target=T:H5.Outer.IVisitor|interface|src explicit=true"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Class:H5.Leaf -> Interface:H5.Outer.IVisitor",
+        "INHERITS Class:H5.Leaf -> Class:H5.Outer.Node"
+      ]
+    }
+  }
+}

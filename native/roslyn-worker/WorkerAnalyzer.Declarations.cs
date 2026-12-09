@@ -16,8 +16,7 @@ public static partial class WorkerAnalyzer
         NodeOut fileNode,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry,
-        List<(SourceEntry Entry, ControllerInfo Info)> controllers,
+        SymbolRegistry registry,
         List<DiagnosticOut> diagnostics)
     {
         if (entry.Tree.GetRoot() is not CompilationUnitSyntax unit)
@@ -28,7 +27,7 @@ public static partial class WorkerAnalyzer
         var depthGuard = new DeclarationDepthGuard(diagnostics);
         foreach (var member in unit.Members)
         {
-            WalkMember(entry, member, string.Empty, fileNode, model, assembler, registry, controllers, depth: 0, depthGuard);
+            WalkMember(entry, member, string.Empty, fileNode, model, assembler, registry, depth: 0, depthGuard);
         }
     }
 
@@ -113,8 +112,7 @@ public static partial class WorkerAnalyzer
         NodeOut fileNode,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry,
-        List<(SourceEntry Entry, ControllerInfo Info)> controllers,
+        SymbolRegistry registry,
         int depth,
         DeclarationDepthGuard depthGuard)
     {
@@ -135,7 +133,7 @@ public static partial class WorkerAnalyzer
                 var nsChildPrefix = JoinNamespace(nsPrefix, ns.Name.ToString());
                 foreach (var child in ns.Members)
                 {
-                    WalkMember(entry, child, nsChildPrefix, fileNode, model, assembler, registry, controllers, depth + 1, depthGuard);
+                    WalkMember(entry, child, nsChildPrefix, fileNode, model, assembler, registry, depth + 1, depthGuard);
                 }
 
                 break;
@@ -144,16 +142,28 @@ public static partial class WorkerAnalyzer
                 var fsnsChildPrefix = JoinNamespace(nsPrefix, fsns.Name.ToString());
                 foreach (var child in fsns.Members)
                 {
-                    WalkMember(entry, child, fsnsChildPrefix, fileNode, model, assembler, registry, controllers, depth + 1, depthGuard);
+                    WalkMember(entry, child, fsnsChildPrefix, fileNode, model, assembler, registry, depth + 1, depthGuard);
                 }
 
                 break;
 
+            case TypeDeclarationSyntax extensionBlock when extensionBlock.IsKind(SyntaxKind.ExtensionBlockDeclaration):
+                // A C# 14 `extension(...)` block has no name and is not a type: its members belong to the enclosing
+                // static class, so they are registered under that class instead of under an empty-named container.
+                RegisterTypeMembers(entry, extensionBlock, nsPrefix, assembler.EnsureNode("Class", nsPrefix, entry.RelativePath, null),
+                    model, assembler, registry);
+                break;
+
             case TypeDeclarationSyntax typeDecl:
-                RegisterType(entry, typeDecl, nsPrefix, fileNode, model, assembler, registry, controllers);
+                // A nested type's qualified name carries its containing types
+                // (ECMA-334 §15.3.9: `Ns.Outer.Inner`), so two nested types of one
+                // simple name never share a node and an edge never points at a
+                // top-level type of the same name. The members of a type are
+                // walked with the type's own qualified name as their prefix.
+                var typeQualifiedName = RegisterType(entry, typeDecl, nsPrefix, fileNode, model, assembler, registry);
                 foreach (var child in typeDecl.Members)
                 {
-                    WalkMember(entry, child, nsPrefix, fileNode, model, assembler, registry, controllers, depth + 1, depthGuard);
+                    WalkMember(entry, child, typeQualifiedName, fileNode, model, assembler, registry, depth + 1, depthGuard);
                 }
 
                 break;
@@ -174,15 +184,14 @@ public static partial class WorkerAnalyzer
         return CapText(prefix.Length == 0 ? trimmed : $"{prefix}.{trimmed}");
     }
 
-    private static void RegisterType(
+    private static string RegisterType(
         SourceEntry entry,
         TypeDeclarationSyntax typeDecl,
         string nsPrefix,
         NodeOut fileNode,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry,
-        List<(SourceEntry Entry, ControllerInfo Info)> controllers)
+        SymbolRegistry registry)
     {
         var name = typeDecl.Identifier.ValueText;
         var kind = TypeKindOf(typeDecl);
@@ -192,17 +201,17 @@ public static partial class WorkerAnalyzer
         if (symbol is not null)
         {
             registry[symbol] = record;
+            if (symbol.TypeKind == TypeKind.Class)
+            {
+                registry.Classes.Add((entry, symbol));
+            }
         }
 
         AddContains(assembler, entry, typeDecl, fileNode, record,
             $"CONTAINS: the {kind.ToLowerInvariant()} declaration {qualifiedName} in {entry.RelativePath} was matched by AST span evidence.");
 
-        if (typeDecl is ClassDeclarationSyntax classDecl)
-        {
-            controllers.Add((entry, new ControllerInfo(classDecl, record, qualifiedName)));
-        }
-
         RegisterTypeMembers(entry, typeDecl, qualifiedName, record, model, assembler, registry);
+        return qualifiedName;
     }
 
     private static void RegisterTypeMembers(
@@ -212,7 +221,7 @@ public static partial class WorkerAnalyzer
         NodeRecord ownerRecord,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry)
+        SymbolRegistry registry)
     {
         foreach (var member in typeDecl.Members)
         {
@@ -246,7 +255,7 @@ public static partial class WorkerAnalyzer
         string memberName,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry)
+        SymbolRegistry registry)
     {
         memberName = CapText(memberName);
         var qualifiedName = MemberQualifiedName(ownerQualifiedName, memberName);
@@ -274,7 +283,7 @@ public static partial class WorkerAnalyzer
         NodeOut fileNode,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry)
+        SymbolRegistry registry)
     {
         var symbol = model.GetDeclaredSymbol(localFunction);
         // Top-level local function sentetik Program sınıfına derlenir; bu
@@ -309,7 +318,7 @@ public static partial class WorkerAnalyzer
         NodeOut fileNode,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry)
+        SymbolRegistry registry)
     {
         var name = enumDecl.Identifier.ValueText;
         var qualifiedName = JoinNamespace(nsPrefix, name);

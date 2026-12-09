@@ -1,0 +1,32 @@
+{
+  "rule": "Two classes in two namespaces with the same simple name and a same-named member are two members.",
+  "source": "ECMA-334 7th ed. §7.8 Namespace and type names: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/basic-concepts.md#78-namespace-and-type-names",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL App.cs:5 site=creation caller=M:App.Main::Go|Ordinary|src|class local=- callee=CTOR:T:Billing.Service|class|src",
+        "CALL App.cs:5 site=creation caller=M:App.Main::Go|Ordinary|src|class local=- callee=CTOR:T:Shipping.Service|class|src",
+        "CALL App.cs:5 site=invocation caller=M:App.Main::Go|Ordinary|src|class local=- callee=M:Billing.Service::Run|Ordinary|src|class",
+        "CALL App.cs:5 site=invocation caller=M:App.Main::Go|Ordinary|src|class local=- callee=M:Shipping.Service::Run|Ordinary|src|class",
+        "NEEDS App.cs Billing.cs",
+        "NEEDS App.cs Shipping.cs",
+        "REF App.cs Billing.cs",
+        "REF App.cs Shipping.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:App.Main.Go -> Class:Billing.Service",
+        "Method:App.Main.Go -> Class:Shipping.Service",
+        "Method:App.Main.Go -> Method:Billing.Service.Run",
+        "Method:App.Main.Go -> Method:Shipping.Service.Run"
+      ]
+    }
+  }
+}

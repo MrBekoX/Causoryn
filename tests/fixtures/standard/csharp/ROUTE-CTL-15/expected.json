@@ -1,0 +1,28 @@
+{
+  "rule": "[Route] is inherited from a base controller class: a derived controller without its own [Route] uses the inherited one.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/AttributeRouteModel.cs (ReplaceTokens: [controller]/[action]/[area] replaced; controller name = type name minus 'Controller' suffix); RouteAttribute is declared Inherited = true (AttributeUsage in Mvc.Core/src/RouteAttribute.cs)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/v1/Customers verbs=GET handler=Shop.Controllers.CustomersController::List declaring=Shop.Controllers.CustomersController controller=Shop.Controllers.CustomersController",
+        "ENDPOINT pattern=api/v1/Customers/{id} verbs=GET handler=Shop.Controllers.CustomersController::Get declaring=Shop.Controllers.CustomersController controller=Shop.Controllers.CustomersController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/v1/Customers verbs=GET handler=Shop.Controllers.CustomersController::List declaring=Shop.Controllers.CustomersController controller=Shop.Controllers.CustomersController",
+        "ENDPOINT pattern=api/v1/Customers/{id} verbs=GET handler=Shop.Controllers.CustomersController::Get declaring=Shop.Controllers.CustomersController controller=Shop.Controllers.CustomersController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/v1/Customers -> Method:Shop.Controllers.CustomersController.List",
+        "GET /api/v1/Customers/{id} -> Method:Shop.Controllers.CustomersController.Get"
+      ]
+    }
+  }
+}

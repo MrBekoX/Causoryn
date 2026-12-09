@@ -1,0 +1,22 @@
+{
+  "rule": "Invoking a delegate of a user-declared delegate type binds to that delegate type's compiler-generated Invoke member.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.4 Delegate invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12894-delegate-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:11 site=invocation caller=M:Del3.Calc::Apply|Ordinary|src|class local=- callee=M:Del3.Operation::Invoke|DelegateInvoke|ext|delegate"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Del3.Calc.Apply -> UnknownExternal:Del3.Operation.Invoke"
+      ]
+    }
+  }
+}

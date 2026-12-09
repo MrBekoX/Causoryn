@@ -1,0 +1,31 @@
+{
+  "rule": "A call of a partial method binds to the method; the implementing part supplies the body.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.6.9 Partial methods: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1569-partial-methods",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Entity.Hooks.cs:6 site=invocation caller=M:Pm.Entity::OnSaving|Ordinary|src|class local=- callee=M:Pm.Entity::Audit|Ordinary|src|class",
+        "CALL Entity.Hooks.cs:7 site=invocation caller=M:Pm.Entity::Audit|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Gen.cs:5 site=invocation caller=M:Pm.Entity::Save|Ordinary|src|class local=- callee=M:Pm.Entity::OnSaving|Ordinary|src|class",
+        "CALL Gen.cs:5 site=invocation caller=M:Pm.Entity::Save|Ordinary|src|class local=- callee=M:Pm.Entity::Persist|Ordinary|src|class",
+        "NEEDS Entity.Hooks.cs Gen.cs",
+        "REF Entity.Hooks.cs Gen.cs",
+        "REF Gen.cs Entity.Hooks.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Pm.Entity.Audit -> UnknownExternal:System.Console.WriteLine",
+        "Method:Pm.Entity.OnSaving -> Method:Pm.Entity.Audit",
+        "Method:Pm.Entity.Save -> Method:Pm.Entity.OnSaving",
+        "Method:Pm.Entity.Save -> Method:Pm.Entity.Persist"
+      ]
+    }
+  }
+}

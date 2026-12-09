@@ -1,0 +1,28 @@
+{
+  "rule": "`new S()` of a struct without a declared parameterless constructor, and `new` of an enum-like default, bind to the struct type.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.16.2 Object creation expressions: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#128162-object-creation-expressions",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:10 site=invocation caller=M:Str2.Use::Name|Ordinary|src|class local=- callee=M:System.Enum::ToString|Ordinary|ext|class",
+        "CALL Program.cs:11 site=creation caller=M:Str2.Use::Epoch|Ordinary|src|class local=- callee=CTOR:T:System.DateTime|struct|ext",
+        "CALL Program.cs:8 site=creation caller=M:Str2.Use::Empty|Ordinary|src|class local=- callee=CTOR:T:Str2.Size|struct|src",
+        "CALL Program.cs:9 site=creation caller=M:Str2.Use::One|Ordinary|src|class local=- callee=CTOR:T:Str2.Size|struct|src"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Str2.Use.Empty -> Type:Str2.Size",
+        "Method:Str2.Use.Epoch -> UnknownExternal:System.DateTime",
+        "Method:Str2.Use.Name -> UnknownExternal:System.Enum.ToString",
+        "Method:Str2.Use.One -> Type:Str2.Size"
+      ]
+    }
+  }
+}

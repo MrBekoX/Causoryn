@@ -1,0 +1,33 @@
+{
+  "rule": "A method inherited from a generic base class and called on a closed derived type binds to the base class member.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.2 Method invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12892-method-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Repos.UserRepository|class|src relation=base target=T:Repos.Repository|class|src explicit=true",
+        "CALL Program.cs:10 site=invocation caller=M:Repos.Repository::Add|Ordinary|src|class local=- callee=M:System.Collections.Generic.List::Add|Ordinary|ext|class",
+        "CALL Program.cs:17 site=creation caller=M:Repos.Service::.ctor|Constructor|src|class local=- callee=CTOR:T:Repos.UserRepository|class|src",
+        "CALL Program.cs:18 site=creation caller=M:Repos.Service::Register|Ordinary|src|class local=- callee=CTOR:T:Repos.User|class|src",
+        "CALL Program.cs:18 site=invocation caller=M:Repos.Service::Register|Ordinary|src|class local=- callee=M:Repos.Repository::Add|Ordinary|src|class",
+        "CALL Program.cs:18 site=invocation caller=M:Repos.Service::Register|Ordinary|src|class local=- callee=M:Repos.Repository::Count|Ordinary|src|class",
+        "CALL Program.cs:9 site=creation caller=M:Repos.Repository::.ctor|Constructor|src|class local=- callee=CTOR:T:System.Collections.Generic.List|class|ext"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Repos.Repository.Add -> UnknownExternal:System.Collections.Generic.List.Add",
+        "Method:Repos.Repository.constructor -> UnknownExternal:System.Collections.Generic.List",
+        "Method:Repos.Service.Register -> Class:Repos.User",
+        "Method:Repos.Service.Register -> Method:Repos.Repository.Add",
+        "Method:Repos.Service.Register -> Method:Repos.Repository.Count",
+        "Method:Repos.Service.constructor -> Class:Repos.UserRepository"
+      ]
+    }
+  }
+}

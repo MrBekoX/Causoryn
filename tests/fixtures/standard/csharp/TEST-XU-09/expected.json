@@ -1,0 +1,37 @@
+{
+  "rule": "A partial test class split over two files: both parts' tests belong to the one class.",
+  "source": "ECMA-334 7th ed. §15.2.7 Partial declarations ; xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.SplitTests FromA Calc.Tests.SplitTests.FromA Passed",
+        "TRX Calc.Tests.SplitTests FromB Calc.Tests.SplitTests.FromB Passed",
+        "listed: Calc.Tests.SplitTests.FromA",
+        "listed: Calc.Tests.SplitTests.FromB"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.SplitTests FromA Calc.Tests.SplitTests.FromA Passed",
+        "TRX Calc.Tests.SplitTests FromB Calc.Tests.SplitTests.FromB Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.SplitTests.FromA",
+        "Calc.Tests.SplitTests.FromB"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.SplitTests.FromA",
+        "Calc.Tests.SplitTests.FromB"
+      ]
+    }
+  }
+}

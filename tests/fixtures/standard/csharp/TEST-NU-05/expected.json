@@ -1,0 +1,39 @@
+{
+  "rule": "Generic fixtures run only with [TestFixture(typeof(...))] type arguments.",
+  "source": "nunit/nunit tags v4.6.1 and v5.0.0 src/NUnitFramework/framework/Internal/Builders/DefaultSuiteBuilder.cs (CanBuildFrom/BuildFrom), NUnitTestFixtureBuilder.cs, DefaultTestCaseBuilder.cs ; https://docs.nunit.org/articles/nunit/writing-tests/attributes/testfixture.html#generic-test-fixtures",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; nunit4: NUnit 4.6.1 (NUnit3TestAdapter 6.4.0) | nunit5: NUnit 5.0.0 (NUnit3TestAdapter 6.4.0); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "nunit4": [
+        "TRX Calc.Tests.TypedFixture<Int32> Default Default Passed",
+        "TRX Calc.Tests.TypedFixture<String> Default Default Passed",
+        "listed: Default",
+        "listed: Default"
+      ],
+      "nunit5": [
+        "TRX Calc.Tests.TypedFixture<Int32> Default Default Passed",
+        "TRX Calc.Tests.TypedFixture<String> Default Default Passed",
+        "listed: Default",
+        "listed: Default"
+      ]
+    }
+  },
+  "model": "outside",
+  "variants": {
+    "nunit4": {
+      "model": "outside",
+      "tests": [
+        "Calc.Tests.TypedFixture<Int32>.Default",
+        "Calc.Tests.TypedFixture<String>.Default"
+      ]
+    },
+    "nunit5": {
+      "model": "outside",
+      "tests": [
+        "Calc.Tests.TypedFixture<Int32>.Default",
+        "Calc.Tests.TypedFixture<String>.Default"
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "rule": "A delegate invocation binds to the delegate type's Invoke member, not to the method the delegate holds at run time.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.4 Delegate invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12894-delegate-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:10 site=invocation caller=M:Del.Calc::Apply|Ordinary|src|class local=- callee=M:System.Func::Invoke|DelegateInvoke|ext|delegate"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Del.Calc.Apply -> UnknownExternal:System.Func.Invoke"
+      ]
+    }
+  }
+}

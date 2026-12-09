@@ -1,0 +1,26 @@
+{
+  "rule": "An extension method call binds to the static method in the static class; the receiver is its first argument.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.3 Extension method invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12893-extension-method-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:6 site=invocation caller=M:Ext.StringExtensions::Shout|Ordinary|src|class local=- callee=M:System.String::ToUpperInvariant|Ordinary|ext|class",
+        "CALL Program.cs:8 site=invocation caller=M:Ext.Program::Main|Ordinary|src|class local=- callee=M:Ext.StringExtensions::Shout|Ordinary|src|class",
+        "CALL Program.cs:8 site=invocation caller=M:Ext.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Ext.Program.Main -> Method:Ext.StringExtensions.Shout",
+        "Method:Ext.Program.Main -> UnknownExternal:System.Console.WriteLine",
+        "Method:Ext.StringExtensions.Shout -> UnknownExternal:System.String.ToUpperInvariant"
+      ]
+    }
+  }
+}

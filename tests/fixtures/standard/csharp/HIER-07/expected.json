@@ -1,0 +1,25 @@
+{
+  "rule": "Base types from the BCL are resolved (UnknownExternal target); trivial bases (object, ValueType, Enum) give no edge.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.2.4 Class base specification: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1524-class-base-specification",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H7.AppException|class|src relation=base target=T:System.Exception|class|ext explicit=true",
+        "BASE Program.cs derived=T:H7.Res|class|src relation=interface target=T:System.IDisposable|interface|ext explicit=true",
+        "CALL Program.cs:4 site=ctor-initializer caller=M:H7.AppException::.ctor|Constructor|src|class local=- callee=CTOR:T:System.Exception|class|ext"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Class:H7.Res -> UnknownExternal:System.IDisposable",
+        "INHERITS Class:H7.AppException -> UnknownExternal:System.Exception"
+      ]
+    }
+  }
+}

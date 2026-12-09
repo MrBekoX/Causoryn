@@ -1,0 +1,25 @@
+{
+  "rule": "Only public, non-static, non-generic, non-abstract instance methods are actions: private, protected, internal, static and generic methods with [Http*] attributes register nothing.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (IsAction: not special-name, no [NonAction], not object's, not static/abstract/generic, public)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Mixed/ok verbs=GET handler=Shop.Controllers.MixedController::Ok1 declaring=Shop.Controllers.MixedController controller=Shop.Controllers.MixedController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Mixed/ok verbs=GET handler=Shop.Controllers.MixedController::Ok1 declaring=Shop.Controllers.MixedController controller=Shop.Controllers.MixedController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Mixed/ok -> Method:Shop.Controllers.MixedController.Ok1"
+      ]
+    }
+  }
+}

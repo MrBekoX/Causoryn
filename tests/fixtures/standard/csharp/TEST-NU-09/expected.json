@@ -1,0 +1,51 @@
+{
+  "rule": "Nested fixtures with equal simple names in different outer classes are different fixtures.",
+  "source": "nunit/nunit tags v4.6.1 and v5.0.0 src/NUnitFramework/framework/Internal/Builders/DefaultSuiteBuilder.cs (CanBuildFrom/BuildFrom), NUnitTestFixtureBuilder.cs, DefaultTestCaseBuilder.cs ; ECMA-334 7th ed. §15.3.9 Nested types",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; nunit4: NUnit 4.6.1 (NUnit3TestAdapter 6.4.0) | nunit5: NUnit 5.0.0 (NUnit3TestAdapter 6.4.0); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "nunit4": [
+        "TRX Shop.Tests.CustomerTests+Create Fails Fails Passed",
+        "TRX Shop.Tests.CustomerTests+Create Works Works Passed",
+        "TRX Shop.Tests.OrderTests+Create Works Works Passed",
+        "TRX Shop.Tests.OrderTests+Delete Works Works Passed",
+        "listed: Fails",
+        "listed: Works",
+        "listed: Works",
+        "listed: Works"
+      ],
+      "nunit5": [
+        "TRX Shop.Tests.CustomerTests+Create Fails Fails Passed",
+        "TRX Shop.Tests.CustomerTests+Create Works Works Passed",
+        "TRX Shop.Tests.OrderTests+Create Works Works Passed",
+        "TRX Shop.Tests.OrderTests+Delete Works Works Passed",
+        "listed: Fails",
+        "listed: Works",
+        "listed: Works",
+        "listed: Works"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "nunit4": {
+      "model": "positive",
+      "tests": [
+        "Shop.Tests.CustomerTests.Create.Fails",
+        "Shop.Tests.CustomerTests.Create.Works",
+        "Shop.Tests.OrderTests.Create.Works",
+        "Shop.Tests.OrderTests.Delete.Works"
+      ]
+    },
+    "nunit5": {
+      "model": "positive",
+      "tests": [
+        "Shop.Tests.CustomerTests.Create.Fails",
+        "Shop.Tests.CustomerTests.Create.Works",
+        "Shop.Tests.OrderTests.Create.Works",
+        "Shop.Tests.OrderTests.Delete.Works"
+      ]
+    }
+  }
+}

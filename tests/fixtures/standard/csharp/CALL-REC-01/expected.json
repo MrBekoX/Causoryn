@@ -1,0 +1,24 @@
+{
+  "rule": "Calls on a record: user members bind to the record; compiler-synthesized members (ToString, with-expression Clone) bind to implicit members.",
+  "source": "C# 9 records: https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/record",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:10 site=invocation caller=M:Rec.Use::Go|Ordinary|src|class local=- callee=M:Rec.Person::Label|Ordinary|src|record",
+        "CALL Program.cs:10 site=invocation caller=M:Rec.Use::Go|Ordinary|src|class local=- callee=M:Rec.Person::ToString|Ordinary|ext|record"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Rec.Use.Go -> Method:Rec.Person.Label",
+        "Method:Rec.Use.Go -> UnknownExternal:Rec.Person.ToString"
+      ]
+    }
+  }
+}

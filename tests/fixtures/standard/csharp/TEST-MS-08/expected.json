@@ -1,0 +1,51 @@
+{
+  "rule": "Nested [TestClass] classes with equal simple names in different outer classes are different test classes (a nested class needs [TestClass] and a public outer type).",
+  "source": "microsoft/testfx tags v3.11.1 and v4.5.3 src/Adapter/MSTestAdapter.PlatformServices/Discovery/AssemblyEnumerator.cs, TypeEnumerator.cs, TypeValidator.cs ; ECMA-334 7th ed. §15.3.9 Nested types",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; mstest3: MSTest 3.11.1 | mstest4: MSTest 4.5.3; Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "mstest3": [
+        "TRX Shop.Tests.CustomerTests+Create Fails Fails Passed",
+        "TRX Shop.Tests.CustomerTests+Create Works Works Passed",
+        "TRX Shop.Tests.OrderTests+Create Works Works Passed",
+        "TRX Shop.Tests.OrderTests+Delete Works Works Passed",
+        "listed: Works",
+        "listed: Works",
+        "listed: Works",
+        "listed: Fails"
+      ],
+      "mstest4": [
+        "TRX Shop.Tests.CustomerTests+Create Fails Fails Passed",
+        "TRX Shop.Tests.CustomerTests+Create Works Works Passed",
+        "TRX Shop.Tests.OrderTests+Create Works Works Passed",
+        "TRX Shop.Tests.OrderTests+Delete Works Works Passed",
+        "listed: Works",
+        "listed: Works",
+        "listed: Works",
+        "listed: Fails"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "mstest3": {
+      "model": "positive",
+      "tests": [
+        "Shop.Tests.CustomerTests.Create.Fails",
+        "Shop.Tests.CustomerTests.Create.Works",
+        "Shop.Tests.OrderTests.Create.Works",
+        "Shop.Tests.OrderTests.Delete.Works"
+      ]
+    },
+    "mstest4": {
+      "model": "positive",
+      "tests": [
+        "Shop.Tests.CustomerTests.Create.Fails",
+        "Shop.Tests.CustomerTests.Create.Works",
+        "Shop.Tests.OrderTests.Create.Works",
+        "Shop.Tests.OrderTests.Delete.Works"
+      ]
+    }
+  }
+}

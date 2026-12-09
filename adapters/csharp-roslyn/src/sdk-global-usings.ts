@@ -89,7 +89,7 @@ function frameworkScore(tfm: string): readonly [number, number] {
   return [0, 0];
 }
 
-function preferredTargetFramework(properties: ReadonlyMap<string, string>): string | undefined {
+export function preferredTargetFramework(properties: ReadonlyMap<string, string>): string | undefined {
   const single = properties.get("targetframework")?.trim();
   if (single !== undefined && single.length > 0) return single;
   const multi = splitItemList(properties.get("targetframeworks") ?? "");
