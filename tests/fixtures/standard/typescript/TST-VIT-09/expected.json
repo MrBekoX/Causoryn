@@ -1,0 +1,18 @@
+{
+  "rule": "A file named UserSpec.ts (capital-S suffix) is not matched by Vitest's default include.",
+  "source": "Vitest 5.1.2: docs https://vitest.dev/api/ (test, describe, .skip, .only, .todo, .each, .concurrent, .skipIf, .runIf, .fails) and https://vitest.dev/config/#include (default include ['**/*.{test,spec}.?(c|m)[jt]s?(x)']) (default include)",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner vitest",
+      "# vitest 5.1.2 (node v24.23.0)"
+    ]
+  },
+  "model": "negative",
+  "check": {
+    "kind": "tests",
+    "label": "runner vitest",
+    "tests": []
+  }
+}

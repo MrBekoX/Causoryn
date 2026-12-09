@@ -1,0 +1,6 @@
+export interface Reader { read(): string }
+export interface Writer { write(s: string): void }
+export class File implements Reader, Writer {
+  read(): string { return ""; }
+  write(s: string): void { void s; }
+}

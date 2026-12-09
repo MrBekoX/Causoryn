@@ -245,7 +245,7 @@ describe("analyzeTypeScriptProgram — pozitif (fixture kanıt zinciri)", () => 
     expect(edgeCitesLine(check, edge, "this.repository.save(")).toBe(true);
   });
 
-  it("ROUTES_TO: POST /orders Endpoint node'u → Handler verified; kanıt route kaydıdır", () => {
+  it("ROUTES_TO: POST /orders Endpoint node'u → Handler heuristic (yerel Router sınıfı); kanıt route kaydıdır", () => {
     const endpoint = findNode(result, "Endpoint", "POST /orders");
     expect(endpoint.attributes?.["method"]).toBe("POST");
     expect(endpoint.attributes?.["path"]).toBe("/orders");
@@ -255,7 +255,9 @@ describe("analyzeTypeScriptProgram — pozitif (fixture kanıt zinciri)", () => 
     const routes = edgesBetween(result, "ROUTES_TO", endpoint, handler);
     expect(routes).toHaveLength(1);
     const edge = routes[0] as SnapshotEdgeInput;
-    expect(edge.resolution).toBe("verified");
+    // `Router` is a class of the request, not a proven HTTP server (table rows GEN-RCV-01..04): heuristic.
+    expect(edge.resolution).toBe("heuristic");
+    expect(edge.ambiguity?.candidates).toEqual(["ordersRoute"]);
     expect((edge.evidence ?? []).some((e) => e.kind === "route-attribute")).toBe(true);
     expect(edgeCitesLine(check, edge, 'router.post("/orders"')).toBe(true);
   });
@@ -460,12 +462,12 @@ describe("analyzeTypeScriptProgram — partial (hata izolasyonu)", () => {
     }
   });
 
-  it("sağlıklı zincir ayakta kalır: POST /orders zinciri ve CALLS kanıtları hâlâ verified", () => {
+  it("sağlıklı zincir ayakta kalır: POST /orders zinciri (heuristic route) ve CALLS kanıtları hâlâ verified", () => {
     const endpoint = findNode(result, "Endpoint", "POST /orders");
     const handler = findNode(result, "Handler", "ordersRoute");
     const routes = edgesBetween(result, "ROUTES_TO", endpoint, handler);
     expect(routes).toHaveLength(1);
-    expect(routes[0]?.resolution).toBe("verified");
+    expect(routes[0]?.resolution).toBe("heuristic"); // the in-house Router class is not a proven server (GEN-RCV rows)
 
     const createMethod = findNode(result, "Method", "OrdersService.create");
     const saveMethod = findNode(result, "Method", "OrderRepository.save");

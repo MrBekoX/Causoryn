@@ -1,0 +1,50 @@
+{
+  "rule": "A class that extends a base class AND implements an interface has one INHERITS and one IMPLEMENTS edge.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (extends/implements)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:3 Impl EXTENDS Base -> src/a.ts:Base@2 baseTypes=[Base]",
+      "HERIT src/a.ts:3 Impl IMPLEMENTS Job -> src/a.ts:Job@1"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 3,
+        "owner": "Impl",
+        "kw": "EXTENDS",
+        "expr": "Base",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Base",
+            "line": 2
+          }
+        ],
+        "base": " baseTypes=[Base]"
+      },
+      {
+        "path": "src/a.ts",
+        "line": 3,
+        "owner": "Impl",
+        "kw": "IMPLEMENTS",
+        "expr": "Job",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Job",
+            "line": 1
+          }
+        ],
+        "base": ""
+      }
+    ]
+  }
+}

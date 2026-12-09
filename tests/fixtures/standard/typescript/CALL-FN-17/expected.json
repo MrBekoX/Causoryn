@@ -1,0 +1,31 @@
+{
+  "rule": "A method of an object literal is a different declaration from a same-named top-level function: api.get() binds to the object-literal method.",
+  "source": "ECMA-262 13.2.5 Object Initializer (MethodDefinition); TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/objects.html (Object types)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:6 api.load -> src/a.ts:api.load@3  [sig:src/a.ts:api.load@3] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:6",
+        "callee": "api.load",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "api.load",
+            "line": 3
+          }
+        ]
+      }
+    ]
+  }
+}

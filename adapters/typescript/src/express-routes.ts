@@ -1,0 +1,555 @@
+import ts from "typescript";
+
+import { lazySlot, type AnalysisContext, type SourceEntry } from "./analyzer-graph.js";
+import {
+  canonicalPath,
+  HTTP_VERBS,
+  isStaticRequireCall,
+  ChosenChildren,
+  unwrapAliasSymbol,
+  walkPreOrder,
+} from "./analyzer-primitives.js";
+import { expressBindingOf, joinExpressPaths, unwrap } from "./express-bindings.js";
+import { writtenSymbolsOf } from "./reassigned-callees.js";
+
+export { joinExpressPaths, unwrap };
+
+/**
+ * Express routes. A route is registered by `<app|router>.<verb>(path, ...handlers)`; the path a request must use is the path
+ * of the registration joined with the prefix of every `use(prefix, router)` that mounts the router on its way to the app
+ * (Express 4 `lib/router/index.js` `use`/`process_params`, Express 5 `router` package: a mounted router strips the layer path
+ * before it matches its own layers, so its routes answer under `prefix + path`). The request-wide model below finds the
+ * Express applications and routers by symbol (a variable, a parameter, a property, an import or a `require`), reads the
+ * mounts, and emits one Endpoint per proven full path:
+ *
+ * - a route of an application that nothing mounts, or of a router that is mounted through readable prefixes up to such an
+ *   application, is `verified` at every full path (a router mounted twice has two paths);
+ * - a route of a router with no readable mount, or whose receiver is only known by its Express type, is `heuristic` at its own path;
+ * - the handler is the LAST handler of the registration (the earlier ones are middleware that run first);
+ * - a path registered twice (the same verb and full path) is `heuristic` for every handler: the first one that answers wins.
+ */
+
+interface ExpressInstance {
+  readonly creation: ts.CallExpression;
+  readonly kind: "app" | "router";
+}
+
+interface Mount {
+  readonly parent: ExpressInstance;
+  readonly child: ExpressInstance;
+  /** The mount path, `""` for `use(router)`; `undefined` when the path is not a literal the worker can read. */
+  readonly prefix: string | undefined;
+}
+
+interface Registration {
+  readonly entry: SourceEntry;
+  readonly sourceFile: ts.SourceFile;
+  readonly call: ts.CallExpression;
+  readonly method: string;
+  readonly routePath: string;
+  /** The Express application or router the registration is on; undefined when only its Express type proves the receiver. */
+  readonly instance: ExpressInstance | undefined;
+  /** True for the registrations `all(...)` makes (one per method of the verb set). */
+  readonly viaAll: boolean;
+}
+
+/** A route object (`app.route(path)`) of an Express application or router. */
+export interface RouteRef {
+  readonly instance: ExpressInstance | undefined;
+  readonly pathArgument: ts.Expression;
+}
+
+interface Claim {
+  readonly registration: Registration;
+  readonly path: string;
+  readonly proven: boolean;
+  /** A GET registration counted in the group of its HEAD route: a GET route answers HEAD requests (Route `_handles_method`), so it competes with a HEAD registration of the path. It gets no Endpoint of its own. */
+  readonly implicit?: true;
+}
+
+export interface ExpressModel {
+  readonly claims: ReadonlyMap<string, readonly Claim[]>;
+  /** Every `<x>.<verb>(...)` call on an Express receiver (the generic route phase skips them). */
+  readonly handledCalls: ReadonlySet<ts.CallExpression>;
+  /** Registrations on a router that is mounted, but under a prefix the worker cannot read: no Endpoint (any path would be a guess). */
+  readonly unreadableMounts: readonly Registration[];
+}
+
+const MAX_DEPTH = 24;
+const MAX_CALL_SITES = 32;
+const MAX_PATHS = 64;
+
+class ExpressAnalysis {
+  private readonly checker: ts.TypeChecker;
+  private readonly instances = new Map<ts.CallExpression, ExpressInstance | null>();
+  private readonly bySymbol = new Map<ts.Symbol, ExpressInstance | null>();
+  private readonly active = new Set<ts.Symbol | ts.Node>();
+  private callSites: Map<ts.Node, ts.CallExpression[]> | undefined;
+
+  constructor(private readonly context: AnalysisContext) {
+    this.checker = context.checker;
+  }
+
+  /** `express()` is an application, `express.Router()` and `Router()` are routers; the callee is an import or a `require` of "express". */
+  private creationKind(call: ts.CallExpression): "app" | "router" | undefined {
+    const callee = unwrap(call.expression);
+    if (ts.isIdentifier(callee)) {
+      const binding = expressBindingOf(this.checker.getSymbolAtLocation(callee));
+      return binding === "default" ? "app" : binding === "Router" ? "router" : undefined;
+    }
+    if (ts.isPropertyAccessExpression(callee) && callee.name.text === "Router") {
+      const owner = unwrap(callee.expression);
+      if (ts.isIdentifier(owner)) return expressBindingOf(this.checker.getSymbolAtLocation(owner)) === "default" ? "router" : undefined;
+      return isStaticRequireCall(owner)?.text === "express" ? "router" : undefined;
+    }
+    return isStaticRequireCall(callee)?.text === "express" ? "app" : undefined;
+  }
+
+  /** The expressions the program assigns to `symbol` (its initialisers and every assignment), each once. */
+  private valuesOf(symbol: ts.Symbol): ts.Expression[] | undefined {
+    const values: ts.Expression[] = [];
+    const add = (value: ts.Expression | undefined): void => {
+      if (value !== undefined && !values.includes(value)) values.push(value);
+    };
+    for (const declaration of symbol.getDeclarations() ?? []) {
+      if (ts.isVariableDeclaration(declaration) || ts.isPropertyDeclaration(declaration) || ts.isPropertyAssignment(declaration)) add(declaration.initializer);
+      else if (ts.isShorthandPropertyAssignment(declaration)) add(declaration.name);
+      else if (ts.isExportAssignment(declaration)) add(declaration.expression);
+      else if (ts.isBinaryExpression(declaration) && declaration.operatorToken.kind === ts.SyntaxKind.EqualsToken) add(declaration.right);
+      else if (ts.isPropertyAccessExpression(declaration) && ts.isBinaryExpression(declaration.parent) && declaration.parent.left === declaration) add(declaration.parent.right);
+      else if (ts.isBindingElement(declaration) || ts.isParameter(declaration)) return undefined;
+    }
+    for (const site of writtenSymbolsOf(this.context).writes.get(symbol) ?? []) {
+      if (site.value === undefined) return undefined; // a compound or destructuring assignment: the value is not readable
+      add(site.value);
+    }
+    return values;
+  }
+
+  /** The file a `require("...")` or an import specifier resolves to, when it is part of the analysis set. */
+  private moduleEntry(specifier: string, from: ts.SourceFile): SourceEntry | undefined {
+    const resolved = this.context.resolveModule(specifier, from.fileName);
+    return resolved === undefined ? undefined : this.context.entries.get(canonicalPath(resolved.resolvedFileName));
+  }
+
+  /** The expression a module exports as a whole: `module.exports = X`, `export default X` or `export = X`. */
+  private moduleValue(entry: SourceEntry): ts.Expression | undefined {
+    const sourceFile = entry.sourceFile;
+    if (sourceFile === undefined) return undefined;
+    const found: ts.Expression[] = [];
+    for (const statement of sourceFile.statements) {
+      if (ts.isExportAssignment(statement)) found.push(statement.expression);
+      else if (ts.isExpressionStatement(statement) && ts.isBinaryExpression(statement.expression) && statement.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const left = statement.expression.left;
+        if (ts.isPropertyAccessExpression(left) && ts.isIdentifier(left.expression) && left.expression.text === "module" && left.name.text === "exports") found.push(statement.expression.right);
+      }
+    }
+    return found.length === 1 ? found[0] : undefined;
+  }
+
+  private callSitesOf(functionLike: ts.Node): readonly ts.CallExpression[] {
+    if (this.callSites === undefined) {
+      const index = new Map<ts.Node, ts.CallExpression[]>();
+      for (const entry of this.context.entryByRelativePath.values()) {
+        const sourceFile = entry.sourceFile;
+        if (sourceFile === undefined) continue;
+        walkPreOrder<undefined>(sourceFile, undefined, (node) => {
+          if (ts.isCallExpression(node)) {
+            const declaration = this.checker.getResolvedSignature(node)?.declaration;
+            if (declaration !== undefined) {
+              const sites = index.get(declaration);
+              if (sites === undefined) index.set(declaration, [node]);
+              else sites.push(node);
+            }
+          }
+          return undefined;
+        });
+      }
+      this.callSites = index;
+    }
+    return this.callSites.get(functionLike) ?? [];
+  }
+
+  private instanceOfParameter(parameter: ts.ParameterDeclaration): ExpressInstance | undefined {
+    const owner = parameter.parent;
+    const index = owner.parameters.indexOf(parameter);
+    if (index < 0 || !ts.isIdentifier(parameter.name)) return undefined;
+    const sites = this.callSitesOf(owner);
+    if (sites.length === 0 || sites.length > MAX_CALL_SITES) return undefined;
+    let found: ExpressInstance | undefined;
+    for (const site of sites) {
+      if (site.arguments.slice(0, index + 1).some(ts.isSpreadElement)) return undefined;
+      const argument = site.arguments[index];
+      const instance = argument === undefined ? undefined : this.instanceOf(argument);
+      if (instance === undefined || (found !== undefined && found !== instance)) return undefined;
+      found = instance;
+    }
+    return found;
+  }
+
+  private instanceOfSymbol(rawSymbol: ts.Symbol | undefined): ExpressInstance | undefined {
+    if (rawSymbol === undefined) return undefined;
+    const symbol = unwrapAliasSymbol(this.checker, rawSymbol) ?? rawSymbol;
+    const known = this.bySymbol.get(symbol);
+    if (known !== undefined) return known ?? undefined;
+    if (this.active.has(symbol) || this.active.size > MAX_DEPTH) return undefined;
+    this.active.add(symbol);
+    let result: ExpressInstance | undefined;
+    try {
+      const declarations = symbol.getDeclarations() ?? [];
+      const parameter = declarations.find(ts.isParameter);
+      if (parameter !== undefined) {
+        result = declarations.length === 1 ? this.instanceOfParameter(parameter) : undefined;
+      } else {
+        const values = this.valuesOf(symbol);
+        if (values?.length === 1) result = this.instanceOf(values[0] as ts.Expression);
+      }
+    } finally {
+      this.active.delete(symbol);
+    }
+    this.bySymbol.set(symbol, result ?? null);
+    return result;
+  }
+
+  /** The Express application or router an expression stands for, when the worker can prove it by symbols. */
+  instanceOf(expression: ts.Expression): ExpressInstance | undefined {
+    const node = unwrap(expression);
+    if (ts.isCallExpression(node)) {
+      // `app.use(...)`, `app.get(path, ...)` (two arguments or more), `router.all(...)`, `app.set(k, v)` return the application or router itself (Express 4 `lib/application.js`, `lib/router/index.js`; Express 5 `lib/application.js`, router package), so a chained call is on the same receiver.
+      const callee = unwrap(node.expression);
+      if (ts.isPropertyAccessExpression(callee) && this.returnsReceiver(callee.name.text, node.arguments.length)) return this.instanceOf(callee.expression);
+      const kind = this.creationKind(node);
+      if (kind !== undefined) {
+        let instance = this.instances.get(node);
+        if (instance === undefined) {
+          instance = { creation: node, kind };
+          this.instances.set(node, instance);
+        }
+        return instance ?? undefined;
+      }
+      const specifier = isStaticRequireCall(node);
+      if (specifier === undefined) return this.instanceReturnedBy(this.checker.getResolvedSignature(node)?.declaration);
+      {
+        const entry = this.moduleEntry(specifier.text, node.getSourceFile());
+        const value = entry === undefined ? undefined : this.moduleValue(entry);
+        if (value === undefined || this.active.has(value) || this.active.size > MAX_DEPTH) return undefined;
+        this.active.add(value);
+        try {
+          return this.instanceOf(value);
+        } finally {
+          this.active.delete(value);
+        }
+      }
+    }
+    if (ts.isIdentifier(node)) return this.instanceOfSymbol(this.checker.getSymbolAtLocation(node));
+    if (ts.isPropertyAccessExpression(node)) return this.instanceOfSymbol(this.checker.getSymbolAtLocation(node.name));
+    return undefined;
+  }
+
+  /** The application or router a factory function returns: every `return` of its body (not of the functions nested in it) gives the same one. A call of the factory is that instance, whichever arguments it gets. */
+  private instanceReturnedBy(declaration: ts.Declaration | undefined): ExpressInstance | undefined {
+    if (declaration === undefined || !(ts.isFunctionDeclaration(declaration) || ts.isFunctionExpression(declaration) || ts.isArrowFunction(declaration))) return undefined;
+    if (declaration.body === undefined || !this.context.entries.has(canonicalPath(declaration.getSourceFile().fileName))) return undefined;
+    if (this.active.has(declaration) || this.active.size > MAX_DEPTH) return undefined;
+    const returned: ts.Expression[] = [];
+    let bareReturn = false;
+    if (ts.isBlock(declaration.body)) {
+      walkPreOrder<undefined>(declaration.body, undefined, (node) => {
+        if (ts.isFunctionLike(node) || ts.isClassLike(node)) return new ChosenChildren<undefined>([]);
+        if (ts.isReturnStatement(node)) {
+          if (node.expression === undefined) bareReturn = true;
+          else returned.push(node.expression);
+        }
+        return undefined;
+      });
+    } else returned.push(declaration.body);
+    if (returned.length === 0 || bareReturn) return undefined;
+    this.active.add(declaration);
+    try {
+      let found: ExpressInstance | undefined;
+      for (const expression of returned) {
+        const instance = this.instanceOf(expression);
+        if (instance === undefined || (found !== undefined && found !== instance)) return undefined;
+        found = instance;
+      }
+      return found;
+    } finally {
+      this.active.delete(declaration);
+    }
+  }
+
+  /** True when `<receiver>.<name>(...argumentCount arguments)` returns the application or router it is called on. */
+  private returnsReceiver(name: string, argumentCount: number): boolean {
+    if (name === "use" || name === "all" || name === "param" || name === "engine") return true;
+    if (HTTP_VERBS.has(name) || name === "set") return argumentCount >= 2; // `app.get("title")` is the settings getter
+    return false;
+  }
+
+  /** The route object `<app|router>.route(path)` returns, or a chain of verb calls on it (`app.route(p).get(h).post(h2)`: each verb call returns the route, Express 4 `lib/router/route.js`, Express 5 router package `lib/route.js`). */
+  routeOf(expression: ts.Expression, depth = 0): RouteRef | undefined {
+    const node = unwrap(expression);
+    if (depth > MAX_DEPTH) return undefined;
+    if (ts.isIdentifier(node)) {
+      const symbol = unwrapAliasSymbol(this.checker, this.checker.getSymbolAtLocation(node));
+      const values = symbol === undefined ? undefined : this.valuesOf(symbol);
+      const declarations = symbol?.getDeclarations() ?? [];
+      const only = values?.length === 1 && declarations.length === 1 ? values[0] : undefined;
+      return only === undefined || only === node ? undefined : this.routeOf(only, depth + 1);
+    }
+    if (!ts.isCallExpression(node)) return undefined;
+    const callee = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(callee)) return undefined;
+    const name = callee.name.text;
+    if (name === "route" && node.arguments.length === 1) {
+      const receiver = callee.expression;
+      const instance = this.instanceOf(receiver);
+      if (instance === undefined && !this.hasExpressType(receiver)) return undefined;
+      return { instance, pathArgument: node.arguments[0] as ts.Expression };
+    }
+    if ((HTTP_VERBS.has(name) || name === "all") && node.arguments.length >= 1) return this.routeOf(callee.expression, depth + 1);
+    return undefined;
+  }
+
+  /** The texts of a path argument made of literals and constants (several for an array of paths), or undefined when any of them is not readable. */
+  readPaths(expression: ts.Expression): readonly string[] | undefined {
+    const node = unwrap(expression);
+    if (!ts.isArrayLiteralExpression(node)) {
+      const one = this.readPath(node);
+      return one === undefined ? undefined : [one];
+    }
+    const paths: string[] = [];
+    for (const element of node.elements) {
+      const one = ts.isSpreadElement(element) ? undefined : this.readPath(element);
+      if (one === undefined) return undefined;
+      if (!paths.includes(one)) paths.push(one);
+    }
+    return paths.length === 0 ? undefined : paths;
+  }
+
+  /** The text of a path argument made of literals and constants, or undefined. */
+  readPath(expression: ts.Expression, depth = 0): string | undefined {
+    const node = unwrap(expression);
+    if (ts.isStringLiteralLike(node)) return node.text;
+    if (depth > 4) return undefined;
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      const left = this.readPath(node.left, depth + 1);
+      const right = left === undefined ? undefined : this.readPath(node.right, depth + 1);
+      return left === undefined || right === undefined ? undefined : left + right;
+    }
+    if (ts.isTemplateExpression(node)) {
+      let text = node.head.text;
+      for (const span of node.templateSpans) {
+        const part = this.readPath(span.expression, depth + 1);
+        if (part === undefined) return undefined;
+        text += part + span.literal.text;
+      }
+      return text;
+    }
+    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
+      const symbol = unwrapAliasSymbol(this.checker, this.checker.getSymbolAtLocation(ts.isIdentifier(node) ? node : node.name));
+      const declarations = symbol?.getDeclarations() ?? [];
+      const declaration = declarations[0];
+      if (symbol === undefined || declarations.length !== 1 || declaration === undefined || !ts.isVariableDeclaration(declaration)) return undefined;
+      if ((ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) === 0 || declaration.initializer === undefined) return undefined;
+      if (writtenSymbolsOf(this.context).writes.has(symbol)) return undefined;
+      return this.readPath(declaration.initializer, depth + 1);
+    }
+    return undefined;
+  }
+
+  /** The mount paths of the first argument of `use(...)`: the paths it names, `"none"` when it is no path (a handler or a router), `"unreadable"` when it is a path the worker cannot read. */
+  private mountPaths(first: ts.Expression): readonly string[] | "none" | "unreadable" {
+    const node = unwrap(first);
+    const text = this.readPath(node);
+    if (text !== undefined) return [text];
+    if (ts.isRegularExpressionLiteral(node)) return "unreadable";
+    if (ts.isArrayLiteralExpression(node)) {
+      const paths: string[] = [];
+      for (const element of node.elements) {
+        const one = ts.isSpreadElement(element) ? undefined : this.readPath(element);
+        if (one === undefined) return this.instanceOf(node.elements[0] ?? node) !== undefined || node.elements.every((element) => !ts.isSpreadElement(element) && this.callable(element)) ? "none" : "unreadable";
+        paths.push(one);
+      }
+      return paths;
+    }
+    if (this.instanceOf(node) !== undefined || this.callable(node)) return "none";
+    return "unreadable";
+  }
+
+  private callable(expression: ts.Expression): boolean {
+    const node = unwrap(expression);
+    if (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) return true;
+    const type = this.checker.getTypeAtLocation(node);
+    return (type.flags & ts.TypeFlags.Any) === 0 && type.getCallSignatures().length > 0;
+  }
+
+  /** The Express type of a receiver that no creation site could be followed to: `Express`, `Application`, `Router` or `IRouter` declared by the Express typings. */
+  private hasExpressType(receiver: ts.Expression): boolean {
+    const type = this.checker.getTypeAtLocation(receiver);
+    const symbol = type.getSymbol() ?? type.aliasSymbol;
+    if (symbol === undefined || !["Express", "Application", "Router", "IRouter"].includes(symbol.getName())) return false;
+    return (symbol.getDeclarations() ?? []).some((declaration) => /[\\/](?:@types[\\/]express(?:-serve-static-core)?|express)[\\/]/.test(declaration.getSourceFile().fileName));
+  }
+
+  build(): ExpressModel {
+    const entries = [...this.context.entryByRelativePath.values()].sort((a, b) => (a.relativePath < b.relativePath ? -1 : 1));
+    const mounts: Mount[] = [];
+    const orphans = new Set<ExpressInstance>();
+    const registrations: Registration[] = [];
+    const handledCalls = new Set<ts.CallExpression>();
+
+    for (const entry of entries) {
+      const sourceFile = entry.sourceFile;
+      if (sourceFile === undefined) continue;
+      walkPreOrder<undefined>(sourceFile, undefined, (node) => {
+        if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
+        const name = node.expression.name.text;
+        if (name === "use") {
+          this.collectMount(node, mounts, orphans);
+          return undefined;
+        }
+        const isAll = name === "all";
+        if (!HTTP_VERBS.has(name) && !isAll) return undefined;
+        const methods = isAll ? [...HTTP_VERBS].map((verb) => verb.toUpperCase()) : [name.toUpperCase()];
+        const receiver = node.expression.expression;
+        const route = this.routeOf(receiver);
+        let instance: ExpressInstance | undefined;
+        let pathArgument: ts.Expression | undefined;
+        if (route !== undefined) {
+          // `<route>.<verb>(handler...)`: the path is the one `route(path)` was given.
+          instance = route.instance;
+          pathArgument = route.pathArgument;
+        } else {
+          if (node.arguments.length < 2) return undefined;
+          instance = this.instanceOf(receiver);
+          if (instance === undefined && !this.hasExpressType(receiver)) return undefined;
+          pathArgument = node.arguments[0];
+        }
+        handledCalls.add(node);
+        const routePaths = pathArgument === undefined ? undefined : this.readPaths(pathArgument);
+        if (routePaths === undefined) return undefined;
+        for (const routePath of routePaths) {
+          if (!routePath.startsWith("/")) continue;
+          for (const method of methods) registrations.push({ entry, sourceFile, call: node, method, routePath, instance, viaAll: isAll });
+        }
+        return undefined;
+      });
+    }
+
+    const memo = new Map<ExpressInstance, readonly string[]>();
+    const pathsOf = (instance: ExpressInstance, stack: readonly ExpressInstance[]): readonly string[] => {
+      const known = memo.get(instance);
+      if (known !== undefined) return known;
+      if (stack.includes(instance) || stack.length > MAX_DEPTH) return [];
+      const parents = mounts.filter((mount) => mount.child === instance);
+      let paths: string[];
+      if (parents.length === 0 && !orphans.has(instance)) {
+        paths = instance.kind === "app" ? [""] : [];
+      } else {
+        paths = [];
+        for (const mount of parents) {
+          if (mount.prefix === undefined) continue;
+          for (const base of pathsOf(mount.parent, [...stack, instance])) {
+            const joined = mount.prefix === "" || mount.prefix === "/" ? base : `${base.endsWith("/") ? base.slice(0, -1) : base}${mount.prefix}`;
+            if (!paths.includes(joined) && paths.length < MAX_PATHS) paths.push(joined);
+          }
+        }
+      }
+      memo.set(instance, paths);
+      return paths;
+    };
+
+    const claims: Claim[] = [];
+    const unreadableMounts: Registration[] = [];
+    for (const registration of registrations) {
+      const prefixes = registration.instance === undefined ? [] : pathsOf(registration.instance, []);
+      if (prefixes.length === 0) {
+        const { instance } = registration;
+        if (instance !== undefined && (orphans.has(instance) || mounts.some((mount) => mount.child === instance))) {
+          unreadableMounts.push(registration);
+          continue;
+        }
+        claims.push({ registration, path: registration.routePath, proven: false });
+        continue;
+      }
+      const seen = new Set<string>();
+      for (const prefix of prefixes) {
+        const path = joinExpressPaths(prefix, registration.routePath);
+        if (seen.has(path)) continue;
+        seen.add(path);
+        claims.push({ registration, path, proven: true });
+      }
+    }
+    // `all(...)` is often the middleware of a path (`route("/p").all(auth).get(list)`): it answers the methods that nothing else
+    // registers only when it ends the response, which the worker cannot know. It gets Endpoints only when it is the sole
+    // registration of its full path.
+    const callsAtPath = new Map<string, Set<ts.CallExpression>>();
+    for (const claim of claims) {
+      const calls = callsAtPath.get(claim.path);
+      if (calls === undefined) callsAtPath.set(claim.path, new Set([claim.registration.call]));
+      else calls.add(claim.registration.call);
+    }
+    const kept = claims.filter((claim) => {
+      if (!claim.registration.viaAll || (callsAtPath.get(claim.path)?.size ?? 0) <= 1) return true;
+      const { registration } = claim;
+      this.context.assembler.addWarning(
+        `Route not modeled: ${registration.entry.relativePath} 'all("${registration.routePath}", ...)' shares its path with other registrations (it may be middleware that passes the request on); no Endpoint created for it`,
+      );
+      return false;
+    });
+    const byRoute = new Map<string, Claim[]>();
+    for (const claim of kept) {
+      const key = `${claim.registration.method} ${claim.path}`;
+      const group = byRoute.get(key);
+      if (group === undefined) byRoute.set(key, [claim]);
+      else group.push(claim);
+    }
+    for (const [key, group] of byRoute) {
+      if (!key.startsWith("HEAD ")) continue;
+      const own = new Set(group.map((claim) => claim.registration.call));
+      for (const getClaim of byRoute.get(`GET ${key.slice(5)}`) ?? []) if (!own.has(getClaim.registration.call)) group.push({ ...getClaim, implicit: true });
+    }
+    return { claims: byRoute, handledCalls, unreadableMounts };
+  }
+
+  private collectMount(call: ts.CallExpression, mounts: Mount[], orphans: Set<ExpressInstance>): void {
+    const receiver = (call.expression as ts.PropertyAccessExpression).expression;
+    const parent = this.instanceOf(receiver);
+    const first = call.arguments[0];
+    if (first === undefined) return;
+    const paths = this.mountPaths(first);
+    const rest = paths === "none" ? call.arguments : call.arguments.slice(1);
+    const children: ExpressInstance[] = [];
+    const visit = (argument: ts.Expression): void => {
+      const node = unwrap(argument);
+      if (ts.isArrayLiteralExpression(node)) {
+        for (const element of node.elements) if (!ts.isSpreadElement(element)) visit(element);
+        return;
+      }
+      const child = ts.isSpreadElement(node) ? undefined : this.instanceOf(node);
+      if (child !== undefined && !children.includes(child)) children.push(child);
+    };
+    for (const argument of rest) visit(argument);
+    for (const child of children) {
+      if (parent === undefined) {
+        orphans.add(child); // mounted by a receiver the worker cannot follow: its prefix is not readable
+        continue;
+      }
+      if (paths === "unreadable") mounts.push({ parent, child, prefix: undefined });
+      else for (const prefix of paths === "none" ? [""] : paths) mounts.push({ parent, child, prefix });
+    }
+  }
+}
+
+/** Builds (once per analysis) the request-wide Express model. */
+export function expressModelOf(context: AnalysisContext): ExpressModel {
+  return lazySlot(context, EXPRESS_SLOT, () => new ExpressAnalysis(context).build());
+}
+
+/** The Express model if some phase has built it already (the generic route phase only consults it, it never builds it). */
+export function builtExpressModel(context: AnalysisContext): ExpressModel | undefined {
+  const model: unknown = context.lazy[EXPRESS_SLOT];
+  return model === undefined ? undefined : expressModelOf(context);
+}
+
+const EXPRESS_SLOT = "expressRoutes";

@@ -1,0 +1,8 @@
+jest.mock("./add");
+const { add } = require("./add");
+describe("add", () => {
+  it("is mocked", () => {
+    add(1, 2);
+    expect(add).toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,31 @@
+{
+  "rule": "A call to a function that is only declared later in the file (hoisting) binds to that function declaration.",
+  "source": "ECMA-262 10.2.11 FunctionDeclarationInstantiation (hoisting)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:2 later -> src/a.ts:later@4  [sig:src/a.ts:later@4] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:2",
+        "callee": "later",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "later",
+            "line": 4
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "rule": "`require.resolve('./x')` resolves a path; it does not load x.",
+  "source": "https://nodejs.org/api/modules.html#requireresolverequest-options",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.js:1 require.resolve -> EXTERNAL(module.d.ts:__call) | EXTERNAL(module.d.ts:resolve)  [sig:EXTERNAL(module.d.ts)] scope=top",
+      "# oracle: TypeScript 6.0.3 (ts6); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.js:1 require.resolve -> UNRESOLVED  [sig:-] scope=top"
+    ]
+  },
+  "model": "negative",
+  "check": {
+    "kind": "imports",
+    "items": []
+  }
+}

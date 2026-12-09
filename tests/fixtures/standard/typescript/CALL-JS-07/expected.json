@@ -1,0 +1,43 @@
+{
+  "rule": "ESM dynamic import: `(await import('./b.mjs')).f()` runs the function exported by b.mjs.",
+  "source": "Node.js v24.23.0 executing the example (V8 stack of every function entry gives the caller site); https://nodejs.org/api/esm.html#import-expressions; ECMA-262 13.3.10.1 ImportCall",
+  "realistic": true,
+  "oracle": {
+    "command": "node main.js, with the V8 stack of every function entry giving the call site and the called function",
+    "facts": [
+      "# oracle: node v24.23.0 executing main.mjs; exit=0",
+      "RUN main.mjs:3 -> b.mjs:f@1",
+      "RUN main.mjs:5 -> main.mjs:main@1 scope=top"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls-runtime",
+    "sites": [
+      {
+        "key": "main.mjs:3",
+        "callee": "(runtime)",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "b.mjs",
+            "qname": "f",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "key": "main.mjs:5",
+        "callee": "(runtime)",
+        "scope": "top",
+        "alts": [
+          {
+            "path": "main.mjs",
+            "qname": "main",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

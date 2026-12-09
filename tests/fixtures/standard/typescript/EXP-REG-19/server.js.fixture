@@ -1,0 +1,5 @@
+const express = require("express");
+const app = express();
+function fly(req, res) { res.send("fly"); }
+app.get(/.*fly$/, fly);
+module.exports = app;

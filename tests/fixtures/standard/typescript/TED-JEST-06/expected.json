@@ -1,0 +1,24 @@
+{
+  "rule": "jest.spyOn(...).mockImplementation replaces the function: the call in the test runs the replacement.",
+  "source": "Jest 30.5.2 https://jestjs.io/docs/api; https://jestjs.io/docs/manual-mocks#mocking-user-modules (jest.mock automock) and coverage (v8) https://jestjs.io/docs/configuration#coverageprovider-string#jestspyonobject-methodname",
+  "realistic": true,
+  "oracle": {
+    "command": "Jest 30.5.2 --coverage --coverageProvider=v8: functions executed while the tests run",
+    "facts": [
+      "# jest 30.5.2 --coverage --coverageProvider=v8 (functions executed while the tests run; node v24.23.0)",
+      "COV src/math.js add@1 hits=0"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests-edges",
+    "coverage": [
+      {
+        "path": "src/math.js",
+        "name": "add",
+        "line": 1,
+        "hits": 0
+      }
+    ]
+  }
+}

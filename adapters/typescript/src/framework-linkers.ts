@@ -4,6 +4,7 @@ import type { FrameworkDetection } from "./types.js";
 import {
   declarationSpan,
   evidenceFor,
+  lazySlot,
   type AnalysisContext,
   type NodeRecord,
   type SourceEntry,
@@ -11,13 +12,9 @@ import {
 import {
   firstStatementLine,
   hasModifierOfKind,
-  HTTP_VERBS,
-  isChainedExpressRequireCall,
-  isStaticRequireCall,
   toPosix,
-  walkPreOrder,
 } from "./analyzer-primitives.js";
-import { tryRoutePattern } from "./extract-calls-routes.js";
+import { emitExpressRoutes } from "./express-route-edges.js";
 import { collectModuleSpecifiers } from "./extract-imports.js";
 import { resolveSymbolRecord } from "./symbol-resolution.js";
 
@@ -78,35 +75,34 @@ export function detectNextAppRouterFramework(
 }
 
 /**
- * Dosya yolundan App Router kuralı türetir: `app/` (veya `src/app/`)
- * segmentinden sonraki segmentler route yoludur; kök kural dosyası "/"
- * olur. Dinamik segmentler (`[id]`) olduğu gibi korunur.
+ * The App Router file conventions, from the Next.js 16 source (`next/dist`):
+ * - `server/lib/find-page-file.js` `createValidFileMatcher`: a route file is `route.<ext>` and a page file is `page.<ext>`
+ *   (`createLeafPattern(['page','route'])`: `(^page|[\\/]page)\.(tsx|ts|jsx|js)$`), lower case, with an extension of the
+ *   default `pageExtensions` (`server/config-shared.js`: tsx, ts, jsx, js; a `next.config` may add more);
+ * - `build/route-discovery.js` `collectAppFiles`: `ignorePartFilter: (part) => part.startsWith('_')`, a path with a part that
+ *   starts with `_` (a private folder) is not routed;
+ * - `shared/lib/router/utils/app-paths.js` `normalizeAppPath`: a group segment `(name)` and a parallel-route segment
+ *   `@name` are left out of the URL, the leaf `page` / `route` too; every other segment (also an interception marker
+ *   `(.)name`, `(..)name`) stays;
+ * - `server/web/http.js` `HTTP_METHODS`: GET, HEAD, OPTIONS, POST, PUT, DELETE, PATCH, in upper case.
+ * The application directory is `app/`; `src/app/` is used only when there is no `app/` (`lib/find-pages-dir`).
  */
-const NEXT_APP_ROUTE_BASENAMES: ReadonlySet<string> = new Set([
-  "route.ts",
-  "route.tsx",
-  "route.mts",
-  "route.cts",
-  "route.js",
-  "route.jsx",
-  "route.mjs",
-  "route.cjs",
-]);
+const NEXT_PAGE_EXTENSIONS: ReadonlySet<string> = new Set(["tsx", "ts", "jsx", "js"]);
+/** Extensions the adapter reads that Next.js 16 does not route unless `pageExtensions` in `next.config` adds them. */
+const NEXT_OTHER_EXTENSIONS: ReadonlySet<string> = new Set(["mts", "cts", "mjs", "cjs"]);
+const NEXT_HTTP_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS", "POST", "PUT", "DELETE", "PATCH"]);
 
-const NEXT_APP_PAGE_BASENAMES: ReadonlySet<string> = new Set([
-  "page.ts",
-  "page.tsx",
-  "page.mts",
-  "page.cts",
-  "page.js",
-  "page.jsx",
-  "page.mjs",
-  "page.cjs",
-]);
+interface NextConvention {
+  readonly kind: "route" | "page";
+  readonly routePath: string;
+  /** False for an extension outside the default `pageExtensions`: Next.js routes it only when `next.config` says so, so no Endpoint is created. */
+  readonly certain: boolean;
+}
 
 function nextAppConvention(
   relativePath: string,
-): { readonly kind: "route" | "page"; readonly routePath: string } | undefined {
+  hasRootAppDirectory = false,
+): NextConvention | undefined {
   const segments = toPosix(relativePath).split("/");
   if (segments.length < 2) return undefined;
   const appIndex =
@@ -116,146 +112,37 @@ function nextAppConvention(
         ? 0
         : -1;
   if (appIndex < 0) return undefined;
-  const base = (segments[segments.length - 1] ?? "").toLowerCase();
-  const kind = NEXT_APP_ROUTE_BASENAMES.has(base)
-    ? "route"
-    : NEXT_APP_PAGE_BASENAMES.has(base)
-      ? "page"
-      : undefined;
-  if (kind === undefined) return undefined;
-  const routeSegments = segments.slice(appIndex + 1, -1);
-  const routePath =
-    routeSegments.length === 0 ? "/" : `/${routeSegments.join("/")}`;
-  return { kind, routePath };
+  // `src/app` is the application directory only when there is no `app` (`lib/find-pages-dir`).
+  if (appIndex === 1 && hasRootAppDirectory) return undefined;
+  const file = segments[segments.length - 1] ?? "";
+  const dot = file.indexOf(".");
+  if (dot < 0) return undefined;
+  const stem = file.slice(0, dot);
+  const extension = file.slice(dot + 1);
+  if (stem !== "route" && stem !== "page") return undefined;
+  const defaultExtension = NEXT_PAGE_EXTENSIONS.has(extension);
+  if (!defaultExtension && !NEXT_OTHER_EXTENSIONS.has(extension)) return undefined;
+  const directories = segments.slice(appIndex + 1, -1);
+  // A private folder (`_name`) opts the folder and everything below it out of routing; a slot (`@name`) is a part of the
+  // layout of its parent route, not a route of its own.
+  if (directories.some((segment) => segment.startsWith("_") || segment.startsWith("@"))) return undefined;
+  const routeSegments = directories.filter((segment) => !(segment.startsWith("(") && segment.endsWith(")")));
+  const routePath = routeSegments.length === 0 ? "/" : `/${routeSegments.join("/")}`;
+  return { kind: stem, routePath, certain: defaultExtension };
 }
 
 /**
- * Dosya içinde Express instance'ına bağlanan değişken adlarını toplar:
- * `const x = express()`, `const x = express.Router()` ve `const x = Router()`
- * (Router "express" specifier'ından ESM import veya CommonJS require ile
- * alındıysa). Denetim bulgusu 2 düzeltmesi: framework etiketi yalnızca bu
- * receiver'ların kayıtlarına yazılır — proje-geneli değil.
- */
-function collectExpressInstanceVars(
-  sourceFile: ts.SourceFile,
-): ReadonlySet<string> {
-  const instanceVars = new Set<string>();
-  let defaultBinding: string | undefined;
-  const namedBindings = new Set<string>();
-
-  for (const statement of sourceFile.statements) {
-    if (ts.isImportDeclaration(statement)) {
-      const moduleSpecifier = statement.moduleSpecifier;
-      if (
-        moduleSpecifier === undefined ||
-        !ts.isStringLiteralLike(moduleSpecifier) ||
-        moduleSpecifier.text !== "express"
-      ) {
-        continue;
-      }
-      const importClause = statement.importClause;
-      if (importClause === undefined) continue;
-      if (importClause.name !== undefined) {
-        defaultBinding = importClause.name.text;
-      }
-      const named = importClause.namedBindings;
-      if (named !== undefined && ts.isNamedImports(named)) {
-        for (const element of named.elements) {
-          namedBindings.add(element.name.text);
-        }
-      }
-      continue;
-    }
-
-    if (ts.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        const reqArg = isStaticRequireCall(declaration.initializer);
-        if (reqArg !== undefined && reqArg.text === "express") {
-          if (ts.isIdentifier(declaration.name)) {
-            defaultBinding = declaration.name.text;
-          } else if (ts.isObjectBindingPattern(declaration.name)) {
-            for (const element of declaration.name.elements) {
-              if (ts.isIdentifier(element.name)) {
-                namedBindings.add(element.name.text);
-              }
-            }
-          }
-          continue;
-        }
-        // Zincirli CommonJS deyimleri: `const app = require("express")()`
-        // ve `const router = require("express").Router()`.
-        if (
-          ts.isIdentifier(declaration.name) &&
-          isChainedExpressRequireCall(declaration.initializer)
-        ) {
-          instanceVars.add(declaration.name.text);
-        }
-      }
-    }
-  }
-  if (defaultBinding === undefined && namedBindings.size === 0) {
-    return instanceVars;
-  }
-
-  walkPreOrder(sourceFile, undefined, (node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
-      const initializer = node.initializer;
-      if (initializer !== undefined && ts.isCallExpression(initializer)) {
-        if (isChainedExpressRequireCall(initializer)) {
-          instanceVars.add(node.name.text);
-        } else {
-          const callee = initializer.expression;
-          const isDefaultCall =
-            defaultBinding !== undefined &&
-            ts.isIdentifier(callee) &&
-            callee.text === defaultBinding;
-          const isDefaultRouterMember =
-            defaultBinding !== undefined &&
-            ts.isPropertyAccessExpression(callee) &&
-            ts.isIdentifier(callee.expression) &&
-            callee.expression.text === defaultBinding &&
-            callee.name.text === "Router";
-          const isNamedRouterCall =
-            ts.isIdentifier(callee) && namedBindings.has(callee.text);
-          if (isDefaultCall || isDefaultRouterMember || isNamedRouterCall) {
-            instanceVars.add(node.name.text);
-          }
-        }
-      }
-    }
-    return undefined;
-  });
-  return instanceVars;
-}
-
-/**
- * Express linker geçişi: yalnızca Express instance receiver'lı
- * `<app|router>.<verb>("/path", handler)` kayıtları framework etiketiyle
- * jenerik route helper'ına verilir (denetim bulgusu 2). Diğer verb kalıpları
- * linker'dan geçmez; Faz A jenerik fazı bunları etiketsiz üretmeye devam
- * eder. Cross-file receiver (import edilen app instance) bu dilimde
- * modellenmez — jenerik üretim etkilenmez, yalnızca etiket eksik kalır.
+ * Express linker pass: the Express applications and routers are found by symbol over the whole analysis set (a variable, a
+ * parameter, a property, an import or a `require`), the `use(prefix, router)` mounts are read, and every registration is
+ * emitted at the full path the framework serves (see `express-routes.ts`). A registration on a receiver that is not proven to
+ * be an Express application or router is not an Express route; the generic route phase decides about it.
  */
 export function collectExpressRoutes(
   context: AnalysisContext,
   entry: SourceEntry,
   sourceFile: ts.SourceFile,
 ): void {
-  const expressInstanceVars = collectExpressInstanceVars(sourceFile);
-  if (expressInstanceVars.size === 0) return;
-  walkPreOrder(sourceFile, undefined, (node) => {
-    if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      if (
-        ts.isPropertyAccessExpression(callee) &&
-        ts.isIdentifier(callee.expression) &&
-        expressInstanceVars.has(callee.expression.text)
-      ) {
-        tryRoutePattern(context, entry, sourceFile, node, "express");
-      }
-    }
-    return undefined;
-  });
+  emitExpressRoutes(context, entry, sourceFile);
 }
 
 /** Route/page kural dosyasındaki exportu Endpoint + ROUTES_TO'ya bağlar. */
@@ -266,8 +153,9 @@ function emitNextRouteEdge(
   anchor: ts.Node,
   handlerRecord: NodeRecord,
   method: string,
-  routePath: string,
+  convention: NextConvention,
 ): void {
+  const routePath = convention.routePath;
   const endpoint = context.assembler.ensureNode({
     kind: "Endpoint",
     qualifiedName: `${method} ${routePath}`,
@@ -302,7 +190,7 @@ function collectNextRouteHandlers(
   context: AnalysisContext,
   entry: SourceEntry,
   sourceFile: ts.SourceFile,
-  routePath: string,
+  convention: NextConvention,
 ): void {
   const { assembler } = context;
   let verbExports = 0;
@@ -319,7 +207,7 @@ function collectNextRouteHandlers(
       hasModifierOfKind(statement, ts.SyntaxKind.ExportKeyword)
     ) {
       const name = statement.name;
-      if (name === undefined || !HTTP_VERBS.has(name.text.toLowerCase())) continue;
+      if (name === undefined || !NEXT_HTTP_METHODS.has(name.text)) continue;
       const record = handlerRecordOf(name);
       if (record === undefined) {
         assembler.addWarning(
@@ -334,8 +222,8 @@ function collectNextRouteHandlers(
         sourceFile,
         statement,
         record,
-        name.text.toUpperCase(),
-        routePath,
+        name.text,
+        convention,
       );
       continue;
     }
@@ -346,7 +234,7 @@ function collectNextRouteHandlers(
     ) {
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
-        if (!HTTP_VERBS.has(declaration.name.text.toLowerCase())) continue;
+        if (!NEXT_HTTP_METHODS.has(declaration.name.text)) continue;
         const record = handlerRecordOf(declaration.name);
         if (record === undefined) {
           assembler.addWarning(
@@ -361,8 +249,8 @@ function collectNextRouteHandlers(
           sourceFile,
           statement,
           record,
-          declaration.name.text.toUpperCase(),
-          routePath,
+          declaration.name.text,
+          convention,
         );
       }
       continue;
@@ -389,7 +277,7 @@ function collectNextPageHandler(
   context: AnalysisContext,
   entry: SourceEntry,
   sourceFile: ts.SourceFile,
-  routePath: string,
+  convention: NextConvention,
 ): void {
   let handlerRecord: NodeRecord | undefined;
   let anchor: ts.Node | undefined;
@@ -430,7 +318,7 @@ function collectNextPageHandler(
       anchor,
       handlerRecord,
       "GET",
-      routePath,
+      convention,
     );
     return;
   }
@@ -451,11 +339,18 @@ export function collectNextAppRouterRoutes(
   entry: SourceEntry,
   sourceFile: ts.SourceFile,
 ): void {
-  const convention = nextAppConvention(entry.relativePath);
+  const hasRootApp = lazySlot(context, "nextRootApp", () => [...context.entryByRelativePath.keys()].some((relativePath) => toPosix(relativePath).startsWith("app/")));
+  const convention = nextAppConvention(entry.relativePath, hasRootApp);
   if (convention === undefined) return;
+  if (!convention.certain) {
+    context.assembler.addWarning(
+      `Next.js route not modeled: ${entry.relativePath} has an extension outside the default pageExtensions (tsx, ts, jsx, js); next.config is not read, no Endpoint created`,
+    );
+    return;
+  }
   if (convention.kind === "route") {
-    collectNextRouteHandlers(context, entry, sourceFile, convention.routePath);
+    collectNextRouteHandlers(context, entry, sourceFile, convention);
   } else {
-    collectNextPageHandler(context, entry, sourceFile, convention.routePath);
+    collectNextPageHandler(context, entry, sourceFile, convention);
   }
 }

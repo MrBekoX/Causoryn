@@ -1,0 +1,7 @@
+export function load(): number { return 1; }
+export const api = {
+  load(): number { return 2; },
+};
+export function run(): number {
+  return api.load();
+}

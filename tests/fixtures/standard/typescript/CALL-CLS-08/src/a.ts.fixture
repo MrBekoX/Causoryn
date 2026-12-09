@@ -1,0 +1,7 @@
+export abstract class Job {
+  run(): number { return this.step(); }
+  protected abstract step(): number;
+}
+export class Impl extends Job {
+  protected step(): number { return 1; }
+}

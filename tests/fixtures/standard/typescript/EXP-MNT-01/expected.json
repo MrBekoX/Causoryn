@@ -1,0 +1,63 @@
+{
+  "rule": "A router mounted with app.use('/api', router) serves its routes under the mount prefix: router.get('/users') answers GET /api/users, not GET /users.",
+  "source": "router 2.x (the Router of Express 5.3.0) lib/index.js: Router.use(path, fn) mounts a router, `trim_prefix`/layer matching strips the mount path before the router's own routes are matched; Express 5 docs https://expressjs.com/en/5x/api.html#router; Express 4.22.3 lib/router/index.js process_params/trim_prefix",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "USE name=router ",
+      "  ROUTE GET \"/users\" stack=[getUsers]",
+      "GET /users -> 404 chain=[]",
+      "GET /api/users -> 200 chain=[server.js:4]",
+      "## express v4",
+      "# express 4.22.3 (node v24.23.0); entry server.js",
+      "USE name=query regexp=^\\/?(?=\\/|$)",
+      "USE name=expressInit regexp=^\\/?(?=\\/|$)",
+      "USE name=router regexp=^\\/api\\/?(?=\\/|$)",
+      "  ROUTE GET \"/users\" stack=[getUsers]",
+      "GET /users -> 404 chain=[]",
+      "GET /api/users -> 200 chain=[server.js:4]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-express",
+    "served": [
+      "GET /api/users"
+    ],
+    "versions": [
+      {
+        "label": "express v5",
+        "probes": {
+          "GET /users": {
+            "status": 404,
+            "chain": []
+          },
+          "GET /api/users": {
+            "status": 200,
+            "chain": [
+              "server.js:4"
+            ]
+          }
+        }
+      },
+      {
+        "label": "express v4",
+        "probes": {
+          "GET /users": {
+            "status": 404,
+            "chain": []
+          },
+          "GET /api/users": {
+            "status": 200,
+            "chain": [
+              "server.js:4"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

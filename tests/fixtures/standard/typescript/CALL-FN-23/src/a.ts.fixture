@@ -1,0 +1,4 @@
+import make = require("./lib");
+export function run(): number {
+  return make();
+}

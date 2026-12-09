@@ -1,0 +1,7 @@
+export function run(): number { return 1; }
+export class Svc {
+  run(): number { return 2; }
+  go(): number {
+    return this.run() + run();
+  }
+}

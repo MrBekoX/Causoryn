@@ -1,0 +1,2 @@
+export class Box<T> { constructor(public v: T) {} }
+export class NumBox extends Box<number> {}

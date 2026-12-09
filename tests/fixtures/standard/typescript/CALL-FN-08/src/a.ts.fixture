@@ -1,0 +1,8 @@
+export function conv(x: string): number;
+export function conv(x: number): string;
+export function conv(x: string | number): string | number {
+  return typeof x === "string" ? x.length : String(x);
+}
+export function run(): string {
+  return conv(5);
+}

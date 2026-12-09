@@ -1,0 +1,5 @@
+import { describe, it, test, expect } from "vitest";
+
+describe("math", () => {
+  test.each([[1, 2], [3, 4]])("adds %i and %i", (a, b) => { expect(a + b).toBeGreaterThan(0); });
+});

@@ -1,0 +1,22 @@
+{
+  "rule": "A .mocharc.json `spec` glob decides the collected files (here src/**/*.test.js).",
+  "source": "Mocha 12.0.3: docs https://mochajs.org/#bdd (describe/context/it/specify, .only, .skip), https://mochajs.org/#the-test-directory (default spec ./test/*.{js,cjs,mjs}), https://mochajs.org/#-recursive#configuring-mocha-nodejs",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner mocha",
+      "# mocha 12.0.3 (node v24.23.0); mocha --dry-run with a reporter that walks the loaded suite tree",
+      "FILE src/add.test.js",
+      "TEST src/add.test.js :: add > is collected through spec [listed]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests",
+    "label": "runner mocha",
+    "tests": [
+      "src/add.test.js :: add > is collected through spec"
+    ]
+  }
+}

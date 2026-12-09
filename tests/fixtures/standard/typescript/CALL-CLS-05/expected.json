@@ -1,0 +1,32 @@
+{
+  "rule": "A call to an inherited (not overridden) method through the derived type binds to the declaration in the base class.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (Inheritance)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:4 d.step -> src/a.ts:Base.step@1  [sig:src/a.ts:Base.step@1] scope=fn",
+      "HERIT src/a.ts:2 Derived EXTENDS Base -> src/a.ts:Base@1 baseTypes=[Base]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:4",
+        "callee": "d.step",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Base.step",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

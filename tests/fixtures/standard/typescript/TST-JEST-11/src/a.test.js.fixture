@@ -1,0 +1,4 @@
+describe("suite", () => {
+  it("has a timeout", async () => {}, 10000);
+  it("uses done", function (done) { done(); });
+});

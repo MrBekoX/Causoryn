@@ -1,0 +1,8 @@
+import { describe, it, test, expect } from "vitest";
+
+const myTest = test.extend<{ value: number }>({
+  value: async ({}, use) => { await use(1); },
+});
+describe("fixtures", () => {
+  myTest("has a fixture", ({ value }) => { expect(value).toBe(1); });
+});

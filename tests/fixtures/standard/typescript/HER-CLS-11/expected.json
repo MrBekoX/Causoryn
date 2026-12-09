@@ -1,0 +1,35 @@
+{
+  "rule": "A JavaScript class extending a CommonJS-required class resolves through require().",
+  "source": "https://nodejs.org/api/modules.html (module.exports); ECMA-262 15.7 ClassHeritage",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/b.js:2 B EXTENDS A -> src/a.js:A@1 baseTypes=[A]",
+      "IMPORT src/b.js:1 require './a' -> src/a.js"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/b.js",
+        "line": 2,
+        "owner": "B",
+        "kw": "EXTENDS",
+        "expr": "A",
+        "alts": [
+          {
+            "path": "src/a.js",
+            "qname": "A",
+            "line": 1
+          }
+        ],
+        "base": " baseTypes=[A]"
+      }
+    ]
+  }
+}

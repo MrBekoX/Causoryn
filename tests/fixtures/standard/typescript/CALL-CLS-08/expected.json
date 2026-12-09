@@ -1,0 +1,32 @@
+{
+  "rule": "A call of an abstract method through `this` binds to the abstract method declaration.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (abstract Classes and Members)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:2 this.step -> src/a.ts:Job.step@3  [sig:src/a.ts:Job.step@3] scope=fn",
+      "HERIT src/a.ts:5 Impl EXTENDS Job -> src/a.ts:Job@1 baseTypes=[Job]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:2",
+        "callee": "this.step",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Job.step",
+            "line": 3
+          }
+        ]
+      }
+    ]
+  }
+}

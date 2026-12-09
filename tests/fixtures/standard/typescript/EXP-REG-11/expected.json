@@ -1,0 +1,77 @@
+{
+  "rule": "app.all(path, h) registers the handler for every HTTP method.",
+  "source": "Express 5.3.0 lib/application.js (app.METHOD / app.route / app.use) and router 2.x lib/index.js (Router.route, Router.use, handle) - source of the pinned version; docs https://expressjs.com/en/5x/api.html app.all",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "ROUTE ACL,BIND,CHECKOUT,CONNECT,COPY,DELETE,GET,HEAD,LINK,LOCK,M-SEARCH,MERGE,MKACTIVITY,MKCALENDAR,MKCOL,MOVE,NOTIFY,OPTIONS,PATCH,POST,PROPFIND,PROPPATCH,PURGE,PUT,QUERY,REBIND,REPORT,SEARCH,SOURCE,SUBSCRIBE,TRACE,UNBIND,UNLINK,UNLOCK,UNSUBSCRIBE \"/any\" stack=[any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any, any]",
+      "DELETE /any -> 200 chain=[server.js:3]",
+      "GET /any -> 200 chain=[server.js:3]",
+      "HEAD /any -> 200 chain=[server.js:3]",
+      "OPTIONS /any -> 200 chain=[server.js:3]",
+      "PATCH /any -> 200 chain=[server.js:3]",
+      "POST /any -> 200 chain=[server.js:3]",
+      "PUT /any -> 200 chain=[server.js:3]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-express",
+    "served": [
+      "GET /any",
+      "POST /any"
+    ],
+    "versions": [
+      {
+        "label": "express v5",
+        "probes": {
+          "DELETE /any": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "GET /any": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "HEAD /any": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "OPTIONS /any": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "PATCH /any": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "POST /any": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "PUT /any": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

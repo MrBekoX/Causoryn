@@ -1,0 +1,4 @@
+function handler() {}
+describe("suite", () => {
+  it("uses a reference", handler);
+});

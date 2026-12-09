@@ -228,7 +228,7 @@ describe("resolveTypeScriptLibDir birim davranışları", () => {
     }
   });
 
-  it("ayrıştırılmış adapter modüllerinde classifyModuleSpecifier ve addRouteEdge yardımcılarını korur", () => {
+  it("ayrıştırılmış adapter modüllerinde classifyModuleSpecifier ve tryRoutePattern yardımcılarını korur", () => {
     const importsSource = readFileSync(
       path.join(ADAPTER_DIR, "src", "extract-imports.ts"),
       "utf8",
@@ -238,9 +238,7 @@ describe("resolveTypeScriptLibDir birim davranışları", () => {
       "utf8",
     );
     expect(importsSource).toContain("export function classifyModuleSpecifier(");
-    expect(callsRoutesSource).toContain(
-      "  const addRouteEdge = (to: NodeRecord, evidence: SnapshotEvidenceInput): void => {",
-    );
+    expect(callsRoutesSource).toContain("export function tryRoutePattern(");
   });
 });
 

@@ -1,0 +1,26 @@
+{
+  "rule": "`require('./data.json')` resolves to the JSON file inside the project (not an external package).",
+  "source": "https://nodejs.org/api/modules.html#file-modules (.json files are parsed as JSON)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.js:1 require './data.json' -> src/data.json"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.js",
+        "line": 1,
+        "how": "require",
+        "spec": "./data.json",
+        "target": "src/data.json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "rule": "A relative ES import resolves to the .ts file.",
+  "source": "TypeScript 5.9.3 src/compiler/moduleNameResolver.ts (ts.resolveModuleName); https://www.typescriptlang.org/docs/handbook/modules/reference.html (Module resolution: relative)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/b.ts:1 import './a' -> src/a.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/b.ts",
+        "line": 1,
+        "how": "import",
+        "spec": "./a",
+        "target": "src/a.ts"
+      }
+    ]
+  }
+}

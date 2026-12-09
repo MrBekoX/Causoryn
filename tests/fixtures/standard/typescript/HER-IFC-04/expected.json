@@ -1,0 +1,50 @@
+{
+  "rule": "An interface extending several interfaces has one INHERITS edge per extended interface.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/objects.html (Extending Types)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:3 C EXTENDS A -> src/a.ts:A@1",
+      "HERIT src/a.ts:3 C EXTENDS B -> src/a.ts:B@2"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 3,
+        "owner": "C",
+        "kw": "EXTENDS",
+        "expr": "A",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "A",
+            "line": 1
+          }
+        ],
+        "base": ""
+      },
+      {
+        "path": "src/a.ts",
+        "line": 3,
+        "owner": "C",
+        "kw": "EXTENDS",
+        "expr": "B",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "B",
+            "line": 2
+          }
+        ],
+        "base": ""
+      }
+    ]
+  }
+}

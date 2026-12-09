@@ -1,0 +1,4 @@
+describe("suite", () => {
+  it.concurrent("first", async () => {});
+  test.concurrent("second", async () => {});
+});

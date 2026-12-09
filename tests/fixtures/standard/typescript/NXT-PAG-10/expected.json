@@ -1,0 +1,32 @@
+{
+  "rule": "A page.tsx and layout.tsx/loading.tsx in one folder: only page.tsx is the route; layout and loading are not routes.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/layout, /loading",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n29/x/page => /n29/x",
+      "GET /n29/x -> 200 marker=X"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n29/x"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n29/x": {
+            "status": 200,
+            "chain": [],
+            "marker": "X"
+          }
+        }
+      }
+    ]
+  }
+}

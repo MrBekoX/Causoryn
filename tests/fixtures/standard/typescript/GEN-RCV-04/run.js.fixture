@@ -1,0 +1,2 @@
+const { load } = require("./client");
+console.log(JSON.stringify(load().url), "is only a value passed to a client function; nothing is registered");

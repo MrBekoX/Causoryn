@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   ATTACH_POINT_NODE_KINDS,
   HANDLER_NODE_KINDS,
+  MAX_CARRIED_ROUTES_PER_FILE,
+  MAX_CARRIED_ROUTE_CHARS,
+  UNPROVEN_ROUTES_ATTRIBUTE,
+  carriedRegistrationsOf,
   registrationsOf,
   symbolKey,
   type ContractRouteEndpoint,
@@ -176,5 +180,50 @@ describe("registrationsOf — a TypeScript registration needs a framework linker
 describe("ATTACH_POINT_NODE_KINDS", () => {
   it("is the file plus every handler kind: the symbols a registration can attach to", () => {
     expect([...ATTACH_POINT_NODE_KINDS].sort()).toEqual(["File", ...[...HANDLER_NODE_KINDS].sort()]);
+  });
+});
+
+describe("carriedRegistrationsOf (unproven sites carried on File nodes)", () => {
+  const site = (line: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    method: "GET",
+    path: "/orders",
+    startLine: line,
+    endLine: line,
+    sourceHash: HASH,
+    ...extra,
+  });
+  const file = (sites: unknown, relativePath = "src/routes.ts") => ({
+    relativePath,
+    attributes: { [UNPROVEN_ROUTES_ATTRIBUTE]: sites },
+  });
+
+  it("reads each site as a registration without a handler, even when the site names one", () => {
+    const handler = { kind: "Function", qualifiedName: "listOrders", relativePath: "src/routes.ts" };
+    const found = carriedRegistrationsOf([file([site(3, { handler })])], acceptHash);
+    expect(found).toEqual([{ method: "GET", route: "/orders", span: { relativePath: "src/routes.ts", startLine: 3, endLine: 3 } }]);
+  });
+
+  it("applies the caller's span rule", () => {
+    expect(carriedRegistrationsOf([file([site(3, { sourceHash: "stale" })])], acceptHash)).toEqual([]);
+    expect(carriedRegistrationsOf([file([site(3, { sourceHash: "stale" })])], acceptAll)).toHaveLength(1);
+  });
+
+  it("skips malformed entries, over-long routes and files without the attribute", () => {
+    const bad = [
+      null,
+      "x",
+      site(1, { method: "" }),
+      site(2, { path: 7 }),
+      site(3, { path: "/".repeat(MAX_CARRIED_ROUTE_CHARS + 1) }),
+      site(0),
+      site(4, { endLine: "9" }),
+      site(5),
+    ];
+    expect(carriedRegistrationsOf([file(bad), { relativePath: "a.ts" }, file("not-a-list")], acceptAll).map((item) => item.span.startLine)).toEqual([5]);
+  });
+
+  it("reads at most MAX_CARRIED_ROUTES_PER_FILE sites of one file", () => {
+    const many = Array.from({ length: MAX_CARRIED_ROUTES_PER_FILE + 50 }, (_, index) => site(index + 1));
+    expect(carriedRegistrationsOf([file(many)], acceptAll)).toHaveLength(MAX_CARRIED_ROUTES_PER_FILE);
   });
 });

@@ -1,0 +1,6 @@
+function shouldBehaveLikeRepo(name) {
+  describe("repo " + name, () => {
+    it("saves", () => {});
+  });
+}
+shouldBehaveLikeRepo("mem");

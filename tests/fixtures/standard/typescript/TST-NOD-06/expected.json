@@ -1,0 +1,26 @@
+{
+  "rule": "test.skip, test.todo, describe.skip and the { skip: true } option are listed with their status.",
+  "source": "Node.js v24.23.0: docs https://nodejs.org/api/test.html (test, describe, it, skip, todo, subtests via t.test) and 'Test runner execution model' (default file patterns for `node --test`)#skipping-tests, #todo-tests",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner node",
+      "# node:test (node v24.23.0); node --test",
+      "FILE src/a.test.js",
+      "TEST src/a.test.js :: option skip [skip]",
+      "TEST src/a.test.js :: skipped [skip]",
+      "TEST src/a.test.js :: todo [todo]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests",
+    "label": "runner node",
+    "tests": [
+      "src/a.test.js :: option skip",
+      "src/a.test.js :: skipped",
+      "src/a.test.js :: todo"
+    ]
+  }
+}

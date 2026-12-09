@@ -1,8 +1,10 @@
 import type { SnapshotEdgeInput, SnapshotNodeInput } from "@causoryn/domain";
 import {
+  carriedRegistrationsOf,
   registrationsOf,
   symbolKey,
   type ContractIndexEndpoint,
+  type ContractRouteCarrierFile,
   type ContractRouteEndpoint,
   type ContractRouteLink,
   type ContractRouteSpan,
@@ -48,8 +50,15 @@ export function endpointsOf(
   hashByPath: ReadonlyMap<string, string>,
 ): ContractIndexEndpoint[] {
   const endpoints: ContractRouteEndpoint[] = [];
+  const carrierFiles: ContractRouteCarrierFile[] = [];
   for (const nodes of nodeSets) {
     for (const node of nodes) {
+      if (node.kind === "File") {
+        if (node.relativePath !== undefined && node.attributes !== undefined) {
+          carrierFiles.push({ relativePath: node.relativePath, attributes: node.attributes });
+        }
+        continue;
+      }
       if (node.kind !== "Endpoint") continue;
       endpoints.push({
         id: symbolKey(node),
@@ -59,7 +68,10 @@ export function endpointsOf(
       });
     }
   }
-  if (endpoints.length === 0) return [];
+  const accept = (span: ContractRouteSpan): boolean => span.sourceHash === hashByPath.get(span.relativePath);
+  // Sites an adapter kept as data on a File node (a registration it could not claim as a route): unproven by definition.
+  const carried = carriedRegistrationsOf(carrierFiles, accept);
+  if (endpoints.length === 0) return carried;
 
   const links: ContractRouteLink[] = [];
   for (const edges of edgeSets) {
@@ -77,5 +89,5 @@ export function endpointsOf(
       });
     }
   }
-  return registrationsOf(endpoints, links, (span) => span.sourceHash === hashByPath.get(span.relativePath));
+  return [...registrationsOf(endpoints, links, accept), ...carried];
 }

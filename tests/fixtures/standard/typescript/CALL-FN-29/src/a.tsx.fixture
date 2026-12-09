@@ -1,0 +1,5 @@
+declare namespace JSX { interface IntrinsicElements { div: {} } interface Element {} }
+export function Comp(): JSX.Element { return null as unknown as JSX.Element; }
+export function App(): JSX.Element {
+  return <Comp />;
+}

@@ -1,0 +1,16 @@
+{
+  "rule": "A jQuery-style `$.get('/x', callback)` or `request.get('/x', cb)` is a client request.",
+  "source": "jQuery API https://api.jquery.com/jQuery.get/ (jQuery.get(url, success)); superagent get(url, callback)",
+  "realistic": true,
+  "oracle": {
+    "command": "node run.js: the program registers no route on any HTTP server",
+    "facts": [
+      "# node v24.23.0 run.js; exit=0",
+      "\"/api/items\" is only a value passed to a client function; nothing is registered"
+    ]
+  },
+  "model": "negative",
+  "check": {
+    "kind": "routes-none"
+  }
+}

@@ -1,0 +1,7 @@
+const { setupServer } = require("msw/node");
+const { handlers } = require("./handlers");
+const server = setupServer(...handlers);
+server.listen();
+const resources = process.getActiveResourcesInfo();
+console.log("listening TCP servers after server.listen():", resources.filter((r) => r === "TCPServerWrap").length);
+server.close();

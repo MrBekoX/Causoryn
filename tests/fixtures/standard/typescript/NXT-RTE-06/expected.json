@@ -1,0 +1,45 @@
+{
+  "rule": "Optional catch-all [[...slug]] also serves the path without segments.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/dynamic-routes (Optional Catch-all Segments)",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n06/docs/[[...slug]]/route => /n06/docs/[[...slug]]",
+      "GET /n06/docs -> 200 marker=GET",
+      "GET /n06/docs/a/b -> 200 marker=GET",
+      "GET /n06/docs/opt/a -> 200 marker=GET"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n06/docs",
+      "GET /n06/docs/a/b"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n06/docs": {
+            "status": 200,
+            "chain": [],
+            "marker": "GET"
+          },
+          "GET /n06/docs/a/b": {
+            "status": 200,
+            "chain": [],
+            "marker": "GET"
+          },
+          "GET /n06/docs/opt/a": {
+            "status": 200,
+            "chain": [],
+            "marker": "GET"
+          }
+        }
+      }
+    ]
+  }
+}

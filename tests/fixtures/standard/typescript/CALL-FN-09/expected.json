@@ -1,0 +1,31 @@
+{
+  "rule": "A const-bound arrow function is called by its variable name; the declaration is the variable's arrow function.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/functions.html (Function Type Expressions)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:3 double -> src/a.ts:double@1  [sig:src/a.ts:double.double@1] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:3",
+        "callee": "double",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "double",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

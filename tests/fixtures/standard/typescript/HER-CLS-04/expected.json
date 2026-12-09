@@ -1,0 +1,35 @@
+{
+  "rule": "`extends ns.Base` through a namespace import resolves to the class exported by that module.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/modules.html (import * as)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/b.ts:2 B EXTENDS m.Base -> src/a.ts:Base@1 baseTypes=[Base]",
+      "IMPORT src/b.ts:1 import './a' -> src/a.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/b.ts",
+        "line": 2,
+        "owner": "B",
+        "kw": "EXTENDS",
+        "expr": "m.Base",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Base",
+            "line": 1
+          }
+        ],
+        "base": " baseTypes=[Base]"
+      }
+    ]
+  }
+}

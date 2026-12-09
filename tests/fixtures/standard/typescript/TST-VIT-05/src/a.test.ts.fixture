@@ -1,0 +1,6 @@
+import { describe, it, test, expect } from "vitest";
+
+describe.concurrent("parallel", () => {
+  it("one", async () => {});
+  it("two", async () => {});
+});

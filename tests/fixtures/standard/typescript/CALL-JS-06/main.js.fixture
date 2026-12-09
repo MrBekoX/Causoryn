@@ -1,0 +1,5 @@
+function Foo() { this.x = 1; }
+function main() {
+  return new Foo();
+}
+main();

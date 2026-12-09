@@ -1,0 +1,8 @@
+function unusedSuite() {
+  describe("never registered", () => {
+    it("never runs", () => {});
+  });
+}
+describe("real", () => {
+  it("runs", () => {});
+});

@@ -1,0 +1,10 @@
+import { helper } from "./util";
+export function run(): number {
+  const helper2 = helper();
+  const local = (): number => 2;
+  return helper2 + local();
+}
+export function other(): number {
+  const helper = (): number => 3;
+  return helper();
+}

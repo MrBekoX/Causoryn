@@ -1559,11 +1559,10 @@ describe("Post-v0.2.4 Remediation — TypeScript Anonymous CallSignature & Unres
       expect(thisClockEdge?.resolution).toBe("verified");
       expect(thisClockEdge?.to.kind).toBe("Method");
 
-      // Local arrow helper (walk) resolves to its existing Handler node (not UnknownExternal);
+      // Function-local arrow helper (walk) has no node of its own (table rows CALL-FN-11, CALL-FN-16, CALL-FN-24): no CALLS
+      // edge to a node that shares its name, and no UnknownExternal either;
       // callback parameter (resolve) and object-literal property (pair.close) emit zero UnknownExternal nodes
-      const walkEdge = findEdge(result.edges, "CALLS", "Runner.run", "walk");
-      expect(walkEdge?.resolution).toBe("verified");
-      expect(walkEdge?.to.kind).toBe("Handler");
+      expect(findEdge(result.edges, "CALLS", "Runner.run", "walk")).toBeUndefined();
       expect(result.nodes.some((n) => n.kind === "UnknownExternal" && n.qualifiedName === "walk")).toBe(false);
       expect(result.nodes.some((n) => n.qualifiedName === "resolve")).toBe(false);
       expect(result.nodes.some((n) => n.qualifiedName === "pair.close")).toBe(false);

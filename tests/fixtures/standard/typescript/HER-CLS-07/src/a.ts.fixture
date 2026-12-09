@@ -1,0 +1,6 @@
+type Ctor<T = {}> = new (...args: any[]) => T;
+export class Entity { id = 1; }
+export function Stamped<TBase extends Ctor>(Base: TBase) {
+  return class extends Base { stamp = 1; };
+}
+export class User extends Stamped(Entity) {}

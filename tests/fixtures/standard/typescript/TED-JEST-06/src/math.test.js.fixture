@@ -1,0 +1,7 @@
+const math = require("./math");
+describe("math", () => {
+  it("is spied", () => {
+    jest.spyOn(math, "add").mockImplementation(() => 42);
+    expect(math.add(1, 2)).toBe(42);
+  });
+});

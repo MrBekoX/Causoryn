@@ -1,0 +1,32 @@
+{
+  "rule": "`export =` / `import x = require()`: the call binds to the exported function.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/modules.html (export = and import = require())",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:3 make -> src/lib.ts:make@1  [sig:src/lib.ts:make@1] scope=fn",
+      "IMPORT src/a.ts:1 import=require './lib' -> src/lib.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:3",
+        "callee": "make",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/lib.ts",
+            "qname": "make",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

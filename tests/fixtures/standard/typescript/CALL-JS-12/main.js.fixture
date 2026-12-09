@@ -1,0 +1,8 @@
+function compute() { return 1; }
+class Box {
+  get value() { return compute(); }
+}
+function main() {
+  return new Box().value;
+}
+main();

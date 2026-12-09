@@ -1,0 +1,52 @@
+{
+  "rule": "`extends` through a default import and through a renamed import resolve to the exported class.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/modules.html (Default exports / renaming)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/b.ts:3 B EXTENDS A -> src/a.ts:A@1 baseTypes=[A]",
+      "HERIT src/b.ts:4 Y EXTENDS Zed -> src/a.ts:Z@2 baseTypes=[Z]",
+      "IMPORT src/b.ts:1 import './a' -> src/a.ts",
+      "IMPORT src/b.ts:2 import './a' -> src/a.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/b.ts",
+        "line": 3,
+        "owner": "B",
+        "kw": "EXTENDS",
+        "expr": "A",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "A",
+            "line": 1
+          }
+        ],
+        "base": " baseTypes=[A]"
+      },
+      {
+        "path": "src/b.ts",
+        "line": 4,
+        "owner": "Y",
+        "kw": "EXTENDS",
+        "expr": "Zed",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Z",
+            "line": 2
+          }
+        ],
+        "base": " baseTypes=[Z]"
+      }
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "rule": "A local function that shadows a top-level function of the same name binds to the LOCAL function (lexical scoping).",
+  "source": "ECMA-262 10.2.1 / 9.1 Environment Records (lexical scope); TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/functions.html (Function declarations)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:4 helper -> src/a.ts:run.helper@3  [sig:src/a.ts:run.helper@3] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:4",
+        "callee": "helper",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "run.helper",
+            "line": 3
+          }
+        ]
+      }
+    ]
+  }
+}

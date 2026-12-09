@@ -75,10 +75,18 @@ export type SourceLanguage = "typescript" | "javascript";
 /** TŞ §7: bu dilimde modellenmeyen yapılar açıkça beyan edilir. */
 export const UNSUPPORTED_CONSTRUCTS: readonly string[] = [
   "decorators",
-  "dynamic-import-resolution",
+  "dynamic-import-with-computed-specifier",
   "reflection/metaprogramming",
   "inline-anonymous-route-handlers",
-  "function-local-declarations",
+  "local-value-bindings",
+  "static-initializers-and-blocks-at-module-level",
+  "express-regular-expression-paths",
+  "express-all-with-shared-path",
+  "reassigned-callee-bindings",
+  "unreadable-express-mount-prefixes",
+  "next-non-default-route-file-extensions",
+  "test-runner-configs-beyond-literal-patterns",
+  "test-registrations-in-helper-functions",
 ];
 
 const JS_EXTENSION_PATTERN = /\.(?:js|jsx|mjs|cjs)$/i;
@@ -446,7 +454,7 @@ export function extractDeclarationNameText(
 ): string | undefined {
   const name = ts.getNameOfDeclaration(declaration);
   if (name === undefined) return undefined;
-  if (ts.isIdentifier(name)) return name.text;
+  if (ts.isIdentifier(name) || ts.isPrivateIdentifier(name)) return name.text;
   if (ts.isPropertyAccessExpression(name)) return name.name.text;
   return undefined;
 }

@@ -1,0 +1,5 @@
+export interface Repo { save(x: number): void; }
+export class SqlRepo implements Repo { save(x: number): void { void x; } }
+export function persist(r: Repo): void {
+  r.save(1);
+}

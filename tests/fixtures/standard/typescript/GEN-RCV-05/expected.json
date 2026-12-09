@@ -1,0 +1,16 @@
+{
+  "rule": "supertest-style `request(app).get('/users')` in a test (one argument) is a client call, not a route.",
+  "source": "supertest https://github.com/ladjs/supertest#readme (request(app).get(url))",
+  "realistic": true,
+  "oracle": {
+    "command": "node run.js: the program registers no route on any HTTP server",
+    "facts": [
+      "# node v24.23.0 run.js; exit=0",
+      "a one-argument get('/users') registers no route"
+    ]
+  },
+  "model": "negative",
+  "check": {
+    "kind": "routes-none"
+  }
+}

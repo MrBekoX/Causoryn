@@ -414,10 +414,13 @@ describe("Pre-1.0 Cross-Track E2E — Test Intelligence + Snapshot Git Compare",
       const summary = diff.summary as Record<string, number>;
       // v1: Workspace, File(src/orders-service.ts), Class(OrdersService), Method(OrdersService.create)
       // v2: File sourceHash değişti (changed=1), 3 düğüm değişmedi (unchangedNodes=3),
-      //     6 yeni düğüm eklendi: Interface(RouterLike), Method(RouterLike.post),
+      //     5 yeni düğüm eklendi: Interface(RouterLike), Method(RouterLike.post),
       //     Method(OrdersService.cancel), Function(createOrderHandler),
-      //     Function(registerOrderRoutes), Endpoint(POST /orders) (added=6, apiSurfaceChanges=1)
-      expect(summary.added).toBe(6);
+      //     Function(registerOrderRoutes) (added=5, apiSurfaceChanges=0).
+      //     `router.post("/orders", ...)` is on a parameter typed by an interface: nothing proves it serves HTTP
+      //     (generic-receiver rule, rows GEN-RCV-01 to 04), so the graph has no Endpoint node for it; the contract
+      //     layer reads it as an unproven registration site instead.
+      expect(summary.added).toBe(5);
       expect(summary.removed).toBe(0);
       expect(summary.changed).toBe(1);
       expect(summary.renamed).toBe(0);
@@ -425,13 +428,13 @@ describe("Pre-1.0 Cross-Track E2E — Test Intelligence + Snapshot Git Compare",
       expect(summary.edgeAdded).toBeGreaterThan(0);
       expect(summary.edgeRemoved).toBe(0);
       expect(summary.edgeUnchanged).toBe(3);
-      expect(summary.apiSurfaceChanges).toBe(1);
+      expect(summary.apiSurfaceChanges).toBe(0);
 
       const addedNodes = (diff.added as Array<Record<string, unknown>>).map(
         (entry) => (entry.node as Record<string, unknown>).qualifiedName as string,
       );
       expect(addedNodes).toContain("OrdersService.cancel");
-      expect(addedNodes).toContain("POST /orders");
+      expect(addedNodes).not.toContain("POST /orders");
     } finally {
       await session.close();
     }

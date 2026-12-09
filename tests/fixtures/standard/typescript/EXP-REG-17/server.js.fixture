@@ -1,0 +1,5 @@
+const express = require("express");
+const app = express();
+function files(req, res) { res.send("files"); }
+app.get("/files/*", files);
+module.exports = app;

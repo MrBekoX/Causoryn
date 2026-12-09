@@ -1,0 +1,26 @@
+{
+  "rule": "A workspace package with an `exports` map resolves the subpath import through the map.",
+  "source": "https://nodejs.org/api/packages.html#subpath-exports; TypeScript 5.9.3 src/compiler/moduleNameResolver.ts (ts.resolveModuleName)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=Bundler module=ESNext",
+      "# tsc --noEmit: clean",
+      "IMPORT packages/app/src/a.ts:1 import '@acme/lib/util' -> packages/lib/src/util.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "packages/app/src/a.ts",
+        "line": 1,
+        "how": "import",
+        "spec": "@acme/lib/util",
+        "target": "packages/lib/src/util.ts"
+      }
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+const express = require("express");
+const { register } = require("./routes");
+const app = express();
+register(app);
+module.exports = app;

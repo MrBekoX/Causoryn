@@ -1,0 +1,47 @@
+{
+  "rule": "An intercepting route folder ((.)photo) is not a standalone URL; the real route is the normal photo/[id] folder.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/intercepting-routes",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n28/feed/(..)photo/[id]/page => /n28/feed/(..)photo/[id]",
+      "MANIFEST /n28/feed/page => /n28/feed",
+      "MANIFEST /n28/photo/[id]/page => /n28/photo/[id]",
+      "GET /n28/feed -> 200 marker=Feed",
+      "GET /n28/photo/1 -> 200 marker=Photo",
+      "GET /n28/feed/(..)photo/1 -> 200 marker=PhotoModal"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n28/feed",
+      "GET /n28/photo/1"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n28/feed": {
+            "status": 200,
+            "chain": [],
+            "marker": "Feed"
+          },
+          "GET /n28/photo/1": {
+            "status": 200,
+            "chain": [],
+            "marker": "Photo"
+          },
+          "GET /n28/feed/(..)photo/1": {
+            "status": 200,
+            "chain": [],
+            "marker": "PhotoModal"
+          }
+        }
+      }
+    ]
+  }
+}

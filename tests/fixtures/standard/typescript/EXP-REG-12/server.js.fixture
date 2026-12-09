@@ -1,0 +1,6 @@
+const express = require("express");
+const app = express();
+function list(req, res) { res.send("list"); }
+function create(req, res) { res.send("create"); }
+app.route("/books").get(list).post(create);
+module.exports = app;

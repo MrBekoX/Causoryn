@@ -1,0 +1,6 @@
+export async function GET() {
+  return new Response("row:GET");
+}
+export async function post() {
+  return new Response("row:post");
+}

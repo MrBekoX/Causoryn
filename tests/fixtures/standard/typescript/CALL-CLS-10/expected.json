@@ -1,0 +1,31 @@
+{
+  "rule": "A call on a union receiver binds to one of the member declarations (the checker offers both; the language service returns every declaration).",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/everyday-types.html (Union Types); checker resolveCall on union signatures",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:4 x.run -> src/a.ts:A.run@1  [sig:src/a.ts:A.run@1] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:4",
+        "callee": "x.run",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "A.run",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

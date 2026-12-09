@@ -52,6 +52,7 @@ import { extractCallsAndRoutes } from "./extract-calls-routes.js";
 import { extractDeclarations } from "./extract-declarations.js";
 import { extractHeritageClauses } from "./extract-heritage.js";
 import { extractImports } from "./extract-imports.js";
+import { createProjectJsonReader } from "./test-collection.js";
 import {
   collectExpressRoutes,
   collectNextAppRouterRoutes,
@@ -262,6 +263,8 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
     declarationNodes: new Map<ts.ClassLikeDeclaration | ts.InterfaceDeclaration, NodeRecord>(),
     testCallbacks: new Map<ts.Node, NodeRecord>(),
     testBlockCalls: new Set<ts.CallExpression>(),
+    lazy: {},
+    readProjectJson: createProjectJsonReader(input.packageFiles, input.rootDir),
     framework: {
       detections: [],
       nodeKeys: new Set<string>(),

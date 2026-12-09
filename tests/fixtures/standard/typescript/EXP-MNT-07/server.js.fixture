@@ -1,0 +1,7 @@
+const express = require("express");
+const app = express();
+const router = express.Router();
+function list(req, res) { res.send("list"); }
+router.route("/books").get(list);
+app.use("/api", router);
+module.exports = app;

@@ -1,0 +1,35 @@
+{
+  "rule": "A class extending a class from `node_modules`/lib (here the global Error) resolves to the external declaration.",
+  "source": "ECMA-262 20.5 Error Objects; lib.es5.d.ts",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:1 AppError EXTENDS Error -> EXTERNAL(lib.es2022.error.d.ts:Error) | EXTERNAL(lib.es5.d.ts:Error) baseTypes=[Error]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 1,
+        "owner": "AppError",
+        "kw": "EXTENDS",
+        "expr": "Error",
+        "alts": [
+          {
+            "raw": "EXTERNAL(lib.es2022.error.d.ts:Error)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es5.d.ts:Error)"
+          }
+        ],
+        "base": " baseTypes=[Error]"
+      }
+    ]
+  }
+}

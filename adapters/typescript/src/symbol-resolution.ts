@@ -4,14 +4,17 @@ import type { NodeKind } from "@causoryn/domain";
 
 import {
   declarationSpan,
+  lazySlot,
   type AnalysisContext,
   type NodeRecord,
   type SourceEntry,
 } from "./analyzer-graph.js";
+import { isModuleLevelDeclaration, plannedDeclarationOf } from "./local-declarations.js";
 import {
   boundedDeclarationName,
   boundNameOf,
   canonicalPath,
+  walkPreOrder,
   extractDeclarationNameText,
   inferCjsExportNodeKind,
   unwrapParenthesizedExpression,
@@ -24,6 +27,46 @@ export function ownRelativePathOf(
 ): string | undefined {
   return context.entries.get(canonicalPath(declaration.getSourceFile().fileName))
     ?.relativePath;
+}
+
+/**
+ * A method of an anonymous class expression (a mixin returned by a function) has no class name to qualify it, so its node is
+ * keyed by the bare method name. It is a node of the graph only while that bare name is not shared by another method of an
+ * anonymous class or object literal of the same file; with two of them the key would stand for both declarations.
+ */
+function isUniqueAnonymousMember(context: AnalysisContext, declaration: ts.Node): boolean {
+  if (!ts.isMethodDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  const owner = declaration.parent;
+  if (!ts.isClassExpression(owner) || owner.name !== undefined) return false;
+  const sourceFile = declaration.getSourceFile();
+  const perFile = lazySlot(context, "anonymousMethods", () => new Map<ts.SourceFile, Map<string, number>>());
+  let counts = perFile.get(sourceFile);
+  if (counts === undefined) {
+    counts = new Map<string, number>();
+    walkPreOrder<undefined>(sourceFile, undefined, (node) => {
+      if (ts.isMethodDeclaration(node) && ts.isIdentifier(node.name) && (ts.isObjectLiteralExpression(node.parent) || (ts.isClassExpression(node.parent) && node.parent.name === undefined))) {
+        counts?.set(node.name.text, (counts.get(node.name.text) ?? 0) + 1);
+      }
+      return undefined;
+    });
+    perFile.set(sourceFile, counts);
+  }
+  return counts.get(declaration.name.text) === 1;
+}
+
+export { isModuleLevelDeclaration };
+
+/** True when `declaration` is a node of the graph: a module-level declaration, a planned local or namespace declaration (see `local-declarations.ts`), or the unique method of an anonymous class expression. */
+export function isModeledDeclaration(context: AnalysisContext, declaration: ts.Node): boolean {
+  return isModuleLevelDeclaration(declaration) || plannedDeclarationOf(context, declaration) !== undefined || isUniqueAnonymousMember(context, declaration);
+}
+
+/** The name of the owner (class, interface or class expression) of a member: the planned name of a local owner, the name of a registered class expression, else its bounded declared name. */
+export function ownerNameOf(context: AnalysisContext, owner: ts.Node): string | undefined {
+  const planned = plannedDeclarationOf(context, owner);
+  if (planned !== undefined) return planned.qualifiedName;
+  if (ts.isClassDeclaration(owner) || ts.isInterfaceDeclaration(owner)) return boundedDeclarationName(owner);
+  return resolveClassExpressionOwnerName(context, owner);
 }
 
 /** HIGH-2: Sembol veya bildirimi analiz setindeki dahili bir dosyaya aitse true döner (UnknownExternal sınıflandırmasını önler). */
@@ -76,7 +119,14 @@ function deriveNodeRecord(
   let kind: NodeKind | undefined;
   let qualifiedName: string | undefined;
 
-  if (ts.isConstructorDeclaration(declaration)) {
+  // A declaration that is neither module-level nor planned (a local value binding, a member of an object literal) has no node.
+  if (!isModeledDeclaration(context, declaration)) return undefined;
+
+  const planned = plannedDeclarationOf(context, declaration);
+  if (planned !== undefined) {
+    kind = planned.kind;
+    qualifiedName = planned.qualifiedName;
+  } else if (ts.isConstructorDeclaration(declaration)) {
     const owner = declaration.parent;
     const ownerName = ts.isClassDeclaration(owner) ? boundedDeclarationName(owner) : undefined;
     if (ownerName === undefined) return undefined;
@@ -178,16 +228,14 @@ export function resolveInternalCallableRecord(
     canonicalPath(decl.getSourceFile().fileName),
   );
   if (declEntry === undefined) return undefined;
+  if (!isModeledDeclaration(context, decl)) return undefined;
 
   if (
     (ts.isPropertySignature(decl) || ts.isPropertyDeclaration(decl)) &&
-    ts.isIdentifier(decl.name)
+    (ts.isIdentifier(decl.name) || ts.isPrivateIdentifier(decl.name))
   ) {
     const owner = decl.parent;
-    const ownerName =
-      ts.isClassDeclaration(owner) || ts.isInterfaceDeclaration(owner)
-        ? boundedDeclarationName(owner)
-        : resolveClassExpressionOwnerName(context, owner);
+    const ownerName = ownerNameOf(context, owner);
     if (ownerName !== undefined) {
       const record = context.assembler.ensureNode({
         kind: "Method",

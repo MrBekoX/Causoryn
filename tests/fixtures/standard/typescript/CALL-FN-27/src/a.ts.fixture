@@ -1,0 +1,4 @@
+export function run(): number {
+  return later();
+}
+function later(): number { return 1; }

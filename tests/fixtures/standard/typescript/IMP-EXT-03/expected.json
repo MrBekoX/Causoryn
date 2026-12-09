@@ -1,0 +1,26 @@
+{
+  "rule": "A local file named like a Node builtin (`./fs`) is a workspace file; only the bare specifier `fs` is the builtin.",
+  "source": "https://nodejs.org/api/modules.html#all-together (relative path vs core module)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.ts:1 import './fs' -> src/fs.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 1,
+        "how": "import",
+        "spec": "./fs",
+        "target": "src/fs.ts"
+      }
+    ]
+  }
+}

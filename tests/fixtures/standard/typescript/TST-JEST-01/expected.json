@@ -1,0 +1,24 @@
+{
+  "rule": "describe/it blocks in a *.test.js file are tests; the name is the ancestor titles joined with the test title.",
+  "source": "Jest 30.5.2: docs https://jestjs.io/docs/api (describe/test/it, .only, .skip, .todo, .each, .concurrent) and https://jestjs.io/docs/configuration#testmatch-arraystring (default testMatch), source packages/jest-config/build/Defaults (testMatch: ['**/__tests__/**/*.?([mc])[jt]s?(x)', '**/?(*.)+(spec|test).?([mc])[jt]s?(x)'])",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner jest",
+      "# jest 30.5.2 (node v24.23.0)",
+      "FILE src/add.test.js",
+      "TEST src/add.test.js :: add > adds numbers [passed]",
+      "TEST src/add.test.js :: add > negative > adds negatives [passed]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests",
+    "label": "runner jest",
+    "tests": [
+      "src/add.test.js :: add > adds numbers",
+      "src/add.test.js :: add > negative > adds negatives"
+    ]
+  }
+}

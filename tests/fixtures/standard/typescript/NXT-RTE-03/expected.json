@@ -1,0 +1,51 @@
+{
+  "rule": "Each exported verb (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS) is served; verbs not exported answer 405.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/route (Supported HTTP Methods)",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n03/items/route => /n03/items",
+      "PUT /n03/items -> 405",
+      "GET /n03/items -> 200 marker=GET",
+      "POST /n03/items -> 200 marker=POST",
+      "DELETE /n03/items -> 200 marker=DELETE"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n03/items",
+      "POST /n03/items",
+      "DELETE /n03/items"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "PUT /n03/items": {
+            "status": 405,
+            "chain": []
+          },
+          "GET /n03/items": {
+            "status": 200,
+            "chain": [],
+            "marker": "GET"
+          },
+          "POST /n03/items": {
+            "status": 200,
+            "chain": [],
+            "marker": "POST"
+          },
+          "DELETE /n03/items": {
+            "status": 200,
+            "chain": [],
+            "marker": "DELETE"
+          }
+        }
+      }
+    ]
+  }
+}

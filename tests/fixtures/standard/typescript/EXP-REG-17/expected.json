@@ -1,0 +1,49 @@
+{
+  "rule": "Wildcard route '/files/*': valid in Express 4; Express 5 (path-to-regexp 8) rejects a bare `*` and needs a named wildcard.",
+  "source": "Express 5.3.0 lib/application.js (app.METHOD / app.route / app.use) and router 2.x lib/index.js (Router.route, Router.use, handle) - source of the pinned version; docs https://expressjs.com/en/5x/api.html + path-to-regexp 8 (Express 5 migration guide https://expressjs.com/en/guide/migrating-5.html#path-syntax); Express 4.22.3 lib/router/index.js",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "LOAD-ERROR Missing parameter name at index 8: /files/*; visit https://git.new/pathToRegexpError for info",
+      "## express v4",
+      "# express 4.22.3 (node v24.23.0); entry server.js",
+      "USE name=query regexp=^\\/?(?=\\/|$)",
+      "USE name=expressInit regexp=^\\/?(?=\\/|$)",
+      "ROUTE GET \"/files/*\" stack=[files]",
+      "GET /files/a -> 200 chain=[server.js:3]",
+      "GET /files/x -> 200 chain=[server.js:3]"
+    ]
+  },
+  "model": "negative",
+  "check": {
+    "kind": "routes-express",
+    "served": [],
+    "versions": [
+      {
+        "label": "express v5",
+        "loadError": "Missing parameter name at index 8: /files/*; visit https://git.new/pathToRegexpError for info",
+        "probes": {}
+      },
+      {
+        "label": "express v4",
+        "probes": {
+          "GET /files/a": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "GET /files/x": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

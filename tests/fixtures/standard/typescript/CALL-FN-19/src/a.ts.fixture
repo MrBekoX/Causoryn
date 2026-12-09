@@ -1,0 +1,5 @@
+export const render = (): string => "outer";
+export function run(): string {
+  const render = (): string => "inner";
+  return render();
+}

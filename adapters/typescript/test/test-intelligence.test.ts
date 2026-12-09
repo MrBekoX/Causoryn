@@ -375,16 +375,16 @@ describe("TypeScript Test Intelligence — Test node ve TESTS kenarı üretimi",
   });
 
   it("tüm test-affinity yol kalıplarını tanır ve dinamik/boş başlıklarda Test node uydurmaz", () => {
+    // The paths a runner collects by default (Jest and Vitest: `*.test.*`, `*.spec.*`, `__tests__/`).
     const affinityPaths = [
       "src/orders.spec.ts",
-      "src/orders.tests.ts",
-      "src/OrdersTests.ts",
-      "src/OrdersTest.ts",
-      "src/OrdersSpec.tsx",
+      "src/orders.test.tsx",
       "src/__tests__/orders-suite.ts",
     ];
+    // Java-style and plural suffixes match no runner's default pattern (table rows TST-JEST-14 and TST-VIT-09).
+    const uncollectedPaths = ["src/orders.tests.ts", "src/OrdersTests.ts", "src/OrdersTest.ts", "src/OrdersSpec.tsx"];
 
-    const affinitySources: TsAdapterSourceFile[] = affinityPaths.map((testPath) => {
+    const affinitySources: TsAdapterSourceFile[] = [...affinityPaths, ...uncollectedPaths].map((testPath) => {
       const importPrefix = testPath.startsWith("src/__tests__/")
         ? `${UP}/`
         : "./";
@@ -393,7 +393,7 @@ describe("TypeScript Test Intelligence — Test node ve TESTS kenarı üretimi",
         content: [
           `import { it } from "${importPrefix}test-shim.js";`,
           `import { OrderRepository } from "${importPrefix}order-repo.js";`,
-          'const dynamicName = "computed";',
+          "let dynamicName = String(Date.now());",
           "it(dynamicName, () => { new OrderRepository(); });",
           'it("", () => { new OrderRepository(); });',
           'it("   ", () => { new OrderRepository(); });',
@@ -409,6 +409,7 @@ describe("TypeScript Test Intelligence — Test node ve TESTS kenarı üretimi",
     const result = analyzeTypeScriptProgram({
       workspaceId: WORKSPACE_ID,
       rootDir: REPO_ROOT,
+      packageFiles: [], // no runner evidence from the machine running the test
       sources: [
         { relativePath: "src/test-shim.ts", content: RUNNER_SHIM_TS },
         { relativePath: "src/order-repo.ts", content: ORDER_REPO_TS },
@@ -419,6 +420,9 @@ describe("TypeScript Test Intelligence — Test node ve TESTS kenarı üretimi",
     const saveMethod = findNode(result, "Method", "OrderRepository.save", "src/order-repo.ts");
     const allTestNodes = result.nodes.filter((n) => n.kind === "Test");
     expect(allTestNodes).toHaveLength(affinityPaths.length);
+    for (const testPath of uncollectedPaths) {
+      expect(allTestNodes.some((node) => node.relativePath === testPath)).toBe(false);
+    }
 
     for (const testPath of affinityPaths) {
       const testNode = findNode(result, "Test", `saves order in ${testPath}`, testPath);

@@ -1,0 +1,34 @@
+{
+  "rule": "`class B extends A` (same file) is an INHERITS edge B -> A.",
+  "source": "ECMA-262 15.7 ClassHeritage; TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (extends Clauses)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:2 B EXTENDS A -> src/a.ts:A@1 baseTypes=[A]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 2,
+        "owner": "B",
+        "kw": "EXTENDS",
+        "expr": "A",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "A",
+            "line": 1
+          }
+        ],
+        "base": " baseTypes=[A]"
+      }
+    ]
+  }
+}

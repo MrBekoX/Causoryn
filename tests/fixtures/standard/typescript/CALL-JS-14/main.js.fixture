@@ -1,0 +1,11 @@
+class Svc {
+  tick() { return 1; }
+  start() {
+    const f = this.tick.bind(this);
+    return f();
+  }
+}
+function main() {
+  return new Svc().start();
+}
+main();

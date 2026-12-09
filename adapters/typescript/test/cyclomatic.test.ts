@@ -195,6 +195,8 @@ const GOLDEN_TEST_TS = [
   "    check(2);",
   "  }",
   "}",
+  // the helper registers its test only when it is called (table row TST-JEST-13)
+  "registerLater(true);",
   "",
 ].join("\n");
 
@@ -521,16 +523,20 @@ describe("cyclomatic complexity (a node with several bodies)", { timeout: 120_00
     ]),
   );
 
-  it("takes the max for same-named local functions of different functions (not the sum)", () => {
-    // helper of `first`: 1 + 1 = 2; helper of `second`: 1 + 2 = 3; the shared node is 3, not 1 + 3 = 4.
-    expect(table["Function src/several.ts::helper"]).toBe(3);
+  it("gives same-named function-local functions of different functions a node each, keyed by the scope chain", () => {
+    // helper of `first`: 1 + 1 = 2; helper of `second`: 1 + 2 = 3; the enclosing functions keep their own branches only.
+    expect(table["Function src/several.ts::first.helper"]).toBe(2);
+    expect(table["Function src/several.ts::second.helper"]).toBe(3);
+    expect(table["Function src/several.ts::helper"]).toBeUndefined();
     expect(table["Function src/several.ts::first"]).toBe(1);
     expect(table["Function src/several.ts::second"]).toBe(1);
   });
 
-  it("takes the max for same-named local classes of different functions", () => {
+  it("gives same-named function-local classes of different functions a node each", () => {
     // Local.run of makeA: 1 + 1 = 2; Local.run of makeB: 1 + 2 = 3 (&& and ?:).
-    expect(table["Method src/several.ts::Local.run"]).toBe(3);
+    expect(table["Method src/several.ts::makeA.Local.run"]).toBe(2);
+    expect(table["Method src/several.ts::makeB.Local.run"]).toBe(3);
+    expect(table["Method src/several.ts::Local.run"]).toBeUndefined();
   });
 
   it("takes the max for same-named methods of different object literals in one scope", () => {

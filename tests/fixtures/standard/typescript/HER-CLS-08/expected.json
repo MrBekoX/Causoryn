@@ -1,0 +1,35 @@
+{
+  "rule": "`extends makeBase()` (a factory call returning a class): the base is whatever class the call returns; the checker resolves it by type.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (extends Clauses); ECMA-262 15.7 ClassHeritage: LeftHandSideExpression",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:3 makeBase -> src/a.ts:makeBase@2  [sig:src/a.ts:makeBase@2] scope=top",
+      "HERIT src/a.ts:3 B EXTENDS makeBase() -> src/a.ts:Real@1 baseTypes=[Real]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 3,
+        "owner": "B",
+        "kw": "EXTENDS",
+        "expr": "makeBase()",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Real",
+            "line": 1
+          }
+        ],
+        "base": " baseTypes=[Real]"
+      }
+    ]
+  }
+}

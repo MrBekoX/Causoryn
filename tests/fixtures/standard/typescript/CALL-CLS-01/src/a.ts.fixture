@@ -1,0 +1,4 @@
+export class Svc { run(): number { return 1; } }
+export function use(s: Svc): number {
+  return s.run();
+}

@@ -136,6 +136,12 @@ export type {
   WorkspaceSummaryMeta,
 } from "./ports/graph-repository.js";
 export { CONTRACT_SPEC_EXTENSIONS, isContractSpecPath } from "./ports/contract-indexing.js";
+export {
+  MAX_CARRIED_ROUTES_PER_FILE,
+  MAX_CARRIED_ROUTE_CHARS,
+  UNPROVEN_ROUTES_ATTRIBUTE,
+} from "./ports/contract-registrations.js";
+export type { UnprovenRouteSite } from "./ports/contract-registrations.js";
 export type {
   ContractIndexInput,
   ContractIndexLimits,

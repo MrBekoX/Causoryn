@@ -1,0 +1,5 @@
+const express = require("express");
+const app = express();
+function home(req, res) { res.send("home"); }
+app.get(["/", "/home"], home);
+module.exports = app;

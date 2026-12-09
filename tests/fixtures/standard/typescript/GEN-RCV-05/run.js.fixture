@@ -1,0 +1,1 @@
+console.log("a one-argument get('/users') registers no route");

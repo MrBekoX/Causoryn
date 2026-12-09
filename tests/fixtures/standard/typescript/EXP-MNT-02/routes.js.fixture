@@ -1,0 +1,5 @@
+const express = require("express");
+const router = express.Router();
+function getUsers(req, res) { res.send("getUsers"); }
+router.get("/users", getUsers);
+module.exports = router;

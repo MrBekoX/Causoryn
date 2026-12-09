@@ -1,0 +1,70 @@
+{
+  "rule": "A renamed import (`import { a as b }`) binds the call to the exported declaration a, not to a local name b.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/modules.html (Import renaming / export { x as y })",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/main.ts:3 fmt -> src/util.ts:format@1  [sig:src/util.ts:format@1] scope=fn",
+      "CALL src/util.ts:1 String -> EXTERNAL(lib.es2015.core.d.ts:String) | EXTERNAL(lib.es2015.iterable.d.ts:String) | EXTERNAL(lib.es2015.symbol.wellknown.d.ts:String) | EXTERNAL(lib.es2017.string.d.ts:String) | EXTERNAL(lib.es2019.string.d.ts:String) | EXTERNAL(lib.es2020.string.d.ts:String) | EXTERNAL(lib.es2021.string.d.ts:String) | EXTERNAL(lib.es2022.string.d.ts:String) | EXTERNAL(lib.es5.d.ts:String) | EXTERNAL(lib.es5.d.ts:__call)  [sig:EXTERNAL(lib.es5.d.ts)] scope=fn",
+      "IMPORT src/main.ts:1 import './util' -> src/util.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/main.ts:3",
+        "callee": "fmt",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/util.ts",
+            "qname": "format",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "key": "src/util.ts:1",
+        "callee": "String",
+        "scope": "fn",
+        "alts": [
+          {
+            "raw": "EXTERNAL(lib.es2015.core.d.ts:String)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es2015.iterable.d.ts:String)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es2015.symbol.wellknown.d.ts:String)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es2017.string.d.ts:String)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es2019.string.d.ts:String)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es2020.string.d.ts:String)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es2021.string.d.ts:String)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es2022.string.d.ts:String)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es5.d.ts:String)"
+          },
+          {
+            "raw": "EXTERNAL(lib.es5.d.ts:__call)"
+          }
+        ]
+      }
+    ]
+  }
+}

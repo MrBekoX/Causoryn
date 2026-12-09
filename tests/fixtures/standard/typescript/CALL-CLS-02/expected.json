@@ -1,0 +1,44 @@
+{
+  "rule": "A method call through an inferred type (const s = new Svc()) binds like a declared type.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/everyday-types.html (Type Inference)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "NEW  src/a.ts:3 Svc -> src/a.ts:Svc@1  [sig:-] scope=fn",
+      "CALL src/a.ts:4 s.run -> src/a.ts:Svc.run@1  [sig:src/a.ts:Svc.run@1] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:3",
+        "callee": "Svc",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Svc",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:4",
+        "callee": "s.run",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Svc.run",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,6 @@
+const express = require("express");
+const app = express();
+const validate = (field) => (req, res, next) => next();
+function getItem(req, res) { res.send("getItem"); }
+app.get("/items/:id", validate("id"), getItem);
+module.exports = app;

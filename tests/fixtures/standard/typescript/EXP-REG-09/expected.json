@@ -1,0 +1,34 @@
+{
+  "rule": "A route path given as a template literal without substitution is registered at that string.",
+  "source": "Express 5.3.0 lib/application.js (app.METHOD / app.route / app.use) and router 2.x lib/index.js (Router.route, Router.use, handle) - source of the pinned version; docs https://expressjs.com/en/5x/api.html app.get(path, ...)",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "ROUTE GET \"/users\" stack=[getUsers]",
+      "GET /users -> 200 chain=[server.js:3]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-express",
+    "served": [
+      "GET /users"
+    ],
+    "versions": [
+      {
+        "label": "express v5",
+        "probes": {
+          "GET /users": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "rule": "A custom `testMatch` in jest.config.js decides which files are tests (here *.check.js).",
+  "source": "Jest 30.5.2: docs https://jestjs.io/docs/api (describe/test/it, .only, .skip, .todo, .each, .concurrent) and https://jestjs.io/docs/configuration#testmatch-arraystring (default testMatch), source packages/jest-config/build/Defaults (testMatch: ['**/__tests__/**/*.?([mc])[jt]s?(x)', '**/?(*.)+(spec|test).?([mc])[jt]s?(x)']) (testMatch option)",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner jest",
+      "# jest 30.5.2 (node v24.23.0)",
+      "FILE src/a.check.js",
+      "TEST src/a.check.js :: custom > is collected through testMatch [passed]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests",
+    "label": "runner jest",
+    "tests": [
+      "src/a.check.js :: custom > is collected through testMatch"
+    ]
+  }
+}

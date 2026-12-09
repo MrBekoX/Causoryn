@@ -1,0 +1,11 @@
+const { add } = require("./add");
+describe("add", () => {
+  it("adds numbers", () => {
+    expect(add(1, 2)).toBe(3);
+  });
+  describe("negative", () => {
+    test("adds negatives", () => {
+      expect(add(-1, -2)).toBe(-3);
+    });
+  });
+});

@@ -1,0 +1,32 @@
+{
+  "rule": "`interface J extends Omit<I, 'a'>` extends the lib mapped type; the declaration it comes from is lib.es5.d.ts (external), not I.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/objects.html (Extending Types); lib.es5.d.ts Omit",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:2 J EXTENDS Omit -> EXTERNAL(lib.es5.d.ts:Omit)"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 2,
+        "owner": "J",
+        "kw": "EXTENDS",
+        "expr": "Omit",
+        "alts": [
+          {
+            "raw": "EXTERNAL(lib.es5.d.ts:Omit)"
+          }
+        ],
+        "base": ""
+      }
+    ]
+  }
+}

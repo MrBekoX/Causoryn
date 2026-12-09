@@ -1,0 +1,8 @@
+describe("suite", () => {
+  it.only("focused", () => {});
+  it.skip("skipped", () => {});
+  test.skip("skipped test", () => {});
+});
+describe.skip("skipped suite", () => {
+  it("inside", () => {});
+});

@@ -1,0 +1,4 @@
+export function greet(this: { name: string }): string { return this.name; }
+export function run(): string {
+  return greet.call({ name: "x" });
+}

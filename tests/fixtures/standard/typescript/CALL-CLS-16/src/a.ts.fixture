@@ -1,0 +1,7 @@
+export function Log(): (target: unknown, ctx: ClassMethodDecoratorContext) => void {
+  return () => {};
+}
+export class Svc {
+  @Log()
+  run(): number { return 1; }
+}

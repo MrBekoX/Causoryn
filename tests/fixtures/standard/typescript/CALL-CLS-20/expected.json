@@ -1,0 +1,46 @@
+{
+  "rule": "A mixin-produced method (class returned by a function) is a declaration of the anonymous class inside the mixin function.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/../mixins.html (Mixins)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:8 Stamped -> src/a.ts:Stamped@3  [sig:src/a.ts:Stamped@3] scope=top",
+      "CALL src/a.ts:10 u.stamp -> src/a.ts:Stamped.stamp@5  [sig:src/a.ts:Stamped.stamp@5] scope=fn",
+      "HERIT src/a.ts:4 <anon> EXTENDS Base -> UNRESOLVED baseTypes=[]",
+      "HERIT src/a.ts:8 User EXTENDS Stamped(Entity) -> UNRESOLVED baseTypes=[Stamped<typeof Entity>.(Anonymous class) & Entity]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:8",
+        "callee": "Stamped",
+        "scope": "top",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Stamped",
+            "line": 3
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:10",
+        "callee": "u.stamp",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Stamped.stamp",
+            "line": 5
+          }
+        ]
+      }
+    ]
+  }
+}

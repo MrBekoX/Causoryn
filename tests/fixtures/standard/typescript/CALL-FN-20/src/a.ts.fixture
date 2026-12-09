@@ -1,0 +1,7 @@
+export class Util {
+  static fmt(x: number): string { return String(x); }
+  fmt(x: number): string { return "i" + x; }
+}
+export function run(u: Util): string {
+  return Util.fmt(1) + u.fmt(2);
+}

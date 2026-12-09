@@ -1,0 +1,4 @@
+export function tag(strings: TemplateStringsArray): string { return strings.join(""); }
+export function run(): string {
+  return tag`hello`;
+}

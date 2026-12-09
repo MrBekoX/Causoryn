@@ -1,0 +1,29 @@
+{
+  "rule": "A tagged template (tag`x`) calls the tag function (no call expression syntax).",
+  "source": "ECMA-262 13.3.11 Tagged Templates; TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/functions.html (Function calls)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:1 strings.join -> EXTERNAL(lib.es5.d.ts:join)  [sig:EXTERNAL(lib.es5.d.ts)] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:1",
+        "callee": "strings.join",
+        "scope": "fn",
+        "alts": [
+          {
+            "raw": "EXTERNAL(lib.es5.d.ts:join)"
+          }
+        ]
+      }
+    ]
+  }
+}

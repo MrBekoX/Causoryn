@@ -1,0 +1,40 @@
+{
+  "rule": "Router({ mergeParams: true }) mounted at '/users/:userId/posts': router.get('/') answers GET /users/1/posts.",
+  "source": "router 2.x lib/index.js (mergeParams option); docs https://expressjs.com/en/5x/api.html#express.router",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "USE name=router ",
+      "  ROUTE GET \"/\" stack=[listPosts]",
+      "GET / -> 404 chain=[]",
+      "GET /users/1/posts -> 200 chain=[server.js:4]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-express",
+    "served": [
+      "GET /users/1/posts"
+    ],
+    "versions": [
+      {
+        "label": "express v5",
+        "probes": {
+          "GET /": {
+            "status": 404,
+            "chain": []
+          },
+          "GET /users/1/posts": {
+            "status": 200,
+            "chain": [
+              "server.js:4"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+const express = require("express");
+const app = express();
+const users = express.Router();
+const orders = express.Router();
+function listUsers(req, res) { res.send("listUsers"); }
+function listOrders(req, res) { res.send("listOrders"); }
+users.get("/", listUsers);
+orders.get("/", listOrders);
+app.use("/users", users);
+app.use("/orders", orders);
+module.exports = app;

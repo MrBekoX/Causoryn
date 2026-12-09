@@ -1,0 +1,6 @@
+export class Svc { run(): number { return 1; } }
+export function use(a?: Svc, b?: Svc): number {
+  const x = a?.run();
+  const y = b!.run();
+  return (x ?? 0) + y;
+}

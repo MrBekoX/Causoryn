@@ -1,0 +1,6 @@
+const { add } = require("./add");
+describe.skip("add suite", () => {
+  it("adds", () => {
+    expect(add(1, 2)).toBe(3);
+  });
+});

@@ -1,0 +1,8 @@
+class Base { step() { return 1; } }
+class Derived extends Base {
+  step() { return super.step() + 1; }
+}
+function main() {
+  return new Derived().step();
+}
+main();

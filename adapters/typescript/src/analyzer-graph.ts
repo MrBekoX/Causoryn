@@ -9,6 +9,10 @@ import {
   type SnapshotEdgeInput,
   type SnapshotEvidenceInput,
   type SnapshotNodeInput,
+  type UnprovenRouteSite,
+  MAX_CARRIED_ROUTES_PER_FILE,
+  MAX_CARRIED_ROUTE_CHARS,
+  UNPROVEN_ROUTES_ATTRIBUTE,
 } from "@causoryn/domain";
 
 import {
@@ -49,9 +53,9 @@ export interface EdgeRecord {
   readonly kind: SnapshotEdgeInput["kind"];
   readonly from: NodeRecord;
   readonly to: NodeRecord;
-  readonly resolution: Resolution;
+  resolution: Resolution;
   readonly evidence: Map<string, SnapshotEvidenceInput>;
-  readonly ambiguity?: {
+  ambiguity?: {
     readonly candidates: readonly string[];
     readonly reason: string;
   };
@@ -76,6 +80,15 @@ export interface FrameworkCollection {
 }
 
 /** Analiz bağlamı: tüm geçiş fazları buradan paylaşır (modül-global yok). */
+/** The value a phase keeps in `context.lazy[key]`: created by `create` on first use, the same value afterwards. Only the phase that owns `key` reads or writes it, so `T` is that phase's own type. */
+export function lazySlot<T>(context: { readonly lazy: Record<string, unknown> }, key: string, create: () => T): T {
+  const existing = context.lazy[key];
+  if (existing !== undefined) return existing as T;
+  const created = create();
+  context.lazy[key] = created;
+  return created;
+}
+
 export interface AnalysisContext {
   readonly workspaceId: string;
   readonly compilerOptions: ts.CompilerOptions;
@@ -91,6 +104,10 @@ export interface AnalysisContext {
   readonly testCallbacks: Map<ts.Node, NodeRecord>;
   /** BDD sarmalayıcı çağrıları (`describe`/`it`/`test`); sahte CALLS kenarı üretmez. */
   readonly testBlockCalls: Set<ts.CallExpression>;
+  /** Analyses that are computed once, on first use, over the whole analysis set; each phase owns one key (see {@link lazySlot}). */
+  readonly lazy: Record<string, unknown>;
+  /** Read-only JSON reader for the runner decision of test files (package.json, .mocharc.json, jest.config.json). */
+  readonly readProjectJson: (relativePath: string) => string | undefined;
   readonly framework: FrameworkCollection;
 }
 
@@ -222,6 +239,21 @@ export class GraphAssembler {
     return withLocation(record, input.location);
   }
 
+  /**
+   * Keeps a route registration the worker could not claim as a route of the project (no Endpoint node) as data on the
+   * File node of its file, attribute `unprovenRoutes`; the contract layer reads it (see `carriedRegistrationsOf`).
+   * Bounded: a route over `MAX_CARRIED_ROUTE_CHARS` is not kept, and a file keeps at most `MAX_CARRIED_ROUTES_PER_FILE`
+   * sites (the first ones in source order). Returns false when the site was not kept.
+   */
+  addUnprovenRoute(file: NodeRecord, site: UnprovenRouteSite): boolean {
+    if (site.path.length > MAX_CARRIED_ROUTE_CHARS) return false;
+    const current = file.node.attributes?.[UNPROVEN_ROUTES_ATTRIBUTE];
+    const sites = Array.isArray(current) ? (current as readonly UnprovenRouteSite[]) : [];
+    if (sites.length >= MAX_CARRIED_ROUTES_PER_FILE) return false;
+    file.node = { ...file.node, attributes: { ...file.node.attributes, [UNPROVEN_ROUTES_ATTRIBUTE]: [...sites, site] } };
+    return true;
+  }
+
   /** Kenarı ekler; aynı (kind, from, to) kenarı kanıtlarıyla birleştirir. */
   addEdge(input: {
     kind: EdgeRecord["kind"];
@@ -243,6 +275,10 @@ export class GraphAssembler {
         ...(input.ambiguity === undefined ? {} : { ambiguity: input.ambiguity }),
       };
       this.edges.set(key, record);
+    } else if (record.resolution === "heuristic" && input.resolution === "verified") {
+      // One proven site makes the edge proven: a heuristic edge is upgraded by a verified registration of the same (kind, from, to).
+      record.resolution = "verified";
+      delete record.ambiguity;
     }
     const id = this.evidenceIdOf(input.evidence);
     record.evidence.set(id, input.evidence);

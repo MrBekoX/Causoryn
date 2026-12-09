@@ -1,0 +1,36 @@
+{
+  "rule": "`new C()` instantiates the class C (target is the class declaration).",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (Constructors)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "NEW  src/a.ts:5 Svc -> src/a.ts:Svc.constructor@2 | src/a.ts:Svc@1  [sig:-] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:5",
+        "callee": "Svc",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Svc.constructor",
+            "line": 2
+          },
+          {
+            "path": "src/a.ts",
+            "qname": "Svc",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

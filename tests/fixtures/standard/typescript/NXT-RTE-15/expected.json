@@ -1,0 +1,32 @@
+{
+  "rule": "route.js (JavaScript) is a route handler like route.ts.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/route",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n15/hello/route => /n15/hello",
+      "GET /n15/hello -> 200 marker=GET"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n15/hello"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n15/hello": {
+            "status": 200,
+            "chain": [],
+            "marker": "GET"
+          }
+        }
+      }
+    ]
+  }
+}

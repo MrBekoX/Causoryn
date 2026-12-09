@@ -1,0 +1,34 @@
+{
+  "rule": "A node builtin (`node:fs`) and a bare builtin (`fs`) are external modules, not workspace files.",
+  "source": "https://nodejs.org/api/modules.html#built-in-modules",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.ts:1 import 'node:fs' -> UNRESOLVED",
+      "IMPORT src/a.ts:2 import 'path' -> UNRESOLVED"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 1,
+        "how": "import",
+        "spec": "node:fs",
+        "target": "UNRESOLVED"
+      },
+      {
+        "path": "src/a.ts",
+        "line": 2,
+        "how": "import",
+        "spec": "path",
+        "target": "UNRESOLVED"
+      }
+    ]
+  }
+}

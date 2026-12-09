@@ -1,0 +1,39 @@
+{
+  "rule": "A class that extends a class merged with an interface of the same name inherits from the (merged) class.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/declaration-merging.html (Merging Interfaces)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:3 B EXTENDS Base -> src/a.ts:Base@1 | src/a.ts:Base@2 baseTypes=[Base]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 3,
+        "owner": "B",
+        "kw": "EXTENDS",
+        "expr": "Base",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Base",
+            "line": 1
+          },
+          {
+            "path": "src/a.ts",
+            "qname": "Base",
+            "line": 2
+          }
+        ],
+        "base": " baseTypes=[Base]"
+      }
+    ]
+  }
+}

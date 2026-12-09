@@ -2,9 +2,13 @@ import { endpointAnchorsOf, type ServiceAnchor } from "@causoryn/contracts";
 import { nodeIdentityRelativePath, type GraphNode, type NodeRef, type SnapshotGraph } from "@causoryn/domain";
 import {
   ATTACH_POINT_NODE_KINDS,
+  UNPROVEN_ROUTES_ATTRIBUTE,
+  carriedRegistrationsOf,
   registrationsOf,
   symbolKey,
+  type ContractIndexEndpoint,
   type ContractIndexSymbol,
+  type ContractRouteCarrierFile,
   type ContractRouteEndpoint,
   type ContractRouteLink,
   type ContractRouteSpan,
@@ -85,7 +89,15 @@ export function snapshotEndpointAnchors(
 ): SnapshotEndpointAnchors {
   // Pass 1 over the nodes: the registrations. No Endpoint node, nothing else to read.
   const endpoints: ContractRouteEndpoint[] = [];
+  const carrierFiles: ContractRouteCarrierFile[] = [];
   for (const node of snapshot.nodes) {
+    if (node.kind === "File") {
+      const relativePath = nodeIdentityRelativePath(node);
+      if (relativePath !== undefined && node.attributes[UNPROVEN_ROUTES_ATTRIBUTE] !== undefined) {
+        carrierFiles.push({ relativePath, attributes: node.attributes });
+      }
+      continue;
+    }
     if (node.kind !== "Endpoint") continue;
     endpoints.push({
       id: node.id,
@@ -94,7 +106,9 @@ export function snapshotEndpointAnchors(
       ...(node.location === undefined ? {} : { location: spanOf(node.location) }),
     });
   }
-  if (endpoints.length === 0) return NONE;
+  // Sites an adapter kept as data on a File node (a registration it could not claim as a route): unproven by definition.
+  const carried: ContractIndexEndpoint[] = carriedRegistrationsOf(carrierFiles, () => true);
+  if (endpoints.length === 0 && carried.length === 0) return NONE;
 
   // The ROUTES_TO edges of those endpoints, and the ids they reference.
   const endpointIds = new Set(endpoints.map((endpoint) => endpoint.id));
@@ -118,6 +132,7 @@ export function snapshotEndpointAnchors(
   const siteFiles = new Set<string>();
   for (const endpoint of endpoints) if (endpoint.location !== undefined) siteFiles.add(endpoint.location.relativePath);
   for (const span of spanByEvidenceId.values()) siteFiles.add(span.relativePath);
+  for (const registration of carried) siteFiles.add(registration.span.relativePath);
 
   // Pass 2 over the nodes: handler targets, and the symbols of the registration files.
   const targetById = new Map<string, GraphNode>();
@@ -156,7 +171,7 @@ export function snapshotEndpointAnchors(
     };
   });
 
-  const found = endpointAnchorsOf(registrationsOf(endpoints, links, () => true), symbols, sourcePaths, scanned, budget);
+  const found = endpointAnchorsOf([...registrationsOf(endpoints, links, () => true), ...carried], symbols, sourcePaths, scanned, budget);
   // Every attach point of an anchor comes from `symbols`, so the lookup cannot miss; a miss is a bug, not a case.
   const display = (anchor: ServiceAnchor): ServiceAnchor => {
     const shown = displayByKey.get(anchor.symbol);

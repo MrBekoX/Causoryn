@@ -1,0 +1,2 @@
+const { test: check } = require("node:test");
+check("aliased", () => {});

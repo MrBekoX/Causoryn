@@ -1,0 +1,26 @@
+{
+  "rule": "`.mjs`/`.cjs` specifiers map to `.mts`/`.cts` sources.",
+  "source": "TypeScript 5.9.3 src/compiler/moduleNameResolver.ts (ts.resolveModuleName); https://www.typescriptlang.org/docs/handbook/modules/reference.html (File extension substitution (.mjs -> .mts))",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/b.mts:1 import './a.mjs' -> src/a.mts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/b.mts",
+        "line": 1,
+        "how": "import",
+        "spec": "./a.mjs",
+        "target": "src/a.mts"
+      }
+    ]
+  }
+}

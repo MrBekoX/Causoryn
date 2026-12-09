@@ -1,0 +1,44 @@
+{
+  "rule": "Two object-literal methods with the same name in one file are two declarations; each call binds to its own receiver's method.",
+  "source": "ECMA-262 13.2.5 Object Initializer; TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/objects.html (Object types)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:4 users.init -> src/a.ts:users.init@1  [sig:src/a.ts:users.init@1] scope=fn",
+      "CALL src/a.ts:4 orders.init -> src/a.ts:orders.init@2  [sig:src/a.ts:orders.init@2] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:4",
+        "callee": "users.init",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "users.init",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:4",
+        "callee": "orders.init",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "orders.init",
+            "line": 2
+          }
+        ]
+      }
+    ]
+  }
+}

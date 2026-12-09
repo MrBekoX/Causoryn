@@ -1,0 +1,2 @@
+import { util } from "@acme/lib/util";
+export const a = util;

@@ -1,0 +1,6 @@
+export class Widget { render(): string { return "top"; } }
+export function make(): string {
+  class Widget { render(): string { return "local"; } }
+  const w = new Widget();
+  return w.render();
+}

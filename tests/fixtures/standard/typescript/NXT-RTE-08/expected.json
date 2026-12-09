@@ -1,0 +1,37 @@
+{
+  "rule": "A private folder (_name) opts the folder and its subfolders out of routing.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/colocation (Private Folders: '_folderName')",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n08/ok/route => /n08/ok",
+      "GET /n08/_internal -> 404",
+      "GET /n08/ok -> 200 marker=GET"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n08/ok"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n08/_internal": {
+            "status": 404,
+            "chain": []
+          },
+          "GET /n08/ok": {
+            "status": 200,
+            "chain": [],
+            "marker": "GET"
+          }
+        }
+      }
+    ]
+  }
+}

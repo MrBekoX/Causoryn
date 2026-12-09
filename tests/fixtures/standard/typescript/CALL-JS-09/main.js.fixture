@@ -1,0 +1,7 @@
+function onA() { return 1; }
+function onB() { return 2; }
+const handlers = { a: onA, b: onB };
+function main(name) {
+  return handlers[name]();
+}
+main("b");

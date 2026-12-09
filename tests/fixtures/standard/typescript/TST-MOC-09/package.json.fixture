@@ -1,0 +1,7 @@
+{
+  "name": "standard-row",
+  "private": true,
+  "scripts": {
+    "test": "mocha"
+  }
+}

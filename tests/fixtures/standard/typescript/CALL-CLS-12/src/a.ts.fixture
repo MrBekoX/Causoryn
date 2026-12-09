@@ -1,0 +1,6 @@
+export class Svc {
+  #secret(): number { return 1; }
+  run(): number {
+    return this.#secret();
+  }
+}

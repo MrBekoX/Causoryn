@@ -1,0 +1,5 @@
+async function main() {
+  const m = await import("./b.mjs");
+  return m.f();
+}
+await main();

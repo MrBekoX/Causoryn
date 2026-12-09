@@ -1,0 +1,4 @@
+export const double = (x: number): number => x * 2;
+export function run(): number {
+  return double(2);
+}

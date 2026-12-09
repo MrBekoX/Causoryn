@@ -1,0 +1,26 @@
+{
+  "rule": "`import x = require('./x')` (TypeScript CommonJS import) depends on x.",
+  "source": "TypeScript 5.9.3 src/compiler/moduleNameResolver.ts (ts.resolveModuleName); https://www.typescriptlang.org/docs/handbook/modules/reference.html (import = require)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.ts:1 import=require './x' -> src/x.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 1,
+        "how": "import=require",
+        "spec": "./x",
+        "target": "src/x.ts"
+      }
+    ]
+  }
+}

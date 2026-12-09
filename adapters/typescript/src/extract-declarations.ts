@@ -11,13 +11,12 @@ import {
 } from "./analyzer-graph.js";
 import {
   boundName,
-  ChosenChildren,
   isStaticRequireCall,
   matchCjsExportAssignment,
-  toPosix,
   unwrapParenthesizedExpression,
-  walkPreOrder,
 } from "./analyzer-primitives.js";
+import { extractTestDefinitions } from "./extract-tests.js";
+import { localPlanOf } from "./local-declarations.js";
 
 /* ------------------------------------------------------------------ */
 /* Faz 1: CONTAINS + symbol registry                                   */
@@ -104,190 +103,6 @@ function extractCjsExportStatement(
   );
 }
 
-const TEST_AFFINITY_MARKERS: readonly string[] = [".test", ".spec", ".tests"];
-const TEST_AFFINITY_SUFFIXES: readonly string[] = ["Tests", "Test", "Spec"];
-const BDD_MODIFIERS: ReadonlySet<string> = new Set(["only", "skip"]);
-
-/**
- * Test-affinity TypeScript dosyası denetimi (preflight testAffinityBase +
- * `__tests__` dizin segmenti uyumu). Üretim dosyalarındaki `test(...)` /
- * `it(...)` çağrıları bu kapı sayesinde test bloğu olarak yorumlanmaz.
- */
-function isTestAffinityTypeScriptFile(relativePath: string): boolean {
-  const segments = toPosix(relativePath).split("/");
-  if (segments.includes("node_modules")) return false;
-  const basename = segments[segments.length - 1] ?? "";
-  if (
-    basename.endsWith(".d.ts") ||
-    basename.endsWith(".d.mts") ||
-    basename.endsWith(".d.cts")
-  ) {
-    return false;
-  }
-  let stem: string | undefined;
-  for (const ext of [".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs"]) {
-    if (basename.length > ext.length && basename.endsWith(ext)) {
-      stem = basename.slice(0, basename.length - ext.length);
-      break;
-    }
-  }
-  if (stem === undefined) return false;
-  if (segments.slice(0, -1).includes("__tests__")) return true;
-  for (const marker of TEST_AFFINITY_MARKERS) {
-    if (stem.length > marker.length && stem.endsWith(marker)) return true;
-  }
-  for (const suffix of TEST_AFFINITY_SUFFIXES) {
-    if (stem.length > suffix.length && stem.endsWith(suffix)) return true;
-  }
-  return false;
-}
-
-interface BddBlockMatch {
-  readonly title: string;
-  readonly callback: ts.ArrowFunction | ts.FunctionExpression;
-}
-
-function extractStaticNonEmptyTitle(
-  arg: ts.Expression | undefined,
-): string | undefined {
-  if (arg === undefined) return undefined;
-  if (!ts.isStringLiteral(arg) && !ts.isNoSubstitutionTemplateLiteral(arg)) {
-    return undefined;
-  }
-  if (arg.text.trim().length === 0) return undefined;
-  return arg.text;
-}
-
-function findLastCallbackArgument(
-  args: readonly ts.Expression[],
-): ts.ArrowFunction | ts.FunctionExpression | undefined {
-  for (let index = args.length - 1; index >= 1; index -= 1) {
-    const candidate = args[index];
-    if (
-      candidate !== undefined &&
-      (ts.isArrowFunction(candidate) || ts.isFunctionExpression(candidate))
-    ) {
-      return candidate;
-    }
-  }
-  return undefined;
-}
-
-function isSuiteCallee(callee: ts.Expression): boolean {
-  if (ts.isIdentifier(callee)) return callee.text === "describe";
-  if (
-    ts.isPropertyAccessExpression(callee) &&
-    ts.isIdentifier(callee.expression) &&
-    callee.expression.text === "describe"
-  ) {
-    return BDD_MODIFIERS.has(callee.name.text);
-  }
-  return false;
-}
-
-function isTestCallee(callee: ts.Expression): boolean {
-  if (ts.isIdentifier(callee)) {
-    return callee.text === "it" || callee.text === "test";
-  }
-  if (
-    ts.isPropertyAccessExpression(callee) &&
-    ts.isIdentifier(callee.expression) &&
-    (callee.expression.text === "it" || callee.expression.text === "test")
-  ) {
-    return BDD_MODIFIERS.has(callee.name.text);
-  }
-  return false;
-}
-
-function matchSuiteCall(call: ts.CallExpression): BddBlockMatch | undefined {
-  if (!isSuiteCallee(call.expression) || call.arguments.length < 2) {
-    return undefined;
-  }
-  const title = extractStaticNonEmptyTitle(call.arguments[0]);
-  if (title === undefined) return undefined;
-  const callback = findLastCallbackArgument(call.arguments);
-  if (callback === undefined) return undefined;
-  return { title, callback };
-}
-
-function matchTestCall(call: ts.CallExpression): BddBlockMatch | undefined {
-  if (!isTestCallee(call.expression) || call.arguments.length < 2) {
-    return undefined;
-  }
-  const title = extractStaticNonEmptyTitle(call.arguments[0]);
-  if (title === undefined) return undefined;
-  const callback = findLastCallbackArgument(call.arguments);
-  if (callback === undefined) return undefined;
-  return { title, callback };
-}
-
-function extractTestDefinitions(
-  context: AnalysisContext,
-  entry: SourceEntry,
-  sourceFile: ts.SourceFile,
-  fileNode: NodeRecord,
-  addContains: (
-    from: NodeRecord,
-    to: NodeRecord,
-    node: ts.Node,
-    rationale: string,
-  ) => void,
-): void {
-  const { assembler, testCallbacks, testBlockCalls } = context;
-
-  // One bounded "outer > inner" suite path: every test copies it into its name.
-  const testPath = (suitePath: string | undefined, title: string): string => boundName(suitePath === undefined ? title : `${suitePath} > ${title}`);
-  // A suite or test call descends into its callee, then into its arguments with
-  // the callback replaced by its body (which gets `bodyPath`); nothing else.
-  const callChildren = (
-    call: ts.CallExpression,
-    match: BddBlockMatch,
-    suitePath: string | undefined,
-    bodyPath: string | undefined,
-  ): ChosenChildren<string | undefined> =>
-    new ChosenChildren<string | undefined>([
-      [call.expression, suitePath],
-      ...call.arguments.map((arg): readonly [ts.Node, string | undefined] =>
-        arg === match.callback ? [match.callback.body, bodyPath] : [arg, suitePath],
-      ),
-    ]);
-
-  // Pre-order walk on an explicit stack (see walkPreOrder): chains the nesting
-  // screen admits (thousands of `,` or `=` links) cannot overflow this phase,
-  // so a test file yields the same Test nodes whatever the thread's stack size
-  // (the IndexService also runs the adapter in-process, on its main thread).
-  walkPreOrder<string | undefined>(sourceFile, undefined, (node, suitePath) => {
-    if (ts.isCallExpression(node)) {
-      const suiteMatch = matchSuiteCall(node);
-      if (suiteMatch !== undefined) {
-        testBlockCalls.add(node);
-        return callChildren(node, suiteMatch, suitePath, testPath(suitePath, suiteMatch.title));
-      }
-
-      const testMatch = matchTestCall(node);
-      if (testMatch !== undefined) {
-        testBlockCalls.add(node);
-        const testRecord = assembler.ensureNode({
-          kind: "Test",
-          qualifiedName: testPath(suitePath, testMatch.title),
-          relativePath: entry.relativePath,
-          language: entry.language,
-          bodyOwner: testMatch.callback,
-        });
-        addContains(
-          fileNode,
-          testRecord,
-          node,
-          `CONTAINS: test definition '${testRecord.node.qualifiedName}' in ${entry.relativePath}, matched by AST span evidence.`,
-        );
-        testCallbacks.set(testMatch.callback, testRecord);
-        return callChildren(node, testMatch, suitePath, suitePath);
-      }
-    }
-    return suitePath;
-  });
-}
-
 export function extractDeclarations(
   context: AnalysisContext,
   entry: SourceEntry,
@@ -339,7 +154,7 @@ export function extractDeclarations(
   ): void => {
     for (const member of statement.members) {
       if (!ts.isMethodDeclaration(member) && !ts.isMethodSignature(member)) continue;
-      const memberName = ts.isIdentifier(member.name) ? member.name.text : undefined;
+      const memberName = ts.isIdentifier(member.name) || ts.isPrivateIdentifier(member.name) ? member.name.text : undefined;
       if (memberName === undefined) continue;
       const qualifiedName = `${ownerRecord.node.qualifiedName}.${memberName}`;
       const memberRecord = assembler.ensureNode({
@@ -443,7 +258,29 @@ export function extractDeclarations(
     );
   }
 
-  if (isTestAffinityTypeScriptFile(entry.relativePath)) {
-    extractTestDefinitions(context, entry, sourceFile, fileNode, addContains);
+  // Function-local, block-level and namespace declarations: each has a node of its own (see `local-declarations.ts`).
+  const records = new Map<ts.Node, NodeRecord>();
+  for (const planned of localPlanOf(context, sourceFile).ordered) {
+    if (!planned.eager) continue;
+    const declaration = planned.declaration;
+    const record = assembler.ensureNode({
+      kind: planned.kind,
+      qualifiedName: planned.qualifiedName,
+      relativePath: entry.relativePath,
+      language: entry.language,
+      ...(ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration) ? { bodyOwner: declaration } : {}),
+    });
+    records.set(declaration, record);
+    registerWithSymbol(symbolOfDeclaration(declaration), record);
+    if (ts.isClassDeclaration(declaration) || ts.isClassExpression(declaration) || ts.isInterfaceDeclaration(declaration)) context.declarationNodes.set(declaration, record);
+    const from = planned.owner === undefined ? fileNode : (records.get(planned.owner.declaration) ?? fileNode);
+    addContains(
+      from,
+      record,
+      declaration,
+      `CONTAINS: ${planned.kind.toLowerCase()} declaration ${record.node.qualifiedName} (declared inside a function, block or namespace) in ${entry.relativePath}, matched by AST span evidence.`,
+    );
   }
+
+  extractTestDefinitions(context, entry, sourceFile, fileNode, addContains);
 }

@@ -1,0 +1,5 @@
+const express = require("express");
+const app = express();
+function users(req, res) { res.send("users"); }
+app.get("/users/:id?", users);
+module.exports = app;

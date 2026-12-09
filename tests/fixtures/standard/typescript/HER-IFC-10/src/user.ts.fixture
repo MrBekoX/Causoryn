@@ -1,0 +1,2 @@
+import type { Base } from "@app/types";
+export interface User extends Base { name: string }

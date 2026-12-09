@@ -1,0 +1,24 @@
+{
+  "rule": "node:test: test() and describe()/it() in *.test.js are tests (names joined with ancestors).",
+  "source": "Node.js v24.23.0: docs https://nodejs.org/api/test.html (test, describe, it, skip, todo, subtests via t.test) and 'Test runner execution model' (default file patterns for `node --test`)",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner node",
+      "# node:test (node v24.23.0); node --test",
+      "FILE src/add.test.js",
+      "TEST src/add.test.js :: suite > inside [pass]",
+      "TEST src/add.test.js :: top level [pass]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests",
+    "label": "runner node",
+    "tests": [
+      "src/add.test.js :: suite > inside",
+      "src/add.test.js :: top level"
+    ]
+  }
+}

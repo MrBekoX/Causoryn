@@ -1,0 +1,7 @@
+const express = require("express");
+const app = express();
+const router = express.Router();
+function home(req, res) { res.send("home"); }
+router.get("/home", home);
+app.use(router);
+module.exports = app;

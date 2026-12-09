@@ -444,9 +444,11 @@ describe("verify_change contracts: links of the changed code", () => {
     const states = (data.checks.contracts.links ?? []).filter((link) => link.contractName === "createOrder").map((link) => link.state).sort();
     expect(states).toEqual(["added", "lost"]);
     expect(data.contractDrift).toEqual([]);
-    // The contracts check raises nothing; the only reason left is the graph-diff api-surface rule that
-    // fires for any contract edge that changes.
-    expect(data.verdictRationale.map((rule) => rule.rule)).toEqual(["api-surface"]);
+    // The contracts check raises nothing. The moved registration is on a receiver the adapter cannot prove to be a
+    // server (an interface-typed parameter), so it is kept as an unproven site on its File node and gets no Endpoint
+    // node. The graph-diff api-surface rule counts changed Endpoint and contract nodes, not contract edges, so it has
+    // nothing to report: the move shows only in the links above.
+    expect(data.verdictRationale.map((rule) => rule.rule)).toEqual(["clean-and-resolved"]);
   }, 120_000);
 });
 

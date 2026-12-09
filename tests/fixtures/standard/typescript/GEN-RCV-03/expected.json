@@ -1,0 +1,16 @@
+{
+  "rule": "MSW `http.get('/api/user', resolver)` declares a request interceptor for tests; it does not register a server route (no listening socket).",
+  "source": "msw 3.0.10 docs https://mswjs.io/docs/api/http (http.get(predicate, resolver): 'intercept' requests); `setupServer` intercepts in-process",
+  "realistic": true,
+  "oracle": {
+    "command": "node run.js: the program registers no route on any HTTP server",
+    "facts": [
+      "# node v24.23.0 run.js; exit=0",
+      "listening TCP servers after server.listen(): 0"
+    ]
+  },
+  "model": "negative",
+  "check": {
+    "kind": "routes-none"
+  }
+}

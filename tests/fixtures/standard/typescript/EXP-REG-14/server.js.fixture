@@ -1,0 +1,7 @@
+const express = require("express");
+const app = express();
+function a(req, res, next) { next(); }
+function b(req, res, next) { next(); }
+function h(req, res) { res.send("h"); }
+app.get("/x", [a, b], h);
+module.exports = app;
