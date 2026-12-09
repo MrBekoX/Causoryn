@@ -756,6 +756,11 @@ describe("php: determinism and declared capability", () => {
       "qualified-function-calls",
       "calls-outside-function-and-method-bodies",
       "local-variable-type-inference",
+      "include-sites-in-files-under-tests-or-test-directories-read-as-always-loaded (a test bootstrap that picks one of two files by a runtime check, such as the installed PHPUnit version, makes both sure, so a supertype edge can be verified to the copy that is not loaded)",
+      "stand-in-classes-that-a-test-bootstrap-loads-under-class-exists (read as sure, so CALLS and TESTS edges into them can be verified even when the real package provides the class and runs instead)",
+      "production-calls-to-functions-that-only-a-test-bootstrap-declares-without-a-function-exists-guard (bound to the stand-in and verified; the guarded form is heuristic)",
+      "parent-calls-in-a-class-declared-in-both-branches-of-a-condition-with-a-different-parent-in-each (verified to the parent of one branch)",
+      "include-walks-of-many-entry-points-that-spend-the-shared-step-budget (every file is then read as conditional, a warning is given, and calls that would be verified become heuristic)",
     ]);
   });
 

@@ -2273,8 +2273,8 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     for (const rel of ["docs/adr/ADR-002-no-llm.md", "docs/en/adr/ADR-002-no-llm.md"]) {
       expect(readFileSync(path.join(docRoot, rel), "utf8"), rel).toContain("`fast-check`");
     }
-    expect(readFileSync(path.join(docRoot, "docs/en/tool-contracts.md"), "utf8")).toContain("JAX-RS routes (Java only)");
-    expect(readFileSync(path.join(docRoot, "docs/tool-contracts.md"), "utf8")).toContain("JAX-RS rotaları (yalnızca Java)");
+    expect(readFileSync(path.join(docRoot, "docs/en/tool-contracts.md"), "utf8")).toContain("JAX-RS routes (Java and Kotlin)");
+    expect(readFileSync(path.join(docRoot, "docs/tool-contracts.md"), "utf8")).toContain("JAX-RS rotaları (Java ve Kotlin)");
     for (const rel of ["docs/benchmarks.md", "docs/en/benchmarks.md"]) {
       expect(readFileSync(path.join(docRoot, rel), "utf8"), rel).not.toMatch(/at the release gate|sürüm kapısında paketlenmiş/);
     }
@@ -2334,13 +2334,14 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
     expect(tr).toContain("Bir çağrı yalnızca hedefi tekillikle kanıtlanabiliyorsa `verified` olur.");
     for (const text of [en, changelog, protocol]) {
       expect(text).toContain("is `verified` only when it is the only candidate of that name in the whole search, every supertype graph of the search is closed (no supertype outside the request, no cut by a hop or scan cap, no unproven binding in an incomplete request), and, in PHP, no trait `use` has an `insteadof`/`as` adaptation.");
-      expect(text).toContain("`several declarations of this name are visible; overriding and visibility are not modelled`");
+      expect(text).toContain("`several declarations of this name are visible; overriding is not modelled`");
       expect(text).toContain("`a trait adaptation (insteadof/as) applies`");
-      expect(text).toContain("The worker models neither access modifiers, nor overriding, nor trait conflict resolution.");
+      expect(text).toContain("The worker models access");
+      expect(text).toContain("overriding, sub-interface defaults, abstract against concrete declarations or trait conflict resolution");
       expect(text).toContain("In PHP, methods and functions are matched by name at any arity (there is no overloading) and without regard to ASCII case; constructors keep the argument-count check for the existing mismatch downgrade.");
     }
     expect(tr).toContain("ancak şu üç koşul birlikte sağlanırsa `verified` olur: o isimde tüm aramadaki tek aday olması, aramadaki her üst tip grafiğinin kapalı olması (istek dışında üst tip yok, hop veya tarama sınırıyla kesilmemiş, eksik istekte kanıtlanmamış bağ yok) ve PHP'de hiçbir trait `use` ifadesinde `insteadof`/`as` uyarlaması bulunmaması.");
-    expect(tr).toContain("Worker erişim belirleyicilerini, override'ı ve trait çakışma çözümünü modellemez.");
+    expect(tr).toContain("Worker erişimi modeller: çağıranın ulaşamadığı ya da alıcı türün üye olarak taşımadığı bir bildirim aday değildir ve aramayı durdurmaz. Override'ı, alt arayüz varsayılanlarını, soyut ile somut bildirimin ayrımını ve trait çakışma çözümünü modellemez");
     expect(tr).toContain("PHP'de metot ve fonksiyonlar aşırı yükleme olmadığı için her argüman sayısında ve ASCII büyük/küçük harf ayrımı yapılmadan ada göre eşleşir; kurucular mevcut uyuşmazlık düşürmesi için argüman sayısı denetimini korur.");
     // The precision cost is stated: inherited calls of a class with a supertype outside the request are heuristic, its own members stay verified.
     expect(en).toContain("gets `heuristic` for every inherited call, but its own members stay `verified`. Example: with `Order implements Comparable`, the call `Order.label -> Entity.describe` is `heuristic`.");
