@@ -1,0 +1,8 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+core-table
+$ php -d opcache.enable_cli=1 -d opcache.opt_debug_level=0x10000 oracle/run.php   # declaring and leaving opcodes of the request files only
+; opcodes of request/admin.php (opcache dump, "before optimizer"):
+0004 INIT_FCALL 1 96 string("class_exists")
+0008 JMPZ T2 0012
+0012 RETURN int(1)

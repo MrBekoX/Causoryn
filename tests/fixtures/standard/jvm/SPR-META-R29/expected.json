@@ -1,0 +1,6 @@
+{
+  "rule": "An element that has the name of an attribute of a meta-annotation and no @AliasFor: Spring 6.2 lets it override the attribute by convention and Spring 7 does not, so the worker never claims such a route as verified.",
+  "source": "Spring Framework 6.2.19 spring-core org/springframework/core/annotation (AnnotationTypeMapping.addConventionMappings, isExplicitAttributeOverride); 7.1.0 AnnotationTypeMapping (no convention mappings)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside"
+}

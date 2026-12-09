@@ -1,0 +1,4 @@
+# TestNG 7.12.0
+TEST p.Mth :: main   {testng, failed}
+TEST p.Mth :: other   {testng, passed}
+TEST p.Mth2 :: main   {testng, failed}

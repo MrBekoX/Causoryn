@@ -32,7 +32,7 @@ export interface ClassFrame {
   readonly candidates: TestDecl[];
   /** True for a concrete class with an `extends` clause that may not be declared when the file runs: it is inside a condition, or after a `return`, `throw` or `exit` that may be taken (`tests.ts`). */
   readonly undeclared?: true;
-  /** The index in `PhpState.symbols` of a class or trait that is declared after a `return`, `throw` or `exit` of the file that may be taken (`finishClass` marks it when it holds a test). */
+  /** The index in `PhpState.symbols` of a trait, or of a class with an `extends` clause, that is declared after a `return`, `throw` or `exit` of the file that may be taken (`finishClass` marks it when it holds a test). */
   readonly afterExitAt?: number;
   /** True once a method of the type was read that may be a test (`SymbolDecl.testMarker`). */
   testMarked?: true;
@@ -170,6 +170,8 @@ export interface PhpState {
   /** The Laravel routes that were registered under a domain: a later route with the same verb and path may then be another route. */
   readonly domainRoutes: Set<RouteDecl>;
   readonly warnings: string[];
+  /** The names that the file checks for existence (`class_exists('X')`, `function_exists('x')`): `c:` or `f:` and the lower-cased name (`existence.ts`). */
+  readonly checked: Set<string>;
   /** The namespace of the first `namespace` declaration; absent when the file has none. */
   fileNamespace: string | undefined;
   /** The namespace the walk is currently in. */
@@ -207,6 +209,8 @@ export interface PhpState {
   readonly thisFrames: ThisFrame[];
   /** For the file and each function-like body the walk is inside (innermost last): true once a `return`, `throw`, `exit`, `die` or `goto` was read in it, so a later statement of it may not run. */
   readonly exits: boolean[];
+  /** Parallel to `exits`: true once a `return`, `throw` or `goto` was read in the body (not an `exit` or `die`): the includer of the file goes on, so a declaration after it may not be made. */
+  readonly returns: boolean[];
   /** The last doc comment and the depth of the comment node; it belongs to the next sibling. */
   pendingDoc: { readonly depth: number; readonly text: string } | undefined;
   /** The node type at each depth of the walk (the parent of a node is `kinds[depth - 1]`). */
@@ -243,6 +247,7 @@ export function createState(file: SourceFile): PhpState {
     loader: false,
     domainRoutes: new Set(),
     warnings: [],
+    checked: new Set(),
     fileNamespace: undefined,
     namespace: "",
     block: 0,
@@ -261,6 +266,7 @@ export function createState(file: SourceFile): PhpState {
     closures: 0,
     thisFrames: [],
     exits: [false],
+    returns: [false],
     damaged: [],
     damagedNames: new Set(),
     openTypes: new Set(),
@@ -285,14 +291,23 @@ export function warn(state: PhpState, message: string): void {
   }
 }
 
-/** Notes that the code the walk is in may leave here (a `return`, a `throw`, an `exit`): the statements that follow in the same body may not run. */
-export function noteLeave(state: PhpState): void {
+/**
+ * Notes that the code the walk is in may leave here: the statements that follow in the same body may not run. `exit` and `die` end the whole process (nothing runs after them, not even
+ * an includer); a `return`, a `throw` or a `goto` leaves the body only, and the code that included the file goes on (PHP manual, `return` and `include`).
+ */
+export function noteLeave(state: PhpState, how: "exit" | "return"): void {
   state.exits[state.exits.length - 1] = true;
+  if (how === "return") state.returns[state.returns.length - 1] = true;
 }
 
 /** True when a statement that the walk is at runs only if no earlier `return`, `throw` or `exit` of its body was taken. */
 export function mayHaveLeft(state: PhpState): boolean {
   return state.exits[state.exits.length - 1] === true;
+}
+
+/** True when an earlier `return`, `throw` or `goto` of the body may have been taken (an `exit` or `die` does not count: it ends the process, so no other code runs after it). */
+export function mayHaveReturned(state: PhpState): boolean {
+  return state.returns[state.returns.length - 1] === true;
 }
 
 /** The class the walk is in, or `undefined` outside a class-like declaration. */

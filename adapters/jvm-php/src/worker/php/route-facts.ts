@@ -74,6 +74,8 @@ export interface Registration {
 export interface PhpRouteFacts extends RouteLoadFacts {
   readonly providerClasses?: readonly ProviderClassFacts[];
   readonly registrations?: readonly Registration[];
+  /** The names the file checks for existence (`class_exists('X')`, `function_exists('x')`), as `c:` or `f:` and the lower-cased name (`existence.ts`); the step that joins the files removes them. */
+  readonly checkedNames?: readonly string[];
 }
 
 /** The facts of a file as the step reads them. */

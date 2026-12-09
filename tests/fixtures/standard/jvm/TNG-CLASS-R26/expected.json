@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin `@JvmName` gives the JVM method another name, and `@JvmStatic main` of an object is the static entry point: the worker never claims either as verified.",
+  "source": "TestNG 7.12.0 org/testng/internal/reflect/ReflectionHelper (excludingMain), org/testng/internal/annotations/AnnotationHelper (findMethodsWithAnnotation); Kotlin JvmName, JvmStatic",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0",
+  "model": "outside",
+  "allowVerified": [
+    "p.KB :: plain"
+  ]
+}

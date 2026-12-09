@@ -1,0 +1,14 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other:Hello
+other-label
+$ php oracle/run-alone.php
+plugin:hello
+plugin-label
+$ php -d opcache.enable_cli=1 -d opcache.opt_debug_level=0x10000 oracle/run.php   # declaring and leaving opcodes of the request files only
+; opcodes of request/Slugger.php (opcache dump, "before optimizer"):
+0000 INIT_FCALL 2 112 string("class_exists")
+0004 JMPZ V0 0006
+0005 RETURN null
+0006 DECLARE_CLASS_DELAYED string("slugger") string("")
+0007 RETURN int(1)

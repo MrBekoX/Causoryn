@@ -1,0 +1,4 @@
+# TestNG 7.12.0
+TEST p.KA :: a   {testng, passed}
+TEST p.KA :: u   {testng, passed}
+TEST p.KA :: withDefault   {testng, failed}

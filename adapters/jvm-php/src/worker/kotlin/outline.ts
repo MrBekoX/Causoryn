@@ -195,7 +195,7 @@ const TOP_LEVEL_NODES: ReadonlySet<string> = new Set([
   "property_declaration",
   "type_alias",
   "file_annotation",
-  "shebang_line",
+  "shebang",
   "line_comment",
   "block_comment",
   "annotated_expression",
@@ -436,6 +436,8 @@ export const KOTLIN_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
   "annotated-declarations-that-the-parser-reads-as-one-expression (an annotation class or stacked annotations, with the declaration after them; the file is damaged)",
   "testng-ignore-on-a-subclass-of-a-concrete-test-class (TestNG decides it by the order of the classes)",
   "overrides-whose-parameter-types-cannot-be-compared (type aliases, names the request does not declare)",
+  "kotlin-test-engine (kotlin.test.Test is JUnit 5's, JUnit 4's or TestNG's by the classpath: a class that only @Nested lets Jupiter run is a guess)",
+  "testng-class-level-test-methods-that-kotlin-generates-or-renames (property setters, companion @JvmStatic members, @JvmName, mangled internal names)",
 ];
 
 /** The Kotlin language support of the tree-sitter worker. */

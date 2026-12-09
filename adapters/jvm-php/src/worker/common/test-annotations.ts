@@ -38,12 +38,70 @@ export function isUncertainTestng(annotation: RouteAnnotation): boolean {
   return enabled !== undefined && !(enabled.length === 1 && enabled[0]?.kind === "name" && (enabled[0].value === "true" || enabled[0].value === "false"));
 }
 
+/** The types a `String[]` is an instance of when it is an array type (`paramType.isInstance(new String[0])`): the element types that make `main(X[])` the entry point TestNG leaves out. */
+const STRING_SUPERTYPES: ReadonlySet<string> = new Set([
+  "java.lang.String", "java.lang.Object", "java.lang.CharSequence", "java.lang.Comparable", "java.io.Serializable", "java.lang.constant.Constable", "java.lang.constant.ConstantDesc",
+]);
+
+/** The simple names of `STRING_SUPERTYPES` that `java.lang` declares: written without an import they name the type of that package. */
+const JAVA_LANG_NAMES: ReadonlySet<string> = new Set(["String", "Object", "CharSequence", "Comparable"]);
+
+/** The Java primitive types (an array of one is never a `String[]`). */
+const PRIMITIVES: ReadonlySet<string> = new Set(["boolean", "byte", "char", "short", "int", "long", "float", "double"]);
+
+/**
+ * The qualified names a type written `written` can stand for in a file that has the `imports`: the name itself when it is qualified, the target of the explicit import that ends in it, otherwise
+ * the type of `java.lang` for the names it declares, and otherwise the ones that each wildcard import could give. An empty list means the name is a type of the request (it hides any import and `java.lang`).
+ */
+export function candidateTypeNames(written: string, imports: readonly ImportDecl[], declaredInRequest: boolean): readonly string[] {
+  if (declaredInRequest) return [];
+  if (written.includes(".")) return [written];
+  if (JAVA_LANG_NAMES.has(written) && !imports.some((decl) => decl.form === "type" && (decl.alias ?? decl.target.slice(decl.target.lastIndexOf(".") + 1)) === written)) return [`java.lang.${written}`];
+  const explicit = imports.filter((decl) => decl.form === "type" && (decl.alias ?? decl.target.slice(decl.target.lastIndexOf(".") + 1)) === written);
+  if (explicit.length > 0) return explicit.map((decl) => decl.target);
+  const names = imports.filter((decl) => decl.form === "wildcard").map((decl) => `${decl.target}.${written}`);
+  if (names.length === 0) names.push(`java.lang.${written}`);
+  return names;
+}
+
+/**
+ * Whether TestNG leaves a method out because it is the entry point `main` (`ReflectionHelper.excludingMain`, applied to the methods of every class before a test annotation is looked at, so
+ * an `@Test` written on it counts for nothing too): its name is `main`, it is `static` and `void`, and its first parameter is an array that a `String[]` is an instance of (`String[]`,
+ * `Object[]`, `CharSequence[]`, `Comparable[]`, `Serializable[]`, `Constable[]`, `ConstantDesc[]`, or a type variable whose bound is one of them or that has none). `"unknown"` when the return type, the parameter
+ * types or the names of the types are not told; Kotlin has no `static`, so a member `main` is out only through `@JvmStatic`, whose element type the outline does not keep.
+ * `names` gives the qualified names the written type may stand for (`candidateTypeNames`).
+ */
+export function testngMain(symbol: SymbolDecl, names: (written: string) => readonly string[]): "excluded" | "kept" | "unknown" {
+  if (symbol.name !== "main" || symbol.isConstructor === true) return "kept";
+  const jvmStatic = (symbol.annotations ?? []).some((annotation) => annotation.name === "JvmStatic" || annotation.name === "kotlin.jvm.JvmStatic");
+  if (symbol.isStatic !== true && !jvmStatic) return "kept";
+  if (symbol.inferredReturn === true) return "unknown";
+  if (symbol.voidReturn !== true) return "kept";
+  const first = symbol.parameters?.[0];
+  if (symbol.arity === 0) return "kept";
+  if (first === undefined || first === "?" || jvmStatic) return "unknown";
+  // A type variable of the method erases to its leftmost bound: `<T> void main(T[] a)` takes an `Object[]`.
+  let element = first.endsWith("[]") ? first.slice(0, -2) : undefined;
+  if (element === undefined || element.endsWith("[]") || PRIMITIVES.has(element)) return "kept";
+  const variable = (symbol.typeVariables ?? []).find((candidate) => candidate.name === element);
+  if (variable !== undefined) {
+    // The leftmost bound is the erasure (`""`: `Object`); a bound that is a type variable or cannot be read leaves the answer open.
+    if (variable.bound === "?" || (symbol.typeVariables ?? []).some((other) => other.name === variable.bound)) return "unknown";
+    element = variable.bound === "" ? "Object" : variable.bound;
+    if (element.endsWith("[]")) return "kept";
+  }
+  const candidates = names(element);
+  if (candidates.length === 0) return "kept";
+  const inside = candidates.filter((name) => STRING_SUPERTYPES.has(name)).length;
+  return inside === candidates.length ? "excluded" : inside === 0 ? "kept" : "unknown";
+}
+
 /**
  * Whether the framework discovers a method that carries its test annotation `simple`: JUnit 5 (IsTestMethod, IsTestFactoryMethod, IsTestTemplateMethod) wants a body, no `private`, no `static`, and
- * `void` (a factory: not `void`); JUnit 4 wants `public`, not `static`, `void`, no parameters; TestNG wants `void` and `enabled` not false. `"unknown"` when the return type is not known (a Kotlin
+ * `void` (a factory: not `void`); JUnit 4 wants `public`, not `static`, `void`, no parameters; TestNG wants `void`, `enabled` not false, and a method that is not the entry point `main` (`testngMain`). `"unknown"` when the return type is not known (a Kotlin
  * expression body without a declared type). Other frameworks give no rule.
  */
-export function discovers(framework: string, simple: string, symbol: SymbolDecl, disabled: boolean): boolean | "unknown" {
+export function discovers(framework: string, simple: string, symbol: SymbolDecl, disabled: boolean, names: (written: string) => readonly string[] = () => []): boolean | "unknown" {
   if (symbol.bodiless === true) return false;
   switch (framework) {
     case "junit5": {
@@ -54,9 +112,16 @@ export function discovers(framework: string, simple: string, symbol: SymbolDecl,
     case "junit4":
       if (symbol.access !== undefined || symbol.isStatic === true || symbol.arity !== 0) return false;
       return symbol.inferredReturn === true ? "unknown" : symbol.voidReturn === true;
-    case "testng":
+    case "testng": {
       if (disabled) return false;
-      return symbol.inferredReturn === true ? "unknown" : symbol.voidReturn === true;
+      // A `suspend` function returns a value on the JVM (`Object`), and TestNG leaves out a test that returns one (`allow-return-values` is off).
+      if (symbol.suspend === true || symbol.jvmMethod === "absent") return false;
+      // The entry point `main` is not among the methods TestNG looks at, whatever it carries (`excludingMain`).
+      const main = testngMain(symbol, names);
+      if (main === "excluded") return false;
+      if (symbol.inferredReturn === true || main === "unknown" || symbol.jvmMethod === "renamed") return "unknown";
+      return symbol.voidReturn === true;
+    }
     default:
       return true;
   }

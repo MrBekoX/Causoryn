@@ -1,0 +1,20 @@
+# spring-webmvc 7.1.0
+ROUTE GET /a0 -> p.A0.h
+ROUTE GET /a1/x -> p.A1.h
+ROUTE GET /a2/x -> p.A2.h
+ROUTE GET /a3/x -> p.A3.h
+ROUTE GET /a4/x -> p.A4.h
+ROUTE GET /a5/x -> p.A5.h
+ROUTE GET /a6 -> p.A6.h
+ROUTE GET /a7/x -> p.A7.h
+ROUTE GET /a8/x -> p.A8.h
+# spring-webmvc 6.2.19
+ROUTE GET /a0 -> p.A0.h
+ROUTE GET /a1/x -> p.A1.h
+ROUTE GET /a2/x -> p.A2.h
+ROUTE GET /a3/x -> p.A3.h
+ROUTE GET /a4/x -> p.A4.h
+ROUTE GET /a5/x -> p.A5.h
+ROUTE GET /a6 -> p.A6.h
+ROUTE GET /a7/x -> p.A7.h
+ROUTE GET /a8/x -> p.A8.h

@@ -1,0 +1,10 @@
+{
+  "rule": "A class that follows an if (class_exists(...)) { throw ...; } guard is capped: an includer may catch the exception, and the other class of the name runs.",
+  "source": "PHP manual, `throw` and `include` (an exception thrown by an included file leaves it, and the includer may catch it); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a class that is not bound when the file is compiled is declared at its place in the file)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "calls": [
+    "Post.permalink -> Slugger.slug heuristic"
+  ]
+}

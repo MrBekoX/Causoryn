@@ -1,0 +1,5 @@
+<?php
+require __DIR__ . '/other.php';
+require __DIR__ . '/../request/compat.php';
+require __DIR__ . '/../request/Post.php';
+echo (new Post())->slug('Hi'), PHP_EOL;

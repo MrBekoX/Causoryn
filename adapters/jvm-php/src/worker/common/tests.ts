@@ -8,6 +8,7 @@ import type { OutlineFile, TestDecl } from "../types.js";
 import { ConcreteSubtypes } from "./concrete-subtypes.js";
 import { derivedTests } from "./derived-tests.js";
 import { inheritedSpecTests } from "./inherited-specs.js";
+import { jupiterRuns, runsOnJupiter } from "./jupiter-classes.js";
 import { edgeFact } from "./edge-fact.js";
 import { inheritedPhpTests } from "./php-inherited.js";
 import { PhpLevels } from "./php-levels.js";
@@ -54,6 +55,8 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
     // A test that an unreadable file declares may have been recognized from a misread annotation: it is never stronger than `heuristic`.
     let head = testWithHead(index, file, test);
     let weak = file.unreadable === true;
+    // A test of an interface is reported under the class that implements it, which the request may not show whole: its TESTS edge is a guess, its declaration is not.
+    const placed = test.abstractOwner === "interface";
     if (test.abstractOwner !== undefined) {
       // An abstract class or an interface runs through a concrete subclass: without one in the request the test does not run; a request that may lack files, or a spent budget, cannot tell.
       const owner = test.parent === undefined ? undefined : index.entryOf(file.path, test.parent);
@@ -65,8 +68,18 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
       weak = weak || (runners !== undefined && runners.maybe.length > 0);
       // The tests that an abstract spec registers belong to its concrete subclasses (`inheritedSpecTests`), not to the spec.
       if (known && test.framework === "kotest" && test.abstractOwner === "class") return undefined;
-      // A test of an interface is reported under the class that implements it, which the request may not show whole.
-      weak = weak || !known || test.abstractOwner === "interface";
+      weak = weak || !known;
+    }
+    // A test of Jupiter that a class declares itself runs only when Jupiter runs the class: a `@Nested` class of an abstract class needs a concrete subclass that is run (`jupiterRuns`).
+    // An annotation proven only by its simple name (a composed annotation, say) is a guess of Jupiter's: the test stays, but a class that Jupiter does not run shows its doubt on both edges.
+    let doubtful = false;
+    const guessed = test.classification === "heuristic" && test.framework === "junit5" && index.settings.language !== "php";
+    if (test.abstractOwner === undefined && test.parent !== undefined && (runsOnJupiter(test) || guessed)) {
+      const owner = index.entryOf(file.path, test.parent);
+      const runs = owner === undefined ? "yes" : jupiterRuns(index, owner, { subtypes, anyEngine: test.framework !== "junit5" });
+      if (runs === "no" && !guessed) return undefined;
+      weak = weak || runs === "maybe";
+      doubtful = guessed && runs !== "yes";
     }
     if (test.framework === "testng") {
       // `@Ignore` of TestNG on the method, the class, a superclass or the package turns the test off.
@@ -74,7 +87,9 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
       if (ignore === "ignored") return undefined;
       weak = weak || ignore === "maybe";
     }
-    if (weak && head.classification === "verified") head = { ...head, classification: "heuristic" };
+    // A JVM test that the framework may not run shows its doubt on its CONTAINS edge as well (`testContainsDoubt`): it may have no TESTS edge, and the declaration edge would show it as proven.
+    if ((weak || placed) && head.classification === "verified") head = { ...head, classification: "heuristic", ...(index.settings.language === "php" || !weak ? {} : { mayNotRun: true as const }) };
+    else if (doubtful) head = { ...head, mayNotRun: true as const };
     return { file, test: head };
   };
   let looked = 0;

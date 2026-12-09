@@ -6,7 +6,7 @@
  * Overloads share one qualified name, and `@Disabled` does not change anything: the method is a test.
  */
 import type { CyclomaticCounter } from "../common/complexity.js";
-import { TEST_ANNOTATIONS, discovers, isDisabledTestng, isUncertainTestng, type TestAnnotation } from "../common/test-annotations.js";
+import { TEST_ANNOTATIONS, candidateTypeNames, discovers, isDisabledTestng, isUncertainTestng, type TestAnnotation } from "../common/test-annotations.js";
 import type { ImportDecl, RouteAnnotation, TestDecl } from "../types.js";
 import { importIndex } from "../common/annotation-evidence.js";
 import type { MemberRecord, TypeScope } from "./state.js";
@@ -73,7 +73,7 @@ function containerOfJUnit5(owner: TypeScope, imports: readonly ImportDecl[]): bo
 
 /** Whether the declaration is a test of the framework that its annotation names (see `discovers`); a JUnit 5 test also needs a class that JUnit 5 discovers. */
 function isDiscovered(member: MemberRecord, match: Match, annotation: RouteAnnotation, imports: readonly ImportDecl[]): boolean {
-  if (discovers(match.framework, match.simple, member.symbol, isDisabledTestng(annotation)) !== true) return false;
+  if (discovers(match.framework, match.simple, member.symbol, isDisabledTestng(annotation), (written) => candidateTypeNames(written, imports, false)) !== true) return false;
   return match.framework !== "junit5" || containerOfJUnit5(member.owner, imports);
 }
 

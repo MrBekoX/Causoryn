@@ -24,6 +24,7 @@ import {
   isTypeDeclaration,
   noteDamagedHeader,
 } from "./declarations.js";
+import { finishCheckedNames, noteExistenceCheck } from "./existence.js";
 import { noteBareExit, noteExitCall, noteLeavingNode } from "./exits.js";
 import { collectInclude, collectUse } from "./imports.js";
 import { finishRoutes } from "./loader-finish.js";
@@ -165,6 +166,7 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
         return false;
       }
       noteExitCall(state, cursor.currentNode);
+      noteExistenceCheck(state, cursor.currentNode);
       enterPest(state, cursor, depth);
       enterCall(state, cursor);
       return true;
@@ -221,7 +223,7 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
   // What `finish` needs to place the routes of this file under the prefix of the code that loads it; without that step, a routes file other than `routes/web.php` has no known prefix.
   const providerClasses = [...state.providerClasses.values()];
   const routeLoads: PhpRouteFacts | undefined =
-    state.extras.length > 0 || state.loads.length > 0 || state.loader || providerClasses.length > 0 || state.registrations.length > 0
+    state.extras.length > 0 || state.loads.length > 0 || state.loader || providerClasses.length > 0 || state.registrations.length > 0 || state.checked.size > 0
       ? {
           extras: state.extras,
           loads: state.loads,
@@ -229,6 +231,7 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
           unreadable: scanLedger.unreadScans !== unreadBefore || limits.outcome.depthExceeded || limits.outcome.workExceeded,
           ...(providerClasses.length === 0 ? {} : { providerClasses }),
           ...(state.registrations.length === 0 ? {} : { registrations: state.registrations }),
+          ...(state.checked.size === 0 ? {} : { checkedNames: [...state.checked].sort() }),
         }
       : undefined;
   if (isLoadedRoutesFile(file.path) && state.routes.length > 0) {
@@ -287,11 +290,14 @@ export const PHP_SUPPORT: LanguageSupport = {
     "pest-test-bodies-and-datasets",
     "pest-tests-registered-after-conditions-or-early-exits",
     "phpunit-test-classes-declared-under-conditions-or-after-early-exits",
+    "calls-into-types-declared-after-a-return-or-throw-of-their-file",
+    "calls-into-types-declared-after-a-call-that-throws",
+    "calls-into-types-that-the-request-checks-for-existence",
     "pest-project-root-outside-the-request",
     "qualified-function-calls",
     "calls-outside-function-and-method-bodies",
     "local-variable-type-inference",
   ],
   outline,
-  finish: (outlines, context) => placePestRoots(capForPhpRoutingConfig(finishRoutes(outlines, context))),
+  finish: (outlines, context) => placePestRoots(capForPhpRoutingConfig(finishRoutes(finishCheckedNames(outlines), context))),
 };

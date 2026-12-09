@@ -19,7 +19,7 @@ import { forwardOf } from "./arg-exprs.js";
 import { attributeFlagsOf } from "./attribute-flags.js";
 import { symfonyBindClass, symfonyEnterClass, symfonyLeaveClass, symfonyMethod, symfonyNoteMethod, symfonyNoteTrait } from "./symfony.js";
 import { HERITAGE_CUT } from "../limits.js";
-import { currentClass, currentNamedClass, mayHaveLeft, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
+import { currentClass, currentNamedClass, mayHaveLeft, mayHaveReturned, type ClassFrame, type PhpState, type ThisFrame } from "./state.js";
 import { NAME_TYPES, eachChild, simpleName, spanOf, compact, writtenName } from "./syntax.js";
 import { noteProviderClass, noteProviderMethod } from "./provider-facts.js";
 import { finishClass, markerOf, noteMethod } from "./tests.js";
@@ -59,11 +59,13 @@ function namespaceOverride(state: PhpState): { namespace?: string; block?: numbe
 function pushThisFrame(state: PhpState, depth: number, frame: ThisFrame): void {
   state.thisFrames.push(frame);
   state.exits.push(false);
+  state.returns.push(false);
   state.leaves.push({
     depth,
     run: () => {
       state.thisFrames.pop();
       state.exits.pop();
+      state.returns.pop();
     },
   });
 }
@@ -164,6 +166,10 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
   const name = simpleName(nameNode);
   const qualifiedName = join(state.namespace, name);
   const modifiers = readModifiers(cursor);
+  // PHP declares a class, interface, trait or enum that follows a `return`, `throw` or `goto` of its file that may be taken only when that one was not (a type with a free name and no parent,
+  // interface or trait is bound when the file is compiled, any other by an opcode at its place, and a name already in use gets that opcode too): the includer goes on, and another declaration
+  // of the name may take the call (`class_exists` guards, a second copy of a plugin). `exit` and `die` end the process, so they do not count. A top-level function is not affected: it is added when
+  // the file is compiled, and a name in use is a fatal error then.
   const symbolIndex = state.symbols.push({
     kind: kind === "interface" || kind === "trait" ? "Interface" : "Class",
     qualifiedName,
@@ -173,7 +179,7 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     ...(kind === "trait" ? { trait: true as const } : {}),
     ...(kind === "enum" ? { isEnum: true as const } : {}),
     ...(kind === "class" && modifiers.isAbstract ? { isAbstract: true as const } : {}),
-    ...(isConditional(state, depth) ? { conditional: true as const } : {}),
+    ...(isConditional(state, depth) || mayHaveReturned(state) ? { conditional: true as const } : {}),
     ...namespaceOverride(state),
   }) - 1;
   collectClauses(state, cursor, qualifiedName, kind);
@@ -205,8 +211,9 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     extendsParent: kind === "class" && clauses.base,
     candidates: [],
     ...(undeclared ? { undeclared: true as const } : {}),
-    // A class or a trait that holds a test and follows a point where the file may end: a class that extends it, in another file, may not find it (`finishClass`).
-    ...((kind === "class" || kind === "trait") && mayHaveLeft(state) ? { afterExitAt: symbolIndex } : {}),
+    // A class that extends another or a trait, holds a test and follows a point where the file may end: a class that extends it, in another file, may not find it (`finishClass`). A class
+    // without a parent cannot be a test class or the parent of one (it never reaches a `TestCase`), so it is not marked: a WordPress file that ends in `exit` keeps its call graph.
+    ...((kind === "trait" || (kind === "class" && clauses.base)) && mayHaveLeft(state) ? { afterExitAt: symbolIndex } : {}),
     ...(kind === "class" && clauses.parent !== undefined ? { parentWritten: clauses.parent } : {}),
   };
   if (symfony !== undefined) symfonyBindClass(frame, symfony);

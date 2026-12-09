@@ -1,0 +1,8 @@
+# spring-webmvc 7.1.0
+ROUTE ANY /a2/a -> p.A2.h
+ROUTE GET /a0/a -> p.A0.h
+ROUTE GET /a1/a -> p.A1.h
+# spring-webmvc 6.2.19
+ROUTE ANY /a2/a -> p.A2.h
+ROUTE GET /a0/a -> p.A0.h
+ROUTE GET /a1/a -> p.A1.h

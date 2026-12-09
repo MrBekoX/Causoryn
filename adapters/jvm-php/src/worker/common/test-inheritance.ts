@@ -12,7 +12,7 @@
 import type { OutlineFile, SymbolDecl, TestDecl } from "../types.js";
 import type { ConcreteSubtypes } from "./concrete-subtypes.js";
 import type { Hierarchy } from "./hierarchy.js";
-import { jupiterRuns } from "./jupiter-classes.js";
+import { jupiterRuns, runsOnJupiter } from "./jupiter-classes.js";
 import { signatureRelation } from "./overloads.js";
 import { TESTNG_PACKAGE, resolveAnnotation } from "./test-annotations.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
@@ -133,7 +133,7 @@ export class TestInheritance {
       return target.kind === "external" && target.names.some((name) => name.startsWith(`${TESTNG_PACKAGE}.`) && lastSegment(name) !== "Ignore");
     });
     if (configured || symbol.inferredReturn === true || symbol.bodiless === true) return "maybe";
-    if (symbol.voidReturn !== true) return "no";
+    if (symbol.voidReturn !== true || symbol.suspend === true || symbol.jvmMethod === "absent") return "no";
     return covered;
   }
 
@@ -178,9 +178,11 @@ export class TestInheritance {
     // A subtype list that was cut is not every subtype: the owner's own run is the only certain one.
     const cut = candidates.length >= MAX_SUBTYPES;
     // A test that is JUnit Jupiter's (proven by its annotation) runs only in a class that Jupiter runs itself; a class it does not run is no runner (JUnit 4 and TestNG have rules of their own).
-    const jupiter = test.framework === "junit5" && test.classification === "verified";
+    // `kotlin.test.Test` is the annotation of whichever engine the classpath names, so the same predicates apply to it, with the engine left open (`JupiterContext.anyEngine`).
+    const jupiter = runsOnJupiter(test);
+    const context = { subtypes: this.subtypes, anyEngine: test.framework !== "junit5" };
     for (const candidate of candidates) {
-      const runs = jupiter ? jupiterRuns(this.index, candidate) : "yes";
+      const runs = jupiter ? jupiterRuns(this.index, candidate, context) : "yes";
       if (runs === "no") continue;
       const found = this.inherits(self, test.framework, owner, candidate);
       const state = runs === "maybe" && (found === "yes" || found === "overridden") ? "maybe" : found;

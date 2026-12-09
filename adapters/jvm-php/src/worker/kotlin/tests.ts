@@ -154,9 +154,12 @@ export function annotationTest(
     if (rule === false) return undefined;
     // A `suspend` test is run by JUnit 6 and is not run by JUnit 5 or JUnit 4 (it returns a value), so what it is depends on the version.
     // JUnit 5 does not run a test of a class that it does not discover; whether it does is open when the shape is not proven.
-    const shape = found.framework === "junit5" && found.classification === "verified" ? type.junitShape : "yes";
+    // `kotlin.test.Test` is the annotation of the engine the classpath names (JUnit 5, JUnit 4 or TestNG): the predicates of Jupiter apply to it as well, since no engine runs a class they refuse (a private or
+    // an `inner` class), and a class that only `@Nested` lets Jupiter run is a guess.
+    const jupiter = found.classification === "verified" && (found.framework === "junit5" || found.framework === "kotlin-test");
+    const shape = jupiter ? type.junitShape : "yes";
     if (shape === "no") return undefined;
-    const uncertain = rule === "unknown" || shape === "maybe" || fn.suspend === true || (written !== undefined && isUncertainTestng(written));
+    const uncertain = rule === "unknown" || shape === "maybe" || (jupiter && found.framework === "kotlin-test" && type.junitNested) || fn.suspend === true || (written !== undefined && isUncertainTestng(written));
     return {
       qualifiedName: fn.qualified,
       name: fn.name,
@@ -164,7 +167,7 @@ export function annotationTest(
       span: fn.span,
       framework: found.framework,
       classification: uncertain ? "heuristic" : found.classification,
-      ...(uncertain && found.framework === "testng" ? { mayNotRun: true as const } : {}),
+      ...(uncertain ? { mayNotRun: true as const } : {}),
       ...(type.keyword === "interface" ? { abstractOwner: "interface" as const } : type.abstract ? { abstractOwner: "class" as const } : {}),
       ...(found.head === undefined ? {} : { qualifiedHead: found.head }),
       replaces: true,

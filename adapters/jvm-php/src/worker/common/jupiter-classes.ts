@@ -5,8 +5,11 @@
  *  - an inner (non-static) member class is run only when it is annotated `@Nested` (`validateNestedTestClass`: not private, inner), and then only through an enclosing class that Jupiter runs;
  *  - a local class, an anonymous class and a `private` member class are never run (`must not be private`, `must not be a local class`, `must not be an inner class unless annotated with @Nested`).
  * Kotlin has the same shapes: a nested class is static, an `inner` class is not, a `private` class at the top level is package-private in the bytecode.
+ * A `@Nested` class that an abstract class declares is run through each concrete class that runs and inherits the abstract one: the nested classes of a test class are looked for in its superclasses and
+ * interfaces as well (`ReflectionUtils.visitAllNestedClasses`, which `ClassSelectorResolver` calls through `findNestedClasses`), and an abstract class is no test class itself (`isValidStandaloneTestClass`).
  */
 import { UNREAD_ANNOTATION } from "./annotation-evidence.js";
+import type { ConcreteSubtypes } from "./concrete-subtypes.js";
 import { resolveAnnotation } from "./test-annotations.js";
 import type { SymbolEntry, SymbolIndex } from "./symbols.js";
 
@@ -33,15 +36,44 @@ function nestedOf(index: SymbolIndex, entry: SymbolEntry): "yes" | "maybe" | "no
       if ((target.entry.symbol.annotations ?? []).some((meta) => lastSegment(meta.name) === "Nested" || meta.name === UNREAD_ANNOTATION)) answer = "maybe";
       continue;
     }
-    if (!target.names.includes(NESTED)) continue;
-    if (target.proven || target.names.length === 1) return "yes";
-    answer = "maybe";
+    // A wildcard import of the Jupiter package gives the name its meaning, as in `matchAnnotation`: another package that is imported on demand declares no `Nested` that the code could mean (two would not compile).
+    if (target.names.includes(NESTED)) return "yes";
   }
   return answer;
 }
 
+/** True for a test that Jupiter may run, proven by its annotation: JUnit 5's own, and `kotlin.test.Test`, which is JUnit 5's under `kotlin-test-junit5` (and JUnit 4's or TestNG's under the other bindings). */
+export function runsOnJupiter(test: { readonly framework: string; readonly classification: string }): boolean {
+  return test.classification === "verified" && (test.framework === "junit5" || test.framework === "kotlin-test");
+}
+
+/** What `jupiterRuns` may use besides the class. */
+export interface JupiterContext {
+  /** The concrete subtypes of the request: with them a `@Nested` class of an abstract class is run when a concrete subclass is. Without them the answer for such a class is `maybe`. */
+  readonly subtypes?: ConcreteSubtypes;
+  /**
+   * True when the engine that runs the test is not known (`kotlin.test.Test` is JUnit 5's, JUnit 4's or TestNG's, by the classpath): `@Nested` is Jupiter's alone, so a class that runs only as a `@Nested` one
+   * is `maybe`. A class that Jupiter never runs is `no` all the same: no other engine runs a private, local or inner class without `@Nested`.
+   */
+  readonly anyEngine?: boolean;
+}
+
+/** `yes` when a concrete class that Jupiter runs inherits the `@Nested` class `entry` of its abstract or interface outer class `outer`; `maybe` when none is found or one is not sure. */
+function throughSubclass(index: SymbolIndex, entry: SymbolEntry, outer: SymbolEntry, context: JupiterContext, depth: number): "yes" | "maybe" {
+  const subtypes = context.subtypes;
+  if (subtypes === undefined || subtypes.unknown || index.settings.incomplete) return "maybe";
+  for (const candidate of subtypes.below(outer)) {
+    // A member class of the subclass that has the name of the nested class stands next to it (two classes of one name in one test class): not read.
+    const hidden = candidate.file.symbols.some((symbol) => symbol.parent === candidate.symbol.qualifiedName && symbol.name === entry.symbol.name && (symbol.kind === "Class" || symbol.kind === "Interface"));
+    if (hidden) continue;
+    if (!index.budget.charge()) return "maybe";
+    if (jupiterRuns(index, candidate, context, depth + 1) === "yes") return "yes";
+  }
+  return "maybe";
+}
+
 /** `yes` when Jupiter runs the concrete class `entry` as a test class, `no` when it never does, `maybe` when that rests on something that is not read. */
-export function jupiterRuns(index: SymbolIndex, entry: SymbolEntry, depth = 0): "yes" | "maybe" | "no" {
+export function jupiterRuns(index: SymbolIndex, entry: SymbolEntry, context: JupiterContext = {}, depth = 0): "yes" | "maybe" | "no" {
   const symbol = entry.symbol;
   if (symbol.visible !== undefined || symbol.local === true || symbol.annotationType === true) return "no";
   if (symbol.parent === undefined) return "yes";
@@ -52,7 +84,8 @@ export function jupiterRuns(index: SymbolIndex, entry: SymbolEntry, depth = 0): 
   if (nested === "no") return "no";
   const outer = index.entryOf(entry.file.path, symbol.parent);
   if (outer === undefined || depth >= MAX_ENCLOSING) return "maybe";
-  const around = jupiterRuns(index, outer, depth + 1);
+  const around = jupiterRuns(index, outer, context, depth + 1);
   if (around === "no") return "no";
-  return nested === "yes" && around === "yes" && outer.symbol.abstractType !== true ? "yes" : "maybe";
+  if (nested !== "yes" || around !== "yes" || context.anyEngine === true) return "maybe";
+  return outer.symbol.abstractType === true || outer.symbol.kind === "Interface" ? throughSubclass(index, entry, outer, context, depth) : "yes";
 }

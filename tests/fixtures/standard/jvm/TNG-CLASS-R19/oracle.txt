@@ -1,0 +1,4 @@
+# TestNG 7.12.0
+TEST p.Statics :: fin   {testng, passed}
+TEST p.Statics :: plain   {testng, passed}
+TEST p.Statics :: run   {testng, passed}

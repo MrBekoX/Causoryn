@@ -747,6 +747,11 @@ describe("contract of the response", () => {
       "spring-inherited-mappings-with-generic-parameter-types",
       "testng-ignore-on-a-subclass-of-a-concrete-test-class (TestNG decides it by the order of the classes)",
       "overrides-whose-parameter-types-cannot-be-compared (type aliases, names the request does not declare)",
+      "spring-several-request-mapping-annotations-on-one-declaration (Spring uses the first one it finds)",
+      "testng-class-level-test-methods-of-interfaces (default and static interface methods of the implemented interfaces)",
+      "testng-main-with-an-array-of-a-type-variable-bounded-by-another-type-variable",
+      "junit-jupiter-nested-classes-of-an-abstract-class-that-no-concrete-class-of-the-request-extends",
+      "junit-jupiter-composed-test-annotations-in-classes-that-jupiter-may-not-run (the composition is proven by the simple name only)",
     ]);
     expect([...JAVA_UNSUPPORTED_CONSTRUCTS]).toEqual(response.unsupportedConstructs);
     expect(response.worker).toEqual({ analyzerId: "java-worker", analyzerVersion: "0.1.0" });

@@ -1,0 +1,18 @@
+# JUnit Jupiter 6.1.3
+TEST p.Holder.Nes :: fN   {junit-jupiter, factory}
+TEST p.Holder.Nes :: pzN   {junit-jupiter, template}
+TEST p.Holder.Nes :: rN   {junit-jupiter, template}
+TEST p.Holder.Nes :: tN   {junit-jupiter, test}
+TEST p.Holder.Stat :: fS   {junit-jupiter, factory}
+TEST p.Holder.Stat :: pzS   {junit-jupiter, template}
+TEST p.Holder.Stat :: rS   {junit-jupiter, template}
+TEST p.Holder.Stat :: tS   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.Holder.Nes :: fN   {junit-jupiter, factory}
+TEST p.Holder.Nes :: pzN   {junit-jupiter, template}
+TEST p.Holder.Nes :: rN   {junit-jupiter, template}
+TEST p.Holder.Nes :: tN   {junit-jupiter, test}
+TEST p.Holder.Stat :: fS   {junit-jupiter, factory}
+TEST p.Holder.Stat :: pzS   {junit-jupiter, template}
+TEST p.Holder.Stat :: rS   {junit-jupiter, template}
+TEST p.Holder.Stat :: tS   {junit-jupiter, test}

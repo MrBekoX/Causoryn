@@ -1,0 +1,11 @@
+{
+  "rule": "A class that follows an if (class_exists('X')) { return; } guard of its file may not be the class a call binds: when another class of the name is loaded first, the guard is taken and the other body runs.",
+  "source": "PHP manual, `return` and `include` (a `return` in an included file ends that file and the includer goes on); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class whose name is already in use, or that implements an interface, uses a trait, is an enum or extends a class that is not yet declared, is declared by a DECLARE_CLASS opcode at its place in the file, so a taken return skips it)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "calls": [
+    "render_block -> WP_Block_Compat heuristic",
+    "WP_Block_Compat.render -> WP_Block_Compat.wrap heuristic"
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "rule": "More than one annotation of a method stands for a request mapping: Spring uses the first one it finds (it only warns), so the worker never claims such a route as verified.",
+  "source": "Spring Framework 7.1.0 and 6.2.19 spring-webmvc RequestMappingHandlerMapping.createRequestMappingInfo (the descriptors of RequestMapping, checkMultipleAnnotations, get(0))",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside"
+}

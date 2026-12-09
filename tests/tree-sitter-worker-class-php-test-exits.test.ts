@@ -80,6 +80,13 @@ describe("a Pest test after a point where the file may end", () => {
   it("a method or a constant that is called exit is no exit", async () => {
     expect(await levels(pest(`$o->exit();\n$o->exit;\nMode::exit();\nMode::DIE;\n\n${test("one")}`))).toEqual(["one verified"]);
   });
+
+  it("the name of a named argument is no exit (php 8.0 accepts any word, Pest 4.7 lists the test), its value is one", async () => {
+    expect(await levels(pest(`$r = run_helper(exit: false);\n$s = run_helper(die: 1, other: 2);\n$t = new Runner(exit: false);\n\n${test("one")}`))).toEqual(["one verified"]);
+    expect(await levels(pest(`run_helper(exit);\n\n${test("one")}`))).toEqual(["one heuristic (pest)"]);
+    expect(await levels(pest(`run_helper(exit: exit);\n\n${test("one")}`))).toEqual(["one heuristic (pest)"]);
+    expect(await levels(pest(`run_helper(flag: die);\n\n${test("one")}`))).toEqual(["one heuristic (pest)"]);
+  });
 });
 
 describe("a Pest describe closure is a body of its own", () => {
@@ -140,6 +147,16 @@ describe("a PHPUnit test class that may not be declared when the file is loaded"
 
   it("a class before the guard stays verified", async () => {
     expect(await levels([file(`${klass()}${TAKEN}`)])).toEqual(["FooTest.testA verified"]);
+  });
+
+  it("a named argument called exit before the class is no exit; an exit that is a value of an argument is one", async () => {
+    expect(await levels([file(`$r = run_helper(exit: false);\n\n${klass()}`)])).toEqual(["FooTest.testA verified"]);
+    expect(await levels([file(`run_helper(exit);\n\n${klass()}`)])).toEqual(["FooTest.testA heuristic (phpunit)"]);
+  });
+
+  it("a class with no parent is no test class: an exit before it changes nothing, and a test-named method of it is no test", async () => {
+    expect(await levels([file(`defined('ABSPATH') || exit;\n\nclass Plain\n{\n    public function testable(): void {}\n}\n\n${klass()}`)])).toEqual(["FooTest.testA heuristic (phpunit)"]);
+    expect(await levels([file("defined('ABSPATH') || exit;\n\nclass Plain\n{\n    public function testable(): void {}\n}\n")])).toEqual([]);
   });
 
   it("a return in a function or a method before the class changes nothing", async () => {

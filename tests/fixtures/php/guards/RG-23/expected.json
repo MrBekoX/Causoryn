@@ -1,0 +1,10 @@
+{
+  "rule": "A check inside the body of a function counts as well: the loader is a function that runs later.",
+  "source": "PHP manual, `class_exists`, `function_exists` and `require` (a require that sits under an existence test is skipped when the test says the name exists, so the declaration it would load is never made); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared when its file is compiled or runs, never when the file is not loaded) and zend_begin_func_decl",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "calls": [
+    "Post.permalink -> Slugger.slug heuristic"
+  ]
+}

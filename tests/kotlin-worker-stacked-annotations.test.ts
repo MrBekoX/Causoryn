@@ -90,3 +90,19 @@ describe("stacked annotations that hide a top-level function", () => {
     expect(damaged(response)).toBe(false);
   });
 });
+
+describe("top-level nodes of a file", () => {
+  it("does not flag a file that starts with a shebang line, which the grammar reads as its own node", async () => {
+    const tool = { path: "src/main/kotlin/p/Tool.kt", content: lines("#!/usr/bin/env kotlin", "package p", "", 'fun greet(): String = "hi"', "", "fun main() {", "    println(greet())", "}") };
+    const user = { path: "src/main/kotlin/p/Use.kt", content: lines("package p", "", "fun use(): String = greet()") };
+    const response = await kotlin.analyze([tool, user]);
+    expect(damaged(response)).toBe(false);
+    expect(response.warnings).toEqual([]);
+    expect(edgeLines(response, "CALLS")).toContain("Function:p.use -> Function:p.greet [verified]");
+  });
+
+  it("flags a top-level expression after a shebang line", async () => {
+    const tool = { path: "src/main/kotlin/p/Tool.kt", content: lines("#!/usr/bin/env kotlin", "package p", "", "@A", "@B", "const val LIMIT = 1") };
+    expect(damaged(await kotlin.analyze([tool]))).toBe(true);
+  });
+});

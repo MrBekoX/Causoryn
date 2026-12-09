@@ -1,0 +1,12 @@
+{
+  "rule": "A @Nested class that an abstract class declares is run through a concrete class that inherits the abstract one, two levels below it.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery (ClassSelectorResolver, predicates/TestClassPredicates), junit-platform-commons org/junit/platform/commons/util/ReflectionUtils (findNestedClasses, visitAllNestedClasses)",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5",
+  "model": "positive",
+  "tests": [
+    "p.BaseOuterTest.InMemory :: saves"
+  ],
+  "declared": {
+    "p.BaseOuterTest.InMemory :: saves": "p.AbstractContractTest"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "rule": "A method named `main` that is not the entry point (no parameter, an array of primitives, an array of arrays, not an array, an array of a class that is not a supertype of String, not static, other case) is a test; one that returns a value is not.",
+  "source": "TestNG 7.12.0 org/testng/internal/reflect/ReflectionHelper (excludingMain, getLocalMethods), org/testng/internal/annotations/AnnotationHelper (findMethodsWithAnnotation)",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.K1 :: main",
+    "p.K2 :: main",
+    "p.K3 :: main",
+    "p.K4 :: main",
+    "p.K5 :: main",
+    "p.K6 :: main",
+    "p.K8 :: MAIN"
+  ]
+}

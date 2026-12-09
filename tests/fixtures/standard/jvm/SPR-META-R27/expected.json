@@ -1,0 +1,12 @@
+{
+  "rule": "A composed annotation on the class and on the method with elements that alias the same attribute: the paths of both levels are joined, the request method of the composed annotation comes from its own alias.",
+  "source": "Spring Framework 7.1.0 and 6.2.19 spring-core org/springframework/core/annotation (AnnotationTypeMapping.collectAliases and processAliases, MirrorSets.MirrorSet.resolve, TypeMappedAnnotation.getValue, AliasFor); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "ANY / -> p.A3.h",
+    "GET /c0 -> p.A0.h",
+    "POST /c1/x -> p.A1.h",
+    "PUT /c2 -> p.A2.h"
+  ]
+}

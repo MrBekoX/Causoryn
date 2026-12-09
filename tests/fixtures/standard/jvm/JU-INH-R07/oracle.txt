@@ -1,0 +1,6 @@
+# JUnit Jupiter 6.1.3
+TEST p.Holder.StaticSub :: saves   [declared p.Base]   {junit-jupiter, test}
+TEST p.OkSub :: saves   [declared p.Base]   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.Holder.StaticSub :: saves   [declared p.Base]   {junit-jupiter, test}
+TEST p.OkSub :: saves   [declared p.Base]   {junit-jupiter, test}

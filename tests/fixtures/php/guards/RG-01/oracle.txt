@@ -1,0 +1,10 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+core
+$ php -d opcache.enable_cli=1 -d opcache.opt_debug_level=0x10000 oracle/run.php   # declaring and leaving opcodes of the request files only
+; opcodes of request/Gutenberg.php (opcache dump, "before optimizer"):
+0000 INIT_FCALL 1 96 string("class_exists")
+0003 JMPZ V0 0005
+0004 RETURN null
+0005 DECLARE_CLASS_DELAYED string("wp_block_compat") string("")
+0006 RETURN int(1)

@@ -58,3 +58,13 @@ export function returnShape(node: TreeNodeLike, body: TreeNodeLike | undefined):
   const first = kids(body, 4).find((part) => part.isNamed);
   return first?.type === "block" ? { voidReturn: true } : { inferredReturn: true };
 }
+
+/** The `jvmMethod` of a function (see `SymbolDecl.jvmMethod`) from the names of its annotations and its type parameters. */
+export function jvmMethodOf(node: TreeNodeLike, annotationNames: readonly string[]): { readonly jvmMethod?: "absent" | "renamed" } {
+  const simple = (name: string): string => name.slice(name.lastIndexOf(".") + 1);
+  if (annotationNames.some((name) => simple(name) === "JvmSynthetic")) return { jvmMethod: "absent" };
+  const parameters = kids(node, 24).find((part) => part.type === "type_parameters");
+  const reified = parameters !== undefined && kids(parameters, 32).some((parameter) => parameter.type === "type_parameter" && kids(parameter, 8).some((part) => part.type === "type_parameter_modifiers" && part.text.includes("reified")));
+  if (reified) return { jvmMethod: "absent" };
+  return annotationNames.some((name) => simple(name) === "JvmName") ? { jvmMethod: "renamed" } : {};
+}

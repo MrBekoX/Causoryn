@@ -1,0 +1,11 @@
+{
+  "rule": "Kotlin under a class-level @Test: a `suspend` function returns a value on the JVM and is not run, a `@JvmSynthetic` function is synthetic and an inline function with a reified type parameter has no method to scan; the others that are public are tests.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations/AnnotationHelper (findMethodsWithAnnotation: isSynthetic, return type); Kotlin language specification, Declarations (suspend functions, inline functions, reified type parameters), JvmSynthetic",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0",
+  "model": "positive",
+  "tests": [
+    "p.KA :: a",
+    "p.KA :: u",
+    "p.KA :: withDefault"
+  ]
+}

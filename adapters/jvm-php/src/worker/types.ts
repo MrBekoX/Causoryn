@@ -204,8 +204,10 @@ export interface SymbolDecl {
    */
   readonly enclosingVariables?: readonly TypeVariableDecl[];
   /**
-   * PHP: true for a function or a class declared where it exists only when the code around it runs: inside an `if`, a function body or any statement other than a top-level
-   * declaration (manual, Functions, Conditional functions). An internal, vendor or earlier declaration of the name may bind a call instead.
+   * PHP: true for a function or a class declared where it exists only when the code around it runs (inside an `if`, a function body or any statement other than a
+   * top-level declaration; manual, Functions, Conditional functions), for a class-like declared after a `return`, `throw` or `goto` of its file that may be taken
+   * (manual, `return` and `include`), and for a class-like or function whose name a file of the request checks with `class_exists`, `interface_exists`,
+   * `trait_exists`, `enum_exists` or `function_exists`. An internal, vendor or earlier declaration of the name may bind a call instead.
    */
   readonly conditional?: true;
   /** Java: true for a member type that is static, explicitly or because the language makes it so (an enum, a record, an interface, an annotation, a member of an interface; JLS 8.5.1, 8.9, 8.10, 9.5). */
@@ -243,6 +245,13 @@ export interface SymbolDecl {
   readonly voidReturn?: true;
   /** Kotlin: true for a function with an expression body and no declared type: its return type is the type of the expression, which the outline does not infer. */
   readonly inferredReturn?: true;
+  /** Kotlin: true for a `suspend` function. On the JVM it takes a continuation and returns `Object`, whatever its declared type, so a framework that skips a test that returns a value does not run it. */
+  readonly suspend?: true;
+  /**
+   * Kotlin, on a function: what the JVM method of it is when that is not the one the name says. `absent`: the function has no method a framework can scan (`@JvmSynthetic` makes it synthetic, an `inline` function with
+   * a `reified` type parameter is not callable from Java); `renamed`: `@JvmName` gives the method another name than the function has.
+   */
+  readonly jvmMethod?: "absent" | "renamed";
   /** Java and Kotlin, on an annotation type: its elements with their defaults and their `@AliasFor`, so that a composed annotation can be read. */
   readonly annotationElements?: readonly AnnotationElement[];
   /** Java and Kotlin, on an annotation type: true when it has more elements than are kept, so a composed annotation that rests on it cannot be read. */

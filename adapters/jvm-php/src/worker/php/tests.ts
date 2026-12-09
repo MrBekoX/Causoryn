@@ -86,6 +86,8 @@ export function finishClass(state: PhpState, frame: ClassFrame): void {
   state.tests.push(...frame.candidates);
   // A parent class or a trait that holds tests and is declared after a `return`, `throw` or `exit` that may be taken exists only when that one was not (and PHPUnit 11 and 12 differ on whether
   // a class that follows a `return` is declared at all): it is a declaration under a condition, so the tests that a class gets from it are not sure (`SymbolDecl.conditional`).
+  // A class or a trait that follows a `return`, `throw` or `goto` is conditional whatever it holds (`declarations.ts`); this marks the one that follows an `exit` or `die` and holds a test.
+  // Only a trait and a class with an `extends` clause get here (`ClassFrame.afterExitAt`): a class with no parent never reaches a `TestCase`.
   const symbol = frame.afterExitAt === undefined ? undefined : state.symbols[frame.afterExitAt];
   if (frame.afterExitAt !== undefined && symbol !== undefined && frame.testMarked === true) state.symbols[frame.afterExitAt] = { ...symbol, conditional: true };
 }

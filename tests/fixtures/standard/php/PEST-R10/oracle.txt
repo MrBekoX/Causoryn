@@ -1,0 +1,6 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # a file that calls a function with a named argument called exit before its tests
+ INFO  Available tests:
+
+ - P\Tests\Feature\NamedExitTest::__pest_evaluable_after_a_named_argument_called_exit
+ - P\Tests\Feature\NamedExitTest::__pest_evaluable_it_registers_the_next_one_as_well.

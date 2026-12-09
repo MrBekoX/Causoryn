@@ -109,7 +109,7 @@ export const TRAIT_MEMBER_REASON =
 
 /** Why a PHP call to a function or class declared at run time (inside an if, a function body or a guard) is capped: it exists only when that code runs and no other declaration of the name exists. */
 export const CONDITIONAL_REASON =
-  "the declaration is made only when the code around it runs (inside an if, a function body or a function_exists/class_exists guard), and an internal, vendor or earlier declaration of the name may bind the call instead";
+  "the declaration is made only when the code around it runs (inside an if, a function body, a function_exists/class_exists guard, or after a return or throw of its file), or the request checks whether the name exists, and an internal, vendor or earlier declaration of the name may bind the call instead";
 
 /** Why a PHP call that names a type is capped inside a trait: the class scope of a trait method is the class that uses the trait. */
 export const TRAIT_SCOPE_REASON =

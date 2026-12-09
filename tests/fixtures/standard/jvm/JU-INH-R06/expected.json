@@ -1,0 +1,6 @@
+{
+  "rule": "`kotlin.test.Test` in a base class whose only subclass is an inner class without @Nested: no engine runs an inner class, so the test is not run.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery (ClassSelectorResolver, predicates/TestClassPredicates), junit-platform-commons org/junit/platform/commons/util/ReflectionUtils (findNestedClasses, visitAllNestedClasses)",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5",
+  "model": "negative"
+}

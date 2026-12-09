@@ -15,7 +15,7 @@ import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
 import { annotationElementsOf } from "./annotation-elements.js";
 import { annotationsOf, noteParameterAnnotations, routeAnnotations } from "./annotations.js";
-import { modifiersOf, returnShape } from "./modifiers.js";
+import { jvmMethodOf, modifiersOf, returnShape } from "./modifiers.js";
 import { outerScopeOf } from "./calls.js";
 import { readHeritage } from "./heritage.js";
 import { receiverRouteScope } from "./routes.js";
@@ -419,6 +419,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     superNames: heritage.names,
     abstract,
     junitShape: junitShape(state, outer, { access, inner, unread, annotations: annotationsOf(node) }),
+    junitNested: inner || outer?.junitNested === true,
     secondaryOnly: hasSecondary && primary === undefined,
     typeParameters: typeParameterNames(node),
     ctorName: `${qualified}.${name}`,
@@ -541,6 +542,8 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     ...(owner !== undefined && parameters.annotations.length > 0 ? { parameterAnnotations: parameters.annotations } : {}),
     ...(owner !== undefined && !hasBody ? { bodiless: true as const } : {}),
     ...(owner !== undefined ? returns : {}),
+    ...(owner !== undefined && suspend ? { suspend: true as const } : {}),
+    ...(owner !== undefined ? jvmMethodOf(node, annotations.map((annotation) => annotation.name)) : {}),
     ...(receiver === undefined ? {} : { receiver, ...(universalReceiver(state, node, receiver) ? { receiverAny: true as const } : {}) }),
   };
   state.symbols.push({ decl, body: hasBody ? qualified : undefined });

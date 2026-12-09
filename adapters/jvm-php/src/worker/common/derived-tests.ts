@@ -10,7 +10,7 @@
 import { MAX_HERITAGE_HOPS } from "../limits.js";
 import type { OutlineFile, RouteAnnotation, SymbolDecl, TestDecl } from "../types.js";
 import type { Hierarchy } from "./hierarchy.js";
-import { TESTNG_PACKAGE, discovers, isDisabledTestng, isUncertainTestng, resolveAnnotation, testAnnotationNamed } from "./test-annotations.js";
+import { TESTNG_PACKAGE, candidateTypeNames, discovers, testngMain, isDisabledTestng, isUncertainTestng, resolveAnnotation, testAnnotationNamed } from "./test-annotations.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** A test together with the file that declares it. */
@@ -139,6 +139,11 @@ class Derivation {
     });
   }
 
+  /** The qualified names a type written in the declaration `entry` can stand for (`candidateTypeNames`): none for a type of the request. */
+  private typeNames(entry: SymbolEntry): (written: string) => readonly string[] {
+    return (written) => candidateTypeNames(written, entry.file.imports, this.index.resolveTypeName(entry, written).kind === "inset");
+  }
+
   /** The methods that carry a composed test annotation. */
   private composedTests(): void {
     if (this.composed.size === 0) return;
@@ -154,7 +159,7 @@ class Derivation {
         for (const annotation of symbol.annotations) {
           const found = this.composedFor(entry, annotation);
           if (found === undefined) continue;
-          if (discovers(found.framework, found.simple, symbol, false) !== false) {
+          if (discovers(found.framework, found.simple, symbol, false, this.typeNames(entry)) !== false) {
             done.add(symbol.qualifiedName);
             this.add(file, symbol, found, "heuristic");
           }
@@ -198,12 +203,16 @@ class Derivation {
   private classMethods(file: OutlineFile, type: SymbolDecl, members: readonly SymbolDecl[], declared: ReadonlySet<string>, classification: "verified" | "heuristic", head?: string): void {
     const done = new Set<string>();
     for (const symbol of members) {
-      if (symbol.kind !== "Method" || symbol.isConstructor === true || symbol.access !== undefined || symbol.voidReturn !== true || symbol.bodiless === true) continue;
+      if (symbol.kind !== "Method" || symbol.isConstructor === true || symbol.access !== undefined || symbol.voidReturn !== true || symbol.suspend === true || symbol.jvmMethod === "absent" || symbol.bodiless === true) continue;
       if (declared.has(symbol.qualifiedName) || done.has(symbol.qualifiedName) || symbol.parent !== type.qualifiedName) continue;
       const entry = this.index.entryOf(file.path, symbol.qualifiedName);
       if (entry === undefined || this.hasTestngAnnotation(entry)) continue;
+      // The entry point `main` is not one of the methods TestNG looks at (`excludingMain`); when the types of its parameters are not told, the method may be left out.
+      const main = testngMain(symbol, this.typeNames(entry));
+      if (main === "excluded") continue;
       done.add(symbol.qualifiedName);
-      this.add(file, symbol, { framework: "testng", simple: "Test" }, classification, head);
+      // A Kotlin function that `@JvmName` renames is a test under the other name: the fact is kept, as a guess.
+      this.add(file, symbol, { framework: "testng", simple: "Test" }, main === "unknown" || symbol.jvmMethod === "renamed" ? "heuristic" : classification, head);
     }
   }
 

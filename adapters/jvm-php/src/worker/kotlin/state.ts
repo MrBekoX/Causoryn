@@ -54,6 +54,8 @@ export interface TypeScope {
   readonly abstract: boolean;
   /** Whether JUnit 5 can discover test classes in this type and the types around it: `no` for a private nested class or an `inner` class without `@Nested`, `maybe` when that is not proven. */
   readonly junitShape: "yes" | "maybe" | "no";
+  /** True when the type or a type around it is an `inner` class that only `@Nested` lets JUnit 5 discover: no other engine runs it (`kotlin.test.Test` may be on one). */
+  readonly junitNested: boolean;
   /** True when the class has secondary constructors but no primary one. */
   readonly secondaryOnly: boolean;
   /** The names of the type parameters of the type: in scope in its body, where they shadow a classifier of the same name. */

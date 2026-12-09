@@ -1,0 +1,3 @@
+# TestNG 7.12.0
+TEST p.KB :: plain   {testng, passed}
+TEST p.KB :: renamed   {testng, passed}
