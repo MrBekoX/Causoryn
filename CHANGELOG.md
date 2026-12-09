@@ -75,6 +75,10 @@ Closed in this line (no longer gates): `Test` and `TESTS` extraction in the C#, 
 - **The read-only git runner is hardened for `git log`:** every git call now also sets `diff.orderFile` and `core.attributesFile` to the null device and `log.showSignature=false`, so a path chosen by a repository's own config can no longer be read through `git log --numstat` (a network share, a device such as `/dev/zero`, or a secret file echoed in an error). `log` is the only new subcommand, and only in the validated form described under Added; `cat-file`, `ls-tree` and `rev-parse` are unchanged.
 - **CI test steps require a browser:** the test steps of `ci.yml` and `release.yml` set `CAUSORYN_REQUIRE_BROWSER=1`, so a runner without Chrome, Edge or Chromium fails instead of skipping the browser tests.
 
+### Security
+
+- **The Rust worker read its requests with a `serde_json` that has two advisories:** `serde_json` 1.0.154 is affected by RUSTSEC-2026-0649 (deserializing a `RawValue` from a map skips JSON validation) and RUSTSEC-2026-0650 (parsing a `Value` from untrusted input can overflow the stack). `native/rust-worker/Cargo.lock` now pins 1.0.157, the patched release; no other crate changes. The worker's source fingerprint covers `Cargo.lock`, so the pinned binary is rebuilt with `cargo build --locked` on its next start.
+
 ### Known limits
 
 - Fastify, Koa and Hono routes, and a `router` imported from another file, carry no framework marker and are `heuristic`.
