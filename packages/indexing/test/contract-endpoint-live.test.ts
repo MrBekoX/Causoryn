@@ -303,6 +303,8 @@ describe.skipIf(!pythonAvailable)("real Python worker: decorator routes the line
         "    return None",
         "",
       ].join("\n"),
+      // The worker emits a router's route only once an application includes the router (the full path is then known).
+      "main.py": ["from fastapi import FastAPI", "", "from items_routes import bp", "", "api = FastAPI()", "api.include_router(bp)", ""].join("\n"),
       "openapi.yaml": spec([
         { route: "/items/{itemId}", method: "delete", id: "deleteItem" },
         { route: "/orders", method: "get", id: "listOrders" },
