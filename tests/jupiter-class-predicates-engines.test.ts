@@ -1,7 +1,8 @@
 /**
  * The class predicates of JUnit Jupiter (`TestClassPredicates`, `ClassSelectorResolver`) for every test annotation that may reach the engine: JUnit 5's own and `kotlin.test.Test`, which is the
- * annotation of JUnit 5, JUnit 4 or TestNG by the classpath. A class that Jupiter never runs (a private or an inner class without `@Nested`) is run by no engine: its tests are no facts. A class
- * that only `@Nested` lets Jupiter run is a guess for `kotlin.test.Test`. A `@Nested` class of an abstract class is run through each concrete class that runs and inherits the abstract one
+ * annotation of JUnit 5, JUnit 4 or TestNG by the classpath. A class that Jupiter never runs is a fact for JUnit 5's own annotation only when no engine runs it either (a private member class); for
+ * `kotlin.test.Test` it stays as a guess when TestNG or JUnit 4 runs it (an `inner` class without `@Nested` is run by TestNG with its enclosing instance, a public class inside a private one by JUnit 4,
+ * a local class by JUnit 4). A class that only `@Nested` lets Jupiter run is a guess for `kotlin.test.Test`. A `@Nested` class of an abstract class is run through each concrete class that runs and inherits the abstract one
  * (`ReflectionUtils.visitAllNestedClasses` looks in the superclasses and the interfaces too).
  */
 import { afterAll, describe, expect, it } from "vitest";
@@ -35,15 +36,15 @@ const CONTRACT = java("AbstractContractTest", "abstract class AbstractContractTe
 describe("kotlin.test.Test under the class predicates of Jupiter", () => {
   const base = "package p\n\nimport kotlin.test.Test\n\nabstract class Base {\n    @Test\n    fun saves() { }\n}\n";
 
-  it("drops the test that a private nested, an inner class or a private class declares", async () => {
+  it("drops the test of a private nested class, and keeps the one of an inner class as a guess (TestNG runs it)", async () => {
     const found = await kotlinTests(
       "package p\n\nimport kotlin.test.Test\n\nclass Holder {\n    private class Priv {\n        @Test\n        fun a() { }\n    }\n    inner class Inn {\n        @Test\n        fun b() { }\n    }\n    class Stat {\n        @Test\n        fun c() { }\n    }\n    @Test\n    fun own() { }\n}\n",
     );
-    expect(found).toEqual(["p.Holder.Stat.c verified", "p.Holder.own verified"]);
+    expect(found).toEqual(["p.Holder.Inn.b heuristic", "p.Holder.Stat.c verified", "p.Holder.own verified"]);
   });
 
-  it("runs no inherited test through an inner subclass without @Nested", async () => {
-    expect(await kotlinTests(`${base}\nclass Holder {\n    inner class InnerSub : Base() {\n    }\n}\n`)).toEqual([]);
+  it("keeps the inherited test of an inner subclass without @Nested as a guess (TestNG runs the inner class)", async () => {
+    expect(await kotlinTests(`${base}\nclass Holder {\n    inner class InnerSub : Base() {\n    }\n}\n`)).toEqual(["p.Base.saves heuristic"]);
   });
 
   it("keeps the inherited test of a subclass that Jupiter runs and drops the other ones", async () => {
@@ -57,6 +58,40 @@ describe("kotlin.test.Test under the class predicates of Jupiter", () => {
     );
     expect(found.every((line) => line.endsWith(" heuristic"))).toBe(true);
     expect(found.length).toBe(1);
+  });
+});
+
+describe("the class shapes that another engine runs (kotlin.test.Test is the annotation of JUnit 5, JUnit 4 or TestNG)", () => {
+  const shape = (body: string, imports = "import kotlin.test.Test\n"): string => `package p\n\n${imports}\n${body}\n`;
+  const test = "@Test\n        fun t() { }\n";
+
+  it("keeps a test of an inner class without @Nested as a guess: TestNG runs it, JUnit 5 and JUnit 4 do not", async () => {
+    expect(await kotlinTests(shape(`class O {\n    inner class F {\n        ${test}    }\n}\n`))).toEqual(["p.O.F.t heuristic"]);
+  });
+
+  it("keeps a test of a public class inside a private class as a guess: JUnit 5 and JUnit 4 run it, TestNG does not reach it", async () => {
+    expect(await kotlinTests(shape(`class O {\n    private class P {\n        class F {\n            ${test}        }\n    }\n}\n`))).toEqual(["p.O.P.F.t heuristic"]);
+  });
+
+  it("keeps the test of a class inside a private class verified for JUnit 5's own annotation (Jupiter runs a static nested class that stands on its own)", async () => {
+    expect(await kotlinTests(shape(`class O {\n    private class P {\n        class F {\n            ${test}        }\n    }\n}\n`, "import org.junit.jupiter.api.Test\n"))).toEqual(["p.O.P.F.t verified"]);
+  });
+
+  it("drops the test of a private member class, and of an inner class that a private class holds: no engine runs them", async () => {
+    expect(await kotlinTests(shape(`class O {\n    private class F {\n        ${test}    }\n}\n`))).toEqual([]);
+    expect(await kotlinTests(shape(`class O {\n    private class P {\n        inner class F {\n            ${test}        }\n    }\n}\n`))).toEqual([]);
+  });
+
+  it("keeps a test of a local class as a guess (JUnit 4 runs it) for kotlin.test.Test only", async () => {
+    const local = (imports: string): string => shape(`class O {\n    fun make() {\n        class F {\n            ${test}        }\n    }\n}\n`, imports);
+    const guessed = await kotlinTests(local("import kotlin.test.Test\n"));
+    expect(guessed.length).toBe(1);
+    expect(guessed[0]?.endsWith(" heuristic")).toBe(true);
+    expect(await kotlinTests(local("import org.junit.jupiter.api.Test\n"))).toEqual([]);
+  });
+
+  it("drops an inner class without @Nested for JUnit 5's own annotation", async () => {
+    expect(await kotlinTests(shape(`class O {\n    inner class F {\n        ${test}    }\n}\n`, "import org.junit.jupiter.api.Test\n"))).toEqual([]);
   });
 });
 

@@ -6,11 +6,12 @@
 import type { NodeRef, ResponseBuilder } from "../facts.js";
 import { boundedName, boundedQualifiedName } from "../names.js";
 import type { OutlineFile, RouteDecl } from "../types.js";
-import { edgeFact } from "./edge-fact.js";
+import { CONDITIONAL_HANDLER_REASON, edgeFact } from "./edge-fact.js";
 import { inheritedPhpRoutes } from "./php-inherited.js";
 import { PhpLevels } from "./php-levels.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { QUALIFIED_HEAD_REASON, routeWithHeads } from "./qualified-heads.js";
+import { ScopeCaps } from "./call-caps.js";
 import { jaxrsHandlerRoutes } from "./jaxrs-handlers.js";
 import { ktorExtensionRoutes } from "./ktor-extensions.js";
 import { springRoutes } from "./spring-handlers.js";
@@ -30,7 +31,7 @@ function findHandler(
   hierarchy: Hierarchy,
   file: OutlineFile,
   route: RouteDecl,
-): { readonly entry: SymbolEntry } | { readonly problem: string } {
+): { readonly entry: SymbolEntry; readonly from?: SymbolEntry } | { readonly problem: string } {
   const handler = route.handler;
   if (handler === undefined) return { problem: "the handler is inline (a closure or lambda), so there is no ROUTES_TO edge" };
   if (handler.kind === "symbol") {
@@ -48,7 +49,7 @@ function findHandler(
   const label = `${boundedName(handler.typeName)}.${boundedName(handler.member)}`;
   if (type.kind === "external") return { problem: `the handler ${label} was not found in the request` };
   const found = hierarchy.findMembers(type.entry, handler.member, -1, true).first[0];
-  return found === undefined ? { problem: `the handler ${label} was not found in the request` } : { entry: found };
+  return found === undefined ? { problem: `the handler ${label} was not found in the request` } : { entry: found, from: type.entry };
 }
 
 /**
@@ -65,6 +66,11 @@ function inheritedHandler(index: SymbolIndex, builder: ResponseBuilder, emitted:
   builder.addNode({ ...ref, span, attributes: method.symbol.cyclomatic === undefined ? {} : { cyclomatic: method.symbol.cyclomatic } });
   builder.addEdge(edgeFact("CONTAINS", index.refOf(owner), ref, "verified", { file: owner.file, ...span }, "declaration inside its container"));
   return ref;
+}
+
+/** The class or trait that declares a method (the method itself when the index has no entry for its parent). */
+function declaringClass(index: SymbolIndex, method: SymbolEntry): SymbolEntry {
+  return (method.symbol.parent === undefined ? undefined : index.entryOf(method.file.path, method.symbol.parent)) ?? method;
 }
 
 /** Emits Endpoint nodes and ROUTES_TO edges for every route of the request. */
@@ -91,6 +97,7 @@ export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: Re
   }
   for (const { file, text } of phpRoutes?.warnings ?? []) builder.addWarning(`${file.path}: ${text}`);
   const emittedHandlers = new Set<string>();
+  let caps: ScopeCaps | undefined;
   for (const [file, count] of spring.skipped) builder.addWarning(`${file.path}: ${String(count)} route(s) were not emitted: ${UNREADABLE_ROUTES_REASON}`);
   for (const file of index.files) {
     if (builder.isStopped) return;
@@ -117,18 +124,22 @@ export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: Re
         builder.addWarning(`${file.path}: route ${name}: ${found.problem}`);
         continue;
       }
+      // PHP: the method that handles the route is the one of the class that was declared first under its name. A route is capped when a class or a trait on the way from the class of the
+      // route to the one that declares the method is conditional (`ScopeCaps.handlerPathIsConditional`); a route whose own class is conditional is capped before (`capConditionalHandlers`).
+      const handlerOf = from ?? ("entry" in found && found.from !== undefined ? { owner: found.from, method: found.entry } : undefined);
+      const capped = route.classification === "verified" && handlerOf !== undefined && index.settings.language === "php" && (caps ??= new ScopeCaps(index, hierarchy)).handlerPathIsConditional(handlerOf.owner, declaringClass(index, handlerOf.method));
       builder.addEdge(
         edgeFact(
           "ROUTES_TO",
           { kind: "Endpoint", qualifiedName: name, relativePath: file.path },
           "ref" in found ? found.ref : index.refOf(found.entry),
-          route.classification,
+          capped ? "heuristic" : route.classification,
           { file, startLine: route.line, endLine: route.endLine },
           `${route.framework} route registration`,
           {
             evidenceKind: "route-attribute",
-            ...(route.classification === "heuristic"
-              ? { ambiguity: { candidates: ["ref" in found ? found.ref.qualifiedName : found.entry.symbol.qualifiedName], reason: route.doubt ?? (written.classification === "verified" ? QUALIFIED_HEAD_REASON : "the framework is recognized only by a simple name, not by an import") } }
+            ...(capped || route.classification === "heuristic"
+              ? { ambiguity: { candidates: ["ref" in found ? found.ref.qualifiedName : found.entry.symbol.qualifiedName], reason: (capped ? CONDITIONAL_HANDLER_REASON : undefined) ?? route.doubt ?? (written.classification === "verified" ? QUALIFIED_HEAD_REASON : "the framework is recognized only by a simple name, not by an import") } }
               : {}),
           },
         ),

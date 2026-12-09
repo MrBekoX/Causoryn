@@ -16,6 +16,8 @@ import { codeChild, codeChildCount } from "../extras.js";
 const MAX_EXPRESSION_DEPTH = 8;
 /** Operands of one concatenation chain that are read. */
 const MAX_CONCATENATION_PARTS = 32;
+/** Constants of one `const A = 1, B = 2;` statement that are read. */
+const MAX_CONSTANTS_PER_STATEMENT = 64;
 
 function clauseName(cursor: TreeCursorLike): { name: string; alias: string | undefined; kind: string | undefined } {
   const read: { name: string; alias: string | undefined; kind: string | undefined } = {
@@ -104,6 +106,12 @@ export function pathValue(state: PhpState, node: TreeNodeLike, depth: number): s
       const callee = node.childForFieldName("function");
       const args = node.childForFieldName("arguments");
       const called = callee?.text.replace(/^\\/u, "");
+      // WordPress `plugin_dir_path( __FILE__ )` is `trailingslashit( dirname( $file ) )`; only the include map reads it.
+      if (state.wordpressPaths && called === "plugin_dir_path" && args !== null && codeChildCount(args) === 1) {
+        const wrapper = codeChild(args, 0);
+        const given = wrapper === null ? null : codeChild(wrapper, 0);
+        return given?.type === "name" && given.text === "__FILE__" ? `${directoryOf(state)}/`.replace(/^\.\//u, "") : undefined;
+      }
       if (callee === null || args === null || (called !== "dirname" && called !== "base_path") || codeChildCount(args) > 1) return undefined;
       const wrapper = codeChild(args, 0);
       const argument = wrapper === null ? undefined : codeChild(wrapper, 0);
@@ -153,16 +161,134 @@ function workspacePath(value: string): string | undefined {
   return normalized;
 }
 
+/** The workspace path that a path value names for the include map (the value of a constant joined with the literal end of the expression), or `undefined` for a path outside the workspace. */
+export function includePathOf(value: string): string | undefined {
+  const target = workspacePath(value);
+  return target === undefined ? undefined : boundedQualifiedName(target);
+}
+
+/** The workspace path of the file an include expression names, or `undefined` when the path is not known from the source (the one reading that gives the IMPORTS edge and the include map). */
+export function includeTarget(state: PhpState, node: TreeNodeLike, wordpress = false): string | undefined {
+  const operand = codeChild(node, 0);
+  state.wordpressPaths = wordpress;
+  const value = operand === null ? undefined : pathValue(state, operand, 0);
+  state.wordpressPaths = false;
+  const target = value === undefined || value.startsWith(ROOT_MARK) ? undefined : workspacePath(value);
+  return target === undefined ? undefined : boundedQualifiedName(target);
+}
+
+/** The operands of a chain `a . b . c`, from left to right; `undefined` when the expression is another operation or the chain is too long. A node that is not a concatenation is a chain of one. */
+function concatenationParts(node: TreeNodeLike): TreeNodeLike[] | undefined {
+  const rights: TreeNodeLike[] = [];
+  let current: TreeNodeLike = node;
+  while (current.type === "binary_expression") {
+    if (current.childForFieldName("operator")?.type !== ".") return undefined;
+    const right = current.childForFieldName("right");
+    const left = current.childForFieldName("left");
+    if (right === null || left === null || rights.length >= MAX_CONCATENATION_PARTS) return undefined;
+    rights.push(right);
+    current = left;
+  }
+  return [current, ...rights.reverse()];
+}
+
+/** The text at the end of an interpolated string that no variable follows (`"{$dir}/x.php"` gives `/x.php`); the escapes are not read. */
+function trailingContent(node: TreeNodeLike): string {
+  let tail = "";
+  for (let index = node.namedChildCount - 1; index >= 0; index -= 1) {
+    const part = node.namedChild(index);
+    if (part === null || part.type !== "string_content") break;
+    tail = part.text + tail;
+  }
+  return tail;
+}
+
+/**
+ * What the include map reads from an include expression (`includes.ts`):
+ * - `target`: the workspace path of the file, as the IMPORTS edge reads it (and `plugin_dir_path( __FILE__ )`);
+ * - `constant`: the expression is `NAME . 'literal'` for a constant `NAME`: the map resolves the constant after every file is read, from the files that define it;
+ * - `tail`: the literal text at the end of an expression whose beginning is not read (`$dir . '/x.php'`, `"{$dir}/x.php"`): a file name is known, the directory is not.
+ */
+export interface IncludeShape {
+  readonly target: string | undefined;
+  readonly constant?: { readonly name: string; readonly tail: string };
+  readonly tail?: string;
+}
+
+/** Reads an include expression for the map of which file loads which. */
+export function includeShape(state: PhpState, node: TreeNodeLike): IncludeShape {
+  const target = includeTarget(state, node, true);
+  if (target !== undefined) return { target };
+  const operand = codeChild(node, 0);
+  const parts = operand === null ? undefined : concatenationParts(operand);
+  if (parts === undefined) return { target };
+  let tail = "";
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index] as TreeNodeLike;
+    const literal = literalString(part);
+    if (literal !== undefined) {
+      tail = literal + tail;
+      continue;
+    }
+    if (part.type === "encapsed_string") tail = trailingContent(part) + tail;
+    break;
+  }
+  const first = parts[0] as TreeNodeLike;
+  if (parts.length > 1 && first.type === "name" && first.text !== "__DIR__" && first.text !== "__FILE__" && parts.slice(1).every((part) => literalString(part) !== undefined)) {
+    return { target, constant: { name: first.text, tail }, ...(tail === "" ? {} : { tail }) };
+  }
+  return tail === "" ? { target } : { target, tail };
+}
+
+/** A constant that a statement defines: its name, and its value when it is a path the map reads (`undefined` for any other value). */
+export interface DefinedConstant {
+  readonly name: string;
+  readonly value: string | undefined;
+}
+
+/** The value of a constant that holds a path, as the include map reads it (`__DIR__ . '/'`, `dirname( __FILE__ ) . '/'`, `plugin_dir_path( __FILE__ )`). */
+function constantValue(state: PhpState, node: TreeNodeLike | null | undefined): string | undefined {
+  if (node === null || node === undefined) return undefined;
+  state.wordpressPaths = true;
+  const value = pathValue(state, node, 0);
+  state.wordpressPaths = false;
+  return value === undefined || value.startsWith(ROOT_MARK) ? undefined : value;
+}
+
+/**
+ * The constants that a `define( 'NAME', value )` call or a `const NAME = value;` statement at the top of a file defines. A `define` whose name is not a literal defines nothing that is
+ * known. A `const` in a namespace defines a namespaced constant: it is listed with no value, so it keeps a global constant of the same name from being resolved.
+ */
+export function definedConstants(state: PhpState, node: TreeNodeLike): DefinedConstant[] {
+  if (node.type === "function_call_expression") {
+    const callee = node.childForFieldName("function");
+    const args = node.childForFieldName("arguments");
+    if (callee === null || args === null || callee.text.replace(/^\\/u, "").toLowerCase() !== "define" || codeChildCount(args) < 2) return [];
+    const nameWrapper = codeChild(args, 0);
+    const name = literalString(nameWrapper === null ? undefined : codeChild(nameWrapper, 0));
+    if (name === undefined || name === "") return [];
+    const valueWrapper = codeChild(args, 1);
+    return [{ name, value: constantValue(state, valueWrapper === null ? undefined : codeChild(valueWrapper, 0)) }];
+  }
+  const found: DefinedConstant[] = [];
+  const count = Math.min(codeChildCount(node), MAX_CONSTANTS_PER_STATEMENT);
+  for (let index = 0; index < count; index += 1) {
+    const element = codeChild(node, index);
+    const name = element === null ? null : codeChild(element, 0);
+    if (element === null || name === null || name.type !== "name") continue;
+    found.push({ name: name.text, value: state.block > 0 ? undefined : constantValue(state, codeChild(element, 1)) });
+  }
+  return found;
+}
+
 /** Records one `require` / `include` statement; the cursor is on the include expression. */
 export function collectInclude(state: PhpState, cursor: TreeCursorLike): void {
   const node = cursor.currentNode;
-  const operand = codeChild(node, 0);
-  const value = operand === null ? undefined : pathValue(state, operand, 0);
-  const target = value === undefined || value.startsWith(ROOT_MARK) ? undefined : workspacePath(value);
+  const target = includeTarget(state, node);
   const line = node.startPosition.row + 1;
   state.imports.push(
     target === undefined
       ? { form: "file", target: "", dynamic: true, line }
-      : { form: "file", target: boundedQualifiedName(target), line },
+      : { form: "file", target, line },
   );
 }

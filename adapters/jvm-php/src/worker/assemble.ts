@@ -8,6 +8,7 @@ import { Hierarchy } from "./common/hierarchy.js";
 import { emitHeritageEdges } from "./common/heritage-edges.js";
 import { emitImportEdges } from "./common/imports.js";
 import { CallResolver } from "./common/resolve-calls.js";
+import { jvmNameDoubt } from "./common/jvm-names.js";
 import { testContainsDoubt } from "./common/php-pest-doubt.js";
 import { PhpLevels } from "./common/php-levels.js";
 import { emitRoutes } from "./common/routes.js";
@@ -95,7 +96,7 @@ function emitDeclarations(index: SymbolIndex, builder: ResponseBuilder, accepted
         span: test.span,
         attributes: { framework: test.framework, ...(cyclomatic === undefined ? {} : { cyclomatic }) },
       });
-      contain(file, test.parent, entry, test.span, testContainsDoubt(test));
+      contain(file, test.parent, entry, test.span, jvmNameDoubt(test) ?? testContainsDoubt(test));
     }
   }
 }

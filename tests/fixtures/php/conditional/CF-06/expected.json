@@ -1,0 +1,13 @@
+{
+  "rule": "A class that extends, implements or uses a type that follows a return guard of its file is capped on the INHERITS and IMPLEMENTS edges too, and the constructor the call reaches is the one of the type that was declared first.",
+  "source": "php-src 8.3 Zend/zend_inheritance.c zend_do_link_class and Zend/zend_compile.c zend_compile_class_decl (a class resolves its parent, interfaces and traits by name when it is declared); PHP manual, Constructors and Destructors (a class without a constructor runs the one of its parent)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS Acme\\App\\Cart.total -> Acme\\Money.of heuristic",
+    "CALLS Acme\\Money.of -> Acme\\Money.__construct verified",
+    "IMPLEMENTS Acme\\Money -> Acme\\Currency heuristic",
+    "INHERITS Acme\\App\\Cart -> Acme\\Money heuristic"
+  ]
+}

@@ -8,6 +8,7 @@ import type { CallSite, HeritageDecl, ImportDecl, RouteDecl, SourceFile, SymbolD
 import { PHP_DECISIONS } from "./complexity.js";
 import type { ProviderClassFacts, Registration } from "./route-facts.js";
 import type { LoadSite, RouteExtras } from "./route-loads.js";
+import type { ConstantDefinition, IncludeSite } from "./route-facts.js";
 
 /** Most call sites of one function that call the same target in the same form; more of them add no information. */
 export const MAX_REPEATED_CALLS = 64;
@@ -172,6 +173,18 @@ export interface PhpState {
   readonly warnings: string[];
   /** The names that the file checks for existence (`class_exists('X')`, `function_exists('x')`): `c:` or `f:` and the lower-cased name (`existence.ts`). */
   readonly checked: Set<string>;
+  /** True once a check past the cap was dropped (`existence.ts`): any class-like or function of the request may be the name that it asked about. */
+  checkedCut: boolean;
+  /** The `require` and `include` statements of the file with the place of each (`includes.ts`): the map of which file loads which is built from them after every file is read. */
+  readonly includes: IncludeSite[];
+  /** True while the include map reads a path: it also reads `plugin_dir_path(__FILE__)` (the directory of the file, with a trailing slash), which the IMPORTS edge does not (`includes.ts`). */
+  wordpressPaths: boolean;
+  /** True once an include past the cap was dropped (`includes.ts`): any file of the request may be loaded by it. */
+  includesCut: boolean;
+  /** The constants the file defines with `define()` or a top-level `const`, with the place of each (`includes.ts`). */
+  readonly constants: ConstantDefinition[];
+  /** True once a constant past the cap was dropped (`includes.ts`): no constant of the request is resolved. */
+  constantsCut: boolean;
   /** The namespace of the first `namespace` declaration; absent when the file has none. */
   fileNamespace: string | undefined;
   /** The namespace the walk is currently in. */
@@ -248,6 +261,12 @@ export function createState(file: SourceFile): PhpState {
     domainRoutes: new Set(),
     warnings: [],
     checked: new Set(),
+    checkedCut: false,
+    includes: [],
+    includesCut: false,
+    constants: [],
+    constantsCut: false,
+    wordpressPaths: false,
     fileNamespace: undefined,
     namespace: "",
     block: 0,

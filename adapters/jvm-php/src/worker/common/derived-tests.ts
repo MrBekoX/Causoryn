@@ -10,7 +10,7 @@
 import { MAX_HERITAGE_HOPS } from "../limits.js";
 import type { OutlineFile, RouteAnnotation, SymbolDecl, TestDecl } from "../types.js";
 import type { Hierarchy } from "./hierarchy.js";
-import { TESTNG_PACKAGE, candidateTypeNames, discovers, testngMain, isDisabledTestng, isUncertainTestng, resolveAnnotation, testAnnotationNamed } from "./test-annotations.js";
+import { TESTNG_PACKAGE, candidateTypeNames, discovers, publicInBytecode, testngMain, isDisabledTestng, isUncertainTestng, resolveAnnotation, testAnnotationNamed } from "./test-annotations.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** A test together with the file that declares it. */
@@ -203,7 +203,7 @@ class Derivation {
   private classMethods(file: OutlineFile, type: SymbolDecl, members: readonly SymbolDecl[], declared: ReadonlySet<string>, classification: "verified" | "heuristic", head?: string): void {
     const done = new Set<string>();
     for (const symbol of members) {
-      if (symbol.kind !== "Method" || symbol.isConstructor === true || symbol.access !== undefined || symbol.voidReturn !== true || symbol.suspend === true || symbol.jvmMethod === "absent" || symbol.bodiless === true) continue;
+      if (symbol.kind !== "Method" || symbol.isConstructor === true || !publicInBytecode(symbol) || symbol.voidReturn !== true || symbol.suspend === true || symbol.jvmMethod === "absent" || symbol.bodiless === true) continue;
       if (declared.has(symbol.qualifiedName) || done.has(symbol.qualifiedName) || symbol.parent !== type.qualifiedName) continue;
       const entry = this.index.entryOf(file.path, symbol.qualifiedName);
       if (entry === undefined || this.hasTestngAnnotation(entry)) continue;

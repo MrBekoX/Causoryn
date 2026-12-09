@@ -1,0 +1,5 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other copy v1: 1250
+$ php oracle/run-alone.php
+pkg v2: 12.50

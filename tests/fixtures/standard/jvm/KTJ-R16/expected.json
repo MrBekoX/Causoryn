@@ -1,0 +1,14 @@
+{
+  "rule": "Kotlin + TestNG: a method that carries @Test itself is run whether it is synthetic or an inline function with a reified type parameter, so the worker keeps it only as a guess.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (IsTestMethod, IsTestFactoryMethod, IsTestTemplateMethod) and junit-platform-commons ReflectionUtils (findMethods); Kotlin 2.5.0 documentation, Java to Kotlin interop (Visibility, Handling signature clashes with @JvmName, Function names of value classes), JVM method names read with javap",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.SynNgTest :: plain",
+    "p.SynNgTest :: reif",
+    "p.SynNgTest :: syn"
+  ],
+  "allowVerified": [
+    "p.SynNgTest :: plain"
+  ]
+}

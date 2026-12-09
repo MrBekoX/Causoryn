@@ -1,0 +1,13 @@
+{
+  "rule": "Kotlin + TestNG: an `internal` @Test function is registered as `name$module`, also in an `internal` class; the public function keeps its name.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (IsTestMethod, IsTestFactoryMethod, IsTestTemplateMethod) and junit-platform-commons ReflectionUtils (findMethods); Kotlin 2.5.0 documentation, Java to Kotlin interop (Visibility, Handling signature clashes with @JvmName, Function names of value classes), JVM method names read with javap",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.InternalNgTest :: internalTest$main",
+    "p.InternalNgTest :: publicTest"
+  ],
+  "allowVerified": [
+    "p.InternalNgTest :: publicTest"
+  ]
+}

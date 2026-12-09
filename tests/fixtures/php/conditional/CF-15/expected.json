@@ -1,0 +1,13 @@
+{
+  "rule": "Two bundled base classes behind two guards: a class of the plugin that extends one of them, and the code that creates it, are capped, because the class that runs as parent (and its constructor) is the one declared first.",
+  "source": "php-src 8.3 Zend/zend_inheritance.c zend_do_link_class and Zend/zend_compile.c zend_compile_class_decl (a class resolves its parent, interfaces and traits by name when it is declared); PHP manual, Constructors and Destructors (a class without a constructor runs the one of its parent)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS My_Async.go -> WP_Async_Request.dispatch heuristic",
+    "CALLS my_queue_push -> My_Async heuristic",
+    "INHERITS My_Async -> WP_Async_Request heuristic",
+    "INHERITS WP_Background_Process -> WP_Async_Request heuristic"
+  ]
+}

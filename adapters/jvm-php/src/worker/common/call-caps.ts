@@ -92,6 +92,7 @@ export class ScopeCaps {
 
   /** Java: a call on a name written like a type is not proven when a field of that name may be in scope, which obscures the type (JLS 6.4.2; see `FieldDoubts`). */
   fieldReceiver(caller: SymbolEntry, site: CallSite, target: Target): Target {
+    if (this.index.settings.language === "php") return this.ownName(caller, site, target);
     if (site.receiver.kind !== "type" || target.kind !== "inset" || target.base !== "verified") return target;
     return this.fields.mayBeField(caller, site, site.receiver.typeName) ? boundByDoubt("fieldReceiver", target) : target;
   }
@@ -116,14 +117,23 @@ export class ScopeCaps {
   /**
    * PHP: a declaration made at run time (see `SymbolDecl.conditional`) is not proven to be the one the call binds, and nothing that lies on its way is either:
    * the member found, the class that declares it, the class the call names, and every type between them (a guarded `class C extends P` makes `new C()` reach the
-   * constructor of `P` only when no other `C` exists).
+   * constructor of `P` only when no other `C` exists). A class that declares no constructor gives `new C()` the constructor of the first ancestor that has one, and of
+   * none when no ancestor in the request has one: another copy of a conditional ancestor may have one, so every ancestor counts then (the target is the class itself).
+   * The class of the code itself (`own`: `self::`, `$this->`, `new self`, a call by the name of the class inside its own body) is the declaration that is running, so it is
+   * not capped by being conditional: only the types above it count.
    */
   conditional(target: Target): Target {
     if (this.index.settings.language !== "php" || target.kind !== "inset" || target.base !== "verified") return target;
     const isConditional = (entry: SymbolEntry): boolean => entry.symbol.conditional === true;
     const declaring = (entry: SymbolEntry): SymbolEntry | undefined => (entry.symbol.parent === undefined ? undefined : this.index.entryOf(entry.file.path, entry.symbol.parent));
-    if (target.found.first.some((entry) => isConditional(entry) || (declaring(entry) !== undefined && isConditional(declaring(entry) as SymbolEntry)))) return boundByDoubt("conditional", target);
-    return target.named !== undefined && this.pathIsConditional(target.named, target.found.first.map((entry) => declaring(entry) ?? entry), isConditional, target.own === true) ? boundByDoubt("conditional", target) : target;
+    const own = target.own === true && target.named !== undefined ? entryKey(target.named) : undefined;
+    const counts = (entry: SymbolEntry): boolean => isConditional(entry) && entryKey(entry) !== own;
+    if (target.found.first.some((entry) => counts(entry) || (declaring(entry) !== undefined && counts(declaring(entry) as SymbolEntry)))) return boundByDoubt("conditional", target);
+    if (target.named === undefined) return target;
+    // No constructor is declared in the request: the call reaches the implicit one, or the one of an ancestor that another copy of a conditional ancestor may declare.
+    const noMember = target.found.first.every((entry) => entry.symbol.kind === "Class" || entry.symbol.kind === "Interface");
+    const capped = noMember ? this.anyAncestorConditional(target.named, isConditional, target.own === true) : this.pathIsConditional(target.named, target.found.first.map((entry) => declaring(entry) ?? entry), isConditional, target.own === true);
+    return capped ? boundByDoubt("conditional", target) : target;
   }
 
   /**
@@ -152,6 +162,55 @@ export class ScopeCaps {
       first = false;
     }
     return true;
+  }
+
+  /**
+   * PHP: true when the handler of a route that `named` (the class of the route) gets from `declaring` (the class or the trait that declares the method) may be another declaration than the
+   * one the request shows: a class or a trait from `named` up to `declaring`, `named` itself included, is conditional (see `pathIsConditional`). The router makes the class by its name when
+   * the route runs, so the method that runs is the one of the declaration that was made first. Other languages answer no.
+   */
+  handlerPathIsConditional(named: SymbolEntry, declaring: SymbolEntry): boolean {
+    if (this.index.settings.language !== "php") return false;
+    return this.pathIsConditional(named, [declaring], (entry) => entry.symbol.conditional === true, false);
+  }
+
+  /**
+   * True when a class or a trait among the ancestors of `named` (every level, not only the ones up to a declaration) is conditional: a constructor that the request does not show
+   * may come from another copy of it. A type that is an interface has no body to run, so it does not count. The class of the code itself (`own`) is not capped by being conditional.
+   * The answer is kept like the one of `pathIsConditional`; a walk that the budget cannot pay answers yes.
+   */
+  private anyAncestorConditional(named: SymbolEntry, isConditional: (entry: SymbolEntry) => boolean, own: boolean): boolean {
+    const key = `${entryKey(named)}\u0000${own ? "o" : "i"}\u0000*`;
+    const known = this.paths.get(key);
+    if (known !== undefined) return known;
+    let answer = false;
+    let first = true;
+    for (const level of this.hierarchy.levels(named, true)) {
+      if (!this.index.budget.charge(level.length + 1)) {
+        answer = true;
+        break;
+      }
+      if (!(own && first) && level.some((entry) => isConditional(entry) && (entry.symbol.kind === "Class" || entry.symbol.trait === true))) {
+        answer = true;
+        break;
+      }
+      first = false;
+    }
+    if (this.paths.size >= MAX_PATH_ANSWERS) this.paths.clear();
+    this.paths.set(key, answer);
+    return answer;
+  }
+
+  /**
+   * PHP: a call by the name of the class that holds the code (`Acme_Logger::make()`, `new Acme_Logger`, `new self`) names the class of the code itself: the code runs only when this
+   * declaration was made, and then no other declaration of the name exists (php-src 8.3 `zend_do_link_class`: a name that is in use is a fatal error, so a guard is the only way to a
+   * second copy). Such a call is read as `own`, like `self::`. It runs just before `conditional`.
+   */
+  private ownName(caller: SymbolEntry, site: CallSite, target: Target): Target {
+    if (this.index.settings.language !== "php" || target.kind !== "inset" || target.base !== "verified" || target.own === true || target.named === undefined) return target;
+    if (site.receiver.kind !== "type" && site.form !== "construct") return target;
+    const holder = this.index.enclosingTypes(caller)[0];
+    return holder !== undefined && entryKey(holder) === entryKey(target.named) ? { ...target, own: true } : target;
   }
 
   /**

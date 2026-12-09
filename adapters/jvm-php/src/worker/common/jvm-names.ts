@@ -1,0 +1,123 @@
+/**
+ * Kotlin functions whose JVM method is not the one the source says. A test framework reads the compiled method (`Method.getName`), so it registers a Kotlin test under the JVM name, and the source
+ * name is only a guess of it (Kotlin documentation, "Calling Kotlin from Java"; the bytecode of the oracle's classes agrees with each rule below):
+ *  - an `internal` function is compiled as `name$module`; the module name is not in the source (`$main` under a bare compiler, the name of the Gradle or Maven module otherwise). `@PublishedApi`
+ *    makes an `internal` function part of the public API, and it keeps its name;
+ *  - `@JvmName("x")` names the method `x`;
+ *  - a function that takes a value class (or has one as the receiver of an extension) is compiled as `name-hash`, whatever the value class is declared over: the hash comes from the signature. A type
+ *    argument (`List<Id>`) and the function types are erased and do not count; `kotlin.Result` is a value class that the compiler does not mangle for, which no source rule explains, so it is left open;
+ *  - a `@JvmStatic` function is a static method (of the object, or of the class around a companion object), which JUnit does not run as a test;
+ *  - a member of a value class is a static method `name-impl`;
+ *  - an extension function is a method of its plain name that takes the receiver as its first parameter, so the framework reports it under that name, and the node of the test carries the receiver.
+ * `jvmNameOf` answers for one test; the answer is only a doubt (the test is kept, as `heuristic`), never a name.
+ */
+import type { OutlineFile, SymbolDecl, TestDecl } from "../types.js";
+import type { Ambiguity } from "../facts.js";
+import type { SymbolEntry, SymbolIndex } from "./symbols.js";
+
+type JvmName = NonNullable<TestDecl["jvmName"]>;
+
+/** Why each kind of difference makes a test a guess; the text names the JVM name that the framework registers. */
+const REASONS: Readonly<Record<JvmName, string>> = {
+  module:
+    "the JVM name of a Kotlin `internal` function is `name$module` (the module name is not in the source), and the framework registers the test under that name, not under the source name",
+  renamed: "the JVM name of this Kotlin function is set by `@JvmName` and differs from its source name, and the framework registers the test under the JVM name",
+  hash: "the JVM name of a Kotlin function that takes a value class (or is an extension of one) is `name-hash`, and the framework registers the test under that name, not under the source name",
+  static: "the JVM method of a Kotlin `@JvmStatic` function is static (on the object, or on the class around a companion object), which JUnit does not run as a test and TestNG registers under the class itself",
+  extension:
+    "the JVM method of a Kotlin extension function has its plain name, and the framework registers the test under it, while this test is named with the receiver type of the extension",
+  owner: "the JVM methods of a Kotlin value class are static methods named `name-impl`, which a test framework does not register under the source name",
+};
+
+/** The reason that a test with `jvmName` is a guess. */
+export function jvmNameReason(name: JvmName): string {
+  return REASONS[name];
+}
+
+/** The ambiguity that a test with `jvmName` shows on its CONTAINS edge, or `undefined` for a test without one. */
+export function jvmNameDoubt(test: TestDecl): Ambiguity | undefined {
+  return test.jvmName === undefined ? undefined : { candidates: [test.qualifiedName], reason: REASONS[test.jvmName] };
+}
+
+/** The simple names of the standard value classes that the compiler mangles a function for (`kotlin.UInt`, `ULong`, `UByte`, `UShort`, their arrays, and `kotlin.time.Duration`). */
+const STDLIB_VALUE_CLASSES: ReadonlySet<string> = new Set(["UInt", "ULong", "UByte", "UShort", "UIntArray", "ULongArray", "UByteArray", "UShortArray", "Duration"]);
+
+/** The prefixes of packages that declare no value class (the JDK, and the test frameworks). */
+const PLAIN_PACKAGES: readonly string[] = ["java.", "javax.", "org.junit.", "org.testng.", "kotlin.collections.", "kotlin.io.", "kotlin.text.", "kotlin.sequences.", "kotlin.reflect.", "kotlin.jvm."];
+
+/** Whether the annotation names (written, possibly qualified) include `simple`. */
+function hasAnnotation(symbol: SymbolDecl, simple: string): boolean {
+  return (symbol.annotations ?? []).some((annotation) => annotation.name === simple || annotation.name.endsWith(`.${simple}`));
+}
+
+/** The head of a written type: nullability, type arguments and a qualified prefix that is not part of the name are removed (`a.B<C>?` is `a.B`). */
+function headOf(text: string): string {
+  const open = text.indexOf("<");
+  return (open < 0 ? text : text.slice(0, open)).replace(/\?+$/u, "").trim();
+}
+
+/** Whether every wildcard import of the file names a package that declares no value class. */
+function plainWildcards(file: OutlineFile): boolean {
+  return file.imports.every((decl) => decl.form !== "wildcard" || PLAIN_PACKAGES.some((prefix) => `${decl.target}.`.startsWith(prefix)) || decl.target === "kotlin" || decl.target === "kotlin.annotation");
+}
+
+/** `hash` for a type that is a value class, `maybe` when that cannot be told from the request, `no` otherwise. */
+function valueClassOf(index: SymbolIndex, entry: SymbolEntry, text: string): "hash" | "maybe" | "no" {
+  if (text === "?") return "maybe";
+  const head = headOf(text);
+  if (head === "") return "maybe";
+  if ([...(entry.symbol.typeVariables ?? []), ...(entry.symbol.enclosingVariables ?? [])].some((variable) => variable.name === head)) return "no";
+  const simple = head.slice(head.lastIndexOf(".") + 1);
+  const bound = index.resolveTypeName(entry, head);
+  if (bound.kind === "inset") {
+    if (bound.open === true || bound.others.length > 0) return "maybe";
+    return bound.entry.symbol.valueClass === true ? "hash" : "no";
+  }
+  if (bound.unfollowed === true) return "maybe";
+  if (simple === "Result") return "maybe";
+  if (STDLIB_VALUE_CLASSES.has(simple)) return "hash";
+  if (bound.established || head.includes(".")) return bound.name.startsWith("kotlin.") || PLAIN_PACKAGES.some((prefix) => bound.name.startsWith(prefix)) ? "no" : "maybe";
+  // A simple name that no import names and the request does not declare: a type of the default imports, or of a package that a wildcard import brings in.
+  return !index.settings.incomplete && plainWildcards(entry.file) ? "no" : "maybe";
+}
+
+/** The methods of each file by qualified name, built on the first question about the file. */
+const METHODS = new WeakMap<OutlineFile, Map<string, SymbolDecl[]>>();
+
+/** The methods of the file that declare `test` (several only for overloads of one name, told apart by their first line). */
+function methodsOf(file: OutlineFile, test: TestDecl): readonly SymbolDecl[] {
+  let table = METHODS.get(file);
+  if (table === undefined) {
+    table = new Map();
+    for (const symbol of file.symbols) {
+      if (symbol.kind !== "Method" || symbol.isConstructor === true) continue;
+      const list = table.get(symbol.qualifiedName);
+      if (list === undefined) table.set(symbol.qualifiedName, [symbol]);
+      else list.push(symbol);
+    }
+    METHODS.set(file, table);
+  }
+  const named = table.get(test.qualifiedName) ?? [];
+  const same = named.filter((symbol) => symbol.span.startLine === test.span.startLine);
+  return same.length > 0 ? same : named;
+}
+
+/**
+ * How the JVM method of the Kotlin test `test` differs from its source name, or `undefined` when it does not (or the method is not found). When several differ, the first of this order is told:
+ * `renamed`, `module`, `hash`, `extension`, `static`, `owner`.
+ */
+export function jvmNameOf(index: SymbolIndex, file: OutlineFile, test: TestDecl): JvmName | undefined {
+  if (index.settings.language !== "kotlin") return undefined;
+  for (const symbol of methodsOf(file, test)) {
+    if (symbol.jvmMethod === "renamed") return "renamed";
+    if (symbol.access === "internal" && !hasAnnotation(symbol, "PublishedApi")) return "module";
+    const own: SymbolEntry = { symbol, file };
+    const types = [...(symbol.parameters ?? []), ...(symbol.receiver === undefined ? [] : [symbol.receiver])];
+    if (types.some((text) => valueClassOf(index, own, text) !== "no")) return "hash";
+    if (symbol.receiver !== undefined) return "extension";
+    if (hasAnnotation(symbol, "JvmStatic")) return "static";
+    const owner = symbol.parent === undefined ? undefined : index.entryOf(file.path, symbol.parent);
+    if (owner?.symbol.valueClass === true) return "owner";
+  }
+  return undefined;
+}

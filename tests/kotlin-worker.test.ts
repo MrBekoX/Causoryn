@@ -58,8 +58,9 @@ describe("kotlin support registration", () => {
       "annotated-declarations-that-the-parser-reads-as-one-expression (an annotation class or stacked annotations, with the declaration after them; the file is damaged)",
       "testng-ignore-on-a-subclass-of-a-concrete-test-class (TestNG decides it by the order of the classes)",
       "overrides-whose-parameter-types-cannot-be-compared (type aliases, names the request does not declare)",
-      "kotlin-test-engine (kotlin.test.Test is JUnit 5's, JUnit 4's or TestNG's by the classpath: a class that only @Nested lets Jupiter run is a guess)",
-      "testng-class-level-test-methods-that-kotlin-generates-or-renames (property setters, companion @JvmStatic members, @JvmName, mangled internal names)",
+      "kotlin-test-engine (kotlin.test.Test is JUnit 5's, JUnit 4's or TestNG's by the classpath: a class that only @Nested lets Jupiter run, an inner class, a class inside a private class and a local class are guesses)",
+      "testng-class-level-test-methods-that-kotlin-generates (property setters, companion @JvmStatic members)",
+      "kotlin-jvm-method-names (a test whose JVM name is not its source name is a guess: an internal function is name$module, @JvmName, a value class as a parameter or receiver gives name-hash, an extension function has no receiver in its name, a @JvmStatic function and a member of a value class are static)",
     ]);
   });
 });

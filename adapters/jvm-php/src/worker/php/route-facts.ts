@@ -9,7 +9,7 @@
  * - a provider registered in `bootstrap/providers.php`, `withProviders` or `config/app.php` runs the statements of its `register` and `boot`, and when it extends
  *   `Illuminate\Foundation\Support\Providers\RouteServiceProvider` its `routes()` closure, or else its `map()` method (`RouteServiceProvider::loadRoutes`).
  */
-import type { LoadSite, RouteExtras, RouteLoadFacts } from "../types.js";
+import type { LoadSite, OutlineFile, RouteExtras, RouteLoadFacts } from "../types.js";
 
 /** Where a statement that registers routes or loads a routes file runs from. */
 export interface Origin {
@@ -70,17 +70,69 @@ export interface Registration {
   readonly bootstrap?: boolean | undefined;
 }
 
+/** One `require` or `include` statement of a file, for the map of which file loads which (`includes.ts`). */
+export interface IncludeSite {
+  /** The workspace path of the file it names, as the IMPORTS edge reads it; `undefined` when the path is an expression that is not read (a dynamic include). */
+  readonly target: string | undefined;
+  readonly line: number;
+  /** True when the statement runs only if some other code does: it is inside an `if`, `else`, `switch`, loop, `try`, `catch`, function, method or closure body, an operand of `and`, `or`, `&&`, `||`, `?:` or `??`, or it follows a `return`, `throw` or `goto` of its body that may be taken. */
+  readonly conditional: boolean;
+  /** Present when the path is `NAME . 'literal'` for a constant: the map resolves the constant after every file is read. */
+  readonly constant?: { readonly name: string; readonly tail: string };
+  /** Present when the path ends in a literal file name and its beginning is not read: it can only make a file conditional (`includes.ts`). */
+  readonly tail?: string;
+}
+
+/** A constant that `define()` or a top-level `const` defines (`includes.ts`). */
+export interface ConstantDefinition {
+  readonly name: string;
+  /** The path it holds, when the value is a path the map reads. */
+  readonly value: string | undefined;
+  /** True when the statement runs only if other code does (see `IncludeSite.conditional`). */
+  readonly conditional: boolean;
+  readonly line: number;
+}
+
 /** The facts of a PHP file for the step, on top of `RouteLoadFacts`. */
 export interface PhpRouteFacts extends RouteLoadFacts {
   readonly providerClasses?: readonly ProviderClassFacts[];
   readonly registrations?: readonly Registration[];
   /** The names the file checks for existence (`class_exists('X')`, `function_exists('x')`), as `c:` or `f:` and the lower-cased name (`existence.ts`); the step that joins the files removes them. */
   readonly checkedNames?: readonly string[];
+  /** True when the file checks more names than it keeps (`existence.ts`): the names that were dropped may be any class-like or function of the request. */
+  readonly checkedCut?: true;
+  /** The `require` and `include` statements of the file (`includes.ts`); the step that joins the files removes them. */
+  readonly includes?: readonly IncludeSite[];
+  /** True when the file has more includes than it keeps: a file that one of the dropped ones loads is not known. */
+  readonly includesCut?: true;
+  /** The constants the file defines (`includes.ts`); the step that joins the files removes them. */
+  readonly constants?: readonly ConstantDefinition[];
+  /** True when the file defines more constants than it keeps: a constant of the request may have a definition that was not read. */
+  readonly constantsCut?: true;
 }
 
 /** The facts of a file as the step reads them. */
 export function phpFacts(facts: RouteLoadFacts | undefined): PhpRouteFacts | undefined {
   return facts;
+}
+
+/** The outline without the named facts the reader kept for a step of `finish`; a file that has no other route fact has no `routeLoads` after it. */
+export function withoutFacts(outline: OutlineFile, keys: readonly (keyof PhpRouteFacts)[]): OutlineFile {
+  const facts = phpFacts(outline.routeLoads);
+  if (facts === undefined || !keys.some((key) => facts[key] !== undefined)) return outline;
+  const kept: PhpRouteFacts = Object.fromEntries(Object.entries(facts).filter(([key]) => !keys.includes(key as keyof PhpRouteFacts))) as unknown as PhpRouteFacts;
+  const { routeLoads: _facts, ...others } = outline;
+  const empty =
+    kept.extras.length === 0 &&
+    kept.loads.length === 0 &&
+    !kept.loader &&
+    kept.providerClasses === undefined &&
+    kept.registrations === undefined &&
+    kept.checkedNames === undefined &&
+    kept.checkedCut === undefined &&
+    kept.includes === undefined &&
+    kept.includesCut === undefined;
+  return empty ? others : { ...others, routeLoads: kept };
 }
 
 /** The origin of a site, when it has one. */

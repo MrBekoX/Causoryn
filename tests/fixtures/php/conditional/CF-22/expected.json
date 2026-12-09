@@ -1,0 +1,23 @@
+{
+  "rule": "A Symfony controller that inherits a routed method from a parent class or a trait that is declared only under a condition (a guard in its own file, a require under a guard) gets the method of the copy that was declared first, and its route is registered with that copy's attribute, so its ROUTES_TO edge is capped; a parent declared without a condition, and a method the controller declares itself, are not.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); PHP manual, Classes and Objects (a class takes its parent and its traits by name when it is declared); symfony/routing Loader/AttributeClassLoader.php (the routes of a class come from ReflectionClass::getMethods(), inherited methods included)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "IMPLEMENTS App\\Controller\\TraitChild -> App\\Controller\\GuardedTrait heuristic",
+    "INHERITS App\\Controller\\DeepChild -> App\\Controller\\Middle verified",
+    "INHERITS App\\Controller\\GuardedChild -> App\\Controller\\GuardedBase heuristic",
+    "INHERITS App\\Controller\\IncludedChild -> App\\Controller\\LegacyBase heuristic",
+    "INHERITS App\\Controller\\Middle -> App\\Controller\\GuardedBase heuristic",
+    "INHERITS App\\Controller\\OwnChild -> App\\Controller\\GuardedBase heuristic",
+    "INHERITS App\\Controller\\SolidChild -> App\\Controller\\SolidBase verified",
+    "ROUTES_TO ANY /deep/list -> App\\Controller\\DeepChild.list heuristic",
+    "ROUTES_TO ANY /guarded/list -> App\\Controller\\GuardedChild.list heuristic",
+    "ROUTES_TO ANY /included/list -> App\\Controller\\IncludedChild.list heuristic",
+    "ROUTES_TO ANY /own/extra -> App\\Controller\\OwnChild.extra verified",
+    "ROUTES_TO ANY /own/list -> App\\Controller\\OwnChild.list heuristic",
+    "ROUTES_TO ANY /solid/list -> App\\Controller\\SolidChild.list verified",
+    "ROUTES_TO ANY /trait/shown -> App\\Controller\\TraitChild.shown heuristic"
+  ]
+}

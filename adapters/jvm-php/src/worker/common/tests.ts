@@ -8,6 +8,7 @@ import type { OutlineFile, TestDecl } from "../types.js";
 import { ConcreteSubtypes } from "./concrete-subtypes.js";
 import { derivedTests } from "./derived-tests.js";
 import { inheritedSpecTests } from "./inherited-specs.js";
+import { jvmNameOf, jvmNameReason } from "./jvm-names.js";
 import { jupiterRuns, runsOnJupiter } from "./jupiter-classes.js";
 import { edgeFact } from "./edge-fact.js";
 import { inheritedPhpTests } from "./php-inherited.js";
@@ -90,6 +91,9 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
     // A JVM test that the framework may not run shows its doubt on its CONTAINS edge as well (`testContainsDoubt`): it may have no TESTS edge, and the declaration edge would show it as proven.
     if ((weak || placed) && head.classification === "verified") head = { ...head, classification: "heuristic", ...(index.settings.language === "php" || !weak ? {} : { mayNotRun: true as const }) };
     else if (doubtful) head = { ...head, mayNotRun: true as const };
+    // A Kotlin test whose JVM method is not the one its name says is registered by the framework under another name: the test stays, as a guess.
+    const jvmName = jvmNameOf(index, file, head);
+    if (jvmName !== undefined) head = { ...head, classification: "heuristic", jvmName };
     return { file, test: head };
   };
   let looked = 0;
@@ -114,6 +118,8 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
 /** Emits a TESTS edge for each resolved call a test makes to a declaration that is not a test. */
 export class TestsEdgeEmitter {
   private readonly classification = new Map<string, "verified" | "heuristic">();
+  /** The reason of a test whose JVM name is not its source name, by the same key. */
+  private readonly jvmNames = new Map<string, string>();
 
   constructor(
     private readonly index: SymbolIndex,
@@ -124,20 +130,23 @@ export class TestsEdgeEmitter {
       const key = `${file.path}\u0000${test.qualifiedName}`;
       // A name declared twice stays verified only when every declaration is.
       this.classification.set(key, this.classification.get(key) === "heuristic" ? "heuristic" : test.classification);
+      if (test.jvmName !== undefined) this.jvmNames.set(key, jvmNameReason(test.jvmName));
     }
   }
 
   /** Handles one resolved call (a call of a non-test caller or to a test is ignored). */
   visit(call: ResolvedCall): void {
-    const level = this.classification.get(entryKey(call.caller));
+    const caller = entryKey(call.caller);
+    const level = this.classification.get(caller);
     const target = call.targets[0];
     if (level === undefined || target === undefined || this.index.isTest(target)) return;
     const resolution = level === "verified" && call.fact.resolution === "verified" ? "verified" : "heuristic";
+    const jvmName = this.jvmNames.get(caller);
     const reason =
-      call.fact.ambiguity?.reason ??
-      (level === "heuristic"
-        ? "the test is recognized only by a naming convention"
-        : "the call is not proven to reach the target");
+      jvmName !== undefined
+        ? [call.fact.ambiguity?.reason, jvmName].filter((part) => part !== undefined).join("; ")
+        : (call.fact.ambiguity?.reason ??
+          (level === "heuristic" ? "the test is recognized only by a naming convention" : "the call is not proven to reach the target"));
     this.builder.addEdge(
       edgeFact(
         "TESTS",

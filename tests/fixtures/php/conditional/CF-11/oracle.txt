@@ -1,0 +1,6 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other-slugother-titleplain
+$ php oracle/run-plain.php
+
+Fatal error: Cannot redeclare plain_helper() (previously declared in oracle/other-plain.php:2) in request/src/helpers.php on line 19

@@ -1,0 +1,16 @@
+{
+  "rule": "Kotlin + TestNG: a class-level @Test makes the `internal` members tests too (they are public in the bytecode), under the name `name$module`; `@PublishedApi` keeps the name, `@JvmName` renames, a private member is no test.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (IsTestMethod, IsTestFactoryMethod, IsTestTemplateMethod) and junit-platform-commons ReflectionUtils (findMethods); Kotlin 2.5.0 documentation, Java to Kotlin interop (Visibility, Handling signature clashes with @JvmName, Function names of value classes), JVM method names read with javap",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.ClassLevel :: intl$main",
+    "p.ClassLevel :: pub",
+    "p.ClassLevel :: published",
+    "p.ClassLevel :: renamedOnJvm"
+  ],
+  "allowVerified": [
+    "p.ClassLevel :: pub",
+    "p.ClassLevel :: published"
+  ]
+}

@@ -1,0 +1,6 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+InvokeController is declared in other.php
+PhotoController is declared in other.php
+GroupController is declared in other.php
+Plain is declared in Plain.php

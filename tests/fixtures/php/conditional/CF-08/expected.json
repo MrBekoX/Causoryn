@@ -1,0 +1,12 @@
+{
+  "rule": "A file that an unconditional require of a conditionally loaded file names is loaded conditionally too: a guard at the top of a chain of three files decides the classes of the last one.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS Chain_B.name -> Chain_C.label heuristic",
+    "CALLS chain_app -> Chain_B.name heuristic",
+    "CALLS chain_app -> Chain_C.label heuristic"
+  ]
+}

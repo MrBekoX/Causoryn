@@ -107,9 +107,13 @@ export const CLOSURE_REASON = "the call is inside a closure, whose $this and cla
 export const TRAIT_MEMBER_REASON =
   "the call is inside a trait, whose methods run in the class scope of the class that uses it; a member of that class overrides the member of the trait (manual, Traits, Precedence), so the member found may not be the one that runs";
 
-/** Why a PHP call to a function or class declared at run time (inside an if, a function body or a guard) is capped: it exists only when that code runs and no other declaration of the name exists. */
+/** Why a PHP edge to a function or class declared at run time (inside an if, a function body or a guard, or in a file that is included only under a condition) is capped: it exists only when that code runs and no other declaration of the name exists. */
 export const CONDITIONAL_REASON =
-  "the declaration is made only when the code around it runs (inside an if, a function body, a function_exists/class_exists guard, or after a return or throw of its file), or the request checks whether the name exists, and an internal, vendor or earlier declaration of the name may bind the call instead";
+  "the declaration is made only when the code around it runs (inside an if, a function body, a function_exists/class_exists guard, or after a return or throw of its file), or its file is included only under a condition, or the request checks whether the name exists, and an internal, vendor or earlier declaration of the name may bind the call instead";
+
+/** Why a route to a class that is declared under a condition is not sure: the class of that name that was declared first handles it (the router makes the controller by its name when the route runs); a route to a method that the class inherits is capped the same way when a class or trait on the way to the declaring class is conditional. */
+export const CONDITIONAL_HANDLER_REASON =
+  "the class that handles the route, or a parent class or trait that it gets the handler from, is declared only when other code runs (inside a condition, or in a file that is included only under a condition), and a class of the same name that was declared first handles it instead";
 
 /** Why a PHP call that names a type is capped inside a trait: the class scope of a trait method is the class that uses the trait. */
 export const TRAIT_SCOPE_REASON =

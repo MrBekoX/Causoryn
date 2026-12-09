@@ -26,6 +26,11 @@ export const TEST_ANNOTATIONS: readonly TestAnnotation[] = [
 /** The package of the TestNG annotations: a method that carries one of them is configured by TestNG itself, so a class-level `@Test` does not make it a test. */
 export const TESTNG_PACKAGE = "org.testng.annotations";
 
+/** True for a member that is public in the bytecode: one with no access modifier, and a Kotlin `internal` one (it is public there, under a mangled name). */
+export function publicInBytecode(symbol: SymbolDecl): boolean {
+  return symbol.access === undefined || symbol.access === "internal";
+}
+
 /** True for `@Test(enabled = false)` (TestNG does not run the method). */
 export function isDisabledTestng(annotation: RouteAnnotation): boolean {
   const enabled = annotation.arguments["enabled"];
@@ -105,23 +110,30 @@ export function discovers(framework: string, simple: string, symbol: SymbolDecl,
   if (symbol.bodiless === true) return false;
   switch (framework) {
     case "junit5": {
-      if (symbol.access === "private" || symbol.isStatic === true) return false;
+      // A synthetic function (`@JvmSynthetic`) and an inline function with a reified type parameter are not among the methods JUnit scans (`jvmMethod`).
+      if (symbol.access === "private" || symbol.isStatic === true || symbol.jvmMethod === "absent") return false;
       if (simple === "TestFactory") return symbol.inferredReturn === true ? "unknown" : symbol.voidReturn !== true;
       return symbol.inferredReturn === true ? "unknown" : symbol.voidReturn === true;
     }
     case "junit4":
-      if (symbol.access !== undefined || symbol.isStatic === true || symbol.arity !== 0) return false;
+      // A Kotlin `internal` function is public in the bytecode (under a mangled name), so JUnit 4 runs it.
+      if (!publicInBytecode(symbol) || symbol.isStatic === true || symbol.arity !== 0 || symbol.jvmMethod === "absent") return false;
       return symbol.inferredReturn === true ? "unknown" : symbol.voidReturn === true;
     case "testng": {
       if (disabled) return false;
       // A `suspend` function returns a value on the JVM (`Object`), and TestNG leaves out a test that returns one (`allow-return-values` is off).
-      if (symbol.suspend === true || symbol.jvmMethod === "absent") return false;
+      if (symbol.suspend === true) return false;
       // The entry point `main` is not among the methods TestNG looks at, whatever it carries (`excludingMain`).
       const main = testngMain(symbol, names);
       if (main === "excluded") return false;
-      if (symbol.inferredReturn === true || main === "unknown" || symbol.jvmMethod === "renamed") return "unknown";
-      return symbol.voidReturn === true;
+      // A method that carries `@Test` itself is run by TestNG whether it is synthetic or an inline function with a reified type parameter (a class-level `@Test` leaves those out, `classMethods`); a `@JvmName` renames it.
+      if (symbol.inferredReturn === true || main === "unknown") return "unknown";
+      if (symbol.voidReturn !== true) return false;
+      return symbol.jvmMethod === undefined ? true : "unknown";
     }
+    case "kotlin-test":
+      // `kotlin.test.Test` is JUnit 5's, JUnit 4's or TestNG's by the classpath: TestNG runs a synthetic or reified method that the other two leave out.
+      return symbol.jvmMethod === "absent" ? "unknown" : true;
     default:
       return true;
   }

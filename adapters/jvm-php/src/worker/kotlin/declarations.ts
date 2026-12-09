@@ -21,7 +21,7 @@ import { readHeritage } from "./heritage.js";
 import { receiverRouteScope } from "./routes.js";
 import { extensionSegment } from "../common/entries.js";
 import { declareVar, type KotlinState, type SymbolDraft, type TypeScope, type Vars } from "./state.js";
-import { annotationTest, junitShape, maySpec } from "./tests.js";
+import { annotationTest, junitShape, maySpec, otherEngines } from "./tests.js";
 import { MAX_CHILDREN, UNREADABLE_RECEIVER, hasToken, kidOfType, kids, kidsScan, looksLikeType, nameOf, receiverNameOf, spanOf, typeKid, typeNameOf, typeTextOf } from "./shapes.js";
 
 /** Longest qualified name of an enclosing type that still gets nested declarations. */
@@ -399,7 +399,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const hasProperty = members.some((member) => member.type === "property_declaration");
   const hasConstructor = keyword === "class" && (primary !== undefined || (!hasSecondary && hasProperty));
   const span = spanOf(node);
-  const { access, inner, enumClass, dataClass, annotationClass, abstract, unread } = modifiersOf(node);
+  const { access, inner, enumClass, dataClass, annotationClass, abstract, valueClass, unread } = modifiersOf(node);
   const annotations = routeAnnotations(annotationsOf(node));
   // Modifiers that were not read completely may hold `data`, `inner`, `enum` or a visibility: the class is open, and a call of its name is not proven (see `noteUnread`).
   if (unread || parameters.unread === true) noteUnread(state, name, unread ? qualified : undefined);
@@ -419,6 +419,8 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     superNames: heritage.names,
     abstract,
     junitShape: junitShape(state, outer, { access, inner, unread, annotations: annotationsOf(node) }),
+    otherEngines: otherEngines(outer, { access, inner }),
+    insidePrivate: outer !== undefined && (access === "private" || outer.insidePrivate),
     junitNested: inner || outer?.junitNested === true,
     secondaryOnly: hasSecondary && primary === undefined,
     typeParameters: typeParameterNames(node),
@@ -435,6 +437,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       ...(keyword === "companion" && outer !== undefined ? { companion: true as const } : {}),
       ...optionalAccess(access),
       ...(inner ? { inner: true as const } : {}),
+      ...(valueClass ? { valueClass: true as const } : {}),
       ...(annotations.length === 0 ? {} : { annotations }),
       ...(abstract && !isInterface ? { abstractType: true as const } : {}),
       ...(annotationClass ? { annotationType: true as const } : {}),

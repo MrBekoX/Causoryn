@@ -1,0 +1,4 @@
+# TestNG 7.12.0
+TEST p.SynNgTest :: plain   {testng, passed}
+TEST p.SynNgTest :: reif   {testng, passed}
+TEST p.SynNgTest :: syn   {testng, passed}

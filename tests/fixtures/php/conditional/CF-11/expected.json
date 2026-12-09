@@ -1,0 +1,13 @@
+{
+  "rule": "A Composer files-autoload helper file declares each function behind function_exists, so a call binds another copy that was declared first; a function of the same file with no guard is declared when the file is compiled, and a second copy of it is a fatal error.",
+  "source": "PHP manual, Functions, Conditional functions; php-src 8.3 Zend/zend_compile.c zend_begin_func_decl (a top-level function is added when its file is compiled, a name in use is a fatal error) and zend_compile_func_decl (a function inside a condition is declared by an opcode when that code runs)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS Post.slug -> plain_helper verified",
+    "CALLS Post.slug -> str_slug heuristic",
+    "CALLS Post.slug -> str_title heuristic",
+    "CALLS str_title -> str_slug heuristic"
+  ]
+}

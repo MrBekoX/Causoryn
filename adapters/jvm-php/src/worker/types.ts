@@ -136,6 +136,8 @@ export interface SymbolDecl {
   readonly trait?: true;
   /** True for a Kotlin `inner` class: its instances hold an instance of the outer class, which is an implicit receiver in its body. */
   readonly inner?: true;
+  /** True for a Kotlin value class (`value class`, or the older `inline class`): a function that takes one has a JVM name with a hash suffix, and its own members are static methods. */
+  readonly valueClass?: true;
   /** True for a Kotlin `object` or companion object declaration: the single instance is available wherever the object is nested. */
   readonly singleton?: true;
   /** True for a Kotlin class declared inside a function or lambda body: it captures the enclosing instance, which stays an implicit receiver in its body (Kotlin spec, Overload resolution, Receivers). */
@@ -557,6 +559,12 @@ export interface TestDecl {
    * too (see `testContainsDoubt`).
    */
   readonly mayNotRun?: true;
+  /**
+   * Kotlin: set when the JVM method of the test is not the one its source name says, so a framework registers the test under another name or does not run it as written: `module` (an `internal`
+   * function: `name$module`, and the module name is not in the source), `renamed` (`@JvmName`), `hash` (a value class as a parameter or receiver: `name-hash`), `static` (`@JvmStatic`: a static
+   * method), `owner` (a member of a value class: a static method), `extension` (an extension function: the framework registers it under its plain name, and this node is named with its receiver). The test stays a test, as `heuristic`, and both of its edges show the doubt (`jvmNameDoubt`).
+   */
+  readonly jvmName?: "module" | "renamed" | "hash" | "static" | "owner" | "extension";
 }
 
 /** The handler a route points to. */

@@ -1,0 +1,3 @@
+# TestNG 7.12.0
+TEST p.InternalNgTest :: internalTest$main   {testng, passed}
+TEST p.InternalNgTest :: publicTest   {testng, passed}

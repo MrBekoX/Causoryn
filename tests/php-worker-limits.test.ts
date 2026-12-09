@@ -584,3 +584,50 @@ describe("php every trait declares the method that thousands of subclasses call 
     expect(run.seconds, `took ${run.seconds.toFixed(2)} s`).toBeLessThan(limit);
   }, 120_000);
 });
+
+describe("php names that a request checks for existence and files that it includes, past the caps that the reader keeps (one file with more than 1,024 checks, one with more than 2,048 includes)", () => {
+  const callsOf = (response: Response): string[] =>
+    response.edges
+      .filter((edge) => edge.kind === "CALLS" && !edge.to.qualifiedName.startsWith("$"))
+      .map((edge) => `${edge.from.qualifiedName} -> ${edge.to.qualifiedName} ${edge.resolution}`)
+      .sort();
+
+  /** `count` classes in one file, a file that checks `checks` of their names, and a function that calls the first and the last class. */
+  const checkedRequest = (count: number, checks: number): { path: string; content: string }[] => [
+    { path: "src/classes.php", content: `<?php\n${Array.from({ length: count }, (_unused, at) => `class Chk_${String(at)} { public static function id() { return ${String(at)}; } }`).join("\n")}\n` },
+    { path: "src/guards.php", content: `<?php\n${Array.from({ length: checks }, (_unused, at) => `if (! class_exists('Chk_${String(at)}', false)) { $unused = ${String(at)}; }`).join("\n")}\n` },
+    { path: "src/use.php", content: `<?php\nfunction use_chk() { return Chk_0::id() . Chk_${String(count - 1)}::id(); }\n` },
+  ];
+
+  it("a file that checks as many names as it keeps leaves a class that it does not name proven", async () => {
+    const { response } = await analyze(checkedRequest(1100, 1000));
+    expect(callsOf(response)).toEqual(["use_chk -> Chk_0.id heuristic", "use_chk -> Chk_1099.id verified"]);
+    expect(response.warnings.filter((warning) => warning.includes("checked for existence"))).toEqual([]);
+  }, 120_000);
+
+  it("a file that checks more names than it keeps says so, and every class of the request is capped, the names it kept and the names it dropped", async () => {
+    const { response } = await analyze(checkedRequest(1100, 1100));
+    expect(callsOf(response)).toEqual(["use_chk -> Chk_0.id heuristic", "use_chk -> Chk_1099.id heuristic"]);
+    expect(response.warnings.some((warning) => warning.startsWith("src/guards.php") && warning.includes("1024 names are checked for existence"))).toBe(true);
+  }, 120_000);
+
+  /** A file that includes `count` files under a guard each (the first one holds the class `Inc_0`), a file that no include names, and a function that calls both. */
+  const includingRequest = (count: number): { path: string; content: string }[] => [
+    { path: "src/load.php", content: `<?php\n${Array.from({ length: count }, (_unused, at) => `if (! defined('INC_${String(at)}')) { require __DIR__ . '/lib/l${String(at)}.php'; }`).join("\n")}\n` },
+    ...Array.from({ length: count }, (_unused, at) => ({ path: `src/lib/l${String(at)}.php`, content: `<?php\nclass Inc_${String(at)} { public static function id() { return ${String(at)}; } }\n` })),
+    { path: "src/plain.php", content: "<?php\nclass Plain_Inc { public static function id() { return 1; } }\n" },
+    { path: "src/use.php", content: `<?php\nfunction use_inc() { return Inc_${String(count - 1)}::id() . Plain_Inc::id(); }\n` },
+  ];
+
+  it("a file whose includes are all kept caps the files they name and leaves the file that nothing includes proven", async () => {
+    const { response } = await analyze(includingRequest(2000));
+    expect(callsOf(response)).toEqual(["use_inc -> Inc_1999.id heuristic", "use_inc -> Plain_Inc.id verified"]);
+    expect(response.warnings.filter((warning) => warning.includes("include statements"))).toEqual([]);
+  }, 120_000);
+
+  it("a file with more include statements than it keeps says so, and no file of the request is read as an entry point any more", async () => {
+    const { response } = await analyze(includingRequest(2100));
+    expect(callsOf(response)).toEqual(["use_inc -> Inc_2099.id heuristic", "use_inc -> Plain_Inc.id heuristic"]);
+    expect(response.warnings.some((warning) => warning.startsWith("src/load.php") && warning.includes("more than 2048 include statements"))).toBe(true);
+  }, 120_000);
+});

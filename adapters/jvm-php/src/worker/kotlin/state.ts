@@ -54,6 +54,10 @@ export interface TypeScope {
   readonly abstract: boolean;
   /** Whether JUnit 5 can discover test classes in this type and the types around it: `no` for a private nested class or an `inner` class without `@Nested`, `maybe` when that is not proven. */
   readonly junitShape: "yes" | "maybe" | "no";
+  /** Whether an engine other than JUnit 5 (TestNG, JUnit 4) may run the tests of this class when `junitShape` is `no`: `no` for a private nested class, and for an `inner` class that one holds. */
+  readonly otherEngines: "maybe" | "no";
+  /** True when this class or a class around it is a `private` member class (not a private class at the top level): TestNG does not reach a class inside one (it lists the member classes that are public in the bytecode), JUnit 5 and JUnit 4 do. */
+  readonly insidePrivate: boolean;
   /** True when the type or a type around it is an `inner` class that only `@Nested` lets JUnit 5 discover: no other engine runs it (`kotlin.test.Test` may be on one). */
   readonly junitNested: boolean;
   /** True when the class has secondary constructors but no primary one. */

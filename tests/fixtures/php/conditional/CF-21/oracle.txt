@@ -1,0 +1,9 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+/guarded     other base (declared in other.php)
+/override    own method (declared in OverrideController.php)
+/deep        other base (declared in other.php)
+/trait       other trait (declared in other.php)
+/inline      other inline (declared in other.php)
+/solid       solid base (declared in SolidBase.php)
+/solid-trait solid trait (declared in SolidGreets.php)

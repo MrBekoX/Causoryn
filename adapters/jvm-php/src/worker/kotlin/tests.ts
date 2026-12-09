@@ -121,19 +121,33 @@ function nestedAnnotation(state: KotlinState, annotations: readonly AnnotationIn
 
 /**
  * Whether JUnit 5 discovers test classes in a class (`TypeScope.junitShape`): a nested class that is `private` is private in the bytecode, and an `inner` class is not static, so it is run only
- * with `@Nested`; the same holds for each enclosing class. A private class at the top level is package-private in the bytecode and is run.
+ * with `@Nested`, and then only through an enclosing class that Jupiter runs (`validateNestedTestClass`). A static nested class is a standalone test class that stands on its own: the classes around it do
+ * not matter (a public class inside a `private` one is run). A private class at the top level is package-private in the bytecode and is run.
  */
 export function junitShape(
   state: KotlinState,
   outer: TypeScope | undefined,
   own: { readonly access: string | undefined; readonly inner: boolean; readonly unread: boolean; readonly annotations: readonly AnnotationInfo[] },
 ): "yes" | "maybe" | "no" {
-  const around = outer?.junitShape ?? "yes";
-  if (around === "no" || outer === undefined) return around;
+  if (outer === undefined) return "yes";
   if (own.access === "private") return "no";
-  const nested = own.inner ? nestedAnnotation(state, own.annotations) : "yes";
+  if (!own.inner) return own.unread ? "maybe" : "yes";
+  const around = outer.junitShape;
+  if (around === "no") return "no";
+  const nested = nestedAnnotation(state, own.annotations);
   if (nested === "no") return "no";
   return around === "maybe" || nested === "maybe" || own.unread ? "maybe" : "yes";
+}
+
+/**
+ * Whether an engine other than JUnit 5 may run the tests of a class that JUnit 5 does not (`TypeScope.otherEngines`; `kotlin.test.Test` is the annotation of JUnit 5, JUnit 4 or TestNG by the classpath).
+ * Measured with TestNG 7.12.0 and JUnit 4.13 (vintage) on the classes of the oracle: TestNG runs an `inner` class with its enclosing instance (`Class.getClasses` lists the member classes that are public in the
+ * bytecode), and JUnit 4 runs a public static class inside a `private` one and a local class. No engine runs a `private` nested class, and none reaches an `inner` class that a `private` class holds.
+ */
+export function otherEngines(outer: TypeScope | undefined, own: { readonly access: string | undefined; readonly inner: boolean }): "maybe" | "no" {
+  if (outer === undefined) return "maybe";
+  if (own.access === "private") return "no";
+  return own.inner && outer.otherEngines === "no" ? "no" : "maybe";
 }
 
 /** The test a function is, from its annotations; the function must be a member of `type`. */
@@ -154,11 +168,14 @@ export function annotationTest(
     if (rule === false) return undefined;
     // A `suspend` test is run by JUnit 6 and is not run by JUnit 5 or JUnit 4 (it returns a value), so what it is depends on the version.
     // JUnit 5 does not run a test of a class that it does not discover; whether it does is open when the shape is not proven.
-    // `kotlin.test.Test` is the annotation of the engine the classpath names (JUnit 5, JUnit 4 or TestNG): the predicates of Jupiter apply to it as well, since no engine runs a class they refuse (a private or
-    // an `inner` class), and a class that only `@Nested` lets Jupiter run is a guess.
+    // `kotlin.test.Test` is the annotation of the engine the classpath names (JUnit 5, JUnit 4 or TestNG): the predicates of Jupiter apply to it, but another engine may run a class that Jupiter refuses (see
+    // `otherEngines`), and a class that only `@Nested` lets Jupiter run is a guess.
     const jupiter = found.classification === "verified" && (found.framework === "junit5" || found.framework === "kotlin-test");
-    const shape = jupiter ? type.junitShape : "yes";
+    // A class that JUnit 5 does not run may still be run by the engine that `kotlin.test.Test` stands for (an `inner` class by TestNG, a public class inside a private one by JUnit 4): the test stays as a guess.
+    let shape = jupiter ? type.junitShape : "yes";
+    if (shape === "no" && found.framework === "kotlin-test" && type.otherEngines !== "no") shape = "maybe";
     if (shape === "no") return undefined;
+    if (shape === "yes" && found.framework === "kotlin-test" && type.insidePrivate) shape = "maybe";
     const uncertain = rule === "unknown" || shape === "maybe" || (jupiter && found.framework === "kotlin-test" && type.junitNested) || fn.suspend === true || (written !== undefined && isUncertainTestng(written));
     return {
       qualifiedName: fn.qualified,

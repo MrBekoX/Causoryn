@@ -1,0 +1,6 @@
+# JUnit Jupiter 6.1.3
+TEST p.ObjTest :: plain   {junit-jupiter, test}
+(1) [WARNING] @Test method 'public static final void p.ObjTest.stat()' must not be static. It will not be executed.
+# JUnit Jupiter 5.14.5
+TEST p.ObjTest :: plain   {junit-jupiter, test}
+(1) [WARNING] @Test method 'public static final void p.ObjTest.stat()' must not be static. It will not be executed.

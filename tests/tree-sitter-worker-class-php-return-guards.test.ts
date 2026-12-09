@@ -223,9 +223,12 @@ describe("php: a class or function that the request checks for existence", () =>
       { path: "plugin/Post.php", content: "<?php\n\nclass Post\n{\n    public function slug(string $t): string\n    {\n        return str_slug($t);\n    }\n}\n" },
     ];
     expect(await calls(files("if (! function_exists('str_slug')) {\n    require __DIR__ . '/compat.php';\n}\n"))).toEqual(["Post.slug -> str_slug heuristic"]);
-    expect(await calls(files("if (! function_exists('str_other')) {\n    require __DIR__ . '/compat.php';\n}\n"))).toEqual(["Post.slug -> str_slug verified"]);
-    // A function and a class have names of their own: `class_exists('str_slug')` asks about a class.
-    expect(await calls(files("if (! class_exists('str_slug')) {\n    require __DIR__ . '/compat.php';\n}\n"))).toEqual(["Post.slug -> str_slug verified"]);
+    // A guard that asks about another name still decides whether `compat.php` is loaded at all, so every function of that file is capped (`includes.ts`).
+    expect(await calls(files("if (! function_exists('str_other')) {\n    require __DIR__ . '/compat.php';\n}\n"))).toEqual(["Post.slug -> str_slug heuristic"]);
+    // A function and a class have names of their own: `class_exists('str_slug')` asks about a class, and the require under it is still conditional.
+    expect(await calls(files("if (! class_exists('str_slug')) {\n    require __DIR__ . '/compat.php';\n}\n"))).toEqual(["Post.slug -> str_slug heuristic"]);
+    // The same require with no condition around it loads the file whenever the loader runs.
+    expect(await calls(files("require __DIR__ . '/compat.php';\n"))).toEqual(["Post.slug -> str_slug verified"]);
     // And the other way round.
     expect(await calls(withLoader("if (! function_exists('Slugger')) {\n    $unused = 1;\n}\n"))).toEqual([`${SLUG_CALL} verified`]);
   });

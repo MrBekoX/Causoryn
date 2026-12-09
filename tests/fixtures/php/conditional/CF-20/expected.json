@@ -1,0 +1,16 @@
+{
+  "rule": "A Laravel route whose handler class is declared by a file that the route file includes under a condition (a class_exists, defined or getenv guard) is capped in every form of the handler: a single-action controller, a resource, a controller group; a file the route files include without a condition, or through an included routes file, is not.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); laravel/framework 12 Illuminate/Routing/Route.php (the controller class of the action is made by name when the route runs)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "ROUTES_TO GET / -> App\\Http\\Controllers\\HomeController.index verified",
+    "ROUTES_TO GET /g -> App\\Legacy\\GroupController.show heuristic",
+    "ROUTES_TO GET /invoke -> App\\Legacy\\InvokeController.__invoke heuristic",
+    "ROUTES_TO GET /login -> App\\Http\\Controllers\\HomeController.index verified",
+    "ROUTES_TO GET /photos -> App\\Legacy\\PhotoController.index heuristic",
+    "ROUTES_TO GET /photos/{photo} -> App\\Legacy\\PhotoController.show heuristic",
+    "ROUTES_TO GET /plain -> App\\Legacy\\Plain.show verified"
+  ]
+}

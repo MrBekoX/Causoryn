@@ -1,0 +1,11 @@
+{
+  "rule": "A Laravel route whose handler class is declared in a file that is loaded only under a condition calls the class of that name that was declared first, so its ROUTES_TO edge is capped; a route to a class of an unreferenced file (an autoloaded controller) is not.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); laravel/framework 12 Illuminate/Routing/Route.php (the controller class of the action is made by name when the route runs)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "ROUTES_TO GET / -> App\\Http\\Controllers\\HomeController.index verified",
+    "ROUTES_TO GET /legacy -> App\\Legacy\\LegacyController.show heuristic"
+  ]
+}

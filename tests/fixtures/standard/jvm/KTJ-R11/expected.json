@@ -1,0 +1,14 @@
+{
+  "rule": "Kotlin + JUnit Jupiter: an extension function with @Test is registered under its plain name, without the receiver; one on a value class has the hash suffix.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (IsTestMethod, IsTestFactoryMethod, IsTestTemplateMethod) and junit-platform-commons ReflectionUtils (findMethods); Kotlin 2.5.0 documentation, Java to Kotlin interop (Visibility, Handling signature clashes with @JvmName, Function names of value classes), JVM method names read with javap",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.ExtTest :: ext",
+    "p.ExtTest :: extOnValue-Bj0nuMk",
+    "p.ExtTest :: plain"
+  ],
+  "allowVerified": [
+    "p.ExtTest :: plain"
+  ]
+}

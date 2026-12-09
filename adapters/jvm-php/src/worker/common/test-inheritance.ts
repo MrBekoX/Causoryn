@@ -14,7 +14,7 @@ import type { ConcreteSubtypes } from "./concrete-subtypes.js";
 import type { Hierarchy } from "./hierarchy.js";
 import { jupiterRuns, runsOnJupiter } from "./jupiter-classes.js";
 import { signatureRelation } from "./overloads.js";
-import { TESTNG_PACKAGE, resolveAnnotation } from "./test-annotations.js";
+import { TESTNG_PACKAGE, publicInBytecode, resolveAnnotation } from "./test-annotations.js";
 import { entryKey, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** The concrete classes that run an inherited test. */
@@ -124,7 +124,7 @@ export class TestInheritance {
    */
   private coveredByClassLevel(method: SymbolEntry, type: SymbolEntry): "yes" | "maybe" | "no" {
     const symbol = method.symbol;
-    if (symbol.access !== undefined || symbol.isStatic === true) return "no";
+    if (!publicInBytecode(symbol) || symbol.isStatic === true) return "no";
     const covered = this.classLevelTest(type);
     if (covered === "no") return "no";
     // Another annotation of TestNG on the method (a configuration annotation keeps it from being a test; a data provider does not): not read further.

@@ -53,7 +53,7 @@ export interface JupiterContext {
   readonly subtypes?: ConcreteSubtypes;
   /**
    * True when the engine that runs the test is not known (`kotlin.test.Test` is JUnit 5's, JUnit 4's or TestNG's, by the classpath): `@Nested` is Jupiter's alone, so a class that runs only as a `@Nested` one
-   * is `maybe`. A class that Jupiter never runs is `no` all the same: no other engine runs a private, local or inner class without `@Nested`.
+   * is `maybe`. A class that Jupiter never runs may still be run by another engine (`otherEngines`), so it is `maybe` too, and `no` only when none does.
    */
   readonly anyEngine?: boolean;
 }
@@ -72,19 +72,46 @@ function throughSubclass(index: SymbolIndex, entry: SymbolEntry, outer: SymbolEn
   return "maybe";
 }
 
-/** `yes` when Jupiter runs the concrete class `entry` as a test class, `no` when it never does, `maybe` when that rests on something that is not read. */
+/**
+ * `maybe` when an engine other than Jupiter may run the class `entry` that Jupiter does not, `no` when none does. Measured with TestNG 7.12.0 and JUnit 4.13 (vintage) on the oracle's classes: TestNG runs a
+ * member class that is public in the bytecode, an `inner` one included (with its enclosing instance), as well as a class at the top level; JUnit 4 runs a public static class inside a `private` one and a
+ * local class. No engine runs a `private` member class, an annotation type, and none reaches an `inner` class that a class none of them runs holds.
+ */
+function otherEngines(index: SymbolIndex, entry: SymbolEntry, depth: number): "maybe" | "no" {
+  const symbol = entry.symbol;
+  if (symbol.annotationType === true) return "no";
+  if (symbol.visible !== undefined || symbol.local === true || symbol.parent === undefined) return "maybe";
+  if (symbol.access === "private") return "no";
+  if (symbol.instanceMember !== true && symbol.inner !== true) return "maybe";
+  const outer = index.entryOf(entry.file.path, symbol.parent);
+  return outer === undefined || depth >= MAX_ENCLOSING ? "maybe" : otherEngines(index, outer, depth + 1);
+}
+
+/** Whether a class around `entry` is a `private` member class: TestNG lists the member classes that are public in the bytecode, so it does not reach a class inside one, while JUnit 5 and JUnit 4 do. */
+function insidePrivate(index: SymbolIndex, entry: SymbolEntry, depth: number): boolean {
+  const outer = entry.symbol.parent === undefined ? undefined : index.entryOf(entry.file.path, entry.symbol.parent);
+  if (outer === undefined || depth >= MAX_ENCLOSING) return false;
+  return (outer.symbol.parent !== undefined && outer.symbol.access === "private") || insidePrivate(index, outer, depth + 1);
+}
+
+/** `yes` when Jupiter runs the concrete class `entry` as a test class, `no` when it never does, `maybe` when that rests on something that is not read (or, with `anyEngine`, when another engine may run it). */
 export function jupiterRuns(index: SymbolIndex, entry: SymbolEntry, context: JupiterContext = {}, depth = 0): "yes" | "maybe" | "no" {
+  const answer = jupiterOnly(index, entry, context, depth);
+  return answer === "no" && context.anyEngine === true ? otherEngines(index, entry, depth) : answer;
+}
+
+function jupiterOnly(index: SymbolIndex, entry: SymbolEntry, context: JupiterContext, depth: number): "yes" | "maybe" | "no" {
   const symbol = entry.symbol;
   if (symbol.visible !== undefined || symbol.local === true || symbol.annotationType === true) return "no";
   if (symbol.parent === undefined) return "yes";
   if (symbol.access === "private") return "no";
-  if (symbol.instanceMember !== true && symbol.inner !== true) return "yes";
+  if (symbol.instanceMember !== true && symbol.inner !== true) return context.anyEngine === true && insidePrivate(index, entry, depth) ? "maybe" : "yes";
   // An inner class is run only as a `@Nested` class, through an enclosing class that Jupiter runs as well.
   const nested = nestedOf(index, entry);
   if (nested === "no") return "no";
   const outer = index.entryOf(entry.file.path, symbol.parent);
   if (outer === undefined || depth >= MAX_ENCLOSING) return "maybe";
-  const around = jupiterRuns(index, outer, context, depth + 1);
+  const around = jupiterOnly(index, outer, context, depth + 1);
   if (around === "no") return "no";
   if (nested !== "yes" || around !== "yes" || context.anyEngine === true) return "maybe";
   return outer.symbol.abstractType === true || outer.symbol.kind === "Interface" ? throughSubclass(index, entry, outer, context, depth) : "yes";

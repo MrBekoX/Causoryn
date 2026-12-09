@@ -1,0 +1,6 @@
+# JUnit Jupiter 6.1.3
+TEST p.ParamTest :: withId-Bj0nuMk   {junit-jupiter, template}
+TEST p.ParamTest :: withList   {junit-jupiter, template}
+# JUnit Jupiter 5.14.5
+TEST p.ParamTest :: withId-Bj0nuMk   {junit-jupiter, template}
+TEST p.ParamTest :: withList   {junit-jupiter, template}

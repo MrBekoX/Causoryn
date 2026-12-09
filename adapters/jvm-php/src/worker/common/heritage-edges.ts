@@ -5,7 +5,7 @@
 import type { ResponseBuilder } from "../facts.js";
 import { MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import { boundedName } from "../names.js";
-import { INCOMPLETE_REASON, TYPE_NAME_REASON, edgeFact, externalRef } from "./edge-fact.js";
+import { CONDITIONAL_REASON, INCOMPLETE_REASON, TYPE_NAME_REASON, edgeFact, externalRef } from "./edge-fact.js";
 import type { SymbolIndex } from "./symbols.js";
 import { BUDGET_REASON } from "./work-budget.js";
 
@@ -43,10 +43,13 @@ export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder):
         const guessed = decl.heuristic === true || (decl.edge === "AUTO" && !isInterface);
         // A name bound through a wildcard import is the nearest only if no file that was not analyzed declares it nearer.
         const unproven = (index.settings.incomplete === true && resolved.byWildcard === true) || resolved.open === true;
+        // PHP: a supertype that is declared where it exists only when other code runs (see `SymbolDecl.conditional`) is not the one the clause binds when another declaration of the name was made first: the
+        // clause is read when the child is declared, by the name (php-src 8.3 `zend_do_link_class`), so the edge is capped. That the child and the parent are declared together is not proven.
+        const conditional = index.settings.language === "php" && target.symbol.conditional === true;
         const to = index.refOf(target);
         builder.addEdge(
-          edgeFact(kind, from, to, guessed || unproven ? "heuristic" : "verified", position, "declared supertype found in the request", {
-            ...(guessed || unproven
+          edgeFact(kind, from, to, guessed || unproven || conditional ? "heuristic" : "verified", position, "declared supertype found in the request", {
+            ...(guessed || unproven || conditional
               ? {
                   ambiguity: {
                     candidates: [target.symbol.qualifiedName],
@@ -55,7 +58,9 @@ export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder):
                         ? BUDGET_REASON
                         : resolved.open === true
                           ? TYPE_NAME_REASON
-                          : INCOMPLETE_REASON
+                          : unproven
+                            ? INCOMPLETE_REASON
+                            : CONDITIONAL_REASON
                       : decl.heuristic === true
                         ? "the clause is only a delegation, not proof of the relation"
                         : "a bare supertype is assumed to be a class because the target is not an interface",

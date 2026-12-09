@@ -142,7 +142,7 @@ describe("PHP: a member reached through a class that is declared at run time", (
 
   it("new self inside a guarded class is not capped by the guard (control)", async () => {
     const response = await php(src("if (!class_exists('C')) { class C { public function __construct() {} public static function make() { return new self(); } } }"));
-    expect(from(response, "C.make")).toEqual(["C.make -> C.__construct heuristic"]);
+    expect(from(response, "C.make")).toEqual(["C.make -> C.__construct verified"]);
   });
 });
 

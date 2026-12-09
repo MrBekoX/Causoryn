@@ -1,0 +1,8 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other-plugin constructor ran
+other-plugin copy (v1.0)
+parent declared in: other.php
+$ php oracle/run-alone.php
+my-plugin copy (v1.3)
+parent declared in: class-wp-background-process.php

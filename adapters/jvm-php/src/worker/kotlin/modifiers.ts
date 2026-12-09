@@ -16,6 +16,8 @@ export function modifiersOf(node: TreeNodeLike): {
   readonly final: boolean;
   /** True for an `abstract` or `sealed` class: it is never instantiated by itself, a subclass is. */
   readonly abstract: boolean;
+  /** True for a value class (`value class`, or the older `inline class`): its members are static methods on the JVM, and a function that takes one has a mangled name. */
+  readonly valueClass: boolean;
   /** True when the list has more children than are read: a modifier may stand past them, so none of the fields above is known to be what it reads. */
   readonly unread: boolean;
 } {
@@ -28,6 +30,7 @@ export function modifiersOf(node: TreeNodeLike): {
   let suspend = false;
   let final = false;
   let abstract = false;
+  let valueClass = false;
   const scan = list === undefined ? undefined : kidsScan(list, MAX_CHILDREN);
   for (const modifier of scan?.kids ?? []) {
     if (modifier.type === "inheritance_modifier" && modifier.text === "final") final = true;
@@ -36,10 +39,12 @@ export function modifiersOf(node: TreeNodeLike): {
     else if (modifier.type === "class_modifier" && modifier.text === "enum") enumClass = true;
     else if (modifier.type === "class_modifier" && modifier.text === "data") dataClass = true;
     else if (modifier.type === "class_modifier" && modifier.text === "annotation") annotationClass = true;
+    else if (modifier.type === "class_modifier" && modifier.text === "value") valueClass = true;
+    else if (modifier.type === "function_modifier" && modifier.text === "inline" && node.type === "class_declaration") valueClass = true;
     else if (modifier.type === "function_modifier" && modifier.text === "suspend") suspend = true;
     else if (modifier.type === "visibility_modifier" && (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal")) access = modifier.text;
   }
-  return { access, inner, enumClass, dataClass, annotationClass, suspend, final, abstract, unread: scan !== undefined && !scan.complete };
+  return { access, inner, enumClass, dataClass, annotationClass, suspend, final, abstract, valueClass, unread: scan !== undefined && !scan.complete };
 }
 
 /**

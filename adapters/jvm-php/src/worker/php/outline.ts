@@ -24,9 +24,11 @@ import {
   isTypeDeclaration,
   noteDamagedHeader,
 } from "./declarations.js";
+import { capConditionalHandlers } from "./conditional-handlers.js";
 import { finishCheckedNames, noteExistenceCheck } from "./existence.js";
 import { noteBareExit, noteExitCall, noteLeavingNode } from "./exits.js";
 import { collectInclude, collectUse } from "./imports.js";
+import { finishIncludedFiles, noteConstants, noteInclude } from "./includes.js";
 import { finishRoutes } from "./loader-finish.js";
 import { readRegistrations } from "./provider-facts.js";
 import type { PhpRouteFacts } from "./route-facts.js";
@@ -167,12 +169,16 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
       }
       noteExitCall(state, cursor.currentNode);
       noteExistenceCheck(state, cursor.currentNode);
+      noteConstants(state, cursor.currentNode, depth);
       enterPest(state, cursor, depth);
       enterCall(state, cursor);
       return true;
     case "object_creation_expression":
       enterCall(state, cursor);
       return true;
+    case "const_declaration":
+      noteConstants(state, cursor.currentNode, depth);
+      return !OPAQUE.has(type);
     case "return_statement":
       readRegistrations(state, cursor, depth);
       return true;
@@ -188,6 +194,7 @@ function enter(state: PhpState, cursor: TreeCursorLike, depth: number): boolean 
   }
   if (INCLUDES.has(type)) {
     collectInclude(state, cursor);
+    noteInclude(state, cursor.currentNode, depth);
     enterRequire(state, cursor, depth);
     return false;
   }
@@ -223,7 +230,7 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
   // What `finish` needs to place the routes of this file under the prefix of the code that loads it; without that step, a routes file other than `routes/web.php` has no known prefix.
   const providerClasses = [...state.providerClasses.values()];
   const routeLoads: PhpRouteFacts | undefined =
-    state.extras.length > 0 || state.loads.length > 0 || state.loader || providerClasses.length > 0 || state.registrations.length > 0 || state.checked.size > 0
+    state.extras.length > 0 || state.loads.length > 0 || state.loader || providerClasses.length > 0 || state.registrations.length > 0 || state.checked.size > 0 || state.checkedCut || state.includes.length > 0 || state.constants.length > 0 || state.constantsCut
       ? {
           extras: state.extras,
           loads: state.loads,
@@ -232,6 +239,11 @@ function outline(root: TreeCursorLike, file: SourceFile, limits: WalkLimits): Ou
           ...(providerClasses.length === 0 ? {} : { providerClasses }),
           ...(state.registrations.length === 0 ? {} : { registrations: state.registrations }),
           ...(state.checked.size === 0 ? {} : { checkedNames: [...state.checked].sort() }),
+          ...(state.checkedCut ? { checkedCut: true as const } : {}),
+          ...(state.includes.length === 0 ? {} : { includes: state.includes }),
+          ...(state.includesCut ? { includesCut: true as const } : {}),
+          ...(state.constants.length === 0 ? {} : { constants: state.constants }),
+          ...(state.constantsCut ? { constantsCut: true as const } : {}),
         }
       : undefined;
   if (isLoadedRoutesFile(file.path) && state.routes.length > 0) {
@@ -293,11 +305,15 @@ export const PHP_SUPPORT: LanguageSupport = {
     "calls-into-types-declared-after-a-return-or-throw-of-their-file",
     "calls-into-types-declared-after-a-call-that-throws",
     "calls-into-types-that-the-request-checks-for-existence",
+    "calls-and-supertype-clauses-into-types-declared-in-files-that-are-included-under-a-condition",
+    "supertype-clauses-and-constructors-of-types-declared-under-a-condition-or-after-a-return-or-throw-of-their-file",
+    "declarations-of-files-that-only-a-dynamic-include-or-an-autoloader-loads",
+    "existence-checks-whose-name-is-not-a-literal",
     "pest-project-root-outside-the-request",
     "qualified-function-calls",
     "calls-outside-function-and-method-bodies",
     "local-variable-type-inference",
   ],
   outline,
-  finish: (outlines, context) => placePestRoots(capForPhpRoutingConfig(finishRoutes(finishCheckedNames(outlines), context))),
+  finish: (outlines, context) => placePestRoots(capForPhpRoutingConfig(finishRoutes(capConditionalHandlers(finishCheckedNames(finishIncludedFiles(outlines))), context))),
 };
