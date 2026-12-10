@@ -11,7 +11,7 @@
  * treats the tests below it as not certain.
  */
 import { constants as fsConstants } from "node:fs";
-import { open } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 
 /** The names pytest looks for, in its order of precedence. */
@@ -86,8 +86,11 @@ export async function readRunnerConfig(
         // One open handle: the checks and the read see the same file (a symbolic link fails to open: ELOOP).
         const handle = await open(absolute, OPEN_RDONLY_NOFOLLOW);
         try {
-          const info = await handle.stat();
-          if (!info.isFile() || info.size > MAX_CONFIG_BYTES) {
+          const info = await handle.stat({ bigint: true });
+          // Where O_NOFOLLOW does not exist (Windows) the open follows a link, so the path itself must be that same regular file.
+          const entry = await lstat(absolute, { bigint: true });
+          const sameFile = entry.isFile() && entry.dev === info.dev && entry.ino === info.ino;
+          if (!info.isFile() || !sameFile || info.size > BigInt(MAX_CONFIG_BYTES)) {
             throw new Error("not a regular file of readable size");
           }
           files.push({ path: relative, content: decoder.decode(await handle.readFile()) });
