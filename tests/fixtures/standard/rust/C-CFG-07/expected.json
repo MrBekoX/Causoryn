@@ -1,0 +1,29 @@
+{
+  "rule": "A trait method with a default body under one `#[cfg]` alternative and no body under the other (also when the whole trait is declared once per alternative, or the alternatives are three) exists with that body only in some configurations: the body's call (`h01`..`h07`) is not verified. A method with a body in both alternatives that makes the same call (`C01::m`) and an ungated default method (`C02::m`) keep it verified.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: the cfg attribute conditionally includes what it is attached to) and https://doc.rust-lang.org/reference/names/name-resolution.html",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo rustc --bin probe_plain --profile test [--features a,b] -- --emit=mir (default features, `a`, `b`, both; the direct calls of the listed fns in rustc's MIR)"
+    ],
+    "tools": [
+      "rustc 1.97.0 --emit=mir"
+    ],
+    "output": "$ cargo rustc --bin probe_plain --profile test [--features a,b] -- --emit=mir\n## default features\nFN fn <impl at src/main.rs:20:1: 20:15>::m(_1: &S) -> u32 {\nFN fn <impl at src/main.rs:29:1: 29:15>::m(_1: &S) -> u32 {\nFN fn <impl at src/main.rs:36:1: 36:15>::m(_1: &S) -> u32 {\nFN fn <impl at src/main.rs:47:1: 47:15>::m(_1: &S) -> u32 {\nFN fn inner::<impl at src/main.rs:58:5: 58:26>::m(_1: &S) -> u32 {\nFN fn <impl at src/main.rs:68:1: 68:15>::m(_1: &S) -> u32 {\nFN fn C01::m(_1: &Self) -> u32 {\n  CALL _2 = h08()\nFN fn C02::m(_1: &Self) -> u32 {\n  CALL _0 = h08()\n## --features a\nFN fn T01::m(_1: &Self) -> u32 {\n  CALL _0 = h01()\nFN fn T02::m(_1: &Self) -> u32 {\n  CALL _0 = h02()\nFN fn T03::m(_1: &Self) -> u32 {\n  CALL _0 = h03()\nFN fn T04::m(_1: &Self) -> u32 {\n  CALL _0 = h04()\nFN fn inner::<impl at src/main.rs:58:5: 58:26>::m(_1: &S) -> u32 {\nFN fn T06::m(_1: &Self) -> u32 {\n  CALL _2 = h06()\n  CALL _3 = h07()\nFN fn C01::m(_1: &Self) -> u32 {\n  CALL _0 = h08()\nFN fn C02::m(_1: &Self) -> u32 {\n  CALL _0 = h08()\n## --features b\nFN fn <impl at src/main.rs:20:1: 20:15>::m(_1: &S) -> u32 {\nFN fn <impl at src/main.rs:29:1: 29:15>::m(_1: &S) -> u32 {\nFN fn <impl at src/main.rs:36:1: 36:15>::m(_1: &S) -> u32 {\nFN fn <impl at src/main.rs:47:1: 47:15>::m(_1: &S) -> u32 {\nFN fn T05::m(_1: &Self) -> u32 {\n  CALL _0 = inner::h05()\nFN fn <impl at src/main.rs:68:1: 68:15>::m(_1: &S) -> u32 {\nFN fn C01::m(_1: &Self) -> u32 {\n  CALL _2 = h08()\nFN fn C02::m(_1: &Self) -> u32 {\n  CALL _0 = h08()\n## --features a,b\nFN fn T01::m(_1: &Self) -> u32 {\n  CALL _0 = h01()\nFN fn T02::m(_1: &Self) -> u32 {\n  CALL _0 = h02()\nFN fn T03::m(_1: &Self) -> u32 {\n  CALL _0 = h03()\nFN fn T04::m(_1: &Self) -> u32 {\n  CALL _0 = h04()\nFN fn T05::m(_1: &Self) -> u32 {\n  CALL _0 = inner::h05()\nFN fn T06::m(_1: &Self) -> u32 {\n  CALL _2 = h06()\n  CALL _3 = h07()\nFN fn C01::m(_1: &Self) -> u32 {\n  CALL _0 = h08()\nFN fn C02::m(_1: &Self) -> u32 {\n  CALL _0 = h08()\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::T01::m -> NONE",
+    "CALL crate::T02::m -> NONE",
+    "CALL crate::T03::m -> NONE",
+    "CALL crate::T04::m -> NONE",
+    "CALL crate::T06::m -> NONE",
+    "CALL crate::inner::T05::m -> NONE",
+    "CALL crate::C01::m -> crate::h08",
+    "CALL crate::C02::m -> crate::h08"
+  ],
+  "manifest": "[features]\na = []\nb = []"
+}

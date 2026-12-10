@@ -109,6 +109,15 @@ pub(super) fn path_names(path: &syn::Path) -> Vec<String> {
         .collect()
 }
 
+/// The names of a called path. A qualified-self path (`<X>::f`) is type-relative and none of
+/// the registration forms is spelled that way: it has no names, so it matches no form.
+pub(super) fn call_names(func: &syn::ExprPath) -> Vec<String> {
+    if func.qself.is_some() {
+        return Vec::new();
+    }
+    path_names(&func.path)
+}
+
 pub(super) fn ends_with(names: &[String], tail: &[&str]) -> bool {
     names.len() >= tail.len()
         && names[names.len() - tail.len()..]
@@ -236,7 +245,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
         match unwrap_expr(start) {
             Expr::Call(call) => matches!(
                 unwrap_expr(&call.func),
-                Expr::Path(func) if is_rocket_ctor(&path_names(&func.path))
+                Expr::Path(func) if is_rocket_ctor(&call_names(func))
             ),
             Expr::Path(p) if p.path.segments.len() == 1 && p.qself.is_none() => {
                 let binding = self.binding(&raw_name(&p.path.segments[0].ident));
@@ -300,7 +309,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
                 let Expr::Path(func) = unwrap_expr(&call.func) else {
                     return None;
                 };
-                let names = path_names(&func.path);
+                let names = call_names(func);
                 if ends_with(&names, &["App", "new"]) || ends_with(&names, &["App", "default"]) {
                     self.regs.seen = true;
                     return Some(self.container(Vec::new(), Root::App));
@@ -347,7 +356,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
             match (method.as_str(), call.args.len()) {
                 ("service", 1) => self.service_arg(&call.args[0], container),
                 ("configure", 1) => match unwrap_expr(&call.args[0]) {
-                    Expr::Path(p) => self.regs.configs.push(ConfigUse {
+                    Expr::Path(p) if p.qself.is_none() => self.regs.configs.push(ConfigUse {
                         target: self.path_ref(&p.path),
                         container: container.clone(),
                     }),
@@ -369,7 +378,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
     /// `.service(ARG)`: a handler path, `services![..]`, or a nested `web::scope(..)` chain.
     fn service_arg(&mut self, arg: &Expr, container: &Container) {
         match unwrap_expr(arg) {
-            Expr::Path(p) => self.handler(&p.path, container),
+            Expr::Path(p) if p.qself.is_none() => self.handler(&p.path, container),
             Expr::Macro(m)
                 if m.mac
                     .path
@@ -401,7 +410,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
             }
             Expr::Call(call) => {
                 let names = match unwrap_expr(&call.func) {
-                    Expr::Path(p) => path_names(&p.path),
+                    Expr::Path(p) => call_names(p),
                     _ => Vec::new(),
                 };
                 if self.is_scope_fn(&names) && call.args.len() == 1 {
@@ -431,7 +440,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
     ) {
         if let Expr::Call(call) = unwrap_expr(start) {
             if let Expr::Path(func) = unwrap_expr(&call.func) {
-                let names = path_names(&func.path);
+                let names = call_names(func);
                 if self.is_scope_fn(&names) && call.args.len() == 1 {
                     let mut segs = parent.segs.clone();
                     segs.push(seg_of(&call.args[0]));

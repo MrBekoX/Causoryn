@@ -438,3 +438,111 @@ fn a_root_two_levels_below_a_target_directory_is_not_a_cargo_target() {
     assert_eq!(names, ["crate::real", "crate::tests::sub::target"]);
     assert!(warned(&result, "RUST_TEST_NOT_COLLECTED"));
 }
+
+fn calls_of(result: &Value, from: &str) -> Vec<(String, String)> {
+    edges(result, "CALLS")
+        .iter()
+        .filter(|e| e["from"]["qualifiedName"] == from)
+        .map(|e| {
+            (
+                e["resolution"].as_str().unwrap().to_string(),
+                e["to"]["qualifiedName"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_qualified_self_call_is_never_a_bare_call_to_the_module_fn() {
+    // `<X>::f()`, `<X as Trait>::f()`, `<[T]>::f()`, `<_>::f()`, one inside a macro argument and
+    // one to a name that also exists as a fn of the module.
+    let src = "fn deserialize(d: u8) -> u8 { d }\nfn new() -> u8 { 1 }\nfn to_vec() {}\nfn other() {}\n\
+struct S;\nimpl S { fn new() -> S { S } }\ntrait Tr { fn other() {} }\n\
+fn q1() { let _ = <S>::new(); }\nfn q2() { let _ = <u8 as Tr>::other(); }\nfn q3() { let _ = <[u8]>::to_vec(&[]); }\n\
+fn q4(d: u8) -> u8 { <_>::deserialize(d) }\nfn q5(d: u8) { assert_eq!(<u8>::deserialize(d), 1); }\n\
+fn q6<T: Tr>() { <T>::new(); <T as Tr>::other(); }\nfn plain() { new(); other(); }\n";
+    let result = run(&[("src/main.rs", src)]);
+    for caller in ["q1", "q2", "q3", "q4", "q5", "q6"] {
+        assert!(
+            verified_calls(&result, &format!("crate::{caller}")).is_empty(),
+            "{caller}: {:?}",
+            calls_of(&result, &format!("crate::{caller}"))
+        );
+    }
+    // `<S>::new()` is the type-relative `S::new`, never the module's `new`.
+    assert!(calls_of(&result, "crate::q1")
+        .iter()
+        .all(|(_, to)| to != "crate::new"));
+    assert_eq!(verified_calls(&result, "crate::plain").len(), 2);
+}
+
+#[test]
+fn a_trait_method_with_a_default_body_in_one_alternative_and_none_in_the_other_is_capped() {
+    let src = "#[cfg(feature = \"a\")] trait Sink { fn flush(&self) { helper(); } }\n\
+#[cfg(not(feature = \"a\"))] trait Sink { fn flush(&self); }\n\
+trait Enc {\n    #[cfg(feature = \"a\")] fn seq(&self) { helper(); }\n    #[cfg(not(feature = \"a\"))] fn seq(&self);\n    fn both(&self) { helper(); }\n}\n\
+trait Tm { #[cfg(unix)] fn tick(&self) { helper(); } #[cfg(not(unix))] fn tick(&self) { helper(); } }\n\
+fn helper() {}\n";
+    let result = run(&[("src/main.rs", src)]);
+    for from in ["crate::Sink::flush", "crate::Enc::seq"] {
+        assert!(verified_calls(&result, from).is_empty(), "{from}");
+        assert_eq!(calls_of(&result, from).len(), 1, "{from} keeps its edge");
+    }
+    // The control: both alternatives have the body, and the ungated method is unaffected.
+    assert_eq!(
+        verified_calls(&result, "crate::Enc::both"),
+        ["crate::helper"]
+    );
+    assert_eq!(
+        verified_calls(&result, "crate::Tm::tick"),
+        ["crate::helper"]
+    );
+}
+
+#[test]
+fn a_name_a_declaration_binds_locally_is_not_a_call_it_makes() {
+    // Each first declaration binds `fx` (a nested fn, a block `use`, a parameter, a `let`
+    // closure, a match arm, a `for` pattern, a closure parameter); the second calls the
+    // module's `fx`. The call exists as the module's only in the second declaration.
+    let bind = [
+        "fn fx() -> u32 { 9 } fx();",
+        "use other::fx; fx();",
+        "fx();",
+        "let fx = || 2; fx();",
+        "match 1u32 { fx => { fx(); } }",
+        "for fx in [|| 1] { fx(); }",
+        "let _c = |fx: fn() -> u32| fx();",
+    ];
+    for (i, body) in bind.iter().enumerate() {
+        let param = if i == 2 { "fx: fn() -> u32" } else { "" };
+        let src = format!(
+            "#[cfg(unix)] fn a({param}) {{ {body} }}\n#[cfg(not(unix))] fn a() {{ fx(); }}\nfn fx() -> u32 {{ 1 }}\n"
+        );
+        let result = run(&[("src/main.rs", &src)]);
+        assert!(
+            verified_calls(&result, "crate::a").is_empty(),
+            "{body}: {:?}",
+            calls_of(&result, "crate::a")
+        );
+    }
+    // The control: no local binding, both declarations call the module's fn.
+    let src =
+        "#[cfg(unix)] fn a() { fx(); }\n#[cfg(not(unix))] fn a() { fx(); }\nfn fx() -> u32 { 1 }\n";
+    let result = run(&[("src/main.rs", src)]);
+    assert_eq!(verified_calls(&result, "crate::a"), ["crate::fx"]);
+}
+
+#[test]
+fn a_qualified_self_path_is_no_registration_form() {
+    // `<T>::scope("/p")` is not the imported `scope`, `<T>::h` is no handler path and
+    // `<T>::cfg` no `configure` function: none of them yields a verified route.
+    let src = "use actix_web::{get, web::scope, App};\nstruct T;\n#[get(\"/a\")]\nasync fn h() {}\n#[get(\"/b\")]\nasync fn g() {}\n\
+fn cfg(c: &mut actix_web::web::ServiceConfig) { c.service(g); }\n\
+fn main() {\n    App::new().service(<T>::scope(\"/p\").service(h));\n    App::new().service(<T as X>::h);\n    App::new().configure(<T>::cfg);\n}\n";
+    let result = run(&[("src/main.rs", src)]);
+    assert!(
+        routes(&result).iter().all(|r| r.0 != "verified"),
+        "{:?}",
+        routes(&result)
+    );
+}

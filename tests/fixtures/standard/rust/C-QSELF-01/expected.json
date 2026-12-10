@@ -1,0 +1,34 @@
+{
+  "rule": "A qualified-self call path (`<S>::new()`, `<S as Tr>::other()`, `<[u8]>::to_vec(..)`, `<_>::default()`, one inside `assert_eq!`, `<m::S2>::new()`, `<T as Tr>::dflt()`, `<(u8, u8)>::default()`) calls an associated item of the self type or the trait, never the module's own bare fn of the same name: none of these calls is a verified call to `new`, `other`, `make`, `to_vec`, `default`, `dflt` or `len`; a bare `new()` still is.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: the cfg attribute conditionally includes what it is attached to) and https://doc.rust-lang.org/reference/names/name-resolution.html",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo rustc --bin probe_plain --profile test [--features a,b] -- --emit=mir (default features, `a`, `b`, both; the direct calls of the listed fns in rustc's MIR)"
+    ],
+    "tools": [
+      "rustc 1.97.0 --emit=mir"
+    ],
+    "output": "$ cargo rustc --bin probe_plain --profile test [--features a,b] -- --emit=mir\n## default features\nFN fn <impl at src/main.rs:5:1: 5:7>::viaself() -> u32 {\n  CALL _0 = S::make()\nFN fn q01() -> u32 {\n  CALL _0 = S::new()\nFN fn q02() -> u32 {\n  CALL _0 = <S as Tr>::other()\nFN fn q03() -> Vec<u8> {\n  CALL _0 = slice::<impl [u8]>::to_vec(move _1)\nFN fn q04() -> u32 {\n  CALL _0 = <u32 as Default>::default()\nFN fn q05() -> () {\n  CALL _3 = S::make()\n  CALL _11 = core::panicking::assert_failed::<u32, u32>(copy _10, copy _5, copy _6, move _12)\n  CALL _14 = <S as Tr>::other()\n  CALL _15 = core::panicking::panic(const \"assertion failed: <S as Tr>::other() > 0\")\nFN fn q06() -> u32 {\n  CALL _0 = S2::new()\nFN fn q07() -> u32 {\n  CALL _0 = <T as Tr>::dflt()\nFN fn q09() -> usize {\n  CALL _0 = core::str::<impl str>::len(move _1)\nFN fn q10() -> (u8, u8) {\n  CALL _0 = <(u8, u8) as Default>::default()\nFN fn q14() -> usize {\nFN fn ctl_bare() -> u32 {\n  CALL _1 = new()\n  CALL _2 = plain_ctl()\n## --features a\nFN fn <impl at src/main.rs:5:1: 5:7>::viaself() -> u32 {\n  CALL _0 = S::make()\nFN fn q01() -> u32 {\n  CALL _0 = S::new()\nFN fn q02() -> u32 {\n  CALL _0 = <S as Tr>::other()\nFN fn q03() -> Vec<u8> {\n  CALL _0 = slice::<impl [u8]>::to_vec(move _1)\nFN fn q04() -> u32 {\n  CALL _0 = <u32 as Default>::default()\nFN fn q05() -> () {\n  CALL _3 = S::make()\n  CALL _11 = core::panicking::assert_failed::<u32, u32>(copy _10, copy _5, copy _6, move _12)\n  CALL _14 = <S as Tr>::other()\n  CALL _15 = core::panicking::panic(const \"assertion failed: <S as Tr>::other() > 0\")\nFN fn q06() -> u32 {\n  CALL _0 = S2::new()\nFN fn q07() -> u32 {\n  CALL _0 = <T as Tr>::dflt()\nFN fn q09() -> usize {\n  CALL _0 = core::str::<impl str>::len(move _1)\nFN fn q10() -> (u8, u8) {\n  CALL _0 = <(u8, u8) as Default>::default()\nFN fn q14() -> usize {\nFN fn ctl_bare() -> u32 {\n  CALL _1 = new()\n  CALL _2 = plain_ctl()\n## --features b\nFN fn <impl at src/main.rs:5:1: 5:7>::viaself() -> u32 {\n  CALL _0 = S::make()\nFN fn q01() -> u32 {\n  CALL _0 = S::new()\nFN fn q02() -> u32 {\n  CALL _0 = <S as Tr>::other()\nFN fn q03() -> Vec<u8> {\n  CALL _0 = slice::<impl [u8]>::to_vec(move _1)\nFN fn q04() -> u32 {\n  CALL _0 = <u32 as Default>::default()\nFN fn q05() -> () {\n  CALL _3 = S::make()\n  CALL _11 = core::panicking::assert_failed::<u32, u32>(copy _10, copy _5, copy _6, move _12)\n  CALL _14 = <S as Tr>::other()\n  CALL _15 = core::panicking::panic(const \"assertion failed: <S as Tr>::other() > 0\")\nFN fn q06() -> u32 {\n  CALL _0 = S2::new()\nFN fn q07() -> u32 {\n  CALL _0 = <T as Tr>::dflt()\nFN fn q09() -> usize {\n  CALL _0 = core::str::<impl str>::len(move _1)\nFN fn q10() -> (u8, u8) {\n  CALL _0 = <(u8, u8) as Default>::default()\nFN fn q14() -> usize {\nFN fn ctl_bare() -> u32 {\n  CALL _1 = new()\n  CALL _2 = plain_ctl()\n## --features a,b\nFN fn <impl at src/main.rs:5:1: 5:7>::viaself() -> u32 {\n  CALL _0 = S::make()\nFN fn q01() -> u32 {\n  CALL _0 = S::new()\nFN fn q02() -> u32 {\n  CALL _0 = <S as Tr>::other()\nFN fn q03() -> Vec<u8> {\n  CALL _0 = slice::<impl [u8]>::to_vec(move _1)\nFN fn q04() -> u32 {\n  CALL _0 = <u32 as Default>::default()\nFN fn q05() -> () {\n  CALL _3 = S::make()\n  CALL _11 = core::panicking::assert_failed::<u32, u32>(copy _10, copy _5, copy _6, move _12)\n  CALL _14 = <S as Tr>::other()\n  CALL _15 = core::panicking::panic(const \"assertion failed: <S as Tr>::other() > 0\")\nFN fn q06() -> u32 {\n  CALL _0 = S2::new()\nFN fn q07() -> u32 {\n  CALL _0 = <T as Tr>::dflt()\nFN fn q09() -> usize {\n  CALL _0 = core::str::<impl str>::len(move _1)\nFN fn q10() -> (u8, u8) {\n  CALL _0 = <(u8, u8) as Default>::default()\nFN fn q14() -> usize {\nFN fn ctl_bare() -> u32 {\n  CALL _1 = new()\n  CALL _2 = plain_ctl()\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::q01 -> NONE",
+    "CALL crate::q02 -> NONE",
+    "CALL crate::q03 -> NONE",
+    "CALL crate::q04 -> NONE",
+    "CALL crate::q05 -> NONE",
+    "CALL crate::q06 -> NONE",
+    "CALL crate::q07 -> NONE",
+    "CALL crate::q09 -> NONE",
+    "CALL crate::q10 -> NONE",
+    "CALL crate::q14 -> NONE",
+    "CALL crate::S::viaself -> NONE",
+    "CALL crate::ctl_bare -> crate::new",
+    "CALL crate::ctl_bare -> crate::plain_ctl"
+  ],
+  "manifest": "[features]\na = []\nb = []"
+}

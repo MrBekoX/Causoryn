@@ -357,6 +357,38 @@ const WALKED_MACROS: [&str; 6] = [
     "debug_assert_ne",
 ];
 
+/// The segment names a call path is resolved by. A qualified-self path (`<X>::f`,
+/// `<X as Trait>::f`) is type-relative: `<Type>::f` becomes `Type::f`, `<X as Trait>::f`
+/// becomes `Trait::f`, so it always has two or more names and never reaches the bare-call
+/// branch. When the self type is no path (`<[T]>::f`, `<_>::f`, `<(A, B)>::f`) there is no
+/// name to match on and the call is unresolved (`Err` carries its text).
+fn qualified_self_idents(path: &syn::ExprPath) -> Result<Vec<String>, String> {
+    let names = |path: &syn::Path| -> Vec<String> {
+        path.segments
+            .iter()
+            .map(|segment| raw_name(&segment.ident))
+            .collect()
+    };
+    let Some(qself) = &path.qself else {
+        return Ok(names(&path.path));
+    };
+    let tail = names(&path.path);
+    if qself.position > 0 {
+        return Ok(tail);
+    }
+    match &*qself.ty {
+        syn::Type::Path(ty) if ty.qself.is_none() => {
+            let Some(last) = ty.path.segments.last() else {
+                return Err(format!("<_>::{}", tail.join("::")));
+            };
+            let mut idents = vec![raw_name(&last.ident)];
+            idents.extend(tail);
+            Ok(idents)
+        }
+        _ => Err(format!("<_>::{}", tail.join("::"))),
+    }
+}
+
 impl<'a, 'ast> Visit<'ast> for CallVisitor<'a> {
     // Nested items inside functions are not walked (documented unsupported).
     fn visit_item(&mut self, _item: &'ast Item) {}
@@ -421,15 +453,12 @@ impl<'a, 'ast> Visit<'ast> for CallVisitor<'a> {
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         let (start_line, end_line) = span_lines(call);
         match &*call.func {
-            Expr::Path(path) => {
-                let idents: Vec<String> = path
-                    .path
-                    .segments
-                    .iter()
-                    .map(|segment| raw_name(&segment.ident))
-                    .collect();
-                self.resolve_path_call(&idents, start_line, end_line);
-            }
+            Expr::Path(path) => match qualified_self_idents(path) {
+                // `<X>::f(..)` and `<X as Trait>::f(..)` call an item of `X` (or of the trait):
+                // never the module's own bare `f`, whatever its path segments alone look like.
+                Err(text) => self.emit_unresolved(text.clone(), &text, start_line, end_line),
+                Ok(idents) => self.resolve_path_call(&idents, start_line, end_line),
+            },
             _ => {
                 self.emit_unresolved(
                     "(anonymous-call)".to_string(),
