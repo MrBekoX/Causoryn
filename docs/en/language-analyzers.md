@@ -2,7 +2,7 @@
 
 > **Language:** [Türkçe](../language-analyzers.md) | **English** · [Documentation Hub](README.md)
 >
-> **Status:** reflects Causoryn 0.5.3 (pre-1.0) plus the cyclomatic-complexity metric (§7). Internal analyzer versions track extraction semantics, not package releases (see §6.2).
+> **Status:** reflects Causoryn 0.6.0 (pre-1.0) plus the cyclomatic-complexity metric (§7). Internal analyzer versions track extraction semantics, not package releases (see §6.2).
 >
 > **Source modules:** `packages/indexing/src/{index.ts,index-service.ts,job-manager.ts,inventory.ts,fingerprint.ts}`, `packages/workspace/src/ignore-matcher.ts`, `packages/mcp-server/src/{services.ts,workspace-ignore-discovery.ts}`, `packages/sidecar-ipc/src/index.ts`, `adapters/typescript/src/{analyzer.ts,tsconfig-loader.ts}`, `adapters/{csharp-roslyn,python,go,rust,jvm-php}/src/*`, `native/{roslyn-worker,python-worker,go-worker,rust-worker,tree-sitter-worker}`.
 

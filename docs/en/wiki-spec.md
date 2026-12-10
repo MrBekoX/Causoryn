@@ -2,7 +2,7 @@
 
 > **Language:** [Türkçe](../wiki-spec.md) | **English** · [Documentation Hub](README.md)
 >
-> **Status:** reflects Causoryn 0.5.3 (default `core` tool profile; the Living Wiki tools are opt-in, see [§2](#2-enabling-the-wiki-tools-and-storage) and [CLI & Configuration](cli-and-configuration.md)).
+> **Status:** reflects Causoryn 0.6.0 (default `core` tool profile; the Living Wiki tools are opt-in, see [§2](#2-enabling-the-wiki-tools-and-storage) and [CLI & Configuration](cli-and-configuration.md)).
 >
 > **Source modules:** `packages/wiki/src/*` (pure projection, links, search, overlay, export cores) · `packages/storage-sqlite/src/{wiki-schema.ts,wiki-store.ts,wiki-overlay-store.ts,wiki-history-store.ts}` (SQLite persistence, overlay, retention) · `packages/mcp-server/src/services-wiki.ts` + `src/tools/wiki/*` (MCP services: build, extras engines, annotate, history) · `packages/mcp-server/src/server.ts` + `server-registrations-wiki-notes.ts` + `schemas.ts` (tool registration and input schemas) · `packages/mcp-server/src/version.ts` (`WIKI_TOOL_NAMES`, tool profiles).
 

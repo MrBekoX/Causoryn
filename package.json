@@ -1,8 +1,8 @@
 {
   "name": "causoryn-monorepo",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "private": true,
-  "_versionDecision": "2026-12-04: 0.5.3 pre-1.0 patch release (1.0.0 is not declared). Patch bump because only fixes changed: the npm package no longer ships unbundled CLI modules that could not load, the Roslyn worker writes its stderr log as UTF-8, and deeply nested C# files no longer crash the Roslyn worker (F29; a file whose declarations nest deeper than 1,000 levels is removed from the analysis set with a diagnostic); MCP tool names and schemas, CLI flags, host manifests and the envelope schemaVersion are unchanged, and no setup that 0.5.2 accepted is refused. See CHANGELOG.md. Must stay equal to SERVER_VERSION.",
+  "_versionDecision": "2026-12-10: 0.6.0 pre-1.0 minor release (1.0.0 is not declared). Minor bump because Java, Kotlin and PHP are now analyzed (built in, no toolchain) and every analyzer emits new graph facts (Test and TESTS, IMPORTS, INHERITS, cyclomatic complexity, contract nodes, a Package/Module layer), so the analyzer fingerprint moves from fp3 to fp4 and every index is rebuilt once. The envelope schemaVersion (2.0), the names of the 11 core tools and the 29 legacy names, the existing CLI flags and the structure of the host manifests are unchanged; new are the insights profile and tool names that no default profile registers, causoryn check and the call-limit and watch server flags. No setup that 0.5.3 accepted is refused at start; calls above the new limits get LIMIT_EXCEEDED and a parameter of another mode gets INVALID_ARGUMENT. See CHANGELOG.md. Must stay equal to SERVER_VERSION.",
   "description": "Causoryn: a local, deterministic code-analysis MCP engine that runs no LLM.",
   "type": "module",
   "license": "MIT",

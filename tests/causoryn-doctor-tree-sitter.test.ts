@@ -61,7 +61,7 @@ function createFakePkg(
 ): string {
   const pkgRoot = path.join(baseDir, folder);
   const files: Record<string, string> = {
-    "package.json": '{"name":"causoryn","version":"0.5.3"}',
+    "package.json": '{"name":"causoryn","version":"0.6.0"}',
     "scripts/causoryn.mjs": "#!/usr/bin/env node\n",
     "dist/mcp-server.mjs": "// bundle\n",
     [`dist/node_modules/better-sqlite3/prebuilds/${process.platform}-${process.arch}.node`]: "bin",

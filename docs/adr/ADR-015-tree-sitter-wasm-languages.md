@@ -2,7 +2,7 @@
 
 > **Dil / Language:** **Türkçe** · [Dokümantasyon Merkezi](../README.md) · [Dil Analizörleri](../language-analyzers.md)
 >
-> **Durum:** **Kabul edildi; uygulama dalda tamamlandı, sürüm öncesi canlı doğrulama bekliyor** — yayımlanmamış sürümde (0.5.3 sonrası, `CHANGELOG.md` `[Unreleased]`). Canlı dört-host koşusu, Apple Silicon koşusu ve Linux/macOS süre ölçümleri `NOT RUN` durumundadır; bu kayıt onları yapılmış saymaz.
+> **Durum:** **Kabul edildi; 0.6.0'da uygulandı ve yayımlandı (`CHANGELOG.md` `[0.6.0]`); canlı doğrulama bekliyor** — yalnızca otomatik CI kapsar. Canlı dört-host koşusu, Apple Silicon koşusu ve Linux/macOS süre ölçümleri `NOT RUN` durumundadır; bu kayıt onları yapılmış saymaz.
 > **Tarih:** 2026-12-06.
 
 ## Bağlam
