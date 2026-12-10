@@ -479,6 +479,15 @@ def _member_uncertainty(
                     f"{other}, another base of the subclass {descendant}, binds '{name}' "
                     f"and may precede {class_qn} in its MRO"
                 )
+    branch = {class_qn, *graph.descendants(class_qn)}
+    for descendant in graph.descendants(class_qn):
+        # index of the first base of D that leads to class_qn
+        leads = [i for target, i in graph.base_index.get(descendant, {}).items() if target in branch]
+        if not leads:
+            continue
+        for opaque, index in graph.opaque.get(descendant, []):
+            if index < min(leads):
+                return f"{opaque}, a base of the subclass {descendant} that the worker cannot resolve, comes before {class_qn} in its bases and may bind '{name}'"
     for other in _dynamic_classes(graph, class_qn, name):
         return f"{other} has a base class that the worker cannot resolve (it may derive from {class_qn}) and binds '{name}'"
     for member_class in [class_qn, *graph.ancestors(class_qn), *graph.descendants(class_qn)]:

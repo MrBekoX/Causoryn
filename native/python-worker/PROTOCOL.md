@@ -390,11 +390,19 @@ prove is `heuristic` with every candidate named, or `unresolved`.
   name-mangled (`__m`); otherwise it is `heuristic` and lists the overrides.
   The class graph that decides this holds the classes of every scope, so:
   - a subclass defined in a function body (a test that defines
-    `class Dummy(Plugin)`) counts as a subclass;
+    `class Dummy(Plugin)`) counts as a subclass, and so does one under `if`,
+    `try`/`except`, `with`, `for`, `while` or `match` at any level of a module,
+    class or function body (`if sys.platform == ...: class Impl(Base)`, a
+    fallback class in `except ImportError`);
   - for every subclass D, any other ancestor of D outside the calling class
     and its own ancestors that binds `m` counts too (a sibling mixin that comes
     before the class in the MRO of D: `class View(Mixin, Base)`); an external
-    base is not treated as binding;
+    base is not treated as binding. A base that the worker cannot resolve but
+    that names an attribute of a module of the request (`mixins.RenderMixin`,
+    where the module binds it by `RenderMixin = JsonMixin` or a try/except) or a
+    same-module name bound by an assignment or a guarded class counts as binding
+    when it stands before the base that leads to the calling class in the bases
+    of a subclass of it (the alias may name a class that overrides `m`);
   - a class whose base is a parameter, a local variable or a computed
     expression (`class Sub(cls)`, `with_metaclass(M, B)`; not an import of an
     outside package, not a module-level name) may derive from any class, so it
@@ -404,8 +412,14 @@ prove is `heuristic` with every candidate named, or `unresolved`.
     module-level class from outside its body (`Service.step = ...`,
     `setattr(Service, ...)`) and a call of such a function on the class
     (`patch(Service)`) make a call of an attribute they write (any attribute
-    when the name is computed) `heuristic`. Other monkey-patching stays
-    unsupported;
+    when the name is computed) `heuristic`. The decorator, the callee and the
+    class may be a bare name or a dotted name whose first name is an import
+    (`@hooks.log_methods`, `instrument.instrument(service.Service)`,
+    `service.Service.step = ...`, `setattr(service.Service, ...)`; the module is
+    found through the import origins, also `import a.b.c`, `from pkg import
+    hooks`, `import hooks as h`). A decorator or class that is reached through
+    an attribute of an object (not an import), a metaclass `__new__` that wraps
+    the namespace, and a class made by `type(name, bases, ns)` stay unsupported;
   - a `nonlocal` statement moves its bindings to the enclosing function scope
     that binds the name, so a nested def that `nonlocal` rebinds has several
     bindings and a call to it is not `verified`.
@@ -614,7 +628,16 @@ changes collection (`-k`, `-m`, `--deselect`, `--pyargs`, `-c`, `--noconftest`,
 ...) or a conftest hook that filters items (`pytest_ignore_collect`,
 `pytest_collect_file`, `pytest_collect_directory`, `pytest_pycollect_makeitem`,
 `pytest_collection_modifyitems` that removes items, defined, assigned or imported
-in the conftest) makes the collection unknown. The modules that a conftest's
+in the conftest) makes the collection unknown. Hooks are found wherever the
+module binds them: a def (also in a class body, a plugin class that
+`pluginmanager.register` adds, or under `if`/`try`/`with`/a loop/`match`), an
+import or an assignment of the name. A conftest also gets the attributes of the
+modules it star-imports (pluggy reads `dir(plugin)`): a star import is resolved to
+a module of the request (an absolute name by the end of its dotted path, a
+relative one from the directory of the file) and scanned, with the star imports
+and `pytest_plugins` of that module; a star import that names no module of the
+request makes the tests below the conftest `heuristic`, except the standard
+library and `pytest` (they bind no hook). The modules that a conftest's
 `pytest_plugins` names are read like the conftest: a literal entry (a string, a
 list, tuple or set of strings, also assigned under a condition or extended by a
 call) that names a module of the request (any file whose dotted path ends with
@@ -622,7 +645,24 @@ the entry) is scanned for the same hooks, and its own `pytest_plugins` too; a ho
 there, a module that cannot be parsed, or a non-literal value makes the tests
 below the conftest `heuristic`. An entry outside the request (an installed plugin
 such as `pytester`) changes nothing. Unknown or conditional means `heuristic`; a
-rule that excludes a file or directory means no `Test` node at all.
+rule that excludes a file or directory means no `Test` node at all. An import of
+`collect_ignore` or `collect_ignore_glob` into a conftest (or one that a
+star-imported module binds) makes the tests below it `heuristic`.
+
+*Session-wide hooks.* pytest calls `pytest_collection_modifyitems` through
+`config.hook` for every item of the session, so a `pytest_collection_modifyitems`
+that may drop items in any conftest (not only those above a file), in a module that
+a conftest star-imports or loads through `pytest_plugins`, or in a plugin module
+that a test module loads through its own `pytest_plugins` (read in test modules too),
+makes every `Test` of the request `heuristic`; so does a path hook of a plugin
+that a test module loads, and a non-literal `pytest_plugins` of a test module.
+pluggy binds the arguments by name, so the list is the parameter named `items`
+wherever it stands (or `session.items`). Any use of it other than reading
+(`for`, `len`, indexing, `sort`/`reverse`/`append`, `add_marker` on its elements)
+is a removal: a store or delete on it, a call on it that is not one of those, an
+alias, a return. A same-module helper that receives the list is read once with the
+same rule (the parameter bound by position or keyword); a call that cannot be
+followed (an imported helper, a second hop, `*args`) counts as a removal.
 
 *Conflicts.* In the default `prepend` import mode two collected modules with the
 same basename outside packages cannot both import (pytest reports an import error
@@ -648,6 +688,10 @@ collected by pytest in any collected file regardless of its name, and by
 packages with `__init__.py`. A `TestCase` in a file that neither pytest nor
 unittest discovery would load is `heuristic`; an unproven base whose name ends in
 `TestCase` (for example `django.test.TestCase`) is `heuristic`.
+A module that binds `load_tests` at top level, or whose package chain has an
+`__init__.py` that does (the loader calls it and uses the suite it returns), is not
+proven by unittest discovery: a test that only that discovery would load is
+`heuristic`.
 
 | Construct | Is a Test when |
 |---|---|

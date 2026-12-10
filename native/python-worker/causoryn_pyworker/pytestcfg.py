@@ -36,7 +36,6 @@ DEFAULT_NORECURSEDIRS = ("*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_
 COLLECTION_HOOKS = frozenset(
     {"pytest_ignore_collect", "pytest_collect_file", "pytest_collect_directory", "pytest_pycollect_makeitem"}
 )
-_ITEM_REMOVALS = frozenset({"remove", "clear", "pop"})
 # Command-line options that change which items a run collects and that the
 # worker does not model: the collection is unknown when one is present.
 _UNMODELLED_OPTIONS = frozenset(
@@ -251,6 +250,12 @@ def conftest_hooks(tree: ast.Module) -> Hooks:
                         unknown = unknown or f"{target.id} is not a literal list of strings"
     may, other = _ignore_changes(tree)
     unknown = unknown or other
+    for statement in module_statements(tree):
+        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            for alias in statement.names:
+                bound = alias.asname or alias.name.split(".")[0]
+                if bound in _IGNORE_NAMES:
+                    unknown = unknown or f"{bound} is imported from another module"
     return Hooks(
         values.get("collect_ignore"),
         values.get("collect_ignore_glob"),
@@ -268,26 +273,86 @@ def plugin_entries(tree: ast.Module) -> Tuple[Set[str], Optional[str]]:
     return may["pytest_plugins"], (f"pytest_plugins is not a literal ({unknown})" if unknown else None)
 
 
-def hook_definitions(tree: ast.Module) -> Optional[str]:
-    """Why a module (a conftest.py, or a plugin module that `pytest_plugins` loads)
-    may change which files or items are collected: it defines, assigns or imports
-    a collection hook, or a `pytest_collection_modifyitems` that may drop items."""
-    for statement in tree.body:
-        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if statement.name in COLLECTION_HOOKS:
-                return f"defines the hook {statement.name}"
-            if statement.name == "pytest_collection_modifyitems" and _removes_items(statement):
+_COMPOUND = tuple(
+    t
+    for t in (
+        ast.If, ast.Try, getattr(ast, "TryStar", None), ast.With, ast.AsyncWith, ast.For, ast.AsyncFor,
+        ast.While, getattr(ast, "Match", None),
+    )
+    if t is not None
+)
+
+
+def module_statements(tree: ast.Module) -> List[ast.stmt]:
+    """The statements that bind module attributes: the module body and the bodies
+    of the if/try/with/loop/match blocks nested in it, at every level (never
+    the body of a def or class)."""
+    found: List[ast.stmt] = []
+    stack: List[ast.stmt] = list(reversed(tree.body))
+    while stack and len(found) < MAX_MODULE_STATEMENTS:
+        statement = stack.pop()
+        found.append(statement)
+        if isinstance(statement, _COMPOUND):
+            inner: List[ast.stmt] = []
+            for field in ("body", "orelse", "finalbody"):
+                inner.extend(getattr(statement, field, []) or [])
+            for handler in getattr(statement, "handlers", []) or []:
+                inner.extend(handler.body)
+            for case in getattr(statement, "cases", []) or []:
+                inner.extend(case.body)
+            stack.extend(reversed(inner))
+    return found
+
+
+MAX_MODULE_STATEMENTS = 20000
+
+
+def hook_definitions(tree: ast.Module, session: bool = False) -> Optional[str]:
+    """Why a module (a conftest.py, or a plugin module that `pytest_plugins` or a
+    star import reaches) may change which files or directories are collected
+    (`session` false: the path hooks, applied below the conftest) or which items
+    of the whole session survive (`session` true: a `pytest_collection_modifyitems`
+    that may drop items; pytest calls it through `config.hook` for every item).
+    A hook counts when a def of that name exists anywhere in the module (a plugin
+    class registered by `pluginmanager.register` has hook methods), or when the
+    module imports or assigns the name."""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not session and node.name in COLLECTION_HOOKS:
+                return f"defines the hook {node.name}"
+            if session and node.name == "pytest_collection_modifyitems" and _removes_items(node, tree):
                 return "removes items in pytest_collection_modifyitems"
-        elif isinstance(statement, ast.ImportFrom):
+    for statement in module_statements(tree):
+        if isinstance(statement, ast.ImportFrom):
             for alias in statement.names:
-                if (alias.asname or alias.name) in _HOOK_NAMES:
-                    return f"imports the hook {alias.asname or alias.name}"
+                bound = alias.asname or alias.name
+                if bound in _HOOK_NAMES and (bound in COLLECTION_HOOKS) != session:
+                    return f"imports the hook {bound}"
         elif isinstance(statement, (ast.Assign, ast.AnnAssign)):
             targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
             for target in targets:
-                if isinstance(target, ast.Name) and target.id in _HOOK_NAMES:
+                if isinstance(target, ast.Name) and target.id in _HOOK_NAMES and (target.id in COLLECTION_HOOKS) != session:
                     return f"binds the hook {target.id}"
     return None
+
+
+def star_imports(tree: ast.Module) -> List[ast.ImportFrom]:
+    return [s for s in module_statements(tree) if isinstance(s, ast.ImportFrom) and any(a.name == "*" for a in s.names)]
+
+
+def binds_name(tree: ast.Module, names: Iterable[str]) -> bool:
+    """True when a module-level statement (also under if/try/with/loops) binds one of `names`."""
+    wanted = set(names)
+    for statement in module_statements(tree):
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and statement.name in wanted:
+            return True
+        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            if any((alias.asname or alias.name.split(".")[0]) in wanted for alias in statement.names):
+                return True
+        for node in ast.walk(statement) if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.AugAssign)) else ():
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in wanted:
+                return True
+    return False
 
 
 _IGNORE_NAMES = ("collect_ignore", "collect_ignore_glob")
@@ -382,22 +447,105 @@ def _name_changes(
     return may, unknown
 
 
-def _removes_items(function: Any) -> bool:
-    """True when a `pytest_collection_modifyitems` body may drop items from its list."""
-    positional = [*function.args.posonlyargs, *function.args.args]
-    if not positional:
-        return True
-    name = positional[-1].arg
+_BENIGN_CALLS = frozenset({"len", "sorted", "list", "tuple", "set", "enumerate", "iter", "reversed", "any", "all", "print", "isinstance", "zip", "min", "max", "sum", "filter", "map", "id", "repr", "str"})
+
+
+# Calls that read a list and keep no reference to it.
+_BENIGN_CALLS = frozenset(
+    {
+        "len", "sorted", "list", "tuple", "set", "frozenset", "enumerate", "iter", "reversed", "any", "all",
+        "print", "isinstance", "zip", "min", "max", "sum", "filter", "map", "id", "repr", "str", "bool",
+    }
+)
+# list methods that neither remove an element nor keep a reference.
+_KEEPING_METHODS = frozenset({"append", "extend", "insert", "sort", "reverse", "copy", "index", "count"})
+
+
+def _removes_items(function: Any, tree: Any = None) -> bool:
+    """True when a `pytest_collection_modifyitems` body may drop items from its
+    list. pluggy binds the hook arguments by name (`_pytest` calls it with
+    `session=`, `config=`, `items=`), so the list is the parameter named `items`
+    wherever it stands; a function without that parameter cannot reach the list
+    (but `session.items` is the same list). Any use of the list other than
+    reading it is a removal; a same-module helper that receives it is read
+    once with the same rule, and a call that cannot be followed counts as one."""
+    return _uses_list(function, tree, 0)
+
+
+def _uses_list(function: Any, tree: Any, depth: int) -> bool:
+    arguments = function.args
+    names = [a.arg for a in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]]
+    watched: Set[str] = {"items"} & set(names) if depth == 0 else set(names[:1])
+    sessions = {"session"} & set(names) if depth == 0 else set()
+    return _scan_uses(function, tree, depth, watched, sessions)
+
+
+def _scan_uses(function: Any, tree: Any, depth: int, watched: Set[str], sessions: Set[str]) -> bool:
+    parents: Dict[int, ast.AST] = {}
     for node in ast.walk(function):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            owner = node.func.value
-            if isinstance(owner, ast.Name) and owner.id == name and node.func.attr in _ITEM_REMOVALS:
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    for node in ast.walk(function):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in sessions:
+            if node.attr == "items":
+                return True  # session.items is the list itself
+        if not (isinstance(node, ast.Name) and node.id in watched):
+            continue
+        parent = parents.get(id(node))
+        if isinstance(node.ctx, ast.Store):
+            continue  # rebinding the name does not touch the list
+        if isinstance(parent, ast.Attribute) and parent.value is node:
+            if parent.attr not in _KEEPING_METHODS:
                 return True
-            if node.func.attr == "pytest_deselected":
+            continue
+        if isinstance(parent, ast.Subscript) and parent.value is node:
+            if not isinstance(parent.ctx, ast.Load):
                 return True
-        if isinstance(node, (ast.Assign, ast.Delete)):
-            targets = node.targets
-            for target in targets:
-                if isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name) and target.value.id == name:
-                    return True
+            continue
+        if isinstance(parent, ast.Call) and node in [*parent.args, *[k.value for k in parent.keywords]]:
+            callee = parent.func
+            if isinstance(callee, ast.Name) and callee.id in _BENIGN_CALLS:
+                continue
+            if isinstance(callee, ast.Name) and depth == 0 and _followed(function, tree, parent, node, callee.id):
+                continue
+            return True
+        if isinstance(parent, (ast.For, ast.AsyncFor, ast.comprehension)) and parent.iter is node:
+            continue
+        if isinstance(parent, _BENIGN_PARENTS):
+            continue
+        if isinstance(parent, ast.Expr):
+            continue
+        return True  # an alias, a store, a return, a container, any other use
     return False
+
+
+def _followed(function: Any, tree: Any, call: ast.Call, argument: ast.AST, name: str) -> bool:
+    """True when `name` is a function of the same module that receives the list
+    as a parameter and does not remove from it (one hop)."""
+    if tree is None:
+        return False
+    helpers = [
+        s for s in module_statements(tree) if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) and s.name == name
+    ]
+    if len(helpers) != 1 or any(_binds_assign(s, name) for s in module_statements(tree)):
+        return False
+    helper = helpers[0]
+    args = [*helper.args.posonlyargs, *helper.args.args]
+    if helper.args.vararg or helper.args.kwarg:
+        return False
+    parameter: Optional[str] = None
+    if argument in call.args:
+        index = call.args.index(argument)  # type: ignore[arg-type]
+        if any(isinstance(a, ast.Starred) for a in call.args[: index + 1]):
+            return False
+        parameter = args[index].arg if index < len(args) else None
+    else:
+        keyword = [k.arg for k in call.keywords if k.value is argument]
+        parameter = keyword[0] if keyword and keyword[0] in {a.arg for a in [*args, *helper.args.kwonlyargs]} else None
+    if parameter is None:
+        return False
+    return not _scan_uses(helper, tree, 1, {parameter}, set())
+
+
+def _binds_assign(statement: ast.stmt, name: str) -> bool:
+    return isinstance(statement, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in statement.targets)

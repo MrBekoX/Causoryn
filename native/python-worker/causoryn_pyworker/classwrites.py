@@ -22,7 +22,7 @@ Writes = Dict[str, Tuple[Set[str], Optional[str]]]
 
 
 def outside_writes(collector: RequestCollector) -> Writes:
-    from .decorators import _workspace_function, rewrite_effects
+    from .decorators import rewrite_effects
 
     result: Writes = {}
 
@@ -40,36 +40,77 @@ def outside_writes(collector: RequestCollector) -> Writes:
             entry = collector.class_table.get(origin)
             if entry is not None and origin == f"{entry.analyzer.module}.{origin.rsplit('.', 1)[-1]}":
                 classes.setdefault(name, origin)
-        if not classes:
+        if not classes and not analyzer.import_origins:
             continue
+
+        def class_of(expression: ast.expr) -> Optional[str]:
+            if isinstance(expression, ast.Name):
+                return classes.get(expression.id)
+            found = dotted_origin(analyzer, expression)
+            if found is not None and len(found[1]) == 1:
+                return f"{found[0].module}.{found[1][0]}" if f"{found[0].module}.{found[1][0]}" in collector.class_table else None
+            return None
+
         rewriting: Dict[str, Any] = {}
         for node in ast.walk(analyzer.tree):
             if isinstance(node, ast.Attribute):
-                if isinstance(node.ctx, (ast.Store, ast.Del)) and isinstance(node.value, ast.Name):
-                    qualified = classes.get(node.value.id)
+                if isinstance(node.ctx, (ast.Store, ast.Del)):
+                    qualified = class_of(node.value)
                     if qualified is not None:
                         record(qualified, node.attr, None)
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.args:
-                callee = node.func.id
+            elif isinstance(node, ast.Call) and node.args and isinstance(node.func, (ast.Name, ast.Attribute)):
+                callee = analyzer.render(node.func)
                 first = node.args[0]
-                if callee in ("setattr", "delattr") and isinstance(first, ast.Name) and first.id in classes:
+                target = class_of(first)
+                if callee in ("setattr", "delattr") and target is not None:
                     second = node.args[1] if len(node.args) > 1 else None
                     if isinstance(second, ast.Constant) and isinstance(second.value, str):
-                        record(classes[first.id], second.value, None)
+                        record(target, second.value, None)
                     else:
-                        record(classes[first.id], None, f"{callee} writes the class {first.id} by a computed name")
+                        record(target, None, f"{callee} writes the class {analyzer.render(first)} by a computed name")
                     continue
-                touched = [a.id for a in node.args if isinstance(a, ast.Name) and a.id in classes]
+                touched = [(analyzer.render(a), class_of(a)) for a in node.args if class_of(a) is not None]
                 if not touched:
                     continue
                 if callee not in rewriting:
-                    function: Any = _workspace_function(analyzer, callee)
+                    function = workspace_callee(analyzer, node.func)
                     rewriting[callee] = rewrite_effects(function) if function is not None else None
                 effects = rewriting[callee]
                 if effects is not None:
-                    for name in touched:
+                    for text, qualified in touched:
                         for written in effects[0]:
-                            record(classes[name], written, None)
+                            record(qualified, written, None)  # type: ignore[arg-type]
                         if effects[1]:
-                            record(classes[name], None, f"{callee}() writes the class {name} by a computed name")
+                            record(qualified, None, f"{callee}() writes the class {text} by a computed name")  # type: ignore[arg-type]
     return result
+
+
+def dotted_origin(analyzer: Any, expression: ast.expr) -> Optional[Tuple[Any, list]]:
+    """(the analyzer of a workspace module, the names below it) for a dotted
+    expression whose first name is an import (`hooks.log`, `service.Service`)."""
+    from .calls_util import dotted_chain
+
+    chain = dotted_chain(expression)
+    origin = analyzer.import_origins.get(chain[0]) if chain else None
+    if chain is None or len(chain) < 2 or origin is None:
+        return None
+    full = origin.split(".") + chain[1:]
+    collector = analyzer.collector
+    for cut in range(len(full) - 1, 0, -1):
+        path = collector.module_paths.get(".".join(full[:cut]))
+        if path is not None:
+            other = collector.analyzers.get(path)
+            return (other, full[cut:]) if other is not None else None
+    return None
+
+
+def workspace_callee(analyzer: Any, expression: ast.expr) -> Optional[ast.AST]:
+    """The `def` that a bare name or an imported dotted name denotes, None when not provable."""
+    from .decorators import _workspace_function
+
+    if isinstance(expression, ast.Name):
+        return _workspace_function(analyzer, expression.id)
+    found = dotted_origin(analyzer, expression)
+    if found is not None and len(found[1]) == 1:
+        return _workspace_function(found[0], found[1][0])
+    return None

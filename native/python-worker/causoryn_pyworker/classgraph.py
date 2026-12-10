@@ -37,18 +37,34 @@ class ClassGraph:
         self.local: Dict[str, Any] = {}
         # Classes with a base the worker cannot resolve.
         self.dynamic: List[str] = []
+        self.opaque: Dict[str, List[Any]] = {}
+        self.base_index: Dict[str, Dict[str, int]] = {}
         for analyzer in collector.analyzers.values():
+            listed = set()
             for qualified, node in analyzer.declared_classes:
+                listed.add(id(node))
                 if qualified not in collector.class_table:
                     self.local[qualified] = ClassEntry(analyzer.path, analyzer, node)
+            # Classes under if/try/with/for/while/match blocks (any level) are not declared
+            # classes of a scope, but they are subclasses at run time.
+            for qualified, node in _guarded_classes(analyzer, listed):
+                key = qualified
+                while key in collector.class_table or key in self.local:
+                    key = f"{qualified}@{node.lineno}" if key == qualified else key + "'"
+                self.local[key] = ClassEntry(analyzer.path, analyzer, node)
         for qualified, entry in [*collector.class_table.items(), *self.local.items()]:
             for base in entry.node.bases[:MAX_BASES_PER_CLASS]:
                 owner = entry.node if qualified in self.local else None
                 resolution = resolve_base(entry.analyzer, base, qualified, owner)
                 target = resolution.target
                 if resolution.kind in ("workspace", "rebound") and self.entry(target) is not None:
+                    self.base_index.setdefault(qualified, {}).setdefault(target, entry.node.bases.index(base))
                     self.children.setdefault(target, []).append(qualified)
                     self.parents.setdefault(qualified, []).append(target)
+                elif resolution.kind == "unresolved" and resolution.target and _workspace_attribute(collector, resolution.target, entry.analyzer):
+                    # An unresolved base that names an attribute of a module of the
+                    # request (an alias `RenderMixin = JsonMixin`, a try/except alias)
+                    self.opaque.setdefault(qualified, []).append((resolution.target, entry.node.bases.index(base)))
                 elif (
                     resolution.kind == "unresolved"
                     and qualified not in self.dynamic
@@ -90,7 +106,7 @@ class ClassGraph:
     def binds(self, qualified: str, name: str) -> bool:
         """True when the body of the class binds `name` (any binding but a bare annotation)."""
         entry = self.entry(qualified)
-        scope = entry.analyzer.scopes.classes.get(qualified) if entry and entry.analyzer.scopes else None
+        scope = (entry.analyzer.scopes.scope_of(entry.node) or entry.analyzer.scopes.classes.get(qualified)) if entry and entry.analyzer.scopes else None
         if scope is None:
             return False
         return any(binding.kind != "annassign" for binding in scope.bindings.get(name, []))
@@ -224,3 +240,43 @@ def class_graph(collector: RequestCollector) -> ClassGraph:
         graph = ClassGraph(collector)
         collector.class_graph = graph
     return graph
+
+
+_COMPOUND = tuple(t for t in (ast.If, ast.Try, getattr(ast, "TryStar", None), ast.With, ast.AsyncWith, ast.For, ast.AsyncFor, ast.While, getattr(ast, "Match", None)) if t is not None)
+
+
+def _guarded_classes(analyzer: Any, listed: Set[int]) -> List[Tuple[str, ast.ClassDef]]:
+    """ClassDefs that sit in a compound statement (and so are not in
+    declared_classes), with the qualified name of their enclosing def/class/module."""
+    from .protocol import bounded_name
+
+    found: List[Tuple[str, ast.ClassDef]] = []
+    stack: List[Tuple[ast.AST, str, bool]] = [(st, analyzer.module, False) for st in analyzer.tree.body]
+    while stack:
+        node, prefix, guarded = stack.pop()
+        if isinstance(node, ast.ClassDef):
+            qualified = bounded_name(f"{prefix}.{node.name}")
+            if guarded and id(node) not in listed:
+                found.append((qualified, node))
+            stack.extend((child, qualified, False) for child in node.body)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            stack.extend((child, bounded_name(f"{prefix}.{node.name}"), False) for child in node.body)
+        elif isinstance(node, _COMPOUND):
+            for field in ("body", "orelse", "finalbody"):
+                stack.extend((child, prefix, True) for child in getattr(node, field, []) or [])
+            for handler in getattr(node, "handlers", []) or []:
+                stack.extend((child, prefix, True) for child in handler.body)
+            for case in getattr(node, "cases", []) or []:
+                stack.extend((child, prefix, True) for child in case.body)
+    return sorted(found, key=lambda item: (item[1].lineno, item[1].col_offset))
+
+
+def _workspace_attribute(collector: Any, dotted: str, analyzer: Any = None) -> bool:
+    """True when an unresolved base names an attribute of a module of the request
+    (`mixins.RenderMixin`) or a same-module name that an assignment or a guarded
+    class binds: an alias that may stand for a class of the request."""
+    parts = dotted.split(".")
+    if len(parts) == 1 and analyzer is not None and analyzer.scopes is not None:
+        bound = [b for b in analyzer.scopes.root.bindings.get(parts[0], []) if b.kind != "annassign"]
+        return any(b.kind in ("assign", "class") for b in bound)
+    return len(parts) > 1 and ".".join(parts[:-1]) in collector.module_paths

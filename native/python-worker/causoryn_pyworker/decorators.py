@@ -261,12 +261,15 @@ def rewriting_class_decorator(
         return None
     for decorator in node.decorator_list:
         target = decorator.func if isinstance(decorator, ast.Call) else decorator
-        if not isinstance(target, ast.Name):
+        chain = dotted_chain(target)
+        if chain is None:
             continue
-        kind, _ = enclosing.resolve(target.id)
+        kind, _ = enclosing.resolve(chain[0])
         if kind != "global":
             continue
-        function = _workspace_function(analyzer, target.id)
+        from .classwrites import workspace_callee
+
+        function = workspace_callee(analyzer, target)
         effects = rewrite_effects(function) if function is not None else None
         if effects is not None:
             return analyzer.render(decorator), effects[0], effects[1]

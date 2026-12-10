@@ -7,6 +7,7 @@ from __future__ import annotations
 import ast
 import fnmatch
 import posixpath
+import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .pytestcfg import (
@@ -21,6 +22,9 @@ from .pytestcfg import (
     load_config,
     plugin_entries,
     settings_from,
+    star_imports,
+    binds_name,
+    module_statements,
 )
 
 _NEVER_TEST_MODULES = frozenset({"conftest.py", "__init__.py"})
@@ -28,6 +32,24 @@ _TEST_DIRECTORIES = frozenset({"tests", "test"})
 _MAX_CONFIG_BYTES = 1_000_000
 # Plugin modules of the request that one conftest's `pytest_plugins` may reach.
 MAX_PLUGIN_ENTRIES = 256
+# Top-level packages whose star import binds no collection hook: the standard
+# library (3.10 and later know its names) and pytest's public namespace.
+_KNOWN_PLAIN_MODULES = frozenset({*getattr(sys, "stdlib_module_names", ()), "pytest"})
+
+
+def _sets_plugins(tree: ast.Module) -> bool:
+    """A cheap test before the full scan of `plugin_entries`: a module-level
+    assignment to `pytest_plugins` or a call of a method of it."""
+    for statement in module_statements(tree):
+        if isinstance(statement, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            if any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets):
+                return True
+        elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+            func = statement.value.func
+            if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "pytest_plugins":
+                return True
+    return False
 
 
 def _parent(path: str) -> str:
@@ -56,11 +78,24 @@ class RunnerModel:
                 parent = _parent(parent)
         self.modules: Dict[str, ast.Module] = modules if modules is not None else dict(conftests)
         self.hooks: Dict[str, Hooks] = {_parent(path): conftest_hooks(tree) for path, tree in conftests.items()}
-        for path, tree in conftests.items():
-            reason = self._plugin_uncertainty(tree)
-            if reason is not None:
+        # pytest_collection_modifyitems is called through `config.hook` for every
+        # item of the session: a removing one reached from any conftest, or from a
+        # test module's `pytest_plugins`, makes every test of the session uncertain.
+        self.session_unknown: Optional[str] = None
+        for path, tree in sorted(self.modules.items()):
+            is_conftest = path.rsplit("/", 1)[-1] == "conftest.py"
+            if not is_conftest:
+                if not _sets_plugins(tree):
+                    continue
+                entries, unreadable = plugin_entries(tree)
+                if not entries and unreadable is None:
+                    continue
+            below, session = self._reached_hooks(path, tree, is_conftest)
+            if below is not None and path in conftests:
                 hooks = self.hooks[_parent(path)]
-                self.hooks[_parent(path)] = hooks._replace(unknown=hooks.unknown or reason)
+                self.hooks[_parent(path)] = hooks._replace(unknown=hooks.unknown or below)
+            if session is not None and self.session_unknown is None:
+                self.session_unknown = session
         # directory -> settings of the configuration file that a run in it uses.
         self.configs: Dict[str, Settings] = {}
         by_dir: Dict[str, Dict[str, Optional[str]]] = {}
@@ -84,35 +119,81 @@ class RunnerModel:
         self.root = self.configs.get("", default_settings(""))
         self._conflicts: Optional[Set[str]] = None
 
-    def _plugin_uncertainty(self, tree: ast.Module) -> Optional[str]:
-        """Why a conftest's `pytest_plugins` may change the collection: a listed
-        module of the request defines a collection hook (or cannot be read), or
-        the value is not a literal. Entries outside the request (installed
-        plugins) change nothing the worker could know."""
-        pending: List[Tuple[ast.Module, str]] = [(tree, "conftest.py")]
-        seen: Set[str] = set()
+    def _reached_hooks(self, path: str, tree: ast.Module, is_conftest: bool) -> Tuple[Optional[str], Optional[str]]:
+        """(why the tests below a conftest are uncertain, why every test of the
+        session is) for the modules that a module makes pytest register as a
+        plugin: a conftest, the modules its star imports and its `pytest_plugins`
+        reach (their names become attributes of the conftest, and pluggy reads
+        every attribute), and the plugins that a test module loads through
+        `pytest_plugins`. Path hooks apply below the conftest; a plugin that a
+        test module loads and `pytest_collection_modifyitems` apply to the session.
+        An entry or a star import that names no module of the request (an
+        installed plugin) changes nothing, except a star import in a conftest
+        that is not the standard library or pytest: it may bind a hook."""
+        below: Optional[str] = None
+        session: Optional[str] = None
+        pending: List[Tuple[str, ast.Module, bool]] = [(path, tree, True)]
+        seen: Set[str] = {path}
         while pending:
-            module, owner = pending.pop()
+            owner, module, root = pending.pop()
+            if is_conftest or not root:
+                found = hook_definitions(module, session=True)
+                if found is not None:
+                    session = session or f"{owner} {found} (called for every item of the session)"
+            if not root:
+                found = hook_definitions(module)
+                if found is not None:
+                    text = f"the plugin module {owner} that {path} reaches {found}"
+                    if is_conftest:
+                        below = below or text
+                    else:
+                        session = session or text
+                if binds_name(module, ("collect_ignore", "collect_ignore_glob")) and is_conftest:
+                    below = below or f"{owner}, reached from {path}, binds collect_ignore"
+            if is_conftest or not root:
+                for star in star_imports(module):
+                    targets = self._star_targets(owner, star)
+                    if not targets:
+                        if (star.module or "").split(".")[0] not in _KNOWN_PLAIN_MODULES or star.level:
+                            text = f"{owner} star-imports {'.' * star.level}{star.module or ''}, which is not a module of the request"
+                            if is_conftest:
+                                below = below or text
+                            else:
+                                session = session or text
+                        continue
+                    for target in targets:
+                        if target not in seen and target in self.modules:
+                            seen.add(target)
+                            pending.append((target, self.modules[target], False))
             entries, unreadable = plugin_entries(module)
             if unreadable is not None:
-                return f"{owner}: {unreadable}"
-            if len(entries) > MAX_PLUGIN_ENTRIES:
-                return f"{owner} lists more than {MAX_PLUGIN_ENTRIES} plugin modules"
+                text = f"{owner}: {unreadable}"
+                if is_conftest:
+                    below = below or text
+                else:
+                    session = session or text
+            if len(entries) > MAX_PLUGIN_ENTRIES or len(seen) > MAX_PLUGIN_ENTRIES:
+                text = f"{owner} loads more than {MAX_PLUGIN_ENTRIES} plugin modules"
+                below, session = below or text, session or text
+                break
             for entry in sorted(entries):
-                for path in self._modules_named(entry):
-                    if path in seen:
-                        continue
-                    seen.add(path)
-                    if len(seen) > MAX_PLUGIN_ENTRIES:
-                        return "pytest_plugins loads more than %d modules of the request" % MAX_PLUGIN_ENTRIES
-                    found = self.modules.get(path)
-                    if found is None:
-                        return f"the plugin module {path} that pytest_plugins loads could not be read"
-                    hook = hook_definitions(found)
-                    if hook is not None:
-                        return f"the plugin module {path} that pytest_plugins loads {hook}"
-                    pending.append((found, path))
-        return None
+                for target in self._modules_named(entry):
+                    if target not in seen and target in self.modules:
+                        seen.add(target)
+                        pending.append((target, self.modules[target], False))
+        return below, session
+
+    def _star_targets(self, owner: str, star: ast.ImportFrom) -> List[str]:
+        """The files of the request that `from <module> import *` in `owner` names."""
+        if star.level:
+            parts = [segment for segment in _parent(owner).split("/") if segment]
+            if star.level - 1 > len(parts):
+                return []
+            parts = parts[: len(parts) - (star.level - 1)]
+            dotted = "/".join([*parts, *(star.module.split(".") if star.module else [])])
+            candidates = [f"{dotted}.py", f"{dotted}/__init__.py"] if dotted else ["__init__.py"]
+            return [candidate for candidate in candidates if candidate in self.files]
+        return self._modules_named(star.module) if star.module else []
 
     def _modules_named(self, entry: str) -> List[str]:
         """The files of the request that a dotted module name may denote (the
@@ -177,6 +258,8 @@ class RunnerModel:
         return None
 
     def hook_uncertainty(self, path: str) -> Optional[str]:
+        if getattr(self, "session_unknown", None) is not None:
+            return self.session_unknown
         directory = _parent(path)
         while True:
             hooks = self.hooks.get(directory)
@@ -275,14 +358,22 @@ class RunnerModel:
 
     def unittest_state(self, path: str) -> Optional[str]:
         """`"verified"` when `python -m unittest discover` from the root finds
-        the module: a `test*.py` name that can be imported, below packages only."""
+        the module: a `test*.py` name that can be imported, below packages only,
+        and no `load_tests` of the module or of a package on its path may replace
+        the suite (None then: the module is judged by pytest's collection alone)."""
         name = path.rsplit("/", 1)[-1]
         if not (name.startswith("test") and name.endswith(".py") and name[:-3].isidentifier()):
             return None
+        module = self.modules.get(path)
+        if module is not None and binds_name(module, ("load_tests",)):
+            return None  # load_tests may replace the suite of the module
         directory = _parent(path)
         while directory:
             if f"{directory}/__init__.py" not in self.files:
                 return None
+            package = self.modules.get(f"{directory}/__init__.py")
+            if package is not None and binds_name(package, ("load_tests",)):
+                return None  # a package's load_tests decides which of its modules load
             directory = _parent(directory)
         return "verified"
 
