@@ -43,6 +43,7 @@ from .routegraph import (
     link_child,
     make_link,
     resolve_container,
+    serves_itself,
 )
 from .routeresolve import declaration_in, import_origin, resolve_declaration
 
@@ -321,32 +322,130 @@ def _has_added(function: ast.AST) -> bool:
     )
 
 
-def _served_by_assignment(analyzer: FileAnalyzer, scope: Any, name: ast.Name, depth: int = 0) -> List[Any]:
-    """The containers that the call assigned to `name` (one assignment) serves."""
-    kind, defining = scope.resolve(name.id)
-    value = _single_value(analyzer, defining, name.id) if kind in ("local", "free", "global") and defining is not None else None
-    return _served_containers(analyzer, defining, value, depth + 1) if isinstance(value, ast.Call) else []
+# Hops of names, imports, returns and wrapper calls that `_served_containers` follows.
+MAX_SERVED_DEPTH = 7
+_VALUE_KINDS = frozenset({"param", "assign", "annassign", "augassign", "for", "with", "comp", "walrus", "match", "except"})
+
+
+def _binding_scope(analyzer: FileAnalyzer, scope: Any, name: str) -> Tuple[str, Any]:
+    kind, defining = scope.resolve(name)
+    if kind == "global" and analyzer.scopes is not None:
+        defining = analyzer.scopes.root
+    return kind, defining
+
+
+def _held_by_value(analyzer: FileAnalyzer, scope: Any, func: ast.AST) -> bool:
+    """Whether a callee is read from a value, not from a declaration or an import: a
+    parameter, a loop target, a subscript (`factories[name]()`), a method of `self`, a
+    call result. Such a call may return any application the request builds."""
+    node = func
+    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
+        node = node.func if isinstance(node, ast.Call) else node.value
+    if not isinstance(node, ast.Name):
+        return True
+    kind, defining = _binding_scope(analyzer, scope, node.id)
+    bindings = defining.bindings.get(node.id, []) if kind in ("local", "free", "global") and defining is not None else []
+    return bool(bindings) and all(b.kind in _VALUE_KINDS for b in bindings)
+
+
+def _factory_values(analyzer: FileAnalyzer) -> List[Any]:
+    """The workspace functions that a module, or a module it imports from, mentions as a
+    value (a list or dict of factories, an argument): a call through a value may reach any."""
+    graph = _graph(analyzer.collector)
+    cached = graph.factory_values.get(analyzer.path)
+    if cached is not None:
+        return cached
+    graph.factory_values[analyzer.path] = found = []
+    modules = [analyzer]
+    for origin in sorted(set(analyzer.import_origins.values())):
+        path = analyzer.collector.module_paths.get(origin) or analyzer.collector.module_paths.get(origin.rpartition(".")[0])
+        other = analyzer.collector.analyzers.get(path) if path else None
+        if other is not None and other is not analyzer and other not in modules:
+            modules.append(other)
+    for module in modules:
+        if module.scopes is None:
+            continue
+        callees = {id(c.func) for c in ast.walk(module.tree) if isinstance(c, ast.Call)}
+        for value in ast.walk(module.tree):
+            if isinstance(value, (ast.Name, ast.Attribute)) and isinstance(value.ctx, ast.Load) and id(value) not in callees:
+                declared = resolve_declaration(module, module.scopes.root, value)
+                if declared is not None and declared.kind == "Function" and declared not in found:
+                    found.append(declared)
+    return found
+
+
+def _bound_values(analyzer: FileAnalyzer, scope: Any, name: ast.Name, depth: int) -> List[Any]:
+    """The containers that the values bound to `name` serve: every assignment of it, the
+    iterable of a loop that binds it, and what a module of the request that it imports
+    binds the name to."""
+    kind, defining = _binding_scope(analyzer, scope, name.id)
+    if kind not in ("local", "free", "global") or defining is None:
+        return []
+    found: List[Any] = []
+    for binding in defining.bindings.get(name.id, []):
+        node = binding.node
+        if binding.kind == "import":
+            origin = import_origin(analyzer, defining, name.id) if len(defining.bindings[name.id]) == 1 else None
+            module, _, attr = (origin or "").rpartition(".")
+            path = analyzer.collector.module_paths.get(module) if module else None
+            other = analyzer.collector.analyzers.get(path) if path else None
+            if other is not None and other.scopes is not None:
+                found.extend(_served_containers(other, other.scopes.root, ast.Name(id=attr, ctx=ast.Load()), depth + 1))
+        elif binding.kind in ("assign", "annassign") and isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            found.extend(_served_containers(analyzer, defining, node.value, depth + 1))
+        elif binding.kind == "for" and isinstance(node, (ast.For, ast.AsyncFor)):
+            found.extend(_served_containers(analyzer, defining, node.iter, depth + 1))
+    return found
+
+
+def _served_by_assignment(analyzer: FileAnalyzer, scope: Any, name: ast.AST, depth: int = 0) -> List[Any]:
+    """The containers that the values bound to a name, or to an attribute of an imported module
+    of the request (`v1.app`), serve (see `_bound_values`)."""
+    if isinstance(name, ast.Attribute):
+        chain = dotted_chain(name)
+        origin = import_origin(analyzer, scope, chain[0]) if chain is not None else None
+        module, _, attr = ".".join([origin, *chain[1:]]).rpartition(".") if chain is not None and origin else ("", "", "")
+        path = analyzer.collector.module_paths.get(module) if module else None
+        other = analyzer.collector.analyzers.get(path) if path else None
+        if other is None or other.scopes is None:
+            return []
+        return _bound_values(other, other.scopes.root, ast.Name(id=attr, ctx=ast.Load()), depth + 1)
+    return _bound_values(analyzer, scope, name, depth + 1)  # type: ignore[arg-type]
 
 
 def _served_containers(analyzer: FileAnalyzer, scope: Any, expression: ast.AST, depth: int = 0) -> List[Any]:
     """The containers that a value denotes when it is passed on: a name that denotes
-    one, a name that one assignment binds to a call, or a call of a workspace function
-    that returns one (`return app`, or the result of another such call; a few hops).
-    A factory-built application that a mount takes is served below a path that the
-    worker does not read."""
-    if depth > 3 or scope is None:
+    one, a name that its bindings tie to one, a call of a workspace function that
+    returns one (`return app`, or the result of another such call; a few hops), a wrapper
+    call (`CORSMiddleware(api)`) that serves what its arguments denote, and a call through
+    a value (a loop target, a dict of factories) that may reach any factory the module
+    mentions. A factory-built or wrapped application that a mount takes is served below
+    a path that the worker does not read."""
+    if depth > MAX_SERVED_DEPTH or scope is None:
         return []
     if isinstance(expression, ast.Name):
         container = resolve_container(analyzer, scope, expression)
-        if container is not None:
-            return [container]
-        return _served_by_assignment(analyzer, scope, expression, depth)
+        return [container] if container is not None else _bound_values(analyzer, scope, expression, depth)
+    if isinstance(expression, ast.Attribute):
+        container = resolve_container(analyzer, scope, expression)
+        return [container] if container is not None else _served_by_assignment(analyzer, scope, expression, depth)
+    if isinstance(expression, (ast.Tuple, ast.List, ast.Set, ast.Dict)):
+        parts = [*expression.values] if isinstance(expression, ast.Dict) else [*expression.elts]
+        return [c for part in parts if part is not None for c in _served_containers(analyzer, scope, part, depth + 1)]
     if not isinstance(expression, ast.Call):
         return []
     target = resolve_declaration(analyzer, scope, expression.func)
     if target is None or target.kind != "Function" or target.analyzer.scopes is None:
-        return []
-    found: List[Any] = []
+        found: List[Any] = []
+        if target is None and _held_by_value(analyzer, scope, expression.func):
+            for declared in _factory_values(analyzer):
+                found.extend(_served_containers(declared.analyzer, declared.analyzer.scopes.root, ast.Call(func=ast.Name(id=declared.name, ctx=ast.Load()), args=[], keywords=[]), depth + 1))
+        for argument in [*expression.args, *(item.value for item in expression.keywords)]:
+            for sub in ast.walk(argument):
+                if isinstance(sub, (ast.Name, ast.Call)):
+                    found.extend(_served_containers(analyzer, scope, sub, depth + 1))
+        return found
+    found = []
     for function in target.analyzer.tree.body:  # type: ignore[attr-defined]
         if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) or function.name != target.name:
             continue
@@ -398,7 +497,10 @@ def collect_factory_links(collector: RequestCollector) -> None:
         if id(call) in proven:
             continue
         callee = dotted_chain(call.func) or [""]
+        served_itself = serves_itself(analyzer, scope, call)  # `app.wsgi_app = DispatcherMiddleware(app.wsgi_app, ...)`
         for argument in [*call.args, *(item.value for item in call.keywords)]:
+            if argument is served_itself:
+                continue
             for name in ast.walk(argument):
                 container = resolve_container(analyzer, scope, name) if isinstance(name, ast.Name) else None
                 if container is not None and container.local:
@@ -406,7 +508,7 @@ def collect_factory_links(collector: RequestCollector) -> None:
                 # The result of a factory call (or a name bound to one) is served below a path
                 # that is not read: the application it returns is escaped, a module-level one too.
                 served = _served_containers(analyzer, scope, name) if isinstance(name, ast.Call) else (
-                    _served_by_assignment(analyzer, scope, name) if isinstance(name, ast.Name) else []
+                    _served_by_assignment(analyzer, scope, name) if isinstance(name, (ast.Name, ast.Attribute)) else []
                 )
                 for container in served:
                     graph.escaped.setdefault(container.key, f"it is returned to {callee[-1]}() (line {call.lineno})")

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, NamedTuple, Optional, Set, Tu
 
 from .calls_util import dotted_chain
 from .decorators import decorator_origin
+from .routemounts import under_mount, wsgi_wrap
 from .routeresolve import import_origin
 
 if TYPE_CHECKING:
@@ -83,6 +84,11 @@ class RouteGraph:
         self.containers: Dict[Tuple[str, str], Container] = {}
         self.links: Dict[Tuple[str, str], List[Link]] = {}  # by child key
         self.escaped: Dict[Tuple[str, str], str] = {}
+        # `X.wsgi_app = DispatcherMiddleware(X.wsgi_app, {...})` (routemounts.py): by call id, and the
+        # literal mount keys that shadow paths of the application X, by container.
+        self.wrapped: Dict[int, Tuple[Any, ...]] = {}
+        self.shadows: Dict[Tuple[str, str], List[str]] = {}
+        self.factory_values: Dict[str, List[Any]] = {}  # routefactory.py: functions mentioned as values, by module
         # Why a registration of a child is not a link (a factory that may not run, ...).
         self.capped: Dict[Tuple[str, str], str] = {}
         self.added: List[Any] = []  # (analyzer, call, scope) of the add_api_route / add_url_rule calls
@@ -273,6 +279,23 @@ def _link_from_call(analyzer: FileAnalyzer, call: ast.Call, direct: bool) -> Non
     graph.links.setdefault(child.key, []).append(link)
 
 
+def serves_itself(analyzer: FileAnalyzer, scope: Any, call: ast.Call) -> Optional[ast.expr]:
+    """The first argument of a `DispatcherMiddleware` call that is stored back into
+    `X.wsgi_app` of a Flask application X (None: no such call). X stays served at its
+    own paths, so the argument escapes nothing; the literal mount keys shadow some of
+    them, and keys that are not literal leave X unreadable."""
+    wrapped = _graph(analyzer.collector).wrapped.get(id(call))
+    container = resolve_container(analyzer, scope, wrapped[0]) if wrapped is not None else None
+    if wrapped is None or container is None or container.framework != "flask":
+        return None
+    graph = _graph(analyzer.collector)
+    if wrapped[2] is None:
+        graph.escaped[container.key] = f"its wsgi_app is wrapped in DispatcherMiddleware() with mounts that are not literal (line {call.lineno})"
+    else:
+        graph.shadows.setdefault(container.key, []).extend(wrapped[2])
+    return wrapped[3]
+
+
 def collect_links(analyzer: FileAnalyzer) -> None:
     """Links (`include_router`, `register_blueprint`, `mount`) of a file, and
     the applications that a mounting callee takes as an argument."""
@@ -287,13 +310,20 @@ def collect_links(analyzer: FileAnalyzer) -> None:
     stack: List[ast.AST] = [analyzer.tree]
     while stack:
         node = stack.pop()
+        if isinstance(node, ast.Assign):
+            wrapped = wsgi_wrap(node)
+            if wrapped is not None:
+                graph.wrapped[id(wrapped[1])] = wrapped
         if isinstance(node, ast.Call):
             _link_from_call(analyzer, node, id(node) in direct_calls)
             callee = dotted_chain(node.func)
             if callee is not None and callee[-1] in MOUNTING_CALLEES and not (
                 isinstance(node.func, ast.Attribute) and node.func.attr in LINK_ATTRIBUTES
             ):
+                served = serves_itself(analyzer, scopes.root, node)
                 for argument in [*node.args, *(item.value for item in node.keywords)]:
+                    if argument is served:
+                        continue
                     for inner in ast.walk(argument):
                         if isinstance(inner, ast.Name):
                             container = resolve_container(analyzer, scopes.root, inner)
@@ -339,9 +369,32 @@ def paths_of(graph: RouteGraph, key: Tuple[str, str], rule: str) -> Tuple[List[s
     if container.own_prefix is UNREAD:
         return [], "a prefix of the router is not a string literal"
     if container.framework == "flask":
-        return _flask_paths(graph, container, rule)
+        return _unshadowed(graph, container, *_flask_paths(graph, container, rule))
     path = container.own_prefix + rule if container.role == "router" else rule
     return _fastapi_paths(graph, key, path, 0)
+
+
+def _flask_roots(graph: RouteGraph, key: Tuple[str, str], depth: int = 0) -> Set[Tuple[str, str]]:
+    """The applications that serve a blueprint (the ones its registrations reach)."""
+    container = graph.containers.get(key)
+    if container is None or depth > MAX_DEPTH:
+        return set()
+    if container.role == "app":
+        return {key}
+    found: Set[Tuple[str, str]] = set()
+    for link in graph.links.get(key, []):
+        if link.kind == "register":
+            found |= _flask_roots(graph, link.parent, depth + 1)
+    return found
+
+
+def _unshadowed(graph: RouteGraph, container: Container, found: List[str], reason: Optional[str]) -> Tuple[List[str], Optional[str]]:
+    """Drop the paths that a mount key of a wrapped `wsgi_app` shadows (routemounts.py)."""
+    keys = [k for root in sorted(_flask_roots(graph, container.key)) for k in graph.shadows.get(root, [])]
+    if not keys or not found:
+        return found, reason
+    kept = [path for path in found if not under_mount(path, keys)]
+    return kept, None if kept else "a mount of DispatcherMiddleware() serves every path of it"
 
 
 def _fastapi_paths(graph: RouteGraph, key: Tuple[str, str], path: str, depth: int) -> Tuple[List[str], Optional[str]]:

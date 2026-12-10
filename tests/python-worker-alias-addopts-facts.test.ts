@@ -154,8 +154,8 @@ describe.skipIf(!pythonAvailable)("python worker: guarded subclasses, import ali
       "a TOML list item -qk EXPR": toml(["-qk smoke"]),
       "an attached -o": ini("-opython_files=check_*.py"),
       "an attached -c": ini("-cother.ini"),
-      "-p no:NAME": ini("-p no:cacheprovider"),
-      "an attached -pno:NAME": ini("-pno:cacheprovider"),
+      "-p no:python": ini("-p no:python"),
+      "an attached -pno:unittest": ini("-pno:unittest"),
     };
     for (const [name, files] of Object.entries(capped)) {
       it(`makes the collection unknown for ${name}`, () => {

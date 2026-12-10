@@ -10,6 +10,7 @@ import posixpath
 import sys
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from .pluginscan import configure_effects
 from .pytestcfg import (
     CONFIG_NAMES,
     DEFAULT_PYTHON_FILES,
@@ -151,6 +152,16 @@ class RunnerModel:
                 found = self._scan(owner, module, "session", lambda: hook_definitions(module, session=True))
                 if found is not None:
                     session = session or f"{owner} {found} (called for every item of the session)"
+            if is_conftest or not root:
+                found = self._scan(owner, module, "configure", lambda: configure_effects(module))
+                for helper in () if found is not None else self._scan(owner, module, "helpers", lambda: self._helpers(owner, module)):
+                    # a module of the request that the plugin imports (a helper it calls with the config)
+                    found = self._scan(helper, self.modules[helper], "configure", lambda: configure_effects(self.modules[helper], True))
+                    if found is not None:
+                        found = f"calls {helper}, which {found}"
+                        break
+                if found is not None:
+                    session = session or f"{owner} {found} (before the selection of the session)"
             if not root:
                 found = self._scan(owner, module, "path", lambda: hook_definitions(module))
                 if found is not None:
@@ -198,6 +209,10 @@ class RunnerModel:
         seen: Set[str] = set()
         pending: List[Tuple[str, ast.Module, bool]] = []
         for name in settings.plugins:
+            if name.startswith("no:"):  # a plugin that is blocked: only a module of the request matters
+                if self._modules_named(name[3:].strip()):
+                    return f"the option -p '{name}' disables a plugin module of the request"
+                continue
             for target in self._modules_named(name):
                 if target not in seen and target in self.modules:
                     seen.add(target)
@@ -206,6 +221,27 @@ class RunnerModel:
             return None  # an installed plugin: the accepted deviation of `pytest_plugins`
         label = f"the addopts of {settings.base or 'the root'}"
         return self._walk(pending, seen, label, False)[1]
+
+    def _helpers(self, owner: str, module: ast.Module) -> List[str]:
+        """The modules of the request that `owner` imports (one hop, at any level of the module)."""
+        found: List[str] = []
+        for node in ast.walk(module):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [node.module or ""] + [f"{node.module}.{alias.name}" if node.module else alias.name for alias in node.names if alias.name != "*"]
+            else:
+                continue
+            for name in names:
+                if isinstance(node, ast.ImportFrom) and node.level:
+                    probe = ast.ImportFrom(module=name or None, names=[], level=node.level)
+                    targets = self._star_targets(owner, probe)
+                else:
+                    targets = self._modules_named(name) if name else []
+                found.extend(t for t in targets if t != owner and t in self.modules and t not in found)
+            if len(found) > MAX_PLUGIN_ENTRIES:
+                break
+        return sorted(found)
 
     def _scan(self, owner: str, module: ast.Module, what: str, compute: Any) -> Any:
         cache = self.__dict__.setdefault("_scan_cache", {})

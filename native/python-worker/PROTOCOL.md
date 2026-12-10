@@ -412,7 +412,10 @@ prove is `heuristic` with every candidate named, or `unresolved`.
     stands before the base that leads to the calling class in the bases of a
     subclass of it (the alias may name a class that overrides `m`). A name
     that a single import binds resolves to its class and is not an alias; an
-    import of a module outside the request never counts;
+    import of a module outside the request never counts. A base that is a
+    call (`class ApiView(renderer("json"), BaseView)`) may return a class that
+    binds any name: it counts like such an alias when it stands before the
+    base that leads to the calling class;
   - a class whose base is a parameter, a local variable or a computed
     expression (`class Sub(cls)`, `with_metaclass(M, B)`; not an import of an
     outside package, not a module-level name) may derive from any class, so it
@@ -498,9 +501,31 @@ their earlier warning texts).
   of the request (`app.mount("/v1", create_v1())`, `Mount("/v1", app=create_v1())`,
   `DispatcherMiddleware(root, {"/api": make_api()})`), a name that one assignment
   binds to such a call, or a call whose function returns the result of another
-  one (up to three hops) marks every application that the function returns
+  one (up to seven hops) marks every application that the function returns
   (`return app` in its own body) as passed, a module-level one too: its
-  routes are served below the path and give no route.
+  routes are served below the path and give no route. The hops follow what
+  the value is: every assignment of a name (`sub = create_v1()` and later
+  `sub = create_v2()`), the iterable of a loop that binds the name, a name that
+  a module of the request imports (`from v1 import app`, `v1.app`), the
+  elements of a tuple, list or dict, and a wrapper call: a call that is not a
+  function of the request serves what its arguments denote
+  (`CORSMiddleware(api)`, `GZipMiddleware(CORSMiddleware(api))`). A call
+  through a value (a loop target, `FACTORIES[key]()`, a parameter, `self.build()`)
+  may reach any factory: it marks the applications that every function of the
+  request returns which the module, or a module it imports from, mentions as a
+  value (a dict or list of factories, an argument) too. An application that is
+  returned through a method of a class, or that a helper takes as a parameter
+  (`def mount_all(app, sub)`), is not followed.
+- **A Flask application behind `DispatcherMiddleware`.**
+  `X.wsgi_app = DispatcherMiddleware(X.wsgi_app, {...})` (the `app=` keyword
+  too; the prometheus_client idiom) leaves X served at its own paths: werkzeug
+  `dispatcher.py` serves the first argument for every path that no mount key
+  matches. The first argument is not passed to a mount; the other arguments are.
+  A route of X (or of a blueprint that X registers) whose path is a mount key
+  or lies below one (`/metrics`, `/metrics/info`; a rule with a converter after
+  the key too) is shadowed by the mount and gives no route. Mount keys that are
+  not string literals make X unread (no route). Any other
+  `DispatcherMiddleware(...)` call passes its application arguments to a mount.
 - **Application factories** (`routefactory.py`). The registrations that a
   top-level `def F` makes on its own application are links of the graph when all
   of this holds: they are plain statements of the body of `F` (not in a branch, a
@@ -639,14 +664,34 @@ when nothing follows the letter, as their value, so `-ksmoke`, `-qk smoke`, `-vm
 and a TOML list item `-m smoke` are `-k` and `-m`; any other letter (`-nauto` of
 xdist) ends the walk. `-p NAME`, `-pNAME` and a TOML list item `-p NAME` are read
 like `consider_preparse` does (the name is stripped); `-p no:NAME` (a plugin is
-disabled), a joined `-p` (`-qpNAME`) and an empty name make the collection unknown. A
+disabled; only for the plugins whose removal can drop a test: `python`, `unittest`,
+`pytest_python`, `pytest_unittest`, the essential plugins `mark`, `main`, `runner`,
+`fixtures`, `helpconfig`, a name that ends in `conftest.py`, and a module of the
+request; blocking any other plugin (`cacheprovider`, `asyncio`, `randomly`, `warnings`,
+`doctest`, ...) changes nothing, pytest 9.2.0 and 8.4.2 `consider_pluginarg`), a
+joined `-p` (`-qpNAME`) and an empty name make the collection unknown. A
 name that is a module of the request (any file whose dotted path ends with it) is
 read like a `pytest_plugins` entry of a test module for every run that uses the
 configuration file: a `pytest_collection_modifyitems` that may drop items, or a
 path hook, in it or in what it star-imports or loads through `pytest_plugins`
-makes every `Test` of that run `heuristic`; a plugin that defines no collection
-hook (`pytest_addoption`, `pytest_configure`, `pytest_pyfunc_call`) changes
-nothing, and neither does a name outside the request (an installed plugin, as for
+makes every `Test` of that run `heuristic`. A plugin module (this one, a conftest, a module
+that `pytest_plugins` or a star import reaches) is also scanned as a whole for code that
+may change what the session selects without a collection hook: a store, a delete or a
+`setattr` on `<x>.option.*` (also through a name bound to `<x>.option`; the mark plugin
+deselects from `config.option.keyword` and `config.option.markexpr` in
+`pytest_collection_modifyitems`), a write to `<config>.args`, a mutation of the `args`
+parameter inside a `pytest_*` function (`pytest_load_initial_conftests` may rewrite
+the arguments), a pluginmanager `register` / `import_plugin` / `consider_*` of an
+object that is not a class of the same module (pluggy adds the hooks of any
+object), and `addinivalue_line` or `getini` of `norecursedirs` or `testpaths`, or
+`addinivalue_line` with a name that is not a literal; the reason is session-wide.
+A module of the request that the plugin imports (one hop; a helper that it calls with
+the config) is scanned the same way, except that only a `pluginmanager` receiver counts
+as a registration (an application's own pluggy manager, `tox.plugin.manager`, does not).
+Reading an option (`config.option.markexpr`, `getoption`) and adding a literal
+`markers` or `filterwarnings` line change nothing, and neither does a plugin that
+only defines `pytest_addoption`, `pytest_pyfunc_call` or such a harmless
+`pytest_configure`, nor a name outside the request (an installed plugin, as for
 `pytest_plugins`). The nearest `conftest.py` up to the root contributes `collect_ignore`
 and `collect_ignore_glob` lists with literal strings (the top-level assignment).
 What may change the lists afterwards is read too, and only the files it names

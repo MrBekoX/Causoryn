@@ -188,7 +188,10 @@ def _addopts(
                     name = words[index] if index < len(words) else ""
                     index += 1
                 name = name.strip()
-                if not name or name.startswith(("no:", "=")):
+                blocked = name[3:].strip() if name.startswith("no:") else None
+                if blocked is not None and blocked not in _COLLECTING_PLUGINS and not blocked.endswith("conftest.py") and blocked:
+                    plugins.append(name)  # `no:NAME` blocks a module of the request, or nothing that collects
+                elif not name or name.startswith(("no:", "=")):
                     unknown = unknown or f"the option -p '{name}' disables or changes a plugin of the run"
                 else:
                     plugins.append(name)
@@ -400,6 +403,12 @@ def binds_name(tree: ast.Module, names: Iterable[str]) -> bool:
     return False
 
 
+# `-p no:NAME` removes items only for the plugins that collect them (pytest 9.2.0 and 8.4.2
+# `consider_pluginarg`: it blocks NAME and pytest_NAME): the builtins `python` and `unittest`,
+# the essential plugins (a UsageError), and a module of the request (checked by the runner).
+_COLLECTING_PLUGINS = frozenset(
+    {"python", "unittest", "pytest_python", "pytest_unittest", "mark", "main", "runner", "fixtures", "helpconfig"}
+)
 _IGNORE_NAMES = ("collect_ignore", "collect_ignore_glob")
 _HOOK_NAMES = COLLECTION_HOOKS | {"pytest_collection_modifyitems"}
 # Methods of a list that cannot add an element, and methods that add one.

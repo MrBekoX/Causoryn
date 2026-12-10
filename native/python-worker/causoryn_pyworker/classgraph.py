@@ -58,6 +58,9 @@ class ClassGraph:
                 owner = entry.node if qualified in self.local else None
                 resolution = resolve_base(entry.analyzer, base, qualified, owner)
                 target = resolution.target
+                if resolution.kind == "unresolved" and isinstance(base, ast.Call):
+                    # A call base (`class A(renderer('json'), B)`) may return a class that binds any name.
+                    self.opaque.setdefault(qualified, []).append((target or "a call", entry.node.bases.index(base)))
                 if resolution.kind in ("workspace", "rebound") and self.entry(target) is not None:
                     self.base_index.setdefault(qualified, {}).setdefault(target, entry.node.bases.index(base))
                     self.children.setdefault(target, []).append(qualified)
