@@ -6,7 +6,7 @@
 >
 > **Tek paragrafta tehdit modeli:** Causoryn güvenmediği depoları analiz eder. Analiz edilen bir workspace içindeki kaynak dosyalar, yorumlar, yapılandırma dosyaları, Git metadata'sı ve araç zinciri yapılandırması asla talimat veya yürütülebilir yapılandırma olarak değil, her zaman veri olarak ele alınır. Causoryn hiçbir model veya telemetri çağrısı yapmaz, workspace'e hiçbir şey yazmaz, kendi veritabanını ayrı bir veri dizininde tutar ve sonuçları yalnızca MCP `stdio` üzerinden döndürür.
 
-**Bundle kimliği:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `4fe2e92317e39f4a96f4cc049229f6274881bffb537b9f398e71be7a0b9a1369`. `dist/bundle-manifest.json` bu özeti `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt` ve vendored native SQLite çalışma zamanı, tree-sitter worker bundle'ı ve dört wasm dosyasıyla birlikte kaydeder (41 kayıt). Özet tek bir yerel build'i tanımlar; aşağıdaki tarihli sonuçlar matriste listelenen test oturumlarını açıklar.
+**Bundle kimliği:** `packages/mcp-server/dist/mcp-server.mjs` SHA-256 `bdb6ec89d728e4aed17ae0bded93e472c28d52c4ad86b4a8833d164bc803046b`. `dist/bundle-manifest.json` bu özeti `index-worker.mjs`, `mcp-server.mjs.LEGAL.txt` ve vendored native SQLite çalışma zamanı, tree-sitter worker bundle'ı ve dört wasm dosyasıyla birlikte kaydeder (41 kayıt). Özet tek bir yerel build'i tanımlar; aşağıdaki tarihli sonuçlar matriste listelenen test oturumlarını açıklar.
 
 ## 1. Çalışma zamanı güvenlik sınırları
 
