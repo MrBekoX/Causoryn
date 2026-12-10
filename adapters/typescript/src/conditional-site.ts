@@ -22,6 +22,14 @@ function isFunctionBoundary(node: ts.Node): boolean {
   );
 }
 
+/** The nearest function-like ancestor of `node` (the body its statements run in), or undefined at file level. */
+export function enclosingFunctionOf(node: ts.Node): ts.Node | undefined {
+  for (let parent: ts.Node | undefined = node.parent; parent !== undefined; parent = parent.parent) {
+    if (isFunctionBoundary(parent)) return parent;
+  }
+  return undefined;
+}
+
 /** True when `statement` can leave its block early: a `return` or `throw` that is not inside a nested function. */
 function canExitEarly(statement: ts.Node): boolean {
   let found = false;
@@ -64,10 +72,25 @@ export function isConditionalSite(node: ts.Node): boolean {
   return false;
 }
 
-function precedingStatementExits(statements: ts.NodeArray<ts.Statement>, child: ts.Node): boolean {
-  for (const statement of statements) {
-    if (statement === child) return false;
-    if (canExitEarly(statement)) return true;
+/**
+ * The index of the first statement of each block that can leave it early, found once per block (`-1`: none). A registration is
+ * after an early exit when a statement before it in its block has the index of the first exit or later; checking every earlier
+ * statement for every registration would rescan the block once per registration (quadratic in the registrations of one block).
+ */
+const FIRST_EXIT = new WeakMap<ts.NodeArray<ts.Statement>, number>();
+
+function firstExitIndex(statements: ts.NodeArray<ts.Statement>): number {
+  let index = FIRST_EXIT.get(statements);
+  if (index === undefined) {
+    index = statements.findIndex(canExitEarly);
+    FIRST_EXIT.set(statements, index);
   }
-  return false;
+  return index;
+}
+
+function precedingStatementExits(statements: ts.NodeArray<ts.Statement>, child: ts.Node): boolean {
+  const first = firstExitIndex(statements);
+  if (first < 0) return false;
+  const position = statements.indexOf(child as ts.Statement);
+  return position < 0 ? false : first < position;
 }

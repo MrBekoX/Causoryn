@@ -159,6 +159,8 @@ function formatArrayRowTitle(title: string, row: readonly Primitive[], index: nu
   // Vitest appends the arguments the title has no placeholder for; Jest drops them: only an exact fit is the same text in both.
   // Vitest counts `%` characters (`template.split("%").length - 1`, Vitest 5 `formatTitle`), so a `%%` takes an argument there; Jest prints a literal `%`.
   if (!jestOnly && title.includes("%%")) return undefined;
+  // Vitest's `formatRegExp` is `/%[sdjifoOc%]/g`: it has no `%p`, so the text stays literal there while Jest prints the value.
+  if (!jestOnly && title.includes("%p")) return undefined;
   if (!jestOnly) {
     const placeholders = title.replaceAll("%%", "").replaceAll("%#", "").replaceAll("%$", "").match(/%[Odfijops]/g)?.length ?? 0;
     if (placeholders !== row.length) return undefined;
@@ -257,6 +259,7 @@ export function expandEachTitles(each: EachTable, title: string, jestOnly: boole
   }
   // Vitest takes an argument for every `%` of the title (`%%` too, Vitest 5 `formatTitle`), also for a row that is an object; Jest prints a literal `%`.
   if (!jestOnly && title.includes("%%")) return undefined;
+  if (!jestOnly && title.includes("%p")) return undefined; // see `formatArrayRowTitle`: Vitest keeps `%p` literal
   const node = unwrapParenthesizedExpression(each.node) ?? each.node;
   if (!ts.isArrayLiteralExpression(node) || node.elements.length === 0) return undefined;
   const allArrays = node.elements.every((element) => ts.isArrayLiteralExpression(unwrapParenthesizedExpression(element) ?? element));

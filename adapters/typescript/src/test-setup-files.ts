@@ -104,9 +104,11 @@ function readSetupOf(context: AnalysisContext, runner: "jest" | "vitest", dir: s
     for (const specifier of specifiers) {
       const explicit = specifier.startsWith("<rootDir>/") || specifier.startsWith("./") || specifier.startsWith("../");
       if (specifier.startsWith("/")) return { entries: [], unreadable: `${rules.source} lists the absolute setup file '${specifier}'` };
-      if (!explicit && !(runner === "vitest" && specifier.includes("/") && !specifier.startsWith("@"))) continue; // a package: its code is not part of the request
       const joined = posix.normalize(joinDir(dir, specifier.replace(/^<rootDir>\//, "")));
       const entry = joined.startsWith("../") ? undefined : entryAt(context, joined);
+      // Vitest resolves an entry with `resolveModule(path, { paths: [root] }) ?? resolve(root, path)` (`resolvePath`), so a bare name is also the file of the root; Jest rejects a bare name that is no module.
+      const packageLike = !explicit && !(runner === "vitest" && (entry !== undefined || (specifier.includes("/") && !specifier.startsWith("@"))));
+      if (packageLike) continue; // a package: its code is not part of the request
       if (entry === undefined) {
         if (explicit) return { entries: [], unreadable: `${rules.source} lists the setup file '${specifier}', which the request does not contain` };
         continue;

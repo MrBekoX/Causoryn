@@ -9,7 +9,7 @@ import {
   unwrapAliasSymbol,
   walkPreOrder,
 } from "./analyzer-primitives.js";
-import { isConditionalSite } from "./conditional-site.js";
+import { enclosingFunctionOf, isConditionalSite } from "./conditional-site.js";
 import { expressBindingOf, joinExpressPaths, unwrap } from "./express-bindings.js";
 import { writtenSymbolsOf } from "./reassigned-callees.js";
 import { markShadowedClaims, withoutUnprovenAllClaims } from "./express-claim-rules.js";
@@ -181,6 +181,30 @@ class ExpressAnalysis {
       this.callSites = index;
     }
     return this.callSites.get(functionLike) ?? [];
+  }
+
+  /**
+   * True when `site` (a registration or a mount on `instance`) runs only under a condition, or is not known to run at all. The
+   * call itself must not be under a condition. When it sits in a function and `instance` is not created in that function (a
+   * parameter, or an instance of the module that the function captures), the function must have at least one call site that is
+   * itself reached unconditionally, followed the same way through the function that holds the call site. A function that nothing
+   * calls, only conditional calls, a function passed as a value and a chain longer than the bounds are conditional.
+   */
+  reachedConditionally(site: ts.Node, instance: ExpressInstance | undefined): boolean {
+    return this.siteConditional(site, instance, new Set<ts.Node>(), 0);
+  }
+
+  private siteConditional(site: ts.Node, instance: ExpressInstance | undefined, path: Set<ts.Node>, depth: number): boolean {
+    if (isConditionalSite(site)) return true;
+    const owner = enclosingFunctionOf(site);
+    if (owner === undefined) return false;
+    if (instance !== undefined && instance.creation.pos >= owner.pos && instance.creation.end <= owner.end && instance.creation.getSourceFile() === owner.getSourceFile()) return false;
+    if (depth > MAX_DEPTH || path.has(owner)) return true;
+    const sites = this.callSitesOf(owner);
+    if (sites.length === 0 || sites.length > MAX_CALL_SITES) return true;
+    // `path` is a visited set, not a stack: a function seen before either closes a cycle or was already found not to be reached unconditionally (an unconditional one ends the search), so it counts as conditional.
+    path.add(owner);
+    return !sites.some((caller) => !this.siteConditional(caller, instance, path, depth + 1));
   }
 
   private instanceOfParameter(parameter: ts.ParameterDeclaration): ExpressInstance | undefined {
@@ -439,7 +463,7 @@ class ExpressAnalysis {
           pathArgument = node.arguments[0];
         }
         handledCalls.add(node);
-        const conditional = isConditionalSite(node);
+        const conditional = this.reachedConditionally(node, instance);
         const routePaths = pathArgument === undefined ? undefined : this.readPaths(pathArgument);
         if (routePaths === undefined) return undefined;
         for (const routePath of routePaths) {
@@ -534,7 +558,7 @@ class ExpressAnalysis {
         orphans.add(child); // mounted by a receiver the worker cannot follow: its prefix is not readable
         continue;
       }
-      const conditional = isConditionalSite(call);
+      const conditional = this.reachedConditionally(call, parent);
       if (paths === "unreadable") mounts.push({ parent, child, prefix: undefined, conditional });
       else for (const prefix of paths === "none" ? [""] : paths) mounts.push({ parent, child, prefix, conditional });
     }

@@ -27,9 +27,11 @@ function readBasePath(context: AnalysisContext): NextBasePath {
   if (entry === undefined) return { kind: "prefix", prefix: "" };
   const object = exportedConfigObject(entry.content, name);
   if (object === "unreadable") return { kind: "unreadable", reason: `${name} does not export a plain object` };
-  const option = objectLiteralConfig(object).option("basePath");
+  const config = objectLiteralConfig(object);
+  if (config.spreads && config.spreadNote !== "spreads another object") return { kind: "unreadable", reason: `${name} ${config.spreadNote}` };
+  const option = config.option("basePath");
   if (option.kind === "absent") return { kind: "prefix", prefix: "" };
-  if (option.kind === "unreadable") return { kind: "unreadable", reason: `${name} sets a basePath that is not a string literal, or spreads an object that may set it` };
+  if (option.kind === "unreadable") return { kind: "unreadable", reason: `${name} sets a basePath that is not a string literal, spreads an object that may set it, or changes it after the literal` };
   const value = option.value;
   if (typeof value !== "string") return { kind: "unreadable", reason: `${name} sets a basePath that is not a string` };
   if (value === "") return { kind: "prefix", prefix: "" };

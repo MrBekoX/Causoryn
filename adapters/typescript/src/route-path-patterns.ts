@@ -18,17 +18,19 @@ function normalized(path: string): string {
 }
 
 /**
- * True when a request for the literal path `literal` can match the route path `pattern`. A pattern of `:name` and `*`
- * segments is matched exactly; a pattern with another form (a group, an optional part) is matched by its literal prefix,
- * which can only over-report.
+ * A matcher for one route path pattern, built once: true when a request for a literal path can match the pattern. A pattern of
+ * `:name` and `*` segments is matched exactly; a pattern with another form (a group, an optional part) is matched by its literal
+ * prefix, which can only over-report.
  */
-export function mayMatchPath(pattern: string, literal: string): boolean {
-  if (!hasPatternSyntax(pattern)) return normalized(pattern) === normalized(literal);
+export function pathMatcher(pattern: string): (literal: string) => boolean {
+  if (!hasPatternSyntax(pattern)) {
+    const exact = normalized(pattern);
+    return (literal) => exact === normalized(literal);
+  }
   const text = normalized(pattern);
-  const subject = normalized(literal);
   if (/[{}()[\]?+]/.test(text)) {
-    const cut = text.search(/[:*{}()[\]?+]/);
-    return subject.startsWith(text.slice(0, cut));
+    const prefix = text.slice(0, text.search(/[:*{}()[\]?+]/));
+    return (literal) => normalized(literal).startsWith(prefix);
   }
   let source = "";
   for (let index = 0; index < text.length; index += 1) {
@@ -47,5 +49,6 @@ export function mayMatchPath(pattern: string, literal: string): boolean {
       source += char.replace(/[.\\^$|]/g, "\\$&");
     }
   }
-  return new RegExp(`^${source}/?$`).test(subject);
+  const expression = new RegExp(`^${source}/?$`);
+  return (literal) => expression.test(normalized(literal));
 }

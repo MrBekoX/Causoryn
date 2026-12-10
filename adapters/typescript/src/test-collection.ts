@@ -235,7 +235,7 @@ export function stringList(value: OptionValue): readonly string[] | undefined {
   return Array.isArray(value.value) ? value.value : undefined;
 }
 
-const JEST_UNMODELED = ["testRegex", "roots", "rootDir", "projects", "testPathIgnorePatterns", "testPathPattern", "preset"];
+const JEST_UNMODELED = ["testRegex", "roots", "rootDir", "projects", "testPathIgnorePatterns", "modulePathIgnorePatterns", "testPathPattern", "preset"];
 const VITEST_UNMODELED = ["projects", "workspace", "dir", "root", "browser", "environmentMatchGlobs"];
 
 interface RunnerRules {
@@ -256,7 +256,7 @@ function jestRules(context: AnalysisContext, dir: string): RunnerRules {
     const object = exportedConfigObject(sourceConfig.content, sourceConfig.relativePath);
     if (object === "unreadable") return { rules: { unreadable: `${source} does not export a plain object` }, source };
     config = objectLiteralConfig(object);
-    if (config.spreads) return { rules: { unreadable: `${source} spreads another object` }, source };
+    if (config.spreads) return { rules: { unreadable: `${source} ${config.spreadNote}` }, source };
   } else {
     const json = jsonConfigAt(context, jsonPath);
     if (json !== undefined) {
@@ -285,7 +285,8 @@ function vitestRules(context: AnalysisContext, dir: string): RunnerRules {
   const object = exportedConfigObject(sourceConfig.content, source);
   if (object === "unreadable") return { rules: { unreadable: `${source} does not export a plain object` }, source };
   const top = objectLiteralConfig(object);
-  if (top.spreads) return { rules: { unreadable: `${source} spreads another object` }, source };
+  if (top.spreads) return { rules: { unreadable: `${source} ${top.spreadNote}` }, source };
+  if (top.written("test")) return { rules: { unreadable: `${source} changes its 'test' after the literal` }, source };
   let testObject: ConfigObject = top;
   const testProperty = object.properties.find((property) => property.name !== undefined && propertyName(property.name) === "test");
   if (testProperty === undefined && top.has("test")) return { rules: { unreadable: `${source} gets its 'test' from a spread` }, source };
@@ -353,7 +354,7 @@ function mochaRules(context: AnalysisContext, dir: string): { readonly rules: Ru
   let source = joinDir(dir, "package.json");
   const fromConfig = (config: ConfigObject, label: string): void => {
     source = label;
-    if (config.spreads) settings.unreadable ??= `${label} spreads another object`;
+    if (config.spreads) settings.unreadable ??= `${label} ${config.spreadNote}`;
     for (const key of ["spec", "extension", "ignore", "exclude", "recursive", "config", "require", "file", "watch-files"]) {
       if (!config.has(key)) continue;
       const option = config.option(key);

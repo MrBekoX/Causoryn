@@ -1,6 +1,6 @@
 import type ts from "typescript";
 
-import { hasPatternSyntax, mayMatchPath } from "./route-path-patterns.js";
+import { hasPatternSyntax, pathMatcher } from "./route-path-patterns.js";
 
 /** The part of a registration the rules read (the Express model's registrations satisfy it). */
 interface RegistrationLike {
@@ -16,6 +16,8 @@ interface RegistrationLike {
 export interface ClaimLike {
   readonly registration: RegistrationLike;
   readonly path: string;
+  /** True when `path` is the full path the framework registers (every mount prefix read); false when it is only the path of the registration. */
+  readonly proven?: boolean;
   shadowedBy?: ClaimLike;
 }
 
@@ -31,7 +33,7 @@ export function withoutUnprovenAllClaims<C extends ClaimLike>(claims: readonly C
     if (calls === undefined) callsAtPath.set(claim.path, new Set([claim.registration.call]));
     else calls.add(claim.registration.call);
   }
-  const patternClaims = claims.filter((claim) => hasPatternSyntax(claim.path));
+  const patternClaims = claims.filter((claim) => hasPatternSyntax(claim.path)).map((claim) => ({ claim, matches: pathMatcher(claim.path) }));
   const warned = new Set<string>();
   const drop = (claim: C, why: string): false => {
     const { registration } = claim;
@@ -46,7 +48,7 @@ export function withoutUnprovenAllClaims<C extends ClaimLike>(claims: readonly C
     if (!claim.registration.viaAll) return true;
     if (hasPatternSyntax(claim.path)) return drop(claim, "has a path pattern");
     if ((callsAtPath.get(claim.path)?.size ?? 0) > 1) return drop(claim, "shares its path with other registrations");
-    if (patternClaims.some((other) => other.registration.call !== claim.registration.call && mayMatchPath(other.path, claim.path))) return drop(claim, "has a path that a pattern registration also matches");
+    if (patternClaims.some((other) => other.claim.registration.call !== claim.registration.call && other.matches(claim.path))) return drop(claim, "has a path that a pattern registration also matches");
     return true;
   });
 }
@@ -54,26 +56,34 @@ export function withoutUnprovenAllClaims<C extends ClaimLike>(claims: readonly C
 /**
  * Express runs the first route whose path matches (Express 4 `Router.handle`, Express 5 router package): a literal path that
  * an earlier route of the same router and verb also matches (`/:id` before `/me`) is reached only when that route calls next().
- * Across files the order of registration is not proven, so a pattern route of another file counts as earlier.
+ * Across files the order of registration is not proven, so a pattern route of another file counts as earlier. The full paths
+ * of the claims are compared across instances too (an application route `/users/:id` against a mounted router's `/users/me`):
+ * the order between an application and a router that is mounted on it is not proven, so a pattern claim of another instance
+ * that matches the literal path caps it wherever it is written.
  */
 export function markShadowedClaims<C extends ClaimLike>(kept: readonly C[]): void {
-  const patternByMethod = new Map<string, C[]>();
+  const patternByMethod = new Map<string, { readonly claim: C; readonly matches: (literal: string) => boolean }[]>();
   for (const claim of kept) {
     const { registration } = claim;
     if (registration.instance === undefined || registration.viaAll || !hasPatternSyntax(claim.path)) continue;
+    const entry = { claim, matches: pathMatcher(claim.path) };
     const list = patternByMethod.get(registration.method);
-    if (list === undefined) patternByMethod.set(registration.method, [claim]);
-    else list.push(claim);
+    if (list === undefined) patternByMethod.set(registration.method, [entry]);
+    else list.push(entry);
   }
   for (const claim of kept) {
     const { registration } = claim;
     if (registration.instance === undefined || hasPatternSyntax(claim.path)) continue;
-    for (const earlier of patternByMethod.get(registration.method) ?? []) {
+    for (const { claim: earlier, matches } of patternByMethod.get(registration.method) ?? []) {
       const other = earlier.registration;
-      if (other.instance !== registration.instance || other.call === registration.call) continue;
-      const sameFile = other.entry === registration.entry;
-      if (sameFile && other.call.getStart() > registration.call.getStart()) continue;
-      if (mayMatchPath(earlier.path, claim.path)) {
+      if (other.call === registration.call) continue;
+      if (other.instance === registration.instance) {
+        const sameFile = other.entry === registration.entry;
+        if (sameFile && other.call.getStart() > registration.call.getStart()) continue;
+      } else if (earlier.proven !== true || claim.proven !== true) {
+        continue; // the path of a registration whose mounts are not read is not a full path: it cannot be compared with another instance's
+      }
+      if (matches(claim.path)) {
         claim.shadowedBy = earlier;
         break;
       }
