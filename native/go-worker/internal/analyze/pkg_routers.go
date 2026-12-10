@@ -44,6 +44,7 @@ type pkgUse struct {
 	assigned bool // rebound: assigned, incremented, ranged into or address-taken
 	escaped  bool // used other than as a selector receiver or a server argument
 	stripped bool // the result of a function whose call is an argument of http.StripPrefix
+	manual   bool // `name.ServeHTTP(...)` is called inside a function literal
 }
 
 type pkgRouterIndex struct {
@@ -133,6 +134,7 @@ func (a *analysisContext) pkgRouter(from *fileCtx, name string) *routerInfo {
 				x := idx.xuseOf(a, d.file.pkgKey.dir, name)
 				use.escaped = use.escaped || x.escaped
 				use.stripped = use.stripped || x.stripped
+				use.manual = use.manual || x.manual
 			}
 			mi := a.mounts
 			chiLike := copied.fw == fwChi || copied.fw == fwGorilla
@@ -141,6 +143,12 @@ func (a *analysisContext) pkgRouter(from *fileCtx, name string) *routerInfo {
 				// rebound: the value of the initialiser is not what a registration sees
 			case use.stripped || mi.strippedPkgVar(d.file.pkgKey, name):
 				copied.known, copied.why = false, whyStripped
+				d.info = &copied
+			case use.manual:
+				copied.known, copied.why = false, whyManual
+				d.info = &copied
+			case copied.root && copied.known && mi.stripUntraced && !mi.servedPkgVar(d.file.pkgKey, name):
+				copied.known, copied.why = false, whyStripUnk
 				d.info = &copied
 			case use.escaped && chiLike:
 				copied.known = false
@@ -211,7 +219,7 @@ func (idx *pkgRouterIndex) xuseOf(a *analysisContext, dir, name string) pkgUse {
 							if spec.modMatched {
 								key.dir = spec.modDir
 							}
-							idx.xuses[key] = classifyUse(a, idx.xuses[key], sel, stack)
+							idx.xuses[key] = classifyUse(a, f.pkgKey, idx.xuses[key], sel, stack)
 						}
 					}
 					stack = append(stack, n)
@@ -225,6 +233,7 @@ func (idx *pkgRouterIndex) xuseOf(a *analysisContext, dir, name string) pkgUse {
 		assigned: known.assigned || any.assigned,
 		escaped:  known.escaped || any.escaped,
 		stripped: known.stripped || any.stripped,
+		manual:   known.manual || any.manual,
 	}
 }
 
@@ -291,7 +300,7 @@ func scanPkgUses(a *analysisContext, f *fileCtx, names map[string][]*pkgRouterVa
 		}
 		id, isIdent := n.(*ast.Ident)
 		if isIdent && names[id.Name] != nil && !f.boundLocally(id) && len(stack) > 0 {
-			noteUse(a, uses, id, stack)
+			noteUse(a, f.pkgKey, uses, id, stack)
 		}
 		stack = append(stack, n)
 		return true
@@ -299,26 +308,29 @@ func scanPkgUses(a *analysisContext, f *fileCtx, names map[string][]*pkgRouterVa
 }
 
 // noteUse classifies one reference to a package variable by its parent node.
-func noteUse(a *analysisContext, uses map[string]pkgUse, id *ast.Ident, stack []ast.Node) {
-	uses[id.Name] = classifyUse(a, uses[id.Name], id, stack)
+func noteUse(a *analysisContext, pk pkgKey, uses map[string]pkgUse, id *ast.Ident, stack []ast.Node) {
+	uses[id.Name] = classifyUse(a, pk, uses[id.Name], id, stack)
 }
 
 // classifyUse — the use after one more reference `id` (an identifier, or the
 // `pkg.Name` selector of another package) whose ancestors are stack.
-func classifyUse(a *analysisContext, use pkgUse, id ast.Expr, stack []ast.Node) pkgUse {
+func classifyUse(a *analysisContext, pk pkgKey, use pkgUse, id ast.Expr, stack []ast.Node) pkgUse {
 	switch p := stack[len(stack)-1].(type) {
 	case *ast.ReturnStmt:
 		// The result of a function that is mounted elsewhere is mounted too.
-		name := enclosingFunc(stack)
-		if name == "" || a.mountedNames[name] {
+		key, inDecl := enclosingFunc(pk, stack)
+		if !inDecl || a.mountedNames[key] {
 			use.escaped = true
 		}
-		if name != "" && a.mounts.strippedNames[name] {
+		if inDecl && a.mounts.strippedNames[key] {
 			use.stripped = true
 		}
 	case *ast.SelectorExpr:
 		if p.Sel == id {
 			return use // a field or method of another value
+		}
+		if p.Sel.Name == "ServeHTTP" && inFuncLit(stack) {
+			use.manual = true // the request path may be changed before it
 		}
 	case *ast.ValueSpec:
 		for _, name := range p.Names {
@@ -369,16 +381,29 @@ func serverCall(call *ast.CallExpr) bool {
 	return false
 }
 
-// enclosingFunc — the name of the top-level function that directly encloses the node
-// at the top of stack ("" inside a function literal or outside a function).
-func enclosingFunc(stack []ast.Node) string {
+// enclosingFunc — the key of the top-level function that directly encloses the node at the
+// top of stack (false inside a function literal or outside a function).
+func enclosingFunc(pk pkgKey, stack []ast.Node) (fnKey, bool) {
 	for i := len(stack) - 1; i >= 0; i-- {
 		switch v := stack[i].(type) {
 		case *ast.FuncLit:
-			return ""
+			return fnKey{}, false
 		case *ast.FuncDecl:
-			return v.Name.Name
+			if v.Recv != nil {
+				return fnKey{name: v.Name.Name, method: true}, true
+			}
+			return fnKey{dir: pk.dir, name: v.Name.Name}, true
 		}
 	}
-	return ""
+	return fnKey{}, false
+}
+
+// inFuncLit — the node at the top of stack lies inside a function literal.
+func inFuncLit(stack []ast.Node) bool {
+	for _, n := range stack {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return true
+		}
+	}
+	return false
 }

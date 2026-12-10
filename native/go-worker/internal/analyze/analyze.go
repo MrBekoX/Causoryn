@@ -98,7 +98,7 @@ func AnalyzeWithModules(files []SourceFile, moduleFiles []ModuleFile, maxNodes i
 		declSpan:             gb.declSpan,
 		pkgRouters:           buildPkgRouters(ws.fileCtxs),
 	}
-	actx.mounts, actx.mountedNames = buildMountIndex(ws.fileCtxs)
+	actx.mounts, actx.mountedNames = buildMountIndex(actx, ws.fileCtxs)
 	actx.helpers = buildHelpers(actx, ws.funcs, ws.fileCtxs)
 	// Phase order is a priority order: the shared response budget is spent by
 	// the body edges (CALLS / ROUTES_TO / TESTS) first, then by the file-level

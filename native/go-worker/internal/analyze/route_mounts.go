@@ -1,7 +1,7 @@
 // route_mounts.go — where a router goes after it is built: the places that can change
 // the path under which its routes are served.
 //
-// Four facts are read once over all analysed files (name based, so every error is
+// Five facts are read once over all analysed files (name based, so every error is
 // towards a cap, never towards a `verified` route):
 //   - mountedNames — functions whose result flows into an argument of a `Mount`,
 //     `Handle`, `Handler` or `StripPrefix` call, through call arguments, a call-valued
@@ -15,8 +15,15 @@
 //     `Handler:` field or `x.Handler = ...`: they are roots;
 //   - untraced — a `Mount` or two-argument `Handle` whose handler argument cannot be
 //     pinned to one router (a parameter, a struct field, a map value, a range variable,
-//     an index expression): any chi or gorilla router that is a root only because "no
-//     Mount uses it" and is not served directly is capped.
+//     an index expression, a call of a function literal or of a function value): any
+//     chi or gorilla router that is a root only because "no Mount uses it" and is not
+//     served directly is capped. The same holds for a `StripPrefix` handler argument
+//     that cannot be pinned (stripUntraced), for routers of every framework.
+//
+// Functions are identified by (package directory, name), methods by their name apart
+// from the functions (route_trace.go), so a name that several packages reuse does not
+// mix them. The StripPrefix propagation is a worklist over the call sites whose callee
+// or arguments changed (route_strip.go), run to a fixed point.
 package analyze
 
 import (
@@ -24,23 +31,33 @@ import (
 )
 
 const (
-	whyStripped = "the router is the handler of an http.StripPrefix call: its routes are served below a path prefix that is removed from the request path and is not read"
-	whyUntraced = "a Mount or Handle call of the analysed set takes a handler that cannot be traced to one router, so this router may be mounted under a prefix that is not read"
+	whyStripped   = "the router is the handler of an http.StripPrefix call: its routes are served below a path prefix that is removed from the request path and is not read"
+	whyUntraced   = "a Mount or Handle call of the analysed set takes a handler that cannot be traced to one router, so this router may be mounted under a prefix that is not read"
+	whyStripUnk   = "a http.StripPrefix call of the analysed set takes a handler that cannot be traced to one router, so this router may be served below a path prefix that is removed and is not read"
+	whyDefaultMux = "http.DefaultServeMux is stripped or mounted under a prefix that is not read"
+	whyManual     = "the router's ServeHTTP is called inside a function literal: the request path may be changed before it, so its routes may be served below a prefix that is not read"
 )
 
 // callSite — a call with arguments, for the propagation of the StripPrefix set.
 type callSite struct {
 	file   *fileCtx
-	callee string
+	callee fnKey
 	call   *ast.CallExpr
-	ops    []*operands     // one per argument, lazily computed
-	fun    map[string]bool // names the callee expression is made of, lazily computed
-	recv   *operands       // what the receiver of a selector call reads, lazily computed
+	ops    []*operands    // one per argument, lazily computed
+	sops   []*operands    // the same, result only (the served set), lazily computed
+	fun    map[fnKey]bool // names the callee expression is made of, lazily computed
+	recv   *operands      // what the receiver of a selector call reads, lazily computed
+	queued bool
+	enc    fnKey // the declared function that holds the call
+	hasEnc bool
+	// done — per argument: its operands are already stripped / its position is already
+	// marked as a stripped parameter of the callee (both only ever happen once).
+	stripDone, markDone []bool
 }
 
 // litParam — a parameter of a function literal inside the declared function fn.
 type litParam struct {
-	fn  string
+	fn  fnKey
 	obj *ast.Object
 }
 
@@ -52,22 +69,29 @@ type paramAt struct {
 }
 
 type mountIndex struct {
-	strippedNames map[string]bool
+	strippedNames map[fnKey]bool
 	strippedObjs  map[*ast.Object]bool
 	strippedPkg   map[pkgName]bool
 	strippedSel   map[string]bool
-	// strippedParams — for functions (by name), the positions of the parameters that
-	// receive a StripPrefix router at some call: a router parameter at such a position
-	// is not a root.
-	strippedParams map[string]map[int]bool
+	// strippedParams — for functions, the positions of the parameters that receive a
+	// StripPrefix router at some call: a router parameter at such a position is not a root.
+	strippedParams map[fnKey]map[int]bool
 
-	servedNames map[string]bool
+	servedNames map[fnKey]bool
 	servedObjs  map[*ast.Object]bool
 	servedPkg   map[pkgName]bool
 	servedSel   map[string]bool
 
 	// untraced — a Mount or Handle call has a handler argument that is not traceable.
 	untraced bool
+	// stripUntraced — a StripPrefix call has a handler argument that is not traceable.
+	stripUntraced bool
+	// defaultMuxMoved — http.DefaultServeMux is stripped or mounted: the routes of
+	// http.Handle and http.HandleFunc are served below a prefix that is not read.
+	defaultMuxMoved bool
+
+	returns map[fnKey]map[fnKey]bool // function → names its results are made of
+	notify  func(key any)            // the solver's hook for a new fact (nil outside the solver)
 }
 
 func (m *mountIndex) strippedPkgVar(pk pkgKey, name string) bool {
@@ -77,6 +101,10 @@ func (m *mountIndex) strippedPkgVar(pk pkgKey, name string) bool {
 func (m *mountIndex) servedPkgVar(pk pkgKey, name string) bool {
 	return m.servedPkg[pkgName{pk: pk, name: name}] || (isExported(name) && m.servedSel[name])
 }
+
+// strippedFunc / servedFunc — the function fi builds a router that is stripped / served.
+func (m *mountIndex) strippedFunc(fi *funcInfo) bool { return m.strippedNames[declKey(fi)] }
+func (m *mountIndex) servedFunc(fi *funcInfo) bool   { return m.servedNames[declKey(fi)] }
 
 func calleeName(call *ast.CallExpr) string {
 	switch f := call.Fun.(type) {
@@ -88,29 +116,49 @@ func calleeName(call *ast.CallExpr) string {
 	return ""
 }
 
-func (m *mountIndex) addStripped(o *operands) bool {
-	grew := false
+func (m *mountIndex) emit(key any) {
+	if m.notify != nil {
+		m.notify(key)
+	}
+}
+
+func (m *mountIndex) addStripped(o *operands) {
 	for n := range o.names {
-		if !m.strippedNames[n] {
-			m.strippedNames[n], grew = true, true
-		}
+		m.addStrippedName(n)
 	}
 	for n := range o.objs {
 		if !m.strippedObjs[n] {
-			m.strippedObjs[n], grew = true, true
+			m.strippedObjs[n] = true
+			m.emit(n)
 		}
 	}
 	for n := range o.pkgs {
 		if !m.strippedPkg[n] {
-			m.strippedPkg[n], grew = true, true
+			m.strippedPkg[n] = true
+			m.emit(n)
 		}
 	}
 	for n := range o.sels {
 		if !m.strippedSel[n] {
-			m.strippedSel[n], grew = true, true
+			m.strippedSel[n] = true
+			m.emit(selFact(n))
 		}
 	}
-	return grew
+	if o.sels["DefaultServeMux"] {
+		m.defaultMuxMoved = true
+	}
+}
+
+// addStrippedName adds a function and, through `return other()`, what its results are made of.
+func (m *mountIndex) addStrippedName(n fnKey) {
+	if m.strippedNames[n] {
+		return
+	}
+	m.strippedNames[n] = true
+	m.emit(n)
+	for r := range m.returns[n] {
+		m.addStrippedName(r)
+	}
 }
 
 func (m *mountIndex) touchesStripped(o *operands) bool {
@@ -142,7 +190,10 @@ func (m *mountIndex) addServed(o *operands) {
 		m.servedNames[n] = true
 	}
 	for n := range o.objs {
-		m.servedObjs[n] = true
+		if !m.servedObjs[n] {
+			m.servedObjs[n] = true
+			m.emit(servedObj{n})
+		}
 	}
 	for n := range o.pkgs {
 		m.servedPkg[n] = true
@@ -154,15 +205,17 @@ func (m *mountIndex) addServed(o *operands) {
 
 // buildMountIndex reads every analysed file once. It returns the index and the mounted
 // names (see the file comment).
-func buildMountIndex(files []*fileCtx) (*mountIndex, map[string]bool) {
+func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[fnKey]bool) {
+	buildTracer(actx, files)
 	m := &mountIndex{
-		strippedNames: map[string]bool{}, strippedObjs: map[*ast.Object]bool{}, strippedPkg: map[pkgName]bool{}, strippedSel: map[string]bool{},
-		strippedParams: map[string]map[int]bool{},
-		servedNames:    map[string]bool{}, servedObjs: map[*ast.Object]bool{}, servedPkg: map[pkgName]bool{}, servedSel: map[string]bool{},
+		strippedNames: map[fnKey]bool{}, strippedObjs: map[*ast.Object]bool{}, strippedPkg: map[pkgName]bool{}, strippedSel: map[string]bool{},
+		strippedParams: map[fnKey]map[int]bool{},
+		servedNames:    map[fnKey]bool{}, servedObjs: map[*ast.Object]bool{}, servedPkg: map[pkgName]bool{}, servedSel: map[string]bool{},
 	}
 	mounted := newOperands()
-	returns := map[string]map[string]bool{} // function name → names its results are made of
-	params := map[string][]paramAt{}        // function name → parameter objects with their positions
+	returns := map[fnKey]map[fnKey]bool{}       // function → names its results are made of
+	servedReturns := map[fnKey]map[fnKey]bool{} // the same, read result only
+	params := map[fnKey][]paramAt{}             // function → parameter objects with their positions
 	var sites []*callSite
 
 	var litParams []litParam // parameters of function literals, with the function that holds them
@@ -170,7 +223,8 @@ func buildMountIndex(files []*fileCtx) (*mountIndex, map[string]bool) {
 		if f.f == nil || f.noScopes {
 			continue
 		}
-		var fnName string
+		var fnK fnKey
+		inFunc := false
 		litDepth := 0
 		var stack []ast.Node
 		ast.Inspect(f.f, func(n ast.Node) bool {
@@ -179,7 +233,7 @@ func buildMountIndex(files []*fileCtx) (*mountIndex, map[string]bool) {
 				case *ast.FuncLit:
 					litDepth--
 				case *ast.FuncDecl:
-					fnName = ""
+					inFunc = false
 				}
 				stack = stack[:len(stack)-1]
 				return true
@@ -187,7 +241,10 @@ func buildMountIndex(files []*fileCtx) (*mountIndex, map[string]bool) {
 			stack = append(stack, n)
 			switch v := n.(type) {
 			case *ast.FuncDecl:
-				fnName = v.Name.Name
+				fnK, inFunc = fnKey{dir: f.pkgKey.dir, name: v.Name.Name}, true
+				if v.Recv != nil {
+					fnK = fnKey{name: v.Name.Name, method: true}
+				}
 				if v.Type.Params != nil {
 					pos := 0
 					for _, field := range v.Type.Params.List {
@@ -197,7 +254,7 @@ func buildMountIndex(files []*fileCtx) (*mountIndex, map[string]bool) {
 						}
 						for _, name := range field.Names {
 							if name.Obj != nil {
-								params[fnName] = append(params[fnName], paramAt{obj: name.Obj, pos: pos, variadic: variadic})
+								params[fnK] = append(params[fnK], paramAt{obj: name.Obj, pos: pos, variadic: variadic})
 							}
 							pos++
 						}
@@ -205,31 +262,37 @@ func buildMountIndex(files []*fileCtx) (*mountIndex, map[string]bool) {
 				}
 			case *ast.FuncLit:
 				litDepth++
-				if fnName != "" && v.Type.Params != nil {
+				if inFunc && v.Type.Params != nil {
 					for _, field := range v.Type.Params.List {
 						for _, name := range field.Names {
 							if name.Obj != nil {
-								litParams = append(litParams, litParam{fn: fnName, obj: name.Obj})
+								litParams = append(litParams, litParam{fn: fnK, obj: name.Obj})
 							}
 						}
 					}
 				}
 			case *ast.ReturnStmt:
-				if fnName != "" && litDepth == 0 {
-					o := newOperands()
+				if inFunc && litDepth == 0 {
+					o, so := newOperands(), newOperands()
+					so.resultOnly = true
 					for _, res := range v.Results {
 						collectOperands(f, res, o, 0)
+						collectOperands(f, res, so, 0)
 					}
-					if returns[fnName] == nil {
-						returns[fnName] = map[string]bool{}
+					if returns[fnK] == nil {
+						returns[fnK], servedReturns[fnK] = map[fnKey]bool{}, map[fnKey]bool{}
 					}
 					for name := range o.names {
-						returns[fnName][name] = true
+						returns[fnK][name] = true
+					}
+					for name := range so.names {
+						servedReturns[fnK][name] = true
 					}
 				}
 			case *ast.KeyValueExpr:
 				if key, ok := v.Key.(*ast.Ident); ok && key.Name == "Handler" {
 					o := newOperands()
+					o.resultOnly = true
 					collectOperands(f, v.Value, o, 0)
 					m.addServed(o)
 				}
@@ -237,6 +300,7 @@ func buildMountIndex(files []*fileCtx) (*mountIndex, map[string]bool) {
 				for i, lhs := range v.Lhs {
 					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "Handler" && len(v.Lhs) == len(v.Rhs) {
 						o := newOperands()
+						o.resultOnly = true
 						collectOperands(f, v.Rhs[i], o, 0)
 						m.addServed(o)
 					}
@@ -249,6 +313,9 @@ func buildMountIndex(files []*fileCtx) (*mountIndex, map[string]bool) {
 						o := newOperands()
 						collectOperands(f, arg, o, 0)
 						m.addStripped(o)
+						if !traceable(f, arg, 0) {
+							m.stripUntraced = true
+						}
 					}
 				case "Mount", "Handle", "Handler":
 					for _, arg := range v.Args {
@@ -260,129 +327,49 @@ func buildMountIndex(files []*fileCtx) (*mountIndex, map[string]bool) {
 				}
 				if serverCalls[callee] {
 					o := newOperands()
+					o.resultOnly = true
 					for _, arg := range v.Args {
 						collectOperands(f, arg, o, 0)
 					}
 					m.addServed(o)
 				}
-				if len(v.Args) > 0 {
-					sites = append(sites, &callSite{file: f, callee: callee, call: v})
+				if key, ok := f.callKey(v); ok && len(v.Args) > 0 {
+					sites = append(sites, &callSite{file: f, callee: key, call: v, enc: fnK, hasEnc: inFunc})
 				}
 			}
 			return true
 		})
 	}
+	m.defaultMuxMoved = m.defaultMuxMoved || mounted.sels["DefaultServeMux"]
 
-	// `return other(...)`: what a mounted (stripped, served) function returns is mounted too.
+	// `return other(...)`: what a mounted (stripped) function returns is mounted too.
 	mountedNames := closeOverReturns(mounted.names, returns)
 	m.strippedNames = closeOverReturns(m.strippedNames, returns)
-	m.servedNames = closeOverReturns(m.servedNames, returns)
 
-	// A function that passes a parameter on to StripPrefix strips the argument at that
-	// position of each of its calls; a function that receives a stripped router at a
-	// position strips its own parameter there. A function whose literal takes a handler
-	// and passes it to StripPrefix is a strip middleware: what it is applied to (a call of
-	// its result, or the receiver of Use/With that takes it) is stripped.
-	stripMW := map[string]bool{"StripPrefix": true}
-	for round := 0; round < 8; round++ {
-		changed := false
-		for _, lp := range litParams {
-			if m.strippedObjs[lp.obj] && !stripMW[lp.fn] {
-				stripMW[lp.fn], changed = true, true
-			}
-		}
-		for fn, produced := range returns { // a function that returns a strip middleware is one
-			if stripMW[fn] {
-				continue
-			}
-			for n := range produced {
-				if stripMW[n] {
-					stripMW[fn], changed = true, true
-					break
-				}
-			}
-		}
-		for _, s := range sites {
-			args := s.call.Args
-			if s.ops == nil {
-				s.ops = make([]*operands, len(args))
-				for i, arg := range args {
-					s.ops[i] = newOperands()
-					if _, isLit := arg.(*ast.FuncLit); !isLit {
-						collectOperands(s.file, arg, s.ops[i], 0)
-					}
-				}
-				s.fun = calleeNames(s.file, s.call)
-			}
-			for _, p := range params[s.callee] {
-				for i := p.pos; i < len(args) && (i == p.pos || p.variadic); i++ {
-					if m.strippedObjs[p.obj] && m.addStripped(s.ops[i]) {
-						changed = true
-					}
-					if m.touchesStripped(s.ops[i]) && !m.strippedParams[s.callee][p.pos] {
-						if m.strippedParams[s.callee] == nil {
-							m.strippedParams[s.callee] = map[int]bool{}
-						}
-						m.strippedParams[s.callee][p.pos] = true
-						m.strippedObjs[p.obj] = true
-						changed = true
-					}
-				}
-			}
-			applied := false
-			if s.callee != "StripPrefix" {
-				for n := range s.fun {
-					applied = applied || stripMW[n]
-				}
-			}
-			if applied { // `strip("/api")(h)`: the arguments of an application of a strip middleware
-				for _, o := range s.ops {
-					if m.addStripped(o) {
-						changed = true
-					}
-				}
-			}
-			if sel, ok := s.call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Use" || sel.Sel.Name == "With") {
-				for _, o := range s.ops {
-					for n := range o.names {
-						if stripMW[n] {
-							if s.recv == nil {
-								s.recv = newOperands()
-								collectOperands(s.file, sel.X, s.recv, 0)
-							}
-							if m.addStripped(s.recv) {
-								changed = true
-							}
-						}
-					}
-				}
-			}
-		}
-		if !changed {
-			break
-		}
-	}
+	m.returns = returns
+	solveStrip(m, sites, params, returns, litParams)
+
 	m.strippedNames = closeOverReturns(m.strippedNames, returns)
+	m.servedNames = closeOverReturns(m.servedNames, servedReturns)
 	return m, mountedNames
 }
 
 // closeOverReturns — names plus, until nothing changes, the names that the results of
 // each named function are made of.
-func closeOverReturns(names map[string]bool, returns map[string]map[string]bool) map[string]bool {
-	out := make(map[string]bool, len(names))
+func closeOverReturns(names map[fnKey]bool, returns map[fnKey]map[fnKey]bool) map[fnKey]bool {
+	out := make(map[fnKey]bool, len(names))
+	var work []fnKey
 	for n := range names {
 		out[n] = true
+		work = append(work, n)
 	}
-	for changed := true; changed; {
-		changed = false
-		for fn, produced := range returns {
-			if !out[fn] {
-				continue
-			}
-			for n := range produced {
-				if !out[n] {
-					out[n], changed = true, true
-				}
+	for len(work) > 0 {
+		fn := work[len(work)-1]
+		work = work[:len(work)-1]
+		for n := range returns[fn] {
+			if !out[n] {
+				out[n] = true
+				work = append(work, n)
 			}
 		}
 	}

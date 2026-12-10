@@ -484,7 +484,7 @@ whose import path is not the framework's, proves nothing.
 
 **Path rules.** Prefixes are joined by the rule of the framework: gin `RouterGroup.Group`
 (`path.Join` of the prefix and the relative path, a trailing `/` of the relative path kept, the
-root prefix `/`); echo `Group.prefix + path` (plain concatenation, no cleaning); chi `Route`
+root prefix `/`); echo `Group.prefix + path` (plain concatenation, no cleaning; a joined path without a leading `/` gets it, `normalizePathSlash` of v4 and v5; a route path literal on the router itself must start with `/` to be read); chi `Route`
 (the closure parameter is a sub-router) and `Mount` of a literal-pattern router, and gorilla
 `PathPrefix(p).Subrouter()` (`TrimRight(prefix, "/") + relative`). Gorilla `.Methods(m...)` after
 `HandleFunc`/`Handle` selects the verbs of the Endpoint(s) (one Endpoint per verb, a route
@@ -579,6 +579,38 @@ error of the trace is towards a cap, never towards `verified`.
   a root: a router returned from a function, a package variable, a local variable. A router passed
   to `ListenAndServe`/`Serve`, assigned to a `Handler:` field or `x.Handler =`, or returned by a
   function whose call is such an argument (wrapper calls included) stays a root.
+- *Identity.* Functions are identified by (package directory, name), methods by their
+  name apart from the functions (the receiver type is not resolved), a library function by its
+  import path: a name that several packages reuse (`New`, `NewRouter`, `Routes`) does not mix
+  them, and a method does not mix with a function of the same name. Mounted, stripped and served
+  names, the parameter index and the root test (`constructor`) use this key. The StripPrefix
+  propagation is a worklist over the call sites whose arguments or callee changed, run to a
+  fixed point (no round limit); the parameters of a callee are not scanned at every call.
+- *Package variables.* A package-level variable named in an operand contributes what its
+  initialisers read (`var api = newAPI()`), also when it is declared in another file of the
+  package or is `pkg.Name` of an imported package of the analysed set (a (package, name) index of
+  the `var` declarations, assignments `name = expr` of the package included). The traceability
+  test follows the same edges: a variable without any reachable initialiser value, assigned
+  through `pkg.Name = ...`, or whose initialiser is not traceable makes the argument untraced.
+  `http.DefaultServeMux` as an operand of `Mount`/`StripPrefix` makes the `http.Handle` and
+  `http.HandleFunc` registrations capped.
+- *Served set.* The served operands (`Handler:`, `x.Handler =`, the arguments of
+  `ListenAndServe`/`Serve`) are read result-only: the receiver of a method call and the elements of
+  a composite literal are not followed (`NewServer().Routes()` serves `Routes`, not what
+  `NewServer` stores in its fields), and the returns of a served function are closed with the same
+  rule. A parameter that a function hands to a server serves the argument at that position of each
+  call (`server.Run(addr, router.New())`). A router declared inside a function literal is never
+  exempt through its function being served.
+- *Untraced strips.* A `StripPrefix` handler argument that cannot be pinned (a
+  parameter, a struct field, a map element, a call of a function literal or of a function value,
+  a reassigned variable whose assignments cannot be pinned, `http.DefaultServeMux`) sets a
+  strip-untraced flag: every router of **every** framework that is a root only because nothing was
+  found to strip it, and is not served directly, is not a root (also a `*http.ServeMux`,
+  `*gin.Engine`, `*echo.Echo` parameter of a function nothing serves). A call of a function
+  literal (`Mount("/x", func() http.Handler {...}())`) is not traceable. A router variable whose
+  `ServeHTTP` is called inside a function literal (the request path may be changed before it) is
+  not a root. A call inside a function whose result is stripped strips its arguments.
+  A string or number literal is traceable (`http.FileServer(http.Dir("web"))`).
 - *Test files.* A registration whose file is a `_test.go` file (`isTestFileName`) gives no
   Endpoint (the route exists only while the test runs): the warning names the test file. It is the
   same reason that caps a helper with a call site in a test file.

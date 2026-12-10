@@ -64,7 +64,7 @@ type analysisContext struct {
 	// mountedNames — names of the functions whose result flows into a
 	// Mount/Handle/Handler/StripPrefix call: a chi or gorilla router that such a
 	// function creates may be mounted under a prefix that the worker does not follow.
-	mountedNames map[string]bool
+	mountedNames map[fnKey]bool
 	// mounts — the StripPrefix, served and untraced-mount facts (route_mounts.go).
 	mounts *mountIndex
 	// pkgRouters — the package-level router variables (pkg_routers.go).
@@ -120,6 +120,9 @@ func (e *routeEnv) matchRoute(call *ast.CallExpr) *routeMatch {
 		// http.HandleFunc / http.Handle register on the DefaultServeMux.
 		if importPath == "net/http" {
 			info = &routerInfo{fw: fwHTTP, known: true}
+			if e.actx.mounts.defaultMuxMoved {
+				info = &routerInfo{fw: fwHTTP, why: whyDefaultMux}
+			}
 		}
 	} else {
 		info = e.eval(recv)
@@ -148,6 +151,11 @@ func (e *routeEnv) matchRoute(call *ast.CallExpr) *routeMatch {
 		return match
 	}
 	match.path = joinPrefix(info.fw, info.prefix, lit)
+	if info.fw == fwEcho && !strings.HasPrefix(match.path, "/") {
+		// echo router.go normalizePathSlash (v4 and v5): the router adds the leading "/" that
+		// a slash-less group prefix leaves out.
+		match.path = "/" + match.path
+	}
 	if info.fw == fwGorilla {
 		verbs, why := e.gorillaVerbs(call)
 		if why != "" {

@@ -36,6 +36,7 @@ type fileCtx struct {
 	outsidePattern bool
 	testing        *testingBinding // cached "testing" import binding (test_funcs.go)
 	depthFlagged   bool
+	tr             *tracer // the package-wide index of the mount trace (route_trace.go)
 	// spanDigests — digests of the call-expression texts of this file that
 	// exceed MaxRenderedTextBytes, keyed by byte range (see prepareSpanDigests).
 	spanDigests map[spanKey]string
