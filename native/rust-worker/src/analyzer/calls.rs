@@ -36,6 +36,9 @@ pub(super) struct CallVisitor<'a> {
     pub(super) scopes: Vec<BindScope>,
     /// The cfg predicates the caller exists under (its fn, impl or trait, modules and file).
     pub(super) caller_gates: Gates,
+    /// The caller is declared under competing build configurations: the bare names every
+    /// declaration calls (`altcalls.rs`).
+    pub(super) alt_common: Option<BTreeSet<String>>,
     /// The predicates of the statements, expressions and arms around the call being resolved,
     /// innermost last (the syntax that creates the fact).
     pub(super) fact_gates: Vec<Gates>,

@@ -7,8 +7,10 @@ use syn::punctuated::Punctuated;
 use syn::visit::Visit;
 use syn::{Expr, ExprMethodCall, Item, Lit, Token};
 
+use super::call_scopes::BindScope;
 use super::cfgs::is_gated;
 use super::modtree::{ModId, MAX_INLINE_DEPTH};
+use super::route_walk::scan_fn;
 use super::tables::{join_q, raw_name, span_lines, NodeKey};
 
 /* ------------------------------------------------------------------------------------------ */
@@ -41,7 +43,18 @@ pub(super) struct Container {
     pub(super) root: Root,
     /// The registration sits in code that exists only in some build configurations.
     pub(super) uncertain: bool,
+    /// Why the chain the registration hangs from may not be the one it looks like (empty when
+    /// it is): see `UNROOTED` and `REBOUND`.
+    pub(super) shaky: &'static str,
 }
+
+/// A Rocket `mount` on a value that is not built by `rocket::build()` / `rocket::custom(..)` in
+/// this body (a parameter, a call's result): who built it is not read.
+pub(super) const UNROOTED: &str = "the Rocket instance it is mounted on is not built by `rocket::build()` or `rocket::custom(..)` in this function (a parameter or another value); who builds it is not read";
+
+/// A block-level glob import or pattern macro in the body may rebind the `ServiceConfig`
+/// parameter.
+pub(super) const REBOUND: &str = "a glob import or macro in a block of this function may rebind the `ServiceConfig` parameter the registration is made on";
 
 pub(super) struct PathRef {
     /// Where the path is written: file and line.
@@ -49,6 +62,9 @@ pub(super) struct PathRef {
     pub(super) leading_colon: bool,
     pub(super) segs: Vec<String>,
     pub(super) modid: ModId,
+    /// A bare name that a local binding or a block-level `use` binds or may bind: the path
+    /// does not name the module-level item of that name for certain.
+    pub(super) shadowed: bool,
 }
 
 pub(super) struct HandlerReg {
@@ -74,6 +90,8 @@ pub(super) struct Regs {
     /// Free `fn`s that are not private: a `configure` function of these may be applied by a
     /// crate outside the request; a private one that nothing in the request applies is never run.
     pub(super) exported: BTreeSet<NodeKey>,
+    /// Modules where a bare `scope(..)` is actix-web's `web::scope` (`use actix_web::web::scope;`).
+    pub(super) bare_scope: BTreeSet<ModId>,
 }
 
 pub(super) struct Cx<'a> {
@@ -151,32 +169,132 @@ pub(super) fn is_service_config(ty: &syn::Type) -> bool {
     }
 }
 
+/// The names one lexical scope of the body binds (items, parameters, patterns) and which of
+/// them hold a Rocket instance built by `rocket::build()` / `rocket::custom(..)`.
+#[derive(Default)]
+pub(super) struct RegScope {
+    pub(super) bind: BindScope,
+    pub(super) rocket: BTreeSet<String>,
+}
+
+/// How a bare name is bound at a point of the body.
+pub(super) struct Binding {
+    /// Index of the innermost scope that names it.
+    pub(super) at: Option<usize>,
+    /// A scope above it may bind the name (a glob import, a pattern macro).
+    pub(super) opaque_above: bool,
+    pub(super) rocket: bool,
+}
+
 pub(super) struct RegVisitor<'a, 'r> {
     pub(super) cx: &'a Cx<'a>,
     pub(super) cfg_params: BTreeSet<String>,
     pub(super) regs: &'r mut Regs,
+    /// Lexical scopes of the body, innermost last (`route_walk.rs`).
+    pub(super) scopes: Vec<RegScope>,
+    /// Statements, expressions and arms around the code being read that carry a `#[cfg]`, and
+    /// `if cfg!(..)` branches.
+    pub(super) gate_depth: usize,
+    /// The chain being read starts at `rocket::build()` / `rocket::custom(..)` or at a local
+    /// bound to one.
+    pub(super) rocket_chain: bool,
+}
+
+pub(super) fn is_rocket_ctor(names: &[String]) -> bool {
+    ["build", "custom"]
+        .iter()
+        .any(|ctor| ends_with(names, &["rocket", ctor]) || ends_with(names, &["Rocket", ctor]))
 }
 
 impl<'a, 'r> RegVisitor<'a, 'r> {
-    fn container(&self, segs: Vec<Seg>, root: Root) -> Container {
-        Container {
-            segs,
-            root,
-            uncertain: self.cx.gated,
+    pub(super) fn binding(&self, name: &str) -> Binding {
+        let mut opaque_above = false;
+        for (index, scope) in self.scopes.iter().enumerate().rev() {
+            if scope.bind.names.contains(name) {
+                return Binding {
+                    at: Some(index),
+                    opaque_above,
+                    rocket: scope.rocket.contains(name),
+                };
+            }
+            opaque_above |= scope.bind.opaque;
+        }
+        Binding {
+            at: None,
+            opaque_above,
+            rocket: false,
         }
     }
 
+    /// Whether an expression is a Rocket instance built here: `rocket::build()`, a chain that
+    /// starts there, or a local bound to one.
+    pub(super) fn is_rocket_root(&self, expr: &Expr) -> bool {
+        let start = match unwrap_expr(expr) {
+            Expr::MethodCall(call) => flatten(call).1,
+            other => other,
+        };
+        match unwrap_expr(start) {
+            Expr::Call(call) => matches!(
+                unwrap_expr(&call.func),
+                Expr::Path(func) if is_rocket_ctor(&path_names(&func.path))
+            ),
+            Expr::Path(p) if p.path.segments.len() == 1 && p.qself.is_none() => {
+                let binding = self.binding(&raw_name(&p.path.segments[0].ident));
+                binding.rocket && !binding.opaque_above
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn container(&self, segs: Vec<Seg>, root: Root) -> Container {
+        Container {
+            segs,
+            root,
+            uncertain: self.cx.gated || self.gate_depth > 0,
+            shaky: "",
+        }
+    }
+
+    /// `web::scope(..)`, or a bare `scope(..)` that the module imports from `actix_web::web`.
+    pub(super) fn is_scope_fn(&self, names: &[String]) -> bool {
+        if ends_with(names, &["web", "scope"]) {
+            return true;
+        }
+        let [name] = names else {
+            return false;
+        };
+        let binding = self.binding(name);
+        name == "scope"
+            && binding.at.is_none()
+            && !binding.opaque_above
+            && self.regs.bare_scope.contains(self.cx.modid)
+    }
+
     fn path_ref(&self, path: &syn::Path) -> PathRef {
+        let shadowed = path.leading_colon.is_none() && path.segments.len() == 1 && {
+            let binding = self.binding(&raw_name(&path.segments[0].ident));
+            binding.at.is_some() || binding.opaque_above
+        };
         PathRef {
             at: (self.cx.rel_path.to_string(), span_lines(path).0),
             leading_colon: path.leading_colon.is_some(),
             segs: path_names(path),
             modid: self.cx.modid.clone(),
+            shadowed,
         }
     }
 
     /// The container a chain starts from, or `None` when the start is not a framework router.
-    fn start_container(&mut self, start: &Expr) -> Option<Container> {
+    pub(super) fn unknown_container(&self) -> Container {
+        self.container(Vec::new(), Root::Unknown)
+    }
+
+    /// The container of a `routes![..]` that no `mount` takes.
+    pub(super) fn unmounted_container(&self) -> Container {
+        self.container(vec![Seg::Unknown], Root::Rocket)
+    }
+
+    pub(super) fn start_container(&mut self, start: &Expr) -> Option<Container> {
         match unwrap_expr(start) {
             Expr::Call(call) => {
                 let Expr::Path(func) = unwrap_expr(&call.func) else {
@@ -187,7 +305,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
                     self.regs.seen = true;
                     return Some(self.container(Vec::new(), Root::App));
                 }
-                if ends_with(&names, &["web", "scope"]) && call.args.len() == 1 {
+                if self.is_scope_fn(&names) && call.args.len() == 1 {
                     self.regs.seen = true;
                     return Some(self.container(vec![seg_of(&call.args[0])], Root::Unknown));
                 }
@@ -195,12 +313,19 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
             }
             Expr::Path(p) if p.path.segments.len() == 1 && p.qself.is_none() => {
                 let name = raw_name(&p.path.segments[0].ident);
-                if self.cfg_params.contains(&name) {
+                let binding = self.binding(&name);
+                // The parameter list is the outermost scope: a `let`, a closure parameter or
+                // an arm that rebinds the name hides the parameter.
+                if self.cfg_params.contains(&name) && binding.at == Some(0) {
                     let root = match &self.cx.fn_key {
                         Some(key) => Root::Config(key.clone()),
                         None => Root::Unknown,
                     };
-                    return Some(self.container(Vec::new(), root));
+                    let mut container = self.container(Vec::new(), root);
+                    if binding.opaque_above {
+                        container.shaky = REBOUND;
+                    }
+                    return Some(container);
                 }
                 None
             }
@@ -208,7 +333,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
         }
     }
 
-    fn handler(&mut self, path: &syn::Path, container: &Container) {
+    pub(super) fn handler(&mut self, path: &syn::Path, container: &Container) {
         self.regs.handlers.push(HandlerReg {
             target: self.path_ref(path),
             container: container.clone(),
@@ -216,7 +341,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
     }
 
     /// The calls of one chain, applied to the container the chain starts from.
-    fn eval_calls(&mut self, calls: &[&ExprMethodCall], container: &Container) {
+    pub(super) fn eval_calls(&mut self, calls: &[&ExprMethodCall], container: &Container) {
         for call in calls {
             let method = raw_name(&call.method);
             match (method.as_str(), call.args.len()) {
@@ -264,6 +389,12 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
                     Err(_) => self.regs.opaque = true,
                 }
             }
+            Expr::Tuple(tuple) => {
+                // `.service((a, b))`: `HttpServiceFactory` is implemented for tuples.
+                for elem in &tuple.elems {
+                    self.service_arg(elem, container);
+                }
+            }
             Expr::MethodCall(call) => {
                 let (calls, start) = flatten(call);
                 self.nested(&calls, start, container);
@@ -273,7 +404,7 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
                     Expr::Path(p) => path_names(&p.path),
                     _ => Vec::new(),
                 };
-                if ends_with(&names, &["web", "scope"]) && call.args.len() == 1 {
+                if self.is_scope_fn(&names) && call.args.len() == 1 {
                     self.nested(&[], unwrap_expr(arg), container);
                 } else if ends_with(&names, &["web", "resource"]) {
                     // `web::resource(..)` registers handlers built without attributes.
@@ -301,13 +432,14 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
         if let Expr::Call(call) = unwrap_expr(start) {
             if let Expr::Path(func) = unwrap_expr(&call.func) {
                 let names = path_names(&func.path);
-                if ends_with(&names, &["web", "scope"]) && call.args.len() == 1 {
+                if self.is_scope_fn(&names) && call.args.len() == 1 {
                     let mut segs = parent.segs.clone();
                     segs.push(seg_of(&call.args[0]));
                     let inner = Container {
                         segs,
                         root: parent.root.clone(),
                         uncertain: parent.uncertain,
+                        shaky: parent.shaky,
                     };
                     self.eval_calls(calls, &inner);
                     return;
@@ -333,7 +465,10 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
 
     /// Rocket `.mount(base, routes![..])`.
     fn mount<'ast>(&mut self, base: &'ast Expr, routes: &'ast Expr) {
-        let container = self.container(vec![seg_of(base)], Root::Rocket);
+        let mut container = self.container(vec![seg_of(base)], Root::Rocket);
+        if !self.rocket_chain {
+            container.shaky = UNROOTED;
+        }
         match unwrap_expr(routes) {
             Expr::Macro(m)
                 if m.mac
@@ -361,78 +496,6 @@ impl<'a, 'r> RegVisitor<'a, 'r> {
             }
         }
     }
-}
-
-impl<'a, 'r, 'ast> Visit<'ast> for RegVisitor<'a, 'r> {
-    fn visit_item(&mut self, _item: &'ast Item) {}
-
-    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
-        if let Expr::Path(func) = unwrap_expr(&call.func) {
-            let names = path_names(&func.path);
-            if ends_with(&names, &["HttpServer", "new"])
-                || ends_with(&names, &["rocket", "build"])
-                || ends_with(&names, &["rocket", "ignite"])
-            {
-                self.regs.seen = true;
-            }
-        }
-        syn::visit::visit_expr_call(self, call);
-    }
-
-    fn visit_expr_method_call(&mut self, call: &'ast ExprMethodCall) {
-        let (calls, start) = flatten(call);
-        let has_mount = calls
-            .iter()
-            .any(|c| c.args.len() == 2 && c.method == "mount");
-        let container = self.start_container(start);
-        if container.is_none() && !has_mount {
-            syn::visit::visit_expr_method_call(self, call);
-            return;
-        }
-        let container = container.unwrap_or_else(|| self.container(Vec::new(), Root::Unknown));
-        self.eval_calls(&calls, &container);
-        self.visit_expr(start);
-    }
-
-    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        // A `routes![..]` that is not the argument of a `mount(..)`: mounted somewhere unreadable.
-        if mac
-            .path
-            .segments
-            .last()
-            .is_some_and(|segment| segment.ident == "routes")
-        {
-            self.regs.seen = true;
-            let container = self.container(vec![Seg::Unknown], Root::Rocket);
-            if let Ok(paths) =
-                mac.parse_body_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
-            {
-                for path in &paths {
-                    self.handler(path, &container);
-                }
-            }
-        }
-    }
-}
-
-pub(super) fn scan_fn(regs: &mut Regs, cx: &Cx, sig: &syn::Signature, block: &syn::Block) {
-    let mut cfg_params = BTreeSet::new();
-    for input in &sig.inputs {
-        if let syn::FnArg::Typed(typed) = input {
-            if let syn::Pat::Ident(ident) = &*typed.pat {
-                if is_service_config(&typed.ty) {
-                    cfg_params.insert(raw_name(&ident.ident));
-                    regs.seen = true;
-                }
-            }
-        }
-    }
-    let mut visitor = RegVisitor {
-        cx,
-        cfg_params,
-        regs,
-    };
-    visitor.visit_block(block);
 }
 
 pub(super) fn scan_items(

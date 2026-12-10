@@ -1,10 +1,12 @@
 //! Route emission: resolves the registered handlers through the module tree, joins the prefixes
 //! by the framework's rule and records the `ROUTES_TO` edges (see `routes.rs`).
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
+use super::aliases::AliasBinding;
 use super::modtree::ModId;
 use super::resolve::{Prefix, Scope};
 use super::route_scan::{scan_items, ConfigUse, Container, Regs, Root, Seg};
@@ -39,12 +41,15 @@ fn resolve_fn(
     }
     if segs.len() == 1 && !leading_colon {
         if let Some(list) = tables.mod_fns.get(&(from.clone(), name.clone())) {
+            let rebound = matches!(tables.tree.alias_binding(from, name), AliasBinding::Inexact);
             return match list.as_slice() {
-                [only] => Some(only.clone()),
+                [only] if !rebound => Some(only.clone()),
                 _ => None,
             };
         }
-        let entry = tables.tree.alias(from, name)?;
+        let AliasBinding::Exact(entry) = tables.tree.alias_binding(from, name) else {
+            return None;
+        };
         return resolve_fn(
             tables,
             scope,
@@ -84,6 +89,7 @@ fn rocket_join(base: &str, path: &str) -> String {
     format!("/{}", joined.join("/"))
 }
 
+#[derive(Clone)]
 struct Prefixed {
     /// Concatenated Actix prefix, or the Rocket base (a single literal).
     text: String,
@@ -91,73 +97,98 @@ struct Prefixed {
     /// framework serves. When it is not, the path would be a partial one and no route is
     /// emitted for the registration.
     readable: bool,
-    /// Readable, and the registration holds in every build configuration.
-    certain: bool,
+    /// Why a readable route is not proven (empty when the registration holds in every build
+    /// configuration and the chain is known to be the framework's router).
+    doubt: &'static str,
 }
 
-/// Every full prefix a container is mounted under (one per place a `configure` function is
-/// applied); `readable` when each part of it is a literal read from the request.
-fn expand(
-    container: &Container,
-    (users, configs, exported): (
-        &BTreeMap<NodeKey, Vec<usize>>,
-        &[ConfigUse],
-        &BTreeSet<NodeKey>,
-    ),
-    depth: usize,
-) -> Vec<Prefixed> {
-    let mut text = String::new();
-    let mut readable = true;
-    for seg in &container.segs {
-        match seg {
-            Seg::Lit(s) if container.root == Root::Rocket => text.push_str(s),
-            Seg::Lit(s) => text.push_str(&insert_slash(s)),
-            Seg::Unknown => readable = false,
+/// The places that apply `configure` functions, with the expansions already computed: one
+/// per (fn, depth), so a deep or wide chain of `configure` calls is walked once per fn.
+struct Applied<'a> {
+    users: &'a BTreeMap<NodeKey, Vec<usize>>,
+    configs: &'a [ConfigUse],
+    exported: &'a BTreeSet<NodeKey>,
+    memo: RefCell<BTreeMap<(NodeKey, usize), Vec<Prefixed>>>,
+}
+
+impl Applied<'_> {
+    /// Every full prefix a `configure` fn is applied under (one per place), outermost first.
+    fn of_fn(&self, key: &NodeKey, depth: usize) -> Vec<Prefixed> {
+        if let Some(done) = self.memo.borrow().get(&(key.clone(), depth)) {
+            return done.clone();
         }
+        let mut out = Vec::new();
+        for &index in self.users.get(key).map(Vec::as_slice).unwrap_or_default() {
+            if out.len() >= MAX_ROUTES_PER_HANDLER {
+                break;
+            }
+            for outer in self.expand(&self.configs[index].container, depth + 1) {
+                if out.len() >= MAX_ROUTES_PER_HANDLER {
+                    break;
+                }
+                out.push(outer);
+            }
+        }
+        self.memo
+            .borrow_mut()
+            .insert((key.clone(), depth), out.clone());
+        out
     }
-    let certain = readable && !container.uncertain;
-    match &container.root {
-        Root::App | Root::Rocket => vec![Prefixed {
-            text,
-            readable,
-            certain,
-        }],
-        Root::Unknown => vec![Prefixed {
-            text,
-            readable: false,
-            certain: false,
-        }],
-        Root::Config(key) => {
-            let applied = users.get(key).map(Vec::as_slice).unwrap_or_default();
-            if applied.is_empty() && !exported.contains(key) {
-                // Private and applied nowhere in the request: the framework never runs it.
-                return Vec::new();
+
+    /// Every full prefix a container is mounted under (one per place a `configure` function is
+    /// applied); `readable` when each part of it is a literal read from the request.
+    fn expand(&self, container: &Container, depth: usize) -> Vec<Prefixed> {
+        let mut text = String::new();
+        let mut readable = true;
+        for seg in &container.segs {
+            match seg {
+                Seg::Lit(s) if container.root == Root::Rocket => text.push_str(s),
+                Seg::Lit(s) => text.push_str(&insert_slash(s)),
+                Seg::Unknown => readable = false,
             }
-            if applied.is_empty() || depth >= MAX_CONFIG_DEPTH {
-                return vec![Prefixed {
-                    text,
-                    readable: false,
-                    certain: false,
-                }];
-            }
-            let mut out = Vec::new();
-            for &index in applied {
-                for outer in expand(
-                    &configs[index].container,
-                    (users, configs, exported),
-                    depth + 1,
-                ) {
-                    if out.len() >= MAX_ROUTES_PER_HANDLER {
-                        break;
-                    }
-                    out.push(Prefixed {
+        }
+        let doubt = if container.uncertain {
+            NOT_CERTAIN
+        } else {
+            container.shaky
+        };
+        match &container.root {
+            Root::App | Root::Rocket => vec![Prefixed {
+                text,
+                readable,
+                doubt,
+            }],
+            Root::Unknown => vec![Prefixed {
+                text,
+                readable: false,
+                doubt,
+            }],
+            Root::Config(key) => {
+                let applied = self.users.get(key).is_some_and(|users| !users.is_empty());
+                if !applied && !self.exported.contains(key) {
+                    // Private and applied nowhere in the request: the framework never runs it.
+                    return Vec::new();
+                }
+                if !applied || depth >= MAX_CONFIG_DEPTH {
+                    return vec![Prefixed {
+                        text,
+                        readable: false,
+                        doubt,
+                    }];
+                }
+                self.of_fn(key, depth)
+                    .into_iter()
+                    .map(|outer| Prefixed {
                         text: format!("{}{text}", outer.text),
                         readable: outer.readable && readable,
-                        certain: outer.certain && certain,
-                    });
-                }
+                        doubt: if outer.doubt.is_empty() {
+                            doubt
+                        } else {
+                            outer.doubt
+                        },
+                    })
+                    .collect()
             }
-            out
         }
     }
 }
@@ -232,6 +263,13 @@ pub(super) fn emit_routes(tables: &mut Tables, files: &[FileEntry], trees: &[Opt
         return;
     }
     let mut regs = Regs::default();
+    for modid in tables.tree.uses.keys() {
+        if let AliasBinding::Exact(entry) = tables.tree.alias_binding(modid, "scope") {
+            if entry.path == ["actix_web", "web", "scope"] && !entry.leading_colon {
+                regs.bare_scope.insert(modid.clone());
+            }
+        }
+    }
     for (index, entry) in files.iter().enumerate() {
         let (Some(tree), Some(modid)) = (&trees[index], tables.tree.file_mod.get(&entry.path))
         else {
@@ -267,14 +305,21 @@ pub(super) fn emit_routes(tables: &mut Tables, files: &[FileEntry], trees: &[Opt
         let scope = Scope::new(&tables.tree, &tables.mod_types);
         for (index, reg) in regs.handlers.iter().enumerate() {
             let target = &reg.target;
-            match resolve_fn(
-                tables,
-                &scope,
-                &target.modid,
-                target.leading_colon,
-                &target.segs,
-                0,
-            ) {
+            // A bare name that a block, a pattern or a parameter binds or may bind is matched
+            // by name only.
+            let proven = if target.shadowed {
+                None
+            } else {
+                resolve_fn(
+                    tables,
+                    &scope,
+                    &target.modid,
+                    target.leading_colon,
+                    &target.segs,
+                    0,
+                )
+            };
+            match proven {
                 Some(key) => {
                     // Proven: a fn without route attributes is simply not a route handler.
                     if let Some(&decl) = by_key.get(&key) {
@@ -291,24 +336,43 @@ pub(super) fn emit_routes(tables: &mut Tables, files: &[FileEntry], trees: &[Opt
         }
         for (index, config) in regs.configs.iter().enumerate() {
             let target = &config.target;
-            match resolve_fn(
-                tables,
-                &scope,
-                &target.modid,
-                target.leading_colon,
-                &target.segs,
-                0,
-            ) {
+            let proven = if target.shadowed {
+                None
+            } else {
+                resolve_fn(
+                    tables,
+                    &scope,
+                    &target.modid,
+                    target.leading_colon,
+                    &target.segs,
+                    0,
+                )
+            };
+            match proven {
                 Some(key) => users.entry(key).or_default().push(index),
                 None => regs.opaque = true,
             }
         }
     }
 
+    let applied = Applied {
+        users: &users,
+        configs: &regs.configs,
+        exported: &regs.exported,
+        memo: RefCell::new(BTreeMap::new()),
+    };
     for (index, decl) in decls.iter().enumerate() {
         if decl.gated {
             tables.warn(format!(
                 "RUST_ROUTE_CFG_GATED: {} handler '{}' exists only in some build configurations; no route is claimed",
+                decl.rel_path,
+                clip(&decl.key.qualified)
+            ));
+            continue;
+        }
+        if decl.bad_scope {
+            tables.warn(format!(
+                "RUST_ROUTE_PREFIX_UNREADABLE: {} handler '{}' sits in a module whose `#[scope]` attribute is not one string literal without a trailing slash; no route is claimed for it",
                 decl.rel_path,
                 clip(&decl.key.qualified)
             ));
@@ -344,7 +408,7 @@ pub(super) fn emit_routes(tables: &mut Tables, files: &[FileEntry], trees: &[Opt
         for &(reg_index, exact) in registered {
             let reg = &regs.handlers[reg_index];
             let rocket = reg.container.root == Root::Rocket;
-            for prefix in expand(&reg.container, (&users, &regs.configs, &regs.exported), 0) {
+            for prefix in applied.expand(&reg.container, 0) {
                 for (n, attr) in decl.routes.iter().enumerate() {
                     let (path, base_ok) = if rocket {
                         (
@@ -362,10 +426,8 @@ pub(super) fn emit_routes(tables: &mut Tables, files: &[FileEntry], trees: &[Opt
                         "the handler path in the registration is matched by name only"
                     } else if decl.owner == RouteOwner::Method {
                         "the handler is a method"
-                    } else if !prefix.certain {
-                        NOT_CERTAIN
                     } else {
-                        ""
+                        prefix.doubt
                     };
                     let certain = reason.is_empty();
                     let entry = found.entry((n, path)).or_insert(Found {

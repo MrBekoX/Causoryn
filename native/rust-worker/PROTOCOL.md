@@ -273,9 +273,13 @@ parameters of the fn (patterns included) and of closures, `let` bindings (visibl
 statement, not in their own initializer), the bindings of `if let`, `while let`, `for`, `match`
 arms (including guards) and `let ... else`, and the items of a block (`fn`, `const`, `static`,
 block-level `use`; visible in the whole block, also before their declaration) hide the module
-function of the same name. A block that holds a glob `use` or a macro the worker cannot read may
-bind any name: every bare call in it is not `verified`. A binding that ended with its block does
-not hide the function after the block.
+function of the same name. A block that holds a glob `use` or a pattern macro the worker cannot
+read may bind any name: every bare call in it is not `verified`. A binding that ended with its
+block does not hide the function after the block. Statement macros that expand into items (a
+macro call in a block that defines a `fn`) are not modelled: the worker does not expand macros,
+so a name such a macro binds is not known (`unsupportedConstructs`: `macro-defined-items`). The
+route scan (see "Route detection") applies the same scopes to the handler and `configure` names
+of a registration.
 
 **Build configuration.** The graph is a view of the code in every configuration. A fact keeps its
 resolution when it holds in every configuration in which its source exists (`cfgs.rs`). Let `G(x)`
@@ -298,6 +302,22 @@ that a declaration pair `#[cfg(P)]` / `#[cfg(not(P))]` of one name is exhaustive
 stays `verified`). The worker reads no `Cargo.toml`, so a cargo feature is a gate like any other
 predicate.
 
+Competing declarations. A name that several items or `use` items declare under different gates is
+bound to none of them in particular:
+
+- A `use` leaf whose gates are not all held wherever its module exists (`#[cfg(a)] use x::T;`
+  next to `#[cfg(not(a))] use y::T;`) and a name bound by more than one `use` entry (the same
+  alias twice) are inexact: a path, trait, type, handler or called name that goes through the
+  alias is not resolved to either declaration (never `verified`; a handler falls back to the
+  by-name match). A single ungated `use` stays exact.
+- A gated `use` leaf that binds the called name counts, for a bare call, as a competing
+  declaration of that name next to a `fn` of the same module (`#[cfg(not(test))] use hw::read;`
+  with `#[cfg(test)] fn read() {}`): the call is `heuristic`.
+- A caller declared under competing alternatives (`#[cfg(a)] fn go()` and `#[cfg(not(a))] fn go()`)
+  has one node. A call it makes keeps its resolution when its target exists wherever the
+  alternatives' common gates hold, and only when every alternative makes that call; a call made by
+  some alternatives only is `heuristic` with the gate stated.
+
 **Route detection (L3):** an attribute whose last path segment is `get`, `post`, `put`, `delete`,
 `patch`, `head`, `options`, `connect` or `trace` (case-insensitive; `actix_web::get` works too)
 with a string-literal path, or `#[route("…", method = …)]` / `method(…)` (axum / actix / rocket
@@ -306,18 +326,30 @@ passes it on, under the path the registration builds, so the worker reads the re
 the request (`route_scan.rs`, `route_emit.rs`):
 
 - Actix-Web: `App::new().service(h)`, `web::scope("/p")` (nested, also in `configure(f)` where
-  `f(cfg: &mut web::ServiceConfig)` is a function of the request); the path is
+  `f(cfg: &mut web::ServiceConfig)` is a function of the request; a bare `scope("/p")` only when
+  the module imports `actix_web::web::scope`; `.service((a, b, ..))` registers each member of
+  the tuple); the path is
   `scope prefix(es) + handler path`, each part given a leading `/` (`scope("api")` is `/api`,
   `scope("/")` and `get("/p")` give `//p`). A handler registered under two scopes serves two
-  routes.
+  routes. A route attribute of a fn that stands directly in an inline module carrying
+  `#[actix_web::scope("/p")]` (or `#[scope("/p")]`) has the module prefix put before its path by
+  plain concatenation, as the macro does (`scope("/api")` with `get("users")` is `/apiusers`);
+  nested modules do not inherit it. A scope argument the macro rejects (a trailing `/`, a
+  non-literal) gives no route and a `RUST_ROUTE_PREFIX_UNREADABLE` warning.
 - Rocket: `rocket::build().mount("/base", routes![h, ...])`; the path is the base joined with the
   route path, empty segments dropped (`/api/` + `/p` is `/api/p`), the query part (`?<a>&<b>`)
   removed. A handler mounted under two bases serves two routes.
 - `verified`: the handler resolves exactly (module tree) to a registration whose every prefix is
-  a string literal and whose chain ends at `App::new()` / `rocket::build()` (or at a `configure`
-  function applied to such a chain). The `route-attribute` evidence is the attribute.
+  a string literal and whose chain ends at `App::new()` / `rocket::build()` / `rocket::custom(..)`
+  (or at a `configure` function applied to such a chain). A Rocket `mount` whose receiver is a
+  parameter, a call result or any other value not built from `rocket::build()` / `rocket::custom(..)`
+  in the same function (a `let` that holds such a chain counts) is `heuristic`: the value may have
+  been mounted elsewhere or by a caller the worker does not follow. A name that a block-level
+  `use`, a nested `fn` or a local item hides is not read as the module item: the handler is
+  matched by name only (`heuristic`) and a `configure` function so hidden is opaque. The `route-attribute` evidence is the attribute.
 - `heuristic` + `ambiguity`: the registration sits in code that exists only in some build
-  configurations, the handler path in the registration matched by name only, the handler is a
+  configurations (a gated item, or a statement, block, `match` arm or `if` branch under
+  `#[cfg(..)]` or an `if cfg!(..)` condition), the handler path in the registration matched by name only, the handler is a
   method, or the request holds no registration of the framework at all (a library crate whose
   handlers an application mounts) or one the worker cannot read (a router returned by a call, a
   closure given to `configure`). The path of such a route is the attribute's own.
@@ -332,6 +364,36 @@ the request (`route_scan.rs`, `route_emit.rs`):
   configurations (`RUST_ROUTE_CFG_GATED`, e.g. `#[cfg(feature = "x")]`). A handler with other
   readable registrations keeps those routes.
 
+### Cyclomatic complexity (`attributes.cyclomatic`)
+
+Every Function, Method and Test node whose declaration has a body carries `attributes.cyclomatic`:
+a JSON integer `1 + D` in `1..100000`, where `D` is the number of decision points inside that
+node's own body. A trait method without a default body carries **no** key — never `0`. The value is
+a pure function of the source text (same file, same value on every platform). It is counted inside
+the existing call-extraction walk (`CallVisitor`): no second walk, no second parse, and no recursion
+beyond the existing one, so the nesting guard of `nesting.rs` still bounds the stack.
+
+| Construct | Counts |
+|---|---|
+| `if` (each one; an `else if` is a nested `if`, an `if let` is an `if`, a plain `else` adds nothing) | +1 |
+| `let PAT = EXPR else { .. }` | +1 |
+| `while` (including `while let`), `loop`, `for` | +1 each |
+| each `match` arm except an arm whose pattern is exactly `_` (an or-pattern `A \| B` is one arm; an identifier catch-all such as `other =>` is an ordinary arm) | +1 |
+| an arm guard (`pat if cond =>`) | +1 more |
+| `&&`, `\|\|` | +1 per operator |
+
+Not counted: `?`, `break` / `continue` / `return`, plain `else`.
+
+Nested bodies: closures and `async` blocks are not nodes, so their decision points count toward the
+enclosing node. Nested `fn` / `impl` / `trait` / `mod` items inside a body are neither nodes nor walked
+(`nested-fn-items`), so their decision points are counted nowhere. Only the `assert*!` macros are parsed
+by the walk (their decision points count); every other macro body is opaque and counts nothing. A node
+that several bodies share (one method name in two impl blocks) is one node with a widened `span`; its
+value is `1 + D1 + D2`.
+
+Bounds: one linear pass per body (bodies never overlap); a larger value is capped at `100000` with no
+diagnostic and no extra error code.
+
 ### Graph facts: Test / TESTS, IMPLEMENTS / INHERITS, IMPORTS
 
 All three mirror the TypeScript adapter conventions (CD2): same node kinds, edge direction,
@@ -339,7 +401,9 @@ resolution labels and evidence spans.
 
 **Module tree.** The worker receives only `.rs` files, so crate roots follow Cargo's layout:
 `src/lib.rs`, `src/main.rs` (or at the workspace top), `src/bin/*.rs`,
-`tests|examples|benches/*.rs` (no `src` ancestor); a `lib.rs` / `main.rs` anywhere else is a root
+`tests|examples|benches/*.rs` and `tests|examples|benches/<dir>/main.rs` (no `src` ancestor); a
+`main.rs` / `lib.rs` deeper under those directories (`tests/ui/pass/main.rs`) is a root of a
+fixture, not a Cargo target; a `lib.rs` / `main.rs` anywhere else is a root
 only when no root reaches it through `mod` (a module file named `main.rs` keeps its crate). From
 each root the tree follows `mod x;` (`x.rs` or `x/mod.rs`; children of a non-mod-rs file live in
 `<stem>/`; Rust Reference "Modules"). `#[path = "…"]` is honoured only when the normalized path
@@ -363,7 +427,8 @@ reason: the fn or a module around it carries a configuration gate (`#[cfg(window
 `#[cfg(feature = "slow")]`, `#![cfg(unix)]`; `cfg(test)` alone is not one), its file is an
 orphan (no `mod` declaration and no Cargo target layout reaches it: a file under `src/` that
 nothing declares, `tests/sub/helper.rs` next to a `tests/sub/main.rs`), its crate root is an
-`examples/` or `benches/` target (`cargo test` builds examples and does not run them), or a
+`examples/` or `benches/` target, or a `main.rs` / `lib.rs` more than one directory below
+`tests/`, `examples/` or `benches/` (a fixture crate, not a Cargo target) (`cargo test` builds examples and does not run them), or a
 plain `#[test]` takes arguments (rustc rejects it). A `Cargo.toml` is not read: `test = false`,
 `harness = false`, `autotests = false`, `[[test]] path = ...` and the features of a run are
 runner settings the worker does not see, and a module declared by a macro (`automod::dir!`) is

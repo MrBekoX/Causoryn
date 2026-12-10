@@ -50,6 +50,8 @@
 //!   `CallVisitor` walk (no second walk); a trait method without a default body has no key.
 //! - Determinism: BTreeMap/BTreeSet, canonical ordering, no clock reads.
 
+mod aliases;
+mod altcalls;
 mod call_bodies;
 mod call_paths;
 mod call_scopes;
@@ -65,6 +67,7 @@ mod nesting;
 mod resolve;
 mod route_emit;
 mod route_scan;
+mod route_walk;
 mod routes;
 mod tables;
 mod testfns;
@@ -72,6 +75,8 @@ mod uses;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cfg_routes;
 #[cfg(test)]
 mod tests_complexity;
 #[cfg(test)]
@@ -101,6 +106,7 @@ use crate::sha256::sha256_hex;
 pub use tables::{Diagnostic, FileEntry};
 
 use declarations::{process_items, ItemCtx, Phase};
+use routes::ScopePrefix;
 use tables::{
     insert_node, module_path_of, node_ref_value, NodeKey, Reach, Tables, RESPONSE_SOFT_BYTES,
     UNSUPPORTED_CONSTRUCTS,
@@ -159,6 +165,7 @@ fn run_phase(
             source_hash: &source_hash,
             depth: 0,
             gates,
+            scope_prefix: ScopePrefix::None,
         };
         process_items(tables, &ctx, &tree.items, phase);
     }
@@ -249,8 +256,12 @@ fn analyze_with(id: &Value, files: &[FileEntry], max_nodes: usize, fact_budget: 
         }
     }
 
-    // Pass 3: calls inside function/method bodies (after all tables are populated).
-    for (idx, entry) in files.iter().enumerate() {
+    // Pass 3: calls inside function/method bodies (after all tables are populated). The first
+    // pass only notes what the declarations of one caller have in common (`altcalls.rs`).
+    for (scan, (idx, entry)) in [true, false]
+        .into_iter()
+        .flat_map(|scan| files.iter().enumerate().map(move |item| (scan, item)))
+    {
         let Some(tree) = &parsed_trees[idx] else {
             continue;
         };
@@ -266,8 +277,9 @@ fn analyze_with(id: &Value, files: &[FileEntry], max_nodes: usize, fact_budget: 
             source_hash: &source_hash,
             depth: 0,
             gates,
+            scope_prefix: ScopePrefix::None,
         };
-        call_bodies::process_bodies(&mut tables, &ctx, &tree.items);
+        call_bodies::process_bodies(&mut tables, &ctx, &tree.items, scan);
     }
 
     // Pass 3b: ROUTES_TO from the route attributes and the registrations of the request

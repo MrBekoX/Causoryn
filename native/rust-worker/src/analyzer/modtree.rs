@@ -41,7 +41,8 @@ impl ModId {
     /// Whether `cargo test` runs the `#[test]` fns of this crate: not an orphan tree (a file
     /// no `mod` declaration and no target layout reaches is not compiled) and not an
     /// `examples/` or `benches/` target (Cargo builds examples, and only runs benches with
-    /// `--benches`; both have `test = false` by default).
+    /// `--benches`; both have `test = false` by default), and not a root deeper than the
+    /// layout Cargo discovers.
     pub(super) fn runs_tests(&self) -> bool {
         if self.is_orphan() {
             return false;
@@ -52,7 +53,15 @@ impl ModId {
         let dir_is = |back: usize| n > back && matches!(segs[n - 1 - back], "examples" | "benches");
         let direct = n >= 2 && outside_src && dir_is(1);
         let nested = segs[n - 1] == "main.rs" && n >= 3 && outside_src && dir_is(2);
-        !(direct || nested)
+        // A root two or more directories below a target directory (`tests/ui/pass/main.rs`, a
+        // fixture crate's `tests/fixtures/x/src/lib.rs`) is no auto-discovered target: only
+        // `tests/*.rs` and `tests/*/main.rs` are (Cargo Book, "Target auto-discovery").
+        let deep = (0..n - 1)
+            .find(|&k| {
+                matches!(segs[k], "tests" | "examples" | "benches") && !segs[..k].contains(&"src")
+            })
+            .is_some_and(|k| n - 2 - k >= 2);
+        !(direct || nested || deep)
     }
 
     pub(super) fn child(&self, name: &str) -> ModId {
@@ -111,6 +120,11 @@ pub(super) struct ModuleTree {
     pub(super) uses: BTreeMap<ModId, Vec<UseEntry>>,
     /// Module -> alias name -> index into `uses` (first binding wins); built once.
     pub(super) alias_index: BTreeMap<ModId, BTreeMap<String, usize>>,
+    /// Module -> aliases bound by more than one `use` entry (`aliases.rs`).
+    pub(super) rebound: BTreeMap<ModId, BTreeSet<String>>,
+    /// `(file, symbol module, name)` of every `use` leaf that binds a name under a gate its
+    /// module does not carry (a competing declaration of the name for call resolution).
+    pub(super) gated_use_names: BTreeSet<(String, String, String)>,
     /// Module -> indices of glob entries in `uses`; built once.
     pub(super) glob_index: BTreeMap<ModId, Vec<usize>>,
     pub(super) names: BTreeMap<ModId, BTreeSet<String>>,
@@ -183,23 +197,6 @@ pub(super) fn build(files: &[FileEntry], trees: &[Option<syn::File>]) -> ModuleT
 }
 
 impl ModuleTree {
-    /// Indexes `use` entries so alias lookups do not scan every entry of a module.
-    fn index_uses(&mut self) {
-        for (module, entries) in &self.uses {
-            let aliases = self.alias_index.entry(module.clone()).or_default();
-            let globs = self.glob_index.entry(module.clone()).or_default();
-            for (index, entry) in entries.iter().enumerate() {
-                if entry.glob {
-                    globs.push(index);
-                } else if let Some(alias) = &entry.alias {
-                    if !entry.path.is_empty() {
-                        aliases.entry(alias.clone()).or_insert(index);
-                    }
-                }
-            }
-        }
-    }
-
     /// Whether `module` declares an item (or inline/file module) called `name`.
     pub(super) fn declares(&self, module: &ModId, name: &str) -> bool {
         self.names
@@ -224,23 +221,6 @@ impl ModuleTree {
 
     pub(super) fn is_gated(&self, module: &ModId) -> bool {
         self.gates.contains_key(module)
-    }
-
-    pub(super) fn alias(&self, module: &ModId, name: &str) -> Option<&UseEntry> {
-        let index = *self.alias_index.get(module)?.get(name)?;
-        self.uses.get(module)?.get(index)
-    }
-
-    /// The first `limit` glob imports of `module` (in source order) and how many it has in all.
-    /// Only the returned entries are visited, so a module with thousands of globs costs `limit`
-    /// per call, not its glob count.
-    pub(super) fn globs(&self, module: &ModId, limit: usize) -> (Vec<&UseEntry>, usize) {
-        let (Some(indices), Some(entries)) = (self.glob_index.get(module), self.uses.get(module))
-        else {
-            return (Vec::new(), 0);
-        };
-        let first = indices.iter().take(limit).map(|&i| &entries[i]).collect();
-        (first, indices.len())
     }
 }
 
@@ -328,6 +308,17 @@ impl<'a> Walker<'a> {
                     if !gates.is_empty() {
                         for leaf in &mut leaves {
                             leaf.gates = gates.clone();
+                        }
+                    }
+                    for leaf in &leaves {
+                        if let (Some(alias), false) =
+                            (&leaf.alias, leaf.gates.is_subset(&ctx.gates))
+                        {
+                            self.tree.gated_use_names.insert((
+                                ctx.file.to_string(),
+                                ctx.sym_module.clone(),
+                                alias.clone(),
+                            ));
                         }
                     }
                     self.file_uses += leaves.len();

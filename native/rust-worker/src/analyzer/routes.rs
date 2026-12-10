@@ -51,6 +51,8 @@ pub(super) struct RouteDecl {
     pub(super) owner: RouteOwner,
     /// The fn, its module or its file exists only in some build configurations.
     pub(super) gated: bool,
+    /// The module carries a `#[scope]` attribute the macro rejects.
+    pub(super) bad_scope: bool,
     pub(super) rel_path: String,
     pub(super) routes: Vec<RouteAttr>,
 }
@@ -141,6 +143,40 @@ fn parse_route_attr(attr: &Attribute) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The `#[scope("/prefix")]` attribute of actix-web-codegen on an inline module: every route
+/// attribute of a fn directly in the module gets the prefix by plain string concatenation
+/// (`format!("{prefix}{path}")`, no slash is inserted; actix-web-codegen 4.6.0 `scope.rs`).
+#[derive(Clone, PartialEq, Eq, Default)]
+pub(super) enum ScopePrefix {
+    #[default]
+    None,
+    Lit(String),
+    /// A `scope` attribute the macro rejects (not one string literal, a trailing slash) or
+    /// several of them: the framework serves nothing readable for the module.
+    Bad,
+}
+
+pub(super) fn scope_prefix_of(attrs: &[Attribute]) -> ScopePrefix {
+    let mut found = ScopePrefix::None;
+    for attr in attrs {
+        if !attr
+            .path()
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "scope")
+        {
+            continue;
+        }
+        found = match (found, attr.parse_args::<syn::LitStr>()) {
+            (ScopePrefix::None, Ok(lit)) if !lit.value().ends_with('/') => {
+                ScopePrefix::Lit(lit.value())
+            }
+            _ => ScopePrefix::Bad,
+        };
+    }
+    found
+}
+
 /// Records the route attributes of a fn for `emit_routes`.
 pub(super) fn collect_route_decl(
     tables: &mut Tables,
@@ -150,8 +186,16 @@ pub(super) fn collect_route_decl(
     owner: RouteOwner,
 ) {
     let mut routes = Vec::new();
+    let scope = match owner {
+        RouteOwner::FreeFn => &ctx.scope_prefix,
+        RouteOwner::Method => &ScopePrefix::None,
+    };
     for attr in attrs {
         for (method, path) in parse_route_attr(attr) {
+            let path = match scope {
+                ScopePrefix::Lit(prefix) => format!("{prefix}{path}"),
+                _ => path,
+            };
             routes.push(RouteAttr {
                 method,
                 path,
@@ -166,6 +210,7 @@ pub(super) fn collect_route_decl(
         key: key.clone(),
         owner,
         gated: !ctx.with(attrs).is_empty(),
+        bad_scope: *scope == ScopePrefix::Bad,
         rel_path: ctx.rel_path.to_string(),
         routes,
     });

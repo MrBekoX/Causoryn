@@ -3,7 +3,7 @@
 use serde_json::json;
 
 use super::calls::CallVisitor;
-use super::cfgs::alternatives_exhaust;
+use super::cfgs::{alternatives_exhaust, Gates};
 use super::tables::NodeKey;
 
 impl CallVisitor<'_> {
@@ -43,8 +43,15 @@ impl CallVisitor<'_> {
                 // Competing declarations of the name (one per configuration) are verified only
                 // when they are exhaustive; a single declaration is judged by its gates against
                 // the caller's (`emit_gated_call_edge`).
-                let competing = decls.len() > 1;
-                let exhaustive = decls.iter().any(Vec::is_empty) || alternatives_exhaust(&decls);
+                // A `use` that binds the name under a gate of its own competes with the fn too.
+                let gated_use = self.tables.tree.gated_use_names.contains(&(
+                    self.rel_path.to_string(),
+                    self.module.to_string(),
+                    name.clone(),
+                ));
+                let competing = decls.len() > 1 || gated_use;
+                let exhaustive =
+                    !gated_use && (decls.iter().any(Vec::is_empty) || alternatives_exhaust(&decls));
                 if competing && !exhaustive {
                     let reason = "the callee is declared only in some build configurations (competing cfg-gated declarations of the name, with no `not(..)` alternative)";
                     let rationale = format!(
@@ -67,6 +74,16 @@ impl CallVisitor<'_> {
                     "CALLS: direct call '{name}' resolved to '{t}', defined in the same module (verified; syn AST, no semantic resolver).",
                     t = target.qualified
                 );
+                // Made by some declarations of a caller declared under competing build
+                // configurations only: the call exists in their configurations only.
+                let alternative = self
+                    .alt_common
+                    .as_ref()
+                    .is_some_and(|common| !common.contains(name));
+                if alternative {
+                    self.fact_gates
+                        .push(Gates::from([super::altcalls::DECLARATION_GATE.to_string()]));
+                }
                 self.emit_gated_call_edge(
                     (target, competing),
                     "verified",
@@ -74,6 +91,9 @@ impl CallVisitor<'_> {
                     rationale,
                     None,
                 );
+                if alternative {
+                    self.fact_gates.pop();
+                }
                 return;
             }
             // 2) Single match in another file -> heuristic (no import evidence).

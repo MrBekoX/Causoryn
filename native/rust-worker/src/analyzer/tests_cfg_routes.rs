@@ -1,0 +1,287 @@
+//! Unit tests of `#[scope]` modules, registrations behind
+//! statement-level gates, names bound by cfg-alternative `use` items, callers declared under
+//! competing alternatives, block-level `use` in registrations, `configure` expansion cost, a bare
+//! `scope(..)`, tuple services and deep test roots.
+
+use serde_json::{json, Value};
+
+use super::{analyze, FileEntry};
+
+fn run(files: &[(&str, &str)]) -> Value {
+    let files: Vec<FileEntry> = files
+        .iter()
+        .map(|(path, content)| FileEntry {
+            path: (*path).to_string(),
+            content: (*content).to_string(),
+        })
+        .collect();
+    analyze(&json!("t"), &files, 0)
+}
+
+fn edges<'a>(result: &'a Value, kind: &str) -> Vec<&'a Value> {
+    result["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .filter(|e| e["kind"] == kind)
+        .collect()
+}
+
+/// `(resolution, endpoint, handler)` of every route.
+fn routes(result: &Value) -> Vec<(String, String, String)> {
+    let mut out: Vec<_> = edges(result, "ROUTES_TO")
+        .iter()
+        .map(|e| {
+            (
+                e["resolution"].as_str().unwrap().to_string(),
+                e["from"]["qualifiedName"].as_str().unwrap().to_string(),
+                e["to"]["qualifiedName"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+fn route(resolution: &str, endpoint: &str, handler: &str) -> (String, String, String) {
+    (resolution.into(), endpoint.into(), handler.into())
+}
+
+fn verified_calls(result: &Value, from: &str) -> Vec<String> {
+    edges(result, "CALLS")
+        .iter()
+        .filter(|e| e["resolution"] == "verified" && e["from"]["qualifiedName"] == from)
+        .map(|e| e["to"]["qualifiedName"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn warned(result: &Value, code: &str) -> bool {
+    result["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|w| w.as_str().is_some_and(|w| w.starts_with(code)))
+}
+
+const ACTIX: &str = "use actix_web::{get, web, App};\n#[get(\"/health\")]\nasync fn health() {}\n#[get(\"/m\")]\nasync fn metrics() {}\n";
+
+#[test]
+fn a_scope_attribute_prefixes_the_route_attributes_of_the_module_by_plain_concatenation() {
+    let src = "use actix_web::{get, web, App};\n#[actix_web::scope(\"/api\")]\nmod api {\n    #[get(\"users\")]\n    pub async fn list() {}\n    pub mod inner {\n        #[get(\"/b\")]\n        pub async fn b() {}\n    }\n}\nfn main() { App::new().service(api::list).service(web::scope(\"/v1\").service(api::inner::b)); }\n";
+    let result = run(&[("src/main.rs", src)]);
+    assert_eq!(
+        routes(&result),
+        [
+            route("verified", "GET /apiusers", "crate::api::list"),
+            route("verified", "GET /v1/b", "crate::api::inner::b"),
+        ]
+    );
+}
+
+#[test]
+fn a_scope_attribute_the_macro_rejects_gives_no_route() {
+    for attr in ["\"/api/\"", "PREFIX"] {
+        let src = format!("use actix_web::{{get, App}};\nconst PREFIX: &str = \"/api\";\n#[actix_web::scope({attr})]\nmod api {{\n    #[get(\"/u\")]\n    pub async fn list() {{}}\n}}\nfn main() {{ App::new().service(api::list); }}\n");
+        let result = run(&[("src/main.rs", &src)]);
+        assert!(routes(&result).is_empty(), "{attr}");
+        assert!(warned(&result, "RUST_ROUTE_PREFIX_UNREADABLE"), "{attr}");
+    }
+}
+
+#[test]
+fn a_registration_behind_a_statement_level_gate_is_a_heuristic_route() {
+    let bodies = [
+        "cfg.service(health);\n#[cfg(feature = \"f\")]\ncfg.service(metrics);",
+        "cfg.service(health);\nif cfg!(feature = \"f\") { cfg.service(metrics); }",
+        "cfg.service(health);\nif cfg!(feature = \"f\") { } else { cfg.service(metrics); }",
+        "cfg.service(health);\n#[cfg(feature = \"f\")]\n{ cfg.service(metrics); }",
+        "cfg.service(health);\nmatch 1 {\n#[cfg(feature = \"f\")]\n1 => { cfg.service(metrics); }\n_ => {} }",
+    ];
+    for body in bodies {
+        let src = format!("{ACTIX}fn config(cfg: &mut web::ServiceConfig) {{\n{body}\n}}\nfn main() {{ App::new().configure(config); }}\n");
+        let result = run(&[("src/main.rs", &src)]);
+        assert_eq!(
+            routes(&result),
+            [
+                route("heuristic", "GET /m", "crate::metrics"),
+                route("verified", "GET /health", "crate::health"),
+            ],
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_rocket_mount_on_a_value_not_built_here_is_heuristic_and_a_local_root_is_not() {
+    let head = "#[macro_use] extern crate rocket;\n#[get(\"/\")]\nfn index() {}\n#[get(\"/s\")]\nfn stats() {}\n";
+    let rooted = format!("{head}fn build() -> rocket::Rocket<rocket::Build> {{\n    let r = rocket::build();\n    let r = r.mount(\"/\", routes![index]);\n    r.mount(\"/x\", routes![stats])\n}}\n");
+    assert_eq!(
+        routes(&run(&[("src/main.rs", &rooted)])),
+        [
+            route("verified", "GET /", "crate::index"),
+            route("verified", "GET /x/s", "crate::stats"),
+        ]
+    );
+    let param = format!("{head}fn stage(r: rocket::Rocket<rocket::Build>) -> rocket::Rocket<rocket::Build> {{ r.mount(\"/x\", routes![stats]) }}\nfn build() -> rocket::Rocket<rocket::Build> {{ stage(rocket::build().mount(\"/\", routes![index])) }}\n");
+    assert_eq!(
+        routes(&run(&[("src/main.rs", &param)])),
+        [
+            route("heuristic", "GET /x/s", "crate::stats"),
+            route("verified", "GET /", "crate::index"),
+        ]
+    );
+    let gated = format!("{head}fn build() -> rocket::Rocket<rocket::Build> {{\n    let r = rocket::build().mount(\"/\", routes![index]);\n    #[cfg(feature = \"f\")]\n    let r = r.mount(\"/x\", routes![stats]);\n    r\n}}\n");
+    assert_eq!(
+        routes(&run(&[("src/main.rs", &gated)])),
+        [
+            route("heuristic", "GET /x/s", "crate::stats"),
+            route("verified", "GET /", "crate::index"),
+        ]
+    );
+}
+
+#[test]
+fn a_name_bound_by_cfg_alternative_use_items_resolves_to_neither() {
+    let mods = "mod x { pub struct T; }\nmod y { pub struct T; }\npub trait Tr {}\n";
+    for uses in [
+        "#[cfg(a)] use x::T;\n#[cfg(not(a))] use y::T;\n",
+        "#[cfg(a)] use x::T as Alias;\n#[cfg(not(a))] use y::T as Alias;\n",
+    ] {
+        let name = if uses.contains("Alias") { "Alias" } else { "T" };
+        let src = format!("{mods}{uses}impl Tr for {name} {{}}\n");
+        let result = run(&[("src/main.rs", &src)]);
+        assert!(
+            edges(&result, "IMPLEMENTS")
+                .iter()
+                .all(|e| e["resolution"] != "verified"),
+            "{uses}"
+        );
+    }
+    // A single ungated `use` stays exact.
+    let src = format!("{mods}use x::T;\nimpl Tr for T {{}}\n");
+    let result = run(&[("src/main.rs", &src)]);
+    let implements = edges(&result, "IMPLEMENTS");
+    assert_eq!(implements.len(), 1);
+    assert_eq!(implements[0]["resolution"], "verified");
+}
+
+#[test]
+fn a_handler_bound_by_cfg_alternative_use_items_is_not_a_verified_route() {
+    let src = "use actix_web::{get, web, App};\nmod v1 { use actix_web::get; #[get(\"/i\")] pub async fn items() {} }\nmod v2 { use actix_web::get; #[get(\"/v2/i\")] pub async fn items() {} }\n#[cfg(feature = \"f\")] use v2::items;\n#[cfg(not(feature = \"f\"))] use v1::items;\nfn config(cfg: &mut web::ServiceConfig) { cfg.service(items); }\nfn main() { App::new().configure(config); }\n";
+    let result = run(&[("src/main.rs", src)]);
+    assert!(routes(&result).iter().all(|r| r.0 != "verified"));
+}
+
+#[test]
+fn calls_of_a_fn_declared_under_competing_alternatives_are_judged_per_declaration() {
+    let pair = "#[cfg(a)]\nfn go() { fa(); shared(); }\n#[cfg(not(a))]\nfn go() { fb(); shared(); }\n#[cfg(a)]\nfn fa() {}\n#[cfg(not(a))]\nfn fb() {}\nfn shared() {}\n";
+    let result = run(&[("src/main.rs", pair)]);
+    assert_eq!(verified_calls(&result, "crate::go"), ["crate::shared"]);
+    // One declaration makes the call: it exists only in that declaration's configurations.
+    let one_sided = "#[cfg(a)]\nfn go() { common(); }\n#[cfg(not(a))]\nfn go() { common(); other(); }\nfn common() {}\nfn other() {}\n";
+    let result = run(&[("src/main.rs", one_sided)]);
+    assert_eq!(verified_calls(&result, "crate::go"), ["crate::common"]);
+    // A single gated caller whose callee has the same gate keeps the call.
+    let single =
+        "#[cfg(feature = \"f\")]\nfn go() { inner(); }\n#[cfg(feature = \"f\")]\nfn inner() {}\n";
+    let result = run(&[("src/main.rs", single)]);
+    assert_eq!(verified_calls(&result, "crate::go"), ["crate::inner"]);
+    // Competing modules: the call to a helper both declare stays verified.
+    let modules = "#[cfg(a)]\nmod imp { pub fn f() { h(); } fn h() {} }\n#[cfg(not(a))]\nmod imp { pub fn f() { h(); } fn h() {} }\n";
+    let result = run(&[("src/main.rs", modules)]);
+    assert_eq!(verified_calls(&result, "crate::imp::f"), ["crate::imp::h"]);
+}
+
+#[test]
+fn a_block_level_use_hides_the_module_handler_in_a_registration() {
+    let src = "use actix_web::{get, web, App};\n#[get(\"/\")]\nasync fn index() {}\nmod admin {\n    use actix_web::get;\n    #[get(\"/a\")]\n    pub async fn index() {}\n}\nfn config(cfg: &mut web::ServiceConfig) {\n    use crate::admin::index;\n    cfg.service(index);\n}\nfn main() { App::new().configure(config); }\n";
+    let result = run(&[("src/main.rs", src)]);
+    assert!(
+        routes(&result).iter().all(|r| r.0 != "verified"),
+        "{:?}",
+        routes(&result)
+    );
+    // The use ended with its block: the module handler is exact after it.
+    let after = "use actix_web::{get, web, App};\n#[get(\"/\")]\nasync fn index() {}\nmod admin {\n    use actix_web::get;\n    #[get(\"/a\")]\n    pub async fn index() {}\n}\nfn config(cfg: &mut web::ServiceConfig) {\n    {\n        use crate::admin::*;\n    }\n    cfg.service(index);\n}\nfn main() { App::new().configure(config); }\n";
+    let result = run(&[("src/main.rs", after)]);
+    assert_eq!(
+        routes(&result),
+        [route("verified", "GET /", "crate::index")]
+    );
+}
+
+#[test]
+fn deep_configure_chains_are_expanded_once_per_function() {
+    let mut src = String::from("use actix_web::{get, web, App};\n");
+    for n in 0..40 {
+        src.push_str(&format!("#[get(\"/h{n}\")]\nasync fn h{n}() {{}}\n"));
+    }
+    src.push_str("fn c0(cfg: &mut web::ServiceConfig) {\n");
+    for n in 0..40 {
+        src.push_str(&format!("    cfg.service(h{n});\n"));
+    }
+    src.push_str("}\n");
+    for level in 1..=7 {
+        src.push_str(&format!("fn c{level}(cfg: &mut web::ServiceConfig) {{\n"));
+        for k in 0..8 {
+            src.push_str(&format!(
+                "    cfg.service(web::scope(\"/s{level}_{k}\").configure(c{}));\n",
+                level - 1
+            ));
+        }
+        src.push_str("}\n");
+    }
+    src.push_str("fn main() { App::new().configure(c7); }\n");
+    let started = std::time::Instant::now();
+    let result = run(&[("src/main.rs", &src)]);
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+    assert!(edges(&result, "ROUTES_TO").len() <= 40 * 64);
+}
+
+#[test]
+fn a_bare_scope_import_and_tuple_services_are_read() {
+    let src = "use actix_web::web::scope;\nuse actix_web::{get, App};\n#[get(\"/a\")]\nasync fn a() {}\n#[get(\"/b\")]\nasync fn b() {}\n#[get(\"/c\")]\nasync fn c() {}\nfn main() { App::new().service(scope(\"/s\").service((a, b, scope(\"/t\").service(c)))); }\n";
+    assert_eq!(
+        routes(&run(&[("src/main.rs", src)])),
+        [
+            route("verified", "GET /s/a", "crate::a"),
+            route("verified", "GET /s/b", "crate::b"),
+            route("verified", "GET /s/t/c", "crate::c"),
+        ]
+    );
+    // A `scope` that is not actix-web's (a local fn) is not read: no verified route.
+    let local = "use actix_web::{get, web, App};\n#[get(\"/a\")]\nasync fn a() {}\nfn scope(p: &str) -> actix_web::Scope { web::scope(\"/other\") }\nfn main() { App::new().service(scope(\"/s\").service(a)); }\n";
+    assert!(routes(&run(&[("src/main.rs", local)]))
+        .iter()
+        .all(|r| r.0 != "verified"));
+}
+
+#[test]
+fn a_use_that_binds_the_called_name_under_its_own_gate_competes_with_the_fn() {
+    let src = "mod sensor { pub fn read() {} }\n#[cfg(not(test))]\nuse crate::sensor::read;\n#[cfg(test)]\nfn read() {}\npub fn level() { read(); }\n";
+    let result = run(&[("src/main.rs", src)]);
+    assert!(verified_calls(&result, "crate::level").is_empty());
+}
+
+#[test]
+fn a_root_two_levels_below_a_target_directory_is_not_a_cargo_target() {
+    let result = run(&[
+        ("src/lib.rs", "#[test]\nfn real() {}\n"),
+        ("tests/ui/pass/main.rs", "#[test]\nfn deep() {}\n"),
+        ("tests/sub/main.rs", "#[test]\nfn target() {}\n"),
+        (
+            "tests/fixtures/pkg/src/lib.rs",
+            "#[test]\nfn fixture() {}\n",
+        ),
+    ]);
+    let mut names: Vec<_> = result["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "Test")
+        .map(|n| n["qualifiedName"].as_str().unwrap().to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["crate::real", "crate::tests::sub::target"]);
+    assert!(warned(&result, "RUST_TEST_NOT_COLLECTED"));
+}

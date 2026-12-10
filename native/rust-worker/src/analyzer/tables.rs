@@ -166,6 +166,9 @@ pub(super) struct Tables {
     /// Node -> the normalised cfg predicates it exists under (its own, its modules', its file's;
     /// the common ones when the node is declared more than once).
     pub(super) item_gates: BTreeMap<NodeKey, Gates>,
+    /// Callers declared more than once, with what their declarations have in common
+    /// (`altcalls.rs`).
+    pub(super) alternatives: BTreeMap<NodeKey, super::altcalls::Alternatives>,
     /// Handlers with a route attribute, resolved against the registrations in `routes.rs`.
     pub(super) route_decls: Vec<RouteDecl>,
     /// Trait name -> trait nodes anywhere in the analysis set (name-based fallback).

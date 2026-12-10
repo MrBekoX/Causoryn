@@ -12,7 +12,7 @@ use super::cfgs::{gate_predicates, gate_set, union, Gates};
 use super::heritage::{emit_heritage, Site};
 use super::modtree::{ModId, MAX_INLINE_DEPTH};
 use super::resolve::{Scope, TypeRes};
-use super::routes::{collect_route_decl, RouteOwner};
+use super::routes::{collect_route_decl, scope_prefix_of, RouteOwner, ScopePrefix};
 use super::tables::{
     clip, insert_node, join_q, push_edge, push_evidence, raw_name, span_lines, widen_node_span,
     Diagnostic, NodeKey, Reach, Tables,
@@ -39,6 +39,8 @@ pub(super) struct ItemCtx<'a> {
     /// The normalised cfg predicates of the module, the modules above it and its file's
     /// `#![cfg]`; `cfg(test)` alone is not a gate (`cfgs.rs`).
     pub(super) gates: Gates,
+    /// The `#[scope("/prefix")]` of the inline module the items are directly in (`routes.rs`).
+    pub(super) scope_prefix: ScopePrefix,
 }
 
 impl<'a> ItemCtx<'a> {
@@ -50,6 +52,7 @@ impl<'a> ItemCtx<'a> {
             source_hash: self.source_hash,
             depth: self.depth + 1,
             gates: self.with(attrs),
+            scope_prefix: scope_prefix_of(attrs),
         }
     }
 

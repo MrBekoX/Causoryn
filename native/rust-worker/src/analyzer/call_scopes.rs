@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use syn::{Attribute, Expr, Item};
+use syn::{Attribute, Expr, Item, Pat};
 
 use super::tables::raw_name;
 use super::uses::flatten_use;
@@ -94,5 +94,37 @@ pub(super) fn expr_attrs(expr: &Expr) -> &[Attribute] {
         Expr::Await(e) => &e.attrs,
         Expr::Try(e) => &e.attrs,
         _ => &[],
+    }
+}
+
+/// Every name a pattern binds, added to `scope` (a pattern macro makes the scope opaque).
+pub(super) fn pattern_names(pat: &Pat, scope: &mut BindScope) {
+    match pat {
+        Pat::Ident(ident) => {
+            scope.names.insert(raw_name(&ident.ident));
+            if let Some((_, sub)) = &ident.subpat {
+                pattern_names(sub, scope);
+            }
+        }
+        Pat::Guard(guarded) => pattern_names(&guarded.pat, scope),
+        Pat::Or(or) => or.cases.iter().for_each(|case| pattern_names(case, scope)),
+        Pat::Paren(paren) => pattern_names(&paren.pat, scope),
+        Pat::Reference(reference) => pattern_names(&reference.pat, scope),
+        Pat::Slice(slice) => slice
+            .elems
+            .iter()
+            .for_each(|elem| pattern_names(elem, scope)),
+        Pat::Struct(st) => st
+            .fields
+            .iter()
+            .for_each(|field| pattern_names(&field.pat, scope)),
+        Pat::Tuple(tuple) => tuple
+            .elems
+            .iter()
+            .for_each(|elem| pattern_names(elem, scope)),
+        Pat::TupleStruct(ts) => ts.elems.iter().for_each(|elem| pattern_names(elem, scope)),
+        Pat::Type(typed) => pattern_names(&typed.pat, scope),
+        Pat::Macro(_) | Pat::Verbatim(_) => scope.opaque = true,
+        _ => {}
     }
 }

@@ -4,6 +4,7 @@
 use syn::visit::Visit;
 use syn::Item;
 
+use super::altcalls;
 use super::call_scopes::BindScope;
 use super::calls::CallVisitor;
 use super::cfgs::{gate_set, union, Gates};
@@ -14,22 +15,35 @@ use super::tables::{join_q, raw_name, NodeKey, Tables};
 
 /// Body pass for one list of items: runs `CallVisitor` over each fn, test, trait default
 /// method and modelled impl method body; inline `mod` blocks recurse with their module path.
-pub(super) fn process_bodies(tables: &mut Tables, ctx: &ItemCtx, items: &[Item]) {
+pub(super) fn process_bodies(tables: &mut Tables, ctx: &ItemCtx, items: &[Item], scan: bool) {
     let run = |tables: &mut Tables,
                caller: NodeKey,
                sig: &syn::Signature,
                block: &syn::Block,
                (caller_gates, generics): (Gates, &[&syn::Generics])| {
+        if scan {
+            altcalls::note(tables, &caller, &caller_gates, block);
+            return;
+        }
+        // A fn declared under competing alternatives is one node: the gates it exists under
+        // are the ones every declaration shares (`Tables::item_gates`).
+        let caller_gates = tables
+            .item_gates
+            .get(&caller)
+            .cloned()
+            .unwrap_or(caller_gates);
+        let alt_common = altcalls::common_calls(tables, &caller);
         let mut visitor = CallVisitor {
+            alt_common,
             rel_path: ctx.rel_path,
             source_hash: ctx.source_hash,
             module: &ctx.module,
             tables: &mut *tables,
-            caller,
             macro_depth: 0,
             decisions: 0,
             scopes: vec![BindScope::default()],
             caller_gates,
+            caller,
             fact_gates: Vec::new(),
             type_params: generics
                 .iter()
@@ -127,7 +141,7 @@ pub(super) fn process_bodies(tables: &mut Tables, ctx: &ItemCtx, items: &[Item])
                 if let Some((_, inner)) = &item_mod.content {
                     if ctx.depth < MAX_INLINE_DEPTH {
                         let inner_ctx = ctx.inline(&raw_name(&item_mod.ident), &item_mod.attrs);
-                        process_bodies(tables, &inner_ctx, inner);
+                        process_bodies(tables, &inner_ctx, inner, scan);
                     }
                 }
             }
