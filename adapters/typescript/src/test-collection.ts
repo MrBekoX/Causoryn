@@ -273,8 +273,11 @@ function jestRules(context: AnalysisContext, dir: string): RunnerRules {
   }
   const testMatch = config.option("testMatch");
   if (testMatch.kind === "absent") return { rules: rulesFromGlobs(JEST_DEFAULT, [], dir), source, config: jestConfig };
-  const globs = stringList(testMatch);
-  if (globs === undefined) return { rules: { unreadable: `${source} sets a testMatch that is not a list of strings` }, source };
+  const listed = stringList(testMatch);
+  if (listed === undefined) return { rules: { unreadable: `${source} sets a testMatch that is not a list of strings` }, source };
+  // Jest matches the absolute path of a file (`globsToMatcher`, `hasteFS.getAllFiles()`): a glob that starts with neither `/`, `**` nor `<rootDir>` matches no file.
+  const globs = listed.filter((glob) => /^(\/|\*\*|<rootDir>)/.test(glob.replace(/^!/, "")));
+  if (globs.length < listed.length) warnOnce(context, `jest-relative:${source}`, `Test collection: ${source} lists a Jest testMatch glob that is relative (Jest matches absolute paths, so it matches no file); it is ignored.`);
   return { rules: rulesFromGlobs(globs, [], dir), source, config: jestConfig };
 }
 
@@ -477,7 +480,18 @@ export function collectedBy(context: AnalysisContext, runner: Runner, relativePa
     warnOnce(context, `${runner}:${found.source}`, `Test collection not modeled: ${found.rules.unreadable}; the test files it governs are not declared as tests.`);
     return false;
   }
-  return matchesRules(found.rules, relative);
+  if (!matchesRules(found.rules, relative)) return false;
+  if (runner === "jest" && found.config !== undefined) {
+    // Jest crawls only the files whose extension `moduleFileExtensions` lists; the worker does not model that list: a file whose extension it omits is not declared
+    const listed = found.config.option("moduleFileExtensions");
+    const extension = SCRIPT_EXTENSIONS.find((candidate) => relative.endsWith(candidate))?.slice(1);
+    const names = listed.kind === "absent" ? undefined : stringList(listed);
+    if (listed.kind !== "absent" && (names === undefined || extension === undefined || !names.includes(extension))) {
+      warnOnce(context, `jest-extensions:${found.source}`, `Test collection not modeled: ${found.source} sets 'moduleFileExtensions' without the extension of a candidate test file; that file is not declared as a test.`);
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Whether a runner the file can belong to collects it, and which runners those are. */

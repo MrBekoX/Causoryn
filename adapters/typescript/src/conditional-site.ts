@@ -94,3 +94,16 @@ function precedingStatementExits(statements: ts.NodeArray<ts.Statement>, child: 
   const position = statements.indexOf(child as ts.Statement);
   return position < 0 ? false : first < position;
 }
+
+/** True when `creation` is made by `owner` itself: inside its span, or, for a constructor, in a non-static instance field initializer of its class (field initializers run in the constructor; a function nested in the initializer does not). */
+export function createdByOwner(creation: ts.Node, owner: ts.Node): boolean {
+  if (creation.getSourceFile() !== owner.getSourceFile()) return false;
+  if (creation.pos >= owner.pos && creation.end <= owner.end) return true;
+  if (!ts.isConstructorDeclaration(owner)) return false;
+  const nearest = enclosingFunctionOf(creation);
+  for (let parent: ts.Node | undefined = creation.parent; parent !== undefined && parent !== owner.parent; parent = parent.parent) {
+    if (parent === nearest) return false;
+    if (ts.isPropertyDeclaration(parent) && parent.parent === owner.parent) return !(ts.getModifiers(parent)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword) ?? false);
+  }
+  return false;
+}

@@ -74,7 +74,10 @@ function spreadLiteralOf(sourceFile: ts.SourceFile | undefined, expression: ts.E
       if (ts.isIdentifier(declaration.name) && declaration.name.text === node.text && declaration.initializer !== undefined) {
         let value = unwrapParenthesizedExpression(declaration.initializer) ?? declaration.initializer;
         while (ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = unwrapParenthesizedExpression(value.expression) ?? value.expression;
-        return ts.isObjectLiteralExpression(value) ? value : undefined;
+        if (!ts.isObjectLiteralExpression(value)) return undefined;
+        // a spread copies the base when the config is evaluated: a write to it (a key, a computed key, a call, an alias) makes the copy unreadable
+        const writes = exportedWrites(sourceFile, new Set([node.text]), undefined, new Set<ts.Node>([declaration.name]));
+        return writes.keys.size > 0 || writes.whole !== undefined ? undefined : value;
       }
     }
   }

@@ -9,10 +9,14 @@ import {
   unwrapAliasSymbol,
   walkPreOrder,
 } from "./analyzer-primitives.js";
-import { enclosingFunctionOf, isConditionalSite } from "./conditional-site.js";
+import { createdByOwner, enclosingFunctionOf, isConditionalSite } from "./conditional-site.js";
 import { expressBindingOf, joinExpressPaths, unwrap } from "./express-bindings.js";
 import { writtenSymbolsOf } from "./reassigned-callees.js";
 import { markShadowedClaims, withoutUnprovenAllClaims } from "./express-claim-rules.js";
+import { CallSiteIndex } from "./express-call-sites.js";
+import { hasComputedLoad, isErasedImport, loadSitesIndex } from "./module-load-sites.js";
+import { collectionOf } from "./test-collection.js";
+import { mentionsTestBlocks } from "./test-titles.js";
 
 export { joinExpressPaths, unwrap };
 
@@ -97,10 +101,11 @@ class ExpressAnalysis {
   private readonly instances = new Map<ts.CallExpression, ExpressInstance | null>();
   private readonly bySymbol = new Map<ts.Symbol, ExpressInstance | null>();
   private readonly active = new Set<ts.Symbol | ts.Node>();
-  private callSites: Map<ts.Node, ts.CallExpression[]> | undefined;
+  private readonly callSiteIndex: CallSiteIndex;
 
   constructor(private readonly context: AnalysisContext) {
     this.checker = context.checker;
+    this.callSiteIndex = new CallSiteIndex(context, (specifier, from) => this.moduleEntry(specifier, from), (entry) => this.moduleValue(entry));
   }
 
   /** `express()` is an application, `express.Router()` and `Router()` are routers; the callee is an import or a `require` of "express". */
@@ -160,27 +165,20 @@ class ExpressAnalysis {
     return found.length === 1 ? found[0] : undefined;
   }
 
-  private callSitesOf(functionLike: ts.Node): readonly ts.CallExpression[] {
-    if (this.callSites === undefined) {
-      const index = new Map<ts.Node, ts.CallExpression[]>();
-      for (const entry of this.context.entryByRelativePath.values()) {
-        const sourceFile = entry.sourceFile;
-        if (sourceFile === undefined) continue;
-        walkPreOrder<undefined>(sourceFile, undefined, (node) => {
-          if (ts.isCallExpression(node)) {
-            const declaration = this.checker.getResolvedSignature(node)?.declaration;
-            if (declaration !== undefined) {
-              const sites = index.get(declaration);
-              if (sites === undefined) index.set(declaration, [node]);
-              else sites.push(node);
-            }
-          }
-          return undefined;
-        });
-      }
-      this.callSites = index;
-    }
-    return this.callSites.get(functionLike) ?? [];
+  /** True when `file` (a module with a registration or mount at its top level) is loaded only under a condition, or by nothing that proves it: see `loadSitesIndex`. A file that nothing of the set loads is an entry, unless the set loads modules by a computed specifier (then it may be loaded by that). */
+  private moduleLoadedConditionally(file: ts.SourceFile, instance: ExpressInstance, path: Set<ts.Node>, depth: number): boolean {
+    if (depth > MAX_DEPTH || path.has(file)) return true;
+    const loads = loadSitesIndex(this.context).get(file);
+    if (loads === undefined) return hasComputedLoad(this.context);
+    if (loads.length > MAX_CALL_SITES) return true;
+    path.add(file);
+    return !loads.some((load) => !this.isTestFile(load.getSourceFile()) && !isErasedImport(this.context, load) && !this.siteConditional(load, instance, path, depth + 1));
+  }
+
+  /** A file the test collection classifies as a test: a load there is no proof that the application loads the module. */
+  private isTestFile(sourceFile: ts.SourceFile): boolean {
+    const entry = this.context.entries.get(canonicalPath(sourceFile.fileName));
+    return entry !== undefined && !sourceFile.isDeclarationFile && mentionsTestBlocks(entry.content) && collectionOf(this.context, entry, sourceFile).collected;
   }
 
   /**
@@ -197,21 +195,27 @@ class ExpressAnalysis {
   private siteConditional(site: ts.Node, instance: ExpressInstance | undefined, path: Set<ts.Node>, depth: number): boolean {
     if (isConditionalSite(site)) return true;
     const owner = enclosingFunctionOf(site);
-    if (owner === undefined) return false;
-    if (instance !== undefined && instance.creation.pos >= owner.pos && instance.creation.end <= owner.end && instance.creation.getSourceFile() === owner.getSourceFile()) return false;
+    if (owner === undefined) {
+      // module level: it runs when the module is loaded; for an instance created in another module that needs a load that is not conditional
+      return instance !== undefined && instance.creation.getSourceFile() !== site.getSourceFile() && this.moduleLoadedConditionally(site.getSourceFile(), instance, path, depth);
+    }
+    if (instance !== undefined && createdByOwner(instance.creation, owner)) return false;
     if (depth > MAX_DEPTH || path.has(owner)) return true;
-    const sites = this.callSitesOf(owner);
+    const sites = this.callSiteIndex.sitesOf(owner);
     if (sites.length === 0 || sites.length > MAX_CALL_SITES) return true;
     // `path` is a visited set, not a stack: a function seen before either closes a cycle or was already found not to be reached unconditionally (an unconditional one ends the search), so it counts as conditional.
     path.add(owner);
-    return !sites.some((caller) => !this.siteConditional(caller, instance, path, depth + 1));
+    const builds = this.callSiteIndex.buildsOf(owner);
+    if (builds !== undefined && builds.every((build) => this.siteConditional(build, instance, new Set<ts.Node>(path), depth + 1))) return true;
+    const dispatched = this.callSiteIndex.dispatchedCallsOf(owner);
+    return !sites.some((caller) => !(dispatched?.has(caller) ?? false) && !this.siteConditional(caller, instance, path, depth + 1));
   }
 
   private instanceOfParameter(parameter: ts.ParameterDeclaration): ExpressInstance | undefined {
     const owner = parameter.parent;
     const index = owner.parameters.indexOf(parameter);
     if (index < 0 || !ts.isIdentifier(parameter.name)) return undefined;
-    const sites = this.callSitesOf(owner);
+    const sites = this.callSiteIndex.sitesOf(owner);
     if (sites.length === 0 || sites.length > MAX_CALL_SITES) return undefined;
     let found: ExpressInstance | undefined;
     for (const site of sites) {

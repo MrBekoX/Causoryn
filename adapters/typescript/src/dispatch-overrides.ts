@@ -115,6 +115,68 @@ function calleeMemberName(callee: ts.Expression): string | undefined {
   return undefined;
 }
 
+/** The `new X(...)` expressions of the analysis set by the class symbol they name (an import alias unwrapped), collected once per analysis. */
+function instantiationIndex(context: AnalysisContext): ReadonlyMap<ts.Symbol, readonly ts.NewExpression[]> {
+  return lazySlot(context, "instantiations", () => {
+    const found = new Map<ts.Symbol, ts.NewExpression[]>();
+    for (const entry of context.entryByRelativePath.values()) {
+      const sourceFile = entry.sourceFile;
+      if (sourceFile === undefined) continue;
+      walkPreOrder<undefined>(sourceFile, undefined, (node) => {
+        if (ts.isNewExpression(node)) {
+          const raw = context.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression);
+          const symbol = raw === undefined ? undefined : (raw.flags & ts.SymbolFlags.Alias) !== 0 ? context.checker.getAliasedSymbol(raw) : raw;
+          if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Class) !== 0) {
+            const list = found.get(symbol);
+            if (list === undefined) found.set(symbol, [node]);
+            else list.push(node);
+          }
+        }
+        return undefined;
+      });
+    }
+    return found;
+  });
+}
+
+/** The `new` expressions that build `declaration` or a class that extends it (an override of a class nobody builds never answers a call). */
+export function instantiationsOfClass(context: AnalysisContext, declaration: ts.ClassLikeDeclaration): readonly ts.NewExpression[] {
+  const symbolOf = (candidate: ts.ClassLikeDeclaration): ts.Symbol | undefined => (candidate.name === undefined ? undefined : context.checker.getSymbolAtLocation(candidate.name));
+  const index = instantiationIndex(context);
+  const own = symbolOf(declaration);
+  if (own === undefined) return [];
+  const found = [...(index.get(own) ?? [])];
+  for (const subclass of lazySlot(context, "subclassIndex", () => buildSubclassIndex(context)).descendants.get(own) ?? []) {
+    const symbol = symbolOf(subclass);
+    if (symbol !== undefined) found.push(...(index.get(symbol) ?? []));
+  }
+  return found;
+}
+
+type OverridingMember = ts.MethodDeclaration | ts.PropertyDeclaration | ts.GetAccessorDeclaration;
+
+/** The members of the classes that extend the enclosing class of `this.m(...)` and declare `m` themselves (undefined when `call` is no such call, or nothing overrides). */
+export function overridingMembersOfThisCall(context: AnalysisContext, call: ts.CallExpression): readonly OverridingMember[] | undefined {
+  const name = calleeMemberName(call.expression);
+  if (name === undefined) return undefined;
+  const site = enclosingClassOfThis(call);
+  if (site === undefined) return undefined;
+  const ownerSymbol = context.checker.getTypeAtLocation(site.owner).getSymbol();
+  if (ownerSymbol === undefined) return undefined;
+  const index = lazySlot(context, "subclassIndex", () => buildSubclassIndex(context));
+  const subclasses = index.descendants.get(ownerSymbol);
+  if (subclasses === undefined) return undefined;
+  const found: OverridingMember[] = [];
+  for (const subclass of subclasses) {
+    for (const member of subclass.members) {
+      if (memberNameOf(member) !== name || isStaticMember(member) !== site.isStatic) continue;
+      if (!ts.isMethodDeclaration(member) && !ts.isPropertyDeclaration(member) && !ts.isGetAccessorDeclaration(member)) continue;
+      found.push(member);
+    }
+  }
+  return found.length === 0 ? undefined : found;
+}
+
 /**
  * When `call` is `this.m(...)` in a member of class `E` and a class that extends `E` declares `m` itself, the call can reach
  * that override: the candidates are the visible target and every override. Undefined when no override exists.
@@ -125,29 +187,14 @@ export function overriddenThisCall(
   call: ts.CallExpression,
   target: NodeRecord,
 ): { readonly candidates: readonly string[]; readonly reason: string } | undefined {
-  const name = calleeMemberName(call.expression);
-  if (name === undefined) return undefined;
-  const site = enclosingClassOfThis(call);
-  if (site === undefined) return undefined;
-  const ownerType = context.checker.getTypeAtLocation(site.owner);
-  const ownerSymbol = ownerType.getSymbol();
-  if (ownerSymbol === undefined) return undefined;
-  const index = lazySlot(context, "subclassIndex", () => buildSubclassIndex(context));
-  const subclasses = index.descendants.get(ownerSymbol);
-  if (subclasses === undefined) return undefined;
+  const members = overridingMembersOfThisCall(context, call);
+  if (members === undefined) return undefined;
   const overrides = new Set<string>();
-  let overridden = false;
-  for (const subclass of subclasses) {
-    for (const member of subclass.members) {
-      if (memberNameOf(member) !== name || isStaticMember(member) !== site.isStatic) continue;
-      if (!ts.isMethodDeclaration(member) && !ts.isPropertyDeclaration(member) && !ts.isGetAccessorDeclaration(member)) continue;
-      overridden = true;
-      const symbol = context.checker.getSymbolAtLocation(member.name);
-      const record = resolveSymbolRecord(context, entry, symbol, member);
-      if (record !== undefined) overrides.add(record.node.qualifiedName);
-    }
+  for (const member of members) {
+    const symbol = context.checker.getSymbolAtLocation(member.name);
+    const record = resolveSymbolRecord(context, entry, symbol, member);
+    if (record !== undefined) overrides.add(record.node.qualifiedName);
   }
-  if (!overridden) return undefined;
   // Sorted, so that the order of the source files does not show in the output.
   const sorted = [...overrides].filter((candidate) => candidate !== target.node.qualifiedName).sort().slice(0, MAX_OVERRIDE_CANDIDATES);
   return { candidates: [target.node.qualifiedName, ...sorted], reason: OVERRIDE_REASON };

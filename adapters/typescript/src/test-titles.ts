@@ -199,7 +199,8 @@ function objectRowOf(row: ts.Expression): Map<string, Primitive> | undefined {
 }
 
 /** Jest's `interpolateVariables` for number, boolean and null cells; strings are not rendered the same by every runner. */
-function interpolateObjectTitle(title: string, row: ReadonlyMap<string, Primitive>, index: number): string | undefined {
+function interpolateObjectTitle(title: string, row: ReadonlyMap<string, Primitive>, index: number, jestOnly: boolean): string | undefined {
+  if (!jestOnly && title.includes("$#")) return undefined; // Vitest `formatTitle` replaces only `%#` and `%$`: `$#` stays literal, Jest's `$#` is the row index
   let unsupported = false;
   const keys = [...row.keys()].filter((key) => key.length > 0).sort((a, b) => b.length - a.length);
   let result = title;
@@ -251,7 +252,7 @@ export function expandEachTitles(each: EachTable, title: string, jestOnly: boole
     if (table === undefined) return undefined;
     const titles: string[] = [];
     for (const [index, row] of table.rows.entries()) {
-      const interpolated = interpolateObjectTitle(title, row, index);
+      const interpolated = interpolateObjectTitle(title, row, index, jestOnly);
       if (interpolated === undefined) return undefined;
       titles.push(interpolated);
     }
@@ -278,7 +279,7 @@ export function expandEachTitles(each: EachTable, title: string, jestOnly: boole
     } else {
       const objectRow = objectRowOf(row);
       if (objectRow !== undefined && !SUPPORTED_PLACEHOLDERS.test(title.replaceAll("%%", ""))) {
-        formatted = interpolateObjectTitle(title, objectRow, index);
+        formatted = interpolateObjectTitle(title, objectRow, index, jestOnly);
       } else {
         const primitive = primitiveOf(row);
         if (primitive === undefined) return undefined;
