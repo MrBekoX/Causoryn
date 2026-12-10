@@ -11,7 +11,9 @@ internal sealed record ProjectSpec(
     string AssemblyName,
     IReadOnlyList<GlobalUsingSpec> GlobalUsings,
     IReadOnlyList<string> ProjectReferences,
-    IReadOnlyList<string> PreprocessorSymbols);
+    IReadOnlyList<string> PreprocessorSymbols,
+    IReadOnlySet<string> ExcludedSources,
+    bool CompileItemsUncertain);
 
 /** One generated `global using` directive. */
 internal sealed record GlobalUsingSpec(string Name, string? Alias, bool IsStatic);
@@ -113,7 +115,9 @@ internal static class ProjectModel
                 project.AssemblyName ?? string.Empty,
                 ValidateGlobalUsings(project.GlobalUsings, path, warnings),
                 ValidateProjectReferences(project.ProjectReferences, path),
-                ValidatePreprocessorSymbols(project.PreprocessorSymbols, path, warnings)));
+                ValidatePreprocessorSymbols(project.PreprocessorSymbols, path, warnings),
+                ValidateExcludedSources(project.ExcludedSources, path, directory),
+                project.CompileItemsUncertain == true));
         }
 
         specs.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
@@ -251,6 +255,35 @@ internal static class ProjectModel
         }
 
         return builder.ToString();
+    }
+
+    /** The excluded sources of one project: bounded like the file list, `/`-separated, inside the project directory. */
+    private static IReadOnlySet<string> ValidateExcludedSources(List<string>? sources, string projectPath, string directory)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        if (sources is null)
+        {
+            return result;
+        }
+
+        if (sources.Count > ProtocolConstants.MaxFileCount)
+        {
+            throw new ProtocolException(
+                ProtocolErrorCodes.LimitExceeded,
+                $"excluded source limit exceeded for project {projectPath}: {sources.Count.ToString(CultureInfo.InvariantCulture)} > {ProtocolConstants.MaxFileCount.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        var prefix = directory.Length == 0 ? string.Empty : directory + "/";
+        foreach (var source in sources)
+        {
+            var normalized = source?.Replace('\\', '/');
+            if (!string.IsNullOrEmpty(normalized) && normalized.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                result.Add(normalized);
+            }
+        }
+
+        return result;
     }
 
     /**

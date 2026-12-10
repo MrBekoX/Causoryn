@@ -46,6 +46,7 @@ import {
   findNearestPropsFile,
   type ProjectFileSource,
 } from "./project-file-source.js";
+import { resolveCompileItems } from "./compile-items.js";
 import { resolvePreprocessorSymbols } from "./preprocessor-symbols.js";
 import { resolveProjectGlobalUsings } from "./sdk-global-usings.js";
 import {
@@ -145,6 +146,7 @@ export function resolveCSharpProjectsFrom(
   };
 
   const owned = new Set<string>();
+  const sourcesByProject = new Map<string, string[]>();
   for (const sourcePath of [...sourcePaths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     let directory = pathPosix.dirname(sourcePath);
     for (;;) {
@@ -152,6 +154,9 @@ export function resolveCSharpProjectsFrom(
       const project = projectFileIn(relativeDir);
       if (project !== null) {
         owned.add(project);
+        const list = sourcesByProject.get(project);
+        if (list === undefined) sourcesByProject.set(project, [sourcePath]);
+        else list.push(sourcePath);
         break;
       }
       if (relativeDir.length === 0) break;
@@ -215,8 +220,18 @@ export function resolveCSharpProjectsFrom(
     if (propsFile !== null) evaluateProperties(propsFile, label, properties, warnings);
     evaluateProperties(parsedProject, label, properties, warnings);
 
-    const propsItems = propsFile !== null ? collectItems(propsFile, label, warnings) : null;
-    const projectItems = collectItems(parsedProject, label, warnings);
+    const propsItems = propsFile !== null ? collectItems(propsFile, label, warnings, properties) : null;
+    const projectItems = collectItems(parsedProject, label, warnings, properties);
+    const compiled = resolveCompileItems(
+      projectDir,
+      sourcesByProject.get(projectPath) ?? [],
+      properties,
+      propsItems?.compileOperations ?? [],
+      projectItems.compileOperations,
+      [...(propsItems?.compileIssues ?? []), ...projectItems.compileIssues],
+      label,
+      warnings,
+    );
     for (const file of [propsFile, parsedProject]) {
       if (file !== null && hasPlainImports(file.root)) {
         warnings.push(
@@ -271,6 +286,8 @@ export function resolveCSharpProjectsFrom(
       globalUsings,
       projectReferences: sortedReferences,
       preprocessorSymbols: resolvePreprocessorSymbols(properties),
+      ...(compiled.excluded.length > 0 ? { excludedSources: compiled.excluded } : {}),
+      ...(compiled.uncertain ? { compileItemsUncertain: true } : {}),
     });
   }
 

@@ -60,6 +60,9 @@ public static partial class WorkerAnalyzer
     private sealed record TestDetection(AttributeSyntax Attribute, string Resolution, string Framework, IReadOnlyList<string> Candidates, string? FrameworkAssembly);
 
     /** Ambiguity record of a heuristic test: the attribute types its simple name may stand for. */
+    private const string CompileItemsReason =
+        "The project has a Compile item (or a property it depends on) the adapter cannot evaluate, so the runner may not compile the file that holds this test.";
+
     private static AmbiguityOut TestHeuristicAmbiguity(TestInfo test) => new()
     {
         Candidates = test.Candidates.Select(CapText).ToList(),
@@ -152,6 +155,11 @@ public static partial class WorkerAnalyzer
         if (detection.Resolution != "verified")
         {
             return new TestInfo("heuristic", detection.Candidates, HeuristicTestReason);
+        }
+
+        if (entry.CompileUncertain)
+        {
+            return new TestInfo("heuristic", detection.Candidates, CompileItemsReason);
         }
 
         return IsDeclarationConfigurationDependent(entry, method)
@@ -635,6 +643,11 @@ public static partial class WorkerAnalyzer
         if (info.Resolution == "verified" && type.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is { } declaration && entryByTree.TryGetValue(r.SyntaxTree, out var declaringEntry) && IsHeaderConfigurationDependent(declaringEntry, declaration)))
         {
             info = new TestInfo("heuristic", detection.Candidates, ConditionalCompilationReason);
+        }
+
+        if (info.Resolution == "verified" && typeEntry.CompileUncertain)
+        {
+            info = new TestInfo("heuristic", detection.Candidates, CompileItemsReason);
         }
 
         if (record.Test is null || (record.Test.Resolution != "verified" && info.Resolution == "verified"))

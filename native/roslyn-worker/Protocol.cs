@@ -188,6 +188,21 @@ public sealed class ProjectIn
     [JsonPropertyName("preprocessorSymbols")]
     public List<string>? PreprocessorSymbols { get; set; }
 
+    /**
+     * Workspace-relative POSIX paths of request files in the project's directory that the project
+     * does not compile (`Compile Remove`, `EnableDefaultCompileItems=false`, the SDK default excludes).
+     * The worker leaves them out of the analysis.
+     */
+    [JsonPropertyName("excludedSources")]
+    public List<string>? ExcludedSources { get; set; }
+
+    /**
+     * A `Compile` item (or a property it depends on) could not be evaluated: the tests of
+     * the project's files are `heuristic`.
+     */
+    [JsonPropertyName("compileItemsUncertain")]
+    public bool? CompileItemsUncertain { get; set; }
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }

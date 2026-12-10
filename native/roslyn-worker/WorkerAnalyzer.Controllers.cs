@@ -20,6 +20,13 @@ public static partial class WorkerAnalyzer
         public required SymbolRegistry Registry { get; init; }
         public required Dictionary<SyntaxTree, SourceEntry> EntryByTree { get; init; }
         public required Func<SourceEntry, SemanticModel> ModelFor { get; init; }
+        public required MvcConfiguration Mvc { get; init; }
+
+        /** Where the controllers are mounted: one entry per readable `MapControllers`-family receiver. Empty: no controller endpoint. */
+        public required IReadOnlyList<ControllerMountPlan> Mounts { get; init; }
+
+        /** The one-time warnings of the plan (conventions, a web application that never maps controllers) are issued with the first controller. */
+        public required List<string> PlanWarnings { get; init; }
     }
 
     private readonly record struct AttributeSite(AttributeSyntax Node, SourceEntry Entry, SemanticModel Model);
@@ -44,97 +51,6 @@ public static partial class WorkerAnalyzer
     private const string NonActionAttributeType = $"{AspNetMvcNamespace}.NonActionAttribute";
     private const string ActionNameAttributeType = $"{AspNetMvcNamespace}.ActionNameAttribute";
     private const string AreaAttributeType = $"{AspNetMvcNamespace}.AreaAttribute";
-
-    private static IEnumerable<AttributeSite> SourceAttributes(ISymbol symbol, ControllerRouteContext context)
-    {
-        foreach (var reference in symbol.DeclaringSyntaxReferences)
-        {
-            var node = reference.GetSyntax();
-            var lists = node switch
-            {
-                TypeDeclarationSyntax type => type.AttributeLists,
-                MethodDeclarationSyntax method => method.AttributeLists,
-                _ => default,
-            };
-            if (!context.EntryByTree.TryGetValue(node.SyntaxTree, out var entry))
-            {
-                continue;
-            }
-
-            var model = context.ModelFor(entry);
-            foreach (var list in lists)
-            {
-                if (list.Target?.Identifier.ValueText is "return" or "param" or "assembly" or "module")
-                {
-                    continue;
-                }
-
-                foreach (var attribute in list.Attributes)
-                {
-                    yield return new AttributeSite(attribute, entry, model);
-                }
-            }
-        }
-    }
-
-    /**
-     * The attribute is the framework attribute `fullName` (or derives from it): by its type when the semantic
-     * model resolved it (a same-named user type does not match), by the known-name rule otherwise.
-     * `exact`: the type is `fullName` itself, so its constructor argument is the attribute's value.
-     */
-    private static bool IsMvcAttribute(AttributeSite site, string simpleName, string fullName, out bool semantic, out bool exact)
-    {
-        var type = (site.Model.GetSymbolInfo(site.Node).Symbol as IMethodSymbol)?.ContainingType;
-        (semantic, exact) = (true, false);
-        if (type is not null && type.TypeKind != TypeKind.Error)
-        {
-            for (var current = type; current is not null; current = current.BaseType)
-            {
-                if (current.OriginalDefinition.ToDisplayString() == fullName)
-                {
-                    exact = ReferenceEquals(current, type);
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        (semantic, exact) = (false, true);
-        return TrimAttributeSuffix(AttributeSimpleName(site.Node.Name)) == simpleName;
-    }
-
-    private static AttributeSite? FindMvcAttribute(
-        IEnumerable<AttributeSite> sites, string simpleName, string fullName, RouteBasis basis, out bool exact)
-    {
-        exact = false;
-        foreach (var site in sites)
-        {
-            if (IsMvcAttribute(site, simpleName, fullName, out var semantic, out exact))
-            {
-                if (!semantic)
-                {
-                    basis.HeuristicNames.Add(simpleName);
-                }
-
-                return site;
-            }
-        }
-
-        return null;
-    }
-
-    private static string? ConstantStringArgument(AttributeSite site)
-    {
-        var first = site.Node.ArgumentList?.Arguments.FirstOrDefault(a => a.NameEquals is null);
-        if (first is null)
-        {
-            return null;
-        }
-
-        var value = site.Model.GetConstantValue(first.Expression);
-        return value.HasValue ? value.Value as string : null;
-    }
 
     private static void ExtractControllerRoutes(SourceEntry entry, INamedTypeSymbol controller, ControllerRouteContext context)
     {
@@ -178,6 +94,21 @@ public static partial class WorkerAnalyzer
         if (!derivesFromControllerBase &&
             !controller.Name.EndsWith("Controller", StringComparison.OrdinalIgnoreCase) &&
             FindMvcAttribute(allClassSites, "Controller", ControllerAttributeType, basis, out _) is null)
+        {
+            return;
+        }
+
+        if (context.PlanWarnings.Count > 0)
+        {
+            foreach (var warning in context.PlanWarnings)
+            {
+                context.Assembler.AddWarning(warning);
+            }
+
+            context.PlanWarnings.Clear();
+        }
+
+        if (context.Mounts.Count == 0)
         {
             return;
         }
@@ -375,7 +306,11 @@ public static partial class WorkerAnalyzer
         var basis = controllerBasis.Copy();
         basis.HeuristicNames.AddRange(scanBasis.HeuristicNames);
 
-        var actionRoutes = new List<RouteAttr>();
+        // CreateActionModel: the route attributes are the method's own, else those of its root definition
+        // (`GetBaseDefinition`, not the nearest overridden method). [ActionName] and gating walk the whole chain.
+        var rootDefinition = RootDefinition(definition);
+        var ownRoutes = new List<RouteAttr>();
+        var rootRoutes = new List<RouteAttr>();
         var actionName = definition.Name;
         string? declaredActionName = null;
         var actionNameUnknown = false;
@@ -398,15 +333,26 @@ public static partial class WorkerAnalyzer
                 actionNameUnknown = declaredActionName is null;
             }
 
-            if (actionRoutes.Count == 0)
+            if (SymbolEqualityComparer.Default.Equals(current, definition))
             {
-                actionRoutes = sites.Select(s => ClassifyRouteAttribute(s.Node, s.Entry, s.Model)).OfType<RouteAttr>().ToList();
+                ownRoutes = sites.Select(s => ClassifyRouteAttribute(s.Node, s.Entry, s.Model)).OfType<RouteAttr>().ToList();
+            }
+
+            if (SymbolEqualityComparer.Default.Equals(current, rootDefinition))
+            {
+                rootRoutes = sites.Select(s => ClassifyRouteAttribute(s.Node, s.Entry, s.Model)).OfType<RouteAttr>().ToList();
             }
         }
 
+        var actionRoutes = ownRoutes.Count > 0 ? ownRoutes : rootRoutes;
+
+        var asyncSuffixUnreadable = false;
         if (!actionNameUnknown)
         {
-            actionName = declaredActionName ?? (definition.Name.EndsWith("Async", StringComparison.Ordinal)
+            // CanonicalizeActionName: the Async suffix is dropped only while MvcOptions.SuppressAsyncSuffixInActionNames is true (the default).
+            var endsWithAsync = definition.Name.EndsWith("Async", StringComparison.Ordinal);
+            asyncSuffixUnreadable = declaredActionName is null && endsWithAsync && context.Mvc.AsyncSuffix == AsyncSuffixMode.Unreadable;
+            actionName = declaredActionName ?? (endsWithAsync && context.Mvc.AsyncSuffix == AsyncSuffixMode.Strip
                 ? definition.Name.Substring(0, definition.Name.Length - "Async".Length)
                 : definition.Name);
         }
@@ -459,15 +405,18 @@ public static partial class WorkerAnalyzer
                 routed = true;
                 var replaced = actionNameUnknown ? null : ReplaceRouteTokens(template, token => token.ToLowerInvariant() switch
                 {
-                    "action" => actionName,
+                    "action" => asyncSuffixUnreadable ? null : actionName,
                     "controller" => controllerName,
                     "area" when hasArea => area,
                     _ => null,
                 });
                 if (replaced is null)
                 {
+                    var why = asyncSuffixUnreadable && template.Contains("[action", StringComparison.OrdinalIgnoreCase)
+                        ? $"the [action] token of '{CapText(template)}' depends on MvcOptions.SuppressAsyncSuffixInActionNames, which cannot be read ({context.Mvc.AsyncSuffixReason})"
+                        : $"the template '{CapText(template)}' has a token the worker cannot resolve (only [controller], [action] and a constant [Area] are modelled)";
                     context.Assembler.AddWarning(
-                        $"Controller route not modeled: {MemberQualifiedName(QualifiedTypeName(definition.ContainingType), definition.Name)} — the template '{CapText(template)}' has a token the worker cannot resolve (only [controller], [action] and a constant [Area] are modelled)");
+                        $"Controller route not modeled: {MemberQualifiedName(QualifiedTypeName(definition.ContainingType), definition.Name)} — {why}");
                     continue;
                 }
 
@@ -488,10 +437,21 @@ public static partial class WorkerAnalyzer
                 // The evidence points at the attribute the reader looks for: the selector's own route attribute, else the action's
                 // (silent) verb attribute, else the class-level route.
                 var anchorAttribute = selector.Route ?? actionRoutes.FirstOrDefault() ?? controllerRoute;
-                foreach (var verb in verbs.Count == 0 ? ["*"] : verbs)
+                foreach (var mount in context.Mounts)
                 {
-                    EmitControllerEndpoint(controllerEntry, controller, definition, handler, verb, "/" + replaced,
-                        anchorAttribute, basis, context);
+                    var path = mount.Prefix is null ? "/" + replaced : "/" + CombineGroupPatterns(mount.Prefix, replaced).TrimStart('/');
+                    if (path.Contains("//", StringComparison.Ordinal))
+                    {
+                        context.Assembler.AddWarning(
+                            $"Controller route not modeled: {MemberQualifiedName(QualifiedTypeName(definition.ContainingType), definition.Name)} — the path '{CapText(path)}' has consecutive '/' separators; the framework rejects it at startup");
+                        continue;
+                    }
+
+                    foreach (var verb in verbs.Count == 0 ? ["*"] : verbs)
+                    {
+                        EmitControllerEndpoint(controllerEntry, controller, definition, handler, verb, path,
+                            anchorAttribute, basis, mount, context);
+                    }
                 }
             }
         }
@@ -508,6 +468,7 @@ public static partial class WorkerAnalyzer
         string path,
         RouteAttr? anchor,
         RouteBasis basis,
+        ControllerMountPlan mount,
         ControllerRouteContext context)
     {
         SourceEntry anchorEntry = anchor?.Entry ?? controllerEntry;
@@ -546,6 +507,12 @@ public static partial class WorkerAnalyzer
         {
             candidates.Add(handler.Node.QualifiedName);
             reasons.Add($"The action is declared in the generic base class {CapText(definition.ContainingType.ToDisplayString())}: the endpoint belongs to the controller's closed base type, which has no node of its own.");
+        }
+
+        if (mount.Reason is not null)
+        {
+            candidates.Add(handler.Node.QualifiedName);
+            reasons.Add(mount.Reason);
         }
 
         if (basis.OpaqueBase is not null)

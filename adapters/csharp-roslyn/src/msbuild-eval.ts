@@ -24,6 +24,25 @@ const MODELED_PROPERTIES: ReadonlySet<string> = new Set([
   "targetframeworks",
   "assemblyname",
   "defineconstants",
+  "enabledefaultitems",
+  "enabledefaultcompileitems",
+  "defaultitemexcludes",
+]);
+
+/** Properties that decide which sources a project compiles. */
+const COMPILE_PROPERTIES: ReadonlySet<string> = new Set(["enabledefaultitems", "enabledefaultcompileitems", "defaultitemexcludes"]);
+
+/** Key in the property map under which a compile-set property the model could not evaluate is recorded (never a property name). */
+export const COMPILE_UNCERTAIN_KEY = "!compile-uncertain";
+
+/** Properties a `Compile` item condition may compare (`TargetFramework` only when the project does not multi-target). */
+const COMPILE_CONDITION_PROPERTIES: ReadonlySet<string> = new Set([
+  "implicitusings",
+  "usewpf",
+  "usewindowsforms",
+  "assemblyname",
+  "configuration",
+  "targetframework",
 ]);
 
 /** Properties whose value may be compared by SIMPLE_CONDITION_PATTERN. */
@@ -109,9 +128,19 @@ export interface ParsedFile {
   readonly root: XmlElement;
 }
 
+/** One literal `Compile` item (`Include` with an optional `Exclude`, or `Remove`) of a project file, in document order. */
+export interface CompileOperation {
+  readonly kind: "include" | "remove";
+  readonly specs: readonly string[];
+  readonly excludes: readonly string[];
+}
+
 export interface FileItems {
   readonly usingOperations: readonly UsingOperation[];
   readonly projectReferences: readonly string[];
+  readonly compileOperations: readonly CompileOperation[];
+  /** `Compile` items (and `Choose` blocks holding them) the model could not evaluate, one reason each. */
+  readonly compileIssues: readonly string[];
 }
 
 /**
@@ -123,6 +152,17 @@ function evaluateCondition(condition: string, properties: ReadonlyMap<string, st
   if (match === null) return null;
   const name = (match[1] ?? "").toLowerCase();
   if (!CONDITION_PROPERTIES.has(name)) return null;
+  const current = (properties.get(name) ?? "").trim().toLowerCase();
+  const expected = (match[3] ?? "").trim().toLowerCase();
+  return match[2] === "==" ? current === expected : current !== expected;
+}
+
+/** Condition of a `Compile` item: a comparison of a modeled property; null when it cannot be evaluated. */
+function evaluateCompileCondition(condition: string, properties: ReadonlyMap<string, string>): boolean | null {
+  const match = SIMPLE_CONDITION_PATTERN.exec(condition);
+  const name = (match?.[1] ?? "").toLowerCase();
+  if (match === null || !COMPILE_CONDITION_PROPERTIES.has(name)) return null;
+  if (name === "targetframework" && (properties.get("targetframeworks") ?? "").trim().length > 0) return null;
   const current = (properties.get(name) ?? "").trim().toLowerCase();
   const expected = (match[3] ?? "").trim().toLowerCase();
   return match[2] === "==" ? current === expected : current !== expected;
@@ -148,6 +188,9 @@ export function evaluateProperties(
           warnings.push(
             `${label}: <${property.name}> in ${file.relativePath} is set under a condition that is not evaluated (${snippet(condition)}); the setting was ignored`,
           );
+          if (COMPILE_PROPERTIES.has(name)) {
+            properties.set(COMPILE_UNCERTAIN_KEY, `<${property.name}> of ${file.relativePath} is set under a condition that is not evaluated`);
+          }
           applies = false;
           break;
         }
@@ -162,10 +205,17 @@ export function evaluateProperties(
         // `$(DefineConstants);FOO` appends to the value the SDK (or an earlier file) set.
         value = value.replace(/\$\(DefineConstants\)/gi, properties.get("defineconstants") ?? "");
       }
+      if (name === "defaultitemexcludes") {
+        // The SDK appends its own excludes after the project body, so `$(DefaultItemExcludes);x` starts from an empty value.
+        value = value.replace(/\$\(DefaultItemExcludes\)/gi, properties.get("defaultitemexcludes") ?? "");
+      }
       if (isUnevaluated(value)) {
         warnings.push(
           `${label}: <${property.name}> in ${file.relativePath} uses an MSBuild expression that is not evaluated (${snippet(value)}); the setting was ignored`,
         );
+        if (COMPILE_PROPERTIES.has(name)) {
+          properties.set(COMPILE_UNCERTAIN_KEY, `<${property.name}> of ${file.relativePath} uses an MSBuild expression that is not evaluated`);
+        }
         continue;
       }
       properties.set(name, value);
@@ -193,13 +243,24 @@ function metadataValue(
   return { value: child.text, ok: true };
 }
 
-export function collectItems(file: ParsedFile, label: string, warnings: string[]): FileItems {
+export function collectItems(
+  file: ParsedFile,
+  label: string,
+  warnings: string[],
+  properties: ReadonlyMap<string, string> = new Map(),
+): FileItems {
   const usingOperations: UsingOperation[] = [];
   const projectReferences: string[] = [];
+  const compileOperations: CompileOperation[] = [];
+  const compileIssues: string[] = [];
   for (const group of childrenNamed(file.root, "ItemGroup")) {
     const groupCondition = conditionOf(group);
     for (const item of group.children) {
       const kind = item.name.toLowerCase();
+      if (kind === "compile") {
+        collectCompileItem(item, groupCondition, file, properties, compileOperations, compileIssues);
+        continue;
+      }
       if (kind === "projectreference") {
         // Conditional references are kept: a wider reference set only widens
         // symbol resolution, it never invents a symbol.
@@ -267,7 +328,51 @@ export function collectItems(file: ParsedFile, label: string, warnings: string[]
       break;
     }
   }
-  return { usingOperations, projectReferences };
+  for (const choose of childrenNamed(file.root, "Choose")) {
+    if (containsElement(choose, "compile")) {
+      compileIssues.push(`a <Choose> block in ${file.relativePath} contains Compile items; conditional blocks are not evaluated`);
+    }
+  }
+  for (const reason of compileIssues) {
+    warnings.push(`${label}: ${reason}`);
+  }
+  return { usingOperations, projectReferences, compileOperations, compileIssues };
+}
+
+function containsElement(element: XmlElement, lowerName: string, depth = 0): boolean {
+  if (depth > 64) return false;
+  return element.children.some((child) => child.name.toLowerCase() === lowerName || containsElement(child, lowerName, depth + 1));
+}
+
+/** One `Compile` item: literal `Include`/`Exclude`/`Remove` lists under an evaluable condition; anything else is an issue. */
+function collectCompileItem(
+  item: XmlElement,
+  groupCondition: string | null,
+  file: ParsedFile,
+  properties: ReadonlyMap<string, string>,
+  operations: CompileOperation[],
+  issues: string[],
+): void {
+  for (const condition of [groupCondition, conditionOf(item)]) {
+    if (condition === null) continue;
+    const result = evaluateCompileCondition(condition, properties);
+    if (result === null) {
+      issues.push(`a Compile item in ${file.relativePath} is conditional (${snippet(condition)}) and the condition is not evaluated`);
+      return;
+    }
+    if (!result) return;
+  }
+  const include = attribute(item, "Include");
+  const remove = attribute(item, "Remove");
+  const exclude = attribute(item, "Exclude");
+  const raw = [include, remove, exclude].filter((value): value is string => value !== undefined);
+  if (raw.some((value) => isUnevaluated(value))) {
+    issues.push(`a Compile item in ${file.relativePath} uses an MSBuild expression that is not evaluated (${snippet(raw.join(" | "))})`);
+    return;
+  }
+  const excludes = exclude === undefined ? [] : splitItemList(exclude);
+  if (include !== undefined) operations.push({ kind: "include", specs: splitItemList(include), excludes });
+  if (remove !== undefined) operations.push({ kind: "remove", specs: splitItemList(remove), excludes: [] });
 }
 
 export function projectSdks(root: XmlElement): string[] {

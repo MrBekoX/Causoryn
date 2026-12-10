@@ -164,6 +164,13 @@ export interface CSharpProjectSpec {
    * files with (Debug: `DefineConstants`, `DEBUG`, the target framework symbols).
    */
   readonly preprocessorSymbols?: readonly string[];
+  /**
+   * Analysed sources of this project that it does not compile (`Compile Remove`, `EnableDefaultCompileItems=false`,
+   * the SDK's default excludes). The worker leaves them out of the analysis. Absent: none.
+   */
+  readonly excludedSources?: readonly string[];
+  /** A `Compile` item or a property it depends on could not be evaluated: the worker keeps the project's tests as `heuristic`. */
+  readonly compileItemsUncertain?: boolean;
 }
 
 /** Result of the read-only MSBuild project model discovery. */

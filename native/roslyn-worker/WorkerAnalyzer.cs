@@ -65,7 +65,7 @@ public static partial class WorkerAnalyzer
     /* Paylaşılan kayıt yapıları                                           */
     /* ------------------------------------------------------------------ */
 
-    private sealed record SourceEntry(string RelativePath, string SourceHash, SyntaxTree Tree, ConditionalRegions Regions);
+    private sealed record SourceEntry(string RelativePath, string SourceHash, SyntaxTree Tree, ConditionalRegions Regions, bool CompileUncertain = false);
 
     private sealed record NodeRecord(NodeRefOut Ref, NodeOut Node, string Key)
     {
@@ -145,6 +145,8 @@ public static partial class WorkerAnalyzer
         // the target framework symbols); a file outside every project defines none.
         var projectByDirectory = projects.ToDictionary(p => p.Directory, StringComparer.Ordinal);
         var parseOptionsByProject = new Dictionary<string, CSharpParseOptions>(StringComparer.Ordinal);
+        var projectByPath = projects.ToDictionary(p => p.Path, StringComparer.Ordinal);
+        var notCompiled = new List<string>();
         var parseDiagnostics = new List<DiagnosticOut>();
         foreach (var file in request.Files!)
         {
@@ -154,6 +156,16 @@ public static partial class WorkerAnalyzer
                 throw new ProtocolException(
                     ProtocolErrorCodes.InvalidArgument,
                     $"Same source path was given twice: {relativePath}");
+            }
+
+            // A file its project does not compile (Compile Remove, the SDK's default excludes) is no code of that
+            // project: it is left out, so no declaration, call or test of it becomes a fact.
+            var ownerPath = ProjectModel.OwningProject(relativePath, projectByDirectory);
+            var owner = ownerPath is null ? null : projectByPath[ownerPath];
+            if (owner is not null && owner.ExcludedSources.Contains(relativePath))
+            {
+                notCompiled.Add(relativePath);
+                continue;
             }
 
             SyntaxTree tree;
@@ -193,7 +205,14 @@ public static partial class WorkerAnalyzer
                 continue;
             }
 
-            entries.Add(new SourceEntry(relativePath, Sha256Hex(file.Content), tree, ConditionalRegions.From(tree)));
+            entries.Add(new SourceEntry(relativePath, Sha256Hex(file.Content), tree, ConditionalRegions.From(tree), owner?.CompileItemsUncertain == true));
+        }
+
+        if (notCompiled.Count > 0)
+        {
+            notCompiled.Sort(StringComparer.Ordinal);
+            warnings.Add(
+                $"{notCompiled.Count.ToString(CultureInfo.InvariantCulture)} source file(s) are not compiled by their project (Compile Remove, EnableDefaultCompileItems=false or a default exclude) and were left out of the analysis: {CapText(string.Join(", ", notCompiled.Take(8)))}{(notCompiled.Count > 8 ? ", ..." : string.Empty)}");
         }
 
         entries.Sort((a, b) => string.CompareOrdinal(a.RelativePath, b.RelativePath));
@@ -337,14 +356,20 @@ public static partial class WorkerAnalyzer
         //      (variables, chains, groups handed to extension methods) can be joined.
         FinishMinimalApiRoutes(registry, assembler);
 
-        // 6) Faz 3: controller attribute routes (ControllerFeatureProvider / DefaultApplicationModelProvider rules).
+        // 6) Faz 3: controller attribute routes (ControllerFeatureProvider / DefaultApplicationModelProvider rules),
+        //    after the MVC settings they depend on (conventions, the Async suffix, where MapControllers mounts them) are read.
         var entryByTreeForRoutes = entries.ToDictionary(e => e.Tree);
+        var mvcConfiguration = ScanMvcConfiguration(entries, ModelFor, RunPhaseIsolated);
+        var (controllerMounts, planWarnings) = PlanControllerMounts(registry.MinimalRoutes, mvcConfiguration);
         var routeContext = new ControllerRouteContext
         {
             Assembler = assembler,
             Registry = registry,
             EntryByTree = entryByTreeForRoutes,
             ModelFor = ModelFor,
+            Mvc = mvcConfiguration,
+            Mounts = controllerMounts,
+            PlanWarnings = planWarnings,
         };
         var seenControllers = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var (entry, classSymbol) in registry.Classes)

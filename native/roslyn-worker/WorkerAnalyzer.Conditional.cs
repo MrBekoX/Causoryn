@@ -175,6 +175,78 @@ public static partial class WorkerAnalyzer
         return false;
     }
 
+    private const string AliasConfigurationReason =
+        "The name is bound through a using alias whose directive stands in a conditional-compilation region (#if/#elif/#else): another build configuration binds the same name to another type.";
+
+    /**
+     * A receiver or type name of `head` (arguments are not part of it) is a using alias that a
+     * conditional-compilation branch declares: the build configuration chooses what it denotes.
+     */
+    private static bool IsAliasConfigurationDependent(SemanticModel model, IReadOnlyList<SourceEntry> entries, SyntaxNode? head)
+    {
+        if (head is null)
+        {
+            return false;
+        }
+
+        var aliasNames = RegionAliasNames(entries);
+        if (aliasNames.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var name in head.DescendantNodesAndSelf(node => node == head || node is not (ArgumentListSyntax or AnonymousFunctionExpressionSyntax or InvocationExpressionSyntax or ElementAccessExpressionSyntax)).OfType<IdentifierNameSyntax>())
+        {
+            if (!aliasNames.Contains(name.Identifier.ValueText) || model.GetAliasInfo(name) is not { } alias)
+            {
+                continue;
+            }
+
+            foreach (var reference in alias.DeclaringSyntaxReferences)
+            {
+                var declaring = entries.FirstOrDefault(e => e.Tree == reference.SyntaxTree);
+                if (declaring is { Regions.IsEmpty: false } && declaring.Regions.Overlaps(reference.GetSyntax().Span))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<SourceEntry>, HashSet<string>> RegionAliasNamesByEntries = new();
+
+    /** The names of the using aliases declared inside a conditional-compilation region (computed once per analysis set; asking the semantic model about every name of a long call chain is quadratic). */
+    private static HashSet<string> RegionAliasNames(IReadOnlyList<SourceEntry> entries) =>
+        RegionAliasNamesByEntries.GetValue(entries, list =>
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in list)
+            {
+                if (entry.Regions.IsEmpty)
+                {
+                    continue;
+                }
+
+                foreach (var directive in entry.Tree.GetRoot().DescendantNodes(node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax).OfType<UsingDirectiveSyntax>())
+                {
+                    if (directive.Alias is { } alias && entry.Regions.Overlaps(directive.Span))
+                    {
+                        names.Add(alias.Name.Identifier.ValueText);
+                    }
+                }
+            }
+
+            return names;
+        });
+
+    private static AmbiguityOut AliasAmbiguity(params string[] candidates) => new()
+    {
+        Candidates = candidates.Take(MaxAmbiguityCandidates).Select(CapText).ToList(),
+        Reason = AliasConfigurationReason,
+    };
+
     private static AmbiguityOut ConfigurationAmbiguity(params string[] candidates) => new()
     {
         Candidates = candidates.Take(MaxAmbiguityCandidates).Select(CapText).ToList(),

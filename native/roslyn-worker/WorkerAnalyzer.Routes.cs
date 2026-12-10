@@ -64,6 +64,12 @@ public static partial class WorkerAnalyzer
             _ => null,
         };
 
+        if (name is not null && ControllerMapNames.Contains(name))
+        {
+            TryControllerMap(context, invocation, name);
+            return;
+        }
+
         if (name is null || !MinimalApiVerbs.TryGetValue(name, out var fixedVerb))
         {
             return;

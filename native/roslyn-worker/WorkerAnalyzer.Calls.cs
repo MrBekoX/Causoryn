@@ -179,16 +179,18 @@ public static partial class WorkerAnalyzer
             return;
         }
 
-        var gated = IsConfigurationDependent(context.Entry, invocation);
+        var inRegion = IsConfigurationDependent(context.Entry, invocation);
+        var viaAlias = !inRegion && IsAliasConfigurationDependent(context.Model, context.Entries, invocation.Expression);
+        var gated = inRegion || viaAlias;
         var target = ResolveTargetRecord(context, info.Symbol);
         if (target is not null)
         {
             AddCallEdges(context, caller, target, gated ? "heuristic" : "verified",
                 SpanEvidence(context.Entry, invocation, "semantic-symbol",
                     gated
-                        ? $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but it stands in a conditional-compilation region (heuristic)."
+                        ? $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but it stands in a conditional-compilation region or is bound through a using alias that one declares (heuristic)."
                         : $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified)."),
-                gated ? ConfigurationAmbiguity(target.Node.QualifiedName) : null, inWorkspace: true);
+                gated ? GatedAmbiguity(viaAlias, target.Node.QualifiedName) : null, inWorkspace: true);
             return;
         }
 
@@ -199,9 +201,12 @@ public static partial class WorkerAnalyzer
         var external = context.Assembler.EnsureExternal(externalName);
         AddCallEdges(context, caller, external, gated ? "heuristic" : "verified",
             SpanEvidence(context.Entry, invocation, "semantic-symbol",
-                $"CALLS: the call in {caller.Node.QualifiedName} was resolved to symbol {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it stands in a conditional-compilation region (heuristic)" : string.Empty)}."),
-            gated ? ConfigurationAmbiguity(externalName) : null, inWorkspace: false);
+                $"CALLS: the call in {caller.Node.QualifiedName} was resolved to symbol {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it stands in a conditional-compilation region or is bound through a using alias that one declares (heuristic)" : string.Empty)}."),
+            gated ? GatedAmbiguity(viaAlias, externalName) : null, inWorkspace: false);
     }
+
+    private static AmbiguityOut GatedAmbiguity(bool viaAlias, string candidate) =>
+        viaAlias ? AliasAmbiguity(candidate) : ConfigurationAmbiguity(candidate);
 
     private static void EmitCreation(CallContext context, SyntaxNode creation, NodeRecord? caller)
     {
@@ -230,16 +235,18 @@ public static partial class WorkerAnalyzer
         }
 
         // new X() hedefi TS adapter kuralıyla kurulan SINIFIN kendisidir.
-        var gated = IsConfigurationDependent(context.Entry, creation);
+        var inRegion = IsConfigurationDependent(context.Entry, creation);
+        var viaAlias = !inRegion && IsAliasConfigurationDependent(context.Model, context.Entries, (creation as ObjectCreationExpressionSyntax)?.Type);
+        var gated = inRegion || viaAlias;
         var target = ResolveTargetRecord(context, containingType);
         if (target is not null)
         {
             AddCallEdges(context, caller, target, gated ? "heuristic" : "verified",
                 SpanEvidence(context.Entry, creation, "semantic-symbol",
                     gated
-                        ? $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName}, but it stands in a conditional-compilation region (semantic-symbol, heuristic)."
+                        ? $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName}, but it stands in a conditional-compilation region or is bound through a using alias that one declares (semantic-symbol, heuristic)."
                         : $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName} (semantic-symbol, verified)."),
-                gated ? ConfigurationAmbiguity(target.Node.QualifiedName) : null, inWorkspace: true);
+                gated ? GatedAmbiguity(viaAlias, target.Node.QualifiedName) : null, inWorkspace: true);
             return;
         }
 
@@ -247,8 +254,8 @@ public static partial class WorkerAnalyzer
         var external = context.Assembler.EnsureExternal(externalName);
         AddCallEdges(context, caller, external, gated ? "heuristic" : "verified",
             SpanEvidence(context.Entry, creation, "semantic-symbol",
-                $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it stands in a conditional-compilation region (heuristic)" : string.Empty)}."),
-            gated ? ConfigurationAmbiguity(externalName) : null, inWorkspace: false);
+                $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it stands in a conditional-compilation region or is bound through a using alias that one declares (heuristic)" : string.Empty)}."),
+            gated ? GatedAmbiguity(viaAlias, externalName) : null, inWorkspace: false);
     }
 
     private static void EmitUnresolvedCall(
@@ -434,9 +441,13 @@ public static partial class WorkerAnalyzer
             return string.Empty;
         }
 
-        var owner = type.ContainingType is null
-            ? CapText(type.Name)
-            : MemberQualifiedName(TypeQualifiedName(type.ContainingType), type.Name);
+        if (type.ContainingType is not null)
+        {
+            // A nested type: the containing type's name already carries the namespace.
+            return MemberQualifiedName(TypeQualifiedName(type.ContainingType), type.Name);
+        }
+
+        var owner = CapText(type.Name);
         var ns = type.ContainingNamespace;
         return ns is { IsGlobalNamespace: false } ? CapText($"{CapText(ns.ToDisplayString())}.{owner}") : owner;
     }

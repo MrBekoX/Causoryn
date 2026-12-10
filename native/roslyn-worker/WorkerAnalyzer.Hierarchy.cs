@@ -104,6 +104,8 @@ public static partial class WorkerAnalyzer
             var typeInfo = model.GetTypeInfo(baseTypeSyntax.Type);
             var baseSymbol = (typeInfo.Type ?? typeInfo.ConvertedType) as INamedTypeSymbol;
             var isResolved = baseSymbol is not null && baseSymbol.TypeKind != TypeKind.Error;
+            var viaAlias = isResolved && IsAliasConfigurationDependent(model, entries, baseTypeSyntax.Type);
+            var aliasResolution = viaAlias ? "heuristic" : "verified";
 
             if (isResolved)
             {
@@ -142,10 +144,10 @@ public static partial class WorkerAnalyzer
                         continue;
                     }
 
-                    assembler.AddEdge(edgeKind, ownerRecord, targetRecord, "verified",
+                    assembler.AddEdge(edgeKind, ownerRecord, targetRecord, aliasResolution,
                         SpanEvidence(entry, baseTypeSyntax, "semantic-symbol",
-                            $"{edgeKind}: the {ownerRecord.Node.QualifiedName} declaration was resolved to type {targetRecord.Node.QualifiedName} by the Roslyn semantic model (verified)."),
-                        null);
+                            $"{edgeKind}: the {ownerRecord.Node.QualifiedName} declaration was resolved to type {targetRecord.Node.QualifiedName} by the Roslyn semantic model ({(viaAlias ? "heuristic: the name is a using alias declared in a conditional-compilation region" : "verified")})."),
+                        viaAlias ? AliasAmbiguity(targetRecord.Node.QualifiedName) : null);
                     continue;
                 }
 
@@ -156,10 +158,10 @@ public static partial class WorkerAnalyzer
                 }
 
                 var externalRecord = assembler.EnsureExternal(externalName);
-                assembler.AddEdge(edgeKind, ownerRecord, externalRecord, "verified",
+                assembler.AddEdge(edgeKind, ownerRecord, externalRecord, aliasResolution,
                     SpanEvidence(entry, baseTypeSyntax, "semantic-symbol",
-                        $"{edgeKind}: the {ownerRecord.Node.QualifiedName} declaration was resolved to type {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node."),
-                    null);
+                        $"{edgeKind}: the {ownerRecord.Node.QualifiedName} declaration was resolved to type {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(viaAlias ? "; the name is a using alias declared in a conditional-compilation region (heuristic)" : string.Empty)}."),
+                    viaAlias ? AliasAmbiguity(externalName) : null);
                 continue;
             }
 

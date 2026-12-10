@@ -39,7 +39,11 @@ public static partial class WorkerAnalyzer
         NodeRecord? Handler,
         bool SemanticBasis,
         bool Gated,
-        GroupPrefix Prefix);
+        GroupPrefix Prefix,
+        bool IsControllerMap = false);
+
+    /** A `MapControllers`-family call whose receiver prefix is known: the controllers are mounted under it. */
+    private sealed record ControllerMount(IReadOnlyList<string> Segments, bool IsVerified);
 
     private sealed record GroupCallSite(
         SourceEntry Entry,
@@ -50,6 +54,15 @@ public static partial class WorkerAnalyzer
     {
         public List<RouteRegistration> Registrations { get; } = new();
         public List<GroupCallSite> CallSites { get; } = new();
+
+        /** The readable, distinct mounts of the controllers (`MapControllers` and its siblings). */
+        public List<ControllerMount> ControllerMounts { get; } = new();
+
+        /** `MapControllers`-family calls whose receiver is not readable, or that stand in an `#if` region. */
+        public int UnreadableControllerMaps { get; set; }
+
+        /** Any `MapControllers`-family call was recorded. */
+        public bool HasControllerMaps => ControllerMounts.Count > 0 || UnreadableControllerMaps > 0;
     }
 
     private static bool IsEndpointBuilderType(ITypeSymbol type) =>
@@ -125,10 +138,7 @@ public static partial class WorkerAnalyzer
             case IParameterSymbol parameter:
                 if (parameter.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction })
                 {
-                    // UseEndpoints(endpoints => ...): the framework passes the application's own builder.
-                    return type is not null && type.ToDisplayString() == EndpointRouteBuilderInterface
-                        ? new KnownPrefix([], true)
-                        : new UnreadablePrefix($"the lambda parameter '{parameter.Name}' is not an endpoint route builder");
+                    return EvaluateLambdaParameterPrefix(model, parameter, type);
                 }
 
                 return new ParameterPrefix(parameter.OriginalDefinition, [], true);
@@ -137,6 +147,46 @@ public static partial class WorkerAnalyzer
                     ? new KnownPrefix([], false)
                     : new UnreadablePrefix($"the route builder '{CapText(expression.ToString())}' is not a local variable, a parameter or a MapGroup call");
         }
+    }
+
+    private const string EndpointRoutingExtensions = "Microsoft.AspNetCore.Builder.EndpointRoutingApplicationBuilderExtensions";
+
+    /**
+     * A lambda parameter is the application's own route builder only when the lambda is the argument of the
+     * framework's `UseEndpoints(Action<IEndpointRouteBuilder>)`, which passes the application builder. Any other
+     * lambda (a helper that hands in a `MapGroup` result) receives a builder whose prefix the worker cannot read.
+     */
+    private static GroupPrefix EvaluateLambdaParameterPrefix(SemanticModel model, IParameterSymbol parameter, ITypeSymbol? type)
+    {
+        var unreadable = new UnreadablePrefix($"the lambda parameter '{parameter.Name}' is a route builder handed in by code other than UseEndpoints");
+        var lambda = parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax().AncestorsAndSelf().OfType<AnonymousFunctionExpressionSyntax>().FirstOrDefault();
+        if (type is null || type.ToDisplayString() != EndpointRouteBuilderInterface ||
+            lambda?.Parent is not ArgumentSyntax { Parent: ArgumentListSyntax { Parent: InvocationExpressionSyntax invocation } })
+        {
+            return unreadable;
+        }
+
+        var name = invocation.Expression switch
+        {
+            MemberAccessExpressionSyntax access => access.Name.Identifier.ValueText,
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+            _ => null,
+        };
+        if (name != "UseEndpoints")
+        {
+            return unreadable;
+        }
+
+        var info = model.GetSymbolInfo(invocation);
+        var methods = (info.Symbol is null ? info.CandidateSymbols : [info.Symbol]).OfType<IMethodSymbol>().ToList();
+        if (methods.Count == 0)
+        {
+            return new KnownPrefix([], false); // the call does not bind: known-name rule, never verified
+        }
+
+        return methods.All(m => m.ContainingType.ToDisplayString() == EndpointRoutingExtensions)
+            ? new KnownPrefix([], true)
+            : unreadable;
     }
 
     private static GroupPrefix EvaluateGroupInvocation(SemanticModel model, InvocationExpressionSyntax invocation, ITypeSymbol? type, int depth)
@@ -177,6 +227,9 @@ public static partial class WorkerAnalyzer
             : new UnreadablePrefix($"the route builder comes from the call '{CapText(name)}', which is not MapGroup");
     }
 
+    /** The locals of each scope (method, accessor, lambda, local function, or the whole file for top-level code) that are assigned, passed by ref/out or incremented: found once per scope. */
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SyntaxNode, HashSet<ILocalSymbol>> ReassignedLocalsByScope = new();
+
     /** A local that is assigned after its declaration, passed by ref/out, or incremented has no single prefix. */
     private static bool IsReassigned(SemanticModel model, ILocalSymbol local, VariableDeclaratorSyntax declarator)
     {
@@ -187,24 +240,28 @@ public static partial class WorkerAnalyzer
             scope = declarator.SyntaxTree.GetRoot();
         }
 
-        foreach (var node in scope.DescendantNodes())
+        var reassigned = ReassignedLocalsByScope.GetValue(scope, node =>
         {
-            ExpressionSyntax? target = node switch
+            var found = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+            foreach (var descendant in node.DescendantNodes())
             {
-                AssignmentExpressionSyntax assignment => assignment.Left,
-                ArgumentSyntax { RefKindKeyword.RawKind: not 0 } argument => argument.Expression,
-                PrefixUnaryExpressionSyntax prefix => prefix.Operand,
-                PostfixUnaryExpressionSyntax postfix => postfix.Operand,
-                _ => null,
-            };
-            if (target is IdentifierNameSyntax identifier && identifier.Identifier.ValueText == local.Name &&
-                SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier).Symbol, local))
-            {
-                return true;
+                ExpressionSyntax? target = descendant switch
+                {
+                    AssignmentExpressionSyntax assignment => assignment.Left,
+                    ArgumentSyntax { RefKindKeyword.RawKind: not 0 } argument => argument.Expression,
+                    PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PreIncrementExpression or (int)SyntaxKind.PreDecrementExpression } prefix => prefix.Operand,
+                    PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.PostIncrementExpression or (int)SyntaxKind.PostDecrementExpression } postfix => postfix.Operand,
+                    _ => null,
+                };
+                if (target is IdentifierNameSyntax identifier && model.GetSymbolInfo(identifier).Symbol is ILocalSymbol assigned)
+                {
+                    found.Add(assigned);
+                }
             }
-        }
 
-        return false;
+            return found;
+        });
+        return reassigned.Contains(local);
     }
 
     /** A call of a source method that takes an endpoint route builder: the prefixes it passes, per parameter. */
@@ -300,7 +357,7 @@ public static partial class WorkerAnalyzer
                 {
                     var relative = (ParameterPrefix)registration.Prefix;
                     reached.Add(registration);
-                    EmitMinimalRoute(registration, segments.Concat(relative.Segments).ToList(), verified && relative.IsVerified, assembler);
+                    EmitMinimalRoute(registration, segments.Concat(relative.Segments).ToList(), verified && relative.IsVerified, assembler, scope);
                 }
             }
 
@@ -320,11 +377,10 @@ public static partial class WorkerAnalyzer
             switch (registration.Prefix)
             {
                 case KnownPrefix known:
-                    EmitMinimalRoute(registration, known.Segments, known.IsVerified, assembler);
+                    EmitMinimalRoute(registration, known.Segments, known.IsVerified, assembler, scope);
                     break;
                 case UnreadablePrefix unreadable:
-                    assembler.AddWarning(
-                        $"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the route group prefix is not readable ({unreadable.Reason})");
+                    ReportUnreadableRegistration(scope, assembler, registration, $"the route group prefix is not readable ({unreadable.Reason})");
                     break;
             }
         }
@@ -342,19 +398,60 @@ public static partial class WorkerAnalyzer
 
         foreach (var registration in scope.Registrations.Where(r => r.Prefix is ParameterPrefix && !reached.Contains(r)))
         {
-            assembler.AddWarning(
-                $"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the route group is a parameter of the registering method and no analysed call passes it a readable prefix");
+            ReportUnreadableRegistration(scope, assembler, registration, "the route group is a parameter of the registering method and no analysed call passes it a readable prefix");
         }
     }
 
-    private static void EmitMinimalRoute(RouteRegistration registration, IReadOnlyList<string> segments, bool prefixVerified, GraphAssembler assembler)
+    private static void ReportUnreadableRegistration(MinimalRouteScope scope, GraphAssembler assembler, RouteRegistration registration, string reason)
     {
+        if (registration.IsControllerMap)
+        {
+            scope.UnreadableControllerMaps++;
+            assembler.AddWarning(
+                $"Controller route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — {reason}; the controllers it maps get no endpoint through this call");
+            return;
+        }
+
+        assembler.AddWarning($"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — {reason}");
+    }
+
+    private static void EmitMinimalRoute(RouteRegistration registration, IReadOnlyList<string> segments, bool prefixVerified, GraphAssembler assembler, MinimalRouteScope scope)
+    {
+        if (registration.IsControllerMap)
+        {
+            if (registration.Gated)
+            {
+                scope.UnreadableControllerMaps++;
+                assembler.AddWarning(
+                    $"Controller route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the call stands in a conditional-compilation region (#if), so the mount of the controllers depends on the build configuration");
+            }
+            else if (!scope.ControllerMounts.Any(m => m.Segments.SequenceEqual(segments)))
+            {
+                scope.ControllerMounts.Add(new ControllerMount(segments.ToList(), prefixVerified && registration.SemanticBasis));
+            }
+            else if (prefixVerified && registration.SemanticBasis)
+            {
+                var index = scope.ControllerMounts.FindIndex(m => m.Segments.SequenceEqual(segments));
+                scope.ControllerMounts[index] = scope.ControllerMounts[index] with { IsVerified = true };
+            }
+
+            return;
+        }
+
         if (registration.Gated)
         {
             // An endpoint node has no resolution to cap: a registration inside a conditional-compilation region
             // exists in some build configurations only, so no endpoint is emitted.
             assembler.AddWarning(
                 $"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the registration stands in a conditional-compilation region (#if), so the route depends on the build configuration");
+            return;
+        }
+
+        if (segments.Any(segment => segment.Contains("//", StringComparison.Ordinal)))
+        {
+            // RoutePatternParser rejects a group prefix with an empty segment when MapGroup is called: the application does not start.
+            assembler.AddWarning(
+                $"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — a MapGroup prefix has consecutive '/' separators; the framework rejects it at registration");
             return;
         }
 
