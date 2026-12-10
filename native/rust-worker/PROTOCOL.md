@@ -316,7 +316,10 @@ bound to none of them in particular:
 - A caller declared under competing alternatives (`#[cfg(a)] fn go()` and `#[cfg(not(a))] fn go()`)
   has one node. A call it makes keeps its resolution when its target exists wherever the
   alternatives' common gates hold, and only when every alternative makes that call; a call made by
-  some alternatives only is `heuristic` with the gate stated.
+  some alternatives only is `heuristic` with the gate stated. A declaration whose own gates equal
+  the gates shared by all declarations (an inherent `fn fmt` next to a `#[cfg(feature = "display")]
+  impl Display ... fn fmt`) exists wherever the node does, so its calls keep their resolution;
+  only declarations that carry extra gates are held to the calls every alternative makes.
 
 **Route detection (L3):** an attribute whose last path segment is `get`, `post`, `put`, `delete`,
 `patch`, `head`, `options`, `connect` or `trace` (case-insensitive; `actix_web::get` works too)
@@ -333,8 +336,14 @@ the request (`route_scan.rs`, `route_emit.rs`):
   `scope("/")` and `get("/p")` give `//p`). A handler registered under two scopes serves two
   routes. A route attribute of a fn that stands directly in an inline module carrying
   `#[actix_web::scope("/p")]` (or `#[scope("/p")]`) has the module prefix put before its path by
-  plain concatenation, as the macro does (`scope("/api")` with `get("users")` is `/apiusers`);
-  nested modules do not inherit it. A scope argument the macro rejects (a trailing `/`, a
+  plain concatenation, as the macro does (`scope("/api")` with `get("users")` is `/apiusers`),
+  but only when the macro rewrites the attribute: its path is exactly one of `connect`, `delete`,
+  `get`, `head`, `options`, `patch`, `post`, `put`, `query`, `trace`, `route`, `ROUTE` (one
+  segment, no leading `::`, exact case; actix-web-codegen 4.6.0 `scope.rs` / `route.rs`
+  `Path::is_ident`). `#[actix_web::get("/p")]`, `#[::actix_web::get("/p")]`, an alias such as
+  `#[GET("/p")]` or `#[Route(..)]` keeps its own path (the framework serves it without the
+  prefix) and stays `verified`; the bare inner verbs of `#[routes]` are prefixed. Nested modules
+  do not inherit the prefix. A scope argument the macro rejects (a trailing `/`, a
   non-literal) gives no route and a `RUST_ROUTE_PREFIX_UNREADABLE` warning.
 - Rocket: `rocket::build().mount("/base", routes![h, ...])`; the path is the base joined with the
   route path, empty segments dropped (`/api/` + `/p` is `/api/p`), the query part (`?<a>&<b>`)
@@ -427,9 +436,15 @@ reason: the fn or a module around it carries a configuration gate (`#[cfg(window
 `#[cfg(feature = "slow")]`, `#![cfg(unix)]`; `cfg(test)` alone is not one), its file is an
 orphan (no `mod` declaration and no Cargo target layout reaches it: a file under `src/` that
 nothing declares, `tests/sub/helper.rs` next to a `tests/sub/main.rs`), its crate root is an
-`examples/` or `benches/` target, or a `main.rs` / `lib.rs` more than one directory below
-`tests/`, `examples/` or `benches/` (a fixture crate, not a Cargo target) (`cargo test` builds examples and does not run them), or a
-plain `#[test]` takes arguments (rustc rejects it). A `Cargo.toml` is not read: `test = false`,
+`examples/` or `benches/` target (`cargo test` builds examples and does not run them), or a
+`main.rs` / `lib.rs` more than one directory below `tests/`, `examples/` or `benches/` (a fixture
+crate, not an auto-discovered Cargo target), or a plain `#[test]` takes arguments (rustc rejects
+it). The warning for the last two cases reads "its crate root lies inside a `tests/`,
+`examples/` or `benches/` folder, and without Cargo.toml it cannot be told whether `cargo test`
+builds and runs it". Known gap: a workspace member crate under `examples/<name>/` or
+`tests/<name>/` (listed in `[workspace] members`, so `cargo test --workspace` runs its tests) is
+indistinguishable from a fixture crate of the same shape without `Cargo.toml`; its tests stay
+Functions. A `Cargo.toml` is not read: `test = false`,
 `harness = false`, `autotests = false`, `[[test]] path = ...` and the features of a run are
 runner settings the worker does not see, and a module declared by a macro (`automod::dir!`) is
 not followed; the tests of such files are Functions, never listed as tests.

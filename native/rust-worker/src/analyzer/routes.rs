@@ -143,9 +143,19 @@ fn parse_route_attr(attr: &Attribute) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The attribute names the `#[scope]` macro rewrites (actix-web-codegen 4.6.0 `scope.rs`
+/// `has_allowed_methods_in_scope` and `route.rs` `MethodType::from_path`): `Path::is_ident`, so
+/// one segment, no leading `::`, exact case.
+const SCOPE_REWRITTEN: [&str; 12] = [
+    "connect", "delete", "get", "head", "options", "patch", "post", "put", "query", "trace",
+    "route", "ROUTE",
+];
+
 /// The `#[scope("/prefix")]` attribute of actix-web-codegen on an inline module: every route
-/// attribute of a fn directly in the module gets the prefix by plain string concatenation
-/// (`format!("{prefix}{path}")`, no slash is inserted; actix-web-codegen 4.6.0 `scope.rs`).
+/// attribute of a fn directly in the module that the macro rewrites (`SCOPE_REWRITTEN`: a bare
+/// `#[get(..)]`, `#[route(..)]`, `#[ROUTE(..)]`; not `#[actix_web::get(..)]`, `#[::actix_web::get]`
+/// or an alias such as `#[GET]`) gets the prefix by plain string concatenation
+/// (`format!("{prefix}{path}")`, no slash is inserted).
 #[derive(Clone, PartialEq, Eq, Default)]
 pub(super) enum ScopePrefix {
     #[default]
@@ -192,8 +202,11 @@ pub(super) fn collect_route_decl(
     };
     for attr in attrs {
         for (method, path) in parse_route_attr(attr) {
+            let rewritten = SCOPE_REWRITTEN
+                .iter()
+                .any(|name| attr.path().is_ident(name));
             let path = match scope {
-                ScopePrefix::Lit(prefix) => format!("{prefix}{path}"),
+                ScopePrefix::Lit(prefix) if rewritten => format!("{prefix}{path}"),
                 _ => path,
             };
             routes.push(RouteAttr {

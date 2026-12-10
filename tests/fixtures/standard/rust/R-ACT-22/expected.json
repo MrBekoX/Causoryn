@@ -1,0 +1,27 @@
+{
+  "rule": "The scope macro rewrites only attributes whose path is one bare name (`get`, `route`, ...): bare `#[get]`, `#[route]` and the inner verbs of `#[routes]` get the prefix; `#[actix_web::put]` and `#[actix_web::route]` keep their own path.",
+  "source": "actix-web-codegen 4.6.0 src/scope.rs (`modify_attribute_with_scope`, `has_allowed_methods_in_scope`: `Path::is_ident` on the attribute path) and src/route.rs (`MethodType::from_path`; `Args::new`, `Route::new`, `impl ToTokens for Route`: the attribute makes `struct <fn>` with `impl HttpServiceFactory { fn register }`, so the route exists only once the factory is passed to `App::service`/`Scope::service`/`ServiceConfig::service`); actix-web 4.22.0 src/app.rs (`App::service`, `App::configure`), src/scope.rs (`Scope::service`: the scope path prefixes every registered resource), src/request.rs (`HttpRequest::match_pattern`, used as the oracle)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "actix-web 4.22.0"
+    ],
+    "output": "$ cargo run --quiet\nNOROUTE GET /a 404\nROUTE GET /v1/a -> crate::v1::a\nROUTE PUT /b -> crate::v1::b\nNOROUTE PUT /v1/b 404\nNOROUTE GET /c 404\nROUTE GET /v1/c -> crate::v1::c\nROUTE POST /v1/c -> crate::v1::c\nROUTE DELETE /d -> crate::v1::d\nNOROUTE DELETE /v1/d 404\nNOROUTE GET /e1 404\nROUTE GET /v1/e1 -> crate::v1::e\nNOROUTE GET /e2 404\nROUTE GET /v1/e2 -> crate::v1::e\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /v1/a -> crate::v1::a",
+    "ROUTE PUT /b -> crate::v1::b",
+    "ROUTE GET /v1/c -> crate::v1::c",
+    "ROUTE POST /v1/c -> crate::v1::c",
+    "ROUTE DELETE /d -> crate::v1::d",
+    "ROUTE GET /v1/e1 -> crate::v1::e",
+    "ROUTE GET /v1/e2 -> crate::v1::e"
+  ]
+}

@@ -79,6 +79,35 @@ fn a_scope_attribute_prefixes_the_route_attributes_of_the_module_by_plain_concat
 }
 
 #[test]
+fn a_scope_attribute_rewrites_only_the_bare_route_attributes() {
+    // actix-web-codegen 4.6.0 `scope.rs`: `Path::is_ident` on the attribute (one segment, no
+    // leading `::`, exact case) over the verbs, `route` and `ROUTE`.
+    let src = "use actix_web::{get, route, routes, App};\nuse actix_web::get as GET;\nuse actix_web::route as ROUTE;\n#[actix_web::scope(\"/v1\")]\nmod v1 {\n    use actix_web::{get, route, routes};\n    #[get(\"/a\")]\n    pub async fn a() {}\n    #[actix_web::put(\"/b\")]\n    pub async fn b() {}\n    #[::actix_web::get(\"/c\")]\n    pub async fn c() {}\n    #[super::GET(\"/d\")]\n    pub async fn d() {}\n    #[super::ROUTE(\"/e\", method = \"GET\")]\n    pub async fn e() {}\n    #[actix_web::head(\"/f\")]\n    pub async fn f() {}\n    #[routes]\n    #[get(\"/g1\")]\n    #[post(\"/g2\")]\n    pub async fn g() {}\n    #[route(\"/h\", method = \"GET\")]\n    pub async fn h() {}\n}\nfn main() { App::new().service(v1::a).service(v1::b).service(v1::c).service(v1::d).service(v1::e).service(v1::f).service(v1::g).service(v1::h); }\n";
+    let result = run(&[("src/main.rs", src)]);
+    let got = routes(&result);
+    for expected in [
+        route("verified", "GET /v1/a", "crate::v1::a"),
+        route("verified", "PUT /b", "crate::v1::b"),
+        route("verified", "GET /c", "crate::v1::c"),
+        route("verified", "GET /d", "crate::v1::d"),
+        route("verified", "HEAD /f", "crate::v1::f"),
+        route("verified", "GET /v1/g1", "crate::v1::g"),
+        route("verified", "GET /v1/h", "crate::v1::h"),
+    ] {
+        assert!(got.contains(&expected), "{expected:?} in {got:?}");
+    }
+    // `super::ROUTE` is a path of two segments: not rewritten (only a bare `ROUTE` is).
+    assert!(
+        got.contains(&route("verified", "GET /e", "crate::v1::e")),
+        "{got:?}"
+    );
+    assert!(
+        got.iter().all(|r| r.0 == "verified" || r.0 == "heuristic"),
+        "{got:?}"
+    );
+}
+
+#[test]
 fn a_scope_attribute_the_macro_rejects_gives_no_route() {
     for attr in ["\"/api/\"", "PREFIX"] {
         let src = format!("use actix_web::{{get, App}};\nconst PREFIX: &str = \"/api\";\n#[actix_web::scope({attr})]\nmod api {{\n    #[get(\"/u\")]\n    pub async fn list() {{}}\n}}\nfn main() {{ App::new().service(api::list); }}\n");
@@ -190,6 +219,19 @@ fn calls_of_a_fn_declared_under_competing_alternatives_are_judged_per_declaratio
     let modules = "#[cfg(a)]\nmod imp { pub fn f() { h(); } fn h() {} }\n#[cfg(not(a))]\nmod imp { pub fn f() { h(); } fn h() {} }\n";
     let result = run(&[("src/main.rs", modules)]);
     assert_eq!(verified_calls(&result, "crate::imp::f"), ["crate::imp::h"]);
+}
+
+#[test]
+fn an_ungated_declaration_of_a_merged_caller_keeps_its_calls() {
+    // An inherent `fmt` next to a feature-gated trait impl `fmt`: one node, but the inherent
+    // declaration exists wherever the node does, so its call holds; the gated one stays capped.
+    let src = "pub struct A;\nfn dec() {}\nfn only_gated() {}\nimpl A { pub fn fmt(&self) { dec(); } }\n#[cfg(feature = \"d\")]\nimpl std::fmt::Display for A {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { only_gated(); Ok(()) }\n}\n";
+    let result = run(&[("src/main.rs", src)]);
+    assert_eq!(verified_calls(&result, "crate::A::fmt"), ["crate::dec"]);
+    // Every declaration carries an extra gate: only the common call stays.
+    let pair = "pub struct A;\nfn dec() {}\nfn only_gated() {}\n#[cfg(feature = \"a\")]\nimpl A { pub fn fmt(&self) { dec(); } }\n#[cfg(feature = \"b\")]\nimpl std::fmt::Display for A {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { dec(); only_gated(); Ok(()) }\n}\n";
+    let result = run(&[("src/main.rs", pair)]);
+    assert_eq!(verified_calls(&result, "crate::A::fmt"), ["crate::dec"]);
 }
 
 #[test]

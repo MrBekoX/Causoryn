@@ -27,12 +27,16 @@ pub(super) fn process_bodies(tables: &mut Tables, ctx: &ItemCtx, items: &[Item],
         }
         // A fn declared under competing alternatives is one node: the gates it exists under
         // are the ones every declaration shares (`Tables::item_gates`).
-        let caller_gates = tables
-            .item_gates
-            .get(&caller)
-            .cloned()
-            .unwrap_or(caller_gates);
-        let alt_common = altcalls::common_calls(tables, &caller);
+        let shared = tables.item_gates.get(&caller).cloned();
+        // A declaration that carries no gate beyond the shared ones exists wherever the node
+        // does, so every call it makes holds there: only declarations with extra gates are
+        // capped to the calls all declarations make.
+        let alt_common = if shared.as_ref().is_some_and(|g| *g == caller_gates) {
+            None
+        } else {
+            altcalls::common_calls(tables, &caller)
+        };
+        let caller_gates = shared.unwrap_or(caller_gates);
         let mut visitor = CallVisitor {
             alt_common,
             rel_path: ctx.rel_path,

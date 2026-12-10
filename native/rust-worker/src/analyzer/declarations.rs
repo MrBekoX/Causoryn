@@ -241,7 +241,8 @@ fn register_type(tables: &mut Tables, ctx: &ItemCtx, name: &str, key: &NodeKey) 
 /// configuration: the fn and its modules carry no configuration gate (`cfgs.rs`; a gated test
 /// exists only when the cfg holds, e.g. `#[cfg(feature = "slow")]` with the feature off), the
 /// file is reached by a crate root (a file that no `mod` declares is not compiled), the crate
-/// root is not an `examples/` or `benches/` target (not run by `cargo test`), and a plain
+/// root does not lie in an `examples/` or `benches/` target or a deeper folder of `tests/`, `examples/`
+/// or `benches/` (not run by `cargo test`, or not known to be), and a plain
 /// `#[test]` takes no arguments. Anything else stays a `Function`; the reason goes to a warning.
 pub(super) fn classify_fn(
     ctx: &ItemCtx,
@@ -256,7 +257,7 @@ pub(super) fn classify_fn(
     } else if ctx.modid.is_orphan() {
         Some("its file is reached by no crate root (no `mod` declaration, not a Cargo target)")
     } else if !ctx.modid.runs_tests() {
-        Some("its crate is an `examples/` or `benches/` target, which `cargo test` does not run")
+        Some("its crate root lies inside a `tests/`, `examples/` or `benches/` folder, and without Cargo.toml it cannot be told whether `cargo test` builds and runs it")
     } else if attr == TestAttr::Plain && !item_fn.sig.inputs.is_empty() {
         Some("a plain `#[test]` fn takes no arguments (rustc rejects it)")
     } else {

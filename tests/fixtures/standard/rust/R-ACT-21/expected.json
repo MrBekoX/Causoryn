@@ -1,0 +1,22 @@
+{
+  "rule": "Inside an `#[actix_web::scope(\"/api\")]` module a path-qualified route attribute (`#[actix_web::get(\"/users\")]`) is not rewritten by the scope macro: the route is `/users`, not `/api/users`.",
+  "source": "actix-web-codegen 4.6.0 src/scope.rs (`modify_attribute_with_scope`, `has_allowed_methods_in_scope`: `Path::is_ident` on the attribute path) and src/route.rs (`MethodType::from_path`; `Args::new`, `Route::new`, `impl ToTokens for Route`: the attribute makes `struct <fn>` with `impl HttpServiceFactory { fn register }`, so the route exists only once the factory is passed to `App::service`/`Scope::service`/`ServiceConfig::service`); actix-web 4.22.0 src/app.rs (`App::service`, `App::configure`), src/scope.rs (`Scope::service`: the scope path prefixes every registered resource), src/request.rs (`HttpRequest::match_pattern`, used as the oracle)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "actix-web 4.22.0"
+    ],
+    "output": "$ cargo run --quiet\nROUTE GET /users -> crate::api::list_users\nNOROUTE GET /api/users 404\nROUTE POST /users -> crate::api::create_user\nNOROUTE POST /api/users 404\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /users -> crate::api::list_users",
+    "ROUTE POST /users -> crate::api::create_user"
+  ]
+}
