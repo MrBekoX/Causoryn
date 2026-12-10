@@ -14,9 +14,8 @@ import { expressBindingOf, joinExpressPaths, unwrap } from "./express-bindings.j
 import { writtenSymbolsOf } from "./reassigned-callees.js";
 import { markShadowedClaims, withoutUnprovenAllClaims } from "./express-claim-rules.js";
 import { CallSiteIndex } from "./express-call-sites.js";
-import { hasComputedLoad, isErasedImport, loadSitesIndex } from "./module-load-sites.js";
-import { collectionOf } from "./test-collection.js";
-import { mentionsTestBlocks } from "./test-titles.js";
+import { hasComputedLoad, loadProvesNothing, loadSitesIndex, testsRequireMain } from "./module-load-sites.js";
+import { TestFiles } from "./test-files.js";
 
 export { joinExpressPaths, unwrap };
 
@@ -101,10 +100,12 @@ class ExpressAnalysis {
   private readonly instances = new Map<ts.CallExpression, ExpressInstance | null>();
   private readonly bySymbol = new Map<ts.Symbol, ExpressInstance | null>();
   private readonly active = new Set<ts.Symbol | ts.Node>();
+  private readonly tests: TestFiles;
   private readonly callSiteIndex: CallSiteIndex;
 
   constructor(private readonly context: AnalysisContext) {
     this.checker = context.checker;
+    this.tests = new TestFiles(context);
     this.callSiteIndex = new CallSiteIndex(context, (specifier, from) => this.moduleEntry(specifier, from), (entry) => this.moduleValue(entry));
   }
 
@@ -171,14 +172,10 @@ class ExpressAnalysis {
     const loads = loadSitesIndex(this.context).get(file);
     if (loads === undefined) return hasComputedLoad(this.context);
     if (loads.length > MAX_CALL_SITES) return true;
+    // A module that tests `require.main === module` is written to be run: it is an entry even when a test also loads it (the test, not the application, is then its only loader).
+    if (loads.every((load) => this.tests.isTestFile(load.getSourceFile())) && testsRequireMain(file)) return hasComputedLoad(this.context);
     path.add(file);
-    return !loads.some((load) => !this.isTestFile(load.getSourceFile()) && !isErasedImport(this.context, load) && !this.siteConditional(load, instance, path, depth + 1));
-  }
-
-  /** A file the test collection classifies as a test: a load there is no proof that the application loads the module. */
-  private isTestFile(sourceFile: ts.SourceFile): boolean {
-    const entry = this.context.entries.get(canonicalPath(sourceFile.fileName));
-    return entry !== undefined && !sourceFile.isDeclarationFile && mentionsTestBlocks(entry.content) && collectionOf(this.context, entry, sourceFile).collected;
+    return !loads.some((load) => !this.tests.isTestFile(load.getSourceFile()) && !loadProvesNothing(this.context, load) && !this.siteConditional(load, instance, path, depth + 1));
   }
 
   /**
@@ -194,6 +191,8 @@ class ExpressAnalysis {
 
   private siteConditional(site: ts.Node, instance: ExpressInstance | undefined, path: Set<ts.Node>, depth: number): boolean {
     if (isConditionalSite(site)) return true;
+    // a registration, a call or a build in a test file, or in a module that only test files load (a test helper), runs when the test runs, not when the application starts
+    if (this.tests.isTestFile(site.getSourceFile()) || this.tests.loadedOnlyByTests(site.getSourceFile())) return true;
     const owner = enclosingFunctionOf(site);
     if (owner === undefined) {
       // module level: it runs when the module is loaded; for an instance created in another module that needs a load that is not conditional

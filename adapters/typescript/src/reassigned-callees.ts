@@ -80,7 +80,11 @@ function collectDestructured(
       for (const element of expression.elements) stack.push(ts.isSpreadElement(element) ? element.expression : element);
     } else if (ts.isObjectLiteralExpression(expression)) {
       for (const property of expression.properties) {
-        if (ts.isShorthandPropertyAssignment(property)) add(unwrapAliasSymbol(checker, checker.getShorthandAssignmentValueSymbol(property)), property, undefined);
+        if (ts.isShorthandPropertyAssignment(property)) {
+          const local = checker.getShorthandAssignmentValueSymbol(property);
+          add(unwrapAliasSymbol(checker, local), property, undefined);
+          if (local !== undefined) add(local, property, undefined); // the local binding itself (a `let { a } = require(...)` written again)
+        }
         else if (ts.isPropertyAssignment(property)) stack.push(property.initializer);
         else if (ts.isSpreadAssignment(property)) stack.push(property.expression);
       }
@@ -88,6 +92,7 @@ function collectDestructured(
       stack.push(expression.left); // a default value in a destructuring target: `[a = 1] = ...`
     } else {
       add(targetSymbol(checker, expression), expression, undefined);
+      if (ts.isIdentifier(expression)) add(checker.getSymbolAtLocation(expression), expression, undefined);
     }
   }
 }
@@ -111,7 +116,13 @@ function collectWrittenSymbols(context: AnalysisContext): WrittenSymbols {
           if (node.operatorToken.kind === ts.SyntaxKind.EqualsToken && (ts.isArrayLiteralExpression(left) || ts.isObjectLiteralExpression(left))) {
             collectDestructured(context.checker, left, add);
           } else {
-            add(targetSymbol(context.checker, left), left, node.operatorToken.kind === ts.SyntaxKind.EqualsToken ? node.right : undefined);
+            const value = node.operatorToken.kind === ts.SyntaxKind.EqualsToken ? node.right : undefined;
+            add(targetSymbol(context.checker, left), left, value);
+            // `x = ...` on a local that aliases an import or a `require` binding: the local symbol itself is written, not only what it aliases
+            if (ts.isIdentifier(left)) {
+              const local = context.checker.getSymbolAtLocation(left);
+              if (local !== undefined && local !== targetSymbol(context.checker, left)) add(local, left, value);
+            }
           }
         } else if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) {
           collectDestructured(context.checker, node.initializer, add);

@@ -107,3 +107,94 @@ export function isErasedImport(context: AnalysisContext, site: ts.Node): boolean
   const used = valueNamesOf(context, sourceFile);
   return !locals.some((name) => used.has(name));
 }
+
+/** The symbol an identifier names, an import alias followed to what it imports. */
+function aliasTarget(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): ts.Symbol | undefined {
+  return symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0 ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
+/**
+ * True when every value use of the import binding `name` reaches a `const enum` that TypeScript inlines: the binding is the enum
+ * itself, or a namespace import whose every use is `ns.Enum` with `Enum` a const enum. tsc then drops the import; a build tool
+ * that compiles one file at a time (esbuild, swc) keeps it. (`isolatedModules` and `verbatimModuleSyntax` keep the import in tsc
+ * too; the worker reads only `verbatimModuleSyntax`, so under `isolatedModules` the load stays unproven: a recall cost.)
+ */
+function isInlinedConstEnumBinding(context: AnalysisContext, name: ts.Identifier, namespaceImport: boolean): boolean {
+  if (context.compilerOptions.verbatimModuleSyntax === true) return false;
+  const checker = context.checker;
+  if (!namespaceImport) {
+    const target = aliasTarget(checker, checker.getSymbolAtLocation(name));
+    return target !== undefined && (target.flags & ts.SymbolFlags.ConstEnum) !== 0;
+  }
+  let uses = 0;
+  const pending: ts.Node[] = [name.getSourceFile()];
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (ts.isImportDeclaration(node)) continue;
+    if (ts.isIdentifier(node) && node.text === name.text && node !== name && !inTypePosition(node)) {
+      uses += 1;
+      const parent = node.parent;
+      if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node) return false;
+      const member = aliasTarget(checker, checker.getSymbolAtLocation(parent.name));
+      if (member === undefined || (member.flags & ts.SymbolFlags.ConstEnum) === 0) return false;
+    }
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return uses > 0;
+}
+
+/**
+ * True when whether the module is loaded depends on the build tool: a value import whose only used bindings are const enums
+ * (`tsc` inlines them and drops the import, esbuild keeps it), or an `export { T } from "./x"` that names only types (`tsc`
+ * drops the declaration, esbuild keeps it). The load is then no proof, and it is not an erased import either: the file it
+ * names is neither proven loaded nor taken as an entry.
+ */
+function isBuildDependentLoad(context: AnalysisContext, site: ts.Node): boolean {
+  const sourceFile = site.getSourceFile();
+  if (!TS_EXTENSIONS.some((extension) => sourceFile.fileName.endsWith(extension)) || sourceFile.isDeclarationFile) return false;
+  if (ts.isExportDeclaration(site)) {
+    const clause = site.exportClause;
+    if (clause === undefined || !ts.isNamedExports(clause) || clause.elements.length === 0) return false;
+    return clause.elements.every((element) => {
+      if (element.isTypeOnly) return true;
+      const symbol = context.checker.getSymbolAtLocation(element.name);
+      const target = aliasTarget(context.checker, symbol);
+      return target !== undefined && target !== symbol && (target.flags & ts.SymbolFlags.Value) === 0 && (target.flags & ts.SymbolFlags.Type) !== 0;
+    });
+  }
+  if (!ts.isImportDeclaration(site) || site.importClause === undefined) return false;
+  const clause = site.importClause;
+  const names: Array<{ readonly name: ts.Identifier; readonly namespaceImport: boolean }> = [];
+  if (clause.name !== undefined) names.push({ name: clause.name, namespaceImport: false });
+  const bindings = clause.namedBindings;
+  if (bindings !== undefined) {
+    if (ts.isNamespaceImport(bindings)) names.push({ name: bindings.name, namespaceImport: true });
+    else for (const element of bindings.elements) if (!element.isTypeOnly) names.push({ name: element.name, namespaceImport: false });
+  }
+  const used = valueNamesOf(context, sourceFile);
+  const usedNames = names.filter((binding) => used.has(binding.name.text));
+  return usedNames.length > 0 && usedNames.every((binding) => isInlinedConstEnumBinding(context, binding.name, binding.namespaceImport));
+}
+
+/** True when the load statement or call proves nothing about whether the application loads the module: TypeScript erases it, or it depends on the build tool. */
+export function loadProvesNothing(context: AnalysisContext, site: ts.Node): boolean {
+  return isErasedImport(context, site) || isBuildDependentLoad(context, site);
+}
+
+/** True when the file tests `require.main === module` (either order, `==` or `===`): it is written to be run as an entry. */
+export function testsRequireMain(file: ts.SourceFile): boolean {
+  if (!/\brequire\s*\.\s*main\b/.test(file.text)) return false;
+  const isRequireMain = (node: ts.Expression): boolean => ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require" && node.name.text === "main";
+  const isModule = (node: ts.Expression): boolean => ts.isIdentifier(node) && node.text === "module";
+  const pending: ts.Node[] = [file];
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken || node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken)) {
+      if ((isRequireMain(node.left) && isModule(node.right)) || (isModule(node.left) && isRequireMain(node.right))) return true;
+    }
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return false;
+}

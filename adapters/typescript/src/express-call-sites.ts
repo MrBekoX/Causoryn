@@ -2,9 +2,39 @@ import ts from "typescript";
 
 import type { AnalysisContext, SourceEntry } from "./analyzer-graph.js";
 import { isStaticRequireCall, unwrapAliasSymbol, walkPreOrder } from "./analyzer-primitives.js";
-import { instantiationsOfClass, overridingMembersOfThisCall } from "./dispatch-overrides.js";
+import { instantiationsOfClass, overriddenAgain, overridingMembersOfThisCall } from "./dispatch-overrides.js";
 import { unwrap } from "./express-bindings.js";
 import { writtenSymbolsOf } from "./reassigned-callees.js";
+
+/** The class member a function declaration stands for: the method itself, or the property whose initializer is the function. */
+function memberOfFunction(declaration: ts.Node): ts.ClassElement | undefined {
+  if (ts.isMethodDeclaration(declaration)) return ts.isClassLike(declaration.parent) ? declaration : undefined;
+  if ((ts.isArrowFunction(declaration) || ts.isFunctionExpression(declaration)) && ts.isPropertyDeclaration(declaration.parent) && declaration.parent.initializer === declaration && ts.isClassLike(declaration.parent.parent)) return declaration.parent;
+  return undefined;
+}
+
+/** True for `receiver.m(...)` (a property access, the receiver neither `this` nor `super`) whose `m` is an instance member of a class. */
+function receiverCallMayDispatch(call: ts.CallExpression, declaration: ts.Node): boolean {
+  const member = memberOfFunction(declaration);
+  if (member === undefined || isStaticClassMember(member)) return false;
+  const callee = unwrap(call.expression);
+  return ts.isPropertyAccessExpression(callee) && callee.expression.kind !== ts.SyntaxKind.ThisKeyword && callee.expression.kind !== ts.SyntaxKind.SuperKeyword;
+}
+
+function isStaticClassMember(member: ts.ClassElement): boolean {
+  return ts.canHaveModifiers(member) && (ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
+}
+
+/** True when `node` runs while an object is being built: in a constructor or in the initializer of an instance field (an arrow function there keeps the same `this`). */
+function runsWhileBuilding(node: ts.Node): boolean {
+  for (let current: ts.Node | undefined = node.parent; current !== undefined; current = current.parent) {
+    if (ts.isArrowFunction(current)) continue;
+    if (ts.isConstructorDeclaration(current)) return true;
+    if (ts.isPropertyDeclaration(current)) return !isStaticClassMember(current);
+    if (ts.isFunctionLike(current) || ts.isClassStaticBlockDeclaration(current) || ts.isSourceFile(current)) return false;
+  }
+  return false;
+}
 
 /**
  * The call sites of the functions of the analysis set, found by symbol. A call is a call site of a function only when its
@@ -57,13 +87,20 @@ export class CallSiteIndex {
           const declaration = this.checker.getResolvedSignature(node)?.declaration;
           if (declaration === undefined || this.functionOfExpression(node.expression, 0) !== declaration) return undefined;
           add(declaration, node);
-          const overrides = overridingMembersOfThisCall(this.context, node);
-          if (overrides !== undefined) {
+          const markDispatched = (): void => {
             const dispatched = this.dispatched.get(declaration) ?? new Set<ts.CallExpression>();
             dispatched.add(node);
             this.dispatched.set(declaration, dispatched);
+          };
+          // `receiver.m()` on a receiver other than `this` / `super`: the receiver's run-time class may be a subclass that declares `m` again, so the call proves nothing for the lexical `m`.
+          if (receiverCallMayDispatch(node, declaration) && overriddenAgain(this.context, memberOfFunction(declaration) as ts.ClassElement)) markDispatched();
+          const overrides = overridingMembersOfThisCall(this.context, node);
+          if (overrides !== undefined) {
+            markDispatched();
+            // An override is proven by a `this.m()` call only while an object is being built: in a constructor or an instance field initializer `this` is the object that the `new` expression creates, so the build names the class whose method runs. Anywhere else the receiver of the call is not tied to a build.
+            if (!runsWhileBuilding(node)) return undefined;
             for (const member of overrides) {
-              const built = ts.isClassLike(member.parent) ? instantiationsOfClass(this.context, member.parent) : [];
+              const built = ts.isClassLike(member.parent) ? instantiationsOfClass(this.context, member.parent, member) : [];
               if (built.length === 0) continue; // the override of a class nobody builds never answers
               add(member, node);
               this.builds.set(member, built);
@@ -90,6 +127,8 @@ export class CallSiteIndex {
     }
     if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) return undefined;
     const raw = this.checker.getSymbolAtLocation(ts.isIdentifier(node) ? node : node.name);
+    // A local variable (a `let` or `var` holding a `require` result) that is assigned again names no single function, even though the alias resolves to one.
+    if (raw !== undefined && ts.isIdentifier(node) && (raw.getDeclarations() ?? []).some((declaration) => ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) && writtenSymbolsOf(this.context).writes.has(raw)) return undefined;
     return raw === undefined ? undefined : this.functionOfSymbol(unwrapAliasSymbol(this.checker, raw) ?? raw, depth);
   }
 

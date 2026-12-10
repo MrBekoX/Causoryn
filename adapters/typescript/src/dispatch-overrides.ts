@@ -139,18 +139,52 @@ function instantiationIndex(context: AnalysisContext): ReadonlyMap<ts.Symbol, re
   });
 }
 
-/** The `new` expressions that build `declaration` or a class that extends it (an override of a class nobody builds never answers a call). */
-export function instantiationsOfClass(context: AnalysisContext, declaration: ts.ClassLikeDeclaration): readonly ts.NewExpression[] {
+/**
+ * The `new` expressions that answer a call to `member` of `declaration` (an override of a class nobody builds never answers a call):
+ * the builds of `declaration` itself and of every descendant that inherits `member` from it. A descendant that declares `member`
+ * again, and a descendant below such a class, runs its own (nearest) declaration instead (ECMA-262 [[Get]] along the prototype
+ * chain), so a build of it is no build of `declaration`'s version.
+ */
+export function instantiationsOfClass(context: AnalysisContext, declaration: ts.ClassLikeDeclaration, member: ts.ClassElement): readonly ts.NewExpression[] {
   const symbolOf = (candidate: ts.ClassLikeDeclaration): ts.Symbol | undefined => (candidate.name === undefined ? undefined : context.checker.getSymbolAtLocation(candidate.name));
   const index = instantiationIndex(context);
   const own = symbolOf(declaration);
   if (own === undefined) return [];
   const found = [...(index.get(own) ?? [])];
-  for (const subclass of lazySlot(context, "subclassIndex", () => buildSubclassIndex(context)).descendants.get(own) ?? []) {
+  const descendants = lazySlot(context, "subclassIndex", () => buildSubclassIndex(context)).descendants.get(own) ?? [];
+  const name = memberNameOf(member);
+  const isStatic = isStaticMember(member);
+  const declaresAgain = (candidate: ts.ClassLikeDeclaration): boolean => candidate.members.some((other) => memberNameOf(other) === name && isStaticMember(other) === isStatic);
+  const bySymbol = new Map<ts.Symbol, ts.ClassLikeDeclaration>();
+  for (const subclass of descendants) {
     const symbol = symbolOf(subclass);
-    if (symbol !== undefined) found.push(...(index.get(symbol) ?? []));
+    if (symbol !== undefined) bySymbol.set(symbol, subclass);
+  }
+  for (const [symbol, subclass] of bySymbol) {
+    if (name !== undefined) {
+      if (declaresAgain(subclass)) continue;
+      // a class between the built one and `declaration` that declares the member again answers instead
+      const between = ancestorSymbolsOf(context.checker, context.checker.getTypeAtLocation(subclass));
+      if (between.some((ancestor) => ancestor !== symbol && bySymbol.has(ancestor) && declaresAgain(bySymbol.get(ancestor) as ts.ClassLikeDeclaration))) continue;
+    }
+    found.push(...(index.get(symbol) ?? []));
   }
   return found;
+}
+
+/** True when a class of the set that extends the class of `member` declares a member of the same name and kind again (a call through any receiver of that class may run the override). */
+export function overriddenAgain(context: AnalysisContext, member: ts.ClassElement): boolean {
+  const owner = member.parent;
+  if (!ts.isClassLike(owner) || owner.name === undefined) return false;
+  const own = context.checker.getSymbolAtLocation(owner.name);
+  if (own === undefined) return false;
+  const name = memberNameOf(member);
+  if (name === undefined) return false;
+  const isStatic = isStaticMember(member);
+  for (const subclass of lazySlot(context, "subclassIndex", () => buildSubclassIndex(context)).descendants.get(own) ?? []) {
+    if (subclass.members.some((other) => memberNameOf(other) === name && isStaticMember(other) === isStatic)) return true;
+  }
+  return false;
 }
 
 type OverridingMember = ts.MethodDeclaration | ts.PropertyDeclaration | ts.GetAccessorDeclaration;

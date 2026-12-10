@@ -23,6 +23,8 @@ export type Runner = "jest" | "vitest" | "mocha" | "node";
 
 export interface FileCollection {
   readonly collected: boolean;
+  /** True when a runner the file can belong to has a configuration the worker does not model (so `collected` is false for lack of knowledge, not because the runner skips the file). */
+  readonly unmodeled: boolean;
   readonly runners: ReadonlySet<Runner>;
 }
 
@@ -276,8 +278,10 @@ function jestRules(context: AnalysisContext, dir: string): RunnerRules {
   const listed = stringList(testMatch);
   if (listed === undefined) return { rules: { unreadable: `${source} sets a testMatch that is not a list of strings` }, source };
   // Jest matches the absolute path of a file (`globsToMatcher`, `hasteFS.getAllFiles()`): a glob that starts with neither `/`, `**` nor `<rootDir>` matches no file.
-  const globs = listed.filter((glob) => /^(\/|\*\*|<rootDir>)/.test(glob.replace(/^!/, "")));
-  if (globs.length < listed.length) warnOnce(context, `jest-relative:${source}`, `Test collection: ${source} lists a Jest testMatch glob that is relative (Jest matches absolute paths, so it matches no file); it is ignored.`);
+  // picomatch first drops a leading `./` (`removePrefix`), so `./**/*.test.js` is `**/*.test.js`.
+  const stripped = listed.map((glob) => (glob.startsWith("./") ? glob.slice(2) : glob));
+  const globs = stripped.filter((glob) => /^(\/|\*\*|<rootDir>)/.test(glob.replace(/^!/, "")));
+  if (globs.length < stripped.length) warnOnce(context, `jest-relative:${source}`, `Test collection: ${source} lists a Jest testMatch glob that is relative (Jest matches absolute paths, so it matches no file); it is ignored.`);
   return { rules: rulesFromGlobs(globs, [], dir), source, config: jestConfig };
 }
 
@@ -459,28 +463,33 @@ export function runnerRulesOf(context: AnalysisContext, runner: "jest" | "vitest
 }
 
 export function collectedBy(context: AnalysisContext, runner: Runner, relativePath: string): boolean {
+  return collectionVerdict(context, runner, relativePath) === "collected";
+}
+
+/** `unmodeled`: the runner's configuration (or an option of it) is not read by the worker, so the file is not declared a test, though the runner may collect it. */
+function collectionVerdict(context: AnalysisContext, runner: Runner, relativePath: string): "collected" | "skipped" | "unmodeled" {
   const fileDir = dirOf(relativePath);
   const dir = configDirOf(context, runner, fileDir);
   const relative = relativeTo(dir, relativePath);
-  if (relative === undefined) return false;
+  if (relative === undefined) return "skipped";
   if (runner === "node") {
     const expression = compileAll(NODE_DEFAULT);
-    return expression !== undefined && expression.some((item) => item.test(relative)) && !relative.split("/").includes("node_modules");
+    return expression !== undefined && expression.some((item) => item.test(relative)) && !relative.split("/").includes("node_modules") ? "collected" : "skipped";
   }
   if (runner === "mocha") {
     const found = mochaRules(context, dir);
     if ("unreadable" in found.rules) {
       warnOnce(context, `mocha:${found.source}`, `Test collection not modeled: ${found.rules.unreadable}; the test files it governs are not declared as tests.`);
-      return false;
+      return "unmodeled";
     }
-    return found.check(relative);
+    return found.check(relative) ? "collected" : "skipped";
   }
   const found = runnerRulesOf(context, runner, dir);
   if ("unreadable" in found.rules) {
     warnOnce(context, `${runner}:${found.source}`, `Test collection not modeled: ${found.rules.unreadable}; the test files it governs are not declared as tests.`);
-    return false;
+    return "unmodeled";
   }
-  if (!matchesRules(found.rules, relative)) return false;
+  if (!matchesRules(found.rules, relative)) return "skipped";
   if (runner === "jest" && found.config !== undefined) {
     // Jest crawls only the files whose extension `moduleFileExtensions` lists; the worker does not model that list: a file whose extension it omits is not declared
     const listed = found.config.option("moduleFileExtensions");
@@ -488,10 +497,10 @@ export function collectedBy(context: AnalysisContext, runner: Runner, relativePa
     const names = listed.kind === "absent" ? undefined : stringList(listed);
     if (listed.kind !== "absent" && (names === undefined || extension === undefined || !names.includes(extension))) {
       warnOnce(context, `jest-extensions:${found.source}`, `Test collection not modeled: ${found.source} sets 'moduleFileExtensions' without the extension of a candidate test file; that file is not declared as a test.`);
-      return false;
+      return names === undefined ? "unmodeled" : "skipped";
     }
   }
-  return true;
+  return "collected";
 }
 
 /** Whether a runner the file can belong to collects it, and which runners those are. */
@@ -506,8 +515,9 @@ export function collectionOf(context: AnalysisContext, entry: SourceEntry, sourc
   if (runners.size === 0) runners = new Set<Runner>(["jest", "vitest"]);
   const extension = SCRIPT_EXTENSIONS.find((candidate) => relativePath.endsWith(candidate));
   const inScope = extension !== undefined && !relativePath.endsWith(".d.ts") && !relativePath.split("/").includes("node_modules");
-  const collected = inScope && [...runners].some((runner) => collectedBy(context, runner, relativePath));
-  const result: FileCollection = { collected, runners };
+  const verdicts = inScope ? [...runners].map((runner) => collectionVerdict(context, runner, relativePath)) : [];
+  const collected = verdicts.includes("collected");
+  const result: FileCollection = { collected, unmodeled: !collected && verdicts.includes("unmodeled"), runners };
   state.files.set(entry.relativePath, result);
   return result;
 }
