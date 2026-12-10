@@ -116,6 +116,12 @@ class RunnerModel:
                     directory, options or {}, problem, self.files, self.directories
                 )
                 break
+        # `-p NAME` in `addopts` loads a plugin for every run that uses the file: a module of
+        # the request is read like a `pytest_plugins` entry of a test module (session-wide effect).
+        for directory, settings in list(self.configs.items()):
+            reason = self._addopts_plugins(settings) if settings.plugins else None
+            if reason is not None:
+                self.configs[directory] = settings._replace(unknown=settings.unknown or reason)
         self.root = self.configs.get("", default_settings(""))
         self._conflicts: Optional[Set[str]] = None
 
@@ -130,28 +136,33 @@ class RunnerModel:
         An entry or a star import that names no module of the request (an
         installed plugin) changes nothing, except a star import in a conftest
         that is not the standard library or pytest: it may bind a hook."""
+        return self._walk([(path, tree, True)], {path}, path, is_conftest)
+
+    def _walk(
+        self, pending: List[Tuple[str, ast.Module, bool]], seen: Set[str], path: str, is_conftest: bool
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """The scan of `_reached_hooks` from the modules in `pending` (path, tree,
+        whether it is the module that starts the scan)."""
         below: Optional[str] = None
         session: Optional[str] = None
-        pending: List[Tuple[str, ast.Module, bool]] = [(path, tree, True)]
-        seen: Set[str] = {path}
         while pending:
             owner, module, root = pending.pop()
             if is_conftest or not root:
-                found = hook_definitions(module, session=True)
+                found = self._scan(owner, module, "session", lambda: hook_definitions(module, session=True))
                 if found is not None:
                     session = session or f"{owner} {found} (called for every item of the session)"
             if not root:
-                found = hook_definitions(module)
+                found = self._scan(owner, module, "path", lambda: hook_definitions(module))
                 if found is not None:
                     text = f"the plugin module {owner} that {path} reaches {found}"
                     if is_conftest:
                         below = below or text
                     else:
                         session = session or text
-                if binds_name(module, ("collect_ignore", "collect_ignore_glob")) and is_conftest:
+                if is_conftest and self._scan(owner, module, "ignore", lambda: binds_name(module, ("collect_ignore", "collect_ignore_glob"))):
                     below = below or f"{owner}, reached from {path}, binds collect_ignore"
             if is_conftest or not root:
-                for star in star_imports(module):
+                for star in self._scan(owner, module, "stars", lambda: star_imports(module)):
                     targets = self._star_targets(owner, star)
                     if not targets:
                         if (star.module or "").split(".")[0] not in _KNOWN_PLAIN_MODULES or star.level:
@@ -165,7 +176,7 @@ class RunnerModel:
                         if target not in seen and target in self.modules:
                             seen.add(target)
                             pending.append((target, self.modules[target], False))
-            entries, unreadable = plugin_entries(module)
+            entries, unreadable = self._scan(owner, module, "entries", lambda: plugin_entries(module))
             if unreadable is not None:
                 text = f"{owner}: {unreadable}"
                 if is_conftest:
@@ -183,6 +194,26 @@ class RunnerModel:
                         pending.append((target, self.modules[target], False))
         return below, session
 
+    def _addopts_plugins(self, settings: Settings) -> Optional[str]:
+        seen: Set[str] = set()
+        pending: List[Tuple[str, ast.Module, bool]] = []
+        for name in settings.plugins:
+            for target in self._modules_named(name):
+                if target not in seen and target in self.modules:
+                    seen.add(target)
+                    pending.append((target, self.modules[target], False))
+        if not pending:
+            return None  # an installed plugin: the accepted deviation of `pytest_plugins`
+        label = f"the addopts of {settings.base or 'the root'}"
+        return self._walk(pending, seen, label, False)[1]
+
+    def _scan(self, owner: str, module: ast.Module, what: str, compute: Any) -> Any:
+        cache = self.__dict__.setdefault("_scan_cache", {})
+        key = (owner, id(module), what)
+        if key not in cache:
+            cache[key] = compute()
+        return cache[key]
+
     def _star_targets(self, owner: str, star: ast.ImportFrom) -> List[str]:
         """The files of the request that `from <module> import *` in `owner` names."""
         if star.level:
@@ -199,7 +230,11 @@ class RunnerModel:
         """The files of the request that a dotted module name may denote (the
         name is relative to a `sys.path` root that the worker does not know, so
         any file whose dotted path ends with it counts)."""
+        cache = self.__dict__.setdefault("_named_cache", {})
+        if entry in cache:
+            return cache[entry]
         found: List[str] = []
+        cache[entry] = found
         for path in self._sorted_files:
             dotted = path[:-3].replace("/", ".") if path.endswith(".py") else ""
             if dotted.endswith(".__init__"):

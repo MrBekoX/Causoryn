@@ -321,6 +321,42 @@ def _has_added(function: ast.AST) -> bool:
     )
 
 
+def _served_by_assignment(analyzer: FileAnalyzer, scope: Any, name: ast.Name, depth: int = 0) -> List[Any]:
+    """The containers that the call assigned to `name` (one assignment) serves."""
+    kind, defining = scope.resolve(name.id)
+    value = _single_value(analyzer, defining, name.id) if kind in ("local", "free", "global") and defining is not None else None
+    return _served_containers(analyzer, defining, value, depth + 1) if isinstance(value, ast.Call) else []
+
+
+def _served_containers(analyzer: FileAnalyzer, scope: Any, expression: ast.AST, depth: int = 0) -> List[Any]:
+    """The containers that a value denotes when it is passed on: a name that denotes
+    one, a name that one assignment binds to a call, or a call of a workspace function
+    that returns one (`return app`, or the result of another such call; a few hops).
+    A factory-built application that a mount takes is served below a path that the
+    worker does not read."""
+    if depth > 3 or scope is None:
+        return []
+    if isinstance(expression, ast.Name):
+        container = resolve_container(analyzer, scope, expression)
+        if container is not None:
+            return [container]
+        return _served_by_assignment(analyzer, scope, expression, depth)
+    if not isinstance(expression, ast.Call):
+        return []
+    target = resolve_declaration(analyzer, scope, expression.func)
+    if target is None or target.kind != "Function" or target.analyzer.scopes is None:
+        return []
+    found: List[Any] = []
+    for function in target.analyzer.tree.body:  # type: ignore[attr-defined]
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)) or function.name != target.name:
+            continue
+        inner = target.analyzer.scopes.scope_of(function)
+        for node in _own_nodes(function.body):
+            if isinstance(node, ast.Return) and node.value is not None:
+                found.extend(_served_containers(target.analyzer, inner, node.value, depth + 1))
+    return found
+
+
 def collect_factory_links(collector: RequestCollector) -> None:
     """Links of the registrations that application factories make, once every
     module-level container and link is known."""
@@ -367,3 +403,10 @@ def collect_factory_links(collector: RequestCollector) -> None:
                 container = resolve_container(analyzer, scope, name) if isinstance(name, ast.Name) else None
                 if container is not None and container.local:
                     graph.escaped[container.key] = f"it is passed to {callee[-1]}() (line {call.lineno})"
+                # The result of a factory call (or a name bound to one) is served below a path
+                # that is not read: the application it returns is escaped, a module-level one too.
+                served = _served_containers(analyzer, scope, name) if isinstance(name, ast.Call) else (
+                    _served_by_assignment(analyzer, scope, name) if isinstance(name, ast.Name) else []
+                )
+                for container in served:
+                    graph.escaped.setdefault(container.key, f"it is returned to {callee[-1]}() (line {call.lineno})")

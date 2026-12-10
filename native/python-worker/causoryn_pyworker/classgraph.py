@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
+from .imports import relative_base
 from .scopes import first_parameter
 
 if TYPE_CHECKING:
@@ -258,9 +259,9 @@ def _guarded_classes(analyzer: Any, listed: Set[int]) -> List[Tuple[str, ast.Cla
             qualified = bounded_name(f"{prefix}.{node.name}")
             if guarded and id(node) not in listed:
                 found.append((qualified, node))
-            stack.extend((child, qualified, False) for child in node.body)
+            stack.extend((child, qualified, guarded) for child in node.body)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            stack.extend((child, bounded_name(f"{prefix}.{node.name}"), False) for child in node.body)
+            stack.extend((child, bounded_name(f"{prefix}.{node.name}"), guarded) for child in node.body)
         elif isinstance(node, _COMPOUND):
             for field in ("body", "orelse", "finalbody"):
                 stack.extend((child, prefix, True) for child in getattr(node, field, []) or [])
@@ -271,12 +272,39 @@ def _guarded_classes(analyzer: Any, listed: Set[int]) -> List[Tuple[str, ast.Cla
     return sorted(found, key=lambda item: (item[1].lineno, item[1].col_offset))
 
 
+def _targets_request(collector: Any, analyzer: Any, statement: ast.AST, alias: Optional[ast.alias]) -> bool:
+    """True when an import statement (one name of it, or its star) names a module of the request."""
+    if isinstance(statement, ast.Import):
+        return alias is not None and alias.name in collector.module_paths
+    if not isinstance(statement, ast.ImportFrom):
+        return False
+    base = (relative_base(analyzer.path, statement.level) or "") if statement.level else ""
+    module = f"{base}.{statement.module}" if base and statement.module else (base or statement.module or "")
+    if module in collector.module_paths:
+        return True
+    return alias is not None and alias.name != "*" and f"{module}.{alias.name}".strip(".") in collector.module_paths
+
+
 def _workspace_attribute(collector: Any, dotted: str, analyzer: Any = None) -> bool:
     """True when an unresolved base names an attribute of a module of the request
-    (`mixins.RenderMixin`) or a same-module name that an assignment or a guarded
-    class binds: an alias that may stand for a class of the request."""
+    (`mixins.RenderMixin`), a same-module name that an assignment or a guarded
+    class binds, a name that an import of a module of the request binds together
+    with another binding (a try/except or if/else import fallback), or a name that
+    only a star import of a module of the request can bind: an alias that may
+    stand for a class of the request."""
     parts = dotted.split(".")
-    if len(parts) == 1 and analyzer is not None and analyzer.scopes is not None:
-        bound = [b for b in analyzer.scopes.root.bindings.get(parts[0], []) if b.kind != "annassign"]
-        return any(b.kind in ("assign", "class") for b in bound)
+    if analyzer is not None and analyzer.scopes is not None:
+        root = analyzer.scopes.root
+        bound = [b for b in root.bindings.get(parts[0], []) if b.kind != "annassign"]
+        if len(parts) == 1 and any(b.kind in ("assign", "class") for b in bound):
+            return True
+        # A name that an import of a module of the request binds (with another binding:
+        # an import fallback; a single import resolves), or that only a star import of
+        # a module of the request can bind, as the base itself or as the module of an attribute.
+        if (len(parts) == 1 or len(bound) > 1) and any(
+            b.kind == "import" and _targets_request(collector, analyzer, b.node, b.alias) for b in bound
+        ):
+            return True
+        if not bound and any(_targets_request(collector, analyzer, star, None) for star in root.star_imports):
+            return True
     return len(parts) > 1 and ".".join(parts[:-1]) in collector.module_paths

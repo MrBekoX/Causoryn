@@ -393,16 +393,26 @@ prove is `heuristic` with every candidate named, or `unresolved`.
     `class Dummy(Plugin)`) counts as a subclass, and so does one under `if`,
     `try`/`except`, `with`, `for`, `while` or `match` at any level of a module,
     class or function body (`if sys.platform == ...: class Impl(Base)`, a
-    fallback class in `except ImportError`);
+    fallback class in `except ImportError`), and so does a class that a def or
+    a class below such a statement defines (a test function or a factory under
+    `if`/`try`, a method of a class under `with`: the guard applies to
+    everything below it);
   - for every subclass D, any other ancestor of D outside the calling class
     and its own ancestors that binds `m` counts too (a sibling mixin that comes
     before the class in the MRO of D: `class View(Mixin, Base)`); an external
     base is not treated as binding. A base that the worker cannot resolve but
     that names an attribute of a module of the request (`mixins.RenderMixin`,
-    where the module binds it by `RenderMixin = JsonMixin` or a try/except) or a
-    same-module name bound by an assignment or a guarded class counts as binding
-    when it stands before the base that leads to the calling class in the bases
-    of a subclass of it (the alias may name a class that overrides `m`);
+    where the module binds it by `RenderMixin = JsonMixin` or a try/except), a
+    same-module name bound by an assignment or a guarded class, a name that an
+    import of a module of the request binds together with another binding (an
+    import fallback in `try`/`except ImportError` or `if`/`else`, also as the
+    module of an attribute: `impl.JsonMixin` with `impl` imported twice) and a
+    name that is bound by no statement of the module while it star-imports a
+    module of the request (`from mixins import *`) counts as binding when it
+    stands before the base that leads to the calling class in the bases of a
+    subclass of it (the alias may name a class that overrides `m`). A name
+    that a single import binds resolves to its class and is not an alias; an
+    import of a module outside the request never counts;
   - a class whose base is a parameter, a local variable or a computed
     expression (`class Sub(cls)`, `with_metaclass(M, B)`; not an import of an
     outside package, not a module-level name) may derive from any class, so it
@@ -483,7 +493,14 @@ their earlier warning texts).
   a later handler is not part of it) give no route. An application that is passed
   to `Mount(...)`, `Host(...)`, `DispatcherMiddleware(...)`, `WSGIMiddleware(...)`
   or a `mount` that is not read is served below an unknown path: no route; this
-  holds for a local application of a function too.
+  holds for a local application of a function too. An application that a call
+  builds is the same: the argument of such a callee that is a call of a function
+  of the request (`app.mount("/v1", create_v1())`, `Mount("/v1", app=create_v1())`,
+  `DispatcherMiddleware(root, {"/api": make_api()})`), a name that one assignment
+  binds to such a call, or a call whose function returns the result of another
+  one (up to three hops) marks every application that the function returns
+  (`return app` in its own body) as passed, a module-level one too: its
+  routes are served below the path and give no route.
 - **Application factories** (`routefactory.py`). The registrations that a
   top-level `def F` makes on its own application are links of the graph when all
   of this holds: they are plain statements of the body of `F` (not in a branch, a
@@ -614,7 +631,23 @@ pytest's `fnmatch_ex`, a pattern with a path separator matches the full path),
 prefix `test`), `testpaths` (used only when the run has no argument and the
 directory has a configuration file), `norecursedirs` (default `*.egg .* _darcs
 build CVS dist node_modules venv {arch}`), and the words `--ignore`, `--ignore-glob` and `--import-mode` of
-`addopts`. The nearest `conftest.py` up to the root contributes `collect_ignore`
+`addopts`. The words of `addopts` are read as pytest's parser reads short options
+(`_pytest/config/__init__.py` `consider_preparse`, argparse): a word that starts with
+one dash walks its letters; the flags `s V h x v q l` continue the word; `k m c o`
+(and `W r`, which change nothing here) take the rest of the word, or the next word
+when nothing follows the letter, as their value, so `-ksmoke`, `-qk smoke`, `-vmsmoke`
+and a TOML list item `-m smoke` are `-k` and `-m`; any other letter (`-nauto` of
+xdist) ends the walk. `-p NAME`, `-pNAME` and a TOML list item `-p NAME` are read
+like `consider_preparse` does (the name is stripped); `-p no:NAME` (a plugin is
+disabled), a joined `-p` (`-qpNAME`) and an empty name make the collection unknown. A
+name that is a module of the request (any file whose dotted path ends with it) is
+read like a `pytest_plugins` entry of a test module for every run that uses the
+configuration file: a `pytest_collection_modifyitems` that may drop items, or a
+path hook, in it or in what it star-imports or loads through `pytest_plugins`
+makes every `Test` of that run `heuristic`; a plugin that defines no collection
+hook (`pytest_addoption`, `pytest_configure`, `pytest_pyfunc_call`) changes
+nothing, and neither does a name outside the request (an installed plugin, as for
+`pytest_plugins`). The nearest `conftest.py` up to the root contributes `collect_ignore`
 and `collect_ignore_glob` lists with literal strings (the top-level assignment).
 What may change the lists afterwards is read too, and only the files it names
 become `heuristic`: the string literals of `append`, `extend` and `insert`
@@ -624,8 +657,8 @@ the directory of the conftest and matched like `_pytest/main.py`
 `pytest_ignore_collect`, for the file and for every directory above it). A
 non-literal argument or value, an alias (`x = collect_ignore`) or any other use
 makes every test below the conftest `heuristic`. Any other option that
-changes collection (`-k`, `-m`, `--deselect`, `--pyargs`, `-c`, `--noconftest`,
-...) or a conftest hook that filters items (`pytest_ignore_collect`,
+changes collection (`-k`, `-m`, `-o`, `--deselect`, `--pyargs`, `-c`,
+`--noconftest`, ... in any spelling above) or a conftest hook that filters items (`pytest_ignore_collect`,
 `pytest_collect_file`, `pytest_collect_directory`, `pytest_pycollect_makeitem`,
 `pytest_collection_modifyitems` that removes items, defined, assigned or imported
 in the conftest) makes the collection unknown. Hooks are found wherever the

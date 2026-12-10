@@ -40,13 +40,20 @@ COLLECTION_HOOKS = frozenset(
 # worker does not model: the collection is unknown when one is present.
 _UNMODELLED_OPTIONS = frozenset(
     {
-        "-k", "-m", "--deselect", "--lf", "--last-failed", "--ff", "--failed-first", "--nf", "--new-first",
-        "--sw", "--stepwise", "--rootdir", "--confcutdir", "-c", "--config-file", "--noconftest", "--pyargs",
-        "--keep-duplicates", "--collect-only", "--co", "--ignore-flaky", "--durations-min", "-p",
+        "--deselect", "--lf", "--last-failed", "--ff", "--failed-first", "--nf", "--new-first",
+        "--sw", "--stepwise", "--rootdir", "--confcutdir", "--config-file", "--noconftest", "--pyargs",
+        "--keep-duplicates", "--collect-only", "--co", "--ignore-flaky", "--durations-min",
         "--doctest-glob", "--junit-prefix", "--basetemp", "--cache-clear",
     }
 )
-_VALUE_OPTIONS = frozenset({"-k", "-m", "--deselect", "-c", "--rootdir", "--confcutdir", "-p", "--doctest-glob"})
+_VALUE_OPTIONS = frozenset({"--deselect", "--rootdir", "--confcutdir", "--doctest-glob"})
+# The short options of pytest's argparse parser: the flags `-s -V -h -x -v -q -l` that
+# take no value (a word of joined flags such as `-qx` walks on), and the options that
+# take one (`-k -m -p -c -o`, and `-W -r`, which change nothing here). A word `-kEXPR`,
+# `-qk` or a TOML list item `-m EXPR` carries its value in the same word, or in the next
+# one when nothing follows the letter. Any other letter (`-n` of xdist, `-nauto`) ends the walk.
+_SHORT_FLAGS = frozenset("sVhxvql")
+_SHORT_VALUES = frozenset("kmpcoWr")
 
 
 class Settings(NamedTuple):
@@ -61,6 +68,8 @@ class Settings(NamedTuple):
     importlib_mode: bool
     # Why the settings may not describe the run (None: they do).
     unknown: Optional[str]
+    # The plugin names that `addopts` loads with `-p` (not `-p no:...`).
+    plugins: Tuple[str, ...] = ()
 
 
 class Hooks(NamedTuple):
@@ -146,18 +155,53 @@ def load_config(name: str, content: str) -> Tuple[Optional[Dict[str, Any]], Opti
         return {}, f"the configuration file could not be parsed ({type(error).__name__})"
 
 
-def _addopts(words: Sequence[str], files: Set[str], directories: Set[str]) -> Tuple[List[str], List[str], bool, Optional[str]]:
-    """(ignore, ignore_glob, importlib mode, unknown reason) of an `addopts` value."""
+def _short_walk(word: str) -> Tuple[Optional[str], str]:
+    """argparse's reading of a word of short options (`-qk`, `-ksmoke`, `-m`): the
+    letter that takes a value and the text that follows it in the word."""
+    for position in range(1, len(word)):
+        letter = word[position]
+        if letter in _SHORT_FLAGS:
+            continue
+        return (letter, word[position + 1:]) if letter in _SHORT_VALUES else (None, "")
+    return None, ""
+
+
+def _addopts(
+    words: Sequence[str], files: Set[str], directories: Set[str]
+) -> Tuple[List[str], List[str], bool, Optional[str], List[str]]:
+    """(ignore, ignore_glob, importlib mode, unknown reason, plugin names) of an `addopts` value."""
     ignore: List[str] = []
     ignore_glob: List[str] = []
+    plugins: List[str] = []
     importlib = False
     unknown: Optional[str] = None
     index = 0
     while index < len(words):
         word = words[index]
         index += 1
+        if word.startswith("-") and not word.startswith("--") and len(word) > 1:
+            if word.startswith("-p"):
+                # `consider_preparse` reads every word: `-p NAME` and `-pNAME` (a TOML list item
+                # `-p NAME` too), the name stripped.
+                name = word[2:]
+                if word == "-p":
+                    name = words[index] if index < len(words) else ""
+                    index += 1
+                name = name.strip()
+                if not name or name.startswith(("no:", "=")):
+                    unknown = unknown or f"the option -p '{name}' disables or changes a plugin of the run"
+                else:
+                    plugins.append(name)
+                continue
+            letter, attached = _short_walk(word)
+            if letter is not None:
+                if not attached and index < len(words):
+                    index += 1  # the value is the next word
+                if letter in "kmcop":
+                    unknown = unknown or f"the option -{letter} ('{word}') changes what a run collects"
+            continue
         option, equals, value = word.partition("=")
-        needs_value = option in ("--ignore", "--ignore-glob", "--import-mode", "-o", "--override-ini") or option in _VALUE_OPTIONS
+        needs_value = option in ("--ignore", "--ignore-glob", "--import-mode", "--override-ini") or option in _VALUE_OPTIONS
         if needs_value and not equals and index < len(words):
             value = words[index]
             index += 1
@@ -167,7 +211,7 @@ def _addopts(words: Sequence[str], files: Set[str], directories: Set[str]) -> Tu
             ignore_glob.append(value)
         elif option == "--import-mode":
             importlib = value == "importlib"
-        elif option in ("-o", "--override-ini"):
+        elif option == "--override-ini":
             unknown = unknown or f"the option {option} overrides ini values of the run"
         elif option in _UNMODELLED_OPTIONS:
             unknown = unknown or f"the option {option} changes what a run collects"
@@ -175,7 +219,7 @@ def _addopts(words: Sequence[str], files: Set[str], directories: Set[str]) -> Tu
             stripped = word.split("::", 1)[0].rstrip("/")
             if "::" in word or stripped in files or stripped in directories:
                 unknown = unknown or f"addopts names the path '{word}', which starts the collection there"
-    return ignore, ignore_glob, importlib, unknown
+    return ignore, ignore_glob, importlib, unknown, plugins
 
 
 def settings_from(
@@ -198,7 +242,7 @@ def settings_from(
     if words is None:
         unknown = unknown or "the value of addopts is not readable"
         words = []
-    ignore, ignore_glob, importlib, option_unknown = _addopts(words, files, directories)
+    ignore, ignore_glob, importlib, option_unknown, plugins = _addopts(words, files, directories)
     return default._replace(
         python_files=listed("python_files", DEFAULT_PYTHON_FILES),
         python_classes=listed("python_classes", DEFAULT_PYTHON_CLASSES),
@@ -209,6 +253,7 @@ def settings_from(
         ignore_glob=tuple(ignore_glob),
         importlib_mode=importlib,
         unknown=unknown or option_unknown,
+        plugins=tuple(plugins),
     )
 
 
