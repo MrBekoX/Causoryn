@@ -99,7 +99,7 @@ Hard dependency spine: **Foundation → Deep mapping → Architecture intelligen
 | c | **Control-character names:** a contract whose name has control characters is reported as an unconsumed change without its consumers | **Open** |
 | d | **Portal:** the architecture portal does not show the producers and consumers of a contract | **Open** |
 | e | **Live four-host run** (Claude Code, Codex, ZCode, Antigravity) of route anchors, preflight contract links and the verify contracts check in the user's profiles (part of gate 13) | **Partial** — run on 2026-12-06 in model sessions of Claude Code, Codex and Antigravity, and by hand over stdio for the ZCode CLI; the ZCode in-app model session is **NOT RUN** |
-| f | **Framework linkers and route forms:** Fastify, Koa and Hono routes, a `router` imported from another file, and Go 1.22 `"GET /x"` patterns are not proven or not read | **Open** |
+| f | **Framework linkers and route forms:** Fastify, Koa and Hono registrations give no `Endpoint` (kept as `unprovenRoutes` data), and Go 1.22 `"GET /x"` patterns are not read | **Open** |
 
 ### Known boundaries outside the gate list
 

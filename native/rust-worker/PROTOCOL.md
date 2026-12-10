@@ -545,11 +545,14 @@ with more than 32 glob imports is "blind": names no explicit binding provides st
 walked; a diagnostic is emitted), `use-reexport-resolution` (re-export chains, `cfg_attr(path)`),
 `cross-crate-symbol-resolution` (symbols outside the set become UnknownExternal),
 `nested-fn-items` (bodies of nested fn/trait/impl items inside a function are not walked; the
-names they declare do hide module functions, see "Local scopes"), `cargo-runner-settings` (the
-worker reads no `Cargo.toml`: features, `test = false`, `harness = false`, `[[test]]` paths),
-`macro-declared-modules` (`automod::dir!`, `include!`: the files they bring in count as orphans),
+names they declare do hide module functions, see "Local scopes"),
 `struct-literal-references` (`Order { .. }` produces no edge), `derive-generated-impls`,
 `where-clause-heritage`.
+
+Two limits are not in that list because the worker has no diagnostic for them: it reads no
+`Cargo.toml` (features, `test = false`, `harness = false`, `[[test]]` paths are not seen), and a
+module declared by a macro (`automod::dir!`, `include!`) is not followed, so the files it brings in
+count as orphans.
 
 ## 4. Error response — `status: "error"`
 
