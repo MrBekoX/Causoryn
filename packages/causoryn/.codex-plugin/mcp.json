@@ -5,7 +5,7 @@
       "cwd": ".",
       "args": [
         "--expected-version",
-        "0.5.3",
+        "0.6.0",
         "--auto-data-dir",
         "--client",
         "codex",

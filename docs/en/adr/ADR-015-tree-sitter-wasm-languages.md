@@ -2,7 +2,7 @@
 
 > **Language:** [Türkçe](../../adr/ADR-015-tree-sitter-wasm-languages.md) | **English** · [Documentation Hub](../README.md) · [Language Analyzers](../language-analyzers.md)
 >
-> **Status:** **Accepted; implemented on the branch, live verification before release is pending** — in the unreleased version (after 0.5.3, `CHANGELOG.md` `[Unreleased]`). The live four-host run, the Apple Silicon run and Linux/macOS timing measurements are `NOT RUN`; this record does not count them as done.
+> **Status:** **Accepted; implemented and released in 0.6.0 (`CHANGELOG.md` `[0.6.0]`); live verification is pending** — covered by the automated CI only. The live four-host run, the Apple Silicon run and Linux/macOS timing measurements are `NOT RUN`; this record does not count them as done.
 > **Date:** 2026-12-06.
 
 ## Context

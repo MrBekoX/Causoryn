@@ -270,9 +270,10 @@ function changelogSubsection(section: string, title: string): string {
 }
 
 describe("F9 / K-022: sürüm kararı — 0.3.0 Pre-1.0 (1.0.0 DEĞİL)", () => {
-  it("CHANGELOG.md Keep a Changelog formatında, [0.5.3]..[0.2.0] - tarih ve tarihsel [0.1.0] - tarih girişli", () => {
+  it("CHANGELOG.md Keep a Changelog formatında, [0.6.0]..[0.2.0] - tarih ve tarihsel [0.1.0] - tarih girişli", () => {
     const text = readDoc("changelog");
     expect(text).toContain("Keep a Changelog");
+    expect(text).toMatch(/^## \[0\.6\.0\] - 2026-12-10$/m);
     expect(text).toMatch(/^## \[0\.5\.3\] - \d{4}-\d{2}-\d{2}$/m);
     expect(text).toMatch(/^## \[0\.5\.2\] - \d{4}-\d{2}-\d{2}$/m);
     expect(text).toMatch(/^## \[0\.5\.1\] - \d{4}-\d{2}-\d{2}$/m);
@@ -289,11 +290,11 @@ describe("F9 / K-022: sürüm kararı — 0.3.0 Pre-1.0 (1.0.0 DEĞİL)", () => 
     expect(text).toMatch(/^## \[0\.1\.0\] - \d{4}-\d{2}-\d{2}$/m);
   });
 
-  it("kök package.json version === SERVER_VERSION === 0.5.3 (karar üç yüzeyde tutarlı)", () => {
+  it("kök package.json version === SERVER_VERSION === 0.6.0 (karar üç yüzeyde tutarlı)", () => {
     const pkg = JSON.parse(readFileSync(DOC_PATHS.rootPkg, "utf8")) as {
       version?: string;
     };
-    expect(pkg.version).toBe("0.5.3");
+    expect(pkg.version).toBe("0.6.0");
     expect(pkg.version).toBe(SERVER_VERSION);
   });
 
@@ -327,6 +328,48 @@ describe("F9 / K-022: sürüm kararı — 0.3.0 Pre-1.0 (1.0.0 DEĞİL)", () => 
     const unreleased = changelogSection(text, "Unreleased");
     expect(unreleased).toMatch(/^### Remaining 1\.0\.0 Release Gates/m);
     expect(section).not.toMatch(/^### Remaining 1\.0\.0 Release Gates/m);
+  });
+});
+
+describe("0.6.0 sürüm kararı — Pre-1.0 minor (1.0.0 DEĞİL)", () => {
+  it("[0.6.0] Release Decision: 1.0.0 değil, minor bump nedeni, fp4, analyzer 0.2.0, derive segmenti, değişmeyen yüzeyler ve canlı koşu NOT RUN", () => {
+    const text = readDoc("changelog");
+    const section = changelogSection(text, "0.6.0");
+    expect(text).toMatch(/^## \[0\.6\.0\] - 2026-12-10$/m);
+    const decision = changelogSubsection(section, "Release Decision");
+    expect(decision).toMatch(/\*\*`0\.6\.0` is a Pre-1\.0 minor release — explicitly NOT `1\.0\.0`\.\*\*/);
+    for (const token of [
+      "Java, Kotlin and PHP",
+      "`fp3` to `fp4`",
+      "derive=contracts2+modules2",
+      "`0.1.0` to `0.2.0`",
+      "rebuilds every index once",
+      "`schemaVersion` (`2.0`) is unchanged",
+      "`LIMIT_EXCEEDED`",
+      "`INVALID_ARGUMENT`",
+      "SERVER_VERSION",
+      "package.json",
+      "`NOT RUN`",
+      "`[Unreleased]`",
+    ]) {
+      expect(decision, `[0.6.0] Release Decision: ${token}`).toContain(token);
+    }
+    // The first subsection of the release is the Release Decision.
+    expect(section.indexOf("\n### ")).toBe(section.indexOf("\n### Release Decision"));
+  });
+
+  it("[Unreleased] yalnızca 1.0.0 kapılarını taşır; sürüm bölümleri [0.6.0] altındadır", () => {
+    const text = readDoc("changelog");
+    const unreleased = changelogSection(text, "Unreleased");
+    expect(unreleased).toMatch(/^### Remaining 1\.0\.0 Release Gates/m);
+    for (const heading of ["Added", "Changed", "Fixed", "Security", "Known limits", "Documentation"]) {
+      expect(unreleased, `[Unreleased] must not carry ### ${heading}`).not.toMatch(new RegExp(`^### ${heading}$`, "m"));
+    }
+    const section = changelogSection(text, "0.6.0");
+    expect(section).not.toMatch(/^### Remaining 1\.0\.0 Release Gates/m);
+    for (const heading of ["Added", "Changed", "Fixed", "Security", "Known limits", "Documentation"]) {
+      expect(section, `[0.6.0] must carry ### ${heading}`).toMatch(new RegExp(`^### ${heading}$`, "m"));
+    }
   });
 });
 
@@ -449,10 +492,13 @@ describe("DENETİM DÖNGÜSÜ: CHANGELOG [Unreleased] 1.0.0 kapıları F9 sayım
   function unreleasedSection(): string {
     const text = readDoc("changelog");
     const start = text.indexOf("## [Unreleased]");
-    // The [Unreleased] section ends at the newest released version heading.
+    // [Unreleased] holds only the 1.0.0 gates; the features it used to list ship in [0.6.0].
+    // The span from [Unreleased] to the previous release covers both, as before the bump.
+    const release = text.indexOf("## [0.6.0]");
     const end = text.indexOf("## [0.5.3]");
     expect(start, "## [Unreleased] başlığı olmalı").toBeGreaterThanOrEqual(0);
-    expect(end, "## [0.5.3] başlığı olmalı").toBeGreaterThan(start);
+    expect(release, "## [0.6.0] başlığı olmalı").toBeGreaterThan(start);
+    expect(end, "## [0.5.3] başlığı olmalı").toBeGreaterThan(release);
     return text.slice(start, end);
   }
 
@@ -839,6 +885,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
   it("CHANGELOG.md ve docs/implementation-status.md: secret-scan + npm audit (0 açık) kapanış notu ve antigravity-plugin.test.ts satır sayısı diskle senkron", () => {
     const changelog = readDoc("changelog");
     const start = changelog.indexOf("## [Unreleased]");
+    expect(changelog.indexOf("## [0.6.0]"), "## [0.6.0] başlığı olmalı").toBeGreaterThan(start);
     const end = changelog.indexOf("## [0.5.3]");
     expect(end, "## [0.5.3] başlığı olmalı").toBeGreaterThan(start);
     const unreleased = changelog.slice(start, end);
@@ -887,12 +934,12 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
       plugins?: Array<{ version?: string }>;
     };
     expect(zcodeMarketplace.owner?.name).toBe("Causoryn Contributors");
-    expect(zcodeMarketplace.plugins?.[0]?.version).toBe("0.5.3");
+    expect(zcodeMarketplace.plugins?.[0]?.version).toBe("0.6.0");
 
     const rootReadme = readFileSync(path.join(REPO_ROOT, "README.md"), "utf8");
     const pkgReadme = readFileSync(path.join(REPO_ROOT, "packages", "causoryn", "README.md"), "utf8");
     for (const readme of [rootReadme, pkgReadme]) {
-      expect(readme).toContain("0.5.3");
+      expect(readme).toContain("0.6.0");
       expect(readme).toMatch(/Pre-1\.0/i);
       expect(readme).not.toMatch(/Public Preview/i);
       expect(readme).not.toContain("single zero-compile npm package");
@@ -1803,7 +1850,7 @@ describe("Bayat sürüm/durum satırları 0.5.3 gerçeğiyle senkron (TR + EN)",
     }
   });
 
-  it("project-overview.tr-en.md: başlık, sürüm çizgisi, bilinen sınırlar ve canlı host paragrafı 0.5.3 gerçeğiyle senkron (TR + EN)", () => {
+  it("project-overview.tr-en.md: başlık, sürüm çizgisi, bilinen sınırlar ve canlı host paragrafı 0.6.0 gerçeğiyle senkron (TR + EN)", () => {
     const text = docText("docs/project-overview.tr-en.md");
     expectNone(
       text,
@@ -1825,9 +1872,10 @@ describe("Bayat sürüm/durum satırları 0.5.3 gerçeğiyle senkron (TR + EN)",
     expectAll(
       text,
       [
-        "Kapsamlı Proje Dokümanı (0.5.3, Pre-1.0)",
-        "Comprehensive Project Document (0.5.3, Pre-1.0)",
-        "**`0.5.3`**",
+        "Kapsamlı Proje Dokümanı (0.6.0, Pre-1.0)",
+        "Comprehensive Project Document (0.6.0, Pre-1.0)",
+        "**`0.6.0`**",
+        "`0.5.3` Roslyn F29",
         "1.5.20",
         "ZCode CLI 0.17.1",
         "Apple Silicon `macos-26`",
@@ -1855,6 +1903,7 @@ describe("Bayat sürüm/durum satırları 0.5.3 gerçeğiyle senkron (TR + EN)",
   it("CHANGELOG [Unreleased]: agy ve macOS CI kapı satırları güncel, belgeler bölümü canlı koşumları kaydeder", () => {
     const text = docText("CHANGELOG.md");
     const start = text.indexOf("## [Unreleased]");
+    expect(text.indexOf("## [0.6.0]")).toBeGreaterThan(start);
     const end = text.indexOf("## [0.5.3]");
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);
@@ -2079,6 +2128,7 @@ describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümlele
   it("CHANGELOG [Unreleased]: Java/Kotlin/PHP girişi sınırları, determinizm notunu, ölçümleri ve NOT RUN kalemlerini içerir", () => {
     const text = read("CHANGELOG.md");
     const start = text.indexOf("## [Unreleased]");
+    expect(text.indexOf("## [0.6.0]")).toBeGreaterThan(start);
     const end = text.indexOf("## [0.5.3]");
     expect(start).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(start);

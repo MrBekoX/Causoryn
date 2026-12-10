@@ -2,7 +2,7 @@
 
 > **Dil / Language:** **Türkçe** | [English](en/language-analyzers.md) · [Dokümantasyon Merkezi](README.md)
 >
-> **Durum:** Causoryn 0.5.3'ü ve döngüsel karmaşıklık metriğini (§7) yansıtır (1.0 öncesi). İç analizör sürümleri paket sürümünü değil çıkarım semantiğini izler (bkz. §6.2).
+> **Durum:** Causoryn 0.6.0'ı ve döngüsel karmaşıklık metriğini (§7) yansıtır (1.0 öncesi). İç analizör sürümleri paket sürümünü değil çıkarım semantiğini izler (bkz. §6.2).
 >
 > **Kaynak modüller:** `packages/indexing/src/{index.ts,index-service.ts,job-manager.ts,inventory.ts,fingerprint.ts}`, `packages/workspace/src/ignore-matcher.ts`, `packages/mcp-server/src/{services.ts,workspace-ignore-discovery.ts}`, `packages/sidecar-ipc/src/index.ts`, `adapters/typescript/src/{analyzer.ts,tsconfig-loader.ts}`, `adapters/{csharp-roslyn,python,go,rust,jvm-php}/src/*`, `native/{roslyn-worker,python-worker,go-worker,rust-worker,tree-sitter-worker}`.
 
