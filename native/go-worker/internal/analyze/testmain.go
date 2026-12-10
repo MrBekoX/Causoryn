@@ -12,7 +12,10 @@
 // hands `m` to another function (`goleak.VerifyTestMain(m)`, `os.Exit(run(m))`).
 package analyze
 
-import "go/ast"
+import (
+	"go/ast"
+	"go/token"
+)
 
 const gateTestMain = "its package's TestMain can exit before m.Run, so `go test` may run none of its tests"
 
@@ -68,21 +71,33 @@ type testMainScan struct {
 }
 
 // immediateLit — the function literal that the statement s calls at once (`func() { ... }()`,
-// `os.Exit(func() int { ... }())`), outside other literals; nil for defer and go statements.
+// `os.Exit(func() int { ... }())`), outside other literals and the right operand of `&&`/`||`; nil unless s is an expression,
+// assignment or declaration statement (a branch, loop, `select`, `defer` or `go` may not run it).
 func immediateLit(s ast.Stmt) *ast.FuncLit {
 	switch s.(type) {
-	case *ast.DeferStmt, *ast.GoStmt:
-		return nil
+	case *ast.ExprStmt, *ast.AssignStmt, *ast.DeclStmt:
+	default:
+		return nil // defer, go, if, switch, loops, select: the literal may not run
 	}
 	var lit *ast.FuncLit
-	has(s, func(n ast.Node) bool {
-		if c, ok := n.(*ast.CallExpr); ok {
-			if fl, ok := c.Fun.(*ast.FuncLit); ok {
+	ast.Inspect(s, func(n ast.Node) bool {
+		if lit != nil {
+			return false
+		}
+		switch v := n.(type) {
+		case *ast.BinaryExpr:
+			if v.Op == token.LAND || v.Op == token.LOR {
+				return false // the right operand may not run
+			}
+		case *ast.FuncLit:
+			return false
+		case *ast.CallExpr:
+			if fl, ok := v.Fun.(*ast.FuncLit); ok {
 				lit = fl
-				return true
+				return false
 			}
 		}
-		return false
+		return true
 	})
 	return lit
 }

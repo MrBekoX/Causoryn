@@ -63,6 +63,7 @@ type analysisContext struct {
 	importablePkgsByName map[string][]pkgKey
 	methodsByName        map[string][]*funcInfo
 	ifaceMethods         map[string][]string
+	typeIndex            map[pkgKey]map[string]*typeInfo
 	addNode              func(Node) NodeRef
 	addEdge              func(Edge)
 	addWarning           func(string) // charged against the response size budget
