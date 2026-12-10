@@ -1,0 +1,42 @@
+{
+  "rule": "A concrete (non-abstract) base test class: its tests run for the base class and again for each derived class.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs ; xunit/xunit tag v3-4.0.4 src/xunit.v3.core/Framework/Reflection/XunitTestFrameworkDiscoverer_reflection.cs (GetExportedTypes) and FactDiscoverer_reflection.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.BaseTests Shared Calc.Tests.BaseTests.Shared Passed",
+        "TRX Calc.Tests.DerivedTests Extra Calc.Tests.DerivedTests.Extra Passed",
+        "TRX Calc.Tests.DerivedTests Shared Calc.Tests.DerivedTests.Shared Passed",
+        "listed: Calc.Tests.BaseTests.Shared",
+        "listed: Calc.Tests.DerivedTests.Extra",
+        "listed: Calc.Tests.DerivedTests.Shared"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.BaseTests Shared Calc.Tests.BaseTests.Shared Passed",
+        "TRX Calc.Tests.DerivedTests Extra Calc.Tests.DerivedTests.Extra Passed",
+        "TRX Calc.Tests.DerivedTests Shared Calc.Tests.DerivedTests.Shared Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.BaseTests.Shared",
+        "Calc.Tests.DerivedTests.Extra",
+        "Calc.Tests.DerivedTests.Shared"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.BaseTests.Shared",
+        "Calc.Tests.DerivedTests.Extra",
+        "Calc.Tests.DerivedTests.Shared"
+      ]
+    }
+  }
+}

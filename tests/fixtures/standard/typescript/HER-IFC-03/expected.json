@@ -1,0 +1,34 @@
+{
+  "rule": "`interface J extends I` is INHERITS J -> I (interfaces extend interfaces).",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/objects.html (Extending Types)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:2 J EXTENDS I -> src/a.ts:I@1"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 2,
+        "owner": "J",
+        "kw": "EXTENDS",
+        "expr": "I",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "I",
+            "line": 1
+          }
+        ],
+        "base": ""
+      }
+    ]
+  }
+}

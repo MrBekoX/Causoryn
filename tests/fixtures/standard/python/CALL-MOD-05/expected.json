@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "An import placed after a def of the same name rebinds the name: the call goes to the imported object.",
+  "source": "Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names) | Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.work",
+      "CALL main.work -> other.helper",
+      "RAN main.drive",
+      "RAN main.work",
+      "RAN other.helper",
+      "REACH main.drive -> other.helper"
+    ]
+  },
+  "model": "outside"
+}

@@ -1,0 +1,31 @@
+{
+  "rule": "A decorator factory call (@Log()) is evaluated once when the class is defined (module scope), not when the decorated method is called.",
+  "source": "TypeScript handbook https://www.typescriptlang.org/docs/handbook/decorators.html (Decorator Factories, Decorator Evaluation: 'evaluated ... when the class is defined'); TC39 decorators proposal",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:5 Log -> src/a.ts:Log@1  [sig:src/a.ts:Log@1] scope=decorator"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:5",
+        "callee": "Log",
+        "scope": "decorator",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Log",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

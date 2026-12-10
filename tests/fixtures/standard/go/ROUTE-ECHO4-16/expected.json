@@ -1,0 +1,22 @@
+{
+ "rule": "e.GET with a path built from a constant concatenation registers the concatenated path.",
+ "source": "echo v4.16.6 (github.com/labstack/echo/v4), echo.go (*Echo).Add / GET / Any / Match / Routes and group.go (*Group).Add / Group (path = group prefix + path), observed through (*Echo).Routes()",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "echo4",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=echo4  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=echo4  (go1.26.0 linux/amd64)\nROUTE GET /api/health handler=app.health\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/api/health",
+    "app.health"
+   ]
+  ]
+ }
+}

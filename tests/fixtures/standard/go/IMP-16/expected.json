@@ -1,0 +1,30 @@
+{
+ "rule": "A directory holding a package and an `internal` sub-package: importing the internal package links its files.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block; go help packages ('Internal Directories')",
+ "kind": "imports",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL svc/svc.go:5 svc.Get -> func svc/internal/store/store.go::store.Get\nFILE svc/internal/store/store.go pkg=store compiled\nFILE svc/svc.go pkg=svc compiled\nIMPORT svc/svc.go example.com/row/svc/internal/store -> pkg=store files=svc/internal/store/store.go\n"
+ },
+ "facts": {
+  "calls": [
+   "svc/svc.go::svc.Get|svc/internal/store/store.go::store.Get|5"
+  ],
+  "alts": [],
+  "ignoredFiles": [],
+  "imports": [
+   {
+    "file": "svc/svc.go",
+    "path": "example.com/row/svc/internal/store",
+    "kind": "workspace",
+    "files": [
+     "svc/internal/store/store.go"
+    ]
+   }
+  ]
+ }
+}

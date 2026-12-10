@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "Two route decorators on one function register two routes to it.",
+  "source": "fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount | FastAPI docs 'Bigger Applications - Multiple Files' (https://fastapi.tiangolo.com/tutorial/bigger-applications/)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /a -> main.both",
+      "ROUTE GET /b -> main.both"
+    ]
+  },
+  "model": "positive"
+}

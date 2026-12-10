@@ -136,7 +136,8 @@ result; the worker never reads project files itself.
       { "name": "System.Math", "static": true },
       { "name": "System.Text.StringBuilder", "alias": "SB" }
     ],
-    "projectReferences": ["src/Lib/Lib.csproj"]
+    "projectReferences": ["src/Lib/Lib.csproj"],
+    "preprocessorSymbols": ["DEBUG", "NET10_0", "NET10_0_OR_GREATER"]
   }
 ]
 ```
@@ -147,6 +148,10 @@ result; the worker never reads project files itself.
 | `assemblyName` | string | Optional; `^[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}$`. Default: the project file name without extension (duplicates get a `.2`, `.3` suffix and a warning). |
 | `globalUsings` | object[] | Optional, ≤ 512. `name`: dotted C# name (identifier segments only); `alias`: one identifier; `static`: boolean. An entry whose `name` is not a dotted C# name, whose `alias` is not one identifier, or that is `static` together with an `alias` is dropped with a warning (it never reaches the generated tree); an unknown field, a missing `name` or more than 512 entries still reject the request. |
 | `projectReferences` | string[] | Optional, ≤ 512. Workspace-relative `.csproj` paths. |
+| `excludedSources` | string[] | Optional, ≤ 5000 (the file limit; more rejects the request with `LIMIT_EXCEEDED`). Workspace-relative POSIX paths of request files inside the project's directory that the project does not compile: a `Compile Remove`, `EnableDefaultCompileItems=false`, `EnableDefaultItems=false`, a `DefaultItemExcludes` entry, or the SDK's own excludes (`bin/**`, `obj/**`, `**/.*/**`, `**/*.user`, ...). The worker leaves these files out of the analysis (no node, no edge, no diagnostic of theirs) and says so in one warning. Entries outside the project's directory are ignored. Absent: every file of the directory is compiled. |
+| `compileItemsUncertain` | boolean | Optional. A `Compile Remove` the adapter could not evaluate (an MSBuild expression in its spec that is not an unconditional literal project property; a property that a `<Choose>` block or a followed `<Import>` also sets is not one, whatever its value in the project body, a `Choose` block that holds a `Compile` item other than a literal `Remove`, a pattern that matches only when the case is ignored, an `<Import>` of a file that holds `Compile` items under a condition it cannot evaluate (any condition that reads a property other than `$(Configuration)` is one), an imported file that sets a compile-set property) or a compile-set property it could not read (`EnableDefaultCompileItems`, `EnableDefaultItems`, `DefaultItemExcludes` under a condition or with an expression). The `CONTAINS` and `TESTS` edges of every test in the project's files are `heuristic` (`ambiguity.reason`: the project has a Compile item the adapter cannot evaluate). A `Compile Include` the adapter cannot evaluate does not set this flag: an `Include` only adds files, so the evaluated set stays a subset of MSBuild's (a warning says the files it adds may be missing). Absent or `false`: the compile set is known. |
+| `compileUncertainSources` | string[] | Optional, ≤ 5000, paths like `excludedSources`. Request files that a `Compile Remove` with a literal spec (after the unconditional literal project properties in it are expanded) may remove in some builds: its `Condition` the adapter cannot evaluate, its condition or group reads `$(Configuration)` (a Remove that applies in one configuration only), it stands inside a `<Choose>` block, or it stands in an `<Import>`ed file whose own condition the adapter cannot evaluate (the project-wide `compileItemsUncertain` is set as well). The files its spec matches (the case ignored) that the project otherwise compiles. Per file, not per project: the tests of these files are `heuristic` (as with `compileItemsUncertain`), a controller route or Minimal API registration declared in them gets **no endpoint** and a warning, like a route inside `#if`, and their `CALLS`, `INHERITS` and `IMPLEMENTS` edges are `heuristic` (`ambiguity.reason`: the file may not be compiled by the project). Other files of the project keep their facts. Absent: none. |
+| `preprocessorSymbols` | string[] | Optional, ≤ 1024 (more rejects the request with `LIMIT_EXCEEDED`). The conditional-compilation symbols of the Debug configuration the project's files are parsed with: the project's `DefineConstants` (including `Directory.Build.props`), `DEBUG` and `TRACE` of the configuration, and the target-framework symbols (`NET10_0`, `NET10_0_OR_GREATER`, `NETCOREAPP3_1_OR_GREATER`, `NETSTANDARD2_0`, `NETFRAMEWORK`, ...). Each entry is one C# identifier of at most 256 characters; other entries are dropped with one warning; the list is sorted and de-duplicated. Absent: the worker parses with no symbol defined (the behaviour before this field existed). The adapter (`adapters/csharp-roslyn/src/preprocessor-symbols.ts`) computes the list from the MSBuild evaluation; the worker never reads project files itself. |
 
 Unknown fields, invalid project names or paths → `INVALID_ARGUMENT`; more than
 1024 projects or a list over its bound → `LIMIT_EXCEEDED`. Invalid global
@@ -168,7 +173,23 @@ Semantics:
 
 - A source file belongs to the project whose directory is its nearest ancestor
   (MSBuild default compile globbing). Files outside every project share one
-  compilation, exactly as when `projects` is absent.
+  compilation, exactly as when `projects` is absent. A file the project does not
+  compile (`excludedSources`) belongs to no compilation: it is not analysed.
+  The adapter (`adapters/csharp-roslyn/src/compile-items.ts`) evaluates the
+  items in MSBuild order: `Directory.Build.props` (before the SDK glob, so its
+  `Compile Remove` removes nothing the glob adds later), the SDK glob
+  `**/*.cs` minus `$(DefaultItemExcludes);**/.*/**` (read from the SDK's
+  `Microsoft.NET.Sdk.DefaultItems.props` / `.targets`, version 10.0.115 on disk),
+  then the project's own items, in document order, with the literal `Compile`
+  items of a plain `<Import>` (a literal path, `$(MSBuildThisFileDirectory)` and
+  `$(MSBuildProjectDirectory)` expanded, `Condition` absent, an `Exists('literal')`
+  or an evaluable comparison) applied at the import's position; an import whose
+  file holds no `Compile` item changes nothing, and an import the adapter cannot
+  resolve is not followed. The nearest `Directory.Build.targets` comes last
+  (`Microsoft.Common.targets` imports it after the project body): its
+  properties (`EnableDefaultCompileItems`, ...), literal `Compile` items and
+  `ProjectReference` items are read; its `Using` items are not modeled. Linked
+  files (`Compile Include` outside the project directory) are not read.
 - Every project is its own compilation, so global usings, entry points
   (top-level statements vs `Main`, CS7022) and duplicate type names of one
   project never leak into another.
@@ -264,7 +285,14 @@ Analiz tamamlandığında:
   `Interface`, `Type`, `Function`, `Method`, `Test`, `Endpoint`, `UnknownExternal`.
 - `qualifiedName` kuralları:
   - Tip: `AdAlani.TipAdi` (global namespace'te: `TipAdi`); nested tipler
-    noktayla birleşir. `record` → `Class`, `record struct`/`struct`/`enum` →
+    kapsayan tiplerin adlarıyla birleşir (`AdAlani.Dis.Ic`, ECMA-334 §15.3.9),
+    böylece aynı basit adlı iki nested tip ya da bir nested tip ile aynı adlı
+    üst düzey tip tek düğümde birleşmez ve bir kenar yanlış tipe gitmez. Üyeler
+    sahibin nitelikli adını taşır (`AdAlani.Dis.Ic.Uye`); analiz seti dışındaki
+    (UnknownExternal) nested tip üyeleri de aynı kuralla adlanır, ad alanı bir kez
+    yazılır (`System.Collections.Generic.List.Enumerator.MoveNext`). C# 14 `extension(...)`
+    bloğu bir tip değildir: üyeleri kapsayan static sınıfın üyesi olarak
+    kaydedilir (boş adlı bir kapsayıcı yoktur). `record` → `Class`, `record struct`/`struct`/`enum` →
     `Type`, `interface` → `Interface`. Generic arity eki taşınmaz
     (bilinçli yaklaşım, dedupe anahtarı qualifiedName olduğundan aşırı
     yüklemeler gibi davranır).
@@ -457,6 +485,255 @@ düğümleri, `TESTS`, `IMPORTS`; CD2).
 - `INHERITS` / `IMPLEMENTS` TS sözleşmesiyle uyumludur (sahip → hedef; çözülen
   hedef `verified`, analiz dışı çözülen hedef `UnknownExternal` üzerinde
   `verified`, çözülemeyen `unresolved`).
+
+### Conditional compilation (`#if`)
+
+The worker parses every file once, with the project's `preprocessorSymbols`
+(Debug). A fact whose syntax stands in a branch of an `#if` / `#elif` / `#else`
+group, or whose declaration header (attributes, modifiers, base list) overlaps
+a branch, or whose declaration carries a whole group in its leading trivia,
+exists only in the build configurations that select that branch. Rules:
+
+- `CALLS`, `TESTS`, `CONTAINS` of a Test, `INHERITS` / `IMPLEMENTS`:
+  `heuristic`, with `ambiguity.reason` = "The fact stands in a
+  conditional-compilation region (#if/#elif/#else): it holds only in the build
+  configurations that select its branch. ..." and `ambiguity.candidates` = the
+  target. Code of a branch the symbols did not select is not parsed as code
+  (the compiler skips it too), so it yields no fact.
+- A call, object creation or base type whose receiver or type name is a `using`
+  alias declared in such a branch (`#if A using Clock = X.SystemClock; #else
+  using Clock = Y.SystemClock; #endif`) is `heuristic` with `ambiguity.reason` =
+  "The name is bound through a using alias whose directive stands in a
+  conditional-compilation region ..." (`SemanticModel.GetAliasInfo`).
+- One edge per (kind, from, to) keeps the most certain evidence: a call inside a
+  region next to the same call outside every region is `verified`, whichever
+  is reached first (upgrade-only; evidence of both is kept).
+- An `Endpoint` node has no resolution, so a route whose controller, action or
+  registration stands in such a region is **not emitted**; a warning
+  `Controller route not modeled: <member> — ... conditional-compilation region
+  (#if) ...` / `Minimal API route not modeled: <file> '<call>' — ...` says why.
+  Test nodes are emitted (their `CONTAINS` and `TESTS` edges are `heuristic`).
+
+### Facts that exist in some builds or runs only
+
+Beyond `#if`, three more families of fact are not proven in every build or run
+(`WorkerAnalyzer.RuntimeConditions.cs`):
+
+- **A route registered under a run-time condition** (Minimal API `MapGet`-family,
+  `MapHealthChecks`, `MapControllers`-family) gets no `Endpoint` and a warning
+  ("the registration runs only under a run-time condition ..."), whatever the
+  condition tests (an environment name, a feature flag, a configuration value).
+  The registration's ancestors up to the enclosing method, local function or
+  compilation unit are walked (a lambda is passed through, so
+  `if (x) app.UseEndpoints(e => e.MapGet(...))` is conditional). The condition
+  counts for: an `if` or `else` branch, a `?:` arm, a switch section or arm, a
+  `catch` clause, the right operand of `&&`, `||` or `??`, and a `?.` access. A
+  condition that is a compile-time constant keeps the branch it selects and drops
+  the other. A method or local function that holds a registration is conditional
+  when the analysed sources call it and every call (at most four caller levels
+  deep) runs under such a condition; a method nothing calls (a framework hook
+  such as `Startup.Configure`) is not capped. **A route group or controller
+  mount handed to a registering method** is gated the same way: the call that
+  hands the group over (`app.MapGroup("/v2").MapTodos()`,
+  `app.MapGroup("/dev").MapApi()`) is checked with the same rules, and so is the
+  method that holds that call (every analysed call of it conditional). Each hand-over is
+  instantiated by its own call: the instantiation made by a conditional call
+  (also one made through a chain of hand-overs, one conditional link is enough),
+  one that stands in `#if` or in a file the project may not compile gets no
+  Endpoint and the run-time-condition warning, while another, unconditional call
+  of the same method keeps its Endpoint. A loop body, an early `return` before the
+  registration, and a registration inside a method that a framework or another
+  assembly calls under a condition are **not** modeled. The same policy as the
+  TypeScript adapter (`conditional-site.ts`) and the Python worker (`routeadd.py`).
+- **A call the compiler removes or omits** is `heuristic` (with its `TESTS`
+  edges), and so are the calls inside its argument list, with a fixed
+  `ambiguity.reason`: a call to a partial method (void, no modifier, no `out`
+  parameter) that no analysed part implements (C# standard 15.6.9; the worker
+  runs no source generator, so an implementing part may exist in generated code;
+  a partial method with a modifier must be implemented and is not capped; a
+  definition that carries `Microsoft.Extensions.Logging.LoggerMessageAttribute`
+  or `System.Runtime.InteropServices.JavaScript.JSImportAttribute` is implemented
+  by that attribute's source generator, with or without an access modifier, so its
+  calls stay `verified`; `LibraryImport` needs no entry, its generator rejects a
+  partial method with no access modifier; any other attribute keeps the cap), and a
+  call to a `[Conditional]` method none of whose symbols is defined in every
+  configuration (C# standard 22.5.3.2): `DEBUG` is Debug-only, a symbol the
+  project does not define is never defined; `TRACE`, the project's other
+  `preprocessorSymbols` and a symbol the file `#define`s count as defined
+  everywhere, so `Trace.WriteLine` stays `verified`. A `#define` counts only
+  when it is active and stands outside every `#if` region (one inside a region
+  defines its symbol in some builds only); the file's names are computed once per
+  syntax tree.
+- **A file the project may not compile** (`compileUncertainSources`): the
+  `CALLS`, `INHERITS` and `IMPLEMENTS` edges whose syntax stands in it are
+  `heuristic` (`ambiguity.reason`: the file may not be compiled by the project).
+  `IMPORTS` edges are unchanged.
+
+### Synthesized members
+
+A member the compiler synthesizes (a delegate's `Invoke`, `ToString` / `Equals`
+/ `GetHashCode` / `Deconstruct` / `PrintMembers` / `Clone` of a record, an
+anonymous type's members) has no declaration of its own although Roslyn
+reports its type's declaration as the syntax reference. A call to it resolves
+to an `UnknownExternal` node (`verified`, like any member outside the analysis
+set), never to a `Method` node that does not exist. Constructors keep their
+rule (a call to an implicit constructor resolves to the class).
+
+### Attribute-routed controllers (`ROUTES_TO` for controllers)
+
+The rules are those of ASP.NET Core MVC 10.0.15 (`ControllerFeatureProvider`,
+`DefaultApplicationModelProvider`, `AttributeRouteModel`,
+`ApplicationModelFactory`); the worker models the complete rule or says nothing.
+
+- **Controller** (`IsController`): a public, top-level (not nested), non-abstract,
+  non-generic class that has no `[NonController]` (inherited) and whose name ends
+  with `Controller` (case-insensitive) or that has `[Controller]` (inherited).
+  `ControllerBase` carries `[Controller]`, so every class that derives from it
+  is a controller. Abstract and generic base classes, internal, nested and
+  static classes are not controllers; the routes of a base class belong to each
+  concrete derived controller.
+- **Action** (`IsAction`): a public, non-static, non-abstract, non-generic,
+  ordinary (not accessor/operator) method of the controller or of a base class
+  (an override replaces the method it overrides), not `[NonAction]` (inherited
+  through overrides, also on framework methods such as `ControllerBase.Ok`),
+  not an override of an `object` member, not `IDisposable.Dispose`.
+- **Class routes**: the `IRouteTemplateProvider` attributes (`[Route]`,
+  `[HttpGet]`, ... `[AcceptVerbs]`) of the first class of the hierarchy,
+  starting at the controller, that declares any; a derived class's route
+  attributes replace the base's. **Action routes**: the same walk over the
+  overridden methods.
+- **Selectors**: a route attribute with a template, `Order` or `Name` makes a
+  selector of its own; a silent attribute (`[HttpGet]` alone) only adds its
+  verbs to the selectors of the action (or, when it stands alone, makes the
+  selector). A verb attribute has its verb; `[Route]` has none; `[AcceptVerbs]`
+  has the listed verbs. Verbs come from the action selector, else from the
+  controller selector, else any (`*`). An action without a route attribute and
+  a controller without class routes is conventional routing (not modelled, one
+  warning per controller).
+- **Override chains** (`DefaultApplicationModelProvider.CreateActionModel`): the
+  route attributes of an action are the method's own, else those of its root
+  definition (`MethodInfo.GetBaseDefinition`, the first declaration of the
+  virtual method); an override in the middle of a chain is skipped. `[ActionName]`
+  and `[NonAction]` walk the whole chain (the framework reads them with
+  `GetCustomAttributes(inherit: true)`).
+- **Where the controllers are mounted**: `MapControllers`, `MapControllerRoute`,
+  `MapDefaultControllerRoute` and `MapAreaControllerRoute` bound to
+  `ControllerEndpointRouteBuilderExtensions` register the controller endpoints on
+  the builder they are called on. The receiver is read like a Minimal API group
+  receiver (`MapGroup` chains, locals, helper methods; a lambda parameter counts
+  only as the argument of `UseEndpoints`). A route group prefix is joined to the
+  controller's pattern like `RoutePatternFactory.Combine` (`prefix.TrimEnd('/') +
+  "/" + pattern.TrimStart('/')`; an absolute `/x` or `~/x` action template is
+  absolute only against the controller's route, the group prefix still applies).
+  One endpoint set per distinct readable receiver prefix (the same receiver
+  twice is one). **Several web applications in one set**: the mounts and the MVC
+  options belong to one application each (its own endpoint builder and
+  `IOptions<MvcOptions>`), and the request does not say which controller an
+  application serves. Let E be the number of projects that build a host
+  (`WebApplication`, `WebHost` or `Host` builder) and call `Run`/`RunAsync` on one,
+  and M the number of projects that hold a `MapControllers`-family call bound to
+  the framework, each counted separately. When E > 1 or M > 1: if the set holds
+  more than one distinct controller mount (an unreadable one counts as one), no
+  controller endpoint is emitted and one warning names the projects; if any
+  `SuppressAsyncSuffixInActionNames` write exists, the option is unreadable (the
+  `[action]` rule below). A receiver the worker cannot read, a call in an `#if` region
+  or a prefix with consecutive `/` gives no endpoint through that call and a
+  warning. No call at all: the set that builds and runs a `WebApplication`
+  (`WebApplication.CreateBuilder` and `Run`/`RunAsync` of the application) gets
+  `heuristic` `ROUTES_TO` edges and a warning (the controllers may never be
+  mapped); a set without that entry point (a class library) keeps the routes as
+  mounted at the root.
+- **MVC options the worker reads** (`MvcOptions`): a use of
+  `MvcOptions.Conventions` anywhere in the analysis set (an `Add` in
+  `AddControllers`/`AddMvc`/`AddControllersWithViews`/`AddMvcOptions`/
+  `Configure<MvcOptions>`, an `IConfigureOptions<MvcOptions>`), a class that
+  implements `IApplicationModelProvider`, or an attribute class that implements
+  one of the four model convention interfaces, can rewrite any template (a
+  `RouteTokenTransformerConvention`, a route prefix convention): no controller
+  endpoint is emitted and one warning names the first uses. `SuppressAsyncSuffixInActionNames`
+  (default `true`): an unconditional constant assignment decides whether the
+  `[action]` token keeps an `Async` suffix; a non-constant value, a conditional
+  assignment, different values, or an `MvcOptions` bound from configuration is
+  unreadable: no endpoint for the `[action]` templates of methods that end in
+  `Async` (no `[ActionName]`), with a warning. Conventions or options applied by
+  code outside the analysed sources are not visible.
+- **Templates** (`AttributeRouteModel.CombineTemplates`, `CleanTemplate`): an
+  action template starting with `/` or `~/` replaces the class template;
+  otherwise they are joined with `/`; one leading `/` or `~/` and one trailing
+  `/` are removed; an empty template is the controller prefix alone. Tokens
+  `[controller]` (name without the `Controller` suffix), `[action]` (method name
+  without an `Async` suffix, or `[ActionName]`) and `[area]` (`[Area]`) are
+  replaced, `[[` / `]]` are escapes. A route with `//` (the framework throws at
+  start-up) or an unknown token is not emitted (warning).
+- **Resolution**: the `Endpoint` node has no resolution; `ROUTES_TO` to the
+  action is `verified` when every attribute type was bound by the semantic model
+  and the hierarchy is analysed; it is `heuristic` (with `ambiguity`) when an
+  attribute was recognised by its name only, when the action is declared in a
+  generic base class (the framework registers it for each closed type), or when
+  the hierarchy contains a base class declared outside the analysed sources. A
+  route attribute that is not the framework's (a derived or user-defined
+  provider, a non-constant template) is reported by a warning and emits nothing.
+
+### Minimal API routes
+
+- Registrations: `MapGet`, `MapPost`, `MapPut`, `MapDelete`, `MapPatch`
+  (verb), `MapMethods(pattern, verbs, handler)` (the verbs of the array; the
+  static `HttpMethods.X` fields count), `Map` / `MapFallback` /
+  `MapHealthChecks` (verb `*`; `MapFallback` without a pattern is
+  `/{*path:nonfile}`) on the framework's `IEndpointRouteBuilder` extensions. A
+  look-alike method (a user extension named `MapGet`) is not a route.
+- **Groups**: `MapGroup(prefix)` chains are folded from the outer group to the
+  registration with `RoutePatternFactory.Combine` (`left.TrimEnd('/') + "/" +
+  right.TrimStart('/')`, the endpoint pattern last). A group variable counts when
+  it is a local with one initializer and no later assignment; `app`
+  (`WebApplication`), the lambda parameter of the framework's
+  `UseEndpoints(Action<IEndpointRouteBuilder>)` (any other lambda parameter is a
+  builder handed in by code the worker does not follow: no route, a warning), and
+  pass-through generic extensions in the `Microsoft.AspNetCore` namespace
+  (`RequireAuthorization`, `WithTags`, ...) are transparent. A method parameter
+  of type `IEndpointRouteBuilder` / `RouteGroupBuilder` is a prefix known at
+  its call sites: the registrations inside the method are instantiated for each
+  call site that passes a readable prefix (depth ≤ 8). A prefix that cannot be
+  read (non-constant, reassigned, stored in a field) emits no route for the
+  registrations below it, and a warning names the call. A `MapGroup` prefix
+  with consecutive `/` is rejected by the framework at registration: no route.
+  A local is "reassigned" when an assignment, a `ref`/`out` argument or `++`/`--`
+  targets it; this is computed once per scope.
+- `verified` only when the prefix chain and the extension method were bound by
+  the semantic model; otherwise `heuristic`. A registration in an `#if` region
+  is not emitted (see Conditional compilation), nor is one that runs only under a run-time condition (see Facts that exist in some builds or runs only).
+
+### Tests the runner runs
+
+A method is a `Test` node only when the framework's own runner runs it as a
+test of its class; a method it does not run stays a `Method` node. The rules are
+the discovery rules of xUnit v2/v3 (`TestFrameworkDiscoverer.IsValidTestClass`,
+`XunitTestFrameworkDiscoverer`), NUnit 4/5 (`NUnitTestCaseBuilder`,
+`TestFixtureAttribute`) and MSTest 3/4 (`TypeValidator`, `TestMethodValidator`):
+
+- **xUnit**: public classes only (nested public classes in public classes
+  too); an abstract or generic base class is not a test class itself, its tests
+  run under each concrete derived class (a `Test` node per derived class, the
+  base's method stays a `Method` node); a test class in a generic class that is
+  not closed by a derived class is not modelled. A public instance or static
+  `[Fact]` / `[Theory]` method is listed (also generic and `async void`); a
+  non-public method is not.
+- **NUnit**: the fixture may be non-public; abstract fixtures run under their
+  concrete derived fixtures; a non-public or static test method is listed (it
+  fails at run time, but it is in the report); a generic test method or a
+  generic fixture (`TestFixture(typeof(int))`) is listed under a name with the
+  type arguments (`Name<Int32>`) that the worker does not model: no node.
+- **MSTest**: a `[TestClass]` that is public (exported) and a public instance
+  `[TestMethod]` (`async Task`/`void`); `[TestMethod]` without `[TestClass]`
+  is not run. MSTest 4 (the attribute is declared in the assembly
+  `MSTest.TestFramework`) aborts discovery of the whole assembly when one
+  member is invalid (a non-public `[TestClass]`, a non-public, static or generic
+  `[TestMethod]`, a non-abstract generic `[TestClass]`): the worker emits no
+  `Test` node for that assembly and a warning. MSTest 3
+  (`Microsoft.VisualStudio.TestPlatform.TestFramework`) silently skips invalid
+  members.
+- Custom attributes derived from a framework test attribute count as the
+  framework's. A heuristic recognition (attribute not bound) stays `heuristic`.
 
 ### Resolution kuralı (TŞ §8)
 

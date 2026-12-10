@@ -1,0 +1,3 @@
+describe("default name", () => {
+  it("is not collected with this testMatch", () => {});
+});

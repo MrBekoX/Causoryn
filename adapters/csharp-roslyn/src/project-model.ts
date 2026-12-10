@@ -35,8 +35,11 @@ import { posix as pathPosix } from "node:path";
 import {
   ASSEMBLY_NAME_PATTERN,
   collectItems,
+  evaluateCompileCondition,
   evaluateProperties,
+  markOverriddenProperties,
   hasPlainImports,
+  type ImportResolver,
   snippet,
   type ParsedFile,
 } from "./msbuild-eval.js";
@@ -44,8 +47,11 @@ import { MsbuildXmlError, parseMsbuildXml } from "./msbuild-xml.js";
 import {
   createDiskProjectFileSource,
   findNearestPropsFile,
+  findNearestTargetsFile,
   type ProjectFileSource,
 } from "./project-file-source.js";
+import { resolveCompileItems } from "./compile-items.js";
+import { resolvePreprocessorSymbols } from "./preprocessor-symbols.js";
 import { resolveProjectGlobalUsings } from "./sdk-global-usings.js";
 import {
   MAX_CSHARP_PROJECTS,
@@ -56,6 +62,65 @@ import {
 } from "./types.js";
 
 const MAX_DIRECTORY_PROBES = 20_000;
+
+/** `Exists('<literal>')` / `!Exists('<literal>')`, the only file condition an `<Import>` is judged by. */
+const EXISTS_CONDITION_PATTERN = /^(!?)\s*Exists\(\s*'([^']*)'\s*\)$/i;
+
+/**
+ * Follows a plain `<Import>` for its `Compile` items: a literal path (with `$(MSBuildThisFileDirectory)` and
+ * `$(MSBuildProjectDirectory)` expanded) to a readable file inside the workspace. Anything else is not followed.
+ */
+function createImportResolver(
+  source: ProjectFileSource,
+  projectDir: string,
+  parsedImports: Map<string, ParsedFile | null>,
+  warnings: string[],
+): ImportResolver {
+  const resolvePath = (from: ParsedFile, raw: string): string | null => {
+    const fromDir = pathPosix.dirname(from.relativePath);
+    const expanded = raw
+      .trim()
+      .replace(/\$\(MSBuildThisFileDirectory\)/gi, `${fromDir}/`)
+      .replace(/\$\(MSBuildProjectDirectory\)/gi, projectDir)
+      .replace(/\\/g, "/");
+    if (/[$@%*?;]/.test(expanded) || expanded.length === 0) return null;
+    if (expanded.startsWith("/") || /^[a-zA-Z]:/.test(expanded)) return null;
+    const usedProperty = /\$\(MSBuildThisFileDirectory\)|\$\(MSBuildProjectDirectory\)/i.test(raw);
+    const normalized = pathPosix.normalize(pathPosix.join(usedProperty ? "" : fromDir, expanded));
+    return normalized === ".." || normalized.startsWith("../") ? null : normalized;
+  };
+  return (from, project, condition) => {
+    const path = resolvePath(from, project);
+    if (path === null) return { unavailable: "not a literal path inside the workspace" };
+    let conditional = false;
+    if (condition !== null) {
+      const exists = EXISTS_CONDITION_PATTERN.exec(condition);
+      if (exists !== null) {
+        const target = resolvePath(from, exists[2] ?? "");
+        if (target === null) {
+          conditional = true;
+        } else {
+          const present = source.readText(target, MAX_PROJECT_FILE_BYTES) !== null;
+          if (present === (exists[1] === "!")) return { skipped: true };
+        }
+      } else {
+        // Only `$(Configuration)` is known at an import (no other property is evaluated at that point): any other
+        // property makes the condition unknown, so an imported Compile item is capped, never decided.
+        const result = /^'\$\(Configuration\)'/i.test(condition)
+          ? evaluateCompileCondition(condition, new Map([["configuration", "Debug"]]))
+          : null;
+        if (result === false) return { skipped: true };
+        if (result === null) conditional = true;
+      }
+    }
+    if (!parsedImports.has(path)) {
+      parsedImports.set(path, readProjectFile(source, path, `C# import '${path}'`, warnings));
+    }
+    const file = parsedImports.get(path) ?? null;
+    if (file === null) return { unavailable: "unreadable" };
+    return conditional ? { file, conditional: true } : { file };
+  };
+}
 
 function readProjectFile(
   source: ProjectFileSource,
@@ -144,6 +209,7 @@ export function resolveCSharpProjectsFrom(
   };
 
   const owned = new Set<string>();
+  const sourcesByProject = new Map<string, string[]>();
   for (const sourcePath of [...sourcePaths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
     let directory = pathPosix.dirname(sourcePath);
     for (;;) {
@@ -151,6 +217,9 @@ export function resolveCSharpProjectsFrom(
       const project = projectFileIn(relativeDir);
       if (project !== null) {
         owned.add(project);
+        const list = sourcesByProject.get(project);
+        if (list === undefined) sourcesByProject.set(project, [sourcePath]);
+        else list.push(sourcePath);
         break;
       }
       if (relativeDir.length === 0) break;
@@ -177,6 +246,8 @@ export function resolveCSharpProjectsFrom(
 
   // 2) Evaluate every owning project.
   const parsedProps = new Map<string, ParsedFile | null>();
+  const parsedTargets = new Map<string, ParsedFile | null>();
+  const parsedImports = new Map<string, ParsedFile | null>();
   const projects: CSharpProjectSpec[] = [];
   for (const projectPath of projectPaths) {
     const label = `C# project '${projectPath}'`;
@@ -205,13 +276,56 @@ export function resolveCSharpProjectsFrom(
       propsFile = parsedProps.get(nearestProps.path) ?? null;
     }
 
-    const properties = new Map<string, string>();
+    // The nearest Directory.Build.targets: imported after the project body (Microsoft.Common.targets).
+    let targetsFile: ParsedFile | null = null;
+    const nearestTargets = findNearestTargetsFile(source, projectDir);
+    if (nearestTargets?.state === "unsafe") {
+      warnings.push(
+        `${label}: ${nearestTargets.path} is not a regular file reached without symbolic links; it was not read and its settings were not modeled`,
+      );
+    } else if (nearestTargets !== null) {
+      if (!parsedTargets.has(nearestTargets.path)) {
+        parsedTargets.set(
+          nearestTargets.path,
+          readProjectFile(source, nearestTargets.path, `C# targets '${nearestTargets.path}'`, warnings),
+        );
+      }
+      targetsFile = parsedTargets.get(nearestTargets.path) ?? null;
+    }
+
+    // The Debug configuration, as `dotnet build` and `dotnet test` build by default: the
+    // SDK sets `Configuration=Debug` and `DefineConstants=TRACE` before the project body.
+    const properties = new Map<string, string>([
+      ["configuration", "Debug"],
+      ["defineconstants", "TRACE"],
+    ]);
+    const resolveImport = createImportResolver(source, projectDir, parsedImports, warnings);
     if (propsFile !== null) evaluateProperties(propsFile, label, properties, warnings);
     evaluateProperties(parsedProject, label, properties, warnings);
+    if (targetsFile !== null) evaluateProperties(targetsFile, label, properties, warnings);
+    for (const file of [propsFile, parsedProject, targetsFile]) {
+      if (file !== null) markOverriddenProperties(file, properties, resolveImport);
+    }
 
-    const propsItems = propsFile !== null ? collectItems(propsFile, label, warnings) : null;
-    const projectItems = collectItems(parsedProject, label, warnings);
-    for (const file of [propsFile, parsedProject]) {
+    const propsItems = propsFile !== null ? collectItems(propsFile, label, warnings, properties, resolveImport) : null;
+    const projectItems = collectItems(parsedProject, label, warnings, properties, resolveImport);
+    const targetsItems = targetsFile !== null ? collectItems(targetsFile, label, warnings, properties, resolveImport) : null;
+    if (targetsItems !== null && targetsItems.usingOperations.length > 0) {
+      warnings.push(`${label}: Using items in ${targetsFile?.relativePath ?? "Directory.Build.targets"} are not modeled; they were skipped`);
+    }
+    const compiled = resolveCompileItems(
+      projectDir,
+      sourcesByProject.get(projectPath) ?? [],
+      properties,
+      propsItems?.compileOperations ?? [],
+      projectItems.compileOperations,
+      targetsItems?.compileOperations ?? [],
+      [...(propsItems?.uncertainRemoves ?? []), ...projectItems.uncertainRemoves, ...(targetsItems?.uncertainRemoves ?? [])],
+      [...(propsItems?.compileIssues ?? []), ...projectItems.compileIssues, ...(targetsItems?.compileIssues ?? [])],
+      label,
+      warnings,
+    );
+    for (const file of [propsFile, parsedProject, targetsFile]) {
       if (file !== null && hasPlainImports(file.root)) {
         warnings.push(
           `${label}: <Import> elements in ${file.relativePath} are not followed; settings in imported files were not modeled`,
@@ -223,7 +337,7 @@ export function resolveCSharpProjectsFrom(
     // imported file (Directory.Build.props) resolve against the project
     // directory, like every MSBuild item Include.
     const projectReferences = new Set<string>();
-    for (const include of [...(propsItems?.projectReferences ?? []), ...projectItems.projectReferences]) {
+    for (const include of [...(propsItems?.projectReferences ?? []), ...projectItems.projectReferences, ...(targetsItems?.projectReferences ?? [])]) {
       const raw = include.replace(/\\/g, "/");
       if (raw.startsWith("/") || /^[a-zA-Z]:/.test(raw)) {
         warnings.push(`${label}: absolute ProjectReference '${snippet(include)}' is not modeled; skipped`);
@@ -264,6 +378,10 @@ export function resolveCSharpProjectsFrom(
       ...(assemblyName !== undefined ? { assemblyName } : {}),
       globalUsings,
       projectReferences: sortedReferences,
+      preprocessorSymbols: resolvePreprocessorSymbols(properties),
+      ...(compiled.excluded.length > 0 ? { excludedSources: compiled.excluded } : {}),
+      ...(compiled.uncertain ? { compileItemsUncertain: true } : {}),
+      ...(compiled.uncertainFiles.length > 0 ? { compileUncertainSources: compiled.uncertainFiles } : {}),
     });
   }
 

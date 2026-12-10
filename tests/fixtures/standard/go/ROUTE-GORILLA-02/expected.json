@@ -1,0 +1,22 @@
+{
+ "rule": "A route registered on a Subrouter of PathPrefix is registered under the prefix.",
+ "source": "gorilla/mux v1.8.1 (github.com/gorilla/mux; not one of the frameworks the analyzer names, but its registration call shape r.HandleFunc(path, h) matches the analyzer's pattern), route.go (*Route).Methods / (*Router).HandleFunc / PathPrefix / Subrouter, observed through (*Router).Walk",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "gorilla",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gorilla  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gorilla  (go1.26.0 linux/amd64)\nROUTE GET /api/users handler=app.listUsers\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/api/users",
+    "app.listUsers"
+   ]
+  ]
+ }
+}

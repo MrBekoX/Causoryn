@@ -1,0 +1,21 @@
+{
+  "rule": "Segment and trailing-segments parameters: `#[get(\"/<a>/<rest..>\")]`.",
+  "source": "rocket_codegen 0.5.4 src/attribute/route/mod.rs (`route_attribute`) and parse.rs (`#[route(METHOD, uri = \"..\")]`, `#[get(\"..\")]` forms), rocket 0.5.4 src/rkt.rs (`Rocket::mount` joins the base to each route uri; `Rocket::routes` = the registered table, used as the oracle), src/route/uri.rs (`RouteUri::path`, `::query`)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "rocket 0.5.4"
+    ],
+    "output": "$ cargo run --quiet\nROUTE GET /<a>/<rest..> -> crate::p\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /<a>/<rest..> -> crate::p"
+  ]
+}

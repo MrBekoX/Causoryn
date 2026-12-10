@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "`Mount(\"/api\", routes=[...])` serves the inner routes below the mount path.",
+  "source": "Starlette docs 'Routing' (https://www.starlette.io/routing/); starlette 1.10.0 source: starlette/routing.py Route.__init__ / Mount / Router",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /api/users -> main.users",
+      "ROUTE-AUTO HEAD /api/users -> main.users"
+    ]
+  },
+  "model": "outside"
+}

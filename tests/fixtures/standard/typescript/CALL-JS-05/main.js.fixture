@@ -1,0 +1,7 @@
+function Foo() {}
+Foo.prototype.run = function run() { return 1; };
+function main() {
+  const foo = new Foo();
+  return foo.run();
+}
+main();

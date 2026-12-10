@@ -1,0 +1,27 @@
+{
+ "rule": "Path parameters (:id) and catch-all (*path) segments are part of the registered path string.",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go (*RouterGroup).handle / GET / POST / ... and gin.go (*Engine).Routes (RouteInfo.Handler = the LAST handler of the chain, root.handlers.Last())",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\nROUTE GET /files/*path handler=app.getFile\nROUTE GET /users/:id handler=app.getUser\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/files/*path",
+    "app.getFile"
+   ],
+   [
+    "GET",
+    "/users/:id",
+    "app.getUser"
+   ]
+  ]
+ }
+}

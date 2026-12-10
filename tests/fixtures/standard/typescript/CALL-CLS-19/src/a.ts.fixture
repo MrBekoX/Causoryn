@@ -1,0 +1,8 @@
+export interface Svc { extra(): number; }
+export class Svc {
+  run(): number { return 1; }
+}
+Svc.prototype.extra = function () { return 2; };
+export function use(s: Svc): number {
+  return s.run() + s.extra();
+}

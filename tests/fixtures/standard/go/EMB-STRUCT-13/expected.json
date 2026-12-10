@@ -1,0 +1,25 @@
+{
+ "rule": "A package-qualified generic embedding pkg.Base[int] embeds Base of that package.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Struct types' (#Struct_types): an embedded field is a field declared with a type but no explicit field name: T or *T or pkg.T, optionally instantiated; Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block",
+ "kind": "embed",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nEMBED main.go::main.IntBox -> model/model.go::model.Base\nFILE main.go pkg=main compiled\nFILE model/model.go pkg=model compiled\nIMPORT main.go example.com/row/model -> pkg=model files=model/model.go\n"
+ },
+ "facts": {
+  "calls": [],
+  "alts": [],
+  "ignoredFiles": [],
+  "embeds": [
+   [
+    "main.go::main.IntBox",
+    "model/model.go::model.Base",
+    "workspace"
+   ]
+  ]
+ }
+}

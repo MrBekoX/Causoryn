@@ -8,8 +8,13 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use syn::spanned::Spanned;
-use syn::{Attribute, Expr, ExprLit, Item, Lit, Meta};
+use syn::Item;
 
+use super::cfgs::{gate_set, union, Gates};
+pub(super) use super::modpaths::dir_of;
+use super::modpaths::{
+    children_dir, is_crate_root, is_fallback_root, join_path, normalize, path_attr,
+};
 use super::resolve::GlobMemo;
 use super::tables::{clip, join_q, module_path_of, raw_name, FileEntry};
 use super::uses::{flatten_use, UseEntry, MAX_LEAVES_PER_USE};
@@ -31,6 +36,32 @@ pub(super) struct ModId {
 impl ModId {
     pub(super) fn is_orphan(&self) -> bool {
         self.root.starts_with('?')
+    }
+
+    /// Whether `cargo test` runs the `#[test]` fns of this crate: not an orphan tree (a file
+    /// no `mod` declaration and no target layout reaches is not compiled) and not an
+    /// `examples/` or `benches/` target (Cargo builds examples, and only runs benches with
+    /// `--benches`; both have `test = false` by default), and not a root deeper than the
+    /// layout Cargo discovers.
+    pub(super) fn runs_tests(&self) -> bool {
+        if self.is_orphan() {
+            return false;
+        }
+        let segs: Vec<&str> = self.root.split('/').collect();
+        let n = segs.len();
+        let outside_src = !segs[..n - 1].contains(&"src");
+        let dir_is = |back: usize| n > back && matches!(segs[n - 1 - back], "examples" | "benches");
+        let direct = n >= 2 && outside_src && dir_is(1);
+        let nested = segs[n - 1] == "main.rs" && n >= 3 && outside_src && dir_is(2);
+        // A root two or more directories below a target directory (`tests/ui/pass/main.rs`, a
+        // fixture crate's `tests/fixtures/x/src/lib.rs`) is no auto-discovered target: only
+        // `tests/*.rs` and `tests/*/main.rs` are (Cargo Book, "Target auto-discovery").
+        let deep = (0..n - 1)
+            .find(|&k| {
+                matches!(segs[k], "tests" | "examples" | "benches") && !segs[..k].contains(&"src")
+            })
+            .is_some_and(|k| n - 2 - k >= 2);
+        !(direct || nested || deep)
     }
 
     pub(super) fn child(&self, name: &str) -> ModId {
@@ -74,6 +105,9 @@ pub(super) struct ModDecl {
     pub(super) name: String,
     pub(super) target: ModTarget,
     pub(super) line: (usize, usize),
+    /// The gates of the declaration: its own `#[cfg]`s and those of every module above it
+    /// and of its file (`cfgs.rs`).
+    pub(super) gates: Gates,
 }
 
 #[derive(Default)]
@@ -86,12 +120,21 @@ pub(super) struct ModuleTree {
     pub(super) uses: BTreeMap<ModId, Vec<UseEntry>>,
     /// Module -> alias name -> index into `uses` (first binding wins); built once.
     pub(super) alias_index: BTreeMap<ModId, BTreeMap<String, usize>>,
+    /// Module -> aliases bound by more than one `use` entry (`aliases.rs`).
+    pub(super) rebound: BTreeMap<ModId, BTreeSet<String>>,
+    /// `(file, symbol module, name)` of every `use` leaf that binds a name under a gate its
+    /// module does not carry (a competing declaration of the name for call resolution).
+    pub(super) gated_use_names: BTreeSet<(String, String, String)>,
     /// Module -> indices of glob entries in `uses`; built once.
     pub(super) glob_index: BTreeMap<ModId, Vec<usize>>,
     pub(super) names: BTreeMap<ModId, BTreeSet<String>>,
     /// File path -> owning module (first discovery wins; sorted input keeps it deterministic).
     pub(super) file_mod: BTreeMap<String, ModId>,
     pub(super) mod_decls: Vec<ModDecl>,
+    /// Modules that exist only in some build configurations (a gated `mod`, a gated ancestor,
+    /// or a file with an inner `#![cfg(..)]`) with the gates of the module and of every
+    /// module above it.
+    pub(super) gates: BTreeMap<ModId, Gates>,
     pub(super) warnings: Vec<String>,
     pub(super) ambiguous: Vec<(String, String, usize)>,
 }
@@ -100,6 +143,7 @@ struct Job {
     index: usize,
     id: ModId,
     mod_rs: bool,
+    gates: Gates,
 }
 
 struct Walker<'a> {
@@ -113,97 +157,6 @@ struct Walker<'a> {
     file_uses: usize,
     /// The `RUST_USE_LIMIT` warning is raised once per file.
     use_warned: bool,
-}
-
-pub(super) fn dir_of(path: &str) -> &str {
-    path.rfind('/').map_or("", |i| &path[..i])
-}
-
-fn join_path(dir: &str, rel: &str) -> String {
-    if dir.is_empty() {
-        rel.to_string()
-    } else {
-        format!("{dir}/{rel}")
-    }
-}
-
-/// Cargo auto-discovery: `src/lib.rs`, `src/main.rs`, `src/bin/*.rs`, `tests|examples|benches/*.rs`
-/// (a root at the top of the workspace counts like one in `src/`).
-fn is_crate_root(path: &str) -> bool {
-    let segs: Vec<&str> = path.split('/').collect();
-    let n = segs.len();
-    let name = segs[n - 1];
-    if (name == "lib.rs" || name == "main.rs") && (n == 1 || segs[n - 2] == "src") {
-        return true;
-    }
-    if n >= 3 && segs[n - 3] == "src" && segs[n - 2] == "bin" {
-        return true;
-    }
-    n >= 2
-        && !segs[..n - 1].contains(&"src")
-        && matches!(segs[n - 2], "tests" | "examples" | "benches")
-}
-
-/// A `lib.rs` / `main.rs` elsewhere (`src/bin/x/main.rs`, a package without `src/`) is a root
-/// only when no real root reaches it through `mod`.
-fn is_fallback_root(path: &str) -> bool {
-    path.ends_with("/lib.rs") || path.ends_with("/main.rs") || path == "lib.rs" || path == "main.rs"
-}
-
-/// Lexical normalisation; `None` for absolute, drive, backslash, empty or escaping paths.
-fn normalize(path: &str) -> Option<String> {
-    if path.is_empty() || path.contains('\\') || path.contains('\0') || path.starts_with('/') {
-        return None;
-    }
-    if path.len() >= 2 && path.as_bytes()[1] == b':' {
-        return None;
-    }
-    let mut out: Vec<&str> = Vec::new();
-    for seg in path.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                out.pop()?;
-            }
-            other => out.push(other),
-        }
-    }
-    if out.is_empty() {
-        None
-    } else {
-        Some(out.join("/"))
-    }
-}
-
-fn path_attr(attrs: &[Attribute]) -> Option<String> {
-    for attr in attrs {
-        if !attr.path().is_ident("path") {
-            continue;
-        }
-        if let Meta::NameValue(nv) = &attr.meta {
-            if let Expr::Lit(ExprLit {
-                lit: Lit::Str(s), ..
-            }) = &nv.value
-            {
-                return Some(s.value());
-            }
-        }
-    }
-    None
-}
-
-fn stem_of(path: &str) -> &str {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.strip_suffix(".rs").unwrap_or(name)
-}
-
-/// Where the children of a module file live (Reference: mod-rs vs non-mod-rs files).
-fn children_dir(file: &str, mod_rs: bool) -> String {
-    if mod_rs {
-        dir_of(file).to_string()
-    } else {
-        join_path(dir_of(file), stem_of(file))
-    }
 }
 
 /// Builds the module tree from the parsed files (`trees[i]` belongs to `files[i]`).
@@ -244,23 +197,6 @@ pub(super) fn build(files: &[FileEntry], trees: &[Option<syn::File>]) -> ModuleT
 }
 
 impl ModuleTree {
-    /// Indexes `use` entries so alias lookups do not scan every entry of a module.
-    fn index_uses(&mut self) {
-        for (module, entries) in &self.uses {
-            let aliases = self.alias_index.entry(module.clone()).or_default();
-            let globs = self.glob_index.entry(module.clone()).or_default();
-            for (index, entry) in entries.iter().enumerate() {
-                if entry.glob {
-                    globs.push(index);
-                } else if let Some(alias) = &entry.alias {
-                    if !entry.path.is_empty() {
-                        aliases.entry(alias.clone()).or_insert(index);
-                    }
-                }
-            }
-        }
-    }
-
     /// Whether `module` declares an item (or inline/file module) called `name`.
     pub(super) fn declares(&self, module: &ModId, name: &str) -> bool {
         self.names
@@ -268,21 +204,23 @@ impl ModuleTree {
             .is_some_and(|names| names.contains(name))
     }
 
-    pub(super) fn alias(&self, module: &ModId, name: &str) -> Option<&UseEntry> {
-        let index = *self.alias_index.get(module)?.get(name)?;
-        self.uses.get(module)?.get(index)
+    /// Whether `module` exists only in some build configurations.
+    /// The gates of a module and of everything above it (empty for an ungated module).
+    pub(super) fn gates_of(&self, module: &ModId) -> &Gates {
+        static EMPTY: Gates = Gates::new();
+        self.gates.get(module).unwrap_or(&EMPTY)
     }
 
-    /// The first `limit` glob imports of `module` (in source order) and how many it has in all.
-    /// Only the returned entries are visited, so a module with thousands of globs costs `limit`
-    /// per call, not its glob count.
-    pub(super) fn globs(&self, module: &ModId, limit: usize) -> (Vec<&UseEntry>, usize) {
-        let (Some(indices), Some(entries)) = (self.glob_index.get(module), self.uses.get(module))
-        else {
-            return (Vec::new(), 0);
-        };
-        let first = indices.iter().take(limit).map(|&i| &entries[i]).collect();
-        (first, indices.len())
+    /// The gates of the module that owns `file` (empty when the file has no module).
+    pub(super) fn file_gates(&self, file: &str) -> &Gates {
+        static EMPTY: Gates = Gates::new();
+        self.file_mod
+            .get(file)
+            .map_or(&EMPTY, |module| self.gates_of(module))
+    }
+
+    pub(super) fn is_gated(&self, module: &ModId) -> bool {
+        self.gates.contains_key(module)
     }
 }
 
@@ -298,7 +236,12 @@ impl<'a> Walker<'a> {
         let path = self.files[index].path.clone();
         self.tree.file_mod.insert(path.clone(), id.clone());
         self.tree.mod_file.insert(id.clone(), path);
-        self.queue.push_back(Job { index, id, mod_rs });
+        self.queue.push_back(Job {
+            index,
+            id,
+            mod_rs,
+            gates: Gates::new(),
+        });
         while let Some(job) = self.queue.pop_front() {
             self.walk_job(job);
         }
@@ -315,7 +258,11 @@ impl<'a> Walker<'a> {
             file_dir: dir_of(&file).to_string(),
             root_dir: root_dir_of(&job.id, &file, &self.tree),
             sym_module: module_path_of(&file),
+            gates: union(&job.gates, &gate_set(&tree.attrs)),
         };
+        if !ctx.gates.is_empty() {
+            self.tree.gates.insert(job.id.clone(), ctx.gates.clone());
+        }
         let base = children_dir(&file, job.mod_rs);
         self.file_uses = 0;
         self.use_warned = false;
@@ -357,6 +304,23 @@ impl<'a> Walker<'a> {
                             item_use.span().start().line.max(1)
                         ));
                     }
+                    let gates = union(&ctx.gates, &gate_set(&item_use.attrs));
+                    if !gates.is_empty() {
+                        for leaf in &mut leaves {
+                            leaf.gates = gates.clone();
+                        }
+                    }
+                    for leaf in &leaves {
+                        if let (Some(alias), false) =
+                            (&leaf.alias, leaf.gates.is_subset(&ctx.gates))
+                        {
+                            self.tree.gated_use_names.insert((
+                                ctx.file.to_string(),
+                                ctx.sym_module.clone(),
+                                alias.clone(),
+                            ));
+                        }
+                    }
                     self.file_uses += leaves.len();
                     self.tree.uses.entry(id.clone()).or_default().extend(leaves);
                 }
@@ -386,6 +350,7 @@ impl<'a> Walker<'a> {
             .or_default()
             .insert(name.clone());
         let attr = path_attr(&item_mod.attrs);
+        let mod_gates = union(&ctx.gates, &gate_set(&item_mod.attrs));
         // The span of an inline module covers its whole body (cost proportional to its size),
         // so it is only computed where a line is actually needed.
         let line_of = || {
@@ -405,6 +370,9 @@ impl<'a> Walker<'a> {
             }
             let sym_module = join_q(&ctx.sym_module, &name);
             let child = id.child(&name);
+            if !mod_gates.is_empty() {
+                self.tree.gates.insert(child.clone(), mod_gates.clone());
+            }
             self.tree
                 .children
                 .entry(id.clone())
@@ -432,6 +400,7 @@ impl<'a> Walker<'a> {
                 file_dir: ctx.file_dir.clone(),
                 root_dir: ctx.root_dir.clone(),
                 sym_module,
+                gates: mod_gates,
             };
             self.walk_items(&inner, items, &child, &new_base, true, depth + 1);
             return;
@@ -456,6 +425,7 @@ impl<'a> Walker<'a> {
                     index: idx,
                     id: child,
                     mod_rs: via_path || file.ends_with("/mod.rs"),
+                    gates: mod_gates.clone(),
                 });
             }
         }
@@ -465,6 +435,7 @@ impl<'a> Walker<'a> {
             name,
             target,
             line,
+            gates: mod_gates,
         });
     }
 
@@ -544,6 +515,8 @@ struct Ctx<'c> {
     file_dir: String,
     root_dir: String,
     sym_module: String,
+    /// The gates of the module being walked (its own and those of every module above it).
+    gates: Gates,
 }
 
 /// Directory of the crate root file that owns `id` (confinement boundary of `#[path]`).

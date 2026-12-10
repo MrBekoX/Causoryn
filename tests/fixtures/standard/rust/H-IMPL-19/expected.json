@@ -1,0 +1,20 @@
+{
+  "rule": "In `#[cfg(test)] mod tests { use super::*; impl Tr for Mock {} }` the trait comes from the parent module through the glob import.",
+  "source": "https://doc.rust-lang.org/reference/items/implementations.html#trait-implementations (rule items.impl.trait.implemented-trait: the implementing type implements the implemented trait) and items/implementations.html#generic-implementations (items.impl.generics.intro)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet --tests"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet --tests\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "IMPLEMENTS crate::tests::Mock -> crate::Tr"
+  ]
+}

@@ -1,0 +1,6 @@
+function request(app) { return { get(url) { return { expect() { return url; } }; } }; }
+function getUsers() { return 1; }
+const app = { getUsers };
+test("lists users", () => {
+  request(app).get("/users").expect(200);
+});

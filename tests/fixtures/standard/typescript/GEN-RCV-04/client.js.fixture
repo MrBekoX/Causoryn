@@ -1,0 +1,8 @@
+const http = {
+  get(url, success) { return { url, success }; },
+};
+function onLoaded(data) { return data; }
+function load() {
+  return http.get("/api/items", onLoaded);
+}
+module.exports = { load };

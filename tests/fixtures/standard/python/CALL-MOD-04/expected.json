@@ -1,0 +1,22 @@
+{
+  "kind": "calls",
+  "rule": "`f = wrap(f)` after the def rebinds the name to the wrapper; the call goes to the wrapper, which then calls the original (the original is not called by the caller).",
+  "source": "Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names) | Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.pipeline",
+      "CALL main.pipeline -> main.timed.wrapper",
+      "CALL main.timed.wrapper -> main.process",
+      "RAN main.drive",
+      "RAN main.pipeline",
+      "RAN main.process",
+      "RAN main.timed",
+      "RAN main.timed.wrapper",
+      "REACH main.drive -> main.process",
+      "REACH main.drive -> main.timed.wrapper",
+      "REACH main.pipeline -> main.process"
+    ]
+  },
+  "model": "outside"
+}

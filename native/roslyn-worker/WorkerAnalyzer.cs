@@ -65,7 +65,7 @@ public static partial class WorkerAnalyzer
     /* Paylaşılan kayıt yapıları                                           */
     /* ------------------------------------------------------------------ */
 
-    private sealed record SourceEntry(string RelativePath, string SourceHash, SyntaxTree Tree);
+    private sealed record SourceEntry(string RelativePath, string SourceHash, SyntaxTree Tree, ConditionalRegions Regions, bool CompileUncertain = false, string? OwnerPath = null, bool PathUncertain = false);
 
     private sealed record NodeRecord(NodeRefOut Ref, NodeOut Node, string Key)
     {
@@ -78,9 +78,42 @@ public static partial class WorkerAnalyzer
          * declaration that is reached twice counts once and adding stays O(1).
          */
         public HashSet<SyntaxNode> Declarations { get; } = new();
+
+        /**
+         * Test nodes of the derived classes that run this method's test too (a test
+         * method of a base class runs once per concrete derived class). The calls in the
+         * method's body are the calls of each of them (see AddCallEdges).
+         */
+        public List<NodeRecord> TestAliases { get; } = new();
     }
 
-    private sealed record ControllerInfo(Microsoft.CodeAnalysis.CSharp.Syntax.TypeDeclarationSyntax Declaration, NodeRecord Record, string QualifiedName);
+    /**
+     * The nodes of declared symbols, plus the test facts the declaration walk needs
+     * before it registers a method: how every attributed method was recognised as a
+     * test (CollectTestDetections) and the assemblies whose MSTest 4 discovery fails.
+     */
+    private sealed class SymbolRegistry : Dictionary<ISymbol, NodeRecord>
+    {
+        public SymbolRegistry()
+            : base(SymbolEqualityComparer.Default)
+        {
+        }
+
+        /** Test methods by their declared (definition) symbol. */
+        public Dictionary<IMethodSymbol, TestDetection> Detections { get; } = new(SymbolEqualityComparer.Default);
+
+        /** Assemblies in which MSTest 4 fails discovery as a whole (an invalid test class or test method exists). */
+        public HashSet<IAssemblySymbol> FailedMsTestAssemblies { get; } = new(SymbolEqualityComparer.Default);
+
+        /** The first invalid MSTest member of each such assembly, for the warning. */
+        public Dictionary<IAssemblySymbol, string> FailedMsTestMembers { get; } = new(SymbolEqualityComparer.Default);
+
+        /** Every class declared in the analysis set, with the file of its declaration (the derived classes of a test base). */
+        public List<(SourceEntry Entry, INamedTypeSymbol Type)> Classes { get; } = new();
+
+        /** Minimal API registrations and route-group hand-overs, joined after every call is visited. */
+        public MinimalRouteScope MinimalRoutes { get; } = new();
+    }
 
     /* ------------------------------------------------------------------ */
     /* Ana giriş                                                           */
@@ -107,6 +140,13 @@ public static partial class WorkerAnalyzer
         //    tek dosyanın sorunu analizi düşürmez (TŞ §5.1 / TS adapter kuralı).
         var entries = new List<SourceEntry>();
         var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+        // A file is parsed with the conditional compilation symbols of the project that owns
+        // it (the configuration the adapter chose: Debug, the project's DefineConstants and
+        // the target framework symbols); a file outside every project defines none.
+        var projectByDirectory = projects.ToDictionary(p => p.Directory, StringComparer.Ordinal);
+        var parseOptionsByProject = new Dictionary<string, CSharpParseOptions>(StringComparer.Ordinal);
+        var projectByPath = projects.ToDictionary(p => p.Path, StringComparer.Ordinal);
+        var notCompiled = new List<string>();
         var parseDiagnostics = new List<DiagnosticOut>();
         foreach (var file in request.Files!)
         {
@@ -118,12 +158,22 @@ public static partial class WorkerAnalyzer
                     $"Same source path was given twice: {relativePath}");
             }
 
+            // A file its project does not compile (Compile Remove, the SDK's default excludes) is no code of that
+            // project: it is left out, so no declaration, call or test of it becomes a fact.
+            var ownerPath = ProjectModel.OwningProject(relativePath, projectByDirectory);
+            var owner = ownerPath is null ? null : projectByPath[ownerPath];
+            if (owner is not null && owner.ExcludedSources.Contains(relativePath))
+            {
+                notCompiled.Add(relativePath);
+                continue;
+            }
+
             SyntaxTree tree;
             try
             {
                 tree = CSharpSyntaxTree.ParseText(
                     file.Content,
-                    ParseOptions,
+                    ParseOptionsOf(relativePath, projectByDirectory, parseOptionsByProject),
                     path: relativePath);
             }
             catch (Exception ex)
@@ -155,7 +205,14 @@ public static partial class WorkerAnalyzer
                 continue;
             }
 
-            entries.Add(new SourceEntry(relativePath, Sha256Hex(file.Content), tree));
+            entries.Add(new SourceEntry(relativePath, Sha256Hex(file.Content), tree, ConditionalRegions.From(tree), owner?.CompileItemsUncertain == true || owner?.CompileUncertainSources.Contains(relativePath) == true, ownerPath, owner?.CompileUncertainSources.Contains(relativePath) == true));
+        }
+
+        if (notCompiled.Count > 0)
+        {
+            notCompiled.Sort(StringComparer.Ordinal);
+            warnings.Add(
+                $"{notCompiled.Count.ToString(CultureInfo.InvariantCulture)} source file(s) are not compiled by their project (Compile Remove, EnableDefaultCompileItems=false or a default exclude) and were left out of the analysis: {CapText(string.Join(", ", notCompiled.Take(8)))}{(notCompiled.Count > 8 ? ", ..." : string.Empty)}");
         }
 
         entries.Sort((a, b) => string.CompareOrdinal(a.RelativePath, b.RelativePath));
@@ -188,8 +245,7 @@ public static partial class WorkerAnalyzer
         var diagnostics = CollectCompilationDiagnostics(
             entries, compilationSets, parseDiagnostics, assembler, warnings, out var droppedDiagnostics);
 
-        var registry = new Dictionary<ISymbol, NodeRecord>(SymbolEqualityComparer.Default);
-        var controllers = new List<(SourceEntry Entry, ControllerInfo Info)>();
+        var registry = new SymbolRegistry();
 
         /**
          * Aşama izolasyonu (TS adapter runPhase kuralı): tek dosyadaki
@@ -232,6 +288,20 @@ public static partial class WorkerAnalyzer
             }
         }
 
+        // 3.5) Test detection (and MSTest 4 discovery failures) of every file before any
+        //      declaration is registered: whether a method is a Test node depends on
+        //      its class and, for MSTest 4, on the other classes of its assembly.
+        foreach (var entry in entries)
+        {
+            RunPhaseIsolated(entry, () => CollectTestDetections(entry, ModelFor(entry), registry));
+        }
+
+        foreach (var (assembly, description) in registry.FailedMsTestMembers.OrderBy(pair => pair.Key.Name, StringComparer.Ordinal))
+        {
+            assembler.AddWarning(
+                $"MSTest 4 discovery of assembly '{assembly.Name}' fails as a whole ({description}; UTA001/UTA007): its MSTest tests are not listed as Test nodes, because the runner runs none of them");
+        }
+
         // 4) Faz 1: bildirimler (CONTAINS + registry) — önce TÜM dosyalar,
         //    böylece çapraz-dosya sembol araması registry'de tam olur.
         foreach (var entry in entries)
@@ -242,8 +312,21 @@ public static partial class WorkerAnalyzer
                 var fileRecord = assembler.EnsureNode(
                     "File", entry.RelativePath, entry.RelativePath,
                     new Dictionary<string, object> { ["sourceHash"] = entry.SourceHash });
-                WalkCompilationUnit(entry, fileRecord.Node, model, assembler, registry, controllers, diagnostics);
+                WalkCompilationUnit(entry, fileRecord.Node, model, assembler, registry, diagnostics);
             });
+        }
+
+        // 4.2) The tests a concrete class inherits from its base classes (a Test node per derived class).
+        if (registry.Detections.Count > 0)
+        {
+            try
+            {
+                RegisterInheritedTests(entries, assembler, registry);
+            }
+            catch (InsufficientExecutionStackException)
+            {
+                AddMandatoryWarning(assembler, "inherited tests were not resolved: the class hierarchy is too deep");
+            }
         }
 
         // 4.5) Faz 1.5: Class Hierarchy Analysis (CHA — Dean et al. ECOOP 1995):
@@ -269,14 +352,34 @@ public static partial class WorkerAnalyzer
             });
         }
 
-        // 6) Faz 3: controller öznitelik rotaları (semantic + bilinen ad kuralı).
-        foreach (var (entry, info) in controllers)
+        // 5.5) Minimal API endpoints: every registration is known now, so the MapGroup prefixes
+        //      (variables, chains, groups handed to extension methods) can be joined.
+        FinishMinimalApiRoutes(registry, assembler);
+
+        // 6) Faz 3: controller attribute routes (ControllerFeatureProvider / DefaultApplicationModelProvider rules),
+        //    after the MVC settings they depend on (conventions, the Async suffix, where MapControllers mounts them) are read.
+        var entryByTreeForRoutes = entries.ToDictionary(e => e.Tree);
+        var mvcConfiguration = ScanMvcConfiguration(entries, ModelFor, RunPhaseIsolated);
+        var (controllerMounts, planWarnings) = PlanControllerMounts(registry.MinimalRoutes, mvcConfiguration);
+        var routeContext = new ControllerRouteContext
         {
-            RunPhaseIsolated(entry, () =>
+            Assembler = assembler,
+            Registry = registry,
+            EntryByTree = entryByTreeForRoutes,
+            ModelFor = ModelFor,
+            Mvc = mvcConfiguration,
+            Mounts = controllerMounts,
+            PlanWarnings = planWarnings,
+        };
+        var seenControllers = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var (entry, classSymbol) in registry.Classes)
+        {
+            if (!seenControllers.Add(classSymbol.OriginalDefinition))
             {
-                var model = ModelFor(entry);
-                ExtractControllerRoutes(entry, info, model, assembler, registry);
-            });
+                continue;
+            }
+
+            RunPhaseIsolated(entry, () => ExtractControllerRoutes(entry, classSymbol, routeContext));
         }
 
         // 6.5) Faz 4: dosya → dosya IMPORTS (semantic model ile çözülmüş tip

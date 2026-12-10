@@ -1,0 +1,19 @@
+{
+  "rule": "A `#[test]` fn declared inside another function body is not collected (rustc warns \"cannot test inner items\").",
+  "source": "https://doc.rust-lang.org/reference/attributes/testing.html#the-test-attribute (rule attributes.testing.test.allowed-positions) and rustc lint `unnameable_test_items` (https://doc.rust-lang.org/rustc/lints/listing/warn-by-default.html#unnameable-test-items: test items nested in function bodies cannot be named by the harness)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::outer: test\n\n1 test, 0 benchmarks\n   Doc-tests r_t_test_10\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::outer"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+ "rule": "A test calling a helper defined in another _test.go file of the package and a method of a type under test.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/cmd/go/internal/load/test.go: (*testFuncs).load (discovery loop), isTest (name rule), isTestFunc/checkTestFunc (signature rule), loadTestFuncs; runtime behaviour observed with `go test -list` and `go test -json`; Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Calls' (#Calls)",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestInc\nok  \texample.com/row/foo\t0.007s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo TestInc pass\nLIST foo TestInc\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo_test.go:6 foo.TestInc -> func foo/helpers_test.go::foo.newCounter\nCALL foo/foo_test.go:7 foo.TestInc -> method foo/foo.go::foo.Counter.Inc\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo compiled\nFILE foo/helpers_test.go pkg=foo compiled\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/foo_test.go::foo.TestInc|foo/foo.go::foo.Counter.Inc|7",
+   "foo/foo_test.go::foo.TestInc|foo/helpers_test.go::foo.newCounter|6"
+  ],
+  "listed": [
+   "foo|TestInc"
+  ],
+  "required": [
+   "foo|TestInc"
+  ],
+  "subtests": []
+ }
+}

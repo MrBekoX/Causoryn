@@ -1,0 +1,20 @@
+{
+  "rule": "A method call on a user type binds to that type's inherent method.",
+  "source": "https://doc.rust-lang.org/reference/expressions/method-call-expr.html (rule expr.method.candidate-search)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::Counter::bump\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::Counter::bump"
+  ],
+  "allowVerified": []
+}

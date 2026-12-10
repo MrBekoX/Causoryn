@@ -1,0 +1,19 @@
+{
+  "rule": "An impl behind a false `cfg` is removed: `#[cfg(windows)] impl Tr for S {}` does not make S implement Tr on this host.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: a cfg-false item is not included in the crate)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet",
+      "RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]\n$ RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet\nerror[E0277]: the trait bound `S: Tr` is not satisfied\n --> src/main.rs:7:19\n  |\n7 | fn neg() { need::<S>(); }\n  |                   ^ unsatisfied trait bound\n  |\nhelp: the trait `Tr` is not implemented for `S`\n --> src/main.rs:2:1\n  |\n2 | struct S;\n  | ^^^^^^^^\nhelp: this trait has no implementations, consider adding one\n --> src/main.rs:1:1\n  |\n1 | trait Tr {}\n  | ^^^^^^^^\nnote: required by a bound in `need`\n --> src/main.rs:5:12\n  |\n5 | fn need<T: Tr>() {}\n  |            ^^ required by this bound in `need`\n\nFor more information about this error, try `rustc --explain E0277`.\nerror: could not compile `r_h_impl_12` (bin \"r_h_impl_12\") due to 1 previous error\n[exit 101]"
+  },
+  "model": "negative",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": []
+}

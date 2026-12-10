@@ -1,0 +1,21 @@
+{
+  "rule": "Two traits named `Tr` in modules a and b: `trait C: b::Tr` inherits b::Tr only.",
+  "source": "https://doc.rust-lang.org/reference/items/traits.html#supertraits (rules items.traits.supertraits.decl, items.traits.supertraits.subtrait: `trait B: A` makes A a supertrait of B)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet",
+      "RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]\n$ RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet\nerror[E0277]: the trait bound `T: a::Tr` is not satisfied\n --> src/main.rs:6:58\n  |\n6 | fn use_c_neg<T: C>() { fn need_a<U: a::Tr>() {} need_a::<T>(); }\n  |                                                          ^ the trait `a::Tr` is not implemented for `T`\n  |\n  = note: `T` implements similarly named trait `b::Tr`, but not `a::Tr`\nnote: required by a bound in `need_a`\n --> src/main.rs:6:37\n  |\n6 | fn use_c_neg<T: C>() { fn need_a<U: a::Tr>() {} need_a::<T>(); }\n  |                                     ^^^^^ required by this bound in `need_a`\nhelp: consider further restricting type parameter `T` with trait `Tr`\n  |\n6 | fn use_c_neg<T: C + a::Tr>() { fn need_a<U: a::Tr>() {} need_a::<T>(); }\n  |                   +++++++\n\nFor more information about this error, try `rustc --explain E0277`.\nerror: could not compile `r_h_inh_03` (bin \"r_h_inh_03\") due to 1 previous error\n[exit 101]"
+  },
+  "model": "positive",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "INHERITS crate::C -> crate::b::Tr"
+  ]
+}

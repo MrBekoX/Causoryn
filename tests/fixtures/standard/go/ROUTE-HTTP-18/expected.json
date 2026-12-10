@@ -1,0 +1,23 @@
+{
+ "rule": "mux.Handle with a package-level http.Handler variable registers that value as the handler.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /metrics -> pattern=\"/metrics\" handler=http.NotFound status=404\nROUTE /metrics handler=http.NotFound\n",
+  "probes": "GET /metrics\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "*",
+    "/metrics",
+    "http.NotFound"
+   ]
+  ]
+ }
+}

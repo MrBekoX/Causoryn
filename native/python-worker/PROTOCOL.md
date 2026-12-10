@@ -73,6 +73,7 @@ stderr ← [python-worker] ...                   (loglar; protokolün parçası 
 | `files` | dizi | **Zorunlu, en az 1.** Bellek-içi kaynak çantası. |
 | `files[].path` | string | **Zorunlu.** Workspace-relative POSIX yolu. Mutlak yol, sürücü harfi, `\` karakteri, `""`/`.`/`..` segmentleri reddedilir. Aynı yol iki kez verilemez. |
 | `files[].content` | string | **Zorunlu.** Tam kaynak kod. |
+| `runnerConfig` | nesne | Opsiyonel. The pytest configuration files of the workspace (see "Test runner model" below): `{"files": [{"path", "content"}], "unreadable": ["path", ...]}`. `files[].path` is a workspace-relative POSIX path whose last segment is one of `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg` (at most 1000 entries, each at most 2 000 000 bytes of valid text, no duplicate path); `unreadable` lists configuration files that exist but could not be read in full. Absent: the same as `{"files": []}`, that is, the caller found no configuration file. Another shape → `INVALID_ARGUMENT` (`LIMIT_EXCEEDED` for the size limits). |
 | `maxNodes` | tam sayı | Opsiyonel (güvenlik bulgusu 4 deseni). Yanıt node bütçesi; `1..250000` aralığında olmalı, dışı `INVALID_ARGUMENT`. Verilmezse `MAX_RESPONSE_NODES` uygulanır. |
 
 İstek nesnesinde bilinmeyen alan → `INVALID_ARGUMENT` (kesin şema reddi);
@@ -329,40 +330,263 @@ limit the value is reported as 100000 with no diagnostic and no error code.
 
 | resolution | Ne zaman |
 |---|---|
-| `verified` | Hedef AYNI modülde tanımlı: modül düzeyi ad (def/class), `self.<m>` (sarmalayan sınıfın üye tablosu), `AynıModülSınıfı.<m>`. Decorator-handler ilişkisi (ROUTES_TO) her zaman verified'dır — dekoratör handler'ın kendisine sözdizimsel bağlıdır. |
-| `heuristic` | Hedef IMPORT EDİLEN modül sembolü (analiz setinde ya da dışında). Kenar `ambiguity` taşır. **Tam type inference YOK — dürüst sınırlama (TŞ §7 Python satırı: monkey-patching, runtime DI).** |
-| `unresolved` | Çözülemeyen çağrılar: yerel değişken/parametre üzerinden çağrı, built-in'ler (`list`, `isinstance`), tanımsız adlar. Hedef açık UnknownExternal node'dur; **uydurma hedef/kenar üretilmez**. |
+| `verified` | Hedef AYNI modülde tanımlı ve çağıran kapsamın adı o tanıma bağlıdır (aşağıdaki "Call rules"): modül düzeyi ad (def/class), `self.<m>`, `AynıModülSınıfı.<m>`. Decorator-handler ilişkisi (ROUTES_TO) yalnızca yolun tamamı kanıtlandığında üretilir ("Route rules"). |
+| `heuristic` | Hedef IMPORT EDİLEN modül sembolü (analiz setinde ya da dışında), ya da adı başka bir nesneye bağlanabilen bir hedef (aşağıdaki kurallar). Kenar `ambiguity` taşır; ad birden fazla hedefe bağlanabiliyorsa `ambiguity.candidates` hepsini listeler ve her aday için bir kenar yazılır. **Tam type inference YOK — dürüst sınırlama (TŞ §7 Python satırı: monkey-patching, runtime DI).** |
+| `unresolved` | Çözülemeyen çağrılar: built-in'ler (`list`, `isinstance`), tanımsız adlar, çağrılan değeri bu kapsamın yerel değişkeni olan çağrılar. Hedef açık UnknownExternal node'dur; **uydurma hedef/kenar üretilmez**. |
 
 Örnek zincir (fixture): `POST /orders → app.add_order` (ROUTES_TO,
 verified) → `services.orders_service.create_order` (heuristic; import) →
 `repositories.order_repository.save` (heuristic; import) ve
 `create_order → _validate_order` (verified; aynı modül).
 
-### Route kuralları (seçili L3 — "python-decorator-route-pattern")
+### Call rules (scopes, rebinding, decorators, `self` dispatch, nested defs)
 
-- `@carrier.get("/path")` / `post` / `put` / `patch` / `delete` / `head` /
-  `options` / `trace` → Endpoint `{VERB} {path}`. Taşıyıcı adına (`app`,
-  `router`, `api`, `bp`...) kısıt konmaz; dekoratör kullanımında bu adlar
-  fiilen rota kaydı içindir (bilinen-ad kuralı).
-- `@carrier.route("/path")` / `@carrier.api_route("/path")` → Flask tarzı:
-  `methods=["GET","POST"]` kwarg'ındaki her method için bir Endpoint;
-  belirtilmezse Flask varsayılanı **GET**. The methods list is de-duplicated
-  in source order; each entry is bounded at 200 characters. More than 16
-  distinct entries (`MAX_ROUTE_METHODS`) → only the first 16 are used and a
-  warning says so (`<file>: the methods list of decorator '<carrier>.<attr>'
-  on <handler> has <n> distinct entries; only the first 16 were used`).
-- **Taşıyıcı basit ad DEĞİLSE** (ör. `@routers["main"].get("/x")`,
-  subscript/nitelik zincirli taşıyıcı): endpoint ÜRETİLMEZ ve `warnings`'e
-  açık not yazılır — "sessiz kesim yoktur" disiplini (takım denetimi
-  bulgusu). HTTP-verb/route adlı attr içermeyen dekoratörler rota adayı
-  olmadığından sessiz atlanır.
-- Endpoint yolu LİTERAL string sabiti OLMALIDIR (`ast.Constant`); değişken
-  / ifadesel yol → endpoint ÜRETİLMEZ + `warnings`'e açık not (sessiz kesim
-  yoktur).
-- A lone surrogate in a route literal (path or `methods` entry, for example
-  `"\ud800"`) cannot be written as UTF-8: it is replaced by its `\uXXXX`
-  escape text (`\ud800`), deterministically, before the path is bounded at
-  512 characters; the rest of the batch is analyzed as usual.
+Python resolves a name read in a scope as local, free (a local of an enclosing
+function) or global (language reference 4.2, "Naming and binding"). The worker
+builds the lexical scopes of every file without recursion and without running
+anything (`scopes.py`, cross-checked against the standard `symtable` module on
+the standard library) and proves a call by the rules below; whatever it cannot
+prove is `heuristic` with every candidate named, or `unresolved`.
+
+- **Local names.** A name that the calling scope binds (a parameter, an
+  assignment, a `for`, `with` or `except` target, a function-level import, a
+  nested `def` or `class`, a pattern capture, a walrus, a `del`), or that an
+  enclosing function binds (a free variable), is never the module-level
+  declaration. Class bodies are not scopes for the functions nested in them;
+  the first iterable of a comprehension is evaluated in the enclosing scope;
+  a walrus in a comprehension binds in the enclosing function; `global` makes
+  the name the module's again. A call of a local value is `unresolved`.
+- **Rebinding.** A module- or class-level name is `verified` only when every
+  binding of it in the body is a `def` or `class` statement (the last one that
+  sits directly in the body wins) and nothing else rebinds it afterwards: an
+  assignment, a `for` or `with` target, an import (also in `try`/`except`), a
+  `del`, a function that declares the name `global` and assigns it, or a star
+  import that may bind it (a star import of a module that is not in the request
+  always may; a module that changes its `__all__` by a call, `__all__.append(...)`,
+  `extend`, `insert`, or by an item store, exports names that are not known).
+  Otherwise the call is `heuristic`. A definition under `if`/`try`/`with` that
+  redefines a name that the same body defines directly (`def f` under
+  `if sys.version_info >= (3, 9):` after a direct `def f`) is the same node: the
+  node of the name covers every definition, so an edit of the guarded body maps
+  to it.
+- **Decorators.** `@d def f` binds `f` to `d(f)`. A call to `f` stays
+  `verified` only when every decorator is known to return the function itself,
+  or a wrapper made of standard-library frames only (the table in
+  `decorators.py`: `staticmethod`, `classmethod`, `abc.abstractmethod`,
+  `functools.cache` / `lru_cache` / `wraps`, `typing.overload`, `unittest.skip*`,
+  `pytest.mark.*`, ...), or a workspace function whose every `return` returns its
+  first parameter. Any other decorator (an unknown name, a decorator factory, a
+  wrapper written in the workspace, `functools.singledispatch`, `property`)
+  makes the call `heuristic`. A decorated class follows the same rule with the
+  class table `dataclasses.dataclass` (also called), `functools.total_ordering`,
+  `typing.final`, `typing.runtime_checkable`, `enum.unique`, `enum.verify`,
+  `unittest.skip*` and `pytest.mark.*`; any other class decorator (for example
+  `attr.s`) may return another class, so a call of that class is `heuristic`.
+- **`self` dispatch.** `self.m()` runs the `m` of the class of the running
+  instance. The edge to the member of the enclosing class is `verified` only
+  when no subclass in the request binds `m`, no method of the class family
+  assigns an instance attribute `m`, no method writes attributes by a computed
+  name or defines `__getattribute__`/`__setattr__`, and `m` is not
+  name-mangled (`__m`); otherwise it is `heuristic` and lists the overrides.
+  The class graph that decides this holds the classes of every scope, so:
+  - a subclass defined in a function body (a test that defines
+    `class Dummy(Plugin)`) counts as a subclass, and so does one under `if`,
+    `try`/`except`, `with`, `for`, `while` or `match` at any level of a module,
+    class or function body (`if sys.platform == ...: class Impl(Base)`, a
+    fallback class in `except ImportError`), and so does a class that a def or
+    a class below such a statement defines (a test function or a factory under
+    `if`/`try`, a method of a class under `with`: the guard applies to
+    everything below it);
+  - for every subclass D, any other ancestor of D outside the calling class
+    and its own ancestors that binds `m` counts too (a sibling mixin that comes
+    before the class in the MRO of D: `class View(Mixin, Base)`); an external
+    base is not treated as binding. A base that the worker cannot resolve but
+    that names an attribute of a module of the request (`mixins.RenderMixin`,
+    where the module binds it by `RenderMixin = JsonMixin` or a try/except), a
+    same-module name bound by an assignment or a guarded class, a name that an
+    import of a module of the request binds together with another binding (an
+    import fallback in `try`/`except ImportError` or `if`/`else`, also as the
+    module of an attribute: `impl.JsonMixin` with `impl` imported twice) and a
+    name that is bound by no statement of the module while it star-imports a
+    module of the request (`from mixins import *`) counts as binding when it
+    stands before the base that leads to the calling class in the bases of a
+    subclass of it (the alias may name a class that overrides `m`). A name
+    that a single import binds resolves to its class and is not an alias; an
+    import of a module outside the request never counts. A base that is a
+    call (`class ApiView(renderer("json"), BaseView)`) may return a class that
+    binds any name: it counts like such an alias when it stands before the
+    base that leads to the calling class;
+  - a class whose base is a parameter, a local variable or a computed
+    expression (`class Sub(cls)`, `with_metaclass(M, B)`; not an import of an
+    outside package, not a module-level name) may derive from any class, so it
+    counts when its own body binds `m`;
+  - a class decorator of the request that writes on its argument
+    (`setattr(cls, ...)`, `cls.attr = ...`), an attribute store on a
+    module-level class from outside its body (`Service.step = ...`,
+    `setattr(Service, ...)`) and a call of such a function on the class
+    (`patch(Service)`) make a call of an attribute they write (any attribute
+    when the name is computed) `heuristic`. The decorator, the callee and the
+    class may be a bare name or a dotted name whose first name is an import
+    (`@hooks.log_methods`, `instrument.instrument(service.Service)`,
+    `service.Service.step = ...`, `setattr(service.Service, ...)`; the module is
+    found through the import origins, also `import a.b.c`, `from pkg import
+    hooks`, `import hooks as h`). A decorator or class that is reached through
+    an attribute of an object (not an import), a metaclass `__new__` that wraps
+    the namespace, and a class made by `type(name, bases, ns)` stay unsupported;
+  - a `nonlocal` statement moves its bindings to the enclosing function scope
+    that binds the name, so a nested def that `nonlocal` rebinds has several
+    bindings and a call to it is not `verified`.
+- **Nested defs.** A call inside a nested `def`, `lambda` or comprehension is
+  attributed to the function that contains the call text: a nested `def` is its
+  own caller (its Function node), a lambda or comprehension is part of the
+  function that contains it, and the enclosing function of a nested `def` makes
+  none of the calls in the nested body The body of a class
+  nested in a function runs when the class statement does, so its calls (not
+  those of its methods) belong to that function; a class body at module level
+  has no caller. `self.m()` in a nested function resolves like in the method
+  when `self` is the first parameter of the enclosing method (a free variable).
+
+### Route rules (FastAPI, Starlette before 1.0, Flask)
+
+A decorator `@carrier.verb("/path")` registers the handler on `carrier`; the
+path the application serves exists only after every prefix on the way up is
+applied by the framework's own rule (`routegraph.py`). A route is emitted only
+when that whole path is proven; in every other case no Endpoint is emitted and
+`warnings` says why (`<file>: decorator '<carrier>.<attr>' on <handler> gives no
+endpoint: <reason>`; a non-literal path and a carrier that is no simple name keep
+their earlier warning texts).
+
+- **Containers.** An application, router or blueprint is a module-level name
+  that one assignment binds to `fastapi.FastAPI`, `fastapi.APIRouter`,
+  `flask.Flask`, `flask.Blueprint` or `starlette.applications.Starlette` (also
+  through aliases and `module.Class` spellings, the constructors named by their
+  import origin), or a `FastAPI(...)`/`Flask(...)`/`Starlette(...)` application
+  that is local to a function. A carrier that is not such a container (an
+  in-house object with a `get` or `route` method, a subclass, a router returned
+  by a function, a name that is rebound) gives no route.
+- **FastAPI.** `APIRouter(prefix=P)` stores `P + path`; `parent.include_router(child,
+  prefix=X)` serves `parent.prefix + X + path`; `app.mount(M, sub)` serves
+  `M.rstrip("/") + path` and replaces the sub-application's own paths; a router
+  that nothing includes serves nothing; a router included twice serves each
+  path. `prefix` must start with `/` and not end with `/`, else the framework
+  refuses it (no route is emitted). Verbs are `get put post delete options head
+  patch trace` and `api_route`; the path is the first argument or `path=`.
+- **Flask.** A blueprint's rule is joined with its effective prefix as
+  `prefix.rstrip("/") + "/" + rule.lstrip("/")` (the prefix itself for an empty
+  rule). The effective prefix is the `url_prefix` of `register_blueprint(...)`
+  when given (even `""`), else the blueprint's own `url_prefix`; a nested
+  blueprint's prefix is joined to its parent's effective prefix in the same way
+  (`flask/sansio/blueprints.py`). Verbs are `route` and `get post put patch
+  delete`; the rule is the first argument or `rule=`. A rule that does not start
+  with `/` is refused by Flask (no route).
+- **Starlette.** `@app.route(path, methods=[...])` of a Starlette application
+  (the decorator was removed in Starlette 1.0).
+- **Methods.** `methods=` is read from a literal list, tuple or set of strings, or
+  from a module-level constant holding one; entries are upper-cased and
+  de-duplicated in source order. Without `methods`, `GET`. Anything else
+  (a computed value, an empty collection) gives no route. Flask's automatic
+  `HEAD` and `OPTIONS` are not emitted.
+- **Registrations that are read.** The handler is a plain `def` statement of a
+  module body (or a function that holds a local application). At module level an
+  `include_router`, `register_blueprint` or `mount` is read only as a plain
+  statement of the module body, with a literal prefix and a container argument.
+  A conditional include, one in a function that is not an application factory
+  (next bullet), a prefix that is a variable, and an include that precedes the
+  handler in the same file (before FastAPI 0.165 an included router is a copy:
+  a later handler is not part of it) give no route. An application that is passed
+  to `Mount(...)`, `Host(...)`, `DispatcherMiddleware(...)`, `WSGIMiddleware(...)`
+  or a `mount` that is not read is served below an unknown path: no route; this
+  holds for a local application of a function too. An application that a call
+  builds is the same: the argument of such a callee that is a call of a function
+  of the request (`app.mount("/v1", create_v1())`, `Mount("/v1", app=create_v1())`,
+  `DispatcherMiddleware(root, {"/api": make_api()})`), a name that one assignment
+  binds to such a call, or a call whose function returns the result of another
+  one (up to seven hops) marks every application that the function returns
+  (`return app` in its own body) as passed, a module-level one too: its
+  routes are served below the path and give no route. The hops follow what
+  the value is: every assignment of a name (`sub = create_v1()` and later
+  `sub = create_v2()`), the iterable of a loop that binds the name, a name that
+  a module of the request imports (`from v1 import app`, `v1.app`), the
+  elements of a tuple, list or dict, and a wrapper call: a call that is not a
+  function of the request serves what its arguments denote
+  (`CORSMiddleware(api)`, `GZipMiddleware(CORSMiddleware(api))`). A call
+  through a value (a loop target, `FACTORIES[key]()`, a parameter, `self.build()`)
+  may reach any factory: it marks the applications that every function of the
+  request returns which the module, or a module it imports from, mentions as a
+  value (a dict or list of factories, an argument) too. An application that is
+  returned through a method of a class, or that a helper takes as a parameter
+  (`def mount_all(app, sub)`), is not followed.
+- **A Flask application behind `DispatcherMiddleware`.**
+  `X.wsgi_app = DispatcherMiddleware(X.wsgi_app, {...})` (the `app=` keyword
+  too; the prometheus_client idiom) leaves X served at its own paths: werkzeug
+  `dispatcher.py` serves the first argument for every path that no mount key
+  matches. The first argument is not passed to a mount; the other arguments are.
+  A route of X (or of a blueprint that X registers) whose path is a mount key
+  or lies below one (`/metrics`, `/metrics/info`; a rule with a converter after
+  the key too) is shadowed by the mount and gives no route. Mount keys that are
+  not string literals make X unread (no route). Any other
+  `DispatcherMiddleware(...)` call passes its application arguments to a mount.
+- **Application factories** (`routefactory.py`). The registrations that a
+  top-level `def F` makes on its own application are links of the graph when all
+  of this holds: they are plain statements of the body of `F` (not in a branch, a
+  loop, a `try`, a `with` or a nested function); the receiver is a local name that
+  one statement of the body binds, before them, to a proven constructor
+  (`Flask(...)`, `FastAPI(...)`, ...) and that is not `global` or `nonlocal`; no
+  `return` precedes them; the application is not passed to another function
+  before them (a call of a workspace function that only uses that parameter as the
+  receiver of attributes, like `db.init_app(app)` of the Flask tutorial, is not a
+  pass; a write of an attribute that registers something is); `F` is a plain
+  undecorated `def` that is not a generator; the blueprint or router is proven as
+  at module level, through a module-level import or an import of `F` itself
+  (`from . import auth` then `auth.bp`; the prefix, `url_prefix`, `name=` and
+  nested rules are the module-level ones); and `F` runs. `F` runs when a call of
+  it is read anywhere in the request (a name resolved through one import of its
+  scope or the module itself, outside its own body, also in a function that is
+  never called), or when it has the name that `flask` calls without being told.
+  `find_best_app` (`flask/cli.py`, 2.3.3 and 3.1.3) takes `app` or `application`
+  of the module if it is a `Flask`, else the only `Flask` instance of the module,
+  else calls `create_app` and then `make_app` (an `inspect.isfunction` that takes
+  no argument); the worker therefore accepts a Flask application built by a
+  function called `create_app` or `make_app` that is bound once in its module,
+  needs no argument, in a module that binds neither `app` nor `application`, has no
+  star import and binds no name to a value that may be a `Flask` (a `Flask(...)`
+  call, a call of a workspace function or class, a known application). A FastAPI
+  factory has no such convention (`uvicorn --factory` takes any name): it needs a
+  call. When one condition fails, the registration is no link, the route has no
+  path and the warning names the reason (`its registration in F() is not proven to
+  run: ...`). Routes that a decorator defines directly on the local application
+  of `F` keep the rule above (no condition on `F`).
+- **`add_api_route` and `add_url_rule`** (`routeadd.py`). A plain statement `carrier.add_api_route(path, endpoint,
+  methods=...)` of FastAPI registers the route as `api_route` does (`methods`
+  default `["GET"]`, the router prefix and the includes apply; `root_path` of the
+  application changes nothing). `carrier.add_url_rule(rule, endpoint, view_func,
+  methods=...)` of Flask (an application or a blueprint) serves `methods` if given,
+  else the `methods` attribute of the view, else `GET`. The carrier is a
+  module-level container, or the local application of a factory that runs (the
+  conditions above except the pass of the application); the path is a literal;
+  the view is read only in these forms:
+  a plain workspace function (a module-level `def` that no decorator replaces,
+  reached by its name, by an import of the module or by `module.name`; a
+  `<name>.methods = ...` or `setattr(<name>, ...)` anywhere in the request caps
+  it); or `Cls.as_view(name, ...)` of a workspace class with exactly one base,
+  `flask.views.MethodView` (one route per HTTP method among `get post head options
+  delete put trace patch` that the class body defines by a plain `def`, the
+  handler being that method) or `flask.views.View` (`GET`, the handler being its
+  `dispatch_request`). A class that sets `methods`, `decorators` or
+  `provide_automatic_options`, overrides `dispatch_request` of a `MethodView`,
+  has another base class or class keyword or a decorator, binds an HTTP method name
+  other than by one `def`, is written from outside its body, a call with an
+  explicit `methods=` together with a class view, a view stored in a variable, a
+  lambda, a call without `view_func` and a non-literal `methods` or path give no
+  route and a warning (`<file>: '<carrier>.<attr>' (line N) gives no endpoint:
+  <reason>`). A call that is not a plain statement of a module body or of a
+  top-level function, and a call in a function that is not a running factory, give no route.
+- A literal route path may carry a lone surrogate: it is replaced by its `\uXXXX`
+  escape text, deterministically, before the path is bounded at 512 characters;
+  the methods list is de-duplicated, each entry bounded at 200 characters, and more
+  than 16 distinct entries (`MAX_ROUTE_METHODS`) keep the first 16 with a warning
+  (`<file>: the methods list of decorator '<carrier>.<attr>' on <handler> has <n>
+  distinct entries; only the first 16 were used`).
 - Modül düzeyi çağrılar (`app = FastAPI()` vb.) caller'sızdır → CALLS
   üretilmez (`unsupportedConstructs: "module-level-calls"`).
 
@@ -373,8 +597,9 @@ verified) → `services.orders_service.create_order` (heuristic; import) →
 (yerel değişkene atanan nesnenin metot çağrısı çözülmez),
 `module-level-calls (no caller)`, `decorator-arg-non-literal-path`,
 `function-level-imports (module-level import table only)`,
-`pytest-configuration-overrides (python_files / python_classes /
-python_functions of pytest.ini or pyproject.toml are not read)`.
+`pytest-configuration-overrides (only python_files, python_classes, python_functions, testpaths,
+norecursedirs and the --ignore, --ignore-glob and --import-mode words of addopts are read;
+a configuration option that changes collection and is not read makes the tests heuristic)`.
 
 ### Graph facts — `Test`, `TESTS`, `INHERITS`, `IMPORTS` (additive, protocol v1)
 
@@ -401,21 +626,163 @@ nothing while the budget holds.
 `qualifiedName` keeps the module-qualified scheme
 (`tests.test_orders.TestOrders.test_inner`); `attributes` is
 `{"framework": "pytest" | "unittest", "cyclomatic": <int>}`, plus
-`"classification": "heuristic"` when the discovery rule is not exact (see the
-table). Discovery follows
-pytest's default rules (docs.pytest.org, "Conventions for Python test
-discovery": files `test_*.py` or `*_test.py`, `test`-prefixed functions,
-`Test`-prefixed classes without `__init__`):
+`"classification": "heuristic"` when the collection is not provable (see the
+runner model below). The worker answers one question: which tests does a bare
+`pytest` (or `python -m unittest discover`) run from the workspace root collect?
+It follows the rules of pytest's own source (`_pytest/python.py`,
+`_pytest/main.py`, `_pytest/config/findpaths.py`), not a name pattern.
+
+#### Test runner model
+
+*Request.* The optional `runnerConfig` field is `{"files": [{"path", "content"}],
+"unreadable": [path]}`: the pytest configuration files the caller found (the
+worker never reads the file system; it receives only `*.py` otherwise). The
+adapter reads the names in the order below at the workspace root and at every
+directory that holds a Python file, bounded by `MAX_CONFIG_FILES` (1000). An
+absent `runnerConfig` means "the caller found no configuration files"; a path in
+`unreadable` (too large, not UTF-8) makes the configuration unknown.
+
+*Configuration.* In a directory the first existing file of `pytest.toml`,
+`.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml` (only with a
+`[tool.pytest.ini_options]` table), `tox.ini` (only with a `[pytest]` section),
+`setup.cfg` (only with `[tool:pytest]`) wins (pytest 9 order; older versions know
+the same names without the two toml files). A directory below the root that has a
+configuration file of its own may also be the directory of a run, so a file below
+it is judged under both configurations; when they disagree the test is heuristic.
+
+*Selection.* `python_files` (default `test_*.py`, `*_test.py`; matched with
+pytest's `fnmatch_ex`, a pattern with a path separator matches the full path),
+`python_classes` (default prefix `Test`, also a glob), `python_functions` (default
+prefix `test`), `testpaths` (used only when the run has no argument and the
+directory has a configuration file), `norecursedirs` (default `*.egg .* _darcs
+build CVS dist node_modules venv {arch}`), and the words `--ignore`, `--ignore-glob` and `--import-mode` of
+`addopts`. The words of `addopts` are read as pytest's parser reads short options
+(`_pytest/config/__init__.py` `consider_preparse`, argparse): a word that starts with
+one dash walks its letters; the flags `s V h x v q l` continue the word; `k m c o`
+(and `W r`, which change nothing here) take the rest of the word, or the next word
+when nothing follows the letter, as their value, so `-ksmoke`, `-qk smoke`, `-vmsmoke`
+and a TOML list item `-m smoke` are `-k` and `-m`; any other letter (`-nauto` of
+xdist) ends the walk. `-p NAME`, `-pNAME` and a TOML list item `-p NAME` are read
+like `consider_preparse` does (the name is stripped); `-p no:NAME` (a plugin is
+disabled; only for the plugins whose removal can drop a test: `python`, `unittest`,
+`pytest_python`, `pytest_unittest`, the essential plugins `mark`, `main`, `runner`,
+`fixtures`, `helpconfig`, a name that ends in `conftest.py`, and a module of the
+request; blocking any other plugin (`cacheprovider`, `asyncio`, `randomly`, `warnings`,
+`doctest`, ...) changes nothing, pytest 9.2.0 and 8.4.2 `consider_pluginarg`), a
+joined `-p` (`-qpNAME`) and an empty name make the collection unknown. A
+name that is a module of the request (any file whose dotted path ends with it) is
+read like a `pytest_plugins` entry of a test module for every run that uses the
+configuration file: a `pytest_collection_modifyitems` that may drop items, or a
+path hook, in it or in what it star-imports or loads through `pytest_plugins`
+makes every `Test` of that run `heuristic`. A plugin module (this one, a conftest, a module
+that `pytest_plugins` or a star import reaches) is also scanned as a whole for code that
+may change what the session selects without a collection hook: a store, a delete or a
+`setattr` on `<x>.option.*` (also through a name bound to `<x>.option`; the mark plugin
+deselects from `config.option.keyword` and `config.option.markexpr` in
+`pytest_collection_modifyitems`), a write to `<config>.args`, a mutation of the `args`
+parameter inside a `pytest_*` function (`pytest_load_initial_conftests` may rewrite
+the arguments), a pluginmanager `register` / `import_plugin` / `consider_*` of an
+object that is not a class of the same module (pluggy adds the hooks of any
+object), and `addinivalue_line` or `getini` of `norecursedirs` or `testpaths`, or
+`addinivalue_line` with a name that is not a literal; the reason is session-wide.
+A module of the request that the plugin imports (one hop; a helper that it calls with
+the config) is scanned the same way, except that only a `pluginmanager` receiver counts
+as a registration (an application's own pluggy manager, `tox.plugin.manager`, does not).
+Reading an option (`config.option.markexpr`, `getoption`) and adding a literal
+`markers` or `filterwarnings` line change nothing, and neither does a plugin that
+only defines `pytest_addoption`, `pytest_pyfunc_call` or such a harmless
+`pytest_configure`, nor a name outside the request (an installed plugin, as for
+`pytest_plugins`). The nearest `conftest.py` up to the root contributes `collect_ignore`
+and `collect_ignore_glob` lists with literal strings (the top-level assignment).
+What may change the lists afterwards is read too, and only the files it names
+become `heuristic`: the string literals of `append`, `extend` and `insert`
+calls, of `+=`, of item stores and of assignments under `if`/`try`/`with` or in a
+function ("may be ignored" paths and, for `collect_ignore_glob`, globs, joined to
+the directory of the conftest and matched like `_pytest/main.py`
+`pytest_ignore_collect`, for the file and for every directory above it). A
+non-literal argument or value, an alias (`x = collect_ignore`) or any other use
+makes every test below the conftest `heuristic`. Any other option that
+changes collection (`-k`, `-m`, `-o`, `--deselect`, `--pyargs`, `-c`,
+`--noconftest`, ... in any spelling above) or a conftest hook that filters items (`pytest_ignore_collect`,
+`pytest_collect_file`, `pytest_collect_directory`, `pytest_pycollect_makeitem`,
+`pytest_collection_modifyitems` that removes items, defined, assigned or imported
+in the conftest) makes the collection unknown. Hooks are found wherever the
+module binds them: a def (also in a class body, a plugin class that
+`pluginmanager.register` adds, or under `if`/`try`/`with`/a loop/`match`), an
+import or an assignment of the name. A conftest also gets the attributes of the
+modules it star-imports (pluggy reads `dir(plugin)`): a star import is resolved to
+a module of the request (an absolute name by the end of its dotted path, a
+relative one from the directory of the file) and scanned, with the star imports
+and `pytest_plugins` of that module; a star import that names no module of the
+request makes the tests below the conftest `heuristic`, except the standard
+library and `pytest` (they bind no hook). The modules that a conftest's
+`pytest_plugins` names are read like the conftest: a literal entry (a string, a
+list, tuple or set of strings, also assigned under a condition or extended by a
+call) that names a module of the request (any file whose dotted path ends with
+the entry) is scanned for the same hooks, and its own `pytest_plugins` too; a hook
+there, a module that cannot be parsed, or a non-literal value makes the tests
+below the conftest `heuristic`. An entry outside the request (an installed plugin
+such as `pytester`) changes nothing. Unknown or conditional means `heuristic`; a
+rule that excludes a file or directory means no `Test` node at all. An import of
+`collect_ignore` or `collect_ignore_glob` into a conftest (or one that a
+star-imported module binds) makes the tests below it `heuristic`.
+
+*Session-wide hooks.* pytest calls `pytest_collection_modifyitems` through
+`config.hook` for every item of the session, so a `pytest_collection_modifyitems`
+that may drop items in any conftest (not only those above a file), in a module that
+a conftest star-imports or loads through `pytest_plugins`, or in a plugin module
+that a test module loads through its own `pytest_plugins` (read in test modules too),
+makes every `Test` of the request `heuristic`; so does a path hook of a plugin
+that a test module loads, and a non-literal `pytest_plugins` of a test module.
+pluggy binds the arguments by name, so the list is the parameter named `items`
+wherever it stands (or `session.items`). Any use of it other than reading
+(`for`, `len`, indexing, `sort`/`reverse`/`append`, `add_marker` on its elements)
+is a removal: a store or delete on it, a call on it that is not one of those, an
+alias, a return. A same-module helper that receives the list is read once with the
+same rule (the parameter bound by position or keyword); a call that cannot be
+followed (an imported helper, a second hop, `*args`) counts as a removal.
+
+*Conflicts.* In the default `prepend` import mode two collected modules with the
+same basename outside packages cannot both import (pytest reports an import error
+for the later one and stops). Which one is the later depends on the order of
+`testpaths` and of the arguments, so every member of such a group is `heuristic`.
+`--import-mode importlib` lifts this.
+
+*Classes and functions.* A `Test*` class is collected unless it defines
+`__init__` or `__new__` (own or inherited from an in-workspace base), has a false
+`__test__` (own or inherited; a non-literal `__test__` makes it heuristic), is an
+abstract class (an `ABC`/`ABCMeta` proof with abstract methods; a class with a
+concrete subclass in the workspace stays a test through that subclass), or is
+decorated with something the worker cannot read (`@dataclass` removes it; an
+unknown decorator makes it heuristic). The same `__test__ = False` rule applies
+to functions and modules. A function or method that is a fixture
+(`@pytest.fixture`, `@pytest_asyncio.fixture`, also through aliases) is not a
+test; a decorator of unknown effect makes the function heuristic.
+
+*unittest.* A `TestCase` subclass (proof: an in-workspace base chain of at most 16
+hops reaching `unittest.TestCase` / `unittest.IsolatedAsyncioTestCase`) is
+collected by pytest in any collected file regardless of its name, and by
+`python -m unittest discover` when the file is `test*.py` inside a chain of
+packages with `__init__.py`. A `TestCase` in a file that neither pytest nor
+unittest discovery would load is `heuristic`; an unproven base whose name ends in
+`TestCase` (for example `django.test.TestCase`) is `heuristic`.
+A module that binds `load_tests` at top level, or whose package chain has an
+`__init__.py` that does (the loader calls it and uses the suite it returns), is not
+proven by unittest discovery: a test that only that discovery would load is
+`heuristic`.
 
 | Construct | Is a Test when |
 |---|---|
-| module-level `def`/`async def test*` | the file is `test_*.py` or `*_test.py` (pytest's defaults): `verified`; or `tests.py` / below a `tests`/`test` directory (a convention only, projects configure `python_files` for it): `heuristic`; never `conftest.py` / `__init__.py` |
-| method `test*` of class `Test*` | test module (same two classes as above, inherited by the methods), the class defines neither `__init__` nor `__new__`; a nested `Test*` class only inside a collected class |
-| method `test*` of a module-level `TestCase` subclass | any file; base chain of at most 16 in-workspace hops (followed across files, a pure function of the class graph, independent of declaration order) reaches `unittest.TestCase` / `unittest.IsolatedAsyncioTestCase`: `verified`; an unproven base whose name ends in `TestCase` (for example `django.test.TestCase`): `heuristic` |
+| module-level `def`/`async def test*` | the file is collected under the model above; `verified` when the rule is exact, `heuristic` when a conditional rule, a conflict or unknown configuration decides; `tests.py` / below a `tests` directory is `heuristic` unless a `python_files` pattern selects it; never `conftest.py` / `__init__.py` |
+| method `test*` of class `Test*` | collected module, class collected as above; a nested `Test*` class only inside a collected class |
+| method `test*` of a `TestCase` subclass | proof above: `verified`; unproven base ending in `TestCase`, or a file no runner loads: `heuristic` |
 
 Not tests: a `test_*` function in a non-test module, a nested `def test_*`, a
-`Test*` class with `__init__`, a method without the `test` prefix. `CONTAINS`
-comes from the File (functions) or the Class (methods).
+`Test*` class with `__init__`/`__new__`, a method without the `test` prefix,
+a fixture. `CONTAINS` comes from the File (functions) or the Class (methods).
+Tests that pytest only reaches through an import into a collected module, a
+generated name (`setattr`, `parametrize` ids are not nodes) or an inherited class
+body of another module are not modelled and stay missing.
 
 **`TESTS`** (Test → in-workspace symbol): one edge per CALLS edge of a Test
 whose target is neither `UnknownExternal` nor a `Test`, with the same target,
@@ -436,7 +803,23 @@ names not bound in the module (a fixed table, the union over Python 3.8 to
 names of a workspace module that does not define the class) → `unresolved` + an
 `UnknownExternal` node + a warning. Repeated bases of one class yield one edge;
 only the first 256 bases are analysed, announced by one
-`INHERITS bases truncated:` warning. `typing.Protocol`
+`INHERITS bases truncated:` warning. Bases are resolved with Python scope rules (see "Call rules"): a name bound in an
+enclosing function scope or rebound at module level before the class statement
+(an assignment, a second class or def, a conditional import) is not the workspace
+class of that name: a workspace candidate whose binding is stable is `verified`,
+one whose binding may denote another object is `heuristic` with the candidate in
+the ambiguity and the reason in the rationale. The binding is stable in the module
+that defines the class too: a class that its own module rebinds after the class
+statement (a `try`/`except` accelerator import, an assignment, a later import or
+star import, a `global` write; for a nested class `Outer.Inner` also the name
+`Outer` and the body of `Outer`) is `heuristic` when another module names it. A
+name that a package `__init__` re-exports by an import is followed to the class,
+but the hop is capped (the edge is `heuristic`) when the `__init__` binds the name
+by anything other than top-level import statements (an import under
+`try`/`if`/`with` or in a loop, an assignment, a def or class) or a function
+declares it `global`; several top-level imports are fine (the last wins). A base
+defined in a function body resolves only inside that body.
+`typing.Protocol`
 and `abc.ABC` bases are plain `INHERITS`: Python has no `implements` clause and
 a Protocol is structural; the worker emits no `IMPLEMENTS`.
 
@@ -453,7 +836,16 @@ without `__init__.py`) → `heuristic` to `UnknownExternal "<package>"` with a
 namespace ambiguity and no warning; a relative import that finds no file (or
 climbs above the workspace), or a missing submodule of a workspace package →
 `unresolved` + warning, where `from . import name` / `from .. import name`
-name the target by the imported name (`.name`, `..name`). A module importing
+name the target by the imported name (`.name`, `..name`). An import under a configuration guard (`TYPE_CHECKING`, `sys.version_info`,
+`sys.platform`, `sys.implementation`, `hexversion`), in an `except`/`else` branch of a
+`try`, in a non-constant `if` branch or in a loop body may not run: a workspace
+target is `heuristic` with the reason as ambiguity (a constant `if True` / `if 0`
+branch and the `try` body or `finally` keep `verified`). `from pkg import name`
+where the package `__init__` binds `name` imports the package (`verified`) and only
+maybe the submodule (`heuristic`). A file in a directory without `__init__.py` that
+imports a module that also exists as a sibling file (the script directory is
+`sys.path[0]`) gets a `heuristic` edge to each candidate.
+A module importing
 itself produces no edge. A file whose directory or stem is not an identifier
 (`settings.local.py`, `my-pkg/mod.py`) defines no importable module. Source-root
 layouts (`src/pkg/...`) are not detected: module names are workspace-relative.

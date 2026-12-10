@@ -1,0 +1,15 @@
+{
+  "kind": "inherits",
+  "rule": "A function parameter or local variable can name the base inside a function (class factory): the base is the object bound to the local name.",
+  "source": "Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions) | Python 3.13 HOWTO 'The Python 2.3 Method Resolution Order' (https://docs.python.org/3.13/howto/mro.html) and Language Reference 3.3.3.4 Resolving MRO entries / type.__mro__ (https://docs.python.org/3.13/reference/datamodel.html) | Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py inherits . main",
+    "facts": [
+      "INHERITS main.make.Child -> main.Other",
+      "MRO main.Base : main.Base",
+      "MRO main.Other : main.Other",
+      "MRO main.make.Child : main.make.Child main.Other"
+    ]
+  },
+  "model": "outside"
+}

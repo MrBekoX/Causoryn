@@ -48,55 +48,105 @@ def _join(base: str, name: str) -> str:
     return f"{base}.{name}" if base and name else (base or name)
 
 
+def import_binding(
+    path: str, statement: ast.stmt, alias: ast.alias
+) -> Tuple[str, Tuple[str, ...], str]:
+    """(bound name, call binding, dotted origin) of one name of an import statement."""
+    if isinstance(statement, ast.Import):
+        bind = alias.asname or alias.name.split(".")[0]
+        return bind, ("module", alias.name), alias.name if alias.asname else alias.name.split(".")[0]
+    assert isinstance(statement, ast.ImportFrom)
+    level = statement.level or 0
+    # Absolute imports (level=0) take no package base; relative imports
+    # (level>0) resolve against the file's enclosing package.
+    base = (relative_base(path, level) or "") if level > 0 else ""
+    module_origin = _join(base, statement.module or "")
+    bind = alias.asname or alias.name
+    if statement.module is None and level > 0:
+        return bind, ("module", _join(base, alias.name)), _join(base, alias.name)
+    return bind, ("symbol", module_origin, alias.name), _join(module_origin, alias.name)
+
+
 def register_import_bindings(analyzer: FileAnalyzer, body: List[ast.stmt]) -> None:
     """Fills `import_bindings` (call resolution) and `import_origins`
     (local name -> dotted origin; base-class resolution) from the module body."""
     for statement in body:
-        if isinstance(statement, ast.Import):
-            for alias in statement.names:
-                bind = alias.asname or alias.name.split(".")[0]
-                analyzer.import_bindings[bind] = ("module", alias.name)
-                analyzer.import_origins[bind] = alias.name if alias.asname else alias.name.split(".")[0]
-        elif isinstance(statement, ast.ImportFrom):
-            level = statement.level or 0
-            # Absolute imports (level=0) take no package base; relative
-            # imports (level>0) resolve against the file's enclosing package.
-            base = (relative_base(analyzer.path, level) or "") if level > 0 else ""
-            module_origin = _join(base, statement.module or "")
-            if statement.module is None and level > 0:
-                for alias in statement.names:
-                    bind = alias.asname or alias.name
-                    analyzer.import_bindings[bind] = ("module", _join(base, alias.name))
-                    analyzer.import_origins[bind] = _join(base, alias.name)
-            else:
-                for alias in statement.names:
-                    bind = alias.asname or alias.name
-                    analyzer.import_bindings[bind] = ("symbol", module_origin, alias.name)
-                    analyzer.import_origins[bind] = _join(module_origin, alias.name)
-
-
-def _module_level_imports(analyzer: FileAnalyzer) -> List[ast.stmt]:
-    """Import statements of the module body, in source order, including the
-    bodies of module-level if/try/with/loop blocks (never def/class bodies).
-    Iterative, bounded by MAX_AST_DEPTH."""
-    found: List[ast.stmt] = []
-    stack: List[Tuple[ast.stmt, int]] = [(stmt, 1) for stmt in reversed(analyzer.tree.body)]
-    while stack:
-        statement, depth = stack.pop()
         if isinstance(statement, (ast.Import, ast.ImportFrom)):
-            found.append(statement)
+            for alias in statement.names:
+                if alias.name == "*":
+                    continue
+                bind, binding, origin = import_binding(analyzer.path, statement, alias)
+                analyzer.import_bindings[bind] = binding
+                analyzer.import_origins[bind] = origin
+
+
+_GUARD_ATTRIBUTES = frozenset(
+    {"TYPE_CHECKING", "version_info", "platform", "implementation", "hexversion"}
+)
+
+
+def _is_configuration_guard(test: ast.expr) -> bool:
+    """True when the test of an `if` reads the type-checking flag or the version,
+    platform or implementation of the interpreter: which branch runs depends
+    on the build configuration."""
+    stack: List[ast.AST] = [test]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Name) and node.id == "TYPE_CHECKING":
+            return True
+        if isinstance(node, ast.Attribute) and node.attr in _GUARD_ATTRIBUTES:
+            return True
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
+def _module_level_imports(analyzer: FileAnalyzer) -> List[Tuple[ast.stmt, Optional[str]]]:
+    """Import statements of the module body, in source order, including the
+    bodies of module-level if/try/with/loop blocks (never def/class bodies),
+    each with the reason why it may not run (None: it runs whenever the module
+    does). Iterative, bounded by MAX_AST_DEPTH."""
+    found: List[Tuple[ast.stmt, Optional[str]]] = []
+    stack: List[Tuple[ast.stmt, int, Optional[str]]] = [(stmt, 1, None) for stmt in reversed(analyzer.tree.body)]
+    while stack:
+        statement, depth, maybe = stack.pop()
+        if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            found.append((statement, maybe))
         elif depth < MAX_AST_DEPTH and (
             isinstance(statement, _MODULE_LEVEL_BLOCKS)
             or (_TRY_STAR is not None and isinstance(statement, _TRY_STAR))
         ):
-            children: List[ast.stmt] = []
-            for field in ("body", "handlers", "orelse", "finalbody"):
-                for child in getattr(statement, field, []):
-                    if isinstance(child, ast.ExceptHandler):
-                        children.extend(child.body)
-                    else:
-                        children.append(child)
-            stack.extend((child, depth + 1) for child in reversed(children))
+            children: List[Tuple[ast.stmt, Optional[str]]] = []
+            if isinstance(statement, ast.If):
+                if _is_configuration_guard(statement.test):
+                    reason: Optional[str] = (
+                        "the import is under a configuration guard (TYPE_CHECKING, sys.version_info "
+                        "or sys.platform): which branch runs depends on the configuration"
+                    )
+                    branches = [(child, reason) for child in [*statement.body, *statement.orelse]]
+                else:
+                    reason = "the import is in a branch of an if statement that may not run"
+                    constant = statement.test.value if isinstance(statement.test, ast.Constant) else None
+                    isconst = isinstance(statement.test, ast.Constant)
+                    branches = [(child, None if isconst and constant else reason) for child in statement.body]
+                    branches += [(child, None if isconst and not constant else reason) for child in statement.orelse]
+                children = [(child, maybe or branch) for child, branch in branches]
+            elif isinstance(statement, (ast.For, ast.AsyncFor, ast.While)):
+                loop = "the import is in a loop body that may run zero times"
+                children = [(child, maybe or loop) for child in [*statement.body, *statement.orelse]]
+            elif isinstance(statement, (ast.With, ast.AsyncWith)):
+                children = [(child, maybe) for child in statement.body]
+            else:
+                # try: the body and the finally block run; a handler or the else block may not.
+                alternative = "the import is in an except or else branch of a try statement that may not run"
+                for child in getattr(statement, "body", []):
+                    children.append((child, maybe))
+                for handler in getattr(statement, "handlers", []):
+                    children.extend((child, maybe or alternative) for child in handler.body)
+                for child in getattr(statement, "orelse", []):
+                    children.append((child, maybe or alternative))
+                for child in getattr(statement, "finalbody", []):
+                    children.append((child, maybe))
+            stack.extend((child, depth + 1, reason) for child, reason in reversed(children))
     return found
 
 
@@ -105,10 +155,31 @@ def _module_level_imports(analyzer: FileAnalyzer) -> List[ast.stmt]:
 _Target = Tuple[str, str]
 
 
+def _script_sibling(analyzer: FileAnalyzer, dotted: str, path: str) -> Optional[str]:
+    """The file that `import dotted` finds first when the importing file is run
+    as a script: the directory of a script is `sys.path[0]`. Only for a file in
+    a directory that is not a regular package (it has no `__init__.py`) and
+    when that file is not the one the workspace root resolves to."""
+    directory = analyzer.path.rsplit("/", 1)[0] if "/" in analyzer.path else ""
+    if not directory:
+        return None
+    paths = analyzer.collector.path_set()
+    if f"{directory}/__init__.py" in paths:
+        return None
+    stem = f"{directory}/{dotted.replace('.', '/')}"
+    for candidate in (f"{stem}.py", f"{stem}/__init__.py"):
+        if candidate in paths and candidate != path:
+            return candidate
+    return None
+
+
 def _classify_absolute(analyzer: FileAnalyzer, dotted: str) -> _Target:
     collector = analyzer.collector
     path = collector.module_paths.get(dotted)
     if path is not None:
+        sibling = _script_sibling(analyzer, dotted, path)
+        if sibling is not None:
+            return ("ambiguous", f"{path}\n{sibling}")
         return ("file", path)
     if dotted in collector.namespace_packages():
         # A directory of workspace modules without __init__.py (PEP 420): a
@@ -146,6 +217,13 @@ def _import_targets(analyzer: FileAnalyzer, statement: ast.stmt) -> List[_Target
     for alias in statement.names:
         submodule = _join(module, alias.name) if alias.name != "*" else ""
         if submodule and submodule in module_paths:
+            package = module_paths.get(module)
+            if package is not None and package != analyzer.path and _module_binds(analyzer, package, alias.name):
+                # `from pkg import name`: an attribute that the package binds wins over
+                # the submodule of the same name; the submodule is not imported here.
+                targets.append(("file", package))
+                targets.append(("maybe-file", module_paths[submodule]))
+                continue
             targets.append(("file", module_paths[submodule]))
         elif module in module_paths:
             targets.append(("file", module_paths[module]))
@@ -161,6 +239,18 @@ def _import_targets(analyzer: FileAnalyzer, statement: ast.stmt) -> List[_Target
     return targets
 
 
+def _module_binds(analyzer: FileAnalyzer, path: str, name: str) -> bool:
+    """True when the module file `path` binds `name` at module level (or may,
+    through a star import)."""
+    other = analyzer.collector.analyzers.get(path)
+    if other is None or other.scopes is None:
+        return True
+    root = other.scopes.root
+    if root.star_imports or name in root.global_writes:
+        return True
+    return any(binding.kind != "annassign" for binding in root.bindings.get(name, []))
+
+
 def _bare_name(written: str, alias: ast.alias) -> str:
     return written if alias.name == "*" else f"{written}{alias.name}"
 
@@ -168,7 +258,7 @@ def _bare_name(written: str, alias: ast.alias) -> str:
 def emit_imports(analyzer: FileAnalyzer) -> None:
     """Emits IMPORTS edges (File -> File | UnknownExternal) for this file."""
     collector = analyzer.collector
-    for statement in _module_level_imports(analyzer):
+    for statement, maybe in _module_level_imports(analyzer):
         if collector.budget_exceeded:
             return
         if isinstance(statement, ast.Import):
@@ -181,23 +271,60 @@ def emit_imports(analyzer: FileAnalyzer) -> None:
             if target in seen:
                 continue
             seen.add(target)
-            _emit_import(analyzer, statement, shown, target)
+            _emit_import(analyzer, statement, shown, target, maybe)
 
 
-def _emit_import(analyzer: FileAnalyzer, statement: ast.stmt, shown: str, target: _Target) -> None:
+def _emit_import(
+    analyzer: FileAnalyzer, statement: ast.stmt, shown: str, target: _Target, maybe: Optional[str] = None
+) -> None:
     kind, name = target
     collector = analyzer.collector
     source = analyzer.file_ref()
     ambiguity: Optional[Dict[str, Any]] = None
+    if kind in ("ambiguous", "maybe-file"):
+        candidates = name.split("\n")
+        if kind == "maybe-file":
+            reason = (
+                "the package binds an attribute of this name, which `from package import name` "
+                "uses instead of importing the submodule"
+            )
+        else:
+            reason = (
+                "the file is run as a script: its own directory comes first on the import path, so "
+                "the module may be the sibling file instead of the one the workspace root resolves to"
+            )
+        for path in candidates:
+            if path == analyzer.path:
+                continue
+            collector.add_imports(
+                source,
+                {"kind": "File", "qualifiedName": path, "relativePath": path},
+                "heuristic",
+                analyzer.evidence(
+                    "ast-span",
+                    statement,
+                    f"IMPORTS: '{shown}' in {analyzer.path} may import {path} (heuristic): {reason}.",
+                ),
+                {"candidates": sorted(candidates), "reason": reason},
+            )
+        return
     if kind == "file":
         if name == analyzer.path:
             return  # a module importing itself is no dependency
         to_ref: Dict[str, Any] = {"kind": "File", "qualifiedName": name, "relativePath": name}
-        resolution = "verified"
-        rationale = (
-            f"IMPORTS: '{shown}' in {analyzer.path} was resolved to {name} by exact "
-            "in-workspace module path (verified)."
-        )
+        if maybe is None:
+            resolution = "verified"
+            rationale = (
+                f"IMPORTS: '{shown}' in {analyzer.path} was resolved to {name} by exact "
+                "in-workspace module path (verified)."
+            )
+        else:
+            resolution = "heuristic"
+            rationale = (
+                f"IMPORTS: '{shown}' in {analyzer.path} resolves to {name} by exact in-workspace module "
+                f"path, but the statement may not run (heuristic): {maybe}."
+            )
+            ambiguity = {"candidates": [name], "reason": maybe}
     elif kind == "external":
         to_ref = analyzer.external_ref(name)
         resolution = "heuristic"

@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "A same-named name defined in the importing module wins over a star import placed before it (last binding wins) and loses to one placed after it.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.work",
+      "CALL main.work -> helpers.util",
+      "RAN helpers.util",
+      "RAN main.drive",
+      "RAN main.work",
+      "REACH main.drive -> helpers.util"
+    ]
+  },
+  "model": "outside"
+}

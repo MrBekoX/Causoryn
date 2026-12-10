@@ -226,3 +226,44 @@ export function parseMsbuildXml(source: string): XmlElement {
   if (root === null) throw new MsbuildXmlError("no root element");
   return root;
 }
+
+/* Element helpers shared by the MSBuild evaluation modules. */
+
+export function attribute(element: XmlElement, name: string): string | undefined {
+  const wanted = name.toLowerCase();
+  for (const [key, value] of element.attributes) {
+    if (key.toLowerCase() === wanted) return value;
+  }
+  return undefined;
+}
+
+export function childrenNamed(element: XmlElement, name: string): XmlElement[] {
+  const wanted = name.toLowerCase();
+  return element.children.filter((child) => child.name.toLowerCase() === wanted);
+}
+
+export function conditionOf(element: XmlElement): string | null {
+  const raw = attribute(element, "Condition");
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  return trimmed.length === 0 ? null : trimmed;
+}
+
+export function isUnevaluated(value: string): boolean {
+  return value.includes("$(") || value.includes("@(") || value.includes("%(");
+}
+
+export interface ParsedFile {
+  readonly relativePath: string;
+  readonly root: XmlElement;
+}
+
+/** What the project model gives `collectItems` to follow a plain `<Import>`: the parsed file, or why it is not available. */
+export type ImportResolver = (
+  from: ParsedFile,
+  project: string,
+  condition: string | null,
+) =>
+  | { readonly file: ParsedFile; /** The import's condition could not be evaluated: it may or may not apply. */ readonly conditional?: boolean }
+  | { readonly skipped: true }
+  | { readonly unavailable: string };

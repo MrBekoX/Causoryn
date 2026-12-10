@@ -1,0 +1,19 @@
+{
+  "rule": "Direct recursion binds to the function itself.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rules names.scopes.items.module, names.scopes.items.nested-modules)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::countdown\nBIND crate::countdown\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::countdown -> crate::countdown"
+  ]
+}

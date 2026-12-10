@@ -1,0 +1,25 @@
+{
+  "rule": "A partial type declared in two files: a user of the type depends on both declaring files.",
+  "source": "Documented semantics (docs/en/language-analyzers.md §3.1 and PROTOCOL.md 'IMPORTS'): a file imports every other analysed file that declares a type its names resolve to. Independent checks: Roslyn symbol binding (REF) and compile-dependence (compilation without file B must break file A).",
+  "feature": "imports",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "REF User.cs Order.1.cs",
+        "REF User.cs Order.2.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "imports": [
+        "User.cs -> Order.1.cs",
+        "User.cs -> Order.2.cs"
+      ],
+      "compileOnly": []
+    }
+  }
+}

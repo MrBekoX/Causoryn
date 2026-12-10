@@ -1,0 +1,14 @@
+{
+  "kind": "inherits",
+  "rule": "A module-level alias (`Alias = Base`) names the same class object; `class C(Alias)` inherits from Base.",
+  "source": "Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions) | Python 3.13 HOWTO 'The Python 2.3 Method Resolution Order' (https://docs.python.org/3.13/howto/mro.html) and Language Reference 3.3.3.4 Resolving MRO entries / type.__mro__ (https://docs.python.org/3.13/reference/datamodel.html) | Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py inherits . main",
+    "facts": [
+      "INHERITS main.Child -> main.Base",
+      "MRO main.Base : main.Base",
+      "MRO main.Child : main.Child main.Base"
+    ]
+  },
+  "model": "outside"
+}

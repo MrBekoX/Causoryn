@@ -1,0 +1,18 @@
+{
+  "kind": "calls",
+  "rule": "A class `__getattr__` is only used for missing attributes: `self.m()` for a defined m runs m; for a missing name it runs what `__getattr__` returns.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions) | Python 3.13 Language Reference 3.3.2.1 Customizing attribute access: object.__getattr__ (https://docs.python.org/3.13/reference/datamodel.html#object.__getattr__)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.Proxy.go -> main.Proxy.real",
+      "CALL main.drive -> main.Proxy.go",
+      "CLASS main.Proxy noinit",
+      "RAN main.Proxy.go",
+      "RAN main.Proxy.real",
+      "RAN main.drive",
+      "REACH main.drive -> main.Proxy.real"
+    ]
+  },
+  "model": "positive"
+}

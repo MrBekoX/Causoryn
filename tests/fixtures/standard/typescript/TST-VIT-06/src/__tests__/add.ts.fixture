@@ -1,0 +1,5 @@
+import { describe, it, test, expect } from "vitest";
+
+describe("add", () => {
+  it("is not collected by default", () => {});
+});

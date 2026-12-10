@@ -1,0 +1,43 @@
+{
+  "rule": "CommonJS: `exports.f = function` + `require('./b').f()` binds the call to that function expression.",
+  "source": "Node.js v24.23.0 executing the example (V8 stack of every function entry gives the caller site); https://nodejs.org/api/modules.html#exports-shortcut",
+  "realistic": true,
+  "oracle": {
+    "command": "node main.js, with the V8 stack of every function entry giving the call site and the called function",
+    "facts": [
+      "# oracle: node v24.23.0 executing main.js; exit=0",
+      "RUN main.js:3 -> b.js:f@1",
+      "RUN main.js:5 -> main.js:main@2 scope=top"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls-runtime",
+    "sites": [
+      {
+        "key": "main.js:3",
+        "callee": "(runtime)",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "b.js",
+            "qname": "f",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "key": "main.js:5",
+        "callee": "(runtime)",
+        "scope": "top",
+        "alts": [
+          {
+            "path": "main.js",
+            "qname": "main",
+            "line": 2
+          }
+        ]
+      }
+    ]
+  }
+}

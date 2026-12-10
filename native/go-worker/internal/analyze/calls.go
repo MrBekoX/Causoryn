@@ -13,13 +13,19 @@ type callTarget struct {
 	resolution string
 	ambiguity  *Ambiguity
 	rationale  string
+	// also — further targets of the same fact: a name that several files of one
+	// package declare under build constraints may reach any of them, so each
+	// candidate gets its own edge (all `heuristic`, all listing every candidate).
+	also []NodeRef
 	// nil (skip): builtin vb. — kenar üretilmez.
 }
 
+// refs — the primary target and the further candidates.
+func (t *callTarget) refs() []NodeRef {
+	return append([]NodeRef{t.ref}, t.also...)
+}
+
 func resolveAndAddCallEdge(actx *analysisContext, fi *funcInfo, call *ast.CallExpr) {
-	if id, ok := call.Fun.(*ast.Ident); ok && goBuiltins[id.Name] {
-		return
-	}
 	target := classifyExpr(actx, fi, call.Fun)
 	if target == nil {
 		return
@@ -32,14 +38,16 @@ func resolveAndAddCallEdge(actx *analysisContext, fi *funcInfo, call *ast.CallEx
 		AnalyzerVersion: AnalyzerVersion,
 		Rationale:       target.rationale,
 	}}
-	actx.addEdge(Edge{
-		Kind:       EdgeCalls,
-		From:       NodeRef{Kind: funcKind(fi), QualifiedName: fi.qname, RelativePath: fi.file.relativePath},
-		To:         target.ref,
-		Resolution: target.resolution,
-		Evidence:   evidence,
-		Ambiguity:  target.ambiguity,
-	})
+	for _, to := range target.refs() {
+		actx.addEdge(Edge{
+			Kind:       EdgeCalls,
+			From:       NodeRef{Kind: funcKind(fi), QualifiedName: fi.qname, RelativePath: fi.file.relativePath},
+			To:         to,
+			Resolution: target.resolution,
+			Evidence:   evidence,
+			Ambiguity:  target.ambiguity,
+		})
+	}
 	addTestsEdge(actx, fi, target, span)
 }
 
@@ -48,26 +56,31 @@ func resolveAndAddCallEdge(actx *analysisContext, fi *funcInfo, call *ast.CallEx
 // ambiguity of the CALLS edge: without go/types a heuristic call is a heuristic
 // TESTS edge. UnknownExternal targets and other Test nodes get no TESTS edge.
 func addTestsEdge(actx *analysisContext, fi *funcInfo, target *callTarget, span *Span) {
-	if !fi.isTest || (target.ref.Kind != "Function" && target.ref.Kind != "Method") {
+	if !fi.isTest {
 		return
 	}
-	actx.addEdge(Edge{
-		Kind:       EdgeTests,
-		From:       NodeRef{Kind: "Test", QualifiedName: fi.qname, RelativePath: fi.file.relativePath},
-		To:         target.ref,
-		Resolution: target.resolution,
-		Evidence: []Evidence{{
-			Kind:            EvidenceKindAstSpan,
-			Span:            span,
-			AnalyzerID:      AnalyzerID,
-			AnalyzerVersion: AnalyzerVersion,
-			Rationale: fmt.Sprintf(
-				"TESTS: call expression in test %s was resolved to %s with the resolution of its CALLS edge (%s).",
-				fi.qname, target.ref.QualifiedName, target.resolution,
-			),
-		}},
-		Ambiguity: target.ambiguity,
-	})
+	for _, to := range target.refs() {
+		if to.Kind != "Function" && to.Kind != "Method" {
+			continue
+		}
+		actx.addEdge(Edge{
+			Kind:       EdgeTests,
+			From:       NodeRef{Kind: "Test", QualifiedName: fi.qname, RelativePath: fi.file.relativePath},
+			To:         to,
+			Resolution: target.resolution,
+			Evidence: []Evidence{{
+				Kind:            EvidenceKindAstSpan,
+				Span:            span,
+				AnalyzerID:      AnalyzerID,
+				AnalyzerVersion: AnalyzerVersion,
+				Rationale: fmt.Sprintf(
+					"TESTS: call expression in test %s was resolved to %s with the resolution of its CALLS edge (%s).",
+					fi.qname, to.QualifiedName, target.resolution,
+				),
+			}},
+			Ambiguity: target.ambiguity,
+		})
+	}
 }
 
 func formatCandidateLabels(candidates []*funcInfo) []string {
@@ -132,34 +145,13 @@ func classifyExpr(
 ) *callTarget {
 	switch fun := expr.(type) {
 	case *ast.Ident:
-		if goBuiltins[fun.Name] {
-			return nil
-		}
-		if samePkg, ok := actx.pkgFuncs[fi.pkgKey][fun.Name]; ok && samePkg.recv == "" {
-			return &callTarget{
-				ref:        NodeRef{Kind: funcKind(samePkg), QualifiedName: samePkg.qname, RelativePath: samePkg.file.relativePath},
-				resolution: ResolutionVerified,
-				rationale: fmt.Sprintf(
-					"CALLS: %s → %s; resolved with go/ast to a function defined in package '%s' in the same directory (verified).",
-					fi.qname, samePkg.qname, fi.file.pkgNameText,
-				),
-			}
-		}
-		name := boundExprText(fun.Name)
-		return &callTarget{
-			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: name},
-			resolution: ResolutionUnresolved,
-			rationale: fmt.Sprintf(
-				"CALLS: '%s' did not match any defined symbol; no fabricated target was produced (unresolved).",
-				name,
-			),
-		}
+		return classifyIdent(actx, fi, fun, "CALLS", false)
 	case *ast.SelectorExpr:
 		selName := fun.Sel.Name
 		// Call text is bounded before it is used as a name or quoted anywhere.
 		text := sourceText(actx.fset, fi.file, expr)
 		// (a) Doğrudan paket nitelikli çağrı (pkgAlias.Func): import tablosundan çöz.
-		if directX, isDirect := fun.X.(*ast.Ident); isDirect {
+		if directX, isDirect := fun.X.(*ast.Ident); isDirect && !fi.file.boundLocally(directX) {
 			if imp, ok := fi.file.imports[directX.Name]; ok {
 				return resolveImportedSelectorCall(actx, fi, imp, selName, text)
 			}
@@ -185,7 +177,7 @@ func classifyExpr(
 		}
 		if x != nil {
 			// (c) Zincirli import çağrısı (örn. json.NewEncoder(w).Encode) → heuristic + UnknownExternal.
-			if _, ok := fi.file.imports[x.Name]; ok {
+			if _, ok := fi.file.imports[x.Name]; ok && !fi.file.boundLocally(x) {
 				return &callTarget{
 					ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
 					resolution: ResolutionHeuristic,
@@ -301,4 +293,103 @@ func collectCallExprs(body *ast.BlockStmt) []*ast.CallExpr {
 		return true
 	})
 	return calls
+}
+
+// classifyIdent — a bare identifier that is called (CALLS) or passed as a route
+// handler (ROUTES_TO). kind is the edge kind quoted in the rationale.
+//
+// The identifier is first looked up in the scopes of its own file (go/parser
+// object resolution, the scopes of the language specification, "Declarations
+// and scope"): a parameter, named result, local variable or constant, `for` /
+// `if` / `switch` / `select` binding, local type or type parameter hides every
+// package-level function of that name, so such a call is a call of a function
+// value or a conversion and never a call of the package function. Otherwise the
+// top-level functions of the package that carry the name decide (see
+// funcDeclsTarget), a package-level function hiding a predeclared builtin.
+func classifyIdent(actx *analysisContext, fi *funcInfo, id *ast.Ident, kind string, handler bool) *callTarget {
+	if fi.file.boundLocally(id) {
+		name := boundExprText(id.Name)
+		return &callTarget{
+			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: name},
+			resolution: ResolutionUnresolved,
+			rationale: fmt.Sprintf(
+				"%s: '%s' is bound by a local declaration (parameter, named result, variable, local type or type parameter) that hides the package-level name; it is a function value or a conversion (unresolved).",
+				kind, name,
+			),
+		}
+	}
+	if decls := actx.pkgFuncs[fi.pkgKey][id.Name]; len(decls) > 0 {
+		how := fmt.Sprintf("resolved with go/ast to a function defined in package '%s' in the same directory", fi.file.pkgNameText)
+		if kind == "ROUTES_TO" {
+			how = fmt.Sprintf("%s is a handler function defined in package '%s' in the same directory (go/ast", decls[0].qname, fi.file.pkgNameText)
+		}
+		return funcDeclsTarget(fi, decls, kind, how)
+	}
+	if goBuiltins[id.Name] && !handler {
+		return nil
+	}
+	name := boundExprText(id.Name)
+	rationale := fmt.Sprintf("%s: '%s' did not match any defined symbol; no fabricated target was produced (unresolved).", kind, name)
+	if handler {
+		rationale = fmt.Sprintf("ROUTES_TO: handler name '%s' did not match any defined symbol (unresolved).", name)
+	}
+	return &callTarget{
+		ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: name},
+		resolution: ResolutionUnresolved,
+		rationale:  rationale,
+	}
+}
+
+// funcDeclsTarget — the decision for a name that the top-level functions decls
+// of one package declare. The declarations whose file name suffix excludes the
+// calling file's (a `_windows.go` declaration for a `_linux.go` caller) are not
+// competitors. A single remaining declaration whose file's build-constraint terms
+// are a subset of the calling file's (gateset.go: it exists wherever the caller
+// exists; an ungated file has none) is `verified`. Every other case is
+// `heuristic`: the declaring file depends on a constraint the calling file does
+// not carry, or several files declare the name (only possible under build
+// constraints), in which case every declaration is a candidate and each one gets
+// an edge.
+func funcDeclsTarget(fi *funcInfo, decls []*funcInfo, kind, how string) *callTarget {
+	var competing []*funcInfo
+	for _, d := range decls {
+		if !gateExcludes(fi.file, d.file) {
+			competing = append(competing, d)
+		}
+	}
+	if len(competing) > 0 {
+		decls = competing
+	}
+	first := decls[0]
+	ref := func(d *funcInfo) NodeRef {
+		return NodeRef{Kind: funcKind(d), QualifiedName: d.qname, RelativePath: d.file.relativePath}
+	}
+	covered := gateCovers(fi.file, first.file)
+	if len(decls) == 1 && covered {
+		rationale := fmt.Sprintf("%s: %s → %s; %s (verified).", kind, fi.qname, first.qname, how)
+		if kind == "ROUTES_TO" {
+			rationale = fmt.Sprintf("ROUTES_TO: %s, verified).", how)
+		}
+		if len(first.file.gate.terms) > 0 {
+			rationale = rationale[:len(rationale)-len(" (verified).")] + "; the declaring file's build constraints are among the calling file's (verified)."
+		}
+		return &callTarget{ref: ref(first), resolution: ResolutionVerified, rationale: rationale}
+	}
+	candidates := capCandidates(formatCandidateLabels(decls))
+	reason := ""
+	if len(decls) > 1 {
+		reason = fmt.Sprintf("the name '%s' is declared %d times in the package (files that depend on the build configuration); the build context that selects one is not known (heuristic).", boundName(first.name), len(decls))
+	} else {
+		reason = fmt.Sprintf("the declaring file '%s' depends on the build constraint %s that the calling file '%s' does not carry; the build context is not known (heuristic).", boundName(first.file.relativePath), gateWhy(fi.file, first.file), boundName(fi.file.relativePath))
+	}
+	target := &callTarget{
+		ref:        ref(first),
+		resolution: ResolutionHeuristic,
+		ambiguity:  candidates.ambiguity(reason),
+		rationale:  fmt.Sprintf("%s: %s → %s; function of package '%s'; %s", kind, fi.qname, first.qname, first.file.pkgNameText, reason),
+	}
+	for _, d := range decls[1:] {
+		target.also = append(target.also, ref(d))
+	}
+	return target
 }

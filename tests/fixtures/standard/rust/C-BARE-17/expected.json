@@ -1,0 +1,19 @@
+{
+  "rule": "A call in a method of an inline-module type binds to the module's function.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rules names.scopes.items.module, names.scopes.items.nested-modules)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::m::S::go\nBIND crate::m::helper\nCALLER -\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::m::S::go -> crate::m::helper"
+  ]
+}

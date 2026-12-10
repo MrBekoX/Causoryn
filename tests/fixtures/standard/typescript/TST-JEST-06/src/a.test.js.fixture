@@ -1,0 +1,16 @@
+describe("math", () => {
+  it.each([[1, 2], [3, 4]])("adds %i and %i", (a, b) => {
+    expect(a + b).toBeGreaterThan(0);
+  });
+  test.each`
+    a    | b
+    ${1} | ${2}
+  `("template $a $b", ({ a, b }) => {
+    expect(a + b).toBeGreaterThan(0);
+  });
+});
+describe.each([["x"], ["y"]])("group %s", (name) => {
+  it("runs", () => {
+    expect(name).toBeTruthy();
+  });
+});

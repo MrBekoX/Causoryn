@@ -1,0 +1,21 @@
+{
+  "rule": "A `where Self: A` clause on a trait is a supertrait bound too.",
+  "source": "https://doc.rust-lang.org/reference/items/traits.html#supertraits (rules items.traits.supertraits.decl, items.traits.supertraits.subtrait: `trait B: A` makes A a supertrait of B)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "INHERITS crate::B -> crate::A"
+  ],
+  "allowVerified": []
+}

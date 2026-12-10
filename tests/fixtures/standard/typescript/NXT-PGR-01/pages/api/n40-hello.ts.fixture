@@ -1,0 +1,3 @@
+export default function handler(req: unknown, res: { status(c: number): { send(b: string): void } }) {
+  res.status(200).send("row:handler");
+}

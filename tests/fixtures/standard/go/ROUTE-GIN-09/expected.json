@@ -1,0 +1,22 @@
+{
+ "rule": "With middleware passed before the handler, the registered handler of the route (RouteInfo.Handler) is the LAST function of the chain.",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go (*RouterGroup).handle (group.combineHandlers) and gin.go iterate(): handlerFunc := root.handlers.Last()",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\nROUTE GET /admin handler=app.adminPanel\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/admin",
+    "app.adminPanel"
+   ]
+  ]
+ }
+}

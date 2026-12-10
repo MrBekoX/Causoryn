@@ -1,0 +1,44 @@
+{
+  "rule": "A class declared inside a function is a different class from a top-level class of the same name; `new Local()` and its methods bind to the local class.",
+  "source": "ECMA-262 15.7 ClassDeclaration (block scoped, 9.1 Environment Records); TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (Classes)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "NEW  src/a.ts:4 Widget -> src/a.ts:make.Widget@3  [sig:-] scope=fn",
+      "CALL src/a.ts:5 w.render -> src/a.ts:make.Widget.render@3  [sig:src/a.ts:make.Widget.render@3] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:4",
+        "callee": "Widget",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "make.Widget",
+            "line": 3
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:5",
+        "callee": "w.render",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "make.Widget.render",
+            "line": 3
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -37,9 +37,10 @@ import (
 
 // pkgDirInfo — the parsed files of one directory, as import targets.
 type pkgDirInfo struct {
-	hasFiles    bool       // any parsed file (test files included)
-	importable  []*fileCtx // non-test files of importable packages, sorted by path
-	packageName map[string]bool
+	hasFiles    bool            // any parsed file (test files included)
+	importable  []*fileCtx      // non-test files of importable packages, sorted by path
+	packageName map[string]bool // package names of the files that every configuration compiles
+	gatedNames  []string        // package names of the files that depend on the build configuration
 }
 
 type importIndex struct {
@@ -56,6 +57,7 @@ type importIndex struct {
 type importKey struct {
 	path     string
 	governed bool
+	fromRoot string // the go.mod root that governs the importing file (its replace directives apply)
 }
 
 func isImportableFile(f *fileCtx) bool {
@@ -77,10 +79,20 @@ func newImportIndex(files []*fileCtx) *importIndex {
 		info.hasFiles = true
 		if isImportableFile(f) {
 			info.importable = append(info.importable, f)
-			info.packageName[f.pkgName] = true
+			if f.gated == "" {
+				info.packageName[f.pkgName] = true
+			} else {
+				info.gatedNames = append(info.gatedNames, f.pkgName)
+			}
 		}
 	}
 	for dir, info := range idx.dirs {
+		// Without a file that every configuration compiles, the gated files decide the names.
+		if len(info.packageName) == 0 {
+			for _, name := range info.gatedNames {
+				info.packageName[name] = true
+			}
+		}
 		sort.Slice(info.importable, func(i, j int) bool {
 			return info.importable[i].relativePath < info.importable[j].relativePath
 		})
@@ -197,24 +209,28 @@ func (idx *importIndex) dirOutcome(importPath, dir string, allowVerified bool, h
 	return out
 }
 
-func (idx *importIndex) classify(actx *analysisContext, governed bool, importPath string) importOutcome {
-	key := importKey{path: importPath, governed: governed}
+func (idx *importIndex) classify(actx *analysisContext, governed bool, fromDir, importPath string) importOutcome {
+	fromRoot := ""
+	if main := governingRoot(actx.modRoots, fromDir); main != nil {
+		fromRoot = main.rootDir
+	}
+	key := importKey{path: importPath, governed: governed, fromRoot: fromRoot}
 	if out, ok := idx.outcomes[key]; ok {
 		return out
 	}
-	out := idx.decide(actx, governed, importPath)
+	out := idx.decide(actx, governed, fromDir, importPath)
 	idx.outcomes[key] = out
 	return out
 }
 
-func (idx *importIndex) decide(actx *analysisContext, governed bool, importPath string) importOutcome {
+func (idx *importIndex) decide(actx *analysisContext, governed bool, fromDir, importPath string) importOutcome {
 	if importPath == "." || importPath == ".." || strings.HasPrefix(importPath, "./") || strings.HasPrefix(importPath, "../") {
 		return unresolvedOutcome(importPath, "is a relative import path, which Go modules do not accept")
 	}
 	if !isCanonicalImportPath(importPath) {
 		return unresolvedOutcome(importPath, "is not a canonical import path (empty, '.' or '..' element, or a leading or trailing '/')")
 	}
-	if modDir, matched := resolveImportDirByGoMod(actx.modRoots, importPath); matched {
+	if modDir, matched := resolveImportDir(actx.modRoots, fromDir, importPath); matched {
 		return idx.dirOutcome(importPath, modDir, true, "through go.mod")
 	}
 	if governed {
@@ -266,7 +282,7 @@ func emitImportSpec(
 		return
 	}
 	seen[key] = struct{}{}
-	out := idx.classify(actx, governed, importPath)
+	out := idx.classify(actx, governed, f.dir, importPath)
 	evidence := []Evidence{{
 		Kind:            EvidenceKindAstSpan,
 		Span:            span,
@@ -289,13 +305,29 @@ func emitImportSpec(
 		return
 	}
 	for _, target := range out.targets {
+		resolution, ambiguity, ev, keys := out.resolution, out.ambiguity, evidence, evKeys
+		if resolution == ResolutionVerified && !gateCovers(f, target) {
+			// A file that depends on the build configuration is not proven to be
+			// part of the package (or to import it) in every configuration.
+			resolution = ResolutionHeuristic
+			reason := fmt.Sprintf("the imported file '%s' depends on the build constraint %s that the importing file '%s' does not carry; the build context is not known (heuristic).", boundName(target.relativePath), gateWhy(f, target), boundName(f.relativePath))
+			ambiguity = &Ambiguity{Candidates: []string{boundName(target.relativePath)}, Reason: reason}
+			ev = []Evidence{{
+				Kind:            EvidenceKindAstSpan,
+				Span:            span,
+				AnalyzerID:      AnalyzerID,
+				AnalyzerVersion: AnalyzerVersion,
+				Rationale:       fmt.Sprintf("IMPORTS: '%s' resolves to directory '%s' of the analysis set, but %s", boundName(importPath), boundName(target.dir), reason),
+			}}
+			keys = []string{evidenceKey(ev[0])}
+		}
 		gb.addEdgeKeyed(Edge{
 			Kind:       EdgeImports,
 			From:       from,
 			To:         gb.fileRef(target),
-			Resolution: out.resolution,
-			Evidence:   evidence,
-			Ambiguity:  out.ambiguity,
-		}, evKeys)
+			Resolution: resolution,
+			Evidence:   ev,
+			Ambiguity:  ambiguity,
+		}, keys)
 	}
 }

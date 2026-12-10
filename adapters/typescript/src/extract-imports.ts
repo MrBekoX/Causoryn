@@ -41,9 +41,9 @@ export function classifyModuleSpecifier(
   return { status: "external", builtin: false };
 }
 
-/** ESM import/export-from ve statik CommonJS `require("...")` specifier'larını toplar. */
-export function collectModuleSpecifiers(sourceFile: ts.SourceFile): Array<{ node: ts.StringLiteralLike; text: string }> {
-  const specifiers: Array<{ node: ts.StringLiteralLike; text: string }> = [];
+/** The specifiers of ESM `import`/`export ... from`, `import x = require("...")`, `import("...")` with a string literal and static CommonJS `require("...")`. */
+export function collectModuleSpecifiers(sourceFile: ts.SourceFile): Array<{ node: ts.StringLiteralLike; text: string; dynamic?: true }> {
+  const specifiers: Array<{ node: ts.StringLiteralLike; text: string; dynamic?: true }> = [];
   const pending: ts.Node[] = [sourceFile]; // explicit-stack pre-order walk (see pushChildrenInReverse)
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
@@ -52,6 +52,12 @@ export function collectModuleSpecifiers(sourceFile: ts.SourceFile): Array<{ node
       }
       continue;
     }
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && ts.isStringLiteralLike(node.moduleReference.expression)) {
+      specifiers.push({ node: node.moduleReference.expression, text: node.moduleReference.expression.text });
+      continue;
+    }
+    const dynamicArg = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? node.arguments[0] : undefined;
+    if (dynamicArg !== undefined && ts.isStringLiteralLike(dynamicArg)) specifiers.push({ node: dynamicArg, text: dynamicArg.text, dynamic: true });
     const reqArg = isStaticRequireCall(node);
     if (reqArg !== undefined) specifiers.push({ node: reqArg, text: reqArg.text });
     pushChildrenInReverse(pending, node);
@@ -114,6 +120,8 @@ export function extractImports(
     }
 
     if (record.status === "external") {
+      // A Node.js builtin loaded through `import("node:x")` is a run-time load of the runtime itself, not a dependency edge: only the static forms carry the builtin rule.
+      if (record.builtin && specifier.dynamic === true) continue;
       const externalNode = assembler.ensureNode({
         kind: "UnknownExternal",
         qualifiedName: specifier.text,

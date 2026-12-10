@@ -1,0 +1,29 @@
+{
+  "rule": "An instance method wins over an extension method of the same name; the extension is used only when no instance method applies.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.3 Extension method invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12893-extension-method-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:14 site=creation caller=M:Ext2.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Ext2.Box|class|src",
+        "CALL Program.cs:15 site=invocation caller=M:Ext2.Program::Main|Ordinary|src|class local=- callee=M:Ext2.Box::Show|Ordinary|src|class",
+        "CALL Program.cs:15 site=invocation caller=M:Ext2.Program::Main|Ordinary|src|class local=- callee=M:Ext2.BoxExtensions::Show|Ordinary|src|class",
+        "CALL Program.cs:15 site=invocation caller=M:Ext2.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "RUNTIME instanceext-string"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Ext2.Program.Main -> Class:Ext2.Box",
+        "Method:Ext2.Program.Main -> Method:Ext2.Box.Show",
+        "Method:Ext2.Program.Main -> Method:Ext2.BoxExtensions.Show",
+        "Method:Ext2.Program.Main -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  }
+}

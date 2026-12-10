@@ -1,0 +1,26 @@
+{
+  "rule": "A `use tokio::test;` import makes the bare attribute `#[test]` the tokio one; the test is still listed.",
+  "source": "tokio-macros (tokio 1.54.1, crates.io): src/entry.rs (`#[tokio::test]` expands to a `#[test]` fn that builds a runtime); libtest harness collects the generated `#[test]`",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [
+      "tokio 1.54.1",
+      "rstest 0.29.1",
+      "async-std 1.13.2",
+      "actix-web 4.22.0",
+      "test-case 3.4.1",
+      "proptest 1.12.0"
+    ],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::imported: test\n\n1 test, 0 benchmarks\n   Doc-tests r_t_test_29\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::imported"
+  ]
+}

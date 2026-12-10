@@ -1,0 +1,20 @@
+{
+  "kind": "routes",
+  "rule": "`@app.get/post/put/patch/delete/head/options/trace(path)` register the function under that single method and path.",
+  "source": "fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount | FastAPI docs 'Bigger Applications - Multiple Files' (https://fastapi.tiangolo.com/tutorial/bigger-applications/)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE DELETE /items/{item_id} -> main.delete_item",
+      "ROUTE GET /items -> main.list_items",
+      "ROUTE HEAD /ping -> main.ping_head",
+      "ROUTE OPTIONS /ping -> main.ping_options",
+      "ROUTE PATCH /items/{item_id} -> main.patch_item",
+      "ROUTE POST /items -> main.create_item",
+      "ROUTE PUT /items/{item_id} -> main.replace_item",
+      "ROUTE TRACE /ping -> main.ping_trace"
+    ]
+  },
+  "model": "positive"
+}

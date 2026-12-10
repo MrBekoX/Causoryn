@@ -1,0 +1,69 @@
+{
+  "rule": "A call `this.handler()` where handler was assigned in the constructor from a constructor argument runs the passed function.",
+  "source": "Node.js v24.23.0 executing the example (V8 stack of every function entry gives the caller site); ECMA-262 15.7 Class Definitions; 13.3.7 super/this calls",
+  "realistic": true,
+  "oracle": {
+    "command": "node main.js, with the V8 stack of every function entry giving the call site and the called function",
+    "facts": [
+      "# oracle: node v24.23.0 executing main.js; exit=0",
+      "RUN main.js:3 -> main.js:work@5",
+      "RUN main.js:7 -> main.js:Task.run@3",
+      "RUN main.js:7 -> main.js:Task@1",
+      "RUN main.js:9 -> main.js:main@6 scope=top"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "calls-runtime",
+    "sites": [
+      {
+        "key": "main.js:3",
+        "callee": "(runtime)",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "main.js",
+            "qname": "work",
+            "line": 5
+          }
+        ]
+      },
+      {
+        "key": "main.js:7",
+        "callee": "(runtime)",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "main.js",
+            "qname": "Task.run",
+            "line": 3
+          }
+        ]
+      },
+      {
+        "key": "main.js:7",
+        "callee": "(runtime)",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "main.js",
+            "qname": "Task",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "key": "main.js:9",
+        "callee": "(runtime)",
+        "scope": "top",
+        "alts": [
+          {
+            "path": "main.js",
+            "qname": "main",
+            "line": 6
+          }
+        ]
+      }
+    ]
+  }
+}

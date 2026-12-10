@@ -1,0 +1,21 @@
+{
+  "rule": "Two crate roots (src/main.rs and src/bin/tool.rs) each have their own `helper`; a bare call binds within its own crate.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rules names.scopes.items.module, names.scopes.items.nested-modules)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet --bin r_c_bare_14",
+      "cargo run --quiet --bin tool"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet --bin r_c_bare_14\nCALLER crate::probe@src/main.rs\nBIND crate::helper@src/main.rs\n[exit 0]\n$ cargo run --quiet --bin tool\nCALLER crate::bin::tool::probe@src/bin/tool.rs\nBIND crate::bin::tool::helper@src/bin/tool.rs\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe@src/main.rs -> crate::helper@src/main.rs",
+    "CALL crate::bin::tool::probe@src/bin/tool.rs -> crate::bin::tool::helper@src/bin/tool.rs"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "rule": "A call to a static method through the type name, from an instance and from a static method of another class.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.2 Method invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12892-method-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL B.cs:5 site=invocation caller=M:Two.Stamp::Make|Ordinary|src|class local=- callee=M:Two.Clock::Now|Ordinary|src|class",
+        "CALL B.cs:6 site=creation caller=M:Two.Stamp::Make2|Ordinary|src|class local=- callee=CTOR:T:Two.Stamp|class|src",
+        "CALL B.cs:6 site=invocation caller=M:Two.Stamp::Make2|Ordinary|src|class local=- callee=M:Two.Clock::Now|Ordinary|src|class",
+        "CALL B.cs:6 site=invocation caller=M:Two.Stamp::Make2|Ordinary|src|class local=- callee=M:Two.Stamp::Make|Ordinary|src|class",
+        "NEEDS B.cs A.cs",
+        "REF B.cs A.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Two.Stamp.Make -> Method:Two.Clock.Now",
+        "Method:Two.Stamp.Make2 -> Class:Two.Stamp",
+        "Method:Two.Stamp.Make2 -> Method:Two.Clock.Now",
+        "Method:Two.Stamp.Make2 -> Method:Two.Stamp.Make"
+      ]
+    }
+  }
+}

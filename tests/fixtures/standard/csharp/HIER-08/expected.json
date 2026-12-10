@@ -1,0 +1,26 @@
+{
+  "rule": "A base type reached through a using alias or a namespace in another file is the same type.",
+  "source": "ECMA-334 7th ed. §14.5.2 Using alias directives: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/namespaces.md#1452-using-alias-directives",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE User.cs derived=T:App.User|class|src relation=base target=T:Core.Model.Entity|class|src explicit=true",
+        "BASE User.cs derived=T:App.User|class|src relation=interface target=T:Core.Model.IAudited|interface|src explicit=true",
+        "NEEDS User.cs Base.cs",
+        "REF User.cs Base.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Class:App.User -> Interface:Core.Model.IAudited",
+        "INHERITS Class:App.User -> Class:Core.Model.Entity"
+      ]
+    }
+  }
+}

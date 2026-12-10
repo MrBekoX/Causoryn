@@ -63,8 +63,12 @@ jobs:
           cache: false
 
       - name: Setup Rust
-        # Pinned dtolnay/rust-toolchain (stable branch commit; no upstream semver tag)
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        # Pinned dtolnay/rust-toolchain master commit (no upstream semver tag). The
+        # upstream stable branch is regenerated on every release, so its commits drop
+        # out of the repository's history; master is not rewritten.
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
 
       - name: Verify release tag, main ancestry, and package version (fail-closed)
         env:

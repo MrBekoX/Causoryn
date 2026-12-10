@@ -1,0 +1,20 @@
+{
+  "rule": "A path call `a::f()` binds to `f` of module `a` as resolved from the current module.",
+  "source": "https://doc.rust-lang.org/reference/paths.html#path-qualifiers (rules paths.qualifiers.mod-self, paths.qualifiers.super, paths.qualifiers.crate) and paths.html#paths-in-expressions",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::b::probe\nBIND crate::b::a::f\nCALLER -\nBIND crate::a::f\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::b::probe -> crate::b::a::f"
+  ],
+  "allowVerified": []
+}

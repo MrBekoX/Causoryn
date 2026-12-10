@@ -1,0 +1,17 @@
+{
+  "kind": "routes",
+  "rule": "`methods=[\"GET\", \"POST\"]` registers exactly those methods (plus the automatic HEAD/OPTIONS); the case of the method names does not matter.",
+  "source": "Flask docs API: Flask.route / Flask.add_url_rule / Flask.get ... (https://flask.palletsprojects.com/en/stable/api/#flask.Flask.route); flask 3.1.3 source: flask/sansio/app.py App.add_url_rule (methods default ('GET',), provide_automatic_options)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /form -> main.form",
+      "ROUTE POST /form -> main.form",
+      "ROUTE POST /lower -> main.lower",
+      "ROUTE-AUTO HEAD /form -> main.form",
+      "ROUTE-AUTO OPTIONS /form -> main.form",
+      "ROUTE-AUTO OPTIONS /lower -> main.lower"
+    ]
+  },
+  "model": "positive"
+}

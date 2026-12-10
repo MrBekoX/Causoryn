@@ -1,0 +1,25 @@
+{
+  "rule": "Preprocessor-excluded controllers: an action in a branch of #if that the project's target-framework symbols exclude is not compiled.",
+  "source": "ECMA-334 7th ed. §6.5.4 Conditional compilation directives; NET10_0_OR_GREATER is defined by the SDK for net10.0",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Pp/modern verbs=GET handler=Shop.Controllers.PpController::Modern declaring=Shop.Controllers.PpController controller=Shop.Controllers.PpController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Pp/legacy verbs=GET handler=Shop.Controllers.PpController::Legacy declaring=Shop.Controllers.PpController controller=Shop.Controllers.PpController"
+      ]
+    }
+  },
+  "model": "outside",
+  "variants": {
+    "web": {
+      "model": "outside",
+      "routes": [
+        "GET /api/Pp/modern -> Method:Shop.Controllers.PpController.Modern"
+      ]
+    }
+  }
+}

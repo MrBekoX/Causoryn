@@ -1,0 +1,4 @@
+export interface Repo { save(x: number): void; }
+export function persist<T extends Repo>(r: T): void {
+  r.save(1);
+}

@@ -149,12 +149,21 @@ describe("a TypeScript registration without a framework linker does not prove it
     expect(edge.rationale).toContain("handler is not proven by the adapter");
   });
 
-  it("the adapter really emits no framework marker for either (what the rule relies on)", async () => {
+  it("the adapter keeps both as unproven sites on their File nodes, with no Endpoint node (what the rule relies on)", async () => {
     const snapshot = await indexFiles();
-    const endpoints = new Map(snapshot.nodes.filter((node) => node.kind === "Endpoint").map((node) => [node.qualifiedName, node]));
-    expect(endpoints.get("GET /api/orders")?.attributes?.["framework"]).toBeUndefined();
-    expect(endpoints.get("GET /api/items")?.attributes?.["framework"]).toBeUndefined();
-    expect(endpoints.get("GET /api/orders")?.language).toBe("typescript");
+    const endpoints = snapshot.nodes.filter((node) => node.kind === "Endpoint").map((node) => node.qualifiedName);
+    expect(endpoints).not.toContain("GET /api/orders");
+    expect(endpoints).not.toContain("GET /api/items");
+    const sitesOf = (relativePath: string): Array<Record<string, unknown>> => {
+      const file = snapshot.nodes.find((node) => node.kind === "File" && node.qualifiedName === relativePath);
+      return (file?.attributes["unprovenRoutes"] ?? []) as Array<Record<string, unknown>>;
+    };
+    expect(sitesOf("src/client.ts")).toMatchObject([
+      { method: "GET", path: "/api/orders", handler: { kind: "Function", qualifiedName: "renderOrders", relativePath: "src/client.ts" } },
+    ]);
+    expect(sitesOf("src/api.ts")).toMatchObject([
+      { method: "GET", path: "/api/items", handler: { kind: "Function", qualifiedName: "itemsHandler", relativePath: "src/api.ts" } },
+    ]);
   });
 });
 

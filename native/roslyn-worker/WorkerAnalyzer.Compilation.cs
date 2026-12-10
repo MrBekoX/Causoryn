@@ -17,6 +17,28 @@ public static partial class WorkerAnalyzer
 
     private static readonly CSharpParseOptions ParseOptions = new(languageVersion: LanguageVersion.Latest);
 
+    /** Parse options of the project that owns `relativePath` (its preprocessor symbols); the default options for a loose file. */
+    private static CSharpParseOptions ParseOptionsOf(
+        string relativePath,
+        IReadOnlyDictionary<string, ProjectSpec> projectByDirectory,
+        Dictionary<string, CSharpParseOptions> cache)
+    {
+        var owner = ProjectModel.OwningProject(relativePath, projectByDirectory);
+        if (owner is null)
+        {
+            return ParseOptions;
+        }
+
+        if (!cache.TryGetValue(owner, out var options))
+        {
+            var spec = projectByDirectory.Values.First(p => p.Path == owner);
+            options = spec.PreprocessorSymbols.Count == 0 ? ParseOptions : ParseOptions.WithPreprocessorSymbols(spec.PreprocessorSymbols);
+            cache[owner] = options;
+        }
+
+        return options;
+    }
+
     private sealed record CompilationSet(
         string? ProjectPath,
         CSharpCompilation Compilation,

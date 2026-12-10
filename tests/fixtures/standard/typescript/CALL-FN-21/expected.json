@@ -1,0 +1,31 @@
+{
+  "rule": "A call of an ambient `declare function` from a .d.ts file of the project binds to that declaration.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/declaration-files/introduction.html (Declaration files)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:2 legacy -> src/legacy.d.ts:legacy@1  [sig:src/legacy.d.ts:legacy@1] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:2",
+        "callee": "legacy",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/legacy.d.ts",
+            "qname": "legacy",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

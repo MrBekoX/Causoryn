@@ -1,0 +1,19 @@
+{
+  "rule": "A multi-file binary src/bin/tool/main.rs: `mod helper;` loads src/bin/tool/helper.rs.",
+  "source": "https://doc.rust-lang.org/reference/items/modules.html#module-source-filenames (rules items.mod.outlined.search, items.mod.outlined.search-mod)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet --bin tool"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet --bin tool\nIMPORT src/bin/tool/main.rs -> src/bin/tool/helper.rs\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "imports"
+  ],
+  "facts": [
+    "IMPORT src/bin/tool/main.rs -> src/bin/tool/helper.rs"
+  ]
+}

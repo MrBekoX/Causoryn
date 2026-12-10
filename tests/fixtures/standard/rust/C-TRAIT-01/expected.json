@@ -1,0 +1,20 @@
+{
+  "rule": "`<S as Tr>::m(&s)` and `Tr::m(&s)` bind to the trait impl's method for S.",
+  "source": "https://doc.rust-lang.org/reference/paths.html#qualified-paths (rule paths.qualified.intro)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::S::m\nCALLER -\nBIND crate::T::m\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::S::m"
+  ],
+  "allowVerified": []
+}

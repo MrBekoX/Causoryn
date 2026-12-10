@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "A route on a function wrapped by another decorator below it (`@functools.wraps`): FastAPI registers the object returned by the inner decorator, which keeps the function's qualified name.",
+  "source": "fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /audited -> main.audited_route"
+    ]
+  },
+  "model": "positive"
+}

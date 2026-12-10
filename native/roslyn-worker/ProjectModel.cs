@@ -10,7 +10,11 @@ internal sealed record ProjectSpec(
     string Directory,
     string AssemblyName,
     IReadOnlyList<GlobalUsingSpec> GlobalUsings,
-    IReadOnlyList<string> ProjectReferences);
+    IReadOnlyList<string> ProjectReferences,
+    IReadOnlyList<string> PreprocessorSymbols,
+    IReadOnlySet<string> ExcludedSources,
+    bool CompileItemsUncertain,
+    IReadOnlySet<string> CompileUncertainSources);
 
 /** One generated `global using` directive. */
 internal sealed record GlobalUsingSpec(string Name, string? Alias, bool IsStatic);
@@ -111,7 +115,11 @@ internal static class ProjectModel
                 directory,
                 project.AssemblyName ?? string.Empty,
                 ValidateGlobalUsings(project.GlobalUsings, path, warnings),
-                ValidateProjectReferences(project.ProjectReferences, path)));
+                ValidateProjectReferences(project.ProjectReferences, path),
+                ValidatePreprocessorSymbols(project.PreprocessorSymbols, path, warnings),
+                ValidateExcludedSources(project.ExcludedSources, path, directory),
+                project.CompileItemsUncertain == true,
+                ValidateExcludedSources(project.CompileUncertainSources, path, directory)));
         }
 
         specs.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
@@ -249,6 +257,77 @@ internal static class ProjectModel
         }
 
         return builder.ToString();
+    }
+
+    /** The excluded sources of one project: bounded like the file list, `/`-separated, inside the project directory. */
+    private static IReadOnlySet<string> ValidateExcludedSources(List<string>? sources, string projectPath, string directory)
+    {
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        if (sources is null)
+        {
+            return result;
+        }
+
+        if (sources.Count > ProtocolConstants.MaxFileCount)
+        {
+            throw new ProtocolException(
+                ProtocolErrorCodes.LimitExceeded,
+                $"excluded source limit exceeded for project {projectPath}: {sources.Count.ToString(CultureInfo.InvariantCulture)} > {ProtocolConstants.MaxFileCount.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        var prefix = directory.Length == 0 ? string.Empty : directory + "/";
+        foreach (var source in sources)
+        {
+            var normalized = source?.Replace('\\', '/');
+            if (!string.IsNullOrEmpty(normalized) && normalized.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                result.Add(normalized);
+            }
+        }
+
+        return result;
+    }
+
+    /**
+     * Validates the conditional compilation symbols of one project: the list is
+     * bounded (more than MaxPreprocessorSymbolsPerProject rejects the request, like
+     * the other per-project lists), an entry that is not a plain C# identifier is
+     * dropped with a warning (it can never be a symbol the compiler accepts), and
+     * the result is sorted and distinct so the parse options are deterministic.
+     */
+    private static IReadOnlyList<string> ValidatePreprocessorSymbols(List<string>? symbols, string projectPath, List<string> warnings)
+    {
+        if (symbols is null || symbols.Count == 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        if (symbols.Count > ProtocolConstants.MaxPreprocessorSymbolsPerProject)
+        {
+            throw new ProtocolException(
+                ProtocolErrorCodes.LimitExceeded,
+                $"preprocessor symbol limit exceeded for project {projectPath}: {symbols.Count.ToString(CultureInfo.InvariantCulture)} > {ProtocolConstants.MaxPreprocessorSymbolsPerProject.ToString(CultureInfo.InvariantCulture)}");
+        }
+
+        var kept = new SortedSet<string>(StringComparer.Ordinal);
+        var skipped = 0;
+        foreach (var symbol in symbols)
+        {
+            if (symbol is null || symbol.Length > 256 || symbol.StartsWith('@') || !IdentifierPattern.IsMatch(symbol))
+            {
+                skipped += 1;
+                continue;
+            }
+
+            kept.Add(symbol);
+        }
+
+        if (skipped > 0)
+        {
+            warnings.Add($"{skipped.ToString(CultureInfo.InvariantCulture)} preprocessor symbol(s) of project '{projectPath}' are not C# identifiers and were skipped");
+        }
+
+        return kept.ToList();
     }
 
     /**

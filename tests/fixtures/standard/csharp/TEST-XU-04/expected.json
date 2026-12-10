@@ -1,0 +1,37 @@
+{
+  "rule": "Test classes must be public: an internal class and a nested internal class are not discovered; a public nested class is.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs ; xunit/xunit tag v3-4.0.4 src/xunit.v3.core/Framework/Reflection/XunitTestFrameworkDiscoverer_reflection.cs (GetExportedTypes) and FactDiscoverer_reflection.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.OuterTests InOuter Calc.Tests.OuterTests.InOuter Passed",
+        "TRX Calc.Tests.OuterTests+PublicNested InPublicNested Calc.Tests.OuterTests+PublicNested.InPublicNested Passed",
+        "listed: Calc.Tests.OuterTests.InOuter",
+        "listed: Calc.Tests.OuterTests+PublicNested.InPublicNested"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.OuterTests InOuter Calc.Tests.OuterTests.InOuter Passed",
+        "TRX Calc.Tests.OuterTests+PublicNested InPublicNested Calc.Tests.OuterTests+PublicNested.InPublicNested Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.OuterTests.InOuter",
+        "Calc.Tests.OuterTests.PublicNested.InPublicNested"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.OuterTests.InOuter",
+        "Calc.Tests.OuterTests.PublicNested.InPublicNested"
+      ]
+    }
+  }
+}

@@ -1,0 +1,5 @@
+const kind = "unit";
+describe("suite", () => {
+  it(`runs the ${kind} case`, () => {});
+  it("runs " + kind + " case 2", () => {});
+});

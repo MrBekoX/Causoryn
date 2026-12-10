@@ -1,0 +1,50 @@
+{
+  "rule": "A class implementing several interfaces has one IMPLEMENTS edge per interface.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (implements Clauses)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:3 File IMPLEMENTS Reader -> src/a.ts:Reader@1",
+      "HERIT src/a.ts:3 File IMPLEMENTS Writer -> src/a.ts:Writer@2"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 3,
+        "owner": "File",
+        "kw": "IMPLEMENTS",
+        "expr": "Reader",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Reader",
+            "line": 1
+          }
+        ],
+        "base": ""
+      },
+      {
+        "path": "src/a.ts",
+        "line": 3,
+        "owner": "File",
+        "kw": "IMPLEMENTS",
+        "expr": "Writer",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Writer",
+            "line": 2
+          }
+        ],
+        "base": ""
+      }
+    ]
+  }
+}

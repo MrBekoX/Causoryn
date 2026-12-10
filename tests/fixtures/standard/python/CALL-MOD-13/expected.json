@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "`if TYPE_CHECKING: def f(...) -> T: ...` / `else: def f(...)`: at runtime the else branch defines f.",
+  "source": "Python 3.13 Library Reference typing.TYPE_CHECKING (https://docs.python.org/3.13/library/typing.html#typing.TYPE_CHECKING) | Python 3.13 Language Reference 8.1 The if statement (https://docs.python.org/3.13/reference/compound_stmts.html#the-if-statement) | Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.work",
+      "CALL main.work -> main.helper",
+      "RAN main.drive",
+      "RAN main.helper",
+      "RAN main.work",
+      "REACH main.drive -> main.helper"
+    ]
+  },
+  "model": "outside"
+}

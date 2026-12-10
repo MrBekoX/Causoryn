@@ -1,0 +1,20 @@
+{
+  "rule": "A type alias as impl self type: `type A = S; impl A { fn go(&self) { helper() } }` binds to the module function.",
+  "source": "https://doc.rust-lang.org/reference/items/type-aliases.html (rule items.type.intro: an alias is another name for the type) and items/implementations.html#inherent-implementations (rule items.impl.inherent.implementing-type)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::A::go\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::A::go -> crate::helper"
+  ],
+  "allowVerified": []
+}

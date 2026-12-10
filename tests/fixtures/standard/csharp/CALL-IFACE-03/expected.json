@@ -1,0 +1,37 @@
+{
+  "rule": "Two interfaces with the same member name, both implemented explicitly: each interface-typed call binds to its own interface member.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §18.6.2 Explicit interface member implementations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/interfaces.md#1862-explicit-interface-member-implementations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Dup2.Device|class|src relation=interface target=T:Dup2.IReader|interface|src explicit=true",
+        "BASE Program.cs derived=T:Dup2.Device|class|src relation=interface target=T:Dup2.IScanner|interface|src explicit=true",
+        "CALL Program.cs:17 site=creation caller=M:Dup2.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Dup2.Device|class|src",
+        "CALL Program.cs:18 site=creation caller=M:Dup2.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Dup2.Device|class|src",
+        "CALL Program.cs:19 site=invocation caller=M:Dup2.Program::Main|Ordinary|src|class local=- callee=M:Dup2.IReader::Read|Ordinary|src|interface",
+        "CALL Program.cs:19 site=invocation caller=M:Dup2.Program::Main|Ordinary|src|class local=- callee=M:Dup2.IScanner::Read|Ordinary|src|interface",
+        "CALL Program.cs:19 site=invocation caller=M:Dup2.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:8 site=invocation caller=M:Dup2.Device::Dup2.IReader.Read|ExplicitInterfaceImplementation|src|class local=- callee=M:Dup2.Device::Helper|Ordinary|src|class",
+        "CALL Program.cs:9 site=invocation caller=M:Dup2.Device::Dup2.IScanner.Read|ExplicitInterfaceImplementation|src|class local=- callee=M:Dup2.Device::Other|Ordinary|src|class",
+        "RUNTIME readerscanner"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Dup2.Device.Read -> Method:Dup2.Device.Helper",
+        "Method:Dup2.Device.Read -> Method:Dup2.Device.Other",
+        "Method:Dup2.Program.Main -> Class:Dup2.Device",
+        "Method:Dup2.Program.Main -> Method:Dup2.IReader.Read",
+        "Method:Dup2.Program.Main -> Method:Dup2.IScanner.Read",
+        "Method:Dup2.Program.Main -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  },
+  "notes": "The two explicit bodies call different helpers; both bodies are one analyzer node Device.Read."
+}

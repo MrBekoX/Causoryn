@@ -1,0 +1,28 @@
+{
+ "rule": "Tests in a `package main` directory are run.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/testing/testing.go: package doc: 'func TestXxx(*testing.T) where Xxx does not start with a lowercase letter'; tests live in files whose name ends in _test.go; examples/benchmarks/fuzz targets are described in the same doc",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/cmd/app\tcmd/app\tmain\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestAdd\nok  \texample.com/row/cmd/app\t0.005s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN cmd/app TestAdd pass\nLIST cmd/app TestAdd\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL cmd/app/main_test.go:5 main.TestAdd -> func cmd/app/main.go::main.add\nFILE cmd/app/main.go pkg=main compiled\nFILE cmd/app/main_test.go pkg=main compiled\nIMPORT cmd/app/main_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "cmd/app/main_test.go::main.TestAdd|cmd/app/main.go::main.add|5"
+  ],
+  "listed": [
+   "cmd/app|TestAdd"
+  ],
+  "required": [
+   "cmd/app|TestAdd"
+  ],
+  "subtests": []
+ }
+}

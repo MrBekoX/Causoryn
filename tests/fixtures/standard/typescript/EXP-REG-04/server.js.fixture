@@ -1,0 +1,7 @@
+const express = require("express");
+const app = express();
+const ctrl = {
+  list(req, res) { res.send("list"); },
+};
+app.get("/things", ctrl.list);
+module.exports = app;

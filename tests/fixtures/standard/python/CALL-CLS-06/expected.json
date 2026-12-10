@@ -1,0 +1,16 @@
+{
+  "kind": "calls",
+  "rule": "`Outer.Inner.m()`: the class attribute chain resolves to the nested class's function.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.run -> main.Outer.Inner.make",
+      "CLASS main.Outer noinit",
+      "CLASS main.Outer.Inner noinit",
+      "RAN main.Outer.Inner.make",
+      "RAN main.run"
+    ]
+  },
+  "model": "outside"
+}

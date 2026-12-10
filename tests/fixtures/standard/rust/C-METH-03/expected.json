@@ -1,0 +1,20 @@
+{
+  "rule": "Two types with the same method name: `x.m()` binds by receiver type.",
+  "source": "https://doc.rust-lang.org/reference/expressions/method-call-expr.html (rule expr.method.candidate-search)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::A::m\nCALLER -\nBIND crate::B::m\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::A::m"
+  ],
+  "allowVerified": []
+}

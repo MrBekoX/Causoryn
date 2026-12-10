@@ -1,0 +1,41 @@
+{
+  "rule": "Express route paths are case-insensitive by default: '/Users' answers /users.",
+  "source": "Express 5.3.0 lib/application.js (app.METHOD / app.route / app.use) and router 2.x lib/index.js (Router.route, Router.use, handle) - source of the pinned version; docs https://expressjs.com/en/5x/api.html Router option caseSensitive default false (router 2.x lib/index.js)",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "ROUTE GET \"/Users\" stack=[getUsers]",
+      "GET /users -> 200 chain=[server.js:3]",
+      "GET /Users -> 200 chain=[server.js:3]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-express",
+    "served": [
+      "GET /Users"
+    ],
+    "versions": [
+      {
+        "label": "express v5",
+        "probes": {
+          "GET /users": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "GET /Users": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,3 @@
+export interface A { a: number }
+export interface B { b: number }
+export interface C extends A, B { c: number }

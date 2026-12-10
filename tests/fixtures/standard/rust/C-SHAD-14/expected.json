@@ -1,0 +1,20 @@
+{
+  "rule": "A block-level `fn` is in scope in the whole block, also BEFORE its declaration: a call placed above the nested `fn helper` binds to it, not to the module function.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rule names.scopes.items.statement: an item declared as a statement is scoped to its block)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::probe::helper\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::probe::helper"
+  ],
+  "allowVerified": []
+}

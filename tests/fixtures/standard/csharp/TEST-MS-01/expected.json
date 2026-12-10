@@ -1,0 +1,65 @@
+{
+  "rule": "[TestMethod], [DataTestMethod]+[DataRow] and [DynamicData] methods of a [TestClass] are tests; [Ignore]d tests are listed.",
+  "source": "microsoft/testfx tags v3.11.1 and v4.5.3 src/Adapter/MSTestAdapter.PlatformServices/Discovery/AssemblyEnumerator.cs, TypeEnumerator.cs, TypeValidator.cs ; https://learn.microsoft.com/dotnet/core/testing/unit-testing-mstest-writing-tests-attributes",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; mstest3: MSTest 3.11.1 | mstest4: MSTest 4.5.3; Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "mstest3": [
+        "TRX Calc.Tests.CalcTests Adds Adds Passed",
+        "TRX Calc.Tests.CalcTests Dynamic Dynamic (1) Passed",
+        "TRX Calc.Tests.CalcTests Dynamic Dynamic (2) Passed",
+        "TRX Calc.Tests.CalcTests Ignored Ignored NotExecuted",
+        "TRX Calc.Tests.CalcTests OldStyle OldStyle (1) Passed",
+        "TRX Calc.Tests.CalcTests Sums Sums (1,2) Passed",
+        "TRX Calc.Tests.CalcTests Sums Sums (3,4) Passed",
+        "listed: Adds",
+        "listed: Sums (1,2)",
+        "listed: Sums (3,4)",
+        "listed: OldStyle (1)",
+        "listed: Dynamic (1)",
+        "listed: Dynamic (2)",
+        "listed: Ignored"
+      ],
+      "mstest4": [
+        "TRX Calc.Tests.CalcTests Adds Adds Passed",
+        "TRX Calc.Tests.CalcTests Dynamic Dynamic (1) Passed",
+        "TRX Calc.Tests.CalcTests Dynamic Dynamic (2) Passed",
+        "TRX Calc.Tests.CalcTests Ignored Ignored NotExecuted",
+        "TRX Calc.Tests.CalcTests OldStyle OldStyle (1) Passed",
+        "TRX Calc.Tests.CalcTests Sums Sums (1,2) Passed",
+        "TRX Calc.Tests.CalcTests Sums Sums (3,4) Passed",
+        "listed: Adds",
+        "listed: Sums (1,2)",
+        "listed: Sums (3,4)",
+        "listed: OldStyle (1)",
+        "listed: Dynamic (1)",
+        "listed: Dynamic (2)",
+        "listed: Ignored"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "mstest3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.CalcTests.Adds",
+        "Calc.Tests.CalcTests.Dynamic",
+        "Calc.Tests.CalcTests.Ignored",
+        "Calc.Tests.CalcTests.OldStyle",
+        "Calc.Tests.CalcTests.Sums"
+      ]
+    },
+    "mstest4": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.CalcTests.Adds",
+        "Calc.Tests.CalcTests.Dynamic",
+        "Calc.Tests.CalcTests.Ignored",
+        "Calc.Tests.CalcTests.OldStyle",
+        "Calc.Tests.CalcTests.Sums"
+      ]
+    }
+  }
+}

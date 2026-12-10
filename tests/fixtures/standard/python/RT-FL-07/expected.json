@@ -1,0 +1,20 @@
+{
+  "kind": "routes",
+  "rule": "Variable rules with converters keep their text: `<int:id>`, `<path:p>`, `<name>`.",
+  "source": "Werkzeug docs 'URL Routing: Rule Format / Converters' (https://werkzeug.palletsprojects.com/en/stable/routing/#rule-format) | Flask docs API: Flask.route / Flask.add_url_rule / Flask.get ... (https://flask.palletsprojects.com/en/stable/api/#flask.Flask.route); flask 3.1.3 source: flask/sansio/app.py App.add_url_rule (methods default ('GET',), provide_automatic_options)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /files/<path:name> -> main.files",
+      "ROUTE GET /hello/<who> -> main.hello",
+      "ROUTE GET /users/<int:user_id> -> main.user",
+      "ROUTE-AUTO HEAD /files/<path:name> -> main.files",
+      "ROUTE-AUTO HEAD /hello/<who> -> main.hello",
+      "ROUTE-AUTO HEAD /users/<int:user_id> -> main.user",
+      "ROUTE-AUTO OPTIONS /files/<path:name> -> main.files",
+      "ROUTE-AUTO OPTIONS /hello/<who> -> main.hello",
+      "ROUTE-AUTO OPTIONS /users/<int:user_id> -> main.user"
+    ]
+  },
+  "model": "positive"
+}

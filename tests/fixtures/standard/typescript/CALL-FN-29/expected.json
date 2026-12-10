@@ -1,0 +1,18 @@
+{
+  "rule": "A JSX component used as <Comp /> is a call of the component function at render time.",
+  "source": "https://react.dev/reference/react/createElement; TypeScript JSX https://www.typescriptlang.org/docs/handbook/jsx.html",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=Bundler module=ESNext",
+      "# tsc --noEmit: 1 error(s)",
+      "# tsc: src/a.tsx:4 TS2786 'Comp' cannot be used as a JSX component.   Its type '() => Element' is not a valid JSX element type"
+    ]
+  },
+  "model": "negative",
+  "check": {
+    "kind": "calls",
+    "sites": []
+  }
+}

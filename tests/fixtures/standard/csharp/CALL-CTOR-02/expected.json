@@ -1,0 +1,24 @@
+{
+  "rule": "Target-typed `new()` and creation of a record and a struct bind to the created type.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.16.2 Object creation expressions: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#128162-object-creation-expressions",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:8 site=creation caller=M:Ctor2.Canvas::Make|Ordinary|src|class local=- callee=CTOR:T:Ctor2.Point|record|src",
+        "CALL Program.cs:9 site=creation caller=M:Ctor2.Canvas::Measure|Ordinary|src|class local=- callee=CTOR:T:Ctor2.Size|struct|src"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Ctor2.Canvas.Make -> Class:Ctor2.Point",
+        "Method:Ctor2.Canvas.Measure -> Type:Ctor2.Size"
+      ]
+    }
+  }
+}

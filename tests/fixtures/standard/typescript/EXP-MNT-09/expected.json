@@ -1,0 +1,40 @@
+{
+  "rule": "Named import `import { Router } from 'express'` creates a router that is mounted under a prefix.",
+  "source": "router 2.x (the Router of Express 5.3.0) lib/index.js: Router.use(path, fn) mounts a router, `trim_prefix`/layer matching strips the mount path before the router's own routes are matched; Express 5 docs https://expressjs.com/en/5x/api.html#router",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "USE name=router ",
+      "  ROUTE GET \"/users\" stack=[getUsers]",
+      "GET /api/users -> 200 chain=[server.js:4]",
+      "GET /users -> 404 chain=[]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-express",
+    "served": [
+      "GET /api/users"
+    ],
+    "versions": [
+      {
+        "label": "express v5",
+        "probes": {
+          "GET /api/users": {
+            "status": 200,
+            "chain": [
+              "server.js:4"
+            ]
+          },
+          "GET /users": {
+            "status": 404,
+            "chain": []
+          }
+        }
+      }
+    ]
+  }
+}

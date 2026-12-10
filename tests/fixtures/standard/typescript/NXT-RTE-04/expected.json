@@ -1,0 +1,32 @@
+{
+  "rule": "Dynamic segment [id]: app/users/[id]/route.ts serves /users/<anything>.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/dynamic-routes",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n04/users/[id]/route => /n04/users/[id]",
+      "GET /n04/users/1 -> 200 marker=GET"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n04/users/1"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n04/users/1": {
+            "status": 200,
+            "chain": [],
+            "marker": "GET"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -10,6 +10,8 @@ import { unwrapAliasSymbol, walkPreOrder } from "./analyzer-primitives.js";
 import {
   externalQualifiedName,
   isInternalDeclarationOrSymbol,
+  isModeledDeclaration,
+  ownRelativePathOf,
   resolveSymbolRecord,
 } from "./symbol-resolution.js";
 
@@ -98,6 +100,13 @@ export function extractHeritageClauses(
         ),
       });
       return;
+    }
+
+    // The base is a declaration of the analysis set that has no node (a namespace member, a function-local class): no edge is
+    // invented to a same-named module-level declaration, and the base is not an unknown external either.
+    if (resolvedSym !== undefined && (resolvedSym.flags & ts.SymbolFlags.Alias) === 0) {
+      const declarations = resolvedSym.getDeclarations() ?? [];
+      if (declarations.length > 0 && declarations.every((declaration) => ownRelativePathOf(context, declaration) !== undefined && !isModeledDeclaration(context, declaration))) return;
     }
 
     const rawText = heritageType.expression.getText(sourceFile).trim();

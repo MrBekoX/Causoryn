@@ -1,0 +1,38 @@
+{
+  "rule": "A parallel-route slot (@modal) does not appear in the URL and is not a route of its own.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/parallel-routes ('Slots are not route segments and do not affect the URL structure')",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n22/@modal/page => /n22",
+      "MANIFEST /n22/page => /n22",
+      "GET /n22/@modal -> 404",
+      "GET /n22 -> 200 marker=Feed"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n22"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n22/@modal": {
+            "status": 404,
+            "chain": []
+          },
+          "GET /n22": {
+            "status": 200,
+            "chain": [],
+            "marker": "Feed"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "calls",
+  "rule": "`from typing import overload`: all overload stubs and the implementation share one name; the call runs the last (implementation) def.",
+  "source": "Python 3.13 Library Reference typing.overload (https://docs.python.org/3.13/library/typing.html#typing.overload) | Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.conv",
+      "RAN main.conv",
+      "RAN main.drive"
+    ]
+  },
+  "model": "positive"
+}

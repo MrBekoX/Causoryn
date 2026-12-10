@@ -1,0 +1,34 @@
+{
+  "rule": "`extends Base<T>` (generic base) resolves to the generic class.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/generics.html (Generic Classes)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:2 NumBox EXTENDS Box -> src/a.ts:Box@1 baseTypes=[Box<number>]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 2,
+        "owner": "NumBox",
+        "kw": "EXTENDS",
+        "expr": "Box",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Box",
+            "line": 1
+          }
+        ],
+        "base": " baseTypes=[Box<number>]"
+      }
+    ]
+  }
+}

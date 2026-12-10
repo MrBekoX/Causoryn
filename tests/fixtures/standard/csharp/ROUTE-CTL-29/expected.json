@@ -1,0 +1,32 @@
+{
+  "rule": "Conventional routing (MapControllerRoute) creates endpoints from the pattern, one per action; attribute-less controllers get no attribute routes.",
+  "source": "https://learn.microsoft.com/aspnet/core/mvc/controllers/routing (Conventional routing)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern={controller=Home}/{action=Index}/{id?} verbs=* handler=? declaring=- controller=-",
+        "ENDPOINT pattern={controller=Home}/{action=Index}/{id?} verbs=* handler=Shop.Controllers.HomeController::About declaring=Shop.Controllers.HomeController controller=Shop.Controllers.HomeController",
+        "ENDPOINT pattern={controller=Home}/{action=Index}/{id?} verbs=* handler=Shop.Controllers.HomeController::Index declaring=Shop.Controllers.HomeController controller=Shop.Controllers.HomeController"
+      ],
+      "web9": [
+        "ENDPOINT pattern={controller=Home}/{action=Index}/{id?} verbs=* handler=? declaring=- controller=-",
+        "ENDPOINT pattern={controller=Home}/{action=Index}/{id?} verbs=* handler=Shop.Controllers.HomeController::About declaring=Shop.Controllers.HomeController controller=Shop.Controllers.HomeController",
+        "ENDPOINT pattern={controller=Home}/{action=Index}/{id?} verbs=* handler=Shop.Controllers.HomeController::Index declaring=Shop.Controllers.HomeController controller=Shop.Controllers.HomeController"
+      ]
+    }
+  },
+  "model": "outside",
+  "variants": {
+    "web": {
+      "model": "outside",
+      "routes": [
+        "* /{controller=Home}/{action=Index}/{id?} -> -",
+        "* /{controller=Home}/{action=Index}/{id?} -> Method:Shop.Controllers.HomeController.About",
+        "* /{controller=Home}/{action=Index}/{id?} -> Method:Shop.Controllers.HomeController.Index"
+      ]
+    }
+  },
+  "notes": "Documented unsupported (convention-routing-templates)."
+}

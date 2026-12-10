@@ -1,0 +1,22 @@
+{
+ "rule": "A function declared in a file excluded by //go:build ignore is not part of the package: a call of a same-named function binds elsewhere.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: a file is compiled only if its GOOS/GOARCH file-name suffix and its //go:build line match the build context; documented in `go doc go/build` 'Build Constraints'",
+ "kind": "calls",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL lib/lib.go:3 lib.Do -> func lib/lib.go::lib.helper\nFILE lib/gen.go ignored-by-build-constraints\nFILE lib/lib.go pkg=lib compiled\n"
+ },
+ "facts": {
+  "calls": [
+   "lib/lib.go::lib.Do|lib/lib.go::lib.helper|3"
+  ],
+  "alts": [],
+  "ignoredFiles": [
+   "lib/gen.go"
+  ]
+ }
+}

@@ -1,0 +1,28 @@
+{
+ "rule": "A method named TestXxx (with a receiver) is not a test.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/cmd/go/internal/load/test.go: (*testFuncs).load (discovery loop), isTest (name rule), isTestFunc/checkTestFunc (signature rule), loadTestFuncs; runtime behaviour observed with `go test -list` and `go test -json` ((*testFuncs).load: `if n.Recv != nil { continue }`)",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestRuns\nok  \texample.com/row/foo\t0.004s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo TestRuns pass\nLIST foo TestRuns\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo_test.go:9 foo.TestRuns -> method foo/foo_test.go::foo.suite.TestMethod\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/foo_test.go::foo.TestRuns|foo/foo_test.go::foo.suite.TestMethod|9"
+  ],
+  "listed": [
+   "foo|TestRuns"
+  ],
+  "required": [
+   "foo|TestRuns"
+  ],
+  "subtests": []
+ }
+}

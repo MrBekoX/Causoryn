@@ -1,0 +1,2 @@
+import { u } from "@app/util";
+export const a = u;

@@ -1,0 +1,19 @@
+{
+  "rule": "A bare call `f()` in a module binds to the free `fn f` declared in that module.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rules names.scopes.items.module, names.scopes.items.nested-modules)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::helper"
+  ]
+}

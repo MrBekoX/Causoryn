@@ -1,0 +1,27 @@
+{
+  "rule": "Equals, GetHashCode and ToString of a record without user declarations are compiler-synthesized members, not declarations of the source.",
+  "source": "C# records (synthesized members): https://learn.microsoft.com/dotnet/csharp/language-reference/builtin-types/record#built-in-formatting-for-display",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:7 site=invocation caller=M:Rec2.Ledger::Same|Ordinary|src|class local=- callee=M:Rec2.Money::Equals|Ordinary|ext|record",
+        "CALL Program.cs:7 site=invocation caller=M:Rec2.Ledger::Same|Ordinary|src|class local=- callee=M:Rec2.Money::GetHashCode|Ordinary|ext|record",
+        "CALL Program.cs:7 site=invocation caller=M:Rec2.Ledger::Same|Ordinary|src|class local=- callee=M:Rec2.Money::GetHashCode|Ordinary|ext|record",
+        "CALL Program.cs:8 site=invocation caller=M:Rec2.Ledger::Show|Ordinary|src|class local=- callee=M:Rec2.Money::ToString|Ordinary|ext|record"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Rec2.Ledger.Same -> UnknownExternal:Rec2.Money.Equals",
+        "Method:Rec2.Ledger.Same -> UnknownExternal:Rec2.Money.GetHashCode",
+        "Method:Rec2.Ledger.Show -> UnknownExternal:Rec2.Money.ToString"
+      ]
+    }
+  }
+}

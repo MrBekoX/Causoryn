@@ -1,0 +1,3 @@
+describe("app e2e", () => {
+  it("is not collected by default", () => {});
+});

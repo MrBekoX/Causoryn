@@ -1,0 +1,34 @@
+{
+  "rule": "`export * from './x'` and `export { y } from './x'` are module dependencies on x.",
+  "source": "ECMA-262 16.2.3 ExportDeclaration; TypeScript 5.9.3 src/compiler/moduleNameResolver.ts (ts.resolveModuleName); https://www.typescriptlang.org/docs/handbook/modules/reference.html (Re-exports)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/index.ts:1 export-from './x' -> src/x.ts",
+      "IMPORT src/index.ts:2 export-from './x' -> src/x.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/index.ts",
+        "line": 1,
+        "how": "export-from",
+        "spec": "./x",
+        "target": "src/x.ts"
+      },
+      {
+        "path": "src/index.ts",
+        "line": 2,
+        "how": "export-from",
+        "spec": "./x",
+        "target": "src/x.ts"
+      }
+    ]
+  }
+}

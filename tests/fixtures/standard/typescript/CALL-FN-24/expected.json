@@ -1,0 +1,54 @@
+{
+  "rule": "A local variable that shadows an imported function binds the call to the local variable, not the import.",
+  "source": "ECMA-262 9.1 Environment Records (inner binding wins)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:3 helper -> src/util.ts:helper@1  [sig:src/util.ts:helper@1] scope=fn",
+      "CALL src/a.ts:5 local -> LOCAL(local)  [sig:src/a.ts:run.local.local@4] scope=fn",
+      "CALL src/a.ts:9 helper -> LOCAL(helper)  [sig:src/a.ts:other.helper.helper@8] scope=fn",
+      "IMPORT src/a.ts:1 import './util' -> src/util.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:3",
+        "callee": "helper",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/util.ts",
+            "qname": "helper",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:5",
+        "callee": "local",
+        "scope": "fn",
+        "alts": [
+          {
+            "raw": "LOCAL(local)"
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:9",
+        "callee": "helper",
+        "scope": "fn",
+        "alts": [
+          {
+            "raw": "LOCAL(helper)"
+          }
+        ]
+      }
+    ]
+  }
+}

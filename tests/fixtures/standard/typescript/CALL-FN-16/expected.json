@@ -1,0 +1,31 @@
+{
+  "rule": "A function declared in a namespace is a different declaration from a same-named top-level function: N.helper() binds to the namespace member.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/namespaces.html (Namespaces)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:6 N.helper -> src/a.ts:N.helper@3  [sig:src/a.ts:N.helper@3] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:6",
+        "callee": "N.helper",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "N.helper",
+            "line": 3
+          }
+        ]
+      }
+    ]
+  }
+}

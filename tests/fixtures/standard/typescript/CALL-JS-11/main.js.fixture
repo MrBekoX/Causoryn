@@ -1,0 +1,6 @@
+function load() { return 1; }
+const api = { load() { return 2; } };
+function main() {
+  return api.load();
+}
+main();

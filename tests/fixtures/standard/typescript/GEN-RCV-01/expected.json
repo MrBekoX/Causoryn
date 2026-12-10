@@ -1,0 +1,17 @@
+{
+  "rule": "`axios.get('/x', config)` is an outgoing HTTP client request, not a route registration.",
+  "source": "axios 1.22.0 README https://axios-http.com/docs/api_intro (axios.get(url[, config])); lib/core/Axios.js request()",
+  "realistic": true,
+  "oracle": {
+    "command": "node run.js: the program registers no route on any HTTP server",
+    "facts": [
+      "# node v24.23.0 run.js; exit=0",
+      "server received: GET /users/1",
+      "axios.get registered no route on any server; it sent a request to the server above"
+    ]
+  },
+  "model": "negative",
+  "check": {
+    "kind": "routes-none"
+  }
+}

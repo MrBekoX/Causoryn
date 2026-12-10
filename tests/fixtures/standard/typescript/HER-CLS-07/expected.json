@@ -1,0 +1,49 @@
+{
+  "rule": "Mixin heritage `extends Mixin(Base)`: the checker's base type is the mixin class intersected with Base; a User is an instance of Entity.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/../mixins.html (Constrained Mixins)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:6 Stamped -> src/a.ts:Stamped@3  [sig:src/a.ts:Stamped@3] scope=top",
+      "HERIT src/a.ts:4 <anon> EXTENDS Base -> UNRESOLVED baseTypes=[]",
+      "HERIT src/a.ts:6 User EXTENDS Stamped(Entity) -> src/a.ts:Entity@2 baseTypes=[Stamped<typeof Entity>.(Anonymous class) & Entity]"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 4,
+        "owner": "<anon>",
+        "kw": "EXTENDS",
+        "expr": "Base",
+        "alts": [
+          {
+            "raw": "UNRESOLVED"
+          }
+        ],
+        "base": " baseTypes=[]"
+      },
+      {
+        "path": "src/a.ts",
+        "line": 6,
+        "owner": "User",
+        "kw": "EXTENDS",
+        "expr": "Stamped(Entity)",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Entity",
+            "line": 2
+          }
+        ],
+        "base": " baseTypes=[Stamped<typeof Entity>.(Anonymous class) & Entity]"
+      }
+    ]
+  }
+}

@@ -11,10 +11,18 @@ public static partial class WorkerAnalyzer
     /* ASP.NET Core L3 rotaları: Minimal API (Faz 2a) + Controller (Faz 3) */
     /* ------------------------------------------------------------------ */
 
-    /** Minimal API endpoint kayıt metot adları (bilinen kural kapısı). */
-    private static readonly HashSet<string> MinimalApiMapNames = new(StringComparer.Ordinal)
+    /** Minimal API registration methods: name -> the HTTP verb ("*": any verb). */
+    private static readonly Dictionary<string, string> MinimalApiVerbs = new(StringComparer.Ordinal)
     {
-        "MapGet", "MapPost", "MapPut", "MapDelete", "MapPatch",
+        ["MapGet"] = "GET",
+        ["MapPost"] = "POST",
+        ["MapPut"] = "PUT",
+        ["MapDelete"] = "DELETE",
+        ["MapPatch"] = "PATCH",
+        ["MapMethods"] = string.Empty,
+        ["Map"] = "*",
+        ["MapFallback"] = "*",
+        ["MapHealthChecks"] = "*",
     };
 
     /** HTTP fiil öznitelik adı → fiil (bilinen kural tablosu). */
@@ -32,15 +40,22 @@ public static partial class WorkerAnalyzer
 
     private const string AspNetMvcNamespace = "Microsoft.AspNetCore.Mvc";
     private const string EndpointRouteBuilderExtensions = "Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions";
-
-    private sealed record AttributeMatch(AttributeSyntax Node, string SimpleName, bool Semantic, string? Template, string? Verb);
+    private const string HealthCheckExtensions = "Microsoft.AspNetCore.Builder.HealthCheckEndpointRouteBuilderExtensions";
+    private const string FallbackDefaultPattern = "{*path:nonfile}";
 
     /* ------------------------------------------------------------------ */
-    /* Faz 2a: minimal API rotaları                                        */
+    /* Faz 2a: minimal API rotaları (kayıt burada, kenarlar RouteGroups'ta) */
     /* ------------------------------------------------------------------ */
 
+    /**
+     * Records one `MapGet` / `MapPost` / ... registration. The endpoint is emitted after every call is visited
+     * (FinishMinimalApiRoutes), when the `MapGroup` prefix of its receiver is known. A `MapGet` that Roslyn
+     * binds to anything but ASP.NET Core's own extension method (a look-alike of the project) is no route.
+     */
     private static void TryMinimalApiRoute(CallContext context, InvocationExpressionSyntax invocation, NodeRecord? caller)
     {
+        CollectGroupCallSite(context, invocation);
+
         var name = invocation.Expression switch
         {
             MemberAccessExpressionSyntax memberAccess => memberAccess.Name.Identifier.ValueText,
@@ -49,8 +64,13 @@ public static partial class WorkerAnalyzer
             _ => null,
         };
 
-        var isMethods = name == "MapMethods";
-        if (name is null || (!isMethods && !MinimalApiMapNames.Contains(name)))
+        if (name is not null && ControllerMapNames.Contains(name))
+        {
+            TryControllerMap(context, invocation, name);
+            return;
+        }
+
+        if (name is null || !MinimalApiVerbs.TryGetValue(name, out var fixedVerb))
         {
             return;
         }
@@ -60,30 +80,41 @@ public static partial class WorkerAnalyzer
         // MapGet/MapPost aile birçok overload taşır; semantik kapı, çözülen
         // veya aday sembollerin içerici tipini denetler (probe kanıtı:
         // method-group argümanı Symbol=null + candidate döner).
-        var mapSymbols = info.Symbol is null
-            ? info.CandidateSymbols
-            : [info.Symbol];
-        var semanticBasis = mapSymbols
-            .OfType<IMethodSymbol>()
-            .Any(methodSymbol => methodSymbol.ContainingType.ToDisplayString() == EndpointRouteBuilderExtensions);
+        var mapMethods = (info.Symbol is null ? info.CandidateSymbols : [info.Symbol]).OfType<IMethodSymbol>().ToList();
+        var expectedType = name == "MapHealthChecks" ? HealthCheckExtensions : EndpointRouteBuilderExtensions;
+        var semanticBasis = mapMethods.Any(method => method.ContainingType.ToDisplayString() == expectedType);
+        if (mapMethods.Count > 0 && !semanticBasis)
+        {
+            return; // resolved to another method of the same name: the framework registers no endpoint
+        }
 
         var arguments = invocation.ArgumentList.Arguments;
-        if (arguments.Count == 0)
+        var isFallbackWithoutPattern = name == "MapFallback" && arguments.Count == 1;
+        if (arguments.Count == 0 && !isFallbackWithoutPattern)
         {
             return;
         }
 
-        var pathValue = context.Model.GetConstantValue(arguments[0].Expression);
-        if (!pathValue.HasValue || pathValue.Value is not string rawPath)
+        string rawPath;
+        if (isFallbackWithoutPattern)
         {
-            assembler.AddWarning(
-                $"Minimal API route not modeled: {context.Entry.RelativePath} '{name}(...)' — the route pattern is not a constant string");
-            return;
+            rawPath = FallbackDefaultPattern;
+        }
+        else
+        {
+            var pathValue = context.Model.GetConstantValue(arguments[0].Expression);
+            if (!pathValue.HasValue || pathValue.Value is not string constantPath)
+            {
+                assembler.AddWarning(
+                    $"Minimal API route not modeled: {context.Entry.RelativePath} '{name}(...)' — the route pattern is not a constant string");
+                return;
+            }
+
+            rawPath = constantPath;
         }
 
-        var path = CapText(rawPath);
         List<string> verbs;
-        if (isMethods)
+        if (name == "MapMethods")
         {
             verbs = arguments.Count > 1 ? ParseVerbsArgument(context, arguments[1].Expression) : new List<string>();
             if (verbs.Count == 0)
@@ -95,40 +126,26 @@ public static partial class WorkerAnalyzer
         }
         else
         {
-            verbs = new List<string> { name.Substring(3).ToUpperInvariant() };
+            verbs = new List<string> { fixedVerb };
         }
 
-        foreach (var verb in verbs)
-        {
-            var endpoint = assembler.EnsureNode(
-                "Endpoint",
-                CapText($"{verb} {path}"),
-                context.Entry.RelativePath,
-                new Dictionary<string, object> { ["method"] = verb, ["path"] = path });
-
-            var handlerRecord = ResolveHandler(context, arguments);
-            if (handlerRecord is null)
-            {
-                continue; // endpoint node korunur, uydurma kenar üretilmez
-            }
-
-            var basisText = semanticBasis
-                ? "EndpointRouteBuilderExtensions extension method verified by the semantic model"
-                : "known-name rule (the semantic model did not resolve the extension method)";
-            var resolution = semanticBasis ? "verified" : "heuristic";
-            AmbiguityOut? ambiguity = semanticBasis
-                ? null
-                : new AmbiguityOut
-                {
-                    Candidates = new List<string> { name },
-                    Reason = "Minimal API registration method recognized by the name rule; Microsoft.AspNetCore.Builder semantics could not be resolved.",
-                };
-
-            assembler.AddEdge("ROUTES_TO", endpoint, handlerRecord, resolution,
-                SpanEvidence(context.Entry, invocation, "route-attribute",
-                    $"ROUTES_TO: minimal API registration '{verb} {path}' ({basisText}) was resolved to handler {handlerRecord.Node.QualifiedName}."),
-                ambiguity);
-        }
+        var handlerArguments = name == "MapHealthChecks" ? arguments.Skip(arguments.Count) : arguments.Skip(isFallbackWithoutPattern ? 0 : 1);
+        var handlerRecord = ResolveHandler(context, handlerArguments);
+        var receiver = invocation.Expression is MemberAccessExpressionSyntax receiverAccess ? receiverAccess.Expression : null;
+        var prefix = receiver is null ? new KnownPrefix([], false) : EvaluateGroupPrefix(context.Model, receiver, 0);
+        var runtimeConditional = IsRuntimeConditional(context.Model, invocation);
+        context.Registry.MinimalRoutes.Registrations.Add(new RouteRegistration(
+            context.Entry,
+            invocation,
+            name,
+            verbs.Select(CapText).ToList(),
+            CapText(rawPath),
+            handlerRecord,
+            semanticBasis,
+            context.Entry.PathUncertain || IsConfigurationDependent(context.Entry, invocation) || runtimeConditional,
+            prefix,
+            RuntimeConditional: runtimeConditional,
+            Container: ContainingMethod(context.Model, invocation)));
     }
 
     private static List<string> ParseVerbsArgument(CallContext context, ExpressionSyntax expression)
@@ -156,14 +173,20 @@ public static partial class WorkerAnalyzer
             {
                 verbs.Add(CapText(verb.ToUpperInvariant()));
             }
+            else if (context.Model.GetSymbolInfo(initializer).Symbol is IFieldSymbol { IsStatic: true } field &&
+                     field.ContainingType.ToDisplayString() == "Microsoft.AspNetCore.Http.HttpMethods")
+            {
+                // HttpMethods.Head is a static readonly string (not a constant): its name is the verb.
+                verbs.Add(field.Name.ToUpperInvariant());
+            }
         }
 
         return verbs;
     }
 
-    private static NodeRecord? ResolveHandler(CallContext context, SeparatedSyntaxList<ArgumentSyntax> arguments)
+    private static NodeRecord? ResolveHandler(CallContext context, IEnumerable<ArgumentSyntax> arguments)
     {
-        foreach (var argument in arguments.Skip(1))
+        foreach (var argument in arguments)
         {
             var expression = argument.Expression;
             if (expression is AnonymousFunctionExpressionSyntax)
@@ -212,169 +235,6 @@ public static partial class WorkerAnalyzer
         return null;
     }
 
-    /* ------------------------------------------------------------------ */
-    /* Faz 3: controller öznitelik rotaları                                */
-    /* ------------------------------------------------------------------ */
-
-    private static void ExtractControllerRoutes(
-        SourceEntry entry,
-        ControllerInfo controller,
-        SemanticModel model,
-        GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry)
-    {
-        var declaration = controller.Declaration;
-        var classSymbol = model.GetDeclaredSymbol(declaration);
-        if (!IsController(classSymbol, controller.QualifiedName))
-        {
-            return;
-        }
-
-        var classRoute = FindAttribute(declaration.AttributeLists, model,
-            semanticDisplay: $"{AspNetMvcNamespace}.RouteAttribute",
-            simpleNames: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Route", "RouteAttribute" });
-
-        if (classRoute is null || classRoute.Template is null)
-        {
-            assembler.AddWarning(
-                $"Controller route not modeled: {controller.QualifiedName} — no [Route] attribute; a convention routing template cannot be determined statically (unsupportedConstructs: convention-routing-templates)");
-            return;
-        }
-
-        var controllerName = declaration.Identifier.ValueText;
-        foreach (var method in declaration.Members.OfType<MethodDeclarationSyntax>())
-        {
-            foreach (var verbAttribute in FindVerbAttributes(method.AttributeLists, model))
-            {
-                var methodRoute = FindAttribute(method.AttributeLists, model,
-                    semanticDisplay: $"{AspNetMvcNamespace}.RouteAttribute",
-                    simpleNames: new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Route", "RouteAttribute" });
-
-                var template = CapText(ComposeTemplate(
-                    classRoute.Template,
-                    methodRoute?.Template ?? verbAttribute.Template ?? string.Empty,
-                    controllerName,
-                    method.Identifier.ValueText));
-
-                var verb = verbAttribute.Verb ?? string.Empty;
-                var endpoint = assembler.EnsureNode(
-                    "Endpoint",
-                    CapText($"{verb} {template}"),
-                    entry.RelativePath,
-                    new Dictionary<string, object> { ["method"] = verb, ["path"] = template });
-
-                var actionSymbol = model.GetDeclaredSymbol(method);
-                var actionRecord = actionSymbol is null ? null : RegistryLookupPlain(registry, actionSymbol);
-                if (actionRecord is null)
-                {
-                    assembler.AddWarning(
-                        $"ROUTES_TO unresolved: {MemberQualifiedName(controller.QualifiedName, method.Identifier.ValueText)} action is not in the symbol registry");
-                    continue;
-                }
-
-                var allSemantic = classRoute.Semantic && verbAttribute.Semantic && (methodRoute is null || methodRoute.Semantic);
-                var resolution = allSemantic ? "verified" : "heuristic";
-                AmbiguityOut? ambiguity = null;
-                if (!allSemantic)
-                {
-                    var unresolvedNames = new List<string>();
-                    if (!classRoute.Semantic)
-                    {
-                        unresolvedNames.Add(classRoute.SimpleName);
-                    }
-
-                    if (!verbAttribute.Semantic)
-                    {
-                        unresolvedNames.Add(verbAttribute.SimpleName);
-                    }
-
-                    if (methodRoute is { Semantic: false })
-                    {
-                        unresolvedNames.Add(methodRoute.SimpleName);
-                    }
-
-                    ambiguity = new AmbiguityOut
-                    {
-                        Candidates = unresolvedNames,
-                        Reason = "ASP.NET Core attribute types could not be resolved to the Microsoft.AspNetCore.Mvc namespace by the semantic model; the known-name rule was applied (heuristic).",
-                    };
-                }
-
-                var basisText = allSemantic
-                    ? "attribute types resolved to the Microsoft.AspNetCore.Mvc namespace by the semantic model"
-                    : "known-name rule (the semantic model did not resolve the attribute type)";
-
-                assembler.AddEdge("ROUTES_TO", endpoint, actionRecord, resolution,
-                    SpanEvidence(entry, verbAttribute.Node, "route-attribute",
-                        $"ROUTES_TO: controller route registration '{verbAttribute.Verb} {template}' ({basisText}) was resolved to action {actionRecord.Node.QualifiedName}."),
-                    ambiguity);
-            }
-        }
-    }
-
-    private static bool IsController(INamedTypeSymbol? classSymbol, string qualifiedName)
-    {
-        if (qualifiedName.EndsWith("Controller", StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var baseType = classSymbol?.BaseType;
-        while (baseType is not null)
-        {
-            var display = baseType.OriginalDefinition.ToDisplayString();
-            if (display is "Microsoft.AspNetCore.Mvc.ControllerBase" or "Microsoft.AspNetCore.Mvc.Controller")
-            {
-                return true;
-            }
-
-            baseType = baseType.BaseType;
-        }
-
-        return false;
-    }
-
-    private static List<AttributeMatch> FindVerbAttributes(SyntaxList<AttributeListSyntax> attributeLists, SemanticModel model)
-    {
-        var matches = new List<AttributeMatch>();
-        foreach (var attribute in attributeLists.SelectMany(list => list.Attributes))
-        {
-            var simpleName = AttributeSimpleName(attribute.Name);
-            if (!VerbAttributeNames.TryGetValue(simpleName, out var verb))
-            {
-                continue;
-            }
-
-            var semantic = IsAspNetMvcAttribute(attribute, model, $"{AspNetMvcNamespace}.{simpleName}Attribute");
-            var template = FirstPositionalConstantString(attribute, model);
-            matches.Add(new AttributeMatch(attribute, simpleName, semantic, template, verb));
-        }
-
-        return matches;
-    }
-
-    private static AttributeMatch? FindAttribute(
-        SyntaxList<AttributeListSyntax> attributeLists,
-        SemanticModel model,
-        string semanticDisplay,
-        HashSet<string> simpleNames)
-    {
-        foreach (var attribute in attributeLists.SelectMany(list => list.Attributes))
-        {
-            var simpleName = AttributeSimpleName(attribute.Name);
-            if (!simpleNames.Contains(simpleName))
-            {
-                continue;
-            }
-
-            var semantic = IsAspNetMvcAttribute(attribute, model, semanticDisplay);
-            var template = FirstPositionalConstantString(attribute, model);
-            return new AttributeMatch(attribute, simpleName, semantic, template, null);
-        }
-
-        return null;
-    }
-
     private static string AttributeSimpleName(NameSyntax name) => name switch
     {
         SimpleNameSyntax simple => simple.Identifier.ValueText,
@@ -382,52 +242,4 @@ public static partial class WorkerAnalyzer
         AliasQualifiedNameSyntax alias => alias.Name.Identifier.ValueText,
         _ => name.ToString(),
     };
-
-    private static bool IsAspNetMvcAttribute(AttributeSyntax attribute, SemanticModel model, string expectedDisplay)
-    {
-        var info = model.GetSymbolInfo(attribute);
-        return info.Symbol is IMethodSymbol ctor &&
-               ctor.ContainingType.OriginalDefinition.ToDisplayString() == expectedDisplay;
-    }
-
-    private static string? FirstPositionalConstantString(AttributeSyntax attribute, SemanticModel model)
-    {
-        var first = attribute.ArgumentList?.Arguments
-            .FirstOrDefault(a => a.NameEquals is null && a.NameColon is null);
-        if (first is null)
-        {
-            return null;
-        }
-
-        var value = model.GetConstantValue(first.Expression);
-        return value.HasValue && value.Value is string text ? text : null;
-    }
-
-    private static string ComposeTemplate(string classTemplate, string methodTemplate, string controllerName, string actionName)
-    {
-        // ASP.NET kuralı: '~/...' metot kalıbı sınıf kalıbını EZER.
-        if (methodTemplate.StartsWith("~/", StringComparison.Ordinal))
-        {
-            return NormalizeTemplate(methodTemplate.Substring(2), controllerName, actionName);
-        }
-
-        var parts = new[] { classTemplate.Trim('/'), methodTemplate.Trim('/') }
-            .Where(p => p.Length > 0);
-        return NormalizeTemplate(string.Join("/", parts), controllerName, actionName);
-    }
-
-    private static string NormalizeTemplate(string template, string controllerName, string actionName)
-    {
-        var controllerBaseName = controllerName.EndsWith("Controller", StringComparison.Ordinal)
-            ? controllerName.Substring(0, controllerName.Length - "Controller".Length)
-            : controllerName;
-
-        var replaced = template
-            .Replace("[controller]", controllerBaseName, StringComparison.OrdinalIgnoreCase)
-            .Replace("[action]", actionName, StringComparison.OrdinalIgnoreCase);
-
-        // "[area]" bu dilimde çözülemez — olduğu gibi kalır (PROTOCOL.md belgeli).
-        var collapsed = Regex.Replace(replaced, "/{2,}", "/").Trim('/');
-        return "/" + collapsed;
-    }
 }

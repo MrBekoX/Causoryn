@@ -1,0 +1,3 @@
+describe("spec", () => {
+  it("is collected", () => {});
+});

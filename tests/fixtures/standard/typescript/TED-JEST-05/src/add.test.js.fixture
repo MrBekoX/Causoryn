@@ -1,0 +1,9 @@
+const { add } = require("./add");
+describe("add", () => {
+  it("adds", () => {
+    expect(add(1, 2)).toBe(3);
+  });
+  it.only("focused", () => {
+    expect(true).toBe(true);
+  });
+});

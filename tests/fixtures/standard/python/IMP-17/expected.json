@@ -1,0 +1,13 @@
+{
+  "kind": "imports",
+  "rule": "Script-directory imports: the directory of the running script is `sys.path[0]`, so `import config` in service_a/app.py finds service_a/config.py before a config.py at another location.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 5.5 The Path Based Finder; Library Reference sys.path[0] (https://docs.python.org/3.13/library/sys.html#sys.path)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS=service_a python tools/oracle.py imports . app",
+    "facts": [
+      "IMPORT service_a/app.py -> service_a/config.py"
+    ]
+  },
+  "model": "outside",
+  "entry": "app"
+}

@@ -1,0 +1,20 @@
+{
+  "rule": "A test calling the helper of its own module: CALLS and TESTS edges bind to that helper (module-local `helper`, parent also has one).",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rules names.scopes.items.module, names.scopes.items.nested-modules)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test --quiet -- --nocapture --test-threads=1"
+    ],
+    "tools": [],
+    "output": "$ cargo test --quiet -- --nocapture --test-threads=1\n\nrunning 1 test\nCALLER crate::tests::t\nBIND crate::tests::helper\n.\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls",
+    "testedges"
+  ],
+  "facts": [
+    "CALL crate::tests::t -> crate::tests::helper"
+  ]
+}

@@ -1,0 +1,2 @@
+export * from "./x";
+export { y as z } from "./x";

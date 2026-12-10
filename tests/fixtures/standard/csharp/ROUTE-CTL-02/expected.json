@@ -1,0 +1,25 @@
+{
+  "rule": "[controller] is the type name minus a trailing 'Controller'; a controller class whose name has no such suffix (made a controller by [ApiController], which derives from [Controller]) keeps its whole name.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (CreateControllerModel: ControllerName strips a trailing 'Controller'); dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/Controllers/ControllerFeatureProvider.cs (IsController: public, top-level, non-abstract, non-generic, no [NonController], name ends with 'Controller' (OrdinalIgnoreCase) or has [Controller])",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Invoices verbs=GET handler=Shop.Controllers.Invoices::List declaring=Shop.Controllers.Invoices controller=Shop.Controllers.Invoices"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Invoices verbs=GET handler=Shop.Controllers.Invoices::List declaring=Shop.Controllers.Invoices controller=Shop.Controllers.Invoices"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Invoices -> Method:Shop.Controllers.Invoices.List"
+      ]
+    }
+  }
+}

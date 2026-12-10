@@ -1,0 +1,4 @@
+import fmt from "./util";
+export function show(): string {
+  return fmt(4);
+}

@@ -1,0 +1,30 @@
+{
+  "rule": "`base.M()` binds to the overridden base member; a plain call of an overriding member on a derived-typed receiver binds to the override.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.14 Base access: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12814-base-access",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Zoo.Dog|class|src relation=base target=T:Zoo.Animal|class|src explicit=true",
+        "CALL Program.cs:11 site=creation caller=M:Zoo.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Zoo.Dog|class|src",
+        "CALL Program.cs:11 site=invocation caller=M:Zoo.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:11 site=invocation caller=M:Zoo.Program::Main|Ordinary|src|class local=- callee=M:Zoo.Dog::Sound|Ordinary|src|class",
+        "CALL Program.cs:7 site=invocation caller=M:Zoo.Dog::Sound|Ordinary|src|class local=- callee=M:Zoo.Animal::Sound|Ordinary|src|class",
+        "RUNTIME ...woof"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Zoo.Dog.Sound -> Method:Zoo.Animal.Sound",
+        "Method:Zoo.Program.Main -> Class:Zoo.Dog",
+        "Method:Zoo.Program.Main -> Method:Zoo.Dog.Sound",
+        "Method:Zoo.Program.Main -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  }
+}

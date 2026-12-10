@@ -12,7 +12,8 @@ from __future__ import annotations
 import ast
 from typing import TYPE_CHECKING, Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
-from .calls import dotted_chain
+from .bindings import stable_definition
+from .calls_util import dotted_chain
 from .protocol import MAX_AST_DEPTH, MAX_DOTTED_PARTS, bounded_name, bounded_text
 
 if TYPE_CHECKING:
@@ -80,12 +81,16 @@ class ClassEntry(NamedTuple):
 
 
 class BaseResolution(NamedTuple):
-    # "workspace" | "external" | "builtin" | "unresolved" | "skip" (`object`)
+    # "workspace" | "rebound" (a workspace class whose name may denote another
+    # object) | "external" | "builtin" | "unresolved" | "skip" (`object`)
     kind: str
     # class qualified name (workspace) or dotted name (external/builtin); the
     # unresolved case carries the dotted text, or None for non-name bases.
     target: Optional[str]
     note: str = ""
+    # file of a workspace class that the request class table does not hold (a
+    # class defined in a function body)
+    path: Optional[str] = None
 
 
 def declared_classes(analyzer: FileAnalyzer) -> List[Tuple[str, ast.ClassDef]]:
@@ -122,19 +127,39 @@ def _unwrap(base: ast.expr) -> ast.expr:
     return base
 
 
-def resolve_base(analyzer: FileAnalyzer, base: ast.expr, owner_qn: str) -> BaseResolution:
-    """Resolves one base-class expression of `owner_qn` (see module docstring)."""
+def resolve_base(
+    analyzer: FileAnalyzer, base: ast.expr, owner_qn: str, owner: Optional[ast.ClassDef] = None
+) -> BaseResolution:
+    """Resolves one base-class expression of `owner_qn` (see module docstring).
+    The base expression is evaluated in the scope that contains the class
+    statement: a name that scope binds (a parameter, a local, a class of a
+    function or of an enclosing class body) is not the module-level name."""
     chain = dotted_chain(_unwrap(base))
     if chain is None or len(chain) > MAX_DOTTED_PARTS:
         return BaseResolution("unresolved", None)
     root, rest = chain[0], chain[1:]
     collector = analyzer.collector
+    if analyzer.scopes is None:
+        return BaseResolution("unresolved", ".".join(chain))
+    inner = analyzer.scopes.scope_of(owner) if owner is not None else None
+    enclosing = inner.parent if inner is not None else analyzer.scopes.root
+    kind, defining = enclosing.resolve(root) if enclosing is not None else ("global", None)
+    if kind in ("local", "free") and defining is not None:
+        return _local_base(analyzer, defining, root, rest, chain)
+    module = analyzer.scopes.root
     local = ".".join([f"{analyzer.module}.{root}", *rest])
     if local in collector.class_table and local != owner_qn:
-        return BaseResolution("workspace", local, "the same-module class definition")
+        reason = _segments_rebind(analyzer, analyzer.module, [root, *rest], _position(owner))
+        if reason is None:
+            return BaseResolution("workspace", local, "the same-module class definition")
+        return BaseResolution("rebound", local, reason)
     origin = analyzer.import_origins.get(root)
     if origin is not None:
-        return _resolve_dotted(analyzer, ".".join([origin, *rest]), 0, set())
+        resolved = _resolve_dotted(analyzer, ".".join([origin, *rest]), 0, set())
+        conflict = _import_conflict(module, root, _position(owner))
+        if conflict is not None and resolved.kind == "workspace":
+            return BaseResolution("rebound", resolved.target, conflict)
+        return resolved
     if not rest and root not in analyzer.module_symbols:
         if root == "object":
             return BaseResolution("skip", None)
@@ -143,10 +168,47 @@ def resolve_base(analyzer: FileAnalyzer, base: ast.expr, owner_qn: str) -> BaseR
     return BaseResolution("unresolved", ".".join(chain))
 
 
+def _position(node: Optional[ast.AST]) -> Optional[Tuple[int, int]]:
+    return (node.lineno, node.col_offset) if node is not None else None
+
+
+def _import_conflict(module: Any, name: str, before: Optional[Tuple[int, int]]) -> Optional[str]:
+    """Why the module-level name `name`, bound by an import, may denote something
+    else when the class statement at `before` evaluates its bases."""
+    bindings = [
+        b for b in module.bindings.get(name, [])
+        if b.kind != "annassign" and (before is None or b.pos < before)
+    ]
+    if name in module.global_writes:
+        return f"a function declares '{name}' global and rebinds it"
+    if len(bindings) > 1 and not all(
+        isinstance(b.node, ast.Import) and b.alias is not None and b.alias.asname is None for b in bindings
+    ):
+        return f"'{name}' is bound more than once at module level"
+    return None
+
+
+def _local_base(
+    analyzer: FileAnalyzer, defining: Any, root: str, rest: List[str], chain: List[str]
+) -> BaseResolution:
+    """A base named by a binding of a function or class scope."""
+    bindings = defining.bindings.get(root, [])
+    if len(bindings) == 1 and not rest and bindings[0].kind == "class" and bindings[0].direct:
+        qualified = bounded_name(f"{defining.qn}.{root}")
+        if qualified in analyzer.collector.class_table:
+            return BaseResolution("workspace", qualified, "the class definition of the enclosing scope")
+        if defining.kind == "function":
+            return BaseResolution("workspace", qualified, "the class definition of the enclosing function", analyzer.path)
+    return BaseResolution("unresolved", ".".join(chain))
+
+
 def _resolve_dotted(analyzer: FileAnalyzer, dotted: str, hops: int, seen: Set[str]) -> BaseResolution:
     collector = analyzer.collector
     if dotted in collector.class_table:
         note = "the module's import bindings" if hops == 0 else "a package re-export"
+        reason = _defining_module_rebinds(collector.class_table[dotted], dotted)
+        if reason is not None:
+            return BaseResolution("rebound", dotted, reason)
         return BaseResolution("workspace", dotted, note)
     parts = dotted.split(".")
     if len(parts) > MAX_DOTTED_PARTS:
@@ -161,13 +223,62 @@ def _resolve_dotted(analyzer: FileAnalyzer, dotted: str, hops: int, seen: Set[st
         origin = collector.file_origins.get(module_path, {}).get(parts[end])
         if origin is not None and hops < MAX_REEXPORT_HOPS and dotted not in seen:
             seen.add(dotted)
-            return _resolve_dotted(analyzer, ".".join([origin, *parts[end + 1:]]), hops + 1, seen)
+            target = _resolve_dotted(analyzer, ".".join([origin, *parts[end + 1:]]), hops + 1, seen)
+            reason = _reexport_rebinds(collector.analyzers.get(module_path), parts[end])
+            if reason is not None and target.kind == "workspace":
+                return BaseResolution("rebound", target.target, reason)
+            return target
         return BaseResolution("unresolved", dotted)
     if dotted in collector.module_set or parts[0] in collector.workspace_roots():
         # A module is not a class, and a workspace root that does not hold the
         # name is neither provably internal nor a foreign package.
         return BaseResolution("unresolved", dotted)
     return BaseResolution("external", dotted)
+
+
+def _defining_module_rebinds(entry: Any, dotted: str) -> Optional[str]:
+    """Why a module-level class `dotted` (or a class nested in one) may not be the
+    object its name denotes once its defining module has run (an accelerator
+    import, an assignment, a `global` write after the class statement; for a
+    nested class also a rebinding in the body of an enclosing class)."""
+    defining = entry.analyzer
+    prefix = defining.module + "."
+    if defining.scopes is None or not dotted.startswith(prefix):
+        return None
+    return _segments_rebind(defining, defining.module, dotted[len(prefix):].split("."), None)
+
+
+def _segments_rebind(
+    analyzer: Any, module_qn: str, names: List[str], before: Optional[Tuple[int, int]]
+) -> Optional[str]:
+    """`stable_definition` of every name of the path `names` (a class, then a class
+    nested in it, ...) below the module `module_qn`; `before` limits the first
+    name to the bindings that precede that position."""
+    prefix = module_qn
+    for index, segment in enumerate(names):
+        scope = analyzer.scopes.root if index == 0 else analyzer.scopes.classes.get(prefix)
+        reason = stable_definition(analyzer, scope, segment, before if index == 0 else None)
+        if reason is not None:
+            return reason
+        prefix = f"{prefix}.{segment}"
+    return None
+
+
+def _reexport_rebinds(reexporter: Any, name: str) -> Optional[str]:
+    """Why a package `__init__` that re-exports `name` through an import may
+    bind it to something else: a binding that is no top-level import statement
+    (an import under `try`/`if`/`with`/a loop, an assignment, a `def`, a class)
+    or a `global` write. Several top-level imports are fine: the last wins."""
+    if reexporter is None or reexporter.scopes is None:
+        return None
+    root = reexporter.scopes.root
+    if name in root.global_writes:
+        return f"a function declares '{name}' global and rebinds it in {reexporter.module}"
+    top = {id(statement) for statement in reexporter.tree.body}
+    bound = [b for b in root.bindings.get(name, []) if b.kind != "annassign"]
+    if any(b.kind != "import" or id(b.node) not in top for b in bound):
+        return f"'{name}' is also bound by a statement that is not a top-level import in {reexporter.module}"
+    return None
 
 
 def _direct_basis(resolution: BaseResolution) -> Optional[str]:
@@ -198,7 +309,7 @@ def _testcase_table(collector: Any) -> Dict[str, str]:
     links: Dict[str, List[str]] = {}
     for class_qn, entry in collector.class_table.items():
         for base in entry.node.bases[:MAX_BASES_PER_CLASS]:
-            resolution = resolve_base(entry.analyzer, base, class_qn)
+            resolution = resolve_base(entry.analyzer, base, class_qn, entry.node)
             if resolution.kind == "workspace" and resolution.target is not None:
                 links.setdefault(class_qn, []).append(resolution.target)
                 continue
@@ -251,7 +362,7 @@ def emit_inherits(analyzer: FileAnalyzer) -> None:
         for base in bases:
             if collector.budget_exceeded:
                 return
-            _emit_base(analyzer, owner, class_qn, base, seen)
+            _emit_base(analyzer, owner, class_qn, base, seen, node)
 
 
 def _emit_base(
@@ -260,8 +371,9 @@ def _emit_base(
     class_qn: str,
     base: ast.expr,
     seen: Set[Tuple[str, str]],
+    node: Optional[ast.ClassDef] = None,
 ) -> None:
-    resolution = resolve_base(analyzer, base, class_qn)
+    resolution = resolve_base(analyzer, base, class_qn, node)
     if resolution.kind == "skip":
         return
     if resolution.target is not None:
@@ -270,20 +382,29 @@ def _emit_base(
             return
         seen.add(key)
     ambiguity: Optional[Dict[str, Any]] = None
-    if resolution.kind == "workspace" and resolution.target is not None:
-        entry: ClassEntry = analyzer.collector.class_table[resolution.target]
+    if resolution.kind in ("workspace", "rebound") and resolution.target is not None:
+        known = analyzer.collector.class_table.get(resolution.target)
         if resolution.target == class_qn:
             return
+        target_path = known.path if known is not None else (resolution.path or analyzer.path)
         to_ref: Dict[str, Any] = {
             "kind": "Class",
             "qualifiedName": resolution.target,
-            "relativePath": entry.path,
+            "relativePath": target_path,
         }
-        label = "verified"
-        rationale = (
-            f"INHERITS: class {class_qn} → {resolution.target} resolved through "
-            f"{resolution.note} (verified)."
-        )
+        if resolution.kind == "workspace":
+            label = "verified"
+            rationale = (
+                f"INHERITS: class {class_qn} → {resolution.target} resolved through "
+                f"{resolution.note} (verified)."
+            )
+        else:
+            label = "heuristic"
+            rationale = (
+                f"INHERITS: class {class_qn} → {resolution.target} is a candidate (heuristic): "
+                f"{bounded_text(resolution.note)}."
+            )
+            ambiguity = {"candidates": [resolution.target], "reason": bounded_text(resolution.note)}
     elif resolution.kind in ("external", "builtin") and resolution.target is not None:
         to_ref = analyzer.external_ref(resolution.target)
         shown = to_ref["qualifiedName"]

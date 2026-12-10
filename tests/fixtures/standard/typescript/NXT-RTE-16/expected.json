@@ -1,0 +1,28 @@
+{
+  "rule": "A file named Route.ts (capitalised) is not the route.ts convention (file names are case-sensitive).",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/route (file convention 'route.js|ts')",
+  "realistic": false,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "GET /n16/x -> 404"
+    ]
+  },
+  "model": "negative",
+  "check": {
+    "kind": "routes-next",
+    "served": [],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n16/x": {
+            "status": 404,
+            "chain": []
+          }
+        }
+      }
+    ]
+  }
+}

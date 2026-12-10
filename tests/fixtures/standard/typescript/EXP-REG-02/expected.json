@@ -1,0 +1,61 @@
+{
+  "rule": "Each verb method (get, post, put, patch, delete, head, options) registers that verb.",
+  "source": "Express 5.3.0 lib/application.js (app.METHOD / app.route / app.use) and router 2.x lib/index.js (Router.route, Router.use, handle) - source of the pinned version; docs https://expressjs.com/en/5x/api.html app.METHOD for methods.forEach (http.METHODS)",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "ROUTE POST \"/items\" stack=[a]",
+      "ROUTE PUT \"/items/:id\" stack=[b]",
+      "ROUTE PATCH \"/items/:id\" stack=[c]",
+      "ROUTE DELETE \"/items/:id\" stack=[d]",
+      "POST /items -> 200 chain=[server.js:3]",
+      "PUT /items/1 -> 200 chain=[server.js:4]",
+      "PATCH /items/1 -> 200 chain=[server.js:5]",
+      "DELETE /items/1 -> 200 chain=[server.js:6]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-express",
+    "served": [
+      "POST /items",
+      "PUT /items/1",
+      "PATCH /items/1",
+      "DELETE /items/1"
+    ],
+    "versions": [
+      {
+        "label": "express v5",
+        "probes": {
+          "POST /items": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "PUT /items/1": {
+            "status": 200,
+            "chain": [
+              "server.js:4"
+            ]
+          },
+          "PATCH /items/1": {
+            "status": 200,
+            "chain": [
+              "server.js:5"
+            ]
+          },
+          "DELETE /items/1": {
+            "status": 200,
+            "chain": [
+              "server.js:6"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

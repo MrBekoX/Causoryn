@@ -1,0 +1,6 @@
+export class Cfg {
+  static load = (): number => 1;
+}
+export function use(): number {
+  return Cfg.load();
+}

@@ -1,0 +1,24 @@
+{
+  "rule": "An interface name without the `I` prefix as first entry is still an interface (IMPLEMENTS).",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.2.4 Class base specification: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1524-class-base-specification",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H12.Impl|class|src relation=interface target=T:H12.Comparer|interface|src explicit=true",
+        "BASE Program.cs derived=T:H12.Impl|class|src relation=interface target=T:H12.Disposer|interface|src explicit=true"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "IMPLEMENTS Class:H12.Impl -> Interface:H12.Comparer",
+        "IMPLEMENTS Class:H12.Impl -> Interface:H12.Disposer"
+      ]
+    }
+  }
+}

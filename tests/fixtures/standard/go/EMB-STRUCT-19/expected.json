@@ -1,0 +1,41 @@
+{
+ "rule": "pkg.T where the package declares T once per build constraint: the embedded type is the declaration compiled in the context.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Struct types' (#Struct_types): an embedded field is a field declared with a type but no explicit field name: T or *T or pkg.T, optionally instantiated; Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block; Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: a file is compiled only if its GOOS/GOARCH file-name suffix and its //go:build line match the build context; documented in `go doc go/build` 'Build Constraints'",
+ "kind": "embed",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nEMBED main.go::main.File -> osx/osx_linux.go::osx.Handle\nFILE main.go pkg=main compiled\nFILE osx/osx_linux.go pkg=osx compiled\nFILE osx/osx_windows.go ignored-by-build-constraints\nIMPORT main.go example.com/row/osx -> pkg=osx files=osx/osx_linux.go\n# ALT-CONFIG 1: goos=windows\nEMBED main.go::main.File -> osx/osx_windows.go::osx.Handle\nFILE main.go pkg=main compiled\nFILE osx/osx_linux.go ignored-by-build-constraints\nFILE osx/osx_windows.go pkg=osx compiled\nIMPORT main.go example.com/row/osx -> pkg=osx files=osx/osx_windows.go\n"
+ },
+ "facts": {
+  "calls": [],
+  "alts": [
+   {
+    "compiled": [
+     "main.go",
+     "osx/osx_windows.go"
+    ],
+    "calls": [],
+    "embeds": [
+     "main.go::main.File|osx/osx_windows.go::osx.Handle"
+    ],
+    "imports": [
+     "main.go|osx/osx_windows.go"
+    ]
+   }
+  ],
+  "ignoredFiles": [
+   "osx/osx_windows.go"
+  ],
+  "embeds": [
+   [
+    "main.go::main.File",
+    "osx/osx_linux.go::osx.Handle",
+    "workspace"
+   ]
+  ]
+ }
+}

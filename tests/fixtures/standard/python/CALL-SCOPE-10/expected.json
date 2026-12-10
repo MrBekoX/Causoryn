@@ -1,0 +1,19 @@
+{
+  "kind": "calls",
+  "rule": "After `global name` in another function rebinds the module name, a call in a third function goes to the new object.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 7.12 The global statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-global-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.install",
+      "CALL main.drive -> main.use",
+      "CALL main.use -> main.other_plugin",
+      "RAN main.drive",
+      "RAN main.install",
+      "RAN main.other_plugin",
+      "RAN main.use",
+      "REACH main.drive -> main.other_plugin"
+    ]
+  },
+  "model": "outside"
+}

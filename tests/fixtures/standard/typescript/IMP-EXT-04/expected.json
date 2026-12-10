@@ -1,0 +1,26 @@
+{
+  "rule": "A relative specifier whose file does not exist is unresolved (no guess).",
+  "source": "https://nodejs.org/api/modules.html#all-together",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.ts:2 import './nope' -> UNRESOLVED"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 2,
+        "how": "import",
+        "spec": "./nope",
+        "target": "UNRESOLVED"
+      }
+    ]
+  }
+}

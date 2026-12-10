@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
+use super::cfgs::union;
 use super::modtree::{ModId, ModTarget, ModuleTree};
 use super::resolve::{external_class, external_reason, Prefix, Scope};
 use super::tables::{clip, insert_node, join_q, push_edge, push_evidence, NodeKey, Reach, Tables};
@@ -32,6 +33,14 @@ struct Spec {
     rationale: String,
     ambiguity: Option<Value>,
     warn: Option<String>,
+}
+
+/// Why a gated declaration is never `verified`: the graph is a view of the code in every build
+/// configuration, and the declaration holds only in some of them.
+const GATED_REASON: &str = "the declaration exists only in some build configurations (cfg gate on the item, its module or its file)";
+
+fn gated_ambiguity(target: &str) -> Value {
+    json!({ "candidates": [clip(target)], "reason": GATED_REASON })
 }
 
 fn external_spec(file: &str, lines: (usize, usize), full: &[String], written: &str) -> Spec {
@@ -70,18 +79,32 @@ fn mod_specs(tree: &ModuleTree) -> Vec<Spec> {
     for decl in &tree.mod_decls {
         match &decl.target {
             ModTarget::Found(target) if *target == decl.file => {}
-            ModTarget::Found(target) => specs.push(Spec {
-                file: decl.file.clone(),
-                lines: decl.line,
-                rationale: format!(
-                    "IMPORTS: 'mod {}' loads {target} (verified; module file lookup).",
-                    clip(&decl.name)
-                ),
-                ambiguity: None,
-                target: Target::File(target.clone()),
-                resolution: "verified",
-                warn: None,
-            }),
+            ModTarget::Found(target) => {
+                // Capped when the declaration or the loaded file exists in a configuration its
+                // own file does not (`cfgs.rs`): gates of the `mod` item, of its modules and of
+                // the loaded file, against the gates of the declaring file.
+                let gated = !union(&decl.gates, tree.file_gates(target))
+                    .is_subset(tree.file_gates(&decl.file));
+                specs.push(Spec {
+                    file: decl.file.clone(),
+                    lines: decl.line,
+                    rationale: if gated {
+                        format!(
+                            "IMPORTS: 'mod {}' loads {target} (heuristic: {GATED_REASON}).",
+                            clip(&decl.name)
+                        )
+                    } else {
+                        format!(
+                            "IMPORTS: 'mod {}' loads {target} (verified; module file lookup).",
+                            clip(&decl.name)
+                        )
+                    },
+                    ambiguity: gated.then(|| gated_ambiguity(target)),
+                    target: Target::File(target.clone()),
+                    resolution: if gated { "heuristic" } else { "verified" },
+                    warn: None,
+                });
+            }
             ModTarget::Missing => {
                 let name = clip(&join_q(&decl.sym_module, &decl.name));
                 specs.push(unresolved_spec(
@@ -126,7 +149,14 @@ fn module_use_spec(
     if *target == entry.file {
         return None;
     }
-    let (resolution, ambiguity, how) = if exact {
+    let gated = !union(&entry.gates, tree.gates_of(module)).is_subset(tree.file_gates(&entry.file));
+    let (resolution, ambiguity, how) = if exact && gated {
+        (
+            "heuristic",
+            Some(gated_ambiguity(target)),
+            "cfg-gated `use`".to_string(),
+        )
+    } else if exact {
         ("verified", None, "module tree".to_string())
     } else {
         let item = clip(&entry.path[consumed]);

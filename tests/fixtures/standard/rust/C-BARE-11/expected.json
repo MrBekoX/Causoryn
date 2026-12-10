@@ -1,0 +1,22 @@
+{
+  "rule": "`const fn`, `unsafe fn`, `extern \"C\" fn` and `pub(crate) fn` are ordinary items of the module: bare calls bind to them.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#item-scopes (rules names.scopes.items.module, names.scopes.items.nested-modules)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::b\nBIND crate::c\nBIND crate::d\nBIND crate::a\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::a",
+    "CALL crate::probe -> crate::b",
+    "CALL crate::probe -> crate::c",
+    "CALL crate::probe -> crate::d"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "rule": "Path calls `super::f()`, `self::f()` and `crate::f()` bind to the named module's function.",
+  "source": "https://doc.rust-lang.org/reference/paths.html#path-qualifiers (rules paths.qualifiers.mod-self, paths.qualifiers.super, paths.qualifiers.crate) and paths.html#paths-in-expressions",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::m::p_super\nBIND crate::f\nCALLER crate::m::p_self\nBIND crate::m::f\nCALLER crate::m::p_crate\nBIND crate::f\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::m::p_super -> crate::f",
+    "CALL crate::m::p_self -> crate::m::f",
+    "CALL crate::m::p_crate -> crate::f"
+  ],
+  "allowVerified": []
+}

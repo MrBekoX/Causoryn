@@ -1,0 +1,50 @@
+{
+ "rule": "An importing file excluded by a GOOS suffix (main_windows.go) is not compiled; the compiled file's imports are the ones that count.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: a file is compiled only if its GOOS/GOARCH file-name suffix and its //go:build line match the build context; documented in `go doc go/build` 'Build Constraints'",
+ "kind": "imports",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func lib/a.go::lib.A\nFILE lib/a.go pkg=lib compiled\nFILE main.go pkg=main compiled\nFILE main_windows.go ignored-by-build-constraints\nFILE other/o.go pkg=other compiled\nIMPORT main.go example.com/row/lib -> pkg=lib files=lib/a.go\n# ALT-CONFIG 1: goos=windows\nCALL main.go:5 main.main -> func lib/a.go::lib.A\nCALL main_windows.go:5 main.init -> func other/o.go::other.O\nFILE lib/a.go pkg=lib compiled\nFILE main.go pkg=main compiled\nFILE main_windows.go pkg=main compiled\nFILE other/o.go pkg=other compiled\nIMPORT main.go example.com/row/lib -> pkg=lib files=lib/a.go\nIMPORT main_windows.go example.com/row/other -> pkg=other files=other/o.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|lib/a.go::lib.A|5"
+  ],
+  "alts": [
+   {
+    "compiled": [
+     "lib/a.go",
+     "main.go",
+     "main_windows.go",
+     "other/o.go"
+    ],
+    "calls": [
+     "main.go::main.main|lib/a.go::lib.A|5",
+     "main_windows.go::main.init|other/o.go::other.O|5"
+    ],
+    "embeds": [],
+    "imports": [
+     "main.go|lib/a.go",
+     "main_windows.go|other/o.go"
+    ]
+   }
+  ],
+  "ignoredFiles": [
+   "main_windows.go"
+  ],
+  "imports": [
+   {
+    "file": "main.go",
+    "path": "example.com/row/lib",
+    "kind": "workspace",
+    "files": [
+     "lib/a.go"
+    ]
+   }
+  ]
+ }
+}

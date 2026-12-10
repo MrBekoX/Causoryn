@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "A `for` target is a local binding: it shadows a module-level function of the same name.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 8.3 The for statement (https://docs.python.org/3.13/reference/compound_stmts.html#the-for-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.fire",
+      "CALL main.fire -> main.one",
+      "RAN main.drive",
+      "RAN main.fire",
+      "RAN main.one",
+      "REACH main.drive -> main.one"
+    ]
+  },
+  "model": "outside"
+}

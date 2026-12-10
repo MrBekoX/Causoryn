@@ -1,0 +1,28 @@
+{
+  "rule": "`#[test_case(..)]` (test-case crate) generates one test per attribute.",
+  "source": "test-case 3.4.1 (crates.io): crates/test-case-macros src/lib.rs (`#[test_case]` expands to `mod double { #[test] fn one() .. }`)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [
+      "tokio 1.54.1",
+      "rstest 0.29.1",
+      "async-std 1.13.2",
+      "actix-web 4.22.0",
+      "test-case 3.4.1",
+      "proptest 1.12.0"
+    ],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::double::test_case_1_one: test\ntests::double::test_case_2_two: test\n\n2 tests, 0 benchmarks\n   Doc-tests r_t_test_25\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::double::test_case_1_one",
+    "TEST crate::tests::double::test_case_2_two"
+  ],
+  "allowVerified": []
+}

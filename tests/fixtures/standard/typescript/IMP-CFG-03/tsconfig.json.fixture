@@ -1,0 +1,1 @@
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@app/*": ["src/*"] }, "module": "esnext", "moduleResolution": "bundler", "strict": true } }

@@ -1,0 +1,4 @@
+const express = require("express");
+const app = express();
+app.get("/x", function named(req, res) { res.send("named"); });
+module.exports = app;

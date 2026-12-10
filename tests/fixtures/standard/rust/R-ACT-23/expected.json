@@ -1,0 +1,27 @@
+{
+  "rule": "The scope macro compares the attribute path exactly (`Path::is_ident`, case-sensitive): `#[ROUTE]` and the inner verbs of `#[actix_web::routes]` are prefixed; the aliases `#[GET]` and `#[Route]` and `#[actix_web::head]` are not.",
+  "source": "actix-web-codegen 4.6.0 src/scope.rs (`modify_attribute_with_scope`, `has_allowed_methods_in_scope`: `Path::is_ident` on the attribute path) and src/route.rs (`MethodType::from_path`; `Args::new`, `Route::new`, `impl ToTokens for Route`: the attribute makes `struct <fn>` with `impl HttpServiceFactory { fn register }`, so the route exists only once the factory is passed to `App::service`/`Scope::service`/`ServiceConfig::service`); actix-web 4.22.0 src/app.rs (`App::service`, `App::configure`), src/scope.rs (`Scope::service`: the scope path prefixes every registered resource), src/request.rs (`HttpRequest::match_pattern`, used as the oracle)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "actix-web 4.22.0"
+    ],
+    "output": "$ cargo run --quiet\nNOROUTE GET /i1 404\nROUTE GET /v1/i1 -> crate::v1::i\nNOROUTE GET /i2 404\nROUTE GET /v1/i2 -> crate::v1::i\nNOROUTE GET /h 404\nROUTE GET /v1/h -> crate::v1::h\nROUTE GET /g -> crate::v1::g\nNOROUTE GET /v1/g 404\nROUTE GET /r -> crate::v1::r\nNOROUTE GET /v1/r 404\nROUTE HEAD /hd -> crate::v1::hd\nNOROUTE HEAD /v1/hd 404\nNOROUTE GET /c 404\nROUTE GET /v1/c -> crate::v1::c\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /v1/i1 -> crate::v1::i",
+    "ROUTE GET /v1/i2 -> crate::v1::i",
+    "ROUTE GET /v1/h -> crate::v1::h",
+    "ROUTE GET /g -> crate::v1::g",
+    "ROUTE GET /r -> crate::v1::r",
+    "ROUTE HEAD /hd -> crate::v1::hd",
+    "ROUTE GET /v1/c -> crate::v1::c"
+  ]
+}

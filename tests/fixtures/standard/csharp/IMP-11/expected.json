@@ -1,0 +1,32 @@
+{
+  "rule": "A value obtained from a factory whose result type is never named still depends on the factory's file only.",
+  "source": "Documented semantics (docs/en/language-analyzers.md §3.1 and PROTOCOL.md 'IMPORTS'): a file imports every other analysed file that declares a type its names resolve to. Independent checks: Roslyn symbol binding (REF) and compile-dependence (compilation without file B must break file A).",
+  "feature": "imports",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL A.cs:1 site=invocation caller=M:P.A::F|Ordinary|src|class local=- callee=M:P.Factory::Make|Ordinary|src|class",
+        "CALL A.cs:1 site=invocation caller=M:P.A::F|Ordinary|src|class local=- callee=M:P.Widget::Size|Ordinary|src|class",
+        "CALL Factory.cs:1 site=creation caller=M:P.Factory::Make|Ordinary|src|class local=- callee=CTOR:T:P.Widget|class|src",
+        "NEEDS A.cs Factory.cs",
+        "NEEDS Factory.cs Widget.cs",
+        "REF A.cs Factory.cs",
+        "REF A.cs Widget.cs",
+        "REF Factory.cs Widget.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "imports": [
+        "A.cs -> Factory.cs",
+        "A.cs -> Widget.cs",
+        "Factory.cs -> Widget.cs"
+      ],
+      "compileOnly": []
+    }
+  }
+}

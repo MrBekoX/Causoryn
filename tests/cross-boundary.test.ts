@@ -230,8 +230,9 @@ function assertCitesFileLine(
   files: ReadonlyMap<string, FixtureFile>,
   analyzerId: string,
   needle: string,
+  resolution: "verified" | "heuristic" = "verified",
 ): void {
-  expect(edge.resolution, "zincir kenarı verified olmalı").toBe("verified");
+  expect(edge.resolution, `zincir kenarı ${resolution} olmalı`).toBe(resolution);
   const evidence = edge.evidence ?? [];
   expect(evidence.length, "verified kenar ≥1 kanıt (TŞ §8 invariant i)").toBeGreaterThan(0);
   const withSpan = evidence.find((item) => item.span !== undefined);
@@ -552,7 +553,10 @@ describe("B8 cross-boundary: TS zinciri (fixture-ts-orders)", () => {
       fromQualifiedName: "POST /orders",
       toQualifiedName: "ordersRoute",
     });
-    assertCitesFileLine(edge, files, TS_ANALYZER_ID, 'router.post("/orders"');
+    // The example's `Router` is a plain class that stores paths in an array: nothing proves it serves HTTP, so by the
+    // generic-receiver rule (a receiver that is a plain class of the analysis set) the route link is `heuristic`. The
+    // CALLS chain below stays `verified`: the compiler resolves those calls.
+    assertCitesFileLine(edge, files, TS_ANALYZER_ID, 'router.post("/orders"', "heuristic");
   });
 
   it("CALLS: createOrdersRoute → OrdersService.create; kanıt çağrı satırını içerir", () => {

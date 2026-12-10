@@ -1,0 +1,61 @@
+{
+  "rule": "[Test] with parameters decorated by [Values]/[Range] and [TestCase] without [Test] are tests.",
+  "source": "nunit/nunit tags v4.6.1 and v5.0.0 src/NUnitFramework/framework/Internal/Builders/DefaultSuiteBuilder.cs (CanBuildFrom/BuildFrom), NUnitTestFixtureBuilder.cs, DefaultTestCaseBuilder.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; nunit4: NUnit 4.6.1 (NUnit3TestAdapter 6.4.0) | nunit5: NUnit 5.0.0 (NUnit3TestAdapter 6.4.0); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "nunit4": [
+        "TRX Calc.Tests.ParamTests OnlyTestCase(5) OnlyTestCase(5) Passed",
+        "TRX Calc.Tests.ParamTests RangeTest(1) RangeTest(1) Passed",
+        "TRX Calc.Tests.ParamTests RangeTest(2) RangeTest(2) Passed",
+        "TRX Calc.Tests.ParamTests RangeTest(3) RangeTest(3) Passed",
+        "TRX Calc.Tests.ParamTests ValuesTest(1) ValuesTest(1) Passed",
+        "TRX Calc.Tests.ParamTests ValuesTest(2) ValuesTest(2) Passed",
+        "TRX Calc.Tests.ParamTests ValuesTest(3) ValuesTest(3) Passed",
+        "listed: OnlyTestCase(5)",
+        "listed: RangeTest(1)",
+        "listed: RangeTest(2)",
+        "listed: RangeTest(3)",
+        "listed: ValuesTest(1)",
+        "listed: ValuesTest(2)",
+        "listed: ValuesTest(3)"
+      ],
+      "nunit5": [
+        "TRX Calc.Tests.ParamTests OnlyTestCase(5) OnlyTestCase(5) Passed",
+        "TRX Calc.Tests.ParamTests RangeTest(1) RangeTest(1) Passed",
+        "TRX Calc.Tests.ParamTests RangeTest(2) RangeTest(2) Passed",
+        "TRX Calc.Tests.ParamTests RangeTest(3) RangeTest(3) Passed",
+        "TRX Calc.Tests.ParamTests ValuesTest(1) ValuesTest(1) Passed",
+        "TRX Calc.Tests.ParamTests ValuesTest(2) ValuesTest(2) Passed",
+        "TRX Calc.Tests.ParamTests ValuesTest(3) ValuesTest(3) Passed",
+        "listed: OnlyTestCase(5)",
+        "listed: RangeTest(1)",
+        "listed: RangeTest(2)",
+        "listed: RangeTest(3)",
+        "listed: ValuesTest(1)",
+        "listed: ValuesTest(2)",
+        "listed: ValuesTest(3)"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "nunit4": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.ParamTests.OnlyTestCase",
+        "Calc.Tests.ParamTests.RangeTest",
+        "Calc.Tests.ParamTests.ValuesTest"
+      ]
+    },
+    "nunit5": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.ParamTests.OnlyTestCase",
+        "Calc.Tests.ParamTests.RangeTest",
+        "Calc.Tests.ParamTests.ValuesTest"
+      ]
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "rule": "A directory import resolves to index.ts (CommonJS-mode file).",
+  "source": "TypeScript 5.9.3 src/compiler/moduleNameResolver.ts (ts.resolveModuleName); https://www.typescriptlang.org/docs/handbook/modules/reference.html (Directory modules (index))",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/b.ts:1 import './lib' -> src/lib/index.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/b.ts",
+        "line": 1,
+        "how": "import",
+        "spec": "./lib",
+        "target": "src/lib/index.ts"
+      }
+    ]
+  }
+}

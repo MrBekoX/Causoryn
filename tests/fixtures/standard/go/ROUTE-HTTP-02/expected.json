@@ -1,0 +1,28 @@
+{
+ "rule": "mux.HandleFunc on a local ServeMux registers a method-less pattern routed to the named function.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /items -> pattern=\"/items\" handler=app.list status=200\nPROBE POST /items/new -> pattern=\"/items/new\" handler=app.create status=200\nPROBE GET /items/x -> pattern=\"\" handler=http.NotFound status=404\nROUTE /items handler=app.list\nROUTE /items/new handler=app.create\n",
+  "probes": "GET /items\nPOST /items/new\nGET /items/x\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "*",
+    "/items",
+    "app.list"
+   ],
+   [
+    "*",
+    "/items/new",
+    "app.create"
+   ]
+  ]
+ }
+}

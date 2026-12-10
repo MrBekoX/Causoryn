@@ -1,0 +1,32 @@
+{
+  "rule": "A call through an interface type binds to the interface method signature (the statically declared target; a runtime implementation is chosen dynamically).",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/objects.html (Object types / interfaces); ECMA-262 does not give interfaces",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:4 r.save -> src/a.ts:Repo.save@1  [sig:src/a.ts:Repo.save@1] scope=fn",
+      "HERIT src/a.ts:2 SqlRepo IMPLEMENTS Repo -> src/a.ts:Repo@1"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:4",
+        "callee": "r.save",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Repo.save",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+ "rule": "A vendored dependency (-mod=vendor): the import path example.com/acme/lib is served from vendor/example.com/acme/lib.",
+ "source": "go help modules, 'Vendoring' (vendor/modules.txt, -mod=vendor)",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=vendor)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=vendor)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func vendor/example.com/acme/lib/lib.go::lib.Do\nFILE main.go pkg=main compiled\nIMPORT main.go example.com/acme/lib -> pkg=lib files=vendor/example.com/acme/lib/lib.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|vendor/example.com/acme/lib/lib.go::lib.Do|5"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

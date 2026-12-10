@@ -1,0 +1,19 @@
+{
+  "kind": "calls",
+  "rule": "A parameter named like a module-level class shadows it: `Model.create()` in the function goes to the argument, not to the module-level class's member.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.build -> main.Other.load",
+      "CALL main.drive -> main.build",
+      "CLASS main.Config noinit",
+      "CLASS main.Other noinit",
+      "RAN main.Other.load",
+      "RAN main.build",
+      "RAN main.drive",
+      "REACH main.drive -> main.Other.load"
+    ]
+  },
+  "model": "outside"
+}

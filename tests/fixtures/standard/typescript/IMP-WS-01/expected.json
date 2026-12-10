@@ -1,0 +1,26 @@
+{
+  "rule": "A workspace package imported by its package.json name resolves to its `main`/`types` entry inside the workspace.",
+  "source": "https://nodejs.org/api/packages.html#main; https://docs.npmjs.com/cli/v10/using-npm/workspaces; TypeScript 5.9.3 src/compiler/moduleNameResolver.ts (ts.resolveModuleName)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=Bundler module=ESNext",
+      "# tsc --noEmit: clean",
+      "IMPORT packages/app/src/a.ts:1 import '@acme/lib' -> packages/lib/src/index.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "packages/app/src/a.ts",
+        "line": 1,
+        "how": "import",
+        "spec": "@acme/lib",
+        "target": "packages/lib/src/index.ts"
+      }
+    ]
+  }
+}

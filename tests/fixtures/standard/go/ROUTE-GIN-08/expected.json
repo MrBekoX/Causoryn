@@ -1,0 +1,27 @@
+{
+ "rule": "r.Match(methods, path, h) registers each listed method on the path.",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go (*RouterGroup).Match",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\nROUTE GET /form handler=app.form\nROUTE POST /form handler=app.form\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/form",
+    "app.form"
+   ],
+   [
+    "POST",
+    "/form",
+    "app.form"
+   ]
+  ]
+ }
+}

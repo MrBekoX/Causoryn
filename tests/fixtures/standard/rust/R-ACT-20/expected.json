@@ -1,0 +1,22 @@
+{
+  "rule": "Two scopes mounting the handlers of one `configure` function: each handler is served under both prefixes.",
+  "source": "actix-web-codegen 4.6.0 src/route.rs (`Args::new`, `Route::new`, `impl ToTokens for Route`: the attribute makes `struct <fn>` with `impl HttpServiceFactory { fn register }`, so the route exists only once the factory is passed to `App::service`/`Scope::service`/`ServiceConfig::service`); actix-web 4.22.0 src/app.rs (`App::service`, `App::configure`), src/scope.rs (`Scope::service`: the scope path prefixes every registered resource), src/request.rs (`HttpRequest::match_pattern`, used as the oracle)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "actix-web 4.22.0"
+    ],
+    "output": "$ cargo run --quiet\nNOROUTE GET /p 404\nROUTE GET /v1/p -> crate::p\nROUTE GET /v2/p -> crate::p\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /v1/p -> crate::p",
+    "ROUTE GET /v2/p -> crate::p"
+  ]
+}

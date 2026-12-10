@@ -1,0 +1,19 @@
+{
+  "rule": "A raw identifier `r#try()` binds to `fn r#try`.",
+  "source": "https://doc.rust-lang.org/reference/identifiers.html#raw-identifiers (rule ident.raw.intro)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::try\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::try"
+  ]
+}

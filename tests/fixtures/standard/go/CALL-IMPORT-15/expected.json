@@ -1,0 +1,22 @@
+{
+ "rule": "An imported function defined in a _test.go file of that package is not visible to importers; an exported function of the non-test files is.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block; Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/cmd/go/internal/load/pkg.go: TestGoFiles are compiled only into the package's own test binary",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func p/p.go::p.Real\nCALL p/p_test.go:7 p.TestReal -> func p/p.go::p.Real\nCALL p/p_test.go:7 p.TestReal -> func p/p_test.go::p.Helper\nFILE main.go pkg=main compiled\nFILE p/p.go pkg=p compiled\nFILE p/p_test.go pkg=p compiled\nIMPORT main.go example.com/row/p -> pkg=p files=p/p.go\nIMPORT p/p_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|p/p.go::p.Real|5",
+   "p/p_test.go::p.TestReal|p/p.go::p.Real|7",
+   "p/p_test.go::p.TestReal|p/p_test.go::p.Helper|7"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

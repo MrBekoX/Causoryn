@@ -1,0 +1,20 @@
+{
+  "rule": "A `match` arm binding shadows the module function inside the arm.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#pattern-binding-scopes (rules names.scopes.pattern-bindings.*) and #pattern-binding-shadowing",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::one\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::one"
+  ],
+  "allowVerified": []
+}

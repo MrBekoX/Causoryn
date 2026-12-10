@@ -33,7 +33,7 @@ import {
   type TypeScriptAdapterInput,
   type TypeScriptAdapterResult,
 } from "../src/index.js";
-import { createSnapshot, sha256Hex, utf8Encode } from "@causoryn/domain";
+import { MAX_CARRIED_ROUTES_PER_FILE, MAX_CARRIED_ROUTE_CHARS, createSnapshot, sha256Hex, utf8Encode } from "@causoryn/domain";
 import type { SnapshotEdgeInput, SnapshotNodeInput } from "@causoryn/domain";
 
 /* ------------------------------------------------------------------ */
@@ -255,7 +255,7 @@ describe("extractFrameworkEdges — pozitif (Express: fixture-ts-express)", () =
     ]);
   });
 
-  it("app.get/post + router.get kayıtları için üç verified ROUTES_TO kenarı üretir", () => {
+  it("app.get/post için verified, bağlanmamış router.get için heuristic ROUTES_TO kenarı üretir", () => {
     expect(gateway.edges).toHaveLength(3);
 
     const getUsers = frameworkEdge(gateway, "GET /products", "listProductsHandler");
@@ -271,7 +271,9 @@ describe("extractFrameworkEdges — pozitif (Express: fixture-ts-express)", () =
     ).toBe(true);
 
     const adminStats = frameworkEdge(gateway, "GET /admin/stats", "getAdminStatsHandler");
-    expect(adminStats.resolution).toBe("verified");
+    // The router is never mounted in the request, so its full path is unproven (table rows EXP-MNT-01..11): heuristic.
+    expect(adminStats.resolution).toBe("heuristic");
+    expect(adminStats.ambiguity?.candidates).toEqual(["getAdminStatsHandler"]);
     expect(
       edgeCitesLine(sources, adminStats, 'router.get("/admin/stats"'),
     ).toBe(true);
@@ -341,7 +343,7 @@ describe("extractFrameworkEdges — pozitif (Express: fixture-ts-express)", () =
           edge.from.qualifiedName === name,
       );
       expect(routes).toHaveLength(1);
-      expect(routes[0]?.resolution).toBe("verified");
+      expect(routes[0]?.resolution).toBe(name === "GET /admin/stats" ? "heuristic" : "verified");
     }
   });
 
@@ -513,7 +515,9 @@ describe("extractFrameworkEdges — negatif (framework olmayan proje)", () => {
       (edge) => edge.kind === "ROUTES_TO" && sameRef(edge.from, endpoint),
     );
     expect(routes).toHaveLength(1);
-    expect(routes[0]?.resolution).toBe("verified");
+    // The receiver is a class of the request, not a proven server (table rows GEN-RCV-01..04): heuristic.
+    expect(routes[0]?.resolution).toBe("heuristic");
+    expect(routes[0]?.ambiguity?.candidates).toEqual(["listThings"]);
   });
 
   it("fixture-ts-orders (Faz A fixture'ı) gateway'de boş kalır; POST /orders özniteliği değişmez", () => {
@@ -606,17 +610,95 @@ describe("extractFrameworkEdges — Express attribution kapsamı (receiver taban
     ]);
   });
 
-  it("client.get jenerik Faz A üretiminde kalır: Endpoint var, framework etiketi YOK", () => {
-    const endpoint = findNode(main, "Endpoint", "GET /external-url");
-    expect("framework" in (endpoint.attributes ?? {})).toBe(false);
-    const routes = main.edges.filter(
-      (edge) => edge.kind === "ROUTES_TO" && sameRef(edge.from, endpoint),
-    );
-    expect(routes).toHaveLength(1);
-    expect(routes[0]?.resolution).toBe("verified");
+  it("client.get bir sunucu değildir: Endpoint ve ROUTES_TO üretilmez, uyarı yazılır", () => {
+    // An HTTP client call is not a route registration (table rows GEN-RCV-01..04).
+    expect(main.nodes.some((node) => node.kind === "Endpoint" && node.qualifiedName === "GET /external-url")).toBe(false);
+    expect(main.warnings.some((warning) => warning.includes("Route registration not modeled") && warning.includes("/external-url"))).toBe(true);
 
     const usersEndpoint = findNode(main, "Endpoint", "GET /users");
     expect(usersEndpoint.attributes?.["framework"]).toBe("express");
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* Unproven registration sites: data on the File node, no Endpoint     */
+/* ------------------------------------------------------------------ */
+
+describe("unproven route registration sites (File node attribute, no Endpoint)", () => {
+  const sites = (relativePath: string, result: ReturnType<typeof analyzeTypeScriptProgram>): Array<Record<string, unknown>> => {
+    const file = result.nodes.find((node) => node.kind === "File" && node.qualifiedName === relativePath);
+    return (file?.attributes?.["unprovenRoutes"] ?? []) as Array<Record<string, unknown>>;
+  };
+
+  it("a registration on a router passed as a parameter, an interface-typed receiver and a client call are kept as sites", () => {
+    const result = analyzeTypeScriptProgram({
+      workspaceId: "w_unproven_sites",
+      rootDir: EXPRESS_FIXTURE_ROOT,
+      sources: [
+        {
+          relativePath: "src/routes.ts",
+          content: [
+            "export function listOrders(): void {}",
+            "export function register(router: any, client: { post(url: string, cb: () => void): void }): void {",
+            '  router.get("/orders", listOrders);',
+            '  router.post("/orders", () => undefined);',
+            '  client.post("/upload", listOrders);',
+            '  router.get("relative", listOrders);',
+            "}",
+            "",
+          ].join("\n"),
+        },
+      ],
+    });
+    expect(result.nodes.some((node) => node.kind === "Endpoint")).toBe(false);
+    expect(result.edges.some((edge) => edge.kind === "ROUTES_TO")).toBe(false);
+    const kept = sites("src/routes.ts", result);
+    expect(kept.map((site) => `${String(site["method"])} ${String(site["path"])} L${String(site["startLine"])}`)).toEqual([
+      "GET /orders L3",
+      "POST /orders L4",
+      "POST /upload L5",
+    ]);
+    expect(kept[0]?.["handler"]).toEqual({ kind: "Function", qualifiedName: "listOrders", relativePath: "src/routes.ts" });
+    expect(kept[1]?.["handler"]).toBeUndefined();
+    expect(typeof kept[0]?.["sourceHash"]).toBe("string");
+  });
+
+  it("an Express router mounted under a prefix the worker cannot read keeps its registrations as sites, with no Endpoint", () => {
+    const result = analyzeTypeScriptProgram({
+      workspaceId: "w_unproven_mount",
+      rootDir: EXPRESS_FIXTURE_ROOT,
+      sources: [
+        {
+          relativePath: "src/app.ts",
+          content: [
+            'import express from "express";',
+            "export function listOrders(): void {}",
+            "const router = express.Router();",
+            'router.get("/orders", listOrders);',
+            "const app = express();",
+            "declare const prefix: string;",
+            "app.use(prefix, router);",
+            "",
+          ].join("\n"),
+        },
+      ],
+    });
+    expect(result.nodes.some((node) => node.kind === "Endpoint")).toBe(false);
+    const kept = sites("src/app.ts", result);
+    expect(kept).toMatchObject([{ method: "GET", path: "/orders", startLine: 4, handler: { qualifiedName: "listOrders" } }]);
+  });
+
+  it("a hostile file keeps at most MAX_CARRIED_ROUTES_PER_FILE sites and drops an over-long route", () => {
+    const lines = Array.from({ length: MAX_CARRIED_ROUTES_PER_FILE + 40 }, (_, index) => `  r.get("/p${String(index)}", () => undefined);`);
+    lines.push(`  r.get("/${"x".repeat(MAX_CARRIED_ROUTE_CHARS)}", () => undefined);`);
+    const result = analyzeTypeScriptProgram({
+      workspaceId: "w_unproven_bound",
+      rootDir: EXPRESS_FIXTURE_ROOT,
+      sources: [{ relativePath: "src/many.ts", content: `export function f(r: any): void {\n${lines.join("\n")}\n}\n` }],
+    });
+    const kept = sites("src/many.ts", result);
+    expect(kept).toHaveLength(MAX_CARRIED_ROUTES_PER_FILE);
+    expect(kept.every((site) => String(site["path"]).length <= MAX_CARRIED_ROUTE_CHARS)).toBe(true);
   });
 });
 

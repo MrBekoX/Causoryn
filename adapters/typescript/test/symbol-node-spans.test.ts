@@ -55,8 +55,8 @@ const BILLING = [
 const ROUTES = [
   'import { handleInvoice } from "./billing.js";', // 1
   "", // 2
-  "interface Router {", // 3
-  "  post(path: string, handler: (lines: number[]) => number): void;", // 4
+  "class Router {", // 3
+  "  post(path: string, handler: (lines: number[]) => number): void { void [path, handler]; }", // 4
   "}", // 5
   "", // 6
   "export function registerRoutes(router: Router): void {", // 7
@@ -156,7 +156,9 @@ describe("TypeScript adapter: symbol node declaration spans", { timeout: 60_000 
   it("nodes derived while resolving calls (no CONTAINS edge) carry their declaration span", () => {
     const result = analyze();
     expect(spanOf(result, "Method", "Ledger.label")).toEqual({ startLine: 2, endLine: 2 });
-    expect(spanOf(result, "Handler", "local")).toEqual({ startLine: 10, endLine: 10 });
+    // A function-local arrow held in a variable has no node (table row CALL-FN-24); a function-local function declaration has
+    // one of its own, with its own span (table rows CALL-FN-11, CALL-FN-16).
+    expect(result.nodes.some((node) => node.qualifiedName === "local")).toBe(false);
     expect(spanOf(result, "Function", "nested")).toEqual({ startLine: 11, endLine: 13 });
     expect(spanOf(result, "Method", "Ledger.total")).toEqual({ startLine: 4, endLine: 7 });
   });

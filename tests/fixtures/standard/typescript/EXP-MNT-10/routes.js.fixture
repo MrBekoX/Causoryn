@@ -1,0 +1,3 @@
+const app = require("./app");
+function getUsers(req, res) { res.send("getUsers"); }
+app.get("/users", getUsers);

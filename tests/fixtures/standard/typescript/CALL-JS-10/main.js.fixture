@@ -1,0 +1,9 @@
+class Task {
+  constructor(handler) { this.handler = handler; }
+  run() { return this.handler(); }
+}
+function work() { return 1; }
+function main() {
+  return new Task(work).run();
+}
+main();

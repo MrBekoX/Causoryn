@@ -1,0 +1,9 @@
+const http = require("node:http");
+const axios = require("axios");
+const server = http.createServer((req, res) => { console.log("server received:", req.method, req.url); res.end("ok"); });
+server.listen(0, "127.0.0.1", async () => {
+  const client = axios.create({ baseURL: "http://127.0.0.1:" + server.address().port });
+  await client.get("/users/1", { timeout: 1000 });
+  console.log("axios.get registered no route on any server; it sent a request to the server above");
+  server.close();
+});

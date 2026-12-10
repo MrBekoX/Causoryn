@@ -1,0 +1,23 @@
+{
+  "rule": "A fn declared once per platform (`#[cfg(unix)]` and `#[cfg(not(unix))]`, one node) makes a call only under an in-body `#[cfg(feature)]` in one declaration (an `if let` statement, a struct-literal field): the other declaration's plain call to the same fn does not make it a call of every configuration, so `home_dir -> env_home` and `limits -> tls_sessions` are not verified; `limits` verifiably calls `max_conn`.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: the cfg attribute conditionally includes what it is attached to) and https://doc.rust-lang.org/reference/attributes.html (outer attributes on statements, expressions, match arms and struct expression fields)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo rustc --bin probe_plain --profile test [--features ..] -- --emit=mir (default features, `env-override`, `tls`, both; the direct calls of the listed fns in rustc's MIR)"
+    ],
+    "tools": [
+      "rustc 1.97.0 --emit=mir"
+    ],
+    "output": "$ cargo rustc --bin probe_plain --profile test [--features ..] -- --emit=mir\n## default features\nFN fn platform::home_dir() -> Option<PathBuf> {\n  CALL _0 = passwd_home()\nFN fn limits() -> Limits {\n  CALL _1 = max_conn()\n## --features env-override\nFN fn platform::home_dir() -> Option<PathBuf> {\n  CALL _1 = env_home()\n  CALL _2 = discriminant(_1);\n  CALL _0 = Option::<PathBuf>::Some(copy _3);\n  CALL _0 = passwd_home()\nFN fn limits() -> Limits {\n  CALL _1 = max_conn()\n## --features tls\nFN fn platform::home_dir() -> Option<PathBuf> {\n  CALL _0 = passwd_home()\nFN fn limits() -> Limits {\n  CALL _1 = max_conn()\n  CALL _2 = tls_sessions()\n## --features env-override,tls\nFN fn platform::home_dir() -> Option<PathBuf> {\n  CALL _1 = env_home()\n  CALL _2 = discriminant(_1);\n  CALL _0 = Option::<PathBuf>::Some(copy _3);\n  CALL _0 = passwd_home()\nFN fn limits() -> Limits {\n  CALL _1 = max_conn()\n  CALL _2 = tls_sessions()\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::platform::limits -> crate::platform::max_conn",
+    "CALL crate::platform::home_dir -> NONE"
+  ],
+  "manifest": "[features]\nenv-override = []\ntls = []"
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "Starlette 1.x has no `@app.get(...)` / `@app.route(...)` decorators (`Starlette.route` was removed in 1.0): code that uses a `@app.route(...)` decorator on a Starlette application fails at import; the oracle is the 0.52.1 `Starlette.route` decorator in the previous major.",
+  "source": "starlette 0.52.1 source: starlette/applications.py Starlette.route (deprecated decorator, removed in 1.0); starlette/routing.py Route.__init__ (methods default GET, HEAD added)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /legacy -> main.legacy",
+      "ROUTE POST /legacy-post -> main.legacy_post",
+      "ROUTE-AUTO HEAD /legacy -> main.legacy"
+    ]
+  },
+  "model": "positive"
+}

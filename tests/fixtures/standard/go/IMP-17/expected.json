@@ -1,0 +1,26 @@
+{
+ "rule": "A relative import path (./util) is not valid in module mode: the import does not resolve.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block; go help packages ('local imports')",
+ "kind": "imports",
+ "model": "negative",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=1\nmain.go:3:8: \"./util\" is relative, but relative import paths are not supported in module mode\nmain.go:3:8: local import \"./util\" in non-local package\n# [.] go vet exit=1\nmain.go:3:8: \"./util\" is relative, but relative import paths are not supported in module mode\nmain.go:3:8: local import \"./util\" in non-local package\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> dynamic other\nFILE main.go pkg=main compiled\nFILE util/util.go pkg=util compiled\nIMPORT main.go ./util -> external pkg=\nLOADERROR main.go:3:8: could not import ./util (invalid package name: \"\")\nLOADERROR main.go:3:8: local import \"./util\" in non-local package\n"
+ },
+ "facts": {
+  "calls": [],
+  "alts": [],
+  "ignoredFiles": [],
+  "imports": [
+   {
+    "file": "main.go",
+    "path": "./util",
+    "kind": "external",
+    "files": []
+   }
+  ]
+ }
+}

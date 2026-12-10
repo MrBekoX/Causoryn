@@ -1,0 +1,4 @@
+const { http, HttpResponse } = require("msw");
+function getUserResolver() { return HttpResponse.json({ id: 1 }); }
+const handlers = [http.get("/api/user", getUserResolver)];
+module.exports = { handlers, getUserResolver };

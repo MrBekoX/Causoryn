@@ -1,0 +1,7 @@
+import { describe, it, test, expect } from "vitest";
+
+describe("suite", () => {
+  it.only("focused", () => {});
+  it.skip("skipped", () => {});
+  it.todo("later");
+});

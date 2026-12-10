@@ -1,0 +1,32 @@
+{
+  "rule": "A method of an object exported from another file (api.load()) binds to the object-literal method in that file.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/modules.html (Exports); ECMA-262 13.2.5",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:3 api.load -> src/api.ts:api.load@2  [sig:src/api.ts:api.load@2] scope=fn",
+      "IMPORT src/a.ts:1 import './api' -> src/api.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:3",
+        "callee": "api.load",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/api.ts",
+            "qname": "api.load",
+            "line": 2
+          }
+        ]
+      }
+    ]
+  }
+}

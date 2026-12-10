@@ -137,6 +137,9 @@ export const MAX_GLOBAL_USINGS_PER_PROJECT = 512;
 /** Maximum `projectReferences` entries of one project (mirrors Protocol.cs MaxProjectReferencesPerProject). */
 export const MAX_PROJECT_REFERENCES_PER_PROJECT = 512;
 
+/** Maximum `preprocessorSymbols` entries of one project (mirrors Protocol.cs MaxPreprocessorSymbolsPerProject). */
+export const MAX_PREPROCESSOR_SYMBOLS_PER_PROJECT = 1024;
+
 /** One `global using` directive the .NET SDK generates for a project (MSBuild `Using` item). */
 export interface CSharpGlobalUsing {
   /** Dotted namespace or type name (`Include`). */
@@ -156,6 +159,20 @@ export interface CSharpProjectSpec {
   readonly globalUsings: readonly CSharpGlobalUsing[];
   /** Workspace-relative paths of referenced projects that own analyzed sources. */
   readonly projectReferences: readonly string[];
+  /**
+   * Conditional compilation symbols of the configuration the worker parses the project's
+   * files with (Debug: `DefineConstants`, `DEBUG`, the target framework symbols).
+   */
+  readonly preprocessorSymbols?: readonly string[];
+  /**
+   * Analysed sources of this project that it does not compile (`Compile Remove`, `EnableDefaultCompileItems=false`,
+   * the SDK's default excludes). The worker leaves them out of the analysis. Absent: none.
+   */
+  readonly excludedSources?: readonly string[];
+  /** A `Compile` item or a property it depends on could not be evaluated: the worker keeps the project's tests as `heuristic`. */
+  readonly compileItemsUncertain?: boolean;
+  /** Request files an unevaluated `Compile Remove` (literal spec, unknown condition) may remove: their tests and routes are not `verified`. */
+  readonly compileUncertainSources?: readonly string[];
 }
 
 /** Result of the read-only MSBuild project model discovery. */

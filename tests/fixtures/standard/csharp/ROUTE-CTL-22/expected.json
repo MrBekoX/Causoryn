@@ -1,0 +1,31 @@
+{
+  "rule": "Named arguments (Name, Order) do not change the template; the template may also be given by name (template:).",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (CreateSelectors / IsSilentRouteAttribute: one selector per route-defining attribute, silent verb attributes grouped)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Named verbs=GET handler=Shop.Controllers.NamedController::List declaring=Shop.Controllers.NamedController controller=Shop.Controllers.NamedController",
+        "ENDPOINT pattern=api/Named/create verbs=POST handler=Shop.Controllers.NamedController::Create declaring=Shop.Controllers.NamedController controller=Shop.Controllers.NamedController",
+        "ENDPOINT pattern=api/Named/{id} verbs=GET handler=Shop.Controllers.NamedController::Get declaring=Shop.Controllers.NamedController controller=Shop.Controllers.NamedController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Named verbs=GET handler=Shop.Controllers.NamedController::List declaring=Shop.Controllers.NamedController controller=Shop.Controllers.NamedController",
+        "ENDPOINT pattern=api/Named/create verbs=POST handler=Shop.Controllers.NamedController::Create declaring=Shop.Controllers.NamedController controller=Shop.Controllers.NamedController",
+        "ENDPOINT pattern=api/Named/{id} verbs=GET handler=Shop.Controllers.NamedController::Get declaring=Shop.Controllers.NamedController controller=Shop.Controllers.NamedController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Named -> Method:Shop.Controllers.NamedController.List",
+        "GET /api/Named/{id} -> Method:Shop.Controllers.NamedController.Get",
+        "POST /api/Named/create -> Method:Shop.Controllers.NamedController.Create"
+      ]
+    }
+  }
+}

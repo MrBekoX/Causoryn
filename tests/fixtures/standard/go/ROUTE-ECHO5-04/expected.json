@@ -1,0 +1,22 @@
+{
+ "rule": "(v5) Route-level middleware is passed after the handler; the second argument is the handler.",
+ "source": "echo v5.4.7 (github.com/labstack/echo/v5), echo.go (*Echo).Add / Any / Match and group.go (*Group).AddRoute / Group, observed through e.Router().Routes()",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "echo5",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=echo5  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=echo5  (go1.26.0 linux/amd64)\nROUTE GET /admin handler=app.adminPanel\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/admin",
+    "app.adminPanel"
+   ]
+  ]
+ }
+}

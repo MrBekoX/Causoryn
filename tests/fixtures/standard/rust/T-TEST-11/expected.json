@@ -1,0 +1,20 @@
+{
+  "rule": "`#[cfg(windows)] #[test]` is removed on a unix host.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rules cfg.attr.intro, cfg.attr.crate-level-attrs: cfg-false items and inner `#![cfg]` content are not included, so the test harness never sees them)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::unix_only: test\n\n1 test, 0 benchmarks\n   Doc-tests r_t_test_11\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::unix_only"
+  ],
+  "allowVerified": []
+}

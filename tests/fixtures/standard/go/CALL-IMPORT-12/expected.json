@@ -1,0 +1,20 @@
+{
+ "rule": "A package-level variable whose name equals the directory name of an import whose clause name differs: pkg.Method() is a call on the variable, not on the package.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block; Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Declarations and scope' (#Declarations_and_scope): scope of package-block, file-block, parameter and function-local identifiers; an inner declaration hides the outer one",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:11 main.main -> func clients/http/http.go::httpclient.Get\nFILE clients/http/http.go pkg=httpclient compiled\nFILE main.go pkg=main compiled\nIMPORT main.go example.com/row/clients/http -> pkg=httpclient files=clients/http/http.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|clients/http/http.go::httpclient.Get|11"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

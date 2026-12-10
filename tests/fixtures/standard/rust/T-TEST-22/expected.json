@@ -1,0 +1,19 @@
+{
+  "rule": "`#[test]` fns in `examples/*.rs` and `benches/*.rs` are not run by `cargo test` (examples are only built).",
+  "source": "https://doc.rust-lang.org/cargo/reference/cargo-targets.html#target-auto-discovery and https://doc.rust-lang.org/cargo/commands/cargo-test.html (target selection: library and binary unit tests, tests/*.rs and tests/*/main.rs integration tests, doc tests; examples are built, not run)",
+  "realistic": false,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\n0 tests, 0 benchmarks\n     Running tests/t.rs\nreal: test\n\n1 test, 0 benchmarks\n   Doc-tests r_t_test_22\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::t::real"
+  ]
+}

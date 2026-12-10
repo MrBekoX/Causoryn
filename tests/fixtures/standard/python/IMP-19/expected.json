@@ -1,0 +1,13 @@
+{
+  "kind": "imports",
+  "rule": "A module that imports itself or its package `__init__` (`from . import sibling` in `__init__`).",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 5.8 Package Relative Imports (https://docs.python.org/3.13/reference/import.html#package-relative-imports)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py imports . main",
+    "facts": [
+      "IMPORT main.py -> pkg/__init__.py",
+      "IMPORT pkg/__init__.py -> pkg/sibling.py"
+    ]
+  },
+  "model": "positive"
+}

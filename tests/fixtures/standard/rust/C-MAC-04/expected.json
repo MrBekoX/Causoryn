@@ -1,0 +1,20 @@
+{
+  "rule": "A call in the arguments of `println!` is a real call that binds to the module's function.",
+  "source": "https://doc.rust-lang.org/reference/macros.html#macro-invocation (rule macro.invocation.expr: an expression macro is replaced by its expansion; the expansion of println!/vec!/format!/assert_eq! evaluates the argument expressions) and std macro docs https://doc.rust-lang.org/std/macro.println.html",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::compute\n42\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::compute"
+  ],
+  "allowVerified": []
+}

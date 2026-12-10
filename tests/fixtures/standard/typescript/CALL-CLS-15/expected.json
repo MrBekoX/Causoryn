@@ -1,0 +1,31 @@
+{
+  "rule": "A call in a class field initializer / static block runs at construction or class-definition time; the callee binds normally.",
+  "source": "ECMA-262 15.7.14 Runtime Semantics: ClassDefinitionEvaluation (field initializers); TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (Class fields)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:3 seed -> src/a.ts:seed@1  [sig:src/a.ts:seed@1] scope=field"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:3",
+        "callee": "seed",
+        "scope": "field",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "seed",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

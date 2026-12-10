@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "Functions defined in a package `__init__.py` are members of the package module; a call inside it binds to them.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 5.2 Packages / 5.2.1 Regular packages / 5.2.2 Namespace packages (https://docs.python.org/3.13/reference/import.html#packages)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.run -> pkg.entry",
+      "CALL pkg.entry -> pkg.helper",
+      "RAN main.run",
+      "RAN pkg.entry",
+      "RAN pkg.helper",
+      "REACH main.run -> pkg.helper"
+    ]
+  },
+  "model": "outside"
+}

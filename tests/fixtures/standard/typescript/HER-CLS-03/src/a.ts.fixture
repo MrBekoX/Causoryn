@@ -1,0 +1,2 @@
+export default class A { run(): number { return 1; } }
+export class Z {}

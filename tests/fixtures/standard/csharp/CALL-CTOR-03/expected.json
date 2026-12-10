@@ -1,0 +1,29 @@
+{
+  "rule": "Constructor initializers `base(...)`/`this(...)` are calls of constructors; calls in a constructor body belong to the constructor.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.11.2 Constructor initializers: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#15112-constructor-initializers",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Ctor3.Customer|class|src relation=base target=T:Ctor3.Entity|class|src explicit=true",
+        "CALL Program.cs:4 site=invocation caller=M:Ctor3.Entity::.ctor|Constructor|src|class local=- callee=M:Ctor3.Entity::Init|Ordinary|src|class",
+        "CALL Program.cs:7 site=ctor-initializer caller=M:Ctor3.Customer::.ctor|Constructor|src|class local=- callee=CTOR:T:Ctor3.Customer|class|src",
+        "CALL Program.cs:8 site=ctor-initializer caller=M:Ctor3.Customer::.ctor|Constructor|src|class local=- callee=CTOR:T:Ctor3.Entity|class|src",
+        "CALL Program.cs:8 site=invocation caller=M:Ctor3.Customer::.ctor|Constructor|src|class local=- callee=M:Ctor3.Customer::Audit|Ordinary|src|class",
+        "CALL Program.cs:9 site=invocation caller=M:Ctor3.Customer::Audit|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class"
+      ]
+    }
+  },
+  "model": "outside",
+  "variants": {
+    "console": {
+      "model": "outside",
+      "calls": [
+        "Method:Ctor3.Customer.Audit -> UnknownExternal:System.Console.WriteLine",
+        "Method:Ctor3.Customer.constructor -> Method:Ctor3.Customer.Audit",
+        "Method:Ctor3.Entity.constructor -> Method:Ctor3.Entity.Init"
+      ]
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "routes",
+  "rule": "A trailing slash in the path is kept; `/x` and `/x/` are different paths.",
+  "source": "fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE GET /noslash -> main.noslash",
+      "ROUTE GET /slash/ -> main.slash"
+    ]
+  },
+  "model": "positive"
+}

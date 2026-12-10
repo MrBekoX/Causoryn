@@ -355,8 +355,10 @@ describe(
           const edge = path.edges[0] as Record<string, unknown>;
           // Kenarın resolution'u KENDİ alanında (ayrı alan sözleşmesi).
           expect(edge.kind).toBe("ROUTES_TO");
-          expect(edge.resolution).toBe("verified");
-          expect(path.resolution).toBe("verified");
+          // The example's `Router` is a plain class that stores paths in an array: nothing proves it serves HTTP, so the
+          // route link is `heuristic` (generic receiver rule), and the one-edge chain takes the weakest level.
+          expect(edge.resolution).toBe("heuristic");
+          expect(path.resolution).toBe("heuristic");
           expect(path.stoppedReason).toBe("leaf");
 
           // Kenar başına evidence: kanıt kimlikleri + kayıtları.

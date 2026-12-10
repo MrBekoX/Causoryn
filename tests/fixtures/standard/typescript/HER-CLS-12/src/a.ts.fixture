@@ -1,0 +1,3 @@
+export interface Base { extra: number }
+export class Base { run(): number { return 1; } }
+export class B extends Base {}

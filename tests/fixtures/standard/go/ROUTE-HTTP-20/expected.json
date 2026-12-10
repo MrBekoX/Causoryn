@@ -1,0 +1,17 @@
+{
+ "rule": "A client method named Get/Post taking a path-like first argument is a plain method call, not a route registration.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "negative",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /v1/users -> pattern=\"\" handler=http.NotFound status=404\nPROBE POST /v1/orders -> pattern=\"\" handler=http.NotFound status=404\n",
+  "probes": "GET /v1/users\nPOST /v1/orders\n"
+ },
+ "facts": {
+  "routes": []
+ }
+}

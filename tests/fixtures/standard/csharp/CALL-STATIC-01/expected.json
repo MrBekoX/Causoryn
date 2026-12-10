@@ -1,0 +1,26 @@
+{
+  "rule": "`using static` and alias directives still bind to the declaring type's member.",
+  "source": "ECMA-334 7th ed. §14.5.4 Using static directives / §14.5.2 Using alias directives: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/namespaces.md#1454-using-static-directives",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:8 site=invocation caller=M:App.Use::One|Ordinary|src|class local=- callee=M:Util.Calc::Add|Ordinary|src|class",
+        "CALL Program.cs:9 site=invocation caller=M:App.Use::Two|Ordinary|src|class local=- callee=M:Util.Calc::Add|Ordinary|src|class",
+        "NEEDS Program.cs Math2.cs",
+        "REF Program.cs Math2.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:App.Use.One -> Method:Util.Calc.Add",
+        "Method:App.Use.Two -> Method:Util.Calc.Add"
+      ]
+    }
+  }
+}

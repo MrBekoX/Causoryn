@@ -1,0 +1,20 @@
+{
+  "rule": "An integration test file `tests/api.rs` is its own test crate; its tests are listed.",
+  "source": "https://doc.rust-lang.org/reference/attributes/testing.html#the-test-attribute (rules attributes.testing.test.intro, attributes.testing.test.allowed-positions: only free, monomorphic, parameterless functions returning a Termination type; attributes.testing.test.enabled: compiled only in test mode)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\n0 tests, 0 benchmarks\n     Running tests/api.rs\nnested::inner: test\nworks: test\n\n2 tests, 0 benchmarks\n   Doc-tests r_t_test_07\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::api::nested::inner",
+    "TEST crate::tests::api::works"
+  ]
+}

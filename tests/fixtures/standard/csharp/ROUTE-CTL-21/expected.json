@@ -1,0 +1,31 @@
+{
+  "rule": "[HttpHead], [HttpOptions] and [HttpPatch] register their own verbs.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (CreateSelectors / IsSilentRouteAttribute: one selector per route-defining attribute, silent verb attributes grouped)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Verbs/h verbs=HEAD handler=Shop.Controllers.VerbsController::H declaring=Shop.Controllers.VerbsController controller=Shop.Controllers.VerbsController",
+        "ENDPOINT pattern=api/Verbs/o verbs=OPTIONS handler=Shop.Controllers.VerbsController::O declaring=Shop.Controllers.VerbsController controller=Shop.Controllers.VerbsController",
+        "ENDPOINT pattern=api/Verbs/p/{id} verbs=PATCH handler=Shop.Controllers.VerbsController::P declaring=Shop.Controllers.VerbsController controller=Shop.Controllers.VerbsController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Verbs/h verbs=HEAD handler=Shop.Controllers.VerbsController::H declaring=Shop.Controllers.VerbsController controller=Shop.Controllers.VerbsController",
+        "ENDPOINT pattern=api/Verbs/o verbs=OPTIONS handler=Shop.Controllers.VerbsController::O declaring=Shop.Controllers.VerbsController controller=Shop.Controllers.VerbsController",
+        "ENDPOINT pattern=api/Verbs/p/{id} verbs=PATCH handler=Shop.Controllers.VerbsController::P declaring=Shop.Controllers.VerbsController controller=Shop.Controllers.VerbsController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "HEAD /api/Verbs/h -> Method:Shop.Controllers.VerbsController.H",
+        "OPTIONS /api/Verbs/o -> Method:Shop.Controllers.VerbsController.O",
+        "PATCH /api/Verbs/p/{id} -> Method:Shop.Controllers.VerbsController.P"
+      ]
+    }
+  }
+}

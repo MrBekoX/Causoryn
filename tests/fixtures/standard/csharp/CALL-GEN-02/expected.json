@@ -1,0 +1,34 @@
+{
+  "rule": "A generic type and a non-generic type of the same name are two types; the analyzer drops the arity so both map to one node name.",
+  "source": "ECMA-334 7th ed. §7.8.1 Namespace and type names (a type is identified by name and number of type parameters) and §8.4 Constructed types: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/basic-concepts.md#781-general",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:13 site=creation caller=M:Res.Result::Fail|Ordinary|src|class local=- callee=CTOR:T:Res.Result|class|src",
+        "CALL Program.cs:20 site=invocation caller=M:Res.Program::Main|Ordinary|src|class local=- callee=M:Res.Result::Describe|Ordinary|src|class",
+        "CALL Program.cs:20 site=invocation caller=M:Res.Program::Main|Ordinary|src|class local=- callee=M:Res.Result::Describe|Ordinary|src|class",
+        "CALL Program.cs:20 site=invocation caller=M:Res.Program::Main|Ordinary|src|class local=- callee=M:Res.Result::Fail|Ordinary|src|class",
+        "CALL Program.cs:20 site=invocation caller=M:Res.Program::Main|Ordinary|src|class local=- callee=M:Res.Result::Ok|Ordinary|src|class",
+        "CALL Program.cs:20 site=invocation caller=M:Res.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:6 site=creation caller=M:Res.Result::Ok|Ordinary|src|class local=- callee=CTOR:T:Res.Result|class|src"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Res.Program.Main -> Method:Res.Result.Describe",
+        "Method:Res.Program.Main -> Method:Res.Result.Fail",
+        "Method:Res.Program.Main -> Method:Res.Result.Ok",
+        "Method:Res.Program.Main -> UnknownExternal:System.Console.WriteLine",
+        "Method:Res.Result.Fail -> Class:Res.Result",
+        "Method:Res.Result.Ok -> Class:Res.Result"
+      ]
+    }
+  },
+  "notes": "Documented naming: arity is not carried (PROTOCOL.md qualifiedName rules)."
+}

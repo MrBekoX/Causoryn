@@ -1,0 +1,21 @@
+{
+  "kind": "calls",
+  "rule": "A variable of the enclosing function, seen from a nested function (closure), shadows the module-level function of the same name.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 7.13 The nonlocal statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-nonlocal-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.outer",
+      "CALL main.outer -> main.outer.inner",
+      "CALL main.outer.inner -> main.other",
+      "RAN main.drive",
+      "RAN main.other",
+      "RAN main.outer",
+      "RAN main.outer.inner",
+      "REACH main.drive -> main.other",
+      "REACH main.drive -> main.outer.inner",
+      "REACH main.outer -> main.other"
+    ]
+  },
+  "model": "outside"
+}

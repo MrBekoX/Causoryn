@@ -1,0 +1,42 @@
+{
+  "rule": "A call to a function-typed parameter or local callback (cb()) has no workspace declaration to bind to.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/functions.html (Callbacks)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:3 cb -> LOCAL(cb)  [sig:src/a.ts:withCb@2] scope=fn",
+      "CALL src/a.ts:6 withCb -> src/a.ts:withCb@2  [sig:src/a.ts:withCb@2] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:3",
+        "callee": "cb",
+        "scope": "fn",
+        "alts": [
+          {
+            "raw": "LOCAL(cb)"
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:6",
+        "callee": "withCb",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "withCb",
+            "line": 2
+          }
+        ]
+      }
+    ]
+  }
+}

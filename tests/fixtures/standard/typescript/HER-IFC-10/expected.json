@@ -1,0 +1,35 @@
+{
+  "rule": "Interface heritage through an import alias with a path alias (tsconfig paths) resolves to the declaration file.",
+  "source": "https://www.typescriptlang.org/tsconfig/#paths; TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=Bundler module=ESNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/user.ts:2 User EXTENDS Base -> src/types.ts:Base@1",
+      "IMPORT src/user.ts:1 import-type '@app/types' -> src/types.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/user.ts",
+        "line": 2,
+        "owner": "User",
+        "kw": "EXTENDS",
+        "expr": "Base",
+        "alts": [
+          {
+            "path": "src/types.ts",
+            "qname": "Base",
+            "line": 1
+          }
+        ],
+        "base": ""
+      }
+    ]
+  }
+}

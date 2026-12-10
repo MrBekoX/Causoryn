@@ -1,0 +1,34 @@
+{
+  "rule": "`class C implements I` is an IMPLEMENTS edge C -> I.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (implements Clauses)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:2 SqlRepo IMPLEMENTS Repo -> src/a.ts:Repo@1"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 2,
+        "owner": "SqlRepo",
+        "kw": "IMPLEMENTS",
+        "expr": "Repo",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Repo",
+            "line": 1
+          }
+        ],
+        "base": ""
+      }
+    ]
+  }
+}

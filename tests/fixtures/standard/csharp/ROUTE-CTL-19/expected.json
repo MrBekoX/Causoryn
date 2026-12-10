@@ -1,0 +1,25 @@
+{
+  "rule": "A generic controller type is not a controller; a closed derived controller inherits its actions.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/Controllers/ControllerFeatureProvider.cs (IsController: public, top-level, non-abstract, non-generic, no [NonController], name ends with 'Controller' (OrdinalIgnoreCase) or has [Controller])",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Products verbs=GET handler=Shop.Controllers.EntityController`1[[Shop.Controllers.Product, Row, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null]]::List declaring=Shop.Controllers.EntityController`1[[Shop.Controllers.Product, Row, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null]] controller=Shop.Controllers.ProductsController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Products verbs=GET handler=Shop.Controllers.EntityController`1[[Shop.Controllers.Product, Row, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null]]::List declaring=Shop.Controllers.EntityController`1[[Shop.Controllers.Product, Row, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null]] controller=Shop.Controllers.ProductsController"
+      ]
+    }
+  },
+  "model": "outside",
+  "variants": {
+    "web": {
+      "model": "outside",
+      "routes": [
+        "GET /api/Products -> Method:Shop.Controllers.EntityController`1[[Shop.Controllers.Product, Row, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null]].List"
+      ]
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "rule": "`baseUrl` makes a bare specifier resolve relative to baseUrl.",
+  "source": "https://www.typescriptlang.org/tsconfig/#baseUrl",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=Bundler module=ESNext",
+      "# tsc --noEmit: 1 error(s)",
+      "# tsc: src/deep/a.ts:1 TS2305 Module '\"util\"' has no exported member 'u'.",
+      "IMPORT src/deep/a.ts:1 import 'util' -> src/util.ts"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/deep/a.ts",
+        "line": 1,
+        "how": "import",
+        "spec": "util",
+        "target": "src/util.ts"
+      }
+    ]
+  }
+}

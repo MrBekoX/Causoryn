@@ -618,9 +618,10 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
 
   it("dekoratör varyantları: router + Flask route methods + non-literal path uyarısı", () => {
     const routesSource = [
-      "from fastapi import APIRouter",
+      "from fastapi import APIRouter, FastAPI",
       "from flask import Flask",
       "",
+      "app = FastAPI()",
       "router = APIRouter()",
       "flask_app = Flask(__name__)",
       "",
@@ -649,6 +650,9 @@ describe.skipIf(!pythonAvailable)("tests/python-worker (M1-Python)", () => {
       "@flask_app.get(prefix)",
       "def not_literal_route():",
       "    return []",
+      "",
+      // An APIRouter that nothing includes serves no route (table RT-FA-12).
+      "app.include_router(router)",
       "",
     ].join("\n");
 

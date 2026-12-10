@@ -1,0 +1,21 @@
+{
+ "rule": "A method named Get/Post/Delete of a workspace type called with a '/'-prefixed string is a normal method call (an HTTP client wrapper), not a route registration.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Calls' (#Calls); Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Selectors' (#Selectors)",
+ "kind": "calls",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:11 main.main -> method main.go::main.Client.Get\nCALL main.go:12 main.main -> method main.go::main.Client.Post\nFILE main.go pkg=main compiled\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|main.go::main.Client.Get|11",
+   "main.go::main.main|main.go::main.Client.Post|12"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

@@ -1,0 +1,33 @@
+{
+  "rule": "A call through `export * from './x'` (barrel) binds to the original declaration.",
+  "source": "ECMA-262 16.2.3 ExportFromClause (export *); TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/modules.html (Re-exports)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/main.ts:3 work -> src/impl.ts:work@1  [sig:src/impl.ts:work@1] scope=fn",
+      "IMPORT src/index.ts:1 export-from './impl' -> src/impl.ts",
+      "IMPORT src/main.ts:1 import './index' -> src/index.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/main.ts:3",
+        "callee": "work",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/impl.ts",
+            "qname": "work",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+ "rule": "A selector call whose left side is a local variable with the same name as an import that is NOT used otherwise: the variable wins.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Declarations and scope' (#Declarations_and_scope): scope of package-block, file-block, parameter and function-local identifiers; an inner declaration hides the outer one",
+ "kind": "calls",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:11 main.run -> method main.go::main.logger.Print\nCALL main.go:15 main.main -> func log/log.go::log.Print\nCALL main.go:16 main.main -> func main.go::main.run\nFILE log/log.go pkg=log compiled\nFILE main.go pkg=main compiled\nIMPORT main.go example.com/row/log -> pkg=log files=log/log.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|log/log.go::log.Print|15",
+   "main.go::main.main|main.go::main.run|16",
+   "main.go::main.run|main.go::main.logger.Print|11"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

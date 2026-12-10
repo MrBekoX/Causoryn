@@ -1,0 +1,20 @@
+{
+  "rule": "`Type::new()` binds to the inherent associated function of that type.",
+  "source": "https://doc.rust-lang.org/reference/paths.html#paths-in-expressions (rule paths.expr.syntax) and items/implementations.html#inherent-implementations (rule items.impl.inherent.associated-item-path)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::A::new\nCALLER -\nBIND crate::B::new\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::A::new"
+  ],
+  "allowVerified": []
+}

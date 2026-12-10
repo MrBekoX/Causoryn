@@ -1,0 +1,13 @@
+{
+  "kind": "imports",
+  "rule": "A directory without `__init__.py` is a namespace package: `import ns.sub` imports ns/sub.py; `import ns` binds a namespace module with no file.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 5.2 Packages / 5.2.1 Regular packages / 5.2.2 Namespace packages (https://docs.python.org/3.13/reference/import.html#packages)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py imports . main",
+    "facts": [
+      "IMPORT main.py -> ns/sub.py",
+      "IMPORT main.py -> ns:ns"
+    ]
+  },
+  "model": "outside"
+}

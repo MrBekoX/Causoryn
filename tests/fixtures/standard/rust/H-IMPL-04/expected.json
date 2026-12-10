@@ -1,0 +1,21 @@
+{
+  "rule": "Two types named `Shape` in modules a and b: an `impl Tr for Shape` inside module b implements Tr for b::Shape only.",
+  "source": "https://doc.rust-lang.org/reference/items/implementations.html#trait-implementations (rule items.impl.trait.implemented-trait: the implementing type implements the implemented trait) and items/implementations.html#generic-implementations (items.impl.generics.intro)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet",
+      "RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]\n$ RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet\nerror[E0277]: the trait bound `a::Shape: Tr` is not satisfied\n  --> src/main.rs:10:19\n   |\n10 | fn neg() { need::<a::Shape>(); }\n   |                   ^^^^^^^^ unsatisfied trait bound\n   |\nhelp: the trait `Tr` is not implemented for `a::Shape`\n  --> src/main.rs:2:9\n   |\n 2 | mod a { pub struct Shape; }\n   |         ^^^^^^^^^^^^^^^^\nhelp: the trait `Tr` is implemented for `b::Shape`\n  --> src/main.rs:5:5\n   |\n 5 |     impl super::Tr for Shape {}\n   |     ^^^^^^^^^^^^^^^^^^^^^^^^\nnote: required by a bound in `need`\n  --> src/main.rs:7:12\n   |\n 7 | fn need<T: Tr>() {}\n   |            ^^ required by this bound in `need`\n\nFor more information about this error, try `rustc --explain E0277`.\nerror: could not compile `r_h_impl_04` (bin \"r_h_impl_04\") due to 1 previous error\n[exit 101]"
+  },
+  "model": "positive",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "IMPLEMENTS crate::b::Shape -> crate::Tr"
+  ]
+}

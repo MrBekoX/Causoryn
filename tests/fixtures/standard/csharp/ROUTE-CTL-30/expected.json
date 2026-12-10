@@ -1,0 +1,31 @@
+{
+  "rule": "A class-level route that is itself absolute ('/api/x') is a normal prefix; two [Route] attributes on a class multiply with the action templates.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/AttributeRouteModel.cs (CombineTemplates / IsOverridePattern: a template starting with '~/' or '/' overrides the controller prefix)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=abs/Abs/x verbs=GET handler=Shop.Controllers.AbsController::X declaring=Shop.Controllers.AbsController controller=Shop.Controllers.AbsController",
+        "ENDPOINT pattern=api/Multi/{id} verbs=GET handler=Shop.Controllers.MultiController::Get declaring=Shop.Controllers.MultiController controller=Shop.Controllers.MultiController",
+        "ENDPOINT pattern=api/v2/Multi/{id} verbs=GET handler=Shop.Controllers.MultiController::Get declaring=Shop.Controllers.MultiController controller=Shop.Controllers.MultiController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=abs/Abs/x verbs=GET handler=Shop.Controllers.AbsController::X declaring=Shop.Controllers.AbsController controller=Shop.Controllers.AbsController",
+        "ENDPOINT pattern=api/Multi/{id} verbs=GET handler=Shop.Controllers.MultiController::Get declaring=Shop.Controllers.MultiController controller=Shop.Controllers.MultiController",
+        "ENDPOINT pattern=api/v2/Multi/{id} verbs=GET handler=Shop.Controllers.MultiController::Get declaring=Shop.Controllers.MultiController controller=Shop.Controllers.MultiController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /abs/Abs/x -> Method:Shop.Controllers.AbsController.X",
+        "GET /api/Multi/{id} -> Method:Shop.Controllers.MultiController.Get",
+        "GET /api/v2/Multi/{id} -> Method:Shop.Controllers.MultiController.Get"
+      ]
+    }
+  }
+}

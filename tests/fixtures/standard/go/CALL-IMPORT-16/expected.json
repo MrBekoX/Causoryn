@@ -1,0 +1,36 @@
+{
+ "rule": "The same function name declared in two files of the imported package that differ by GOOS file-name suffix (_linux / _windows): the call binds to the one compiled for the build context.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: a file is compiled only if its GOOS/GOARCH file-name suffix and its //go:build line match the build context; documented in `go doc go/build` 'Build Constraints'",
+ "kind": "calls",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func plat/plat_linux.go::plat.Sep\nFILE main.go pkg=main compiled\nFILE plat/plat_linux.go pkg=plat compiled\nFILE plat/plat_windows.go ignored-by-build-constraints\nIMPORT main.go example.com/row/plat -> pkg=plat files=plat/plat_linux.go\n# ALT-CONFIG 1: goos=windows\nCALL main.go:5 main.main -> func plat/plat_windows.go::plat.Sep\nFILE main.go pkg=main compiled\nFILE plat/plat_linux.go ignored-by-build-constraints\nFILE plat/plat_windows.go pkg=plat compiled\nIMPORT main.go example.com/row/plat -> pkg=plat files=plat/plat_windows.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|plat/plat_linux.go::plat.Sep|5"
+  ],
+  "alts": [
+   {
+    "compiled": [
+     "main.go",
+     "plat/plat_windows.go"
+    ],
+    "calls": [
+     "main.go::main.main|plat/plat_windows.go::plat.Sep|5"
+    ],
+    "embeds": [],
+    "imports": [
+     "main.go|plat/plat_windows.go"
+    ]
+   }
+  ],
+  "ignoredFiles": [
+   "plat/plat_windows.go"
+  ]
+ }
+}

@@ -1,0 +1,7 @@
+export function setup(): number { return 1; }
+export class Svc {
+  value: number;
+  constructor() {
+    this.value = setup();
+  }
+}

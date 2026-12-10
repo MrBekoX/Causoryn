@@ -1,0 +1,21 @@
+{
+ "rule": "A package whose clause name differs from its directory name: bare calls bind inside the package.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Package clause' (#Package_clause): the package clause identifies the files of a package; the package name is not in any scope",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL internal/strutil/strutil.go:3 text.Clean -> func internal/strutil/strutil.go::text.trim\nCALL main.go:5 main.main -> func internal/strutil/strutil.go::text.Clean\nFILE internal/strutil/strutil.go pkg=text compiled\nFILE main.go pkg=main compiled\nIMPORT main.go example.com/row/internal/strutil -> pkg=text files=internal/strutil/strutil.go\n"
+ },
+ "facts": {
+  "calls": [
+   "internal/strutil/strutil.go::text.Clean|internal/strutil/strutil.go::text.trim|3",
+   "main.go::main.main|internal/strutil/strutil.go::text.Clean|5"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

@@ -1,0 +1,9 @@
+export async function GET() {
+  return new Response("row:GET");
+}
+export async function POST() {
+  return new Response("row:POST");
+}
+export async function DELETE() {
+  return new Response("row:DELETE");
+}

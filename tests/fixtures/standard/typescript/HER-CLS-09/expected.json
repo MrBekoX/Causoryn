@@ -1,0 +1,35 @@
+{
+  "rule": "A class declared inside a function that has the same name as a top-level class is a different class; `extends` of the local one binds to the local one.",
+  "source": "ECMA-262 9.1 Environment Records; 15.7 ClassDeclaration (block-scoped)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "NEW  src/a.ts:5 Child -> src/a.ts:make.Child@4  [sig:-] scope=fn",
+      "HERIT src/a.ts:4 Child EXTENDS Base -> src/a.ts:make.Base@3 baseTypes=[Base]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 4,
+        "owner": "Child",
+        "kw": "EXTENDS",
+        "expr": "Base",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "make.Base",
+            "line": 3
+          }
+        ],
+        "base": " baseTypes=[Base]"
+      }
+    ]
+  }
+}

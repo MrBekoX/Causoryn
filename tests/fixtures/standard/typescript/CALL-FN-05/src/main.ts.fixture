@@ -1,0 +1,4 @@
+import * as u from "./util";
+export function show(): string {
+  return u.format(3);
+}

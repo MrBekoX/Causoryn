@@ -1,0 +1,44 @@
+{
+  "rule": "A class exported from a namespace is a different class from a top-level class of the same name; N.Svc.run() binds to the namespace member.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/namespaces.html (Namespaces)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "NEW  src/a.ts:6 N.Svc -> src/a.ts:N.Svc@3  [sig:-] scope=fn",
+      "CALL src/a.ts:7 s.run -> src/a.ts:N.Svc.run@3  [sig:src/a.ts:N.Svc.run@3] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:6",
+        "callee": "N.Svc",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "N.Svc",
+            "line": 3
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:7",
+        "callee": "s.run",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "N.Svc.run",
+            "line": 3
+          }
+        ]
+      }
+    ]
+  }
+}

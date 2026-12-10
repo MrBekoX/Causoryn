@@ -1,0 +1,3 @@
+describe("add", () => {
+  it("is not collected by default", () => {});
+});

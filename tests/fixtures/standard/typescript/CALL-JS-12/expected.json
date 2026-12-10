@@ -1,0 +1,56 @@
+{
+  "rule": "Class getter/setter and static block are executed by Node at property access / class definition, not through a call expression (no CALLS site to bind).",
+  "source": "Node.js v24.23.0 executing the example (V8 stack of every function entry gives the caller site); ECMA-262 15.7.14 ClassDefinitionEvaluation (static blocks), 13.3.2 property access invokes getters",
+  "realistic": true,
+  "oracle": {
+    "command": "node main.js, with the V8 stack of every function entry giving the call site and the called function",
+    "facts": [
+      "# oracle: node v24.23.0 executing main.js; exit=0",
+      "RUN main.js:3 -> main.js:compute@1 scope=top",
+      "RUN main.js:6 -> main.js:Box.value@3",
+      "RUN main.js:8 -> main.js:main@5 scope=top"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "calls-runtime",
+    "sites": [
+      {
+        "key": "main.js:3",
+        "callee": "(runtime)",
+        "scope": "top",
+        "alts": [
+          {
+            "path": "main.js",
+            "qname": "compute",
+            "line": 1
+          }
+        ]
+      },
+      {
+        "key": "main.js:6",
+        "callee": "(runtime)",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "main.js",
+            "qname": "Box.value",
+            "line": 3
+          }
+        ]
+      },
+      {
+        "key": "main.js:8",
+        "callee": "(runtime)",
+        "scope": "top",
+        "alts": [
+          {
+            "path": "main.js",
+            "qname": "main",
+            "line": 5
+          }
+        ]
+      }
+    ]
+  }
+}

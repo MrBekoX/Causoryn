@@ -1,0 +1,34 @@
+{
+  "rule": "`extends N.Base` of a class exported from a namespace binds to the namespace's class, not to a same-named top-level class.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/namespaces.html (Namespaces)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:5 Child EXTENDS N.Base -> src/a.ts:N.Base@3 baseTypes=[Base]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 5,
+        "owner": "Child",
+        "kw": "EXTENDS",
+        "expr": "N.Base",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "N.Base",
+            "line": 3
+          }
+        ],
+        "base": " baseTypes=[Base]"
+      }
+    ]
+  }
+}

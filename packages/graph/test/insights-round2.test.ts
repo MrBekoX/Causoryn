@@ -138,12 +138,17 @@ describe("N2 - TS/JS files are clamped like symbols (real adapter output)", () =
 
   const manifests = [pkg("package.json", { name: "app", main: "src/index.ts" })];
 
-  it("does not call a dynamically imported or unimported file high-confidence dead", () => {
+  it("does not call a literally dynamic-imported or an unimported file high-confidence dead", () => {
     const result = findDeadCode(snapshot, { manifests });
+    // `import("./lazy")` with a literal specifier is an IMPORTS edge (the TypeScript adapter reads it like a static
+    // import), so the file is reachable: it is never a high-confidence candidate, and not being a candidate is fine.
+    const imports = snapshot.edges.filter((edge) => edge.kind === "IMPORTS");
+    const nodeById = new Map(snapshot.nodes.map((node) => [node.id, node]));
+    expect(
+      imports.some((edge) => nodeById.get(edge.from)?.qualifiedName === "src/index.ts" && nodeById.get(edge.to)?.qualifiedName === "src/lazy.ts"),
+    ).toBe(true);
     const lazy = result.candidates.find((candidate) => candidate.qualifiedName === "src/lazy.ts");
-    expect(lazy, "src/lazy.ts is loaded by import() and must be at most medium").toBeDefined();
     expect(lazy?.confidence).not.toBe("high");
-    expect(lazy?.reasons.join(" ")).toMatch(/dynamic import|require/i);
     const orphan = result.candidates.find((candidate) => candidate.qualifiedName === "src/orphan.ts");
     expect(orphan?.confidence).not.toBe("high");
   });

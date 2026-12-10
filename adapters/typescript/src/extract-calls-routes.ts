@@ -1,8 +1,7 @@
 import ts from "typescript";
 
-import type { NodeKind, SnapshotEvidenceInput } from "@causoryn/domain";
+import type { NodeKind } from "@causoryn/domain";
 
-import type { FrameworkLinkerId } from "./types.js";
 import {
   declarationSpan,
   evidenceFor,
@@ -11,18 +10,28 @@ import {
   type SourceEntry,
 } from "./analyzer-graph.js";
 import {
-  boundedDeclarationName,
   HTTP_VERBS,
   isStaticRequireCall,
+  ChosenChildren,
   matchCjsExportAssignment,
   unwrapAliasSymbol,
+  unwrapParenthesizedExpression,
   walkPreOrder,
 } from "./analyzer-primitives.js";
+import { keepUnprovenRoute } from "./unproven-routes.js";
+import { plannedDeclarationOf } from "./local-declarations.js";
+import { builtExpressModel } from "./express-routes.js";
+import { testEdgeCaveat } from "./extract-tests.js";
+import { overriddenThisCall } from "./dispatch-overrides.js";
+import { calleeSymbolOf, isRebound, writtenSymbolsOf, type WriteSite } from "./reassigned-callees.js";
 import {
   externalQualifiedName,
   isInternalDeclarationOrSymbol,
+  isModeledDeclaration,
+  isModuleLevelDeclaration,
   isResolvedInternalNonModeledCall,
-  resolveClassExpressionOwnerName,
+  ownerNameOf,
+  ownRelativePathOf,
   resolveInternalCallableRecord,
   resolveSymbolRecord,
 } from "./symbol-resolution.js";
@@ -45,7 +54,7 @@ function cjsExportCallerRecord(
     return undefined;
   }
   const match = matchCjsExportAssignment(parent);
-  if (match === undefined) return undefined;
+  if (match === undefined || !isModuleLevelDeclaration(parent)) return undefined;
   return context.assembler.ensureNode({
     kind: match.kind,
     qualifiedName: match.exportName,
@@ -53,6 +62,47 @@ function cjsExportCallerRecord(
     language: entry.language,
     location: declarationSpan(entry, parent.getSourceFile(), parent),
     bodyOwner: node,
+  });
+}
+
+/** True when `node` contains a call or `new` expression. */
+function containsCall(node: ts.Node | undefined): boolean {
+  if (node === undefined) return false;
+  let found = false;
+  walkPreOrder<undefined>(node, undefined, (child) => {
+    if (found) return new ChosenChildren<undefined>([]);
+    if (ts.isCallExpression(child) || ts.isNewExpression(child)) found = true;
+    return undefined;
+  });
+  return found;
+}
+
+/**
+ * The constructor node of a class: the node the calls in the constructor body belong to, and the node the calls of the
+ * instance field initializers belong to (they run when the object is built, inside the constructor: ECMAScript 15.7.14
+ * ClassDefinitionEvaluation, InitializeInstanceElements). A class without a written constructor has an implicit one, whose
+ * span is that of its field initializers. A class that has no node (a function-local class held in a variable, an anonymous
+ * class) has no constructor node.
+ */
+function constructorRecordOf(
+  context: AnalysisContext,
+  entry: SourceEntry,
+  owner: ts.Node,
+  constructorNode: ts.ConstructorDeclaration | ts.PropertyDeclaration,
+): NodeRecord | undefined {
+  if (!ts.isClassDeclaration(owner) && !ts.isClassExpression(owner)) return undefined;
+  if (!isModeledDeclaration(context, owner)) return undefined;
+  // The node exists to own calls: a constructor or an initializer without a call or `new` gets none.
+  if (!containsCall(ts.isConstructorDeclaration(constructorNode) ? constructorNode.body : constructorNode.initializer)) return undefined;
+  const ownerName = ownerNameOf(context, owner);
+  if (ownerName === undefined) return undefined;
+  return context.assembler.ensureNode({
+    kind: "Method",
+    qualifiedName: `${ownerName}.constructor`,
+    relativePath: entry.relativePath,
+    language: entry.language,
+    location: declarationSpan(entry, constructorNode.getSourceFile(), constructorNode),
+    ...(ts.isConstructorDeclaration(constructorNode) ? { bodyOwner: constructorNode } : {}),
   });
 }
 
@@ -65,15 +115,15 @@ function callerRecordForFunctionLike(
   const { assembler, registry, checker } = context;
 
   if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) {
+    // A function-local, block-level or namespace-member function or method has a node of its own (see `local-declarations.ts`)
+    // and owns the calls in its body; a member of an object literal inside a function has none, and its calls stay with the
+    // enclosing caller.
+    if (!isModeledDeclaration(context, node)) return undefined;
     const name = ts.getNameOfDeclaration(node);
-    if (name === undefined || !ts.isIdentifier(name)) return undefined;
-    const owner = node.parent;
-    const ownerName =
-      (ts.isClassDeclaration(owner) || ts.isInterfaceDeclaration(owner))
-        ? boundedDeclarationName(owner)
-        : resolveClassExpressionOwnerName(context, owner);
-    const qualifiedName =
-      ownerName === undefined ? name.text : `${ownerName}.${name.text}`;
+    if (name === undefined || !(ts.isIdentifier(name) || ts.isPrivateIdentifier(name))) return undefined;
+    const planned = plannedDeclarationOf(context, node);
+    const ownerName = planned === undefined ? ownerNameOf(context, node.parent) : undefined;
+    const qualifiedName = planned?.qualifiedName ?? (ownerName === undefined ? name.text : `${ownerName}.${name.text}`);
     const kind: NodeKind = ts.isMethodDeclaration(node) ? "Method" : "Function";
     const record = assembler.ensureNode({
       kind, qualifiedName,
@@ -87,10 +137,28 @@ function callerRecordForFunctionLike(
     return record;
   }
 
+  if (ts.isConstructorDeclaration(node)) return node.body === undefined ? undefined : constructorRecordOf(context, entry, node.parent, node);
+
+  // An arrow or function expression that a class property holds runs when it is called, not when the object is built: its
+  // caller is the property, a method node (the node a call `this.prop()` resolves to).
+  const holder = node.parent;
+  if (holder !== undefined && ts.isPropertyDeclaration(holder) && holder.initializer === node && (ts.isIdentifier(holder.name) || ts.isPrivateIdentifier(holder.name)) && isModeledDeclaration(context, holder)) {
+    const ownerName = ownerNameOf(context, holder.parent);
+    if (ownerName === undefined) return undefined;
+    return assembler.ensureNode({
+      kind: "Method",
+      qualifiedName: `${ownerName}.${holder.name.text}`,
+      relativePath: entry.relativePath,
+      language: entry.language,
+      location: declarationSpan(entry, holder.getSourceFile(), holder),
+    });
+  }
+
   // Anonymous arrow/function-expression: VariableDeclaration'a veya CommonJS
   // export atamasına bağlıysa caller olarak çözümlenir.
   const parent = node.parent;
   if (parent !== undefined && ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
+    if (!isModeledDeclaration(context, parent)) return undefined;
     return assembler.ensureNode({
       kind: "Handler", qualifiedName: parent.name.text,
       relativePath: entry.relativePath,
@@ -101,21 +169,40 @@ function callerRecordForFunctionLike(
   return cjsExportCallerRecord(context, entry, node);
 }
 
+/** True when the receiver's type is a plain class declared in the analysis set (a router class of the application itself); an interface, a type of a library, an HTTP client or a cache is not. */
+function hasInRequestClassType(context: AnalysisContext, receiver: ts.Expression): boolean {
+  const type = context.checker.getTypeAtLocation(receiver);
+  const symbol = type.getSymbol();
+  if (symbol === undefined || (symbol.flags & ts.SymbolFlags.Class) === 0 || (symbol.flags & ts.SymbolFlags.Interface) !== 0) return false;
+  const declarations = symbol.getDeclarations() ?? [];
+  return declarations.length > 0 && declarations.every((declaration) => ts.isClassDeclaration(declaration) && ownRelativePathOf(context, declaration) !== undefined);
+}
+
+/** True when the argument is a function: a function expression, an arrow function, or a name whose type has a call signature. */
+function isFunctionValued(context: AnalysisContext, argument: ts.Expression): boolean {
+  if (ts.isArrowFunction(argument) || ts.isFunctionExpression(argument)) return true;
+  const type = context.checker.getTypeAtLocation(argument);
+  return (type.flags & ts.TypeFlags.Any) === 0 && type.getCallSignatures().length > 0;
+}
+
+const GENERIC_ROUTE_REASON =
+  "The receiver is not proven to be an Express application or router, or a Next.js route file: `<receiver>.<verb>(path, handler)` on a class of the application is read as a route registration by its shape only (an HTTP client, a cache or a mock library has the same shape).";
+
 /**
- * `<x>.<verb>("/path", handler)` kalıbını Endpoint + ROUTES_TO'ya çevirir.
- *
- * Sprint-2 B3 genelleştirme: `framework` verilirse (Express linker'ı)
- * Endpoint `framework` özniteliği taşır ve katkı linker toplayıcısına
- * yazılır. Kalıp önceden oluşturulmuşsa ensureNode/addEdge aynı node ve
- * kenarı döndürür — kanıt birleştirilir, çift kayıt oluşmaz. Jenerik faz
- * framework'süz çağırır; Faz A davranışı bit-bit korunur.
+ * `<x>.<verb>("/path", handler)` on a receiver that the Express and Next.js linkers did not prove to be a server. Such a call
+ * is no route fact: an `axios.get(url, config)` client request, a `cache.get(path, fallback)`, an msw `http.get(path,
+ * resolver)` interceptor, a Fastify or Hono instance (no framework rule of this adapter registers their routes, and a
+ * plugin's prefix is set where the plugin is registered) have the same shape. The one exception is the framework-agnostic
+ * router class of the application itself (`class Router { post(path, handler) }` of the analysis set, the shape of
+ * `examples/fixture-ts-orders`): the receiver's type is a plain class declared in the analysis set and the handler argument is
+ * a function; the ROUTES_TO edge is then `heuristic`. Any other receiver (an interface, a library type, an untyped parameter)
+ * gives no Endpoint, and the call is counted in a warning.
  */
 export function tryRoutePattern(
   context: AnalysisContext,
   entry: SourceEntry,
   sourceFile: ts.SourceFile,
   call: ts.CallExpression,
-  framework?: FrameworkLinkerId,
 ): boolean {
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee)) return false;
@@ -124,26 +211,28 @@ export function tryRoutePattern(
   const pathArg = call.arguments[0];
   if (pathArg === undefined || !ts.isStringLiteral(pathArg)) return false;
   if (!pathArg.text.startsWith("/")) return false;
+  if (builtExpressModel(context)?.handledCalls.has(call) === true) return false; // an Express registration: the Express phase decided
 
   const assembler = context.assembler;
+  const handlerArg = call.arguments[1];
+  if (handlerArg === undefined || !isFunctionValued(context, handlerArg) || !hasInRequestClassType(context, callee.expression)) {
+    const kept = keepUnprovenRoute(context, entry, sourceFile, call, callee.name.text.toUpperCase(), pathArg.text, handlerArg);
+    assembler.addWarning(
+      `Route registration not modeled: ${entry.relativePath} '${callee.expression.getText(sourceFile)}.${callee.name.text}("${pathArg.text}", ...)' (the receiver is not proven to be an Express application or router and is not a class of the analysis set, or the handler is not a function; no Endpoint created${kept ? "; kept as an unproven registration site on the File node" : ""})`,
+    );
+    return true;
+  }
+
   const verb = callee.name.text.toUpperCase();
   const pathText = pathArg.text;
   const endpoint = assembler.ensureNode({
     kind: "Endpoint", qualifiedName: `${verb} ${pathText}`,
     relativePath: entry.relativePath,
     language: entry.language,
-    attributes:
-      framework === undefined
-        ? { method: verb, path: pathText }
-        : { method: verb, path: pathText, framework },
+    attributes: { method: verb, path: pathText },
     location: declarationSpan(entry, sourceFile, call),
   });
-  if (framework !== undefined) {
-    context.framework.nodeKeys.add(endpoint.key);
-  }
 
-  const handlerArg = call.arguments[1];
-  if (handlerArg === undefined) return true;
   if (!ts.isIdentifier(handlerArg) && !ts.isPropertyAccessExpression(handlerArg)) {
     assembler.addWarning(
       `Route handler not modeled: ${entry.relativePath} '${endpoint.node.qualifiedName}' (inline/anonymous handlers are listed in unsupportedConstructs)`,
@@ -153,63 +242,32 @@ export function tryRoutePattern(
 
   const handlerSymbol = context.checker.getSymbolAtLocation(handlerArg);
   const handlerDeclaration = handlerSymbol?.getDeclarations()?.[0];
-  const handlerRecord = resolveSymbolRecord(
-    context,
-    entry,
-    handlerSymbol,
-    handlerDeclaration,
-  );
-
-  /** ROUTES_TO ekler; framework linker koşusunda katkıyı toplayıcıya yazar. */
-  const addRouteEdge = (to: NodeRecord, evidence: SnapshotEvidenceInput): void => {
-    const record = assembler.addEdge({
-      kind: "ROUTES_TO",
-      from: endpoint,
-      to,
-      resolution: "verified",
-      evidence,
-    });
-    if (framework !== undefined) {
-      context.framework.edges.push(record);
-    }
-  };
-
-  if (handlerRecord !== undefined) {
-    addRouteEdge(
-      handlerRecord,
-      evidenceFor(
-        entry,
-        sourceFile,
-        call,
-        "route-attribute",
-        `ROUTES_TO: route registration '${endpoint.node.qualifiedName}' was resolved by the TypeChecker to handler ${handlerRecord.node.qualifiedName}.`,
-      ),
+  const handlerRecord = resolveSymbolRecord(context, entry, handlerSymbol, handlerDeclaration);
+  const target =
+    handlerRecord ??
+    (handlerSymbol !== undefined && handlerDeclaration !== undefined
+      ? assembler.ensureNode({ kind: "UnknownExternal", qualifiedName: handlerSymbol.getName() })
+      : undefined);
+  if (target === undefined) {
+    assembler.addWarning(
+      `ROUTES_TO unresolved: ${entry.relativePath} '${endpoint.node.qualifiedName}' -> handler symbol not found (Endpoint node kept, no edge created)`,
     );
     return true;
   }
-
-  if (handlerSymbol !== undefined && (handlerDeclaration !== undefined)) {
-    // Handler analiz setinin dışında bildirildi: açık external node.
-    const externalHandler = assembler.ensureNode({
-      kind: "UnknownExternal",
-      qualifiedName: handlerSymbol.getName(),
-    });
-    addRouteEdge(
-      externalHandler,
-      evidenceFor(
-        entry,
-        sourceFile,
-        call,
-        "route-attribute",
-        `ROUTES_TO: the handler of route registration '${endpoint.node.qualifiedName}' resolved to symbol ${externalHandler.node.qualifiedName} outside the analysis set; an explicit UnknownExternal node was used.`,
-      ),
-    );
-    return true;
-  }
-
-  assembler.addWarning(
-    `ROUTES_TO unresolved: ${entry.relativePath} '${endpoint.node.qualifiedName}' -> handler symbol not found (Endpoint node kept, no edge created)`,
-  );
+  assembler.addEdge({
+    kind: "ROUTES_TO",
+    from: endpoint,
+    to: target,
+    resolution: "heuristic",
+    evidence: evidenceFor(
+      entry,
+      sourceFile,
+      call,
+      "route-attribute",
+      `ROUTES_TO: route registration '${endpoint.node.qualifiedName}' on a receiver that is not proven to be a server resolves to handler ${target.node.qualifiedName} (heuristic).`,
+    ),
+    ambiguity: { candidates: [target.node.qualifiedName], reason: GENERIC_ROUTE_REASON },
+  });
   return true;
 }
 
@@ -255,6 +313,38 @@ function formatUnresolvedCalleeText(
     : collapsed;
 }
 
+/** True when every declaration of `symbol` is inside the analysis set but is not a declaration of the module scope (no node). */
+function hasOnlyUnmodeledDeclarations(context: AnalysisContext, symbol: ts.Symbol): boolean {
+  const declarations = symbol.getDeclarations() ?? [];
+  return declarations.length > 0 && declarations.every((declaration) => ownRelativePathOf(context, declaration) !== undefined && !isModeledDeclaration(context, declaration));
+}
+
+const REBOUND_REASON =
+  "The called binding is assigned again in the analysis set; the function it holds at call time is not determined statically (the type checker follows its declared type).";
+
+/** The candidates of a call whose callee binding is assigned again, or undefined when the binding is assigned once. */
+function reboundCallee(
+  context: AnalysisContext,
+  entry: SourceEntry,
+  call: ts.CallExpression,
+): { readonly candidates: readonly string[]; readonly reason: string } | undefined {
+  const symbol = calleeSymbolOf(context.checker, call.expression);
+  if (symbol === undefined) return undefined;
+  const written = writtenSymbolsOf(context);
+  if (!isRebound(written, symbol)) return undefined;
+  const sites: readonly WriteSite[] = written.writes.get(symbol) ?? [];
+  const candidates: string[] = [];
+  for (const site of sites) {
+    const value = site.value;
+    if (value === undefined || candidates.length >= 8) continue;
+    if (!ts.isIdentifier(value) && !ts.isPropertyAccessExpression(value)) continue;
+    const valueSymbol = unwrapAliasSymbol(context.checker, context.checker.getSymbolAtLocation(value));
+    const record = resolveSymbolRecord(context, entry, valueSymbol, valueSymbol?.getDeclarations()?.[0]);
+    if (record !== undefined) candidates.push(record.node.qualifiedName);
+  }
+  return { candidates, reason: REBOUND_REASON };
+}
+
 /** Çağrı/new ifadesini CALLS kenarına çevirir; uydurma hedef üretmez. */
 function emitCallEdge(
   context: AnalysisContext,
@@ -293,18 +383,40 @@ function emitCallEdge(
     (!isNew && declaration !== undefined
       ? resolveInternalCallableRecord(context, resolvedTargetSymbol, caller)
       : undefined);
+  // A call through a binding that the program assigns again runs the function the binding holds at call time, which the
+  // type checker (it follows the declared type) does not know: such a call is only a candidate.
+  const rebinding = isNew ? undefined : reboundCallee(context, entry, call);
+  // A call from a test that the run replaces (mocked module, spied function) or never executes (skipped, excluded by `.only`) is only a candidate.
+  const caveat = registryHit !== undefined && caller.node.kind === "Test" ? testEdgeCaveat(context, caller, entry.relativePath, registryHit) : undefined;
+  // A `this.m()` call reaches the override when a subclass of the enclosing class declares `m`: the visible target is only one candidate.
+  const dispatch = registryHit === undefined || isNew ? undefined : overriddenThisCall(context, entry, call, registryHit);
+  const callResolution = rebinding === undefined && caveat === undefined && dispatch === undefined ? "verified" : "heuristic";
+  const ambiguityOf = (target: NodeRecord): { readonly candidates: readonly string[]; readonly reason: string } | undefined =>
+    rebinding !== undefined
+      ? { candidates: [...new Set([target.node.qualifiedName, ...rebinding.candidates])], reason: rebinding.reason }
+      : caveat !== undefined
+        ? { candidates: [target.node.qualifiedName], reason: caveat }
+        : dispatch;
   if (registryHit !== undefined) {
+    const ambiguity = ambiguityOf(registryHit);
     assembler.addEdge({
       kind: "CALLS",
       from: caller,
       to: registryHit,
-      resolution: "verified",
+      resolution: callResolution,
+      ...(ambiguity === undefined ? {} : { ambiguity }),
       evidence: evidenceFor(
         entry,
         sourceFile,
         call,
         "semantic-symbol",
-        `CALLS: call expression in ${caller.node.qualifiedName} was resolved by the TypeChecker to symbol ${registryHit.node.qualifiedName} (verified).`,
+        callResolution === "verified"
+          ? `CALLS: call expression in ${caller.node.qualifiedName} was resolved by the TypeChecker to symbol ${registryHit.node.qualifiedName} (verified).`
+          : rebinding !== undefined
+            ? `CALLS: call expression in ${caller.node.qualifiedName} goes through a binding that is assigned again; the TypeChecker resolved it to ${registryHit.node.qualifiedName} by its declared type only (heuristic).`
+            : caveat === undefined
+              ? `CALLS: this-call in ${caller.node.qualifiedName} was resolved to ${registryHit.node.qualifiedName}, but a subclass of the enclosing class overrides the member, so the run-time target can differ (heuristic).`
+              : `CALLS: call expression in ${caller.node.qualifiedName} was resolved to ${registryHit.node.qualifiedName}, but the test does not run that code as written (heuristic).`,
       ),
     });
     if (caller.node.kind === "Test" && registryHit.node.kind !== "Test") {
@@ -312,13 +424,16 @@ function emitCallEdge(
         kind: "TESTS",
         from: caller,
         to: registryHit,
-        resolution: "verified",
+        resolution: callResolution,
+        ...(ambiguity === undefined ? {} : { ambiguity }),
         evidence: evidenceFor(
           entry,
           sourceFile,
           call,
           "semantic-symbol",
-          `TESTS: call expression in test ${caller.node.qualifiedName} was resolved by the TypeChecker to symbol ${registryHit.node.qualifiedName} (verified).`,
+          callResolution === "verified"
+            ? `TESTS: call expression in test ${caller.node.qualifiedName} was resolved by the TypeChecker to symbol ${registryHit.node.qualifiedName} (verified).`
+            : `TESTS: call expression in test ${caller.node.qualifiedName} was resolved to ${registryHit.node.qualifiedName}, but the test does not run that code as written (heuristic).`,
         ),
       });
     }
@@ -346,7 +461,8 @@ function emitCallEdge(
       kind: "CALLS",
       from: caller,
       to: externalNode,
-      resolution: "verified",
+      resolution: callResolution,
+      ...(rebinding === undefined ? {} : { ambiguity: { candidates: [...new Set([externalNode.node.qualifiedName, ...rebinding.candidates])], reason: rebinding.reason } }),
       evidence: evidenceFor(
         entry,
         sourceFile,
@@ -369,6 +485,10 @@ function emitCallEdge(
   ) {
     return;
   }
+
+  // `new Local()` of a class that has no node (function-local, block-level or namespace member): the target exists but the
+  // graph does not hold it; no edge is invented to a same-named class.
+  if (isNew && resolvedTargetSymbol !== undefined && hasOnlyUnmodeledDeclarations(context, resolvedTargetSymbol)) return;
 
   // Hiç çözümlenemedi: uydurma sembol YOK; açık UnknownExternal + unresolved.
   const callText = formatUnresolvedCalleeText(call.expression, sourceFile);
@@ -401,13 +521,38 @@ export function extractCallsAndRoutes(
 ): void {
   // Pre-order walk on an explicit stack (expression chains may nest deeper
   // than the call stack); each node hands its caller on to its children.
+  // The caller outside each class: a decorator expression runs when the class is defined, in the scope that holds the class
+  // (module scope for a top-level class), not when the decorated member runs (TypeScript 5 decorators, ECMAScript decorators
+  // proposal: decorators are evaluated during ClassDefinitionEvaluation).
+  const callerOutsideClass = new Map<ts.Node, NodeRecord | undefined>();
   walkPreOrder<NodeRecord | undefined>(sourceFile, undefined, (node, caller) => {
     let currentCaller = caller;
+
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) callerOutsideClass.set(node, caller);
+    if (ts.isDecorator(node)) {
+      for (let owner: ts.Node | undefined = node.parent; owner !== undefined; owner = owner.parent) {
+        if (ts.isClassDeclaration(owner) || ts.isClassExpression(owner)) {
+          currentCaller = callerOutsideClass.get(owner);
+          break;
+        }
+      }
+    }
+
+    // Field initializers and static blocks: an instance field runs when the object is built (inside the constructor); a static
+    // field or block runs when the class is defined, like a decorator.
+    if (ts.isClassStaticBlockDeclaration(node)) currentCaller = callerOutsideClass.get(node.parent);
+    else if (ts.isPropertyDeclaration(node) && node.initializer !== undefined && (ts.isClassDeclaration(node.parent) || ts.isClassExpression(node.parent))) {
+      const initializer = unwrapParenthesizedExpression(node.initializer);
+      const functionValued = initializer !== undefined && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer));
+      const isStatic = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) === true;
+      if (isStatic) currentCaller = functionValued ? caller : callerOutsideClass.get(node.parent);
+      else if (!functionValued) currentCaller = constructorRecordOf(context, entry, node.parent, node);
+    }
 
     const testCaller = context.testCallbacks.get(node);
     if (testCaller !== undefined) {
       currentCaller = testCaller;
-    } else if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) {
+    } else if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)) {
       const ref = callerRecordForFunctionLike(context, entry, node);
       if (ref !== undefined) currentCaller = ref;
     } else if (

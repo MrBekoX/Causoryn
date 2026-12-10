@@ -1,0 +1,19 @@
+{
+  "rule": "A `use` inside an inline module of main.rs is a dependency of main.rs on module `a`.",
+  "source": "https://doc.rust-lang.org/reference/items/use-declarations.html (rules items.use.path.intro, items.use.path.edition2018, items.use.forms-multiple, items.use.forms-glob, items.use.forms-as) and paths.html#path-qualifiers",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nIMPORT src/main.rs -> src/a.rs\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "imports"
+  ],
+  "facts": [
+    "IMPORT src/main.rs -> src/a.rs"
+  ]
+}

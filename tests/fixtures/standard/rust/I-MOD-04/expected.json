@@ -1,0 +1,20 @@
+{
+  "rule": "`mod y;` inside src/x/mod.rs loads src/x/y.rs.",
+  "source": "https://doc.rust-lang.org/reference/items/modules.html#module-source-filenames (rules items.mod.outlined.search, items.mod.outlined.search-mod)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nIMPORT src/main.rs -> src/x/mod.rs\nIMPORT src/x/mod.rs -> src/x/y.rs\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "imports"
+  ],
+  "facts": [
+    "IMPORT src/main.rs -> src/x/mod.rs",
+    "IMPORT src/x/mod.rs -> src/x/y.rs"
+  ]
+}

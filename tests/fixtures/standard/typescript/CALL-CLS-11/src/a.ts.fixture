@@ -1,0 +1,6 @@
+export class Btn {
+  onClick = (): number => 1;
+  fire(): number {
+    return this.onClick();
+  }
+}

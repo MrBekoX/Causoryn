@@ -1,0 +1,44 @@
+{
+  "rule": "A call of a method of a class expression bound to a const binds to that method.",
+  "source": "ECMA-262 15.7 ClassExpression; TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (Classes)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:5 new Svc().run -> src/a.ts:Svc.Svc.run@2  [sig:src/a.ts:Svc.Svc.run@2] scope=fn",
+      "NEW  src/a.ts:5 Svc -> src/a.ts:Svc@1  [sig:-] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:5",
+        "callee": "new Svc().run",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Svc.Svc.run",
+            "line": 2
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:5",
+        "callee": "Svc",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Svc",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

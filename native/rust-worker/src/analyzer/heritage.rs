@@ -9,6 +9,7 @@
 
 use serde_json::{json, Value};
 
+use super::cfgs::{union, Gates};
 use super::declarations::ItemCtx;
 use super::resolve::{external_class, external_reason, is_prelude_trait, Scope, TypeRes};
 use super::tables::{
@@ -38,6 +39,13 @@ pub(super) struct Site<'a> {
     pub(super) kind: &'static str,
     pub(super) owner: &'a NodeKey,
     pub(super) owner_exact: bool,
+    /// Gates of the syntax that creates the fact (the `impl` item, or the trait item and its
+    /// modules for a supertrait bound), module and file gates included.
+    pub(super) fact_gates: Gates,
+    /// Gates under which the source node exists: the implementing type's declaration for
+    /// IMPLEMENTS, the trait's module for INHERITS (a gate on the trait item itself does not
+    /// cap the edge to its own supertrait, but a gated supertrait still does).
+    pub(super) source_gates: Gates,
 }
 
 /// One heritage edge ready to be recorded.
@@ -92,6 +100,7 @@ fn ambiguity(candidates: &[String], reason: String) -> Option<Value> {
 }
 
 fn in_set_edge(
+    tables: &Tables,
     site: &Site,
     (target, exact): (NodeKey, bool),
     written: &str,
@@ -100,7 +109,10 @@ fn in_set_edge(
         return None;
     }
     let (kind, owner) = (site.kind, &site.owner.qualified);
-    if exact && site.owner_exact {
+    let target_gates = tables.item_gates.get(&target).cloned().unwrap_or_default();
+    let holds_wherever_source_exists =
+        union(&site.fact_gates, &target_gates).is_subset(&site.source_gates);
+    if exact && site.owner_exact && holds_wherever_source_exists {
         return Some(HeritageEdge {
             rationale: format!(
                 "{kind}: '{owner}' -> '{}', exact module-tree path (verified).",
@@ -112,7 +124,10 @@ fn in_set_edge(
             ambiguity: None,
         });
     }
-    let reason = if exact {
+    let reason = if exact && site.owner_exact {
+        "the fact holds only in some build configurations that do not all contain the source (cfg gate on the impl, the trait or a module); the path is exact"
+            .to_string()
+    } else if exact {
         "implementing type matched by name only; the trait path is exact".to_string()
     } else {
         format!("trait '{written}' matched one trait by name; the path is unproven")
@@ -213,7 +228,7 @@ pub(super) fn emit_heritage(
     }
     let written = clip(&segs.join("::"));
     let edge = match outcome {
-        Outcome::InSet(target, exact) => in_set_edge(site, (target, exact), &written),
+        Outcome::InSet(target, exact) => in_set_edge(tables, site, (target, exact), &written),
         Outcome::External(full) => Some(external_edge(tables, site, &full)),
         Outcome::Ambiguous(names, total) => {
             Some(ambiguous_edge(tables, ctx, site, &written, (names, total)))

@@ -1,0 +1,26 @@
+{
+  "rule": "`export * as ns from './x'` depends on x.",
+  "source": "ECMA-262 16.2.3 ExportFromClause (export * as ns)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.ts:1 export-from './x' -> src/x.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 1,
+        "how": "export-from",
+        "spec": "./x",
+        "target": "src/x.ts"
+      }
+    ]
+  }
+}

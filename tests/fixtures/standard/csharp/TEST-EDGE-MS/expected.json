@@ -1,0 +1,49 @@
+{
+  "rule": "MSTest: TESTS edges for calls from test bodies, including a base-class helper and a nested test class.",
+  "source": "Documented rule (PROTOCOL.md 'Test ve IMPORTS kenarları'): a call in a test body that Roslyn binds to a symbol of the analysed set gives TESTS(test -> target); calls to BCL/package symbols and to other tests give none. Oracle: Roslyn call sites inside the TRX-listed test methods.",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; mstest4: MSTest 4.5.3; Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "mstest4": [
+        "TRX App.Tests.CalcTests Adds Adds Passed",
+        "TRX App.Tests.CalcTests Twices Twices Passed",
+        "TRX App.Tests.CalcTests+Nested NestedAdds NestedAdds Passed",
+        "CALL App.cs:11 site=invocation caller=M:App.Util::Fmt|Ordinary|src|class local=- callee=M:System.Int32::ToString|Ordinary|ext|struct",
+        "CALL CalcTests.cs:10 site=invocation caller=M:App.Tests.CalcTests::Twices|Ordinary|src|class local=- callee=M:App.Calculator::Twice|Ordinary|src|class",
+        "CALL CalcTests.cs:10 site=invocation caller=M:App.Tests.CalcTests::Twices|Ordinary|src|class local=- callee=M:Microsoft.VisualStudio.TestTools.UnitTesting.Assert::AreEqual|Ordinary|ext|class",
+        "CALL CalcTests.cs:14 site=creation caller=M:App.Tests.CalcTests.Nested::NestedAdds|Ordinary|src|class local=- callee=CTOR:T:App.Calculator|class|src",
+        "CALL CalcTests.cs:14 site=invocation caller=M:App.Tests.CalcTests.Nested::NestedAdds|Ordinary|src|class local=- callee=M:App.Calculator::Add|Ordinary|src|class",
+        "CALL CalcTests.cs:14 site=invocation caller=M:App.Tests.CalcTests.Nested::NestedAdds|Ordinary|src|class local=- callee=M:App.Util::Fmt|Ordinary|src|class",
+        "CALL CalcTests.cs:14 site=invocation caller=M:App.Tests.CalcTests.Nested::NestedAdds|Ordinary|src|class local=- callee=M:Microsoft.VisualStudio.TestTools.UnitTesting.Assert::AreEqual|Ordinary|ext|class",
+        "CALL CalcTests.cs:14 site=invocation caller=M:App.Tests.CalcTests.Nested::NestedAdds|Ordinary|src|class local=- callee=M:Microsoft.VisualStudio.TestTools.UnitTesting.Assert::AreEqual|Ordinary|ext|class",
+        "CALL CalcTests.cs:8 site=creation caller=M:App.Tests.CalcTests::Make|Ordinary|src|class local=- callee=CTOR:T:App.Calculator|class|src",
+        "CALL CalcTests.cs:9 site=invocation caller=M:App.Tests.CalcTests::Adds|Ordinary|src|class local=- callee=M:App.Calculator::Add|Ordinary|src|class",
+        "CALL CalcTests.cs:9 site=invocation caller=M:App.Tests.CalcTests::Adds|Ordinary|src|class local=- callee=M:App.Tests.CalcTests::Make|Ordinary|src|class",
+        "CALL CalcTests.cs:9 site=invocation caller=M:App.Tests.CalcTests::Adds|Ordinary|src|class local=- callee=M:Microsoft.VisualStudio.TestTools.UnitTesting.Assert::AreEqual|Ordinary|ext|class",
+        "listed: Adds",
+        "listed: Twices",
+        "listed: NestedAdds"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "mstest4": {
+      "model": "positive",
+      "tests": [
+        "App.Tests.CalcTests.Adds",
+        "App.Tests.CalcTests.Nested.NestedAdds",
+        "App.Tests.CalcTests.Twices"
+      ],
+      "testEdges": [
+        "Test:App.Tests.CalcTests.Adds -> Method:App.Calculator.Add",
+        "Test:App.Tests.CalcTests.Adds -> Method:App.Tests.CalcTests.Make",
+        "Test:App.Tests.CalcTests.Nested.NestedAdds -> Class:App.Calculator",
+        "Test:App.Tests.CalcTests.Nested.NestedAdds -> Method:App.Calculator.Add",
+        "Test:App.Tests.CalcTests.Nested.NestedAdds -> Method:App.Util.Fmt",
+        "Test:App.Tests.CalcTests.Twices -> Method:App.Calculator.Twice"
+      ]
+    }
+  }
+}

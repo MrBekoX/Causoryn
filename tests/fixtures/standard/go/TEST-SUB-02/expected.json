@@ -1,0 +1,31 @@
+{
+ "rule": "A table-driven test runs one subtest per table row.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/testing/testing.go: package doc: 'func TestXxx(*testing.T) where Xxx does not start with a lowercase letter'; tests live in files whose name ends in _test.go; examples/benchmarks/fuzz targets are described in the same doc (Subtests and Sub-benchmarks)",
+ "kind": "tests",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestAddTable\nok  \texample.com/row/foo\t0.002s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo TestAddTable pass\nRAN foo TestAddTable/one pass\nRAN foo TestAddTable/two pass\nLIST foo TestAddTable\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo_test.go:12 foo.TestAddTable -> external testing.T.Run\nCALL foo/foo_test.go:13 foo.TestAddTable -> func foo/foo.go::foo.Add\nCALL foo/foo_test.go:14 foo.TestAddTable -> external testing.common.Fatalf\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/foo_test.go::foo.TestAddTable|foo/foo.go::foo.Add|13"
+  ],
+  "listed": [
+   "foo|TestAddTable"
+  ],
+  "required": [
+   "foo|TestAddTable"
+  ],
+  "subtests": [
+   "foo|TestAddTable/one",
+   "foo|TestAddTable/two"
+  ]
+ }
+}

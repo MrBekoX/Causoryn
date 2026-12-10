@@ -1,0 +1,28 @@
+{
+  "rule": "A base type with the same simple name in two namespaces is identified by its namespace.",
+  "source": "ECMA-334 7th ed. §7.8 Namespace and type names: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/basic-concepts.md#78-namespace-and-type-names",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE C.cs derived=T:C.D1|class|src relation=base target=T:A.Base|class|src explicit=true",
+        "BASE C.cs derived=T:C.D2|class|src relation=base target=T:B.Base|class|src explicit=true",
+        "NEEDS C.cs A.cs",
+        "NEEDS C.cs B.cs",
+        "REF C.cs A.cs",
+        "REF C.cs B.cs"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "INHERITS Class:C.D1 -> Class:A.Base",
+        "INHERITS Class:C.D2 -> Class:B.Base"
+      ]
+    }
+  }
+}

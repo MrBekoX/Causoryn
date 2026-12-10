@@ -1,0 +1,5 @@
+export const users = { init(): number { return 1; } };
+export const orders = { init(): number { return 2; } };
+export function boot(): number {
+  return users.init() + orders.init();
+}

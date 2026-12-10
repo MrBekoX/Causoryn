@@ -1,0 +1,21 @@
+{
+  "rule": "`#[ignore]` and `#[ignore = \"..\"]` tests are listed (`--list` lists ignored tests too).",
+  "source": "https://doc.rust-lang.org/reference/attributes/testing.html#the-ignore-attribute (rule attributes.testing.ignore.behavior) and rustc libtest: `--list` prints every test of the target as `name: test` (https://doc.rust-lang.org/rustc/tests/index.html, 'Cargo test --list' options)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::fast: test\ntests::net: test\ntests::slow: test\n\n3 tests, 0 benchmarks\n   Doc-tests r_t_test_03\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::fast",
+    "TEST crate::tests::net",
+    "TEST crate::tests::slow"
+  ]
+}

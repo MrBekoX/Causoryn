@@ -1,0 +1,32 @@
+{
+  "rule": "Re-exporting the handler (export { GET } from './handlers') is still the route's GET handler.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/route (route.ts is an ES module; exports named after verbs)",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n10/hello/route => /n10/hello",
+      "GET /n10/hello -> 200 marker=GET"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n10/hello"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n10/hello": {
+            "status": 200,
+            "chain": [],
+            "marker": "GET"
+          }
+        }
+      }
+    ]
+  }
+}

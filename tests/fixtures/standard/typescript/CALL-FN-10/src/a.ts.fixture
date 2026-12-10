@@ -1,0 +1,7 @@
+export function target(): number { return 1; }
+export function withCb(cb: () => number): number {
+  return cb();
+}
+export function run(): number {
+  return withCb(target);
+}

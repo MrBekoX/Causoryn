@@ -1,0 +1,19 @@
+{
+  "rule": "`#[cfg(test)] mod tests;` is loaded in the test build.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: a cfg-false `mod x;` is not included; its file is never loaded)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test --quiet -- --nocapture --test-threads=1"
+    ],
+    "tools": [],
+    "output": "$ cargo test --quiet -- --nocapture --test-threads=1\n\nrunning 1 test\nIMPORT src/main.rs -> src/tests.rs\n.\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "imports"
+  ],
+  "facts": [
+    "IMPORT src/main.rs -> src/tests.rs"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "routes",
+  "rule": "`methods=` accepts any collection: a tuple or a set of methods registers exactly those methods (not GET).",
+  "source": "fastapi 0.166.0 source: fastapi/applications.py FastAPI.get/post/.../api_route/add_api_route/include_router/mount | fastapi 0.166.0 source: fastapi/routing.py APIRouter.include_router / APIRouter.add_api_route / APIRoute.__init__ (path = prefix + path)",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "# openapi cross-check: ok",
+      "ROUTE DELETE /set -> main.by_set",
+      "ROUTE POST /tuple -> main.by_tuple",
+      "ROUTE PUT /tuple -> main.by_tuple"
+    ]
+  },
+  "model": "positive"
+}

@@ -1,0 +1,27 @@
+{
+ "rule": "r.Connect and r.Trace register those methods.",
+ "source": "chi v5.5.0 (github.com/go-chi/chi/v5), mux.go: (*Mux).Get/Post/.../handle, (*Mux).Route, (*Mux).Mount, (*Mux).Group, (*Mux).With; observed through chi.Walk (walk.go)",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "chi",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=chi  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=chi  (go1.26.0 linux/amd64)\nROUTE CONNECT /tunnel handler=app.tunnel\nROUTE TRACE /trace handler=app.trace\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "CONNECT",
+    "/tunnel",
+    "app.tunnel"
+   ],
+   [
+    "TRACE",
+    "/trace",
+    "app.trace"
+   ]
+  ]
+ }
+}

@@ -1,0 +1,14 @@
+{
+  "kind": "imports",
+  "rule": "Importing a package name that is also a name of a module in another package: absolute imports are never relative in Python 3.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 5.8 Package Relative Imports (https://docs.python.org/3.13/reference/import.html#package-relative-imports)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py imports . main",
+    "facts": [
+      "IMPORT main.py -> pkg/a.py",
+      "IMPORT pkg/a.py -> helpers.py",
+      "IMPORT-PARENT main.py -> pkg/__init__.py"
+    ]
+  },
+  "model": "positive"
+}

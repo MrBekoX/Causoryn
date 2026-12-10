@@ -1,0 +1,5 @@
+const { test } = require("node:test");
+test("parent", async (t) => {
+  await t.test("child one", () => {});
+  await t.test("child two", () => {});
+});

@@ -1,0 +1,42 @@
+{
+  "rule": "A function expression / IIFE call binds to the function expression, which is not a workspace symbol (no edge to a named target).",
+  "source": "ECMA-262 15.2 Function Definitions; TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/functions.html (Function expressions)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:3 (function inner(): number { return target(); }) -> UNRESOLVED  [sig:src/a.ts:run.inner@3] scope=fn",
+      "CALL src/a.ts:3 target -> src/a.ts:target@1  [sig:src/a.ts:target@1] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:3",
+        "callee": "(function inner(): number { return target(); })",
+        "scope": "fn",
+        "alts": [
+          {
+            "raw": "UNRESOLVED"
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:3",
+        "callee": "target",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "target",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

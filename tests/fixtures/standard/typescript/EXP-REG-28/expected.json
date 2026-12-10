@@ -1,0 +1,50 @@
+{
+  "rule": "Two different routers define the same relative path and are mounted under different prefixes; each prefix serves its own handler.",
+  "source": "router 2.x lib/index.js use()",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "USE name=router ",
+      "  ROUTE GET \"/\" stack=[listUsers]",
+      "USE name=router ",
+      "  ROUTE GET \"/\" stack=[listOrders]",
+      "GET / -> 404 chain=[]",
+      "GET /users -> 200 chain=[server.js:5]",
+      "GET /orders -> 200 chain=[server.js:6]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-express",
+    "served": [
+      "GET /users",
+      "GET /orders"
+    ],
+    "versions": [
+      {
+        "label": "express v5",
+        "probes": {
+          "GET /": {
+            "status": 404,
+            "chain": []
+          },
+          "GET /users": {
+            "status": 200,
+            "chain": [
+              "server.js:5"
+            ]
+          },
+          "GET /orders": {
+            "status": 200,
+            "chain": [
+              "server.js:6"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

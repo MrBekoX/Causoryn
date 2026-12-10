@@ -1,0 +1,21 @@
+{
+ "rule": "Two imports whose last path element is the same, one aliased: each selector call binds to its own package.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:10 main.main -> func two/util/u.go::util.F\nCALL main.go:9 main.main -> func one/util/u.go::util.F\nFILE main.go pkg=main compiled\nFILE one/util/u.go pkg=util compiled\nFILE two/util/u.go pkg=util compiled\nIMPORT main.go example.com/row/one/util -> pkg=util files=one/util/u.go\nIMPORT main.go example.com/row/two/util -> pkg=util files=two/util/u.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|one/util/u.go::util.F|9",
+   "main.go::main.main|two/util/u.go::util.F|10"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

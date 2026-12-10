@@ -1,0 +1,28 @@
+{
+  "rule": "Files named *-test.js, *_test.js, test-*.js and test.js are collected by node --test.",
+  "source": "Node.js v24.23.0: docs https://nodejs.org/api/test.html (test, describe, it, skip, todo, subtests via t.test) and 'Test runner execution model' (default file patterns for `node --test`) ('Test runner execution model')",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner node",
+      "# node:test (node v24.23.0); node --test",
+      "FILE src/add-test.js",
+      "FILE src/add_test.js",
+      "FILE src/test-add.js",
+      "TEST src/add-test.js :: dash [pass]",
+      "TEST src/add_test.js :: underscore [pass]",
+      "TEST src/test-add.js :: prefix [pass]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests",
+    "label": "runner node",
+    "tests": [
+      "src/add-test.js :: dash",
+      "src/add_test.js :: underscore",
+      "src/test-add.js :: prefix"
+    ]
+  }
+}

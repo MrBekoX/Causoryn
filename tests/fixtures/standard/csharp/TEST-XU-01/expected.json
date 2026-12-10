@@ -1,0 +1,50 @@
+{
+  "rule": "[Fact] methods and [Theory] methods with [InlineData] are tests; async Task and static methods are tests.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs ; xunit/xunit tag v3-4.0.4 src/xunit.v3.core/Framework/Reflection/XunitTestFrameworkDiscoverer_reflection.cs (GetExportedTypes) and FactDiscoverer_reflection.cs ; https://xunit.net/docs/getting-started/v2/getting-started ; https://xunit.net/docs/getting-started/v3/getting-started",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.CalcTests Adds Calc.Tests.CalcTests.Adds Passed",
+        "TRX Calc.Tests.CalcTests AddsAsync Calc.Tests.CalcTests.AddsAsync Passed",
+        "TRX Calc.Tests.CalcTests StaticFact Calc.Tests.CalcTests.StaticFact Passed",
+        "TRX Calc.Tests.CalcTests Sums Calc.Tests.CalcTests.Sums(a: 1, b: 2) Passed",
+        "TRX Calc.Tests.CalcTests Sums Calc.Tests.CalcTests.Sums(a: 3, b: 4) Passed",
+        "listed: Calc.Tests.CalcTests.Adds",
+        "listed: Calc.Tests.CalcTests.AddsAsync",
+        "listed: Calc.Tests.CalcTests.StaticFact",
+        "listed: Calc.Tests.CalcTests.Sums(a: 1, b: 2)",
+        "listed: Calc.Tests.CalcTests.Sums(a: 3, b: 4)"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.CalcTests Adds Calc.Tests.CalcTests.Adds Passed",
+        "TRX Calc.Tests.CalcTests AddsAsync Calc.Tests.CalcTests.AddsAsync Passed",
+        "TRX Calc.Tests.CalcTests StaticFact Calc.Tests.CalcTests.StaticFact Passed",
+        "TRX Calc.Tests.CalcTests Sums Calc.Tests.CalcTests.Sums(a: 1, b: 2) Passed",
+        "TRX Calc.Tests.CalcTests Sums Calc.Tests.CalcTests.Sums(a: 3, b: 4) Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.CalcTests.Adds",
+        "Calc.Tests.CalcTests.AddsAsync",
+        "Calc.Tests.CalcTests.StaticFact",
+        "Calc.Tests.CalcTests.Sums"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.CalcTests.Adds",
+        "Calc.Tests.CalcTests.AddsAsync",
+        "Calc.Tests.CalcTests.StaticFact",
+        "Calc.Tests.CalcTests.Sums"
+      ]
+    }
+  }
+}

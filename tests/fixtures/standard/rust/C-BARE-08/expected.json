@@ -1,0 +1,19 @@
+{
+  "rule": "A turbofish call `helper::<u8>()` still binds to the module's `fn helper`.",
+  "source": "https://doc.rust-lang.org/reference/paths.html#paths-in-expressions (rule paths.expr.turbofish)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::helper"
+  ]
+}

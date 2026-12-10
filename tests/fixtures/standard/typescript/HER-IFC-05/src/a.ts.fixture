@@ -1,0 +1,2 @@
+export type Shape = { area(): number };
+export class Sq implements Shape { area(): number { return 1; } }

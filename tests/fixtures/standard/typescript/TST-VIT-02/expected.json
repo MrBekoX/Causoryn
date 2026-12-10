@@ -1,0 +1,26 @@
+{
+  "rule": ".skip/.only/.todo variants are listed.",
+  "source": "Vitest 5.1.2: docs https://vitest.dev/api/ (test, describe, .skip, .only, .todo, .each, .concurrent, .skipIf, .runIf, .fails) and https://vitest.dev/config/#include (default include ['**/*.{test,spec}.?(c|m)[jt]s?(x)'])",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner vitest",
+      "# vitest 5.1.2 (node v24.23.0)",
+      "FILE src/a.test.ts",
+      "TEST src/a.test.ts :: suite > focused [failed]",
+      "TEST src/a.test.ts :: suite > later [todo]",
+      "TEST src/a.test.ts :: suite > skipped [skipped]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests",
+    "label": "runner vitest",
+    "tests": [
+      "src/a.test.ts :: suite > focused",
+      "src/a.test.ts :: suite > later",
+      "src/a.test.ts :: suite > skipped"
+    ]
+  }
+}

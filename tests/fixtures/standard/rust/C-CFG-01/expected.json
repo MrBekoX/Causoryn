@@ -1,0 +1,19 @@
+{
+  "rule": "Two cfg-alternative definitions of the same function in one module (`unix` / `not(unix)`): the bare call binds to the one that is compiled.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: the cfg attribute conditionally includes the item it is attached to)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::pick\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::pick"
+  ]
+}

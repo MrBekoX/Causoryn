@@ -1,0 +1,7 @@
+function withLog(fn: () => Promise<Response>) {
+  return async () => fn();
+}
+async function hello() {
+  return new Response("row:GET");
+}
+export const GET = withLog(hello);

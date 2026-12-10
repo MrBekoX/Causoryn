@@ -1,0 +1,19 @@
+{
+  "rule": "A method call on a std type (`v.push(1)` on a Vec) binds to `Vec::push`, whatever user types are named.",
+  "source": "https://doc.rust-lang.org/reference/expressions/method-call-expr.html (rule expr.method.candidate-search: methods are looked up by the receiver type)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND NONE\nCALLER -\nBIND crate::Stack::push\n[exit 0]"
+  },
+  "model": "negative",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> NONE"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+ "rule": "A local variable named like an imported package hides the import for the rest of the block.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Declarations and scope' (#Declarations_and_scope): scope of package-block, file-block, parameter and function-local identifiers; an inner declaration hides the outer one; Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block",
+ "kind": "calls",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:6 main.main -> func util/util.go::util.New\nCALL main.go:7 main.main -> method util/util.go::util.Helper.New\nFILE main.go pkg=main compiled\nFILE util/util.go pkg=util compiled\nIMPORT main.go example.com/row/util -> pkg=util files=util/util.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|util/util.go::util.Helper.New|7",
+   "main.go::main.main|util/util.go::util.New|6"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

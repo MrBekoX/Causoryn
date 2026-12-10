@@ -1,0 +1,32 @@
+{
+  "rule": "app/**/page.tsx with a named default-exported component serves GET <folder path>.",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/page",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n20/about/page => /n20/about",
+      "GET /n20/about -> 200 marker=About"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n20/about"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n20/about": {
+            "status": 200,
+            "chain": [],
+            "marker": "About"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,4 @@
+import { work } from "./index";
+export function run(): number {
+  return work();
+}

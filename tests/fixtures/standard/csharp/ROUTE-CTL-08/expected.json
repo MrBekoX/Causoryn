@@ -1,0 +1,25 @@
+{
+  "rule": "[NonAction] removes a public method from the actions.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (IsAction: not special-name, no [NonAction], not object's, not static/abstract/generic, public)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Tools/visible verbs=GET handler=Shop.Controllers.ToolsController::Visible declaring=Shop.Controllers.ToolsController controller=Shop.Controllers.ToolsController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Tools/visible verbs=GET handler=Shop.Controllers.ToolsController::Visible declaring=Shop.Controllers.ToolsController controller=Shop.Controllers.ToolsController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Tools/visible -> Method:Shop.Controllers.ToolsController.Visible"
+      ]
+    }
+  }
+}

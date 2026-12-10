@@ -1,0 +1,6 @@
+const express = require("express");
+const app = express();
+function auth(req, res, next) { next(); }
+function getOrders(req, res) { res.send("getOrders"); }
+app.get("/orders", auth, getOrders);
+module.exports = app;

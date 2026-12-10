@@ -1,0 +1,22 @@
+{
+  "rule": "A class with a primary constructor passes arguments to its base: the base is still the class base.",
+  "source": "C# 12 primary constructors: https://learn.microsoft.com/dotnet/csharp/whats-new/csharp-12#primary-constructors",
+  "feature": "hier",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:H9.Derived|class|src relation=base target=T:H9.Base|class|src explicit=true"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "hierarchy": [
+        "INHERITS Class:H9.Derived -> Class:H9.Base"
+      ]
+    }
+  }
+}

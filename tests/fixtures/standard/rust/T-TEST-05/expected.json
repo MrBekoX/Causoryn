@@ -1,0 +1,19 @@
+{
+  "rule": "A test returning `Result<(), Box<dyn Error>>` is a test.",
+  "source": "https://doc.rust-lang.org/reference/attributes/testing.html#the-test-attribute (rules attributes.testing.test.intro, attributes.testing.test.allowed-positions: only free, monomorphic, parameterless functions returning a Termination type; attributes.testing.test.enabled: compiled only in test mode)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::ok: test\n\n1 test, 0 benchmarks\n   Doc-tests r_t_test_05\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::ok"
+  ]
+}

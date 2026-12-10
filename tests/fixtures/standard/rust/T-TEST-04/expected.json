@@ -1,0 +1,20 @@
+{
+  "rule": "`#[should_panic]` tests are listed like any test.",
+  "source": "https://doc.rust-lang.org/reference/attributes/testing.html#the-should_panic-attribute (rule attributes.testing.should_panic.intro)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\ntests::panics: test\ntests::panics_with: test\n\n2 tests, 0 benchmarks\n   Doc-tests r_t_test_04\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::panics",
+    "TEST crate::tests::panics_with"
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "rule": "A virtual call made inside the declaring class (`this`) binds to the declared member, not to a subclass override.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.6.4 Virtual methods: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1564-virtual-methods",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Tpl.Import|class|src relation=base target=T:Tpl.Job|class|src explicit=true",
+        "CALL Program.cs:12 site=invocation caller=M:Tpl.Import::Prepare|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:13 site=invocation caller=M:Tpl.Import::Execute|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:15 site=creation caller=M:Tpl.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Tpl.Import|class|src",
+        "CALL Program.cs:15 site=invocation caller=M:Tpl.Program::Main|Ordinary|src|class local=- callee=M:Tpl.Job::Run|Ordinary|src|class",
+        "CALL Program.cs:6 site=invocation caller=M:Tpl.Job::Run|Ordinary|src|class local=- callee=M:Tpl.Job::Execute|Ordinary|src|class",
+        "CALL Program.cs:6 site=invocation caller=M:Tpl.Job::Run|Ordinary|src|class local=- callee=M:Tpl.Job::Prepare|Ordinary|src|class",
+        "CALL Program.cs:7 site=invocation caller=M:Tpl.Job::Prepare|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "RUNTIME import-prepare",
+        "RUNTIME import"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Tpl.Import.Execute -> UnknownExternal:System.Console.WriteLine",
+        "Method:Tpl.Import.Prepare -> UnknownExternal:System.Console.WriteLine",
+        "Method:Tpl.Job.Prepare -> UnknownExternal:System.Console.WriteLine",
+        "Method:Tpl.Job.Run -> Method:Tpl.Job.Execute",
+        "Method:Tpl.Job.Run -> Method:Tpl.Job.Prepare",
+        "Method:Tpl.Program.Main -> Class:Tpl.Import",
+        "Method:Tpl.Program.Main -> Method:Tpl.Job.Run"
+      ]
+    }
+  }
+}

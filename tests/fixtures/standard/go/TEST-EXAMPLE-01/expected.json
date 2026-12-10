@@ -1,0 +1,28 @@
+{
+ "rule": "ExampleXxx with an `// Output:` comment is run (and compared) by `go test`.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/testing/testing.go: package doc: 'func TestXxx(*testing.T) where Xxx does not start with a lowercase letter'; tests live in files whose name ends in _test.go; examples/benchmarks/fuzz targets are described in the same doc (Examples); Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/cmd/go/internal/load/test.go: (*testFuncs).load (discovery loop), isTest (name rule), isTestFunc/checkTestFunc (signature rule), loadTestFuncs; runtime behaviour observed with `go test -list` and `go test -json` (load: doc.Examples, Examples with output are added to t.Examples)",
+ "kind": "tests",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nExampleAdd\nok  \texample.com/row/foo\t0.007s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo ExampleAdd pass\nLIST foo ExampleAdd\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/example_test.go:10 foo_test.ExampleAdd -> external fmt.Println\nCALL foo/example_test.go:10 foo_test.ExampleAdd -> func foo/foo.go::foo.Add\nFILE foo/example_test.go pkg=foo_test compiled\nFILE foo/foo.go pkg=foo compiled\nIMPORT foo/example_test.go example.com/row/foo -> pkg=foo files=foo/foo.go\nIMPORT foo/example_test.go fmt -> external pkg=fmt\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/example_test.go::foo_test.ExampleAdd|foo/foo.go::foo.Add|10"
+  ],
+  "listed": [
+   "foo|ExampleAdd"
+  ],
+  "required": [
+   "foo|ExampleAdd"
+  ],
+  "subtests": []
+ }
+}

@@ -1,0 +1,21 @@
+{
+ "rule": "A _test.go file under testdata/ is not part of any package matched by ./...",
+ "source": "`go help packages`: 'Directory and file names that begin with \".\" or \"_\" are ignored by the go tool, as are directories named \"testdata\"' (cmd/go/internal/search/search.go MatchDirs/matchPackages: elem has prefix \".\" or \"_\" or equals \"testdata\")",
+ "kind": "tests",
+ "model": "negative",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row\t.\tmain\n# $ go test -vet=off -list '.*' ./...\n# exit=0\n?   \texample.com/row\t[no test files]\n# $ go test -vet=off -json -run . ./...\n# exit=0\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nFILE main.go pkg=main compiled\n"
+ },
+ "facts": {
+  "listed": [],
+  "required": [],
+  "subtests": []
+ }
+}

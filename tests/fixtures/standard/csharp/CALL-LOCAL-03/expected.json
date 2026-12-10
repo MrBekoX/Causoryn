@@ -1,0 +1,28 @@
+{
+  "rule": "Top-level statements: a call in a top-level local function has that function as caller; a call in a top-level statement has none.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §13.6.4 Local function declarations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/statements.md#1364-local-function-declarations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:2 site=invocation caller=TOPLEVEL local=- callee=M:Program::Greet|LocalFunction|src|class",
+        "CALL Program.cs:3 site=invocation caller=TOPLEVEL local=- callee=M:Program::Helper|LocalFunction|src|class",
+        "CALL Program.cs:4 site=invocation caller=TOPLEVEL local=Greet callee=M:Program::Build|LocalFunction|src|class",
+        "CALL Program.cs:4 site=invocation caller=TOPLEVEL local=Greet callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:6 site=invocation caller=TOPLEVEL local=Helper callee=M:Program::Greet|LocalFunction|src|class"
+      ]
+    }
+  },
+  "model": "outside",
+  "variants": {
+    "console": {
+      "model": "outside",
+      "calls": [
+        "Function:Program.Greet -> Function:Program.Build",
+        "Function:Program.Greet -> UnknownExternal:System.Console.WriteLine",
+        "Function:Program.Helper -> Function:Program.Greet"
+      ]
+    }
+  }
+}

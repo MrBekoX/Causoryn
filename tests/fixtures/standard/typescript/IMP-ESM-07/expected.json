@@ -1,0 +1,26 @@
+{
+  "rule": "A dynamic `import('./x')` with a string literal is a dependency of x.",
+  "source": "ECMA-262 13.3.10 ImportCall; TypeScript 5.9.3 src/compiler/moduleNameResolver.ts (ts.resolveModuleName); https://www.typescriptlang.org/docs/handbook/modules/reference.html (import())",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.ts:2 dynamic-import './x.js' -> src/x.ts"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 2,
+        "how": "dynamic-import",
+        "spec": "./x.js",
+        "target": "src/x.ts"
+      }
+    ]
+  }
+}

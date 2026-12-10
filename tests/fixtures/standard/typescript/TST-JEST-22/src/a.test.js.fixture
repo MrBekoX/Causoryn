@@ -1,0 +1,3 @@
+describe("quotes", () => {
+  it('it\'s "fine"', () => {});
+});

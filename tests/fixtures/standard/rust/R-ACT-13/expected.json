@@ -1,0 +1,29 @@
+{
+  "rule": "All verb attributes of actix-web-codegen (`get post put delete patch head connect options trace`) register their method.",
+  "source": "actix-web-codegen 4.6.0 src/route.rs (`Args::new`, `Route::new`, `impl ToTokens for Route`: the attribute makes `struct <fn>` with `impl HttpServiceFactory { fn register }`, so the route exists only once the factory is passed to `App::service`/`Scope::service`/`ServiceConfig::service`); actix-web 4.22.0 src/app.rs (`App::service`, `App::configure`), src/scope.rs (`Scope::service`: the scope path prefixes every registered resource), src/request.rs (`HttpRequest::match_pattern`, used as the oracle)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "actix-web 4.22.0"
+    ],
+    "output": "$ cargo run --quiet\nROUTE GET /a -> crate::a\nROUTE POST /a -> crate::b\nROUTE PUT /a -> crate::c\nROUTE DELETE /a -> crate::d\nROUTE PATCH /a -> crate::e\nROUTE HEAD /a -> crate::f\nROUTE CONNECT /a -> crate::g\nROUTE OPTIONS /a -> crate::h\nROUTE TRACE /a -> crate::i\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /a -> crate::a",
+    "ROUTE POST /a -> crate::b",
+    "ROUTE PUT /a -> crate::c",
+    "ROUTE DELETE /a -> crate::d",
+    "ROUTE PATCH /a -> crate::e",
+    "ROUTE HEAD /a -> crate::f",
+    "ROUTE CONNECT /a -> crate::g",
+    "ROUTE OPTIONS /a -> crate::h",
+    "ROUTE TRACE /a -> crate::i"
+  ]
+}

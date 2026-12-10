@@ -1,0 +1,27 @@
+{
+  "rule": "A tsconfig `paths` alias whose target does not exist resolves to nothing (unresolved).",
+  "source": "https://www.typescriptlang.org/tsconfig/#paths",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=Bundler module=ESNext",
+      "# tsc --noEmit: 1 error(s)",
+      "# tsc: src/a.ts:1 TS2307 Cannot find module '@app/missing' or its corresponding type declarations.",
+      "IMPORT src/a.ts:1 import '@app/missing' -> UNRESOLVED"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 1,
+        "how": "import",
+        "spec": "@app/missing",
+        "target": "UNRESOLVED"
+      }
+    ]
+  }
+}

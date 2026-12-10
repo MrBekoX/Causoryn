@@ -1,0 +1,26 @@
+{
+  "rule": "A method, a fn with a `match` and a fn with an expression statement, each declared once per platform: a declaration that makes the call only under an in-body `#[cfg(feature)]` (a `let`, a match arm, an expression statement) does not make it in every configuration, so `Conn::open -> trace`, `mode -> pick` and `verify -> tune` are not verified; the calls both declarations make (`sys`) are.",
+  "source": "https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: the cfg attribute conditionally includes what it is attached to) and https://doc.rust-lang.org/reference/attributes.html (outer attributes on statements, expressions, match arms and struct expression fields)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo rustc --bin probe_plain --profile test [--features a,b] -- --emit=mir (default features, `a`, `b`, both; the direct calls of the listed fns in rustc's MIR)"
+    ],
+    "tools": [
+      "rustc 1.97.0 --emit=mir"
+    ],
+    "output": "$ cargo rustc --bin probe_plain --profile test [--features a,b] -- --emit=mir\n## default features\nFN fn <impl at src/main.rs:8:1: 8:10>::open(_1: &Conn) -> u32 {\n  CALL _0 = sys()\nFN fn mode(_1: u32) -> u32 {\n  CALL _0 = sys()\nFN fn verify() -> u32 {\n  CALL _0 = sys()\nFN fn main() -> () {\n  CALL _1 = Conn::open(move _2)\n  CALL _3 = mode(const 0_u32)\n  CALL _4 = verify()\n## --features a\nFN fn <impl at src/main.rs:8:1: 8:10>::open(_1: &Conn) -> u32 {\n  CALL _2 = trace()\n  CALL _0 = sys()\nFN fn mode(_1: u32) -> u32 {\n  CALL _0 = sys()\nFN fn verify() -> u32 {\n  CALL _1 = check()\n  CALL _0 = sys()\nFN fn main() -> () {\n  CALL _1 = Conn::open(move _2)\n  CALL _3 = mode(const 0_u32)\n  CALL _4 = verify()\n## --features b\nFN fn <impl at src/main.rs:8:1: 8:10>::open(_1: &Conn) -> u32 {\n  CALL _0 = sys()\nFN fn mode(_1: u32) -> u32 {\n  CALL _0 = sys()\n  CALL _0 = pick()\nFN fn verify() -> u32 {\n  CALL _1 = tune()\n  CALL _0 = sys()\nFN fn main() -> () {\n  CALL _1 = Conn::open(move _2)\n  CALL _3 = mode(const 0_u32)\n  CALL _4 = verify()\n## --features a,b\nFN fn <impl at src/main.rs:8:1: 8:10>::open(_1: &Conn) -> u32 {\n  CALL _2 = trace()\n  CALL _0 = sys()\nFN fn mode(_1: u32) -> u32 {\n  CALL _0 = sys()\n  CALL _0 = pick()\nFN fn verify() -> u32 {\n  CALL _1 = check()\n  CALL _3 = tune()\n  CALL _0 = sys()\nFN fn main() -> () {\n  CALL _1 = Conn::open(move _2)\n  CALL _3 = mode(const 0_u32)\n  CALL _4 = verify()\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::Conn::open -> crate::sys",
+    "CALL crate::mode -> crate::sys",
+    "CALL crate::verify -> crate::sys",
+    "CALL crate::main -> crate::mode",
+    "CALL crate::main -> crate::verify"
+  ],
+  "manifest": "[features]\na = []\nb = []"
+}

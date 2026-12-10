@@ -1,0 +1,13 @@
+{
+  "kind": "routes",
+  "rule": "A class-based view registered with `add_url_rule(path, view_func=Cls.as_view(name))`: a `MethodView` dispatches each HTTP method to the method of the same name.",
+  "source": "Flask docs 'Class-based Views' (https://flask.palletsprojects.com/en/stable/views/); flask 3.1.3 source: flask/views.py View.as_view / MethodView",
+  "oracle": {
+    "command": "cd <fixture> && python tools/oracle_routes.py . main:app",
+    "facts": [
+      "ROUTE GET /users -> main.UserAPI.get",
+      "ROUTE POST /users -> main.UserAPI.post"
+    ]
+  },
+  "model": "positive"
+}

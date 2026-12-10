@@ -1,0 +1,22 @@
+{
+  "rule": "node --test also runs *.test.ts files directly (type stripping is on by default in Node 24).",
+  "source": "Node.js v24.23.0: docs https://nodejs.org/api/test.html (test, describe, it, skip, todo, subtests via t.test) and 'Test runner execution model' (default file patterns for `node --test`) (--experimental-strip-types default in v24)",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner node",
+      "# node:test (node v24.23.0); node --test",
+      "FILE src/add.test.ts",
+      "TEST src/add.test.ts :: ts test [pass]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests",
+    "label": "runner node",
+    "tests": [
+      "src/add.test.ts :: ts test"
+    ]
+  }
+}

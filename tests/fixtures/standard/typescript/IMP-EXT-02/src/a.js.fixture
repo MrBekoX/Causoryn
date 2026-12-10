@@ -1,0 +1,2 @@
+const left = require("left-pad-not-installed");
+module.exports = { left };

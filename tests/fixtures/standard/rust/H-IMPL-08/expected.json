@@ -1,0 +1,21 @@
+{
+  "rule": "Impl blocks in an inline module refer to the outer trait with `super::Tr` / `crate::Tr`.",
+  "source": "https://doc.rust-lang.org/reference/items/implementations.html#trait-implementations (rule items.impl.trait.implemented-trait: the implementing type implements the implemented trait) and items/implementations.html#generic-implementations (items.impl.generics.intro)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "IMPLEMENTS crate::m::S -> crate::Tr",
+    "IMPLEMENTS crate::m::S -> crate::Tr2"
+  ]
+}

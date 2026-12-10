@@ -1,0 +1,13 @@
+class RouteCache {
+  constructor() { this.map = new Map(); }
+  get(path, fallback) { return this.map.has(path) ? this.map.get(path) : fallback; }
+  delete(path, options) { return this.map.delete(path); }
+}
+const options = { silent: true };
+const defaults = { page: 1 };
+const cache = new RouteCache();
+function purge() {
+  cache.get("/pages/home", defaults);
+  return cache.delete("/pages/home", options);
+}
+module.exports = { purge };

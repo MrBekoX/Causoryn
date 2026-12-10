@@ -1,0 +1,26 @@
+{
+  "rule": "`require` inside a function body is still a dependency edge to the required file.",
+  "source": "https://nodejs.org/api/modules.html#requireid (loaded on first call)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.js:2 require './x' -> src/x.js"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.js",
+        "line": 2,
+        "how": "require",
+        "spec": "./x",
+        "target": "src/x.js"
+      }
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "kind": "calls",
+  "rule": "`nonlocal name` makes assignments in the nested function rebind the enclosing function's variable; the enclosing function's later call of that name goes to the assigned object, not to a module-level function of the same name.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 7.13 The nonlocal statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-nonlocal-statement)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.outer",
+      "CALL main.outer -> main.other",
+      "CALL main.outer -> main.outer.install",
+      "RAN main.drive",
+      "RAN main.other",
+      "RAN main.outer",
+      "RAN main.outer.install",
+      "REACH main.drive -> main.other",
+      "REACH main.drive -> main.outer.install"
+    ]
+  },
+  "model": "outside"
+}

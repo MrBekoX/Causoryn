@@ -1,0 +1,5 @@
+import express from "express";
+const app = express();
+function getUsers(req, res) { res.send("getUsers"); }
+app.get("/users", getUsers);
+export default app;

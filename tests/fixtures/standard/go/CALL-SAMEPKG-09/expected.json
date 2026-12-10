@@ -1,0 +1,23 @@
+{
+ "rule": "A recursive call binds to the function itself; a call from a goroutine and a deferred call bind to the named function.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Calls' (#Calls); Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Go statements' (#Go_statements); Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Defer statements' (#Defer_statements)",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:15 main.main -> func main.go::main.cleanup\nCALL main.go:16 main.main -> func main.go::main.worker\nCALL main.go:17 main.main -> func main.go::main.fact\nCALL main.go:7 main.fact -> func main.go::main.fact\nFILE main.go pkg=main compiled\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.fact|main.go::main.fact|7",
+   "main.go::main.main|main.go::main.cleanup|15",
+   "main.go::main.main|main.go::main.fact|17",
+   "main.go::main.main|main.go::main.worker|16"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

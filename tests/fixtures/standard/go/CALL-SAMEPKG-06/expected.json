@@ -1,0 +1,22 @@
+{
+ "rule": "A test file of package foo calls an unexported function of foo by bare name; an external test package foo_test calls it through the import.",
+ "source": "Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Package clause' (#Package_clause): the package clause identifies the files of a package; the package name is not in any scope; Go Language Specification (go1.26.0, doc/go_spec.html at tag go1.26.0; rendered https://go.dev/ref/spec), section 'Import declarations' (#Import_declarations): the package name (or alias) is declared in the file block",
+ "kind": "calls",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL foo/foo.go:3 foo.Add -> func foo/foo.go::foo.add\nCALL foo/foo_ext_test.go:10 foo_test.TestAddExt -> func foo/foo.go::foo.Add\nCALL foo/foo_ext_test.go:11 foo_test.TestAddExt -> external testing.common.Fatal\nCALL foo/foo_test.go:6 foo.TestAdd -> func foo/foo.go::foo.add\nCALL foo/foo_test.go:7 foo.TestAdd -> external testing.common.Fatal\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_ext_test.go pkg=foo_test compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_ext_test.go example.com/row/foo -> pkg=foo files=foo/foo.go\nIMPORT foo/foo_ext_test.go testing -> external pkg=testing\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/foo.go::foo.Add|foo/foo.go::foo.add|3",
+   "foo/foo_ext_test.go::foo_test.TestAddExt|foo/foo.go::foo.Add|10",
+   "foo/foo_test.go::foo.TestAdd|foo/foo.go::foo.add|6"
+  ],
+  "alts": [],
+  "ignoredFiles": []
+ }
+}

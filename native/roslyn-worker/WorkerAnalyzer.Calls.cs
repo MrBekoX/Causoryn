@@ -21,7 +21,7 @@ public static partial class WorkerAnalyzer
             IReadOnlyList<SourceEntry> entries,
             SemanticModel model,
             GraphAssembler assembler,
-            Dictionary<ISymbol, NodeRecord> registry,
+            SymbolRegistry registry,
             List<DiagnosticOut> diagnostics)
         {
             Entry = entry;
@@ -36,7 +36,7 @@ public static partial class WorkerAnalyzer
         public IReadOnlyList<SourceEntry> Entries { get; }
         public SemanticModel Model { get; }
         public GraphAssembler Assembler { get; }
-        public Dictionary<ISymbol, NodeRecord> Registry { get; }
+        public SymbolRegistry Registry { get; }
         public List<DiagnosticOut> Diagnostics { get; }
 
         /** Derinlik sınırı tanısı dosya başına yalnızca bir kez verilir. */
@@ -48,7 +48,7 @@ public static partial class WorkerAnalyzer
         IReadOnlyList<SourceEntry> entries,
         SemanticModel model,
         GraphAssembler assembler,
-        Dictionary<ISymbol, NodeRecord> registry,
+        SymbolRegistry registry,
         List<DiagnosticOut> diagnostics)
     {
         var context = new CallContext(entry, entries, model, assembler, registry, diagnostics);
@@ -139,7 +139,7 @@ public static partial class WorkerAnalyzer
         return null;
     }
 
-    private static NodeRecord? RegistryLookupPlain(Dictionary<ISymbol, NodeRecord> registry, ISymbol symbol)
+    private static NodeRecord? RegistryLookupPlain(SymbolRegistry registry, ISymbol symbol)
     {
         if (registry.TryGetValue(symbol, out var hit))
         {
@@ -179,13 +179,19 @@ public static partial class WorkerAnalyzer
             return;
         }
 
+        var inRegion = IsConfigurationDependent(context.Entry, invocation);
+        var viaAlias = !inRegion && IsAliasConfigurationDependent(context.Model, context.Entries, invocation.Expression);
+        var otherReason = inRegion || viaAlias ? null : context.Entry.PathUncertain ? PathUncertainReason : RemovedCallReason(context.Model, invocation);
+        var gated = inRegion || viaAlias || otherReason is not null;
         var target = ResolveTargetRecord(context, info.Symbol);
         if (target is not null)
         {
-            AddCallEdges(context, caller, target, "verified",
+            AddCallEdges(context, caller, target, gated ? "heuristic" : "verified",
                 SpanEvidence(context.Entry, invocation, "semantic-symbol",
-                    $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified)."),
-                null, inWorkspace: true);
+                    gated
+                        ? $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but it stands in a conditional-compilation region, is bound through a using alias that one declares, is removed or omitted by the compiler in some builds, or stands in a file the project may not compile (heuristic)."
+                        : $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified)."),
+                gated ? GatedAmbiguity(viaAlias, target.Node.QualifiedName, otherReason) : null, inWorkspace: true);
             return;
         }
 
@@ -194,11 +200,14 @@ public static partial class WorkerAnalyzer
         // adapter ile aynı kural).
         var externalName = ExternalQualifiedName(info.Symbol);
         var external = context.Assembler.EnsureExternal(externalName);
-        AddCallEdges(context, caller, external, "verified",
+        AddCallEdges(context, caller, external, gated ? "heuristic" : "verified",
             SpanEvidence(context.Entry, invocation, "semantic-symbol",
-                $"CALLS: the call in {caller.Node.QualifiedName} was resolved to symbol {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node."),
-            null, inWorkspace: false);
+                $"CALLS: the call in {caller.Node.QualifiedName} was resolved to symbol {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it is not proven in every build: a conditional-compilation region, a using alias that one declares, a removed or omitted call, or a file the project may not compile (heuristic)" : string.Empty)}."),
+            gated ? GatedAmbiguity(viaAlias, externalName, otherReason) : null, inWorkspace: false);
     }
+
+    private static AmbiguityOut GatedAmbiguity(bool viaAlias, string candidate, string? otherReason = null) =>
+        viaAlias ? AliasAmbiguity(candidate) : otherReason is not null ? ReasonAmbiguity(otherReason, candidate) : ConfigurationAmbiguity(candidate);
 
     private static void EmitCreation(CallContext context, SyntaxNode creation, NodeRecord? caller)
     {
@@ -227,22 +236,28 @@ public static partial class WorkerAnalyzer
         }
 
         // new X() hedefi TS adapter kuralıyla kurulan SINIFIN kendisidir.
+        var inRegion = IsConfigurationDependent(context.Entry, creation);
+        var viaAlias = !inRegion && IsAliasConfigurationDependent(context.Model, context.Entries, (creation as ObjectCreationExpressionSyntax)?.Type);
+        var otherReason = inRegion || viaAlias ? null : context.Entry.PathUncertain ? PathUncertainReason : null;
+        var gated = inRegion || viaAlias || otherReason is not null;
         var target = ResolveTargetRecord(context, containingType);
         if (target is not null)
         {
-            AddCallEdges(context, caller, target, "verified",
+            AddCallEdges(context, caller, target, gated ? "heuristic" : "verified",
                 SpanEvidence(context.Entry, creation, "semantic-symbol",
-                    $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName} (semantic-symbol, verified)."),
-                null, inWorkspace: true);
+                    gated
+                        ? $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName}, but it is not proven in every build: a conditional-compilation region, a using alias that one declares, or a file the project may not compile (semantic-symbol, heuristic)."
+                        : $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName} (semantic-symbol, verified)."),
+                gated ? GatedAmbiguity(viaAlias, target.Node.QualifiedName, otherReason) : null, inWorkspace: true);
             return;
         }
 
         var externalName = ExternalQualifiedName(containingType);
         var external = context.Assembler.EnsureExternal(externalName);
-        AddCallEdges(context, caller, external, "verified",
+        AddCallEdges(context, caller, external, gated ? "heuristic" : "verified",
             SpanEvidence(context.Entry, creation, "semantic-symbol",
-                $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node."),
-            null, inWorkspace: false);
+                $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it is not proven in every build: a conditional-compilation region, a using alias that one declares, a removed or omitted call, or a file the project may not compile (heuristic)" : string.Empty)}."),
+            gated ? GatedAmbiguity(viaAlias, externalName, otherReason) : null, inWorkspace: false);
     }
 
     private static void EmitUnresolvedCall(
@@ -280,21 +295,56 @@ public static partial class WorkerAnalyzer
         AmbiguityOut? ambiguity,
         bool inWorkspace)
     {
-        context.Assembler.AddEdge("CALLS", caller, target, resolution, evidence, ambiguity);
-        if (caller.Test is not { } test ||
+        AddCallEdgesFrom(context, caller, caller, target, resolution, evidence, ambiguity, inWorkspace);
+
+        // The body of a test method of a base class is the body of each Test node
+        // that runs it in a derived class: the same calls, counted under each of them.
+        foreach (var alias in caller.TestAliases)
+        {
+            AddCallEdgesFrom(context, alias, caller, target, resolution, evidence, ambiguity, inWorkspace);
+        }
+    }
+
+    private static void AddCallEdgesFrom(
+        CallContext context,
+        NodeRecord callerNode,
+        NodeRecord bodyOwner,
+        NodeRecord target,
+        string resolution,
+        EvidenceOut evidence,
+        AmbiguityOut? ambiguity,
+        bool inWorkspace)
+    {
+        if (!ReferenceEquals(callerNode, bodyOwner))
+        {
+            evidence = new EvidenceOut
+            {
+                Kind = evidence.Kind,
+                Span = evidence.Span,
+                AnalyzerId = evidence.AnalyzerId,
+                AnalyzerVersion = evidence.AnalyzerVersion,
+                Rationale = evidence.Rationale.Replace(bodyOwner.Node.QualifiedName, callerNode.Node.QualifiedName, StringComparison.Ordinal),
+            };
+        }
+
+        context.Assembler.AddEdge("CALLS", callerNode, target, resolution, evidence, ambiguity);
+        if (callerNode.Test is not { } test ||
             !inWorkspace ||
-            resolution != "verified" ||
+            resolution == "unresolved" ||
             target.Node.RelativePath is null ||
             target.Test is not null)
         {
             return;
         }
 
-        var verifiedTest = test.Resolution == "verified";
-        var testName = caller.Node.QualifiedName;
+        // The TESTS edge is as certain as both of its parts: the call (verified unless it
+        // stands in a conditional-compilation region) and the test (verified unless it was
+        // recognised only by an attribute simple name, or stands in such a region).
+        var verifiedTest = test.Resolution == "verified" && resolution == "verified";
+        var testName = callerNode.Node.QualifiedName;
         context.Assembler.AddEdge(
             "TESTS",
-            caller,
+            callerNode,
             target,
             verifiedTest ? "verified" : "heuristic",
             new EvidenceOut
@@ -305,9 +355,9 @@ public static partial class WorkerAnalyzer
                 AnalyzerVersion = ProtocolConstants.AnalyzerVersion,
                 Rationale = verifiedTest
                     ? $"TESTS: the call in test {testName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified)."
-                    : $"TESTS: the call in test {testName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but the method was recognised as a test only by its attribute simple name (heuristic).",
+                    : $"TESTS: the call in test {testName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but {(test.Resolution == "verified" ? "the call stands in a conditional-compilation region" : test.Reason)} (heuristic).",
             },
-            verifiedTest ? null : TestHeuristicAmbiguity(test));
+            verifiedTest ? null : (test.Resolution == "verified" ? ambiguity : TestHeuristicAmbiguity(test)));
     }
 
     private static NodeRecord? ResolveTargetRecord(CallContext context, ISymbol symbol)
@@ -322,6 +372,17 @@ public static partial class WorkerAnalyzer
         if (declaringReference is null)
         {
             return null; // metadata sembolü — set dışı
+        }
+
+        // A member the compiler synthesizes (a delegate's `Invoke`, the `ToString`,
+        // `Equals` and `GetHashCode` of a record, ECMA-334 §12.8.9.4 and the C# 9
+        // record spec) has no declaration of its own: Roslyn reports the declaration
+        // of its type as its syntax reference, but no node of the graph stands for it.
+        // It is treated like a symbol outside the analysis set (an explicit
+        // UnknownExternal node), never as a Method node that does not exist.
+        if (symbol is IMethodSymbol { IsImplicitlyDeclared: true, MethodKind: not (MethodKind.Constructor or MethodKind.StaticConstructor) })
+        {
+            return null;
         }
 
         // Analiz setinde bildirilmiş ama registry'de yok: bildirimden türet.
@@ -382,9 +443,13 @@ public static partial class WorkerAnalyzer
             return string.Empty;
         }
 
-        var owner = type.ContainingType is null
-            ? CapText(type.Name)
-            : MemberQualifiedName(TypeQualifiedName(type.ContainingType), type.Name);
+        if (type.ContainingType is not null)
+        {
+            // A nested type: the containing type's name already carries the namespace.
+            return MemberQualifiedName(TypeQualifiedName(type.ContainingType), type.Name);
+        }
+
+        var owner = CapText(type.Name);
         var ns = type.ContainingNamespace;
         return ns is { IsGlobalNamespace: false } ? CapText($"{CapText(ns.ToDisplayString())}.{owner}") : owner;
     }

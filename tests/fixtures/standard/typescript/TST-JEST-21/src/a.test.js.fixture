@@ -1,0 +1,4 @@
+const check = it;
+describe("alias", () => {
+  check("aliased", () => {});
+});

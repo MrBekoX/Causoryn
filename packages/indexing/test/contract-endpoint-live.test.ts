@@ -214,11 +214,8 @@ describe.skipIf(!goAvailable)("real Go worker: http.HandleFunc carries no method
   });
 
   it("a Go HTTP client call with a relative path never becomes a verified producer", async () => {
-    // `http.Post(path, contentType, body)` and `client.Post(path, contentType, body)` look like a route
-    // registration to the go-worker when the first argument is a "/"-prefixed literal: it emits an
-    // `Endpoint` named after the verb (`POST /client-orders`) and a `ROUTES_TO` edge whose target is an
-    // unresolved external name (the content-type literal stands in the handler position). The contract
-    // layer must not call the calling function a verified producer of the operation it merely calls.
+    // `http.Post(path, contentType, body)` and `client.Post(path, contentType, body)` call an operation; they
+    // register nothing. The contract layer must not call the calling function a verified producer of it.
     const clientGo = `package main
 
 import "net/http"
@@ -241,16 +238,10 @@ func submitOrder(client *http.Client) {
       .filter((node) => node.kind === "Endpoint" && node.qualifiedName.includes("/client-"))
       .map((node) => node.qualifiedName)
       .sort();
-    // What the worker really emits: the verb of the call becomes the Endpoint method.
-    expect(endpoints).toEqual(["POST /client-items", "POST /client-orders"]);
-    for (const [contract, line] of [
-      ["createClientOrder", "client.go:6"],
-      ["createClientItem", "client.go:7"],
-    ] as const) {
-      const producer = onlyProducer(result.snapshot, contract);
-      expect(producer).toMatchObject({ from: "main.submitOrder", fromKind: "Function", resolution: "heuristic" });
-      expect(producer.spans[0]).toBe(line);
-      expect(producer.rationale).toContain("handler is not proven by the adapter");
+    // The worker reads a registration only on a receiver it proves to be a router, so a client call gives no Endpoint.
+    expect(endpoints).toEqual([]);
+    for (const contract of ["createClientOrder", "createClientItem"]) {
+      for (const producer of producersOf(result.snapshot, contract)) expect(producer.resolution).not.toBe("verified");
     }
   });
 
@@ -278,7 +269,9 @@ func submitOrder(client *http.Client) {
 });
 
 describe.skipIf(!cargoAvailable)("real Rust worker: virtual Endpoint nodes link through their edge evidence", { timeout: 600_000 }, () => {
-  it("links #[get] and #[post] routes to their operations, verified", async () => {
+  // The example never registers its handlers on an App (`App::new().service(..)`), so the worker cannot prove the
+  // full path and the route, and with it the producer link, stays heuristic.
+  it("links #[get] and #[post] routes to their operations, heuristic while no registration is seen", async () => {
     const root = rootWith("fixture-rust-app", {
       "openapi.yaml": spec([
         { route: "/orders", method: "get", id: "listOrdersRs" },
@@ -288,10 +281,10 @@ describe.skipIf(!cargoAvailable)("real Rust worker: virtual Endpoint nodes link 
     const result = await service(root).runIndexAsync(root);
     expect(result.published).toBe(true);
     const list = onlyProducer(result.snapshot, "listOrdersRs");
-    expect(list).toMatchObject({ from: "crate::list_orders", resolution: "verified" });
+    expect(list).toMatchObject({ from: "crate::list_orders", resolution: "heuristic" });
     expect(list.spans[0]).toBe("main.rs:12");
     const create = onlyProducer(result.snapshot, "createOrderRs");
-    expect(create).toMatchObject({ from: "crate::create_order", resolution: "verified" });
+    expect(create).toMatchObject({ from: "crate::create_order", resolution: "heuristic" });
     expect(create.spans[0]).toBe("main.rs:20");
   });
 });
@@ -310,6 +303,8 @@ describe.skipIf(!pythonAvailable)("real Python worker: decorator routes the line
         "    return None",
         "",
       ].join("\n"),
+      // The worker emits a router's route only once an application includes the router (the full path is then known).
+      "main.py": ["from fastapi import FastAPI", "", "from items_routes import bp", "", "api = FastAPI()", "api.include_router(bp)", ""].join("\n"),
       "openapi.yaml": spec([
         { route: "/items/{itemId}", method: "delete", id: "deleteItem" },
         { route: "/orders", method: "get", id: "listOrders" },

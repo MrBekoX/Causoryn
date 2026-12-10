@@ -1,0 +1,44 @@
+{
+  "rule": "Class and interface with the same name merge; a call through the merged type binds to the class member when it implements the member, to the interface declaration otherwise.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/declaration-merging.html (Merging Interfaces / class + interface)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:7 s.run -> src/a.ts:Svc.run@3  [sig:src/a.ts:Svc.run@3] scope=fn",
+      "CALL src/a.ts:7 s.extra -> src/a.ts:Svc.extra@1  [sig:src/a.ts:Svc.extra@1] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:7",
+        "callee": "s.run",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Svc.run",
+            "line": 3
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:7",
+        "callee": "s.extra",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Svc.extra",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

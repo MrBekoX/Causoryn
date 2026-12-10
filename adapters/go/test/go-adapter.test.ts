@@ -337,17 +337,30 @@ const SYNTHETIC = {
       content: [
         "package main",
         "",
-        'import "net/http"',
+        "import (",
+        '\t"net/http"',
+        "",
+        '\t"github.com/gin-gonic/gin"',
+        '\t"github.com/go-chi/chi/v5"',
+        '\t"github.com/labstack/echo/v4"',
+        ")",
         "",
         "func pingHandler(w http.ResponseWriter, _ *http.Request) {}",
         "func createUser(w http.ResponseWriter, _ *http.Request) {}",
         "func listUsers(w http.ResponseWriter, _ *http.Request) {}",
         "",
-        "func registerRoutes(mux *http.ServeMux, r routeGroup, e engineX, c chorus) {",
+        "// An in-house type with the method names of a router registers nothing (route table ROUTE-GIN-19, ROUTE-HTTP-20, ROUTE-HTTP-21).",
+        "type inHouse struct{}",
+        "",
+        "func (inHouse) GET(path string, h func(http.ResponseWriter, *http.Request)) {}",
+        "",
+        "func registerRoutes(mux *http.ServeMux, r *gin.Engine, e *echo.Echo, own inHouse) {",
         '\tmux.HandleFunc("/ping", pingHandler)',
         '\tr.GET("/ping", pingHandler)',
         '\te.POST("/users", createUser)',
+        '\tc := chi.NewRouter()',
         '\tc.Get("/users", listUsers)',
+        '\town.GET("/inhouse", pingHandler)',
         '\thttp.HandleFunc("/health", pingHandler)',
         "}",
         "",
@@ -965,6 +978,12 @@ const workerSuite = describe.skipIf(!goAvailable)(
       );
       expect(endpointNode?.attributes["method"]).toBe("GET");
       expect(endpointNode?.attributes["path"]).toBe("/users");
+      // The receiver of /inhouse is not a router of a framework: no route, an ordinary call.
+      expect(
+        (response.nodes ?? []).some(
+          (node) => node.kind === "Endpoint" && node.qualifiedName.endsWith("/inhouse"),
+        ),
+      ).toBe(false);
     });
 
     it("birim: selector handler (s.Status) → heuristic ROUTES_TO Method node", () => {

@@ -1,0 +1,18 @@
+{
+  "kind": "inherits",
+  "rule": "A base that is a call result (`namedtuple(...)`, a factory) is an expression evaluated at class-creation time.",
+  "source": "Python 3.13 Language Reference 8.8 Class definitions (https://docs.python.org/3.13/reference/compound_stmts.html#class-definitions) | Python 3.13 HOWTO 'The Python 2.3 Method Resolution Order' (https://docs.python.org/3.13/howto/mro.html) and Language Reference 3.3.3.4 Resolving MRO entries / type.__mro__ (https://docs.python.org/3.13/reference/datamodel.html)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py inherits . main",
+    "facts": [
+      "INHERITS main.Child -> main.make_base.Made",
+      "INHERITS main.Point -> main.Point",
+      "INHERITS-EXT main.Point -> builtins.tuple",
+      "MRO main.Child : main.Child main.make_base.Made",
+      "MRO main.Point : main.Point builtins.tuple",
+      "MRO main.Point : main.Point main.Point builtins.tuple",
+      "MRO main.make_base.Made : main.make_base.Made"
+    ]
+  },
+  "model": "outside"
+}

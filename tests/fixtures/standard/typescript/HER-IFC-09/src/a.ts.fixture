@@ -1,0 +1,2 @@
+export abstract class Job { abstract run(): void }
+export class Impl extends Job { run(): void {} }

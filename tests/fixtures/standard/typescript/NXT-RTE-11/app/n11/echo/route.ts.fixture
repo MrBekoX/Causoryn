@@ -1,0 +1,4 @@
+async function handler() {
+  return new Response("row:handler");
+}
+export { handler as GET, handler as POST };

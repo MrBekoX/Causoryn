@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "When a name is defined twice at module level, the call (made after the module has run) binds to the last definition.",
+  "source": "Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names) | Python 3.13 Language Reference 8.7 Function definitions (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.g",
+      "CALL main.g -> main.f",
+      "RAN main.drive",
+      "RAN main.f",
+      "RAN main.g",
+      "REACH main.drive -> main.f"
+    ]
+  },
+  "model": "positive"
+}

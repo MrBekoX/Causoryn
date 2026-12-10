@@ -1,0 +1,32 @@
+{
+  "rule": "`this.m()` binds statically to the method m of the lexically enclosing class (or the member it inherits), not to a subclass override.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (this at runtime in classes); checker: the type of `this` is the class instance type",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:2 this.step -> src/a.ts:Base.step@3  [sig:src/a.ts:Base.step@3] scope=fn",
+      "HERIT src/a.ts:5 Derived EXTENDS Base -> src/a.ts:Base@1 baseTypes=[Base]"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:2",
+        "callee": "this.step",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Base.step",
+            "line": 3
+          }
+        ]
+      }
+    ]
+  }
+}

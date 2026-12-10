@@ -1,0 +1,38 @@
+{
+  "rule": "Several verb attributes on one method register the action for each verb; two attributes with different templates register two routes.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (CreateSelectors / IsSilentRouteAttribute: one selector per route-defining attribute, silent verb attributes grouped)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Items verbs=GET,POST handler=Shop.Controllers.ItemsController::Both declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController",
+        "ENDPOINT pattern=api/Items/a verbs=GET handler=Shop.Controllers.ItemsController::TwoTemplates declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController",
+        "ENDPOINT pattern=api/Items/b verbs=GET handler=Shop.Controllers.ItemsController::TwoTemplates declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController",
+        "ENDPOINT pattern=api/Items/c verbs=GET handler=Shop.Controllers.ItemsController::Mixed declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController",
+        "ENDPOINT pattern=api/Items/d verbs=DELETE handler=Shop.Controllers.ItemsController::Mixed declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Items verbs=GET,POST handler=Shop.Controllers.ItemsController::Both declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController",
+        "ENDPOINT pattern=api/Items/a verbs=GET handler=Shop.Controllers.ItemsController::TwoTemplates declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController",
+        "ENDPOINT pattern=api/Items/b verbs=GET handler=Shop.Controllers.ItemsController::TwoTemplates declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController",
+        "ENDPOINT pattern=api/Items/c verbs=GET handler=Shop.Controllers.ItemsController::Mixed declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController",
+        "ENDPOINT pattern=api/Items/d verbs=DELETE handler=Shop.Controllers.ItemsController::Mixed declaring=Shop.Controllers.ItemsController controller=Shop.Controllers.ItemsController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "DELETE /api/Items/d -> Method:Shop.Controllers.ItemsController.Mixed",
+        "GET /api/Items -> Method:Shop.Controllers.ItemsController.Both",
+        "GET /api/Items/a -> Method:Shop.Controllers.ItemsController.TwoTemplates",
+        "GET /api/Items/b -> Method:Shop.Controllers.ItemsController.TwoTemplates",
+        "GET /api/Items/c -> Method:Shop.Controllers.ItemsController.Mixed",
+        "POST /api/Items -> Method:Shop.Controllers.ItemsController.Both"
+      ]
+    }
+  }
+}

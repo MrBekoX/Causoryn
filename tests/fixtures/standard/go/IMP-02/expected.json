@@ -1,0 +1,54 @@
+{
+ "rule": "_test.go files of the imported directory are not part of the imported package (they are compiled only into its test binary).",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).Import: GoFiles lists the files compiled for the build context, TestGoFiles/XTestGoFiles the _test files, IgnoredGoFiles the files excluded by build constraints; observed through `go list -f '{{.GoFiles}}'` / go/packages",
+ "kind": "imports",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL lib/lib_ext_test.go:9 lib_test.TestExt -> func lib/b.go::lib.B\nCALL lib/lib_test.go:5 lib.TestA -> func lib/a.go::lib.A\nCALL main.go:5 main.main -> func lib/a.go::lib.A\nFILE lib/a.go pkg=lib compiled\nFILE lib/b.go pkg=lib compiled\nFILE lib/lib_ext_test.go pkg=lib_test compiled\nFILE lib/lib_test.go pkg=lib compiled\nFILE main.go pkg=main compiled\nIMPORT lib/lib_ext_test.go example.com/row/lib -> pkg=lib files=lib/a.go,lib/b.go\nIMPORT lib/lib_ext_test.go testing -> external pkg=testing\nIMPORT lib/lib_test.go testing -> external pkg=testing\nIMPORT main.go example.com/row/lib -> pkg=lib files=lib/a.go,lib/b.go\n"
+ },
+ "facts": {
+  "calls": [
+   "lib/lib_ext_test.go::lib_test.TestExt|lib/b.go::lib.B|9",
+   "lib/lib_test.go::lib.TestA|lib/a.go::lib.A|5",
+   "main.go::main.main|lib/a.go::lib.A|5"
+  ],
+  "alts": [],
+  "ignoredFiles": [],
+  "imports": [
+   {
+    "file": "lib/lib_ext_test.go",
+    "path": "example.com/row/lib",
+    "kind": "workspace",
+    "files": [
+     "lib/a.go",
+     "lib/b.go"
+    ]
+   },
+   {
+    "file": "lib/lib_ext_test.go",
+    "path": "testing",
+    "kind": "external",
+    "files": []
+   },
+   {
+    "file": "lib/lib_test.go",
+    "path": "testing",
+    "kind": "external",
+    "files": []
+   },
+   {
+    "file": "main.go",
+    "path": "example.com/row/lib",
+    "kind": "workspace",
+    "files": [
+     "lib/a.go",
+     "lib/b.go"
+    ]
+   }
+  ]
+ }
+}

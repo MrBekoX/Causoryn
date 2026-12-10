@@ -1,0 +1,2 @@
+import * as m from "./a";
+export class B extends m.Base {}

@@ -1,0 +1,28 @@
+{
+  "rule": "Root and empty-pattern endpoints.",
+  "source": "https://learn.microsoft.com/aspnet/core/fundamentals/minimal-apis/route-handlers ; dotnet/aspnetcore v10.0.15 src/Http/Routing/src/Builder/EndpointRouteBuilderExtensions.cs (MapGet/MapPost/... and MapMethods) and src/Http/Routing/src/Builder/RouteGroupBuilder.cs + RouteGroupContext (group prefix is prepended with RoutePatternFactory.Combine)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=/ verbs=GET handler=Program+<>c::<<Main>$>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=/g/ verbs=GET handler=Program+<>c::<<Main>$>b__0_1 declaring=- controller=-"
+      ],
+      "web9": [
+        "ENDPOINT pattern=/ verbs=GET handler=Program+<>c::<<Main>$>b__0_0 declaring=- controller=-",
+        "ENDPOINT pattern=/g/ verbs=GET handler=Program+<>c::<<Main>$>b__0_1 declaring=- controller=-"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET / -> -",
+        "GET /g/ -> -"
+      ]
+    }
+  }
+}

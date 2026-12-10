@@ -1,0 +1,28 @@
+{
+  "rule": "A [NonController] base class and an interface-typed API: a class implementing an interface with [Http*] on the interface member does not inherit routes from the interface.",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (IsAction: not special-name, no [NonAction], not object's, not static/abstract/generic, public)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Things verbs=* handler=Shop.Controllers.ThingsController::List declaring=Shop.Controllers.ThingsController controller=Shop.Controllers.ThingsController",
+        "ENDPOINT pattern=api/Things/own verbs=GET handler=Shop.Controllers.ThingsController::Own declaring=Shop.Controllers.ThingsController controller=Shop.Controllers.ThingsController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Things verbs=* handler=Shop.Controllers.ThingsController::List declaring=Shop.Controllers.ThingsController controller=Shop.Controllers.ThingsController",
+        "ENDPOINT pattern=api/Things/own verbs=GET handler=Shop.Controllers.ThingsController::Own declaring=Shop.Controllers.ThingsController controller=Shop.Controllers.ThingsController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "* /api/Things -> Method:Shop.Controllers.ThingsController.List",
+        "GET /api/Things/own -> Method:Shop.Controllers.ThingsController.Own"
+      ]
+    }
+  }
+}

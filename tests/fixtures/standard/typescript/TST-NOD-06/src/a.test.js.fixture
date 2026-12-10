@@ -1,0 +1,7 @@
+const { test, describe } = require("node:test");
+test.skip("skipped", () => {});
+test.todo("todo");
+test("option skip", { skip: true }, () => {});
+describe.skip("skipped suite", () => {
+  test("inside", () => {});
+});

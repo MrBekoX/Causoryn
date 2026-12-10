@@ -1,0 +1,11 @@
+function slow() { return 1; }
+function fast() { return 2; }
+let impl = slow;
+function setup() {
+  impl = fast;
+}
+function main() {
+  setup();
+  return impl();
+}
+main();

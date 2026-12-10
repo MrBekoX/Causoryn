@@ -1,0 +1,8 @@
+import { describe, it, test, expect } from "vitest";
+
+const isCI = false;
+describe("suite", () => {
+  it.skipIf(isCI)("skip if ci", () => {});
+  test.runIf(!isCI)("run if local", () => {});
+  it.fails("is expected to fail", () => { expect(1).toBe(2); });
+});

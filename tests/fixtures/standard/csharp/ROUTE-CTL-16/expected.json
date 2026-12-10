@@ -1,0 +1,28 @@
+{
+  "rule": "[area] in a route template is replaced by the controller's [Area] value.",
+  "source": "https://learn.microsoft.com/aspnet/core/mvc/controllers/routing (Token replacement in route templates ([controller], [action], [area])) ; dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/AttributeRouteModel.cs (ReplaceTokens: [controller]/[action]/[area] replaced; controller name = type name minus 'Controller' suffix)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=Admin/Users verbs=GET handler=Shop.Areas.Admin.UsersController::List declaring=Shop.Areas.Admin.UsersController controller=Shop.Areas.Admin.UsersController",
+        "ENDPOINT pattern=Admin/Users/{id} verbs=GET handler=Shop.Areas.Admin.UsersController::Get declaring=Shop.Areas.Admin.UsersController controller=Shop.Areas.Admin.UsersController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=Admin/Users verbs=GET handler=Shop.Areas.Admin.UsersController::List declaring=Shop.Areas.Admin.UsersController controller=Shop.Areas.Admin.UsersController",
+        "ENDPOINT pattern=Admin/Users/{id} verbs=GET handler=Shop.Areas.Admin.UsersController::Get declaring=Shop.Areas.Admin.UsersController controller=Shop.Areas.Admin.UsersController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /Admin/Users -> Method:Shop.Areas.Admin.UsersController.List",
+        "GET /Admin/Users/{id} -> Method:Shop.Areas.Admin.UsersController.Get"
+      ]
+    }
+  }
+}

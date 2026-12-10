@@ -1,0 +1,28 @@
+{
+ "rule": "FuzzXxx(f *testing.F) is run by a plain `go test` over its seed corpus.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/testing/testing.go: package doc: 'func TestXxx(*testing.T) where Xxx does not start with a lowercase letter'; tests live in files whose name ends in _test.go; examples/benchmarks/fuzz targets are described in the same doc (Fuzzing); Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/cmd/go/internal/load/test.go: (*testFuncs).load (discovery loop), isTest (name rule), isTestFunc/checkTestFunc (signature rule), loadTestFuncs; runtime behaviour observed with `go test -list` and `go test -json`",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nFuzzAdd\nok  \texample.com/row/foo\t0.002s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo FuzzAdd pass\nRAN foo FuzzAdd/seed#0 pass\nLIST foo FuzzAdd\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo_test.go:6 foo.FuzzAdd -> external testing.F.Add\nCALL foo/foo_test.go:7 foo.FuzzAdd -> external testing.F.Fuzz\nCALL foo/foo_test.go:7 foo.FuzzAdd -> func foo/foo.go::foo.Add\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [
+   "foo/foo_test.go::foo.FuzzAdd|foo/foo.go::foo.Add|7"
+  ],
+  "listed": [
+   "foo|FuzzAdd"
+  ],
+  "required": [
+   "foo|FuzzAdd"
+  ],
+  "subtests": []
+ }
+}

@@ -1,0 +1,37 @@
+{
+  "rule": "A virtual test method overridden in a derived class: the derived class runs the override once.",
+  "source": "xunit/xunit tag v2-2.9.3 src/xunit.execution/Sdk/Frameworks/TestFrameworkDiscoverer.cs (IsValidTestClass: !IsAbstract || IsSealed; GetTypes(false) = exported types only) and FactDiscoverer.cs / TheoryDiscoverer.cs",
+  "feature": "tests",
+  "oracle": {
+    "command": "dotnet test --list-tests, then dotnet test --no-build with a TRX report; xunit2: xunit 2.9.3 (VSTest adapter xunit.runner.visualstudio 3.1.5) | xunit3: xunit.v3 4.0.4 (xunit.runner.visualstudio 4.0.2); Microsoft.NET.Test.Sdk 18.13.0; net10.0",
+    "output": {
+      "xunit2": [
+        "TRX Calc.Tests.BaseWithVirtual Overridable Calc.Tests.BaseWithVirtual.Overridable Passed",
+        "TRX Calc.Tests.DerivedOverride Overridable Calc.Tests.DerivedOverride.Overridable Passed",
+        "listed: Calc.Tests.BaseWithVirtual.Overridable",
+        "listed: Calc.Tests.DerivedOverride.Overridable"
+      ],
+      "xunit3": [
+        "TRX Calc.Tests.BaseWithVirtual Overridable Calc.Tests.BaseWithVirtual.Overridable Passed",
+        "TRX Calc.Tests.DerivedOverride Overridable Calc.Tests.DerivedOverride.Overridable Passed"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "xunit2": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.BaseWithVirtual.Overridable",
+        "Calc.Tests.DerivedOverride.Overridable"
+      ]
+    },
+    "xunit3": {
+      "model": "positive",
+      "tests": [
+        "Calc.Tests.BaseWithVirtual.Overridable",
+        "Calc.Tests.DerivedOverride.Overridable"
+      ]
+    }
+  }
+}

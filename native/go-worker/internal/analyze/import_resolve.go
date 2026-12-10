@@ -74,7 +74,8 @@ func (actx *analysisContext) matchImport(imp importSpec) importMatch {
 // pkgCallees — the packages of a match that define a top-level func.
 type pkgCallees struct {
 	count     int           // packages that define the func
-	only      *funcInfo     // the callee when count == 1
+	only      *funcInfo     // the callee when count == 1 (the first declaration)
+	onlyDecls []*funcInfo   // every declaration of the callee in that package when count == 1
 	labels    candidateList // callee labels when count > 1
 	dirLabels candidateList // "<pkg>.<func> (<dir>)" of every package when count == 1
 }
@@ -92,18 +93,20 @@ func (actx *analysisContext) calleesIn(key calleeKey, pkgs []pkgKey) pkgCallees 
 	if callees, ok := actx.pkgCallees[key]; ok {
 		return callees
 	}
-	var found []*funcInfo
+	var found, all []*funcInfo
 	for _, pk := range pkgs {
-		if callee, ok := actx.pkgFuncs[pk][key.sel]; ok && callee.recv == "" {
-			found = append(found, callee)
+		if decls := actx.pkgFuncs[pk][key.sel]; len(decls) > 0 {
+			found = append(found, decls[0])
+			all = append(all, decls...)
 		}
 	}
 	callees := pkgCallees{count: len(found)}
 	switch {
 	case len(found) > 1:
-		callees.labels = capCandidates(formatCandidateLabels(found))
+		callees.labels = capCandidates(formatCandidateLabels(all))
 	case len(found) == 1:
 		callees.only = found[0]
+		callees.onlyDecls = all
 		dirCandidates := make([]string, 0, len(pkgs))
 		for _, pk := range pkgs {
 			dirCandidates = append(dirCandidates, boundName(fmt.Sprintf("%s.%s (%s)", pk.name, key.sel, pk.dir)))
@@ -149,15 +152,9 @@ func resolveImportedSelectorCall(
 		dirPkgs := actx.pkgsByDir[targetDir]
 		if len(dirPkgs) == 1 {
 			targetPkg := dirPkgs[0]
-			if callee, ok := actx.pkgFuncs[targetPkg][selName]; ok && callee.recv == "" {
-				return &callTarget{
-					ref:        NodeRef{Kind: funcKind(callee), QualifiedName: callee.qname, RelativePath: callee.file.relativePath},
-					resolution: ResolutionVerified,
-					rationale: fmt.Sprintf(
-						"CALLS: %s → %s; import path '%s' resolved exactly to directory '%s' via go.mod (verified).",
-						fi.qname, callee.qname, imp.pathText, imp.modDirText,
-					),
-				}
+			if decls := actx.pkgFuncs[targetPkg][selName]; len(decls) > 0 {
+				how := fmt.Sprintf("import path '%s' resolved exactly to directory '%s' via go.mod", imp.pathText, imp.modDirText)
+				return funcDeclsTarget(fi, decls, "CALLS", how)
 			}
 			return &callTarget{
 				ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
@@ -231,16 +228,17 @@ func resolveImportedSelectorCall(
 	if len(matchedPkgs) == 1 {
 		pk := matchedPkgs[0]
 		label := actx.pkgText(pk)
-		if callee, ok := actx.pkgFuncs[pk][selName]; ok && callee.recv == "" {
+		if decls := actx.pkgFuncs[pk][selName]; len(decls) > 0 {
+			callee := decls[0]
 			matchKind := "package name"
 			if match.bySuffix {
 				matchKind = "directory suffix"
 			}
-			return &callTarget{
+			target := &callTarget{
 				ref:        NodeRef{Kind: funcKind(callee), QualifiedName: callee.qname, RelativePath: callee.file.relativePath},
 				resolution: ResolutionHeuristic,
 				ambiguity: &Ambiguity{
-					Candidates: []string{callee.qname},
+					Candidates: formatCandidateLabels(decls),
 					Reason: fmt.Sprintf(
 						"package-qualified call matched by the %s rule without go.mod to package '%s' (%s); no go/types or go.mod verification (heuristic).",
 						matchKind, label.name, label.dir,
@@ -251,6 +249,10 @@ func resolveImportedSelectorCall(
 					fi.qname, callee.qname, matchKind, label.name, label.dir,
 				),
 			}
+			for _, d := range decls[1:] {
+				target.also = append(target.also, NodeRef{Kind: funcKind(d), QualifiedName: d.qname, RelativePath: d.file.relativePath})
+			}
+			return target
 		}
 		return &callTarget{
 			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
@@ -280,7 +282,7 @@ func resolveImportedSelectorCall(
 		}
 		if callees.count == 1 {
 			only := callees.only
-			return &callTarget{
+			target := &callTarget{
 				ref:        NodeRef{Kind: funcKind(only), QualifiedName: only.qname, RelativePath: only.file.relativePath},
 				resolution: ResolutionHeuristic,
 				ambiguity: callees.dirLabels.ambiguity(fmt.Sprintf(
@@ -292,6 +294,10 @@ func resolveImportedSelectorCall(
 					fi.qname, only.qname, imp.pathText,
 				),
 			}
+			for _, d := range callees.onlyDecls[1:] {
+				target.also = append(target.also, NodeRef{Kind: funcKind(d), QualifiedName: d.qname, RelativePath: d.file.relativePath})
+			}
+			return target
 		}
 		return &callTarget{
 			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},

@@ -23,8 +23,10 @@
 //!   (the rationale text states honestly that the basis is a name table —
 //!   there is no semantic resolver).
 //! - Route detection: #[get/post/put/delete/patch/head/options/connect/trace("…")]
-//!   and #[route("…", method = …)] (axum/actix/rocket patterns) → Endpoint
-//!   node + ROUTES_TO (verified, syntactic binding).
+//!   and #[route("…", method = …)] (axum/actix/rocket patterns) declare handlers; the
+//!   registrations of the request (`.service`, `web::scope`, `configure`, `mount`) decide
+//!   the path and whether a route exists (`routes.rs`): verified only for a readable
+//!   registration, heuristic when a prefix is unreadable, none for a handler nobody serves.
 //! - Test intelligence: `#[test]` / `#[tokio::test]` / `#[async_std::test]` / `#[rstest]` fns
 //!   are `Test` nodes (any module, inline `mod tests`, `tests/*.rs`); each resolved (verified or
 //!   heuristic) call from a test body also yields a TESTS edge with the same resolution label.
@@ -48,14 +50,24 @@
 //!   `CallVisitor` walk (no second walk); a trait method without a default body has no key.
 //! - Determinism: BTreeMap/BTreeSet, canonical ordering, no clock reads.
 
+mod aliases;
+mod altcalls;
+mod call_bodies;
+mod call_paths;
+mod call_scopes;
 mod calls;
+mod cfgs;
 mod complexity;
 mod declarations;
 mod heritage;
 mod imports;
+mod modpaths;
 mod modtree;
 mod nesting;
 mod resolve;
+mod route_emit;
+mod route_scan;
+mod route_walk;
 mod routes;
 mod tables;
 mod testfns;
@@ -63,6 +75,8 @@ mod uses;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cfg_routes;
 #[cfg(test)]
 mod tests_complexity;
 #[cfg(test)]
@@ -77,6 +91,8 @@ mod tests_round2;
 mod tests_round3;
 #[cfg(test)]
 mod tests_round4;
+#[cfg(test)]
+mod tests_scoping;
 
 use std::collections::BTreeSet;
 
@@ -90,6 +106,7 @@ use crate::sha256::sha256_hex;
 pub use tables::{Diagnostic, FileEntry};
 
 use declarations::{process_items, ItemCtx, Phase};
+use routes::ScopePrefix;
 use tables::{
     insert_node, module_path_of, node_ref_value, NodeKey, Reach, Tables, RESPONSE_SOFT_BYTES,
     UNSUPPORTED_CONSTRUCTS,
@@ -140,12 +157,15 @@ fn run_phase(
             continue;
         };
         let source_hash = tables.hashes[&entry.path].clone();
+        let gates = tables.tree.gates_of(&modid).clone();
         let ctx = ItemCtx {
             module: module_path_of(&entry.path),
             modid,
             rel_path: &entry.path,
             source_hash: &source_hash,
             depth: 0,
+            gates,
+            scope_prefix: ScopePrefix::None,
         };
         process_items(tables, &ctx, &tree.items, phase);
     }
@@ -236,22 +256,35 @@ fn analyze_with(id: &Value, files: &[FileEntry], max_nodes: usize, fact_budget: 
         }
     }
 
-    // Pass 3: calls inside function/method bodies (after all tables are populated).
-    for (idx, entry) in files.iter().enumerate() {
+    // Pass 3: calls inside function/method bodies (after all tables are populated). The first
+    // pass only notes what the declarations of one caller have in common (`altcalls.rs`).
+    for (scan, (idx, entry)) in [true, false]
+        .into_iter()
+        .flat_map(|scan| files.iter().enumerate().map(move |item| (scan, item)))
+    {
         let Some(tree) = &parsed_trees[idx] else {
             continue;
         };
-        let module = module_path_of(&entry.path);
+        let Some(modid) = tables.tree.file_mod.get(&entry.path).cloned() else {
+            continue;
+        };
         let source_hash = tables.hashes[&entry.path].clone();
-        calls::process_bodies(
-            &mut tables,
-            &module,
-            &entry.path,
-            &source_hash,
-            &tree.items,
-            0,
-        );
+        let gates = tables.tree.gates_of(&modid).clone();
+        let ctx = ItemCtx {
+            module: module_path_of(&entry.path),
+            modid,
+            rel_path: &entry.path,
+            source_hash: &source_hash,
+            depth: 0,
+            gates,
+            scope_prefix: ScopePrefix::None,
+        };
+        call_bodies::process_bodies(&mut tables, &ctx, &tree.items, scan);
     }
+
+    // Pass 3b: ROUTES_TO from the route attributes and the registrations of the request
+    // (scopes, mounts, `configure` functions; `routes.rs`).
+    route_emit::emit_routes(&mut tables, files, &parsed_trees);
 
     // Pass 4: graph facts, emitted after CALLS / ROUTES_TO / TESTS (K-036 emission priority):
     // IMPLEMENTS / INHERITS, then IMPORTS from `mod x;` declarations and `use` paths. Facts

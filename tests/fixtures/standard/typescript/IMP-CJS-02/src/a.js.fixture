@@ -1,0 +1,4 @@
+function lazy() {
+  return require("./x").x;
+}
+module.exports = { lazy };

@@ -1,0 +1,20 @@
+{
+  "rule": "`use a::f as g; g()` when an unrelated function `g` exists in another module: the call binds to `a::f`.",
+  "source": "https://doc.rust-lang.org/reference/items/use-declarations.html (rules items.use.forms-as, items.use.forms-glob, items.use.path.edition2018) and names/scopes.html#item-scopes",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::a::f\nCALLER -\nBIND crate::d::g\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::a::f"
+  ],
+  "allowVerified": []
+}

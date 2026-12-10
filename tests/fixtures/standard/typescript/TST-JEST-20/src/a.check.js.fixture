@@ -1,0 +1,3 @@
+describe("custom", () => {
+  it("is collected through testMatch", () => {});
+});

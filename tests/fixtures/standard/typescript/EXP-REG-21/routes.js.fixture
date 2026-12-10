@@ -1,0 +1,5 @@
+function getUsers(req, res) { res.send("getUsers"); }
+function register(app) {
+  app.get("/users", getUsers);
+}
+module.exports = { register };

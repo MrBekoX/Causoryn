@@ -1,0 +1,33 @@
+{
+  "rule": "A call through a base-typed receiver binds to the declared (base) member; the run-time type picks the body that runs.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.6.4 Virtual methods: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1564-virtual-methods",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Shapes.Circle|class|src relation=base target=T:Shapes.Shape|class|src explicit=true",
+        "CALL Program.cs:12 site=creation caller=M:Shapes.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Shapes.Circle|class|src",
+        "CALL Program.cs:12 site=creation caller=M:Shapes.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Shapes.Report|class|src",
+        "CALL Program.cs:12 site=invocation caller=M:Shapes.Program::Main|Ordinary|src|class local=- callee=M:Shapes.Report::Describe|Ordinary|src|class",
+        "CALL Program.cs:12 site=invocation caller=M:Shapes.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:8 site=invocation caller=M:Shapes.Report::Describe|Ordinary|src|class local=- callee=M:Shapes.Shape::Name|Ordinary|src|class",
+        "RUNTIME circle"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Shapes.Program.Main -> Class:Shapes.Circle",
+        "Method:Shapes.Program.Main -> Class:Shapes.Report",
+        "Method:Shapes.Program.Main -> Method:Shapes.Report.Describe",
+        "Method:Shapes.Program.Main -> UnknownExternal:System.Console.WriteLine",
+        "Method:Shapes.Report.Describe -> Method:Shapes.Shape.Name"
+      ]
+    }
+  },
+  "notes": "Roslyn binds `s.Name()` to Shape.Name; at run time Circle.Name executes (runtime line)."
+}

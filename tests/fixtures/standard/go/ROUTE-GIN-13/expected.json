@@ -1,0 +1,27 @@
+{
+ "rule": "r.Static(prefix, root) registers GET and HEAD on '<prefix>/*filepath'.",
+ "source": "gin v1.12.0 (github.com/gin-gonic/gin), routergroup.go (*RouterGroup).Static / StaticFS",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "gin",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=gin  (go1.26.0 linux/amd64)\nROUTE GET /assets/*filepath handler=gin.RouterGroup.createStaticHandler.func1\nROUTE HEAD /assets/*filepath handler=gin.RouterGroup.createStaticHandler.func1\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/assets/*filepath",
+    "gin.RouterGroup.createStaticHandler.func1"
+   ],
+   [
+    "HEAD",
+    "/assets/*filepath",
+    "gin.RouterGroup.createStaticHandler.func1"
+   ]
+  ]
+ }
+}

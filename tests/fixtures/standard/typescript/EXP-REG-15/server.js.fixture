@@ -1,0 +1,6 @@
+const express = require("express");
+const app = express();
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+async function getUsers(req, res) { res.send("getUsers"); }
+app.get("/users", wrap(getUsers));
+module.exports = app;

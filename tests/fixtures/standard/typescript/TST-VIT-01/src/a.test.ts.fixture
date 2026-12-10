@@ -1,0 +1,8 @@
+import { describe, it, test, expect } from "vitest";
+
+describe("math", () => {
+  it("adds", () => { expect(1 + 1).toBe(2); });
+  describe("nested", () => {
+    test("subtracts", () => { expect(2 - 1).toBe(1); });
+  });
+});

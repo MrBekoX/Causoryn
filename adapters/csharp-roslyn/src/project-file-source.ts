@@ -27,6 +27,7 @@ import {
 
 export const PROJECT_EXTENSION = ".csproj";
 export const DIRECTORY_BUILD_PROPS = "Directory.Build.props";
+export const DIRECTORY_BUILD_TARGETS = "Directory.Build.targets";
 
 /** What the project model needs to know about the files of one workspace. */
 export interface ProjectFileSource {
@@ -38,6 +39,8 @@ export interface ProjectFileSource {
   listProjectFiles(relativeDir: string): readonly string[] | "unsafe";
   /** State of `<relativeDir>/Directory.Build.props`. */
   propsState(relativeDir: string): "file" | "missing" | "unsafe";
+  /** State of `<relativeDir>/Directory.Build.targets`. */
+  targetsState(relativeDir: string): "file" | "missing" | "unsafe";
   /** UTF-8 text of a regular file within `maxBytes`, or null (missing, unsafe, too large). */
   readText(relativePath: string, maxBytes: number): string | null;
 }
@@ -52,6 +55,10 @@ function isProjectFileName(name: string): boolean {
 
 export function propsPathIn(relativeDir: string): string {
   return relativeDir.length === 0 ? DIRECTORY_BUILD_PROPS : `${relativeDir}/${DIRECTORY_BUILD_PROPS}`;
+}
+
+export function targetsPathIn(relativeDir: string): string {
+  return relativeDir.length === 0 ? DIRECTORY_BUILD_TARGETS : `${relativeDir}/${DIRECTORY_BUILD_TARGETS}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -114,6 +121,11 @@ export function createDiskProjectFileSource(rootDir: string): ProjectFileSource 
       if (state === "missing") return "missing";
       return state === "unsafe" || !isSafeDirectory(realRoot, relativeDir) ? "unsafe" : "file";
     },
+    targetsState(relativeDir) {
+      const state = regularFileState(absoluteOf(realRoot, targetsPathIn(relativeDir)));
+      if (state === "missing") return "missing";
+      return state === "unsafe" || !isSafeDirectory(realRoot, relativeDir) ? "unsafe" : "file";
+    },
     readText(relativePath, maxBytes) {
       return readBoundedFileNoFollow(absoluteOf(realRoot, relativePath), realRoot, maxBytes);
     },
@@ -158,6 +170,7 @@ export function createMemoryProjectFileSource(files: readonly InMemoryProjectFil
   return {
     listProjectFiles: (relativeDir) => projectsByDirectory.get(relativeDir) ?? [],
     propsState: (relativeDir) => (contentByPath.has(propsPathIn(relativeDir)) ? "file" : "missing"),
+    targetsState: (relativeDir) => (contentByPath.has(targetsPathIn(relativeDir)) ? "file" : "missing"),
     readText(relativePath, maxBytes) {
       const content = contentByPath.get(relativePath);
       if (content === undefined || Buffer.byteLength(content, "utf8") > maxBytes) return null;
@@ -185,6 +198,21 @@ export function findNearestPropsFile(
     const relativeDir = cursor === "." ? "" : cursor;
     const state = source.propsState(relativeDir);
     if (state !== "missing") return { path: propsPathIn(relativeDir), state };
+    if (relativeDir.length === 0) return null;
+    cursor = pathPosix.dirname(cursor);
+  }
+}
+
+/** The nearest `Directory.Build.targets`, found like {@link findNearestPropsFile} (MSBuild's own lookup is the same). */
+export function findNearestTargetsFile(
+  source: ProjectFileSource,
+  projectDir: string,
+): { readonly path: string; readonly state: "file" | "unsafe" } | null {
+  let cursor = projectDir;
+  for (;;) {
+    const relativeDir = cursor === "." ? "" : cursor;
+    const state = source.targetsState(relativeDir);
+    if (state !== "missing") return { path: targetsPathIn(relativeDir), state };
     if (relativeDir.length === 0) return null;
     cursor = pathPosix.dirname(cursor);
   }

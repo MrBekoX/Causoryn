@@ -1,0 +1,25 @@
+{
+  "rule": "`.merge(other)` adds the other router's routes unchanged.",
+  "source": "axum 0.8.9 src/routing/mod.rs (`Router::route`, `Router::nest`, `Router::merge`), src/routing/path_router.rs (`validate_path`/`validate_v07_paths`: `:`/`*` segments rejected unless `without_v07_checks`; matchit 0.8.4 `{capture}` syntax), src/extract/matched_path.rs (`MatchedPath`, used as the oracle)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [
+      "axum 0.8.9",
+      "tokio 1.54.1",
+      "tower 0.5.3"
+    ],
+    "output": "$ cargo run --quiet\nROUTE GET /a -> crate::h\nROUTE POST /b -> crate::h2\nNOROUTE GET /b 405\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "routes"
+  ],
+  "facts": [
+    "ROUTE GET /a -> crate::h",
+    "ROUTE POST /b -> crate::h2"
+  ],
+  "allowVerified": []
+}

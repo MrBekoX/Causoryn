@@ -1,0 +1,37 @@
+{
+  "rule": "A route group in a page path is omitted from the URL (app/(shop)/cart/page.tsx -> /cart).",
+  "source": "Next.js 16.5.1 docs https://nextjs.org/docs/app/api-reference/file-conventions/route-groups",
+  "realistic": true,
+  "oracle": {
+    "command": "Next.js 16.5.1: next build, then next start, then real HTTP requests",
+    "facts": [
+      "# next 16.5.1 (node v24.23.0); next build",
+      "MANIFEST /n21/(shop)/cart/page => /n21/cart",
+      "GET /n21/cart -> 200 marker=Cart",
+      "GET /n21/(shop)/cart -> 404"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-next",
+    "served": [
+      "GET /n21/cart"
+    ],
+    "versions": [
+      {
+        "label": "(single)",
+        "probes": {
+          "GET /n21/cart": {
+            "status": 200,
+            "chain": [],
+            "marker": "Cart"
+          },
+          "GET /n21/(shop)/cart": {
+            "status": 404,
+            "chain": []
+          }
+        }
+      }
+    ]
+  }
+}

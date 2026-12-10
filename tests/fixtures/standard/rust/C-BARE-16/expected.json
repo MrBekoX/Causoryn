@@ -1,0 +1,19 @@
+{
+  "rule": "A call before a later `let` of the same name still binds to the function (the binding's scope starts after the `let`).",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#pattern-binding-scopes (rules names.scopes.pattern-bindings.*) and #pattern-binding-shadowing",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::helper"
+  ]
+}

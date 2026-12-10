@@ -1,0 +1,3 @@
+describe("add", function () {
+  it("is not collected without --recursive", function () {});
+});

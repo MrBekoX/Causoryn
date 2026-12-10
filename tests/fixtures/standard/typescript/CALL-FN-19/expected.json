@@ -1,0 +1,29 @@
+{
+  "rule": "A top-level arrow in a variable shadowed by an inner function-scope const of the same name binds to the inner binding.",
+  "source": "ECMA-262 14.3.1 Let and Const Declarations (block scoping)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:4 render -> LOCAL(render)  [sig:src/a.ts:run.render.render@3] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:4",
+        "callee": "render",
+        "scope": "fn",
+        "alts": [
+          {
+            "raw": "LOCAL(render)"
+          }
+        ]
+      }
+    ]
+  }
+}

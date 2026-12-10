@@ -1,0 +1,28 @@
+{
+  "rule": "A call from a method of a nested type to a method of the enclosing type binds to the enclosing type's member.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.3.9 Nested types: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1539-nested-types",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:6 site=invocation caller=M:Nest4.Engine::Log|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:7 site=invocation caller=M:Nest4.Engine.Piston::Fire|Ordinary|src|class local=- callee=M:Nest4.Engine::Log|Ordinary|src|class",
+        "CALL Program.cs:8 site=creation caller=M:Nest4.Engine.Valve::Open|Ordinary|src|class local=- callee=CTOR:T:Nest4.Engine.Piston|class|src",
+        "CALL Program.cs:8 site=invocation caller=M:Nest4.Engine.Valve::Open|Ordinary|src|class local=- callee=M:Nest4.Engine.Piston::Fire|Ordinary|src|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Nest4.Engine.Log -> UnknownExternal:System.Console.WriteLine",
+        "Method:Nest4.Engine.Piston.Fire -> Method:Nest4.Engine.Log",
+        "Method:Nest4.Engine.Valve.Open -> Class:Nest4.Engine.Piston",
+        "Method:Nest4.Engine.Valve.Open -> Method:Nest4.Engine.Piston.Fire"
+      ]
+    }
+  }
+}

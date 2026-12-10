@@ -1,0 +1,31 @@
+{
+  "rule": "An abstract controller is not a controller; a concrete derived controller inherits its actions (routes use the derived controller's name and class route).",
+  "source": "dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/Controllers/ControllerFeatureProvider.cs (IsController: public, top-level, non-abstract, non-generic, no [NonController], name ends with 'Controller' (OrdinalIgnoreCase) or has [Controller]); dotnet/aspnetcore tag v10.0.15 (identical to v10.0.0 for these files) src/Mvc/Mvc.Core/src/ApplicationModels/DefaultApplicationModelProvider.cs (IsAction: not special-name, no [NonAction], not object's, not static/abstract/generic, public)",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/Products verbs=GET handler=Shop.Controllers.CrudControllerBase::List declaring=Shop.Controllers.CrudControllerBase controller=Shop.Controllers.ProductsController",
+        "ENDPOINT pattern=api/Products verbs=POST handler=Shop.Controllers.ProductsController::Create declaring=Shop.Controllers.ProductsController controller=Shop.Controllers.ProductsController",
+        "ENDPOINT pattern=api/Products/{id} verbs=GET handler=Shop.Controllers.CrudControllerBase::Get declaring=Shop.Controllers.CrudControllerBase controller=Shop.Controllers.ProductsController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/Products verbs=GET handler=Shop.Controllers.CrudControllerBase::List declaring=Shop.Controllers.CrudControllerBase controller=Shop.Controllers.ProductsController",
+        "ENDPOINT pattern=api/Products verbs=POST handler=Shop.Controllers.ProductsController::Create declaring=Shop.Controllers.ProductsController controller=Shop.Controllers.ProductsController",
+        "ENDPOINT pattern=api/Products/{id} verbs=GET handler=Shop.Controllers.CrudControllerBase::Get declaring=Shop.Controllers.CrudControllerBase controller=Shop.Controllers.ProductsController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/Products -> Method:Shop.Controllers.CrudControllerBase.List",
+        "GET /api/Products/{id} -> Method:Shop.Controllers.CrudControllerBase.Get",
+        "POST /api/Products -> Method:Shop.Controllers.ProductsController.Create"
+      ]
+    }
+  }
+}

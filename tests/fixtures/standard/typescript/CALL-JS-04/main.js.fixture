@@ -1,0 +1,5 @@
+const { f } = require("./b");
+function main() {
+  return f();
+}
+main();

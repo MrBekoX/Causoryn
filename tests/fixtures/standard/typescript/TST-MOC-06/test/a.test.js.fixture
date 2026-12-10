@@ -1,0 +1,7 @@
+describe("suite", function () {
+  it.skip("skipped", function () {});
+  it("normal", function () {});
+});
+describe.skip("skipped suite", function () {
+  it("inside", function () {});
+});

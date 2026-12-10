@@ -186,7 +186,8 @@ describe.skipIf(!cargoAvailable)("adapters/rust (M1)", () => {
         edge.to.qualifiedName === "crate::list_orders",
     );
     expect(route).toBeDefined();
-    expect(route?.resolution).toBe("verified");
+    // Kayıt görünmez (kütüphane kipi) → heuristic; tablo satırı R-ACT-07.
+    expect(route?.resolution).toBe("heuristic");
   });
 
   it("pozitif: sonuç createSnapshot kurucusuna beslenebilir (domain uyumu)", () => {
@@ -213,7 +214,7 @@ describe.skipIf(!cargoAvailable)("adapters/rust (M1)", () => {
     expect(
       snapshot.edges.some(
         (edge) =>
-          edge.kind === "ROUTES_TO" && edge.resolution === "verified",
+          edge.kind === "ROUTES_TO" && edge.resolution === "heuristic",
       ),
     ).toBe(true);
   });

@@ -1,0 +1,6 @@
+export class Svc {
+  constructor(public readonly n: number) {}
+}
+export function make(): Svc {
+  return new Svc(1);
+}

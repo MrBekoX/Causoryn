@@ -1,0 +1,11 @@
+const express = require("express");
+const app = express();
+function a(req, res) { res.send("a"); }
+function b(req, res) { res.send("b"); }
+function c(req, res) { res.send("c"); }
+function d(req, res) { res.send("d"); }
+app.post("/items", a);
+app.put("/items/:id", b);
+app.patch("/items/:id", c);
+app.delete("/items/:id", d);
+module.exports = app;

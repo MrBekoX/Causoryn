@@ -1,0 +1,28 @@
+{
+  "rule": "Jest aliases xit, xtest, xdescribe, fit, fdescribe declare (skipped or focused) tests.",
+  "source": "Jest 30.5.2: docs https://jestjs.io/docs/api (describe/test/it, .only, .skip, .todo, .each, .concurrent) and https://jestjs.io/docs/configuration#testmatch-arraystring (default testMatch), source packages/jest-config/build/Defaults (testMatch: ['**/__tests__/**/*.?([mc])[jt]s?(x)', '**/?(*.)+(spec|test).?([mc])[jt]s?(x)']); https://jestjs.io/docs/api#aliases (xit, xtest, xdescribe, fit, fdescribe)",
+  "realistic": true,
+  "oracle": {
+    "command": "the runner's own test listing (Jest 30.5.2 --json, Vitest 5.1.2 --reporter=json, Mocha 12.0.3 --dry-run, node:test 24.23.0 reporter)",
+    "facts": [
+      "## runner jest",
+      "# jest 30.5.2 (node v24.23.0)",
+      "FILE src/a.test.js",
+      "TEST src/a.test.js :: skipped suite alias > inside [pending]",
+      "TEST src/a.test.js :: suite > focused alias [passed]",
+      "TEST src/a.test.js :: suite > skipped alias [pending]",
+      "TEST src/a.test.js :: suite > skipped test alias [pending]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "tests",
+    "label": "runner jest",
+    "tests": [
+      "src/a.test.js :: skipped suite alias > inside",
+      "src/a.test.js :: suite > focused alias",
+      "src/a.test.js :: suite > skipped alias",
+      "src/a.test.js :: suite > skipped test alias"
+    ]
+  }
+}

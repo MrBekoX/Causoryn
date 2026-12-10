@@ -1,0 +1,28 @@
+{
+  "rule": "Route templates built from constants (const string, interpolated const) are the constant value.",
+  "source": "https://learn.microsoft.com/aspnet/core/mvc/controllers/routing ; C# constant expressions ECMA-334 7th ed. §12.23",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=api/v2/orders/v2/list verbs=GET handler=Shop.Controllers.ConstController::List declaring=Shop.Controllers.ConstController controller=Shop.Controllers.ConstController",
+        "ENDPOINT pattern=api/v2/orders/{id:int} verbs=GET handler=Shop.Controllers.ConstController::Get declaring=Shop.Controllers.ConstController controller=Shop.Controllers.ConstController"
+      ],
+      "web9": [
+        "ENDPOINT pattern=api/v2/orders/v2/list verbs=GET handler=Shop.Controllers.ConstController::List declaring=Shop.Controllers.ConstController controller=Shop.Controllers.ConstController",
+        "ENDPOINT pattern=api/v2/orders/{id:int} verbs=GET handler=Shop.Controllers.ConstController::Get declaring=Shop.Controllers.ConstController controller=Shop.Controllers.ConstController"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /api/v2/orders/v2/list -> Method:Shop.Controllers.ConstController.List",
+        "GET /api/v2/orders/{id:int} -> Method:Shop.Controllers.ConstController.Get"
+      ]
+    }
+  }
+}

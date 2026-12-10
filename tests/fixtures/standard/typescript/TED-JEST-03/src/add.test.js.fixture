@@ -1,0 +1,7 @@
+const { add } = require("./add");
+describe("add", () => {
+  it.skip("adds (skipped)", () => {
+    expect(add(1, 2)).toBe(3);
+  });
+  it("noop", () => {});
+});

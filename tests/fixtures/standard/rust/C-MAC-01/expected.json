@@ -1,0 +1,20 @@
+{
+  "rule": "A function defined by a `macro_rules!` invocation is an item of the module; the bare call binds to it.",
+  "source": "https://doc.rust-lang.org/reference/macros-by-example.html (rule macro.decl.intro: macros expand to items) and macros.html#macro-invocation (rule macro.invocation.item)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::probe\nBIND crate::helper\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::probe -> crate::helper"
+  ],
+  "allowVerified": []
+}

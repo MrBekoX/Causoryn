@@ -1,0 +1,23 @@
+{
+ "rule": "A parameter named like an imported package hides it: `handlers.List` is then a method value of the parameter.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET /list -> pattern=\"/list\" handler=app.Handlers.List status=200\nROUTE /list handler=app.Handlers.List\n",
+  "probes": "GET /list\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "*",
+    "/list",
+    "app.Handlers.List"
+   ]
+  ]
+ }
+}

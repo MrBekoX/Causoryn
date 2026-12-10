@@ -76,6 +76,9 @@ public static class ProtocolConstants
 
     /** Upper bound for `projects[].projectReferences` entries of a single project. */
     public const int MaxProjectReferencesPerProject = 512;
+
+    /** Upper bound for `projects[].preprocessorSymbols` entries of a single project. */
+    public const int MaxPreprocessorSymbolsPerProject = 1024;
 }
 
 /**
@@ -176,6 +179,37 @@ public sealed class ProjectIn
     /** Workspace-relative POSIX paths of referenced `.csproj` files. */
     [JsonPropertyName("projectReferences")]
     public List<string>? ProjectReferences { get; set; }
+
+    /**
+     * Conditional compilation symbols of the build configuration the adapter chose for this
+     * project (`DefineConstants` plus the symbols the SDK adds for the target framework and the
+     * Debug configuration). Absent: no symbol is defined.
+     */
+    [JsonPropertyName("preprocessorSymbols")]
+    public List<string>? PreprocessorSymbols { get; set; }
+
+    /**
+     * Workspace-relative POSIX paths of request files in the project's directory that the project
+     * does not compile (`Compile Remove`, `EnableDefaultCompileItems=false`, the SDK default excludes).
+     * The worker leaves them out of the analysis.
+     */
+    [JsonPropertyName("excludedSources")]
+    public List<string>? ExcludedSources { get; set; }
+
+    /**
+     * A `Compile` item (or a property it depends on) could not be evaluated: the tests of
+     * the project's files are `heuristic`.
+     */
+    [JsonPropertyName("compileItemsUncertain")]
+    public bool? CompileItemsUncertain { get; set; }
+
+    /**
+     * Request files of the project that an unevaluated `Compile Remove` (literal spec, condition not
+     * evaluated) may remove: their tests are `heuristic` and their routes (controller and minimal API)
+     * get no endpoint, like a route inside `#if`.
+     */
+    [JsonPropertyName("compileUncertainSources")]
+    public List<string>? CompileUncertainSources { get; set; }
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }

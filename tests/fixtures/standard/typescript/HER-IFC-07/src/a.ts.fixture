@@ -1,0 +1,2 @@
+export interface I { a: number; b: number }
+export interface J extends Omit<I, "a"> { c: number }

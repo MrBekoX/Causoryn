@@ -1,0 +1,3 @@
+const { purge } = require("./cache");
+console.log("purge() ->", purge());
+console.log("no HTTP server exists in this program; RouteCache.get/delete are in-memory operations");

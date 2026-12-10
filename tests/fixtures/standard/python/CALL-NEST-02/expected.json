@@ -1,0 +1,17 @@
+{
+  "kind": "calls",
+  "rule": "`await f()` in a coroutine runs the coroutine f from the awaiting frame.",
+  "source": "Python 3.13 Language Reference 8.9 Coroutines / 6.4.3 Await expression (https://docs.python.org/3.13/reference/expressions.html#await-expression)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> main.work",
+      "CALL main.work -> main.fetch",
+      "RAN main.drive",
+      "RAN main.fetch",
+      "RAN main.work",
+      "REACH main.drive -> main.fetch"
+    ]
+  },
+  "model": "positive"
+}

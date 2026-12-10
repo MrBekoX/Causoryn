@@ -1,0 +1,3 @@
+export class Real { run(): number { return 1; } }
+export function makeBase(): typeof Real { return Real; }
+export class B extends makeBase() {}

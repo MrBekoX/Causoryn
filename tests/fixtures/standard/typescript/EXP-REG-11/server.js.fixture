@@ -1,0 +1,5 @@
+const express = require("express");
+const app = express();
+function any(req, res) { res.send("any"); }
+app.all("/any", any);
+module.exports = app;

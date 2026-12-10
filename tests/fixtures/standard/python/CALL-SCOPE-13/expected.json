@@ -1,0 +1,18 @@
+{
+  "kind": "calls",
+  "rule": "A name bound in a class body is not visible from the methods: a bare call in a method binds to the module-level function, not to the class attribute.",
+  "source": "Python 3.13 Language Reference 4.2 Naming and binding / 4.2.2 Resolution of names (https://docs.python.org/3.13/reference/executionmodel.html#resolution-of-names) | Python 3.13 Language Reference 4.2.1 Binding of names (https://docs.python.org/3.13/reference/executionmodel.html#binding-of-names)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.A.go -> main.helper",
+      "CALL main.drive -> main.A.go",
+      "CLASS main.A noinit",
+      "RAN main.A.go",
+      "RAN main.drive",
+      "RAN main.helper",
+      "REACH main.drive -> main.helper"
+    ]
+  },
+  "model": "positive"
+}

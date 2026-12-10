@@ -1,0 +1,19 @@
+{
+  "kind": "calls",
+  "rule": "A decorator factory with arguments (`@retry(3)`) that returns a wrapper: the name is bound to the wrapper.",
+  "source": "Python 3.13 Language Reference 8.7 Function definitions: decorators evaluate to the object bound to the name (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions) | Python 3.13 Language Reference 8.7 Function definitions (https://docs.python.org/3.13/reference/compound_stmts.html#function-definitions)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.retry.deco.wrapper -> main.fetch",
+      "CALL main.run -> main.retry.deco.wrapper",
+      "RAN main.fetch",
+      "RAN main.retry",
+      "RAN main.retry.deco",
+      "RAN main.retry.deco.wrapper",
+      "RAN main.run",
+      "REACH main.run -> main.fetch"
+    ]
+  },
+  "model": "outside"
+}

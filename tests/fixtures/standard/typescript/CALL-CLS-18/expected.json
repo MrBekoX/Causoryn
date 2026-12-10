@@ -1,0 +1,44 @@
+{
+  "rule": "A method and a top-level function with the same name are different declarations; this.run() / run() bind by scope.",
+  "source": "TypeScript 5.9.3 src/compiler/checker.ts resolveCall/getResolvedSignature + services.ts getDefinitionAtPosition (the language service 'go to definition'); handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (Methods); ECMA-262 9.1 Environment Records",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getResolvedSignature of every call; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "CALL src/a.ts:5 this.run -> src/a.ts:Svc.run@3  [sig:src/a.ts:Svc.run@3] scope=fn",
+      "CALL src/a.ts:5 run -> src/a.ts:run@1  [sig:src/a.ts:run@1] scope=fn"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "calls",
+    "sites": [
+      {
+        "key": "src/a.ts:5",
+        "callee": "this.run",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Svc.run",
+            "line": 3
+          }
+        ]
+      },
+      {
+        "key": "src/a.ts:5",
+        "callee": "run",
+        "scope": "fn",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "run",
+            "line": 1
+          }
+        ]
+      }
+    ]
+  }
+}

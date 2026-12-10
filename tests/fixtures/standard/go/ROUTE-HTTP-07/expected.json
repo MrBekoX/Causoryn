@@ -1,0 +1,23 @@
+{
+ "rule": "A host pattern ('example.com/hello') matches requests to that host only.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/net/http/server.go: doc comment of ServeMux, '# Patterns' ('[METHOD ][HOST]/[PATH]'), plus pattern.go parsePattern; observed through ServeMux.Handler (server.go)",
+ "kind": "routes",
+ "model": "outside",
+ "driver": "http",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=http  (go1.26.0 linux/amd64)\nPROBE GET http://example.com/hello -> pattern=\"example.com/hello\" handler=app.hello status=200\nPROBE GET http://other.org/hello -> pattern=\"\" handler=http.NotFound status=404\nROUTE example.com/hello handler=app.hello\n",
+  "probes": "GET http://example.com/hello\nGET http://other.org/hello\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "*",
+    "example.com/hello",
+    "app.hello"
+   ]
+  ]
+ }
+}

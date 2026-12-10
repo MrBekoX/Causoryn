@@ -1,0 +1,32 @@
+{
+  "rule": "An explicit interface implementation is callable only through the interface; a same-named public member is a different member.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §18.6.2 Explicit interface member implementations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/interfaces.md#1862-explicit-interface-member-implementations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Dup.Worker|class|src relation=interface target=T:Dup.IRunner|interface|src explicit=true",
+        "CALL Program.cs:14 site=creation caller=M:Dup.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Dup.Worker|class|src",
+        "CALL Program.cs:15 site=invocation caller=M:Dup.Program::Main|Ordinary|src|class local=- callee=M:Dup.Worker::Run|Ordinary|src|class",
+        "CALL Program.cs:16 site=invocation caller=M:Dup.Program::Main|Ordinary|src|class local=- callee=M:Dup.IRunner::Run|Ordinary|src|interface",
+        "CALL Program.cs:7 site=invocation caller=M:Dup.Worker::Dup.IRunner.Run|ExplicitInterfaceImplementation|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:8 site=invocation caller=M:Dup.Worker::Run|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "RUNTIME public",
+        "RUNTIME explicit"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Dup.Program.Main -> Class:Dup.Worker",
+        "Method:Dup.Program.Main -> Method:Dup.IRunner.Run",
+        "Method:Dup.Program.Main -> Method:Dup.Worker.Run",
+        "Method:Dup.Worker.Run -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  }
+}

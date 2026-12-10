@@ -1,0 +1,25 @@
+{
+  "rule": "Calls on struct methods and via `this` inside a struct bind to the struct's members.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.8.9.2 Method invocations: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#12892-method-invocations",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:7 site=invocation caller=M:Str.Counter::Inc|Ordinary|src|struct local=- callee=M:Str.Counter::Log|Ordinary|src|struct",
+        "CALL Program.cs:8 site=invocation caller=M:Str.Counter::Twice|Ordinary|src|struct local=- callee=M:Str.Counter::Inc|Ordinary|src|struct",
+        "CALL Program.cs:8 site=invocation caller=M:Str.Counter::Twice|Ordinary|src|struct local=- callee=M:Str.Counter::Inc|Ordinary|src|struct"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Str.Counter.Inc -> Method:Str.Counter.Log",
+        "Method:Str.Counter.Twice -> Method:Str.Counter.Inc"
+      ]
+    }
+  }
+}

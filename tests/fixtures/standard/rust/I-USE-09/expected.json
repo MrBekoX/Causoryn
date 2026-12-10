@@ -1,0 +1,23 @@
+{
+  "rule": "In a package with src/lib.rs and src/main.rs, `use <package>::util::f;` in main.rs depends on the lib's module file.",
+  "source": "https://doc.rust-lang.org/reference/items/use-declarations.html (rules items.use.path.intro, items.use.path.edition2018, items.use.forms-multiple, items.use.forms-glob, items.use.forms-as) and paths.html#path-qualifiers",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nIMPORT src/lib.rs -> src/util.rs\nIMPORT src/main.rs -> src/util.rs\n[exit 0]"
+  },
+  "model": "outside",
+  "scope": [
+    "imports"
+  ],
+  "facts": [
+    "IMPORT src/lib.rs -> src/util.rs",
+    "IMPORT src/main.rs -> src/util.rs"
+  ],
+  "allowVerified": [
+    "IMPORT src/lib.rs -> src/util.rs"
+  ]
+}

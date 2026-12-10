@@ -1,0 +1,8 @@
+const express = require("express");
+const app = express();
+const router = express.Router();
+function ping(req, res) { res.send("ping"); }
+router.get("/ping", ping);
+app.use("/v1", router);
+app.use("/v2", router);
+module.exports = app;

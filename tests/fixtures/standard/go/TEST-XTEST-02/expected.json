@@ -1,0 +1,26 @@
+{
+ "rule": "A directory with ONLY a foo_test package file and no non-test file still runs its tests.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/testing/testing.go: package doc: 'func TestXxx(*testing.T) where Xxx does not start with a lowercase letter'; tests live in files whose name ends in _test.go; examples/benchmarks/fuzz targets are described in the same doc",
+ "kind": "tests",
+ "model": "positive",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/only\tonly\tonly\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestOnly\nok  \texample.com/row/only\t0.002s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN only TestOnly pass\nLIST only TestOnly\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL only/only_test.go:5 only_test.TestOnly -> external testing.common.Log\nFILE only/only_test.go pkg=only_test compiled\nIMPORT only/only_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [],
+  "listed": [
+   "only|TestOnly"
+  ],
+  "required": [
+   "only|TestOnly"
+  ],
+  "subtests": []
+ }
+}

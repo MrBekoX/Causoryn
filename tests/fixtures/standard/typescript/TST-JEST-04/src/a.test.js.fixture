@@ -1,0 +1,8 @@
+describe("suite", () => {
+  fit("focused alias", () => {});
+  xit("skipped alias", () => {});
+  xtest("skipped test alias", () => {});
+});
+xdescribe("skipped suite alias", () => {
+  it("inside", () => {});
+});

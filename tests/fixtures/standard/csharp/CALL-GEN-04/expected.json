@@ -1,0 +1,29 @@
+{
+  "rule": "A static abstract interface member called through a constrained type parameter binds to the interface member.",
+  "source": "C# 11 static abstract members in interfaces: https://learn.microsoft.com/dotnet/csharp/language-reference/proposals/csharp-11.0/static-abstracts-in-interfaces",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Sa.Widget|class|src relation=interface target=T:Sa.IMake|interface|src explicit=true",
+        "CALL Program.cs:10 site=invocation caller=M:Sa.Program::Main|Ordinary|src|class local=- callee=M:Sa.Factory::Build|Ordinary|src|class",
+        "CALL Program.cs:10 site=invocation caller=M:Sa.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "CALL Program.cs:5 site=creation caller=M:Sa.Widget::Make|Ordinary|src|class local=- callee=CTOR:T:Sa.Widget|class|src",
+        "CALL Program.cs:8 site=invocation caller=M:Sa.Factory::Build|Ordinary|src|class local=- callee=M:Sa.IMake::Make|Ordinary|src|interface"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Sa.Factory.Build -> Method:Sa.IMake.Make",
+        "Method:Sa.Program.Main -> Method:Sa.Factory.Build",
+        "Method:Sa.Program.Main -> UnknownExternal:System.Console.WriteLine",
+        "Method:Sa.Widget.Make -> Class:Sa.Widget"
+      ]
+    }
+  }
+}

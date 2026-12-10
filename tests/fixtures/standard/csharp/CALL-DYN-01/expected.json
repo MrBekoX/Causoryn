@@ -1,0 +1,25 @@
+{
+  "rule": "A member call on a `dynamic` receiver is bound at run time: no static target exists.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §12.3.3 Dynamic binding: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/expressions.md#1233-dynamic-binding",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "CALL Program.cs:7 site=invocation caller=M:Dyn.Host::Run|Ordinary|src|class local=- callee=NONE:LateBound",
+        "CALL Program.cs:8 site=creation caller=M:Dyn.Host::Start|Ordinary|src|class local=- callee=CTOR:T:Dyn.Plugin|class|src",
+        "CALL Program.cs:8 site=invocation caller=M:Dyn.Host::Start|Ordinary|src|class local=- callee=M:Dyn.Host::Run|Ordinary|src|class"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Dyn.Host.Start -> Class:Dyn.Plugin",
+        "Method:Dyn.Host.Start -> Method:Dyn.Host.Run"
+      ]
+    }
+  }
+}

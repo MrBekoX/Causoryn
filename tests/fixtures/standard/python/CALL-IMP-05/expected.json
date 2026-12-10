@@ -1,0 +1,20 @@
+{
+  "kind": "calls",
+  "rule": "Relative imports: `from .sibling import g` and `from . import mod` then `mod.h()`.",
+  "source": "Python 3.13 Language Reference 7.11 The import statement (https://docs.python.org/3.13/reference/simple_stmts.html#the-import-statement) | Python 3.13 Language Reference 5 The import system (https://docs.python.org/3.13/reference/import.html) | Python 3.13 Language Reference 5.8 Package Relative Imports (https://docs.python.org/3.13/reference/import.html#package-relative-imports)",
+  "oracle": {
+    "command": "cd <fixture> && ORACLE_PATHS= python tools/oracle.py calls . main",
+    "facts": [
+      "CALL main.drive -> pkg.entry.go",
+      "CALL pkg.entry.go -> pkg.mod.h",
+      "CALL pkg.entry.go -> pkg.sibling.g",
+      "RAN main.drive",
+      "RAN pkg.entry.go",
+      "RAN pkg.mod.h",
+      "RAN pkg.sibling.g",
+      "REACH main.drive -> pkg.mod.h",
+      "REACH main.drive -> pkg.sibling.g"
+    ]
+  },
+  "model": "outside"
+}

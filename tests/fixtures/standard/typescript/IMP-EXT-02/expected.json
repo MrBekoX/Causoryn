@@ -1,0 +1,26 @@
+{
+  "rule": "A bare specifier for a package that is not installed is unresolved.",
+  "source": "https://nodejs.org/api/modules.html#all-together (LOAD_NODE_MODULES)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.js:1 require 'left-pad-not-installed' -> UNRESOLVED"
+    ]
+  },
+  "model": "outside",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.js",
+        "line": 1,
+        "how": "require",
+        "spec": "left-pad-not-installed",
+        "target": "UNRESOLVED"
+      }
+    ]
+  }
+}

@@ -5,7 +5,9 @@ package analyze
 import (
 	"fmt"
 	"go/token"
+	"path"
 	"sort"
+	"strings"
 )
 
 // graphBuilder collects nodes, edges, and warnings for one Analyze run.
@@ -80,6 +82,10 @@ func (gb *graphBuilder) funcRef(fi *funcInfo) NodeRef {
 	if cyclomatic := fi.cyclomatic(); cyclomatic > 0 {
 		attributes["cyclomatic"] = cyclomatic // absent for a declaration without a body
 	}
+	if fi.testCandidate != "" {
+		// Shaped like a test, but the runner may not collect it (see buildctx.go): not a Test node.
+		attributes["goTestCandidate"] = fi.testCandidate
+	}
 	return gb.addNode(Node{Kind: funcKind(fi), QualifiedName: fi.qname, Language: "go", RelativePath: fi.file.relativePath, Span: gb.nodeSpan(fi.decl.Pos(), fi.decl.End()), Attributes: attributes})
 }
 
@@ -110,6 +116,9 @@ func (gb *graphBuilder) addEdge(e Edge) {
 // them. One IMPORTS spec fans out to several edges that share one evidence
 // record, so its key is computed once instead of once per edge.
 func (gb *graphBuilder) addEdgeKeyed(e Edge, evKeys []string) {
+	if e.Resolution == ResolutionVerified && e.Kind != EdgeContains && neverBuiltFile(e.From.RelativePath) {
+		e, evKeys = capNeverBuilt(e), nil
+	}
 	keyOf := func(i int) string {
 		if evKeys != nil {
 			return evKeys[i]
@@ -331,4 +340,26 @@ func sortEdges(edges []Edge) {
 	sort.Slice(edges, func(i, j int) bool {
 		return edgeSortKey(edges[i]) < edgeSortKey(edges[j])
 	})
+}
+
+// neverBuiltFile — go/build never compiles a file whose name starts with `_` or `.`
+// (`matchFile`), in any configuration.
+func neverBuiltFile(relativePath string) bool {
+	base := path.Base(strings.ReplaceAll(relativePath, "\\", "/"))
+	return base != "" && (base[0] == '_' || base[0] == '.')
+}
+
+// capNeverBuilt — a fact whose source file the go tool never compiles is at most
+// `heuristic` (a gate term cannot express it: the target may be as ungated as the source).
+func capNeverBuilt(e Edge) Edge {
+	reason := "the source file '" + boundName(e.From.RelativePath) + "' is never compiled (go/build ignores file names that start with '_' or '.'); the fact holds only if the file is renamed (heuristic)."
+	capped := e
+	capped.Resolution = ResolutionHeuristic
+	capped.Ambiguity = &Ambiguity{Candidates: []string{boundName(e.To.QualifiedName)}, Reason: reason}
+	capped.Evidence = make([]Evidence, len(e.Evidence))
+	for i, ev := range e.Evidence {
+		ev.Rationale = ev.Rationale + " " + reason
+		capped.Evidence[i] = ev
+	}
+	return capped
 }

@@ -1,0 +1,26 @@
+{
+  "rule": "A bare `require('./dir')` resolves to dir/index.js.",
+  "source": "https://nodejs.org/api/modules.html#all-together (LOAD_AS_DIRECTORY)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 module resolution over the example (TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "IMPORT src/a.js:1 require './dir' -> src/dir/index.js"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "imports",
+    "items": [
+      {
+        "path": "src/a.js",
+        "line": 1,
+        "how": "require",
+        "spec": "./dir",
+        "target": "src/dir/index.js"
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+const express = require("express");
+const app = express();
+const posts = express.Router({ mergeParams: true });
+function listPosts(req, res) { res.send("listPosts " + req.params.userId); }
+posts.get("/", listPosts);
+app.use("/users/:userId/posts", posts);
+module.exports = app;

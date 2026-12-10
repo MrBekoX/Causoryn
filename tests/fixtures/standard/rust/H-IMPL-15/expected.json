@@ -1,0 +1,25 @@
+{
+  "rule": "A generic parameter named like a struct shadows it inside the impl: `struct T; impl<T: Marker> Tr for T {}` implements Tr for every Marker type, not for the struct T.",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#generic-parameter-shadowing (rule names.scopes.generic-parameters.shadow: a generic parameter shadows a same-named item inside the impl)",
+  "realistic": false,
+  "oracle": {
+    "commands": [
+      "cargo check --quiet",
+      "RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo check --quiet\n[exit 0]\n$ RUSTFLAGS='-A warnings --cfg neg' cargo check --quiet\nerror[E0277]: the trait bound `T: Tr` is not satisfied\n  --> src/main.rs:10:19\n   |\n10 | fn neg() { need::<T>(); }\n   |                   ^ unsatisfied trait bound\n   |\nhelp: the trait `Marker` is not implemented for `T`\n  --> src/main.rs:3:1\n   |\n 3 | struct T;\n   | ^^^^^^^^\nhelp: the trait `Marker` is implemented for `U`\n  --> src/main.rs:5:1\n   |\n 5 | impl Marker for U {}\n   | ^^^^^^^^^^^^^^^^^\nnote: required for `T` to implement `Tr`\n  --> src/main.rs:6:17\n   |\n 6 | impl<T: Marker> Tr for T {}\n   |         ------  ^^     ^\n   |         |\n   |         unsatisfied trait bound introduced here\nnote: required by a bound in `need`\n  --> src/main.rs:7:12\n   |\n 7 | fn need<X: Tr>() {}\n   |            ^^ required by this bound in `need`\n\nFor more information about this error, try `rustc --explain E0277`.\nerror: could not compile `r_h_impl_15` (bin \"r_h_impl_15\") due to 1 previous error\n[exit 101]"
+  },
+  "model": "outside",
+  "scope": [
+    "implements",
+    "inherits"
+  ],
+  "facts": [
+    "IMPLEMENTS crate::U -> crate::Marker",
+    "IMPLEMENTS crate::U -> crate::Tr"
+  ],
+  "allowVerified": [
+    "IMPLEMENTS crate::U -> crate::Marker"
+  ]
+}

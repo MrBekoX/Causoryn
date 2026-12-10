@@ -1,0 +1,2 @@
+const p = require.resolve("./x");
+module.exports = { p };

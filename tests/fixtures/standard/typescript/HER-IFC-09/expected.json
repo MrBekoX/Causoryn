@@ -1,0 +1,34 @@
+{
+  "rule": "A class extending an abstract class resolves to the abstract class.",
+  "source": "TypeScript 5.9.3 checker.ts getBaseTypes/getSymbolAtLocation + services getDefinitionAtPosition; handbook https://www.typescriptlang.org/docs/handbook/2/classes.html (abstract Classes and Members)",
+  "realistic": true,
+  "oracle": {
+    "command": "TypeScript 5.9.3 checker over the example (getBaseTypes of every class and interface; TypeScript 6.0.3 gives the same result)",
+    "facts": [
+      "# oracle: TypeScript 5.9.3 (ts); options moduleResolution=NodeNext module=NodeNext",
+      "# tsc --noEmit: clean",
+      "HERIT src/a.ts:2 Impl EXTENDS Job -> src/a.ts:Job@1 baseTypes=[Job]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "heritage",
+    "items": [
+      {
+        "path": "src/a.ts",
+        "line": 2,
+        "owner": "Impl",
+        "kw": "EXTENDS",
+        "expr": "Job",
+        "alts": [
+          {
+            "path": "src/a.ts",
+            "qname": "Job",
+            "line": 1
+          }
+        ],
+        "base": " baseTypes=[Job]"
+      }
+    ]
+  }
+}

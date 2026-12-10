@@ -1,0 +1,7 @@
+export class Base {
+  run(): number { return this.step(); }
+  step(): number { return 1; }
+}
+export class Derived extends Base {
+  step(): number { return 2; }
+}

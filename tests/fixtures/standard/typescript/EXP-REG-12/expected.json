@@ -1,0 +1,42 @@
+{
+  "rule": "app.route('/p').get(h).post(h2) registers each verb handler on the route path.",
+  "source": "Express 5.3.0 lib/application.js (app.METHOD / app.route / app.use) and router 2.x lib/index.js (Router.route, Router.use, handle) - source of the pinned version; docs https://expressjs.com/en/5x/api.html app.route -> router.route(path)",
+  "realistic": true,
+  "oracle": {
+    "command": "Express 5.3.0 and 4.22.3: load the example, read the router stack, send real HTTP requests",
+    "facts": [
+      "## express v5",
+      "# express 5.3.0 (node v24.23.0); entry server.js",
+      "ROUTE GET,POST \"/books\" stack=[list, create]",
+      "GET /books -> 200 chain=[server.js:3]",
+      "POST /books -> 200 chain=[server.js:4]"
+    ]
+  },
+  "model": "positive",
+  "check": {
+    "kind": "routes-express",
+    "served": [
+      "GET /books",
+      "POST /books"
+    ],
+    "versions": [
+      {
+        "label": "express v5",
+        "probes": {
+          "GET /books": {
+            "status": 200,
+            "chain": [
+              "server.js:3"
+            ]
+          },
+          "POST /books": {
+            "status": 200,
+            "chain": [
+              "server.js:4"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

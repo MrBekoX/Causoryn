@@ -1,0 +1,21 @@
+{
+ "rule": "A generic TestXxx[T any](t *testing.T) is a malformed test ('test functions cannot have type parameters').",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/cmd/go/internal/load/test.go: (*testFuncs).load (discovery loop), isTest (name rule), isTestFunc/checkTestFunc (signature rule), loadTestFuncs; runtime behaviour observed with `go test -list` and `go test -json`",
+ "kind": "tests",
+ "model": "negative",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=1\nfoo/foo_test.go:5:1: wrong signature for TestA, test functions cannot have type parameters\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=1\nFAIL\texample.com/row/foo [setup failed]\nFAIL\n# example.com/row/foo\nfoo/foo_test.go:5:1: wrong signature for TestA, test functions cannot have type parameters\n# $ go test -vet=off -json -run . ./...\n# exit=1\nOUT FAIL\texample.com/row/foo [setup failed]\nOUT FAIL\texample.com/row/foo [setup failed]\nOUT FAIL\nOUT # example.com/row/foo\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "listed": [],
+  "required": [],
+  "subtests": []
+ }
+}

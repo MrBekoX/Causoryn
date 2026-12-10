@@ -1,0 +1,25 @@
+{
+  "rule": "A MapGet that is not the ASP.NET Core extension (a user method of that name) registers nothing in the framework.",
+  "source": "Overload resolution: ECMA-334 7th ed. §12.6.4; the framework registers endpoints only through its own IEndpointRouteBuilder extensions",
+  "feature": "routes",
+  "oracle": {
+    "command": "dotnet run --no-build --no-launch-profile with a hosting startup hook that prints EndpointDataSource.Endpoints (ASP.NET Core 10.0.15, Microsoft.NET.Sdk.Web, net10.0)",
+    "output": {
+      "web": [
+        "ENDPOINT pattern=/real verbs=GET handler=Program+<>c::<<Main>$>b__0_1 declaring=- controller=-"
+      ],
+      "web9": [
+        "ENDPOINT pattern=/real verbs=GET handler=Program+<>c::<<Main>$>b__0_1 declaring=- controller=-"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "web": {
+      "model": "positive",
+      "routes": [
+        "GET /real -> -"
+      ]
+    }
+  }
+}

@@ -1,0 +1,5 @@
+const named = require("./b");
+function main() {
+  return named();
+}
+main();

@@ -1,0 +1,28 @@
+{
+ "rule": "A GOARCH suffix of another architecture (foo_arm64_test.go) is not part of the package on amd64.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: files whose name starts with '_' or '.', whose GOOS/GOARCH suffix or //go:build line does not match, are not part of the package (also for _test.go files)",
+ "kind": "tests",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "$ go vet ./...",
+   "$ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...",
+   "$ go test -vet=off -list '.*' ./...",
+   "$ go test -vet=off -json -run . ./...",
+   "oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)"
+  ],
+  "output": "# $ go vet ./...\n# exit=0\n# $ go list -f '{{.ImportPath}} {{.Dir}} {{.Name}}' ./...\nexample.com/row/foo\tfoo\tfoo\n# $ go test -vet=off -list '.*' ./...\n# exit=0\nTestAmd64Only\nTestAll\nok  \texample.com/row/foo\t0.008s\n# $ go test -vet=off -json -run . ./...\n# exit=0\nRAN foo TestAll pass\nRAN foo TestAmd64Only pass\nLIST foo TestAll\nLIST foo TestAmd64Only\n# oracle: bin/calls-oracle -dir . (go/types call table, for the TESTS edges)\nCALL foo/foo_amd64_test.go:6 foo.TestAmd64Only -> external testing.common.Log\nCALL foo/foo_test.go:6 foo.TestAll -> external testing.common.Log\nFILE foo/foo.go pkg=foo compiled\nFILE foo/foo_amd64_test.go pkg=foo compiled\nFILE foo/foo_arm64_test.go ignored-by-build-constraints\nFILE foo/foo_test.go pkg=foo compiled\nIMPORT foo/foo_amd64_test.go testing -> external pkg=testing\nIMPORT foo/foo_test.go testing -> external pkg=testing\n"
+ },
+ "facts": {
+  "calls": [],
+  "listed": [
+   "foo|TestAll",
+   "foo|TestAmd64Only"
+  ],
+  "required": [
+   "foo|TestAll",
+   "foo|TestAmd64Only"
+  ],
+  "subtests": []
+ }
+}

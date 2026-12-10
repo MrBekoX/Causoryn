@@ -1,0 +1,20 @@
+{
+  "rule": "`tests/x/main.rs` is a test crate; modules it declares (`mod helpers;`) belong to it.",
+  "source": "https://doc.rust-lang.org/reference/attributes/testing.html#the-test-attribute (rules attributes.testing.test.intro, attributes.testing.test.allowed-positions: only free, monomorphic, parameterless functions returning a Termination type; attributes.testing.test.enabled: compiled only in test mode)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'"
+    ],
+    "tools": [],
+    "output": "$ cargo test -- --list 2>&1 | sed -E -e 's/^( *(Running|Doc-tests).*[^ ]) \\(.*\\)$/\\1/' -e '/^ *(Compiling|Finished)/d'\n     Running unittests src/lib.rs\n0 tests, 0 benchmarks\n     Running tests/x/main.rs\nhelpers::from_helpers: test\ntop: test\n\n2 tests, 0 benchmarks\n   Doc-tests r_t_test_08\n0 tests, 0 benchmarks\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "tests"
+  ],
+  "facts": [
+    "TEST crate::tests::x::helpers::from_helpers",
+    "TEST crate::tests::x::top"
+  ]
+}

@@ -58,11 +58,22 @@ export type {
 } from "./graph-repository.js";
 
 export { CONTRACT_SPEC_EXTENSIONS, isContractSpecPath } from "./contract-indexing.js";
-export { ATTACH_POINT_NODE_KINDS, HANDLER_NODE_KINDS, registrationsOf, symbolKey } from "./contract-registrations.js";
+export {
+  ATTACH_POINT_NODE_KINDS,
+  HANDLER_NODE_KINDS,
+  MAX_CARRIED_ROUTES_PER_FILE,
+  MAX_CARRIED_ROUTE_CHARS,
+  UNPROVEN_ROUTES_ATTRIBUTE,
+  carriedRegistrationsOf,
+  registrationsOf,
+  symbolKey,
+} from "./contract-registrations.js";
 export type {
+  ContractRouteCarrierFile,
   ContractRouteEndpoint,
   ContractRouteLink,
   ContractRouteSpan,
+  UnprovenRouteSite,
 } from "./contract-registrations.js";
 export type {
   ContractIndexEndpoint,

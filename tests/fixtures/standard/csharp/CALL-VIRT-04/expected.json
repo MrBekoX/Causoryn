@@ -1,0 +1,37 @@
+{
+  "rule": "A call on an abstract member binds to the abstract declaration; each concrete subclass body is reachable only at run time.",
+  "source": "ECMA-334 7th ed. (dotnet/csharpstandard tag standard-v7) §15.6.4 Virtual methods: https://github.com/dotnet/csharpstandard/blob/standard-v7/standard/classes.md#1564-virtual-methods",
+  "feature": "calls",
+  "oracle": {
+    "command": "Roslyn 5 semantic model over the compiled example (dotnet SDK 10): GetSymbolInfo of every invocation, object creation and base-list type; dotnet run for the runtime line when present",
+    "output": {
+      "console": [
+        "BASE Program.cs derived=T:Pay.Bank|class|src relation=base target=T:Pay.Gateway|class|src explicit=true",
+        "BASE Program.cs derived=T:Pay.Card|class|src relation=base target=T:Pay.Gateway|class|src explicit=true",
+        "CALL Program.cs:11 site=creation caller=M:Pay.Checkout::.ctor|Constructor|src|class local=- callee=CTOR:T:Pay.Bank|class|src",
+        "CALL Program.cs:11 site=creation caller=M:Pay.Checkout::.ctor|Constructor|src|class local=- callee=CTOR:T:Pay.Card|class|src",
+        "CALL Program.cs:11 site=creation caller=M:Pay.Checkout::.ctor|Constructor|src|class local=- callee=CTOR:T:System.Collections.Generic.List|class|ext",
+        "CALL Program.cs:15 site=invocation caller=M:Pay.Checkout::Total|Ordinary|src|class local=- callee=M:Pay.Gateway::Fee|Ordinary|src|class",
+        "CALL Program.cs:19 site=creation caller=M:Pay.Program::Main|Ordinary|src|class local=- callee=CTOR:T:Pay.Checkout|class|src",
+        "CALL Program.cs:19 site=invocation caller=M:Pay.Program::Main|Ordinary|src|class local=- callee=M:Pay.Checkout::Total|Ordinary|src|class",
+        "CALL Program.cs:19 site=invocation caller=M:Pay.Program::Main|Ordinary|src|class local=- callee=M:System.Console::WriteLine|Ordinary|ext|class",
+        "RUNTIME 4.00"
+      ]
+    }
+  },
+  "model": "positive",
+  "variants": {
+    "console": {
+      "model": "positive",
+      "calls": [
+        "Method:Pay.Checkout.Total -> Method:Pay.Gateway.Fee",
+        "Method:Pay.Checkout.constructor -> Class:Pay.Bank",
+        "Method:Pay.Checkout.constructor -> Class:Pay.Card",
+        "Method:Pay.Checkout.constructor -> UnknownExternal:System.Collections.Generic.List",
+        "Method:Pay.Program.Main -> Class:Pay.Checkout",
+        "Method:Pay.Program.Main -> Method:Pay.Checkout.Total",
+        "Method:Pay.Program.Main -> UnknownExternal:System.Console.WriteLine"
+      ]
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+ "rule": "(v5) e.GET/POST register that method on that path routed to the named handler.",
+ "source": "echo v5.4.7 (github.com/labstack/echo/v5), echo.go (*Echo).Add / Any / Match and group.go (*Group).AddRoute / Group, observed through e.Router().Routes()",
+ "kind": "routes",
+ "model": "positive",
+ "driver": "echo5",
+ "oracle": {
+  "command": [
+   "oracle: (cd row && go run ./_oracle)   driver=echo5  (go1.26.0 linux/amd64)"
+  ],
+  "output": "# oracle: (cd row && go run ./_oracle)   driver=echo5  (go1.26.0 linux/amd64)\nROUTE GET /items handler=app.list\nROUTE POST /items handler=app.create\n"
+ },
+ "facts": {
+  "routes": [
+   [
+    "GET",
+    "/items",
+    "app.list"
+   ],
+   [
+    "POST",
+    "/items",
+    "app.create"
+   ]
+  ]
+ }
+}

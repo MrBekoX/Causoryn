@@ -47,7 +47,7 @@ from .protocol import (
     utf8_size,
     widen_node_span,
 )
-from .routes import collect_routes, literal_str, methods_kwarg
+from .routes import collect_routes, emit_routes, literal_str
 from .validation import valid_id, validate_relative_path, validate_request
 
 __all__ = [
@@ -92,7 +92,7 @@ __all__ = [
     "is_utf8_text",
     "literal_str",
     "log",
-    "methods_kwarg",
+    "emit_routes",
     "module_name_from_path",
     "resolve_file_calls",
     "sha256_hex",

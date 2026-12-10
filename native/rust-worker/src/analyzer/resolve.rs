@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 
+use super::aliases::AliasBinding;
 use super::modtree::{ModId, ModuleTree};
 use super::tables::{clip, NodeKey};
 
@@ -236,7 +237,11 @@ impl<'a> Scope<'a> {
         if let Some(child) = self.child(from, first) {
             return Start::At(child, 1);
         }
-        if let Some(entry) = self.tree.alias(from, first) {
+        let binding = self.tree.alias_binding(from, first);
+        if matches!(binding, AliasBinding::Inexact) {
+            return Start::Done(Prefix::Unknown);
+        }
+        if let AliasBinding::Exact(entry) = binding {
             let mut full = entry.path.clone();
             full.extend_from_slice(&segs[1..]);
             return match self.module_prefix(from, entry.leading_colon, &full, depth + 1) {
@@ -276,15 +281,20 @@ impl<'a> Scope<'a> {
         if depth > MAX_DEPTH || !self.spend() {
             return TypeRes::Unknown;
         }
+        let binding = self.tree.alias_binding(module, name);
         if let Some(list) = self.types.get(&(module.clone(), name.to_string())) {
-            return if list.len() == 1 {
+            return if list.len() == 1 && !matches!(binding, AliasBinding::Inexact) {
                 TypeRes::Item(list[0].clone())
             } else {
                 TypeRes::Unknown
             };
         }
-        if let Some(entry) = self.tree.alias(module, name) {
-            return self.resolve_type(module, entry.leading_colon, &entry.path, depth + 1);
+        match binding {
+            AliasBinding::Exact(entry) => {
+                return self.resolve_type(module, entry.leading_colon, &entry.path, depth + 1)
+            }
+            AliasBinding::Inexact => return TypeRes::Unknown,
+            AliasBinding::None => {}
         }
         let mut hits: Vec<NodeKey> = Vec::new();
         let (targets, mut blind_glob) = self.glob_modules(module, depth);

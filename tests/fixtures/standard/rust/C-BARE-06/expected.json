@@ -1,0 +1,19 @@
+{
+  "rule": "A bare `run()` in a method named `run` binds to the free function, not to the method (methods need `self.`/`Self::`).",
+  "source": "https://doc.rust-lang.org/reference/names/scopes.html#associated-item-scopes (rule names.scopes.associated-items.scope: associated items are not scoped; they are reached only through a path or method call)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo run --quiet"
+    ],
+    "tools": [],
+    "output": "$ cargo run --quiet\nCALLER crate::S::run\nBIND crate::run\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::S::run -> crate::run"
+  ]
+}

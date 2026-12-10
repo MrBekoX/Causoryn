@@ -1,0 +1,51 @@
+{
+ "rule": "Files with a GOOS file-name suffix of another OS are not part of the imported package.",
+ "source": "Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).matchFile / goodOSArchFile / shouldBuild: a file is compiled only if its GOOS/GOARCH file-name suffix and its //go:build line match the build context; documented in `go doc go/build` 'Build Constraints'; Go 1.26.0 source (GOROOT/src; github.com/golang/go tag go1.26.0), src/go/build/build.go: (*Context).Import: GoFiles lists the files compiled for the build context, TestGoFiles/XTestGoFiles the _test files, IgnoredGoFiles the files excluded by build constraints; observed through `go list -f '{{.GoFiles}}'` / go/packages",
+ "kind": "imports",
+ "model": "outside",
+ "oracle": {
+  "command": [
+   "validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)",
+   "oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)"
+  ],
+  "output": "# validity: go build ./... && go vet ./... in every module of the row  (go1.26.0 linux/amd64, GOFLAGS=-mod=mod)\n# [.] go build exit=0\n# [.] go vet exit=0\n# oracle: bin/calls-oracle -dir . (go/types via golang.org/x/tools v0.53.0 go/packages, Tests=true)\nCALL main.go:5 main.main -> func plat/plat.go::plat.Name\nCALL plat/plat.go:3 plat.Name -> func plat/plat_linux.go::plat.name\nFILE main.go pkg=main compiled\nFILE plat/plat.go pkg=plat compiled\nFILE plat/plat_linux.go pkg=plat compiled\nFILE plat/plat_windows.go ignored-by-build-constraints\nIMPORT main.go example.com/row/plat -> pkg=plat files=plat/plat.go,plat/plat_linux.go\n# ALT-CONFIG 1: goos=windows\nCALL main.go:5 main.main -> func plat/plat.go::plat.Name\nCALL plat/plat.go:3 plat.Name -> func plat/plat_windows.go::plat.name\nFILE main.go pkg=main compiled\nFILE plat/plat.go pkg=plat compiled\nFILE plat/plat_linux.go ignored-by-build-constraints\nFILE plat/plat_windows.go pkg=plat compiled\nIMPORT main.go example.com/row/plat -> pkg=plat files=plat/plat.go,plat/plat_windows.go\n"
+ },
+ "facts": {
+  "calls": [
+   "main.go::main.main|plat/plat.go::plat.Name|5",
+   "plat/plat.go::plat.Name|plat/plat_linux.go::plat.name|3"
+  ],
+  "alts": [
+   {
+    "compiled": [
+     "main.go",
+     "plat/plat.go",
+     "plat/plat_windows.go"
+    ],
+    "calls": [
+     "main.go::main.main|plat/plat.go::plat.Name|5",
+     "plat/plat.go::plat.Name|plat/plat_windows.go::plat.name|3"
+    ],
+    "embeds": [],
+    "imports": [
+     "main.go|plat/plat.go",
+     "main.go|plat/plat_windows.go"
+    ]
+   }
+  ],
+  "ignoredFiles": [
+   "plat/plat_windows.go"
+  ],
+  "imports": [
+   {
+    "file": "main.go",
+    "path": "example.com/row/plat",
+    "kind": "workspace",
+    "files": [
+     "plat/plat.go",
+     "plat/plat_linux.go"
+    ]
+   }
+  ]
+ }
+}
