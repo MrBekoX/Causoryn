@@ -4,7 +4,7 @@ import type { AnalysisContext, SourceEntry } from "./analyzer-graph.js";
 import { isStaticRequireCall, unwrapAliasSymbol, walkPreOrder } from "./analyzer-primitives.js";
 import { instantiationsOfClass, overriddenAgain, overridingMembersOfThisCall } from "./dispatch-overrides.js";
 import { unwrap } from "./express-bindings.js";
-import { writtenSymbolsOf } from "./reassigned-callees.js";
+import { isRebound, writtenSymbolsOf } from "./reassigned-callees.js";
 
 /** The class member a function declaration stands for: the method itself, or the property whose initializer is the function. */
 function memberOfFunction(declaration: ts.Node): ts.ClassElement | undefined {
@@ -25,15 +25,43 @@ function isStaticClassMember(member: ts.ClassElement): boolean {
   return ts.canHaveModifiers(member) && (ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
 }
 
-/** True when `node` runs while an object is being built: in a constructor or in the initializer of an instance field (an arrow function there keeps the same `this`). */
+/**
+ * True when `node` runs while an object is being built: in a constructor or in the initializer of an instance field. An arrow function there
+ * keeps the same `this`, but its body runs while building only when it is invoked in place (an IIFE); an arrow that is stored (`start = () => ...`,
+ * `this.start = () => ...`, a callback) runs when it is called later, so it proves nothing.
+ */
 function runsWhileBuilding(node: ts.Node): boolean {
   for (let current: ts.Node | undefined = node.parent; current !== undefined; current = current.parent) {
-    if (ts.isArrowFunction(current)) continue;
+    if (ts.isArrowFunction(current)) {
+      let outer: ts.Node = current.parent;
+      while (ts.isParenthesizedExpression(outer)) outer = outer.parent;
+      if (!(ts.isCallExpression(outer) && unwrap(outer.expression) === current)) return false;
+      continue;
+    }
     if (ts.isConstructorDeclaration(current)) return true;
     if (ts.isPropertyDeclaration(current)) return !isStaticClassMember(current);
     if (ts.isFunctionLike(current) || ts.isClassStaticBlockDeclaration(current) || ts.isSourceFile(current)) return false;
   }
   return false;
+}
+
+/**
+ * True when a `var` named `name` is declared more than once in its function scope (`var f = require("./a"); if (x) { var f = require("./b"); }`). The checker gives
+ * the two `require` bindings of a JavaScript file separate alias symbols, so the later declaration is not seen as a write of the first.
+ */
+function redeclaredVariable(symbol: ts.Symbol, name: string): boolean {
+  const first = (symbol.getDeclarations() ?? []).find(ts.isVariableDeclaration);
+  if (first === undefined || (ts.getCombinedNodeFlags(first) & ts.NodeFlags.BlockScoped) !== 0) return false;
+  const scope = ts.findAncestor(first, (node) => ts.isFunctionLike(node) || ts.isSourceFile(node) || ts.isModuleBlock(node));
+  if (scope === undefined) return false;
+  let count = 0;
+  const visit = (node: ts.Node): void => {
+    if (node !== scope && (ts.isFunctionLike(node) || ts.isClassLike(node))) return;
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === name && (ts.getCombinedNodeFlags(node) & ts.NodeFlags.BlockScoped) === 0) count += 1;
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(scope, visit);
+  return count > 1;
 }
 
 /**
@@ -96,10 +124,17 @@ export class CallSiteIndex {
           if (receiverCallMayDispatch(node, declaration) && overriddenAgain(this.context, memberOfFunction(declaration) as ts.ClassElement)) markDispatched();
           const overrides = overridingMembersOfThisCall(this.context, node);
           if (overrides !== undefined) {
+            const building = runsWhileBuilding(node);
+            // The method the call names is an instance field (`registerRoutes = () => ...`): the field is an own property of the object, set while the base is built, so a subclass method never replaces it, and a subclass field is not set yet.
+            const named = memberOfFunction(declaration);
+            if (named !== undefined && ts.isPropertyDeclaration(named) && !isStaticClassMember(named) && building) return undefined;
+            // While an object is being built the fields of its subclasses are not set yet (they are defined after `super()` returns): only an override that is a method or accessor can answer.
+            const answering = building ? overrides.filter((member) => !ts.isPropertyDeclaration(member) || isStaticClassMember(member)) : overrides;
+            if (answering.length === 0) return undefined;
             markDispatched();
             // An override is proven by a `this.m()` call only while an object is being built: in a constructor or an instance field initializer `this` is the object that the `new` expression creates, so the build names the class whose method runs. Anywhere else the receiver of the call is not tied to a build.
-            if (!runsWhileBuilding(node)) return undefined;
-            for (const member of overrides) {
+            if (!building) return undefined;
+            for (const member of answering) {
               const built = ts.isClassLike(member.parent) ? instantiationsOfClass(this.context, member.parent, member) : [];
               if (built.length === 0) continue; // the override of a class nobody builds never answers
               add(member, node);
@@ -127,8 +162,11 @@ export class CallSiteIndex {
     }
     if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) return undefined;
     const raw = this.checker.getSymbolAtLocation(ts.isIdentifier(node) ? node : node.name);
-    // A local variable (a `let` or `var` holding a `require` result) that is assigned again names no single function, even though the alias resolves to one.
-    if (raw !== undefined && ts.isIdentifier(node) && (raw.getDeclarations() ?? []).some((declaration) => ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) && writtenSymbolsOf(this.context).writes.has(raw)) return undefined;
+    // A local variable (a `let` or `var` holding a `require` result) that is assigned again, or a `var` declared again, names no single function, even though the alias resolves to one.
+    if (raw !== undefined && ts.isIdentifier(node) && (raw.getDeclarations() ?? []).some((declaration) => ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration))) {
+      const written = writtenSymbolsOf(this.context);
+      if (written.writes.has(raw) || isRebound(written, raw) || redeclaredVariable(raw, node.text)) return undefined;
+    }
     return raw === undefined ? undefined : this.functionOfSymbol(unwrapAliasSymbol(this.checker, raw) ?? raw, depth);
   }
 

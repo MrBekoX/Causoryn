@@ -20,6 +20,8 @@ export const OVERRIDE_REASON =
 /** The descendants of every class-like declaration of the analysis set, keyed by the class symbol, collected once per analysis. */
 interface SubclassIndex {
   readonly descendants: ReadonlyMap<ts.Symbol, readonly ts.ClassLikeDeclaration[]>;
+  /** The classes that name a class in an `implements` clause, keyed by the implemented class and its ancestors (a class that implements `B`, which extends `C`, also matches `C`). A value typed as the implemented class may be one of them. */
+  readonly implementers: ReadonlyMap<ts.Symbol, readonly ts.ClassLikeDeclaration[]>;
 }
 
 function flattenBaseTypes(type: ts.Type): readonly ts.Type[] {
@@ -49,6 +51,12 @@ function ancestorSymbolsOf(checker: ts.TypeChecker, type: ts.Type): readonly ts.
 
 function buildSubclassIndex(context: AnalysisContext): SubclassIndex {
   const descendants = new Map<ts.Symbol, ts.ClassLikeDeclaration[]>();
+  const implementers = new Map<ts.Symbol, ts.ClassLikeDeclaration[]>();
+  const addImplementer = (symbol: ts.Symbol, node: ts.ClassLikeDeclaration): void => {
+    const list = implementers.get(symbol);
+    if (list === undefined) implementers.set(symbol, [node]);
+    else if (!list.includes(node)) list.push(node);
+  };
   for (const entry of context.entryByRelativePath.values()) {
     const sourceFile = entry.sourceFile;
     if (sourceFile === undefined) continue;
@@ -63,6 +71,15 @@ function buildSubclassIndex(context: AnalysisContext): SubclassIndex {
               else list.push(node);
             }
           }
+          for (const clause of node.heritageClauses ?? []) {
+            if (clause.token !== ts.SyntaxKind.ImplementsKeyword) continue;
+            for (const typeNode of clause.types) {
+              const implemented = context.checker.getTypeAtLocation(typeNode).getSymbol();
+              if (implemented === undefined || (implemented.flags & ts.SymbolFlags.Class) === 0) continue;
+              addImplementer(implemented, node);
+              for (const ancestor of ancestorSymbolsOf(context.checker, context.checker.getTypeAtLocation(typeNode))) addImplementer(ancestor, node);
+            }
+          }
         }
         return undefined;
       });
@@ -70,7 +87,7 @@ function buildSubclassIndex(context: AnalysisContext): SubclassIndex {
       // a file the walk cannot finish keeps the classes found so far
     }
   }
-  return { descendants };
+  return { descendants, implementers };
 }
 
 /** The class a `this` expression at `node` stands for, or undefined when `this` is not the instance (or class) of a class member. */
@@ -172,6 +189,55 @@ export function instantiationsOfClass(context: AnalysisContext, declaration: ts.
   return found;
 }
 
+/**
+ * How many concrete classes (not `abstract`) of the set are `declaration` or extend it. A creation site in a member of `declaration`
+ * (a field initializer, a constructor) runs once per object of each of them.
+ */
+export function concreteClassCountOf(context: AnalysisContext, declaration: ts.ClassLikeDeclaration): number {
+  const isAbstract = (candidate: ts.ClassLikeDeclaration): boolean => ts.canHaveModifiers(candidate) && (ts.getModifiers(candidate)?.some((modifier) => modifier.kind === ts.SyntaxKind.AbstractKeyword) ?? false);
+  const own = declaration.name === undefined ? undefined : context.checker.getSymbolAtLocation(declaration.name);
+  const descendants = own === undefined ? [] : (lazySlot(context, "subclassIndex", () => buildSubclassIndex(context)).descendants.get(own) ?? []);
+  return [declaration, ...descendants].filter((candidate) => !isAbstract(candidate)).length;
+}
+
+/**
+ * Whether code at `site` (inside an instance member of a class) runs for an object that `new built(...)` creates. It does when the member's class is `built` or one of its ancestors and no class
+ * between them declares the member again (an override may or may not call it: "unknown"); it does not when the class is a descendant of `built` or unrelated (a different object). A site outside an
+ * instance member of a class, or in a member with a computed name, is "unknown".
+ */
+export function runsForBuiltClass(context: AnalysisContext, site: ts.Node, built: ts.ClassLikeDeclaration): "run" | "not" | "unknown" {
+  let member: ts.ClassElement | undefined;
+  for (let current: ts.Node | undefined = site.parent; current !== undefined; current = current.parent) {
+    if (ts.isClassLike(current)) {
+      if (member === undefined || isStaticMember(member)) return "unknown";
+      // A constructor and a field initializer of a base class run for every object of a subclass (a subclass constructor calls `super()`, a subclass field defines its own property besides); a method may be overridden.
+      const always = ts.isConstructorDeclaration(member) || ts.isPropertyDeclaration(member);
+      const name = always ? "" : memberNameOf(member);
+      if (name === undefined) return "unknown";
+      if (current === built) return "run";
+      if (current.name === undefined || built.name === undefined) return "unknown";
+      const owner = context.checker.getSymbolAtLocation(current.name);
+      const builtSymbol = context.checker.getSymbolAtLocation(built.name);
+      if (owner === undefined || builtSymbol === undefined) return "unknown";
+      const ancestors = ancestorSymbolsOf(context.checker, context.checker.getTypeAtLocation(built));
+      if (!ancestors.includes(owner)) return "not";
+      if (always) return "run";
+      const declaresAgain = (candidate: ts.ClassLikeDeclaration): boolean => candidate.members.some((other) => memberNameOf(other) === name && isStaticMember(other) === false);
+      if (declaresAgain(built)) return "unknown";
+      for (const ancestor of ancestors) {
+        if (ancestor === owner) continue;
+        const declaration: ts.ClassLikeDeclaration | undefined = ancestor.getDeclarations()?.find(ts.isClassLike);
+        if (declaration !== undefined && declaration.name !== undefined && declaresAgain(declaration) && ancestorSymbolsOf(context.checker, context.checker.getTypeAtLocation(declaration)).includes(owner)) return "unknown";
+      }
+      return "run";
+    }
+    if (ts.isPropertyDeclaration(current) || ts.isMethodDeclaration(current) || ts.isConstructorDeclaration(current) || ts.isGetAccessorDeclaration(current) || ts.isSetAccessorDeclaration(current)) {
+      if (ts.isClassLike(current.parent)) member = current;
+    } else if (ts.isClassStaticBlockDeclaration(current)) return "unknown";
+  }
+  return "unknown";
+}
+
 /** True when a class of the set that extends the class of `member` declares a member of the same name and kind again (a call through any receiver of that class may run the override). */
 export function overriddenAgain(context: AnalysisContext, member: ts.ClassElement): boolean {
   const owner = member.parent;
@@ -181,8 +247,14 @@ export function overriddenAgain(context: AnalysisContext, member: ts.ClassElemen
   const name = memberNameOf(member);
   if (name === undefined) return false;
   const isStatic = isStaticMember(member);
-  for (const subclass of lazySlot(context, "subclassIndex", () => buildSubclassIndex(context)).descendants.get(own) ?? []) {
-    if (subclass.members.some((other) => memberNameOf(other) === name && isStaticMember(other) === isStatic)) return true;
+  const index = lazySlot(context, "subclassIndex", () => buildSubclassIndex(context));
+  const declaresAgain = (candidate: ts.ClassLikeDeclaration): boolean => candidate.members.some((other) => memberNameOf(other) === name && isStaticMember(other) === isStatic);
+  if ((index.descendants.get(own) ?? []).some(declaresAgain)) return true;
+  // A class that `implements` the class (a value typed as the class may be an instance of it, TypeScript structural typing) or extends such a class.
+  for (const implementer of index.implementers.get(own) ?? []) {
+    if (declaresAgain(implementer)) return true;
+    const implementerSymbol = implementer.name === undefined ? undefined : context.checker.getSymbolAtLocation(implementer.name);
+    if (implementerSymbol !== undefined && (index.descendants.get(implementerSymbol) ?? []).some(declaresAgain)) return true;
   }
   return false;
 }

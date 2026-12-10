@@ -130,6 +130,11 @@ function jsonConfigAt(context: AnalysisContext, path: string): Readonly<Record<s
   }
 }
 
+/** The first Mocha configuration file in `dir` that the worker does not parse (`.mocharc.yaml`, `.mocharc.yml`, `.mocharc.jsonc`; mocha 12 `CONFIG_FILES`), or undefined. */
+function unparsedMochaConfigAt(context: AnalysisContext, dir: string): string | undefined {
+  return [".mocharc.yaml", ".mocharc.yml", ".mocharc.jsonc"].map((name) => joinDir(dir, name)).find((path) => context.readProjectJson(path) !== undefined);
+}
+
 /** The relative path of the first `<base>.<ext>` source file of the request in `dir`. */
 function sourceConfigAt(context: AnalysisContext, dir: string, base: string): SourceEntry | undefined {
   for (const extension of JS_CONFIG_EXTENSIONS) {
@@ -211,7 +216,7 @@ function projectEvidence(context: AnalysisContext, fileDir: string): Set<Runner>
     if (sourceConfigAt(context, dir, "vitest.config") !== undefined || sourceConfigAt(context, dir, "vitest.workspace") !== undefined) found.add("vitest");
     const viteConfig = sourceConfigAt(context, dir, "vite.config");
     if (viteConfig !== undefined && /\btest\s*:/.test(viteConfig.content)) found.add("vitest");
-    if (sourceConfigAt(context, dir, ".mocharc") !== undefined || jsonConfigAt(context, joinDir(dir, ".mocharc.json")) !== undefined) found.add("mocha");
+    if (sourceConfigAt(context, dir, ".mocharc") !== undefined || jsonConfigAt(context, joinDir(dir, ".mocharc.json")) !== undefined || unparsedMochaConfigAt(context, dir) !== undefined) found.add("mocha");
   }
   return found;
 }
@@ -278,9 +283,13 @@ function jestRules(context: AnalysisContext, dir: string): RunnerRules {
   const listed = stringList(testMatch);
   if (listed === undefined) return { rules: { unreadable: `${source} sets a testMatch that is not a list of strings` }, source };
   // Jest matches the absolute path of a file (`globsToMatcher`, `hasteFS.getAllFiles()`): a glob that starts with neither `/`, `**` nor `<rootDir>` matches no file.
-  // picomatch first drops a leading `./` (`removePrefix`), so `./**/*.test.js` is `**/*.test.js`.
-  const stripped = listed.map((glob) => (glob.startsWith("./") ? glob.slice(2) : glob));
+  // picomatch drops every leading `./`, also right after a `!` (`removePrefix`, `negate()`), so `!./**/legacy/**` is the negation `!**/legacy/**`.
+  const stripped = listed.map((glob) => glob.replace(/^(!?)(?:\.\/)+/, "$1"));
   const globs = stripped.filter((glob) => /^(\/|\*\*|<rootDir>)/.test(glob.replace(/^!/, "")));
+  // A dropped negation is exact only for a plain relative path (it starts with a literal character, so it never matches an absolute path and Jest ignores it).
+  // Anything else (an extglob such as `!(**/legacy/**)`, a brace group, a double negation) may exclude files the worker would keep.
+  const odd = stripped.find((glob) => glob.startsWith("!") && !globs.includes(glob) && !/^[^/*?[\]{}()!+@\\<^|]/.test(glob.slice(1)));
+  if (odd !== undefined) return { rules: { unreadable: `${source} lists the testMatch negation '${odd}', which the worker does not model` }, source, config: jestConfig };
   if (globs.length < stripped.length) warnOnce(context, `jest-relative:${source}`, `Test collection: ${source} lists a Jest testMatch glob that is relative (Jest matches absolute paths, so it matches no file); it is ignored.`);
   return { rules: rulesFromGlobs(globs, [], dir), source, config: jestConfig };
 }
@@ -385,6 +394,9 @@ function mochaRules(context: AnalysisContext, dir: string): { readonly rules: Ru
     const object = exportedConfigObject(sourceRc.content, sourceRc.relativePath);
     if (object === "unreadable") settings.unreadable = `${sourceRc.relativePath} does not export a plain object`;
     else fromConfig(objectLiteralConfig(object), sourceRc.relativePath);
+  } else if (unparsedMochaConfigAt(context, dir) !== undefined) {
+    // Mocha reads `.mocharc.yaml`, `.mocharc.yml` and `.mocharc.jsonc` before `.mocharc.json`; the worker parses none of them, so its `spec` is unknown.
+    settings.unreadable = `${unparsedMochaConfigAt(context, dir)} is not read`;
   } else if (jsonRc !== undefined) {
     fromConfig(jsonObject(jsonRc), joinDir(dir, ".mocharc.json"));
   } else if (manifest !== undefined && isRecord(manifest.record["mocha"])) {
@@ -432,7 +444,7 @@ export function configDirOf(context: AnalysisContext, runner: Runner, fileDir: s
         : runner === "vitest"
           ? sourceConfigAt(context, dir, "vitest.config") !== undefined || (sourceConfigAt(context, dir, "vite.config") !== undefined && /\btest\s*:/.test(sourceConfigAt(context, dir, "vite.config")?.content ?? ""))
           : runner === "mocha"
-            ? sourceConfigAt(context, dir, ".mocharc") !== undefined || jsonConfigAt(context, joinDir(dir, ".mocharc.json")) !== undefined || isRecord(manifestAt(context, dir)?.record["mocha"])
+            ? sourceConfigAt(context, dir, ".mocharc") !== undefined || jsonConfigAt(context, joinDir(dir, ".mocharc.json")) !== undefined || unparsedMochaConfigAt(context, dir) !== undefined || isRecord(manifestAt(context, dir)?.record["mocha"])
             : false;
     if (has) return dir;
   }
