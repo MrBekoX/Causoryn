@@ -65,7 +65,7 @@ public static partial class WorkerAnalyzer
     /* Paylaşılan kayıt yapıları                                           */
     /* ------------------------------------------------------------------ */
 
-    private sealed record SourceEntry(string RelativePath, string SourceHash, SyntaxTree Tree, ConditionalRegions Regions, bool CompileUncertain = false);
+    private sealed record SourceEntry(string RelativePath, string SourceHash, SyntaxTree Tree, ConditionalRegions Regions, bool CompileUncertain = false, string? OwnerPath = null, bool PathUncertain = false);
 
     private sealed record NodeRecord(NodeRefOut Ref, NodeOut Node, string Key)
     {
@@ -205,7 +205,7 @@ public static partial class WorkerAnalyzer
                 continue;
             }
 
-            entries.Add(new SourceEntry(relativePath, Sha256Hex(file.Content), tree, ConditionalRegions.From(tree), owner?.CompileItemsUncertain == true));
+            entries.Add(new SourceEntry(relativePath, Sha256Hex(file.Content), tree, ConditionalRegions.From(tree), owner?.CompileItemsUncertain == true || owner?.CompileUncertainSources.Contains(relativePath) == true, ownerPath, owner?.CompileUncertainSources.Contains(relativePath) == true));
         }
 
         if (notCompiled.Count > 0)

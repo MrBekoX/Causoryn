@@ -141,7 +141,7 @@ public static partial class WorkerAnalyzer
             CapText(rawPath),
             handlerRecord,
             semanticBasis,
-            IsConfigurationDependent(context.Entry, invocation),
+            context.Entry.PathUncertain || IsConfigurationDependent(context.Entry, invocation),
             prefix));
     }
 

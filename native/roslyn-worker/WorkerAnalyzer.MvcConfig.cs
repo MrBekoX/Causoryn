@@ -53,6 +53,13 @@ public static partial class WorkerAnalyzer
         public bool CreatesBuilder { get; set; }
         public bool RunsApplication { get; set; }
 
+        /** Owning projects that build a host (`WebApplication`, `WebHost`, `Host` builders) / that run one: an application is a project in both. */
+        public HashSet<string> HostBuilderProjects { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> HostRunProjects { get; } = new(StringComparer.Ordinal);
+
+        /** Some file of the set writes `MvcOptions.SuppressAsyncSuffixInActionNames` (the option is per application; the analysis folds the writes of the set into one value). */
+        public bool WritesAsyncSuffix { get; set; }
+
         /** The values assigned to the option, as read: null for a value that is not a constant. */
         public List<bool?> AsyncValues { get; } = new();
     }
@@ -82,7 +89,7 @@ public static partial class WorkerAnalyzer
             string.Empty,
             null,
             semantic,
-            IsConfigurationDependent(context.Entry, invocation),
+            context.Entry.PathUncertain || IsConfigurationDependent(context.Entry, invocation),
             prefix,
             IsControllerMap: true));
     }
@@ -143,6 +150,8 @@ public static partial class WorkerAnalyzer
                            text.Contains("CreateBuilder", StringComparison.Ordinal) ||
                            text.Contains("CreateSlimBuilder", StringComparison.Ordinal) ||
                            text.Contains("CreateEmptyBuilder", StringComparison.Ordinal) ||
+                           text.Contains("CreateDefaultBuilder", StringComparison.Ordinal) ||
+                           text.Contains("CreateApplicationBuilder", StringComparison.Ordinal) ||
                            text.Contains("Configure<", StringComparison.Ordinal) ||
                            text.Contains("Run(", StringComparison.Ordinal) ||
                            text.Contains("RunAsync(", StringComparison.Ordinal) ||
@@ -197,6 +206,7 @@ public static partial class WorkerAnalyzer
                         ? model.GetConstantValue(assignment.Right)
                         : default;
                     result.AsyncValues.Add(value.HasValue && value.Value is bool flag ? flag : null);
+                    result.WritesAsyncSuffix = true;
                     break;
                 }
 
@@ -258,18 +268,36 @@ public static partial class WorkerAnalyzer
 
         switch (name)
         {
-            case "CreateBuilder" or "CreateSlimBuilder" or "CreateEmptyBuilder":
-                if (model.GetSymbolInfo(invocation).Symbol is IMethodSymbol builder && builder.ContainingType.ToDisplayString() == WebApplicationType)
+            case "CreateBuilder" or "CreateSlimBuilder" or "CreateEmptyBuilder" or "CreateDefaultBuilder" or "CreateApplicationBuilder":
+                if (model.GetSymbolInfo(invocation).Symbol is IMethodSymbol builder)
                 {
-                    result.CreatesBuilder = true;
+                    var builderType = builder.ContainingType.ToDisplayString();
+                    if (builderType == WebApplicationType && name is "CreateBuilder" or "CreateSlimBuilder" or "CreateEmptyBuilder")
+                    {
+                        result.CreatesBuilder = true;
+                    }
+
+                    if (builderType is WebApplicationType or "Microsoft.AspNetCore.WebHost" or "Microsoft.Extensions.Hosting.Host")
+                    {
+                        result.HostBuilderProjects.Add(entry.OwnerPath ?? string.Empty);
+                    }
                 }
 
                 break;
             case "Run" or "RunAsync":
                 if (invocation.Expression is MemberAccessExpressionSyntax run &&
-                    model.GetTypeInfo(run.Expression).Type is { } receiverType && receiverType.ToDisplayString() == WebApplicationType)
+                    model.GetTypeInfo(run.Expression).Type is { } receiverType)
                 {
-                    result.RunsApplication = true;
+                    if (receiverType.ToDisplayString() == WebApplicationType)
+                    {
+                        result.RunsApplication = true;
+                    }
+
+                    if (receiverType.ToDisplayString() is WebApplicationType or "Microsoft.AspNetCore.Hosting.IWebHost" or "Microsoft.Extensions.Hosting.IHost" ||
+                        receiverType.AllInterfaces.Any(i => i.ToDisplayString() is "Microsoft.AspNetCore.Hosting.IWebHost" or "Microsoft.Extensions.Hosting.IHost"))
+                    {
+                        result.HostRunProjects.Add(entry.OwnerPath ?? string.Empty);
+                    }
                 }
 
                 break;

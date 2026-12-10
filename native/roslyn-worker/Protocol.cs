@@ -203,6 +203,14 @@ public sealed class ProjectIn
     [JsonPropertyName("compileItemsUncertain")]
     public bool? CompileItemsUncertain { get; set; }
 
+    /**
+     * Request files of the project that an unevaluated `Compile Remove` (literal spec, condition not
+     * evaluated) may remove: their tests are `heuristic` and their routes (controller and minimal API)
+     * get no endpoint, like a route inside `#if`.
+     */
+    [JsonPropertyName("compileUncertainSources")]
+    public List<string>? CompileUncertainSources { get; set; }
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }

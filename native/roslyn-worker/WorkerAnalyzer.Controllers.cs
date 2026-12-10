@@ -118,7 +118,7 @@ public static partial class WorkerAnalyzer
             foreach (var reference in type.DeclaringSyntaxReferences)
             {
                 if (context.EntryByTree.TryGetValue(reference.SyntaxTree, out var declEntry) &&
-                    IsDeclarationConfigurationDependent(declEntry, reference.GetSyntax()))
+                    (declEntry.PathUncertain || IsDeclarationConfigurationDependent(declEntry, reference.GetSyntax())))
                 {
                     basis.Gated = true;
                 }
@@ -320,7 +320,7 @@ public static partial class WorkerAnalyzer
             foreach (var reference in current.DeclaringSyntaxReferences)
             {
                 if (context.EntryByTree.TryGetValue(reference.SyntaxTree, out var declEntry) &&
-                    IsDeclarationConfigurationDependent(declEntry, reference.GetSyntax()))
+                    (declEntry.PathUncertain || IsDeclarationConfigurationDependent(declEntry, reference.GetSyntax())))
                 {
                     basis.Gated = true;
                 }
@@ -369,7 +369,7 @@ public static partial class WorkerAnalyzer
             // An endpoint node has no resolution to cap: a route whose declaration stands in a conditional-compilation
             // region exists in some build configurations only, so none is emitted.
             context.Assembler.AddWarning(
-                $"Controller route not modeled: {MemberQualifiedName(QualifiedTypeName(definition.ContainingType), definition.Name)} — the controller or the action is declared in a conditional-compilation region (#if), so its route depends on the build configuration");
+                $"Controller route not modeled: {MemberQualifiedName(QualifiedTypeName(definition.ContainingType), definition.Name)} — the controller or the action is declared in a conditional-compilation region (#if) or in a file the project may not compile (an unevaluated Compile Remove), so its route depends on the build configuration");
             return true;
         }
 

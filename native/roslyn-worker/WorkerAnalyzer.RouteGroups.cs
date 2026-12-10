@@ -423,7 +423,7 @@ public static partial class WorkerAnalyzer
             {
                 scope.UnreadableControllerMaps++;
                 assembler.AddWarning(
-                    $"Controller route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the call stands in a conditional-compilation region (#if), so the mount of the controllers depends on the build configuration");
+                    $"Controller route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the call stands in a conditional-compilation region (#if) or in a file the project may not compile (an unevaluated Compile Remove), so the mount of the controllers depends on the build configuration");
             }
             else if (!scope.ControllerMounts.Any(m => m.Segments.SequenceEqual(segments)))
             {
@@ -443,7 +443,7 @@ public static partial class WorkerAnalyzer
             // An endpoint node has no resolution to cap: a registration inside a conditional-compilation region
             // exists in some build configurations only, so no endpoint is emitted.
             assembler.AddWarning(
-                $"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the registration stands in a conditional-compilation region (#if), so the route depends on the build configuration");
+                $"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the registration stands in a conditional-compilation region (#if) or in a file the project may not compile (an unevaluated Compile Remove), so the route depends on the build configuration");
             return;
         }
 

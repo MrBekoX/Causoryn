@@ -171,6 +171,8 @@ export interface CSharpProjectSpec {
   readonly excludedSources?: readonly string[];
   /** A `Compile` item or a property it depends on could not be evaluated: the worker keeps the project's tests as `heuristic`. */
   readonly compileItemsUncertain?: boolean;
+  /** Request files an unevaluated `Compile Remove` (literal spec, unknown condition) may remove: their tests and routes are not `verified`. */
+  readonly compileUncertainSources?: readonly string[];
 }
 
 /** Result of the read-only MSBuild project model discovery. */

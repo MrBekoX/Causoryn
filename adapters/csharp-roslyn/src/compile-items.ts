@@ -10,11 +10,16 @@
  * adds `**\/.*\/**`. Items are evaluated in import order: `Directory.Build.props`, the SDK props (the default
  * glob), then the project body, so a `Compile Remove` of `Directory.Build.props` runs before the glob exists.
  *
- * A `Compile` item the worker cannot evaluate (a condition other than a comparison of a modeled property, an
+ * `Directory.Build.targets` (the nearest one) is imported after the project body, so its operations run last; a plain
+ * `<Import>` of a readable literal path is read for its `Compile` items at the import's position.
+ *
+ * A `Compile Include` the worker cannot evaluate only adds files, so it is a warning and no cap. A `Compile Remove`
+ * with a literal spec and an unevaluated condition marks only the files its spec matches. A `Compile` item the worker
+ * cannot evaluate in any other way (a condition other than a comparison of a modeled property, an
  * MSBuild expression, a `Choose` block, a glob whose case differs from the file) makes the project's compile set
  * uncertain: a warning, and the worker keeps the project's tests but only as `heuristic`.
  */
-import { COMPILE_UNCERTAIN_KEY, snippet, type CompileOperation } from "./msbuild-eval.js";
+import { COMPILE_UNCERTAIN_KEY, snippet, type CompileOperation, type UncertainRemove } from "./msbuild-eval.js";
 
 /** `MaxFileCount` of the worker: a request carries at most this many sources, so no project excludes more. */
 export const MAX_EXCLUDED_SOURCES_PER_PROJECT = 5000;
@@ -35,8 +40,10 @@ const SDK_DEFAULT_EXCLUDES: readonly string[] = [
 export interface CompileResolution {
   /** Workspace-relative paths of the analysed sources of the project that it does not compile. */
   readonly excluded: readonly string[];
-  /** A `Compile` item or a property it depends on could not be evaluated. */
+  /** A `Compile` item or a property it depends on could not be evaluated: every file of the project is uncertain. */
   readonly uncertain: boolean;
+  /** Files a `Compile Remove` with a literal spec but an unevaluated condition may remove (sources the project otherwise compiles). */
+  readonly uncertainFiles: readonly string[];
 }
 
 function normalizeSpec(spec: string): string {
@@ -98,6 +105,8 @@ export function resolveCompileItems(
   properties: ReadonlyMap<string, string>,
   propsOperations: readonly CompileOperation[],
   projectOperations: readonly CompileOperation[],
+  targetsOperations: readonly CompileOperation[],
+  uncertainRemoves: readonly UncertainRemove[],
   issues: readonly string[],
   label: string,
   warnings: string[],
@@ -139,6 +148,21 @@ export function resolveCompileItems(
     }
   }
   apply(projectOperations);
+  // `Directory.Build.targets` is imported after the project body (Microsoft.Common.targets), so its operations come last.
+  apply(targetsOperations);
+
+  const uncertainFiles = new Set<string>();
+  for (const remove of uncertainRemoves) {
+    const specs = remove.specs.filter((spec) => !isOutside(spec));
+    if (specs.length === 0) continue;
+    const matcher = matcherFor(specs);
+    const hits = [...included].filter((relative) => matcher.matchesIgnoringCase(relative));
+    if (hits.length === 0) continue;
+    for (const hit of hits) uncertainFiles.add(relativeOf.get(hit) ?? hit);
+    warnings.push(
+      `${label}: ${remove.reason}; the ${String(hits.length)} file(s) its spec matches (${snippet(hits.slice(0, 3).join(", "))}${hits.length > 3 ? ", ..." : ""}) keep heuristic tests and get no route endpoint`,
+    );
+  }
 
   const excluded = [...relativeOf.entries()]
     .filter(([relative]) => !included.has(relative))
@@ -147,5 +171,9 @@ export function resolveCompileItems(
   for (const problem of [...new Set(problems)]) {
     warnings.push(`${label}: ${problem}; the project's tests are kept as heuristic facts`);
   }
-  return { excluded: excluded.slice(0, MAX_EXCLUDED_SOURCES_PER_PROJECT), uncertain: problems.length > 0 };
+  return {
+    excluded: excluded.slice(0, MAX_EXCLUDED_SOURCES_PER_PROJECT),
+    uncertain: problems.length > 0,
+    uncertainFiles: [...uncertainFiles].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, MAX_EXCLUDED_SOURCES_PER_PROJECT),
+  };
 }

@@ -13,7 +13,8 @@ internal sealed record ProjectSpec(
     IReadOnlyList<string> ProjectReferences,
     IReadOnlyList<string> PreprocessorSymbols,
     IReadOnlySet<string> ExcludedSources,
-    bool CompileItemsUncertain);
+    bool CompileItemsUncertain,
+    IReadOnlySet<string> CompileUncertainSources);
 
 /** One generated `global using` directive. */
 internal sealed record GlobalUsingSpec(string Name, string? Alias, bool IsStatic);
@@ -117,7 +118,8 @@ internal static class ProjectModel
                 ValidateProjectReferences(project.ProjectReferences, path),
                 ValidatePreprocessorSymbols(project.PreprocessorSymbols, path, warnings),
                 ValidateExcludedSources(project.ExcludedSources, path, directory),
-                project.CompileItemsUncertain == true));
+                project.CompileItemsUncertain == true,
+                ValidateExcludedSources(project.CompileUncertainSources, path, directory)));
         }
 
         specs.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));

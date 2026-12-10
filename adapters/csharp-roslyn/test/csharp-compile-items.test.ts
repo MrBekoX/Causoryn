@@ -14,6 +14,18 @@ function resolve(project: string, sources: readonly string[], props?: string) {
   return { project: result.projects[0], warnings: result.warnings };
 }
 
+function csproj(body: string): string {
+  return `<Project Sdk="Microsoft.NET.Sdk">\n${body}\n</Project>`;
+}
+
+function resolveFiles(files: Record<string, string>, sources: readonly string[]) {
+  const result = resolveCSharpProjectsFrom(
+    createMemoryProjectFileSource(Object.entries(files).map(([relativePath, content]) => ({ relativePath, content }))),
+    sources,
+  );
+  return { project: result.projects[0], warnings: result.warnings };
+}
+
 const SOURCES = ["App/A.cs", "App/Legacy/Old.cs", "App/Legacy/Deep/Older.cs", "App/obj/Debug/Gen.cs", "App/bin/Tmp.cs", "App/.hidden/H.cs"];
 
 describe("compile items of a project", () => {
@@ -79,13 +91,15 @@ describe("compile items of a project", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("an unevaluable condition makes the compile set uncertain and warns", () => {
+  it("a Remove with a literal spec and an unevaluable condition marks only the files its spec matches", () => {
     const { project, warnings } = resolve(
       "<ItemGroup><Compile Remove=\"Legacy/**\" Condition=\"Exists('x.txt')\" /></ItemGroup>",
       ["App/A.cs", "App/Legacy/Old.cs"],
     );
-    expect(project?.compileItemsUncertain).toBe(true);
-    expect(warnings.join("\n")).toContain("a Compile item in App/App.csproj is conditional");
+    expect(project?.compileItemsUncertain).toBeUndefined();
+    expect(project?.compileUncertainSources).toEqual(["App/Legacy/Old.cs"]);
+    expect(project?.excludedSources).toBeUndefined();
+    expect(warnings.join("\n")).toContain("a Compile Remove in App/App.csproj is conditional");
   });
 
   it("an MSBuild expression makes the compile set uncertain", () => {
@@ -114,5 +128,74 @@ describe("compile items of a project", () => {
     const { project } = resolve('<ItemGroup><Compile Include="..\\Shared\\*.cs" /></ItemGroup>', ["App/A.cs"]);
     expect(project?.excludedSources).toBeUndefined();
     expect(project?.compileItemsUncertain).toBeUndefined();
+  });
+
+  it("an Include that cannot be evaluated is a warning and no cap", () => {
+    for (const include of [
+      '<Compile Include="$(MSBuildThisFileDirectory)Shared.cs" />',
+      "<Compile Include=\"Extra/**\" Condition=\"'$(Foo)' == '1'\" />",
+      '<Compile Include="Extra/**" Exclude="$(Skip)" />',
+    ]) {
+      const { project, warnings } = resolve(`<ItemGroup>${include}<Compile Remove="Legacy/**" /></ItemGroup>`, ["App/A.cs", "App/Legacy/Old.cs"]);
+      expect(project?.compileItemsUncertain).toBeUndefined();
+      expect(project?.excludedSources).toEqual(["App/Legacy/Old.cs"]);
+      expect(warnings.join("\n")).toContain("a Compile Include in App/App.csproj");
+    }
+  });
+
+  it("the nearest Directory.Build.targets is applied after the project body", () => {
+    const { project } = resolveFiles(
+      { "App/App.csproj": csproj("<PropertyGroup><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup><ItemGroup><Compile Include=\"**/*.cs\" /></ItemGroup>"), "Directory.Build.targets": "<Project><ItemGroup><Compile Remove=\"Legacy/**\" /></ItemGroup></Project>" },
+      ["App/A.cs", "App/Legacy/Old.cs"],
+    );
+    expect(project?.excludedSources).toEqual(["App/Legacy/Old.cs"]);
+  });
+
+  it("only the nearest Directory.Build.targets counts, and a property set there reaches the default glob", () => {
+    const nearest = resolveFiles(
+      { "App/App.csproj": csproj(""), "Directory.Build.targets": "<Project><ItemGroup><Compile Remove=\"Legacy/**\" /></ItemGroup></Project>", "App/Directory.Build.targets": "<Project />" },
+      ["App/A.cs", "App/Legacy/Old.cs"],
+    );
+    expect(nearest.project?.excludedSources).toBeUndefined();
+    const property = resolveFiles(
+      { "App/App.csproj": csproj("<ItemGroup><Compile Include=\"A.cs\" /></ItemGroup>"), "App/Directory.Build.targets": "<Project><PropertyGroup><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup></Project>" },
+      ["App/A.cs", "App/B.cs"],
+    );
+    expect(property.project?.excludedSources).toEqual(["App/B.cs"]);
+  });
+
+  it("an <Import> with Compile items is applied at its position; one without changes nothing", () => {
+    const remove = "<Project><ItemGroup><Compile Remove=\"Legacy/**\" /></ItemGroup></Project>";
+    const sources = ["App/A.cs", "App/Legacy/Old.cs", "App/Legacy/Keep.cs"];
+    const before = resolveFiles(
+      { "App/App.csproj": csproj('<Import Project="build/r.props" /><ItemGroup><Compile Include="Legacy/Keep.cs" /></ItemGroup>'), "App/build/r.props": remove },
+      sources,
+    );
+    expect(before.project?.excludedSources).toEqual(["App/Legacy/Old.cs"]);
+    const after = resolveFiles(
+      { "App/App.csproj": csproj('<ItemGroup><Compile Include="Legacy/Keep.cs" /></ItemGroup><Import Project="$(MSBuildThisFileDirectory)build/r.props" />'), "App/build/r.props": remove },
+      sources,
+    );
+    expect(after.project?.excludedSources).toEqual(["App/Legacy/Keep.cs", "App/Legacy/Old.cs"]);
+    const plain = resolveFiles(
+      { "App/App.csproj": csproj('<Import Project="build/c.props" />'), "App/build/c.props": "<Project><PropertyGroup><LangVersion>latest</LangVersion></PropertyGroup></Project>" },
+      sources,
+    );
+    expect(plain.project?.excludedSources).toBeUndefined();
+    expect(plain.project?.compileItemsUncertain).toBeUndefined();
+  });
+
+  it("an <Import> under Exists is decided by the file; under an unknown condition with Compile items it is uncertain", () => {
+    const remove = "<Project><ItemGroup><Compile Remove=\"Legacy/**\" /></ItemGroup></Project>";
+    const exists = resolveFiles(
+      { "App/App.csproj": csproj("<Import Project=\"build/r.props\" Condition=\"Exists('build/r.props')\" /><Import Project=\"build/none.props\" Condition=\"Exists('build/none.props')\" />"), "App/build/r.props": remove },
+      ["App/A.cs", "App/Legacy/Old.cs"],
+    );
+    expect(exists.project?.excludedSources).toEqual(["App/Legacy/Old.cs"]);
+    const unknown = resolveFiles(
+      { "App/App.csproj": csproj("<Import Project=\"build/r.props\" Condition=\"'$(Use)' == '1'\" />"), "App/build/r.props": remove },
+      ["App/A.cs", "App/Legacy/Old.cs"],
+    );
+    expect(unknown.project?.compileItemsUncertain).toBe(true);
   });
 });

@@ -544,3 +544,70 @@ describe.skipIf(!dotnetAvailable)("roslyn-worker projects: request validation", 
     expect(callEdge(response, "App.Runner.Run", "System.Console.WriteLine")?.resolution).toBe("verified");
   });
 });
+
+describe.skipIf(!dotnetAvailable)("roslyn-worker projects: several web applications and uncertain compile items", () => {
+  const program = (mapCall: string): string =>
+    [
+      "using Microsoft.AspNetCore.Builder;",
+      "using Microsoft.Extensions.DependencyInjection;",
+      "var builder = WebApplication.CreateBuilder(args);",
+      "builder.Services.AddControllers();",
+      "var app = builder.Build();",
+      mapCall,
+      "app.Run();",
+    ].join("\n");
+  const controller = (ns: string, route: string): string =>
+    [
+      "using Microsoft.AspNetCore.Mvc;",
+      `namespace ${ns};`,
+      `[ApiController][Route("${route}")]`,
+      "public class ItemsController : ControllerBase",
+      "{",
+      "    [HttpGet] public IActionResult List() => Ok();",
+      "}",
+    ].join("\n");
+  const twoApps = (firstMap: string, secondMap: string): unknown[] => [
+    analyze(
+      "two-apps",
+      [
+        { path: "A/Program.cs", content: program(firstMap) },
+        { path: "A/Items.cs", content: controller("A", "a/[controller]") },
+        { path: "B/Program.cs", content: program(secondMap) },
+        { path: "B/Items.cs", content: controller("B", "b/[controller]") },
+      ],
+      [
+        { path: "A/A.csproj", globalUsings: [], projectReferences: [] },
+        { path: "B/B.csproj", globalUsings: [], projectReferences: [] },
+      ],
+    ),
+  ];
+  const routes = (response: WorkerResponse | undefined): string[] =>
+    (response?.edges ?? []).filter((edge) => edge.kind === "ROUTES_TO").map((edge) => `${edge.from.qualifiedName} ${edge.resolution}`).sort();
+
+  it("two applications that mount the controllers at different places give no controller endpoint and a warning that names them", () => {
+    const [response] = runWorker(twoApps('app.MapGroup("/api").MapControllers();', "app.MapControllers();"));
+    expect(routes(response)).toEqual([]);
+    expect((response?.warnings ?? []).join("\n")).toContain("several web applications (A/A.csproj, B/B.csproj)");
+  });
+
+  it("control: two applications that mount the controllers at the same place keep their routes", () => {
+    const [response] = runWorker(twoApps("app.MapControllers();", "app.MapControllers();"));
+    expect(routes(response)).toEqual(["GET /a/Items verified", "GET /b/Items verified"]);
+  });
+
+  it("a file that an unevaluated Compile Remove may remove gets no controller endpoint; its project keeps the others", () => {
+    const [response] = runWorker([
+      analyze(
+        "uncertain",
+        [
+          { path: "App/Program.cs", content: program("app.MapControllers();") },
+          { path: "App/Items.cs", content: controller("App", "items") },
+          { path: "App/Beta/BetaItems.cs", content: controller("App.Beta", "beta") },
+        ],
+        [{ path: "App/App.csproj", globalUsings: [], projectReferences: [], compileUncertainSources: ["App/Beta/BetaItems.cs"] }],
+      ),
+    ]);
+    expect(routes(response)).toEqual(["GET /items verified"]);
+    expect((response?.warnings ?? []).join("\n")).toContain("a file the project may not compile");
+  });
+});

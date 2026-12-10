@@ -139,8 +139,36 @@ export interface FileItems {
   readonly usingOperations: readonly UsingOperation[];
   readonly projectReferences: readonly string[];
   readonly compileOperations: readonly CompileOperation[];
-  /** `Compile` items (and `Choose` blocks holding them) the model could not evaluate, one reason each. */
+  /** `Compile` items (and `Choose` blocks holding them) the model could not evaluate and that may remove files: one reason each, the whole project is uncertain. */
   readonly compileIssues: readonly string[];
+  /** `Compile Include` items the model could not evaluate: they only add files, so the evaluated set stays a subset (a warning, no cap). */
+  readonly compileNotes: readonly string[];
+  /** `Compile Remove` items with a literal spec whose `Condition` is not evaluated: only the files the spec matches are uncertain. */
+  readonly uncertainRemoves: readonly UncertainRemove[];
+}
+
+export interface UncertainRemove {
+  readonly specs: readonly string[];
+  readonly reason: string;
+}
+
+/** What the project model gives `collectItems` to follow a plain `<Import>`: the parsed file, or why it is not available. */
+export type ImportResolver = (
+  from: ParsedFile,
+  project: string,
+  condition: string | null,
+) =>
+  | { readonly file: ParsedFile; /** The import's condition could not be evaluated: it may or may not apply. */ readonly conditional?: boolean }
+  | { readonly skipped: true }
+  | { readonly unavailable: string };
+
+const MAX_IMPORT_DEPTH = 8;
+
+interface CompileSink {
+  readonly operations: CompileOperation[];
+  readonly issues: string[];
+  readonly notes: string[];
+  readonly uncertainRemoves: UncertainRemove[];
 }
 
 /**
@@ -158,7 +186,7 @@ function evaluateCondition(condition: string, properties: ReadonlyMap<string, st
 }
 
 /** Condition of a `Compile` item: a comparison of a modeled property; null when it cannot be evaluated. */
-function evaluateCompileCondition(condition: string, properties: ReadonlyMap<string, string>): boolean | null {
+export function evaluateCompileCondition(condition: string, properties: ReadonlyMap<string, string>): boolean | null {
   const match = SIMPLE_CONDITION_PATTERN.exec(condition);
   const name = (match?.[1] ?? "").toLowerCase();
   if (match === null || !COMPILE_CONDITION_PROPERTIES.has(name)) return null;
@@ -243,24 +271,86 @@ function metadataValue(
   return { value: child.text, ok: true };
 }
 
+/**
+ * Follows the plain `<Import>`s of `file` for their `Compile` items, at the import's position: an imported file
+ * without `Compile` elements (and without a property that decides the compile set) changes nothing.
+ */
+function collectImport(
+  element: XmlElement,
+  file: ParsedFile,
+  properties: ReadonlyMap<string, string>,
+  sink: CompileSink,
+  resolveImport: ImportResolver | undefined,
+  depth: number,
+  seen: ReadonlySet<string>,
+): void {
+  if (attribute(element, "Sdk") !== undefined || resolveImport === undefined) return;
+  const project = attribute(element, "Project");
+  if (project === undefined) return;
+  const resolved = resolveImport(file, project, conditionOf(element));
+  if ("skipped" in resolved || "unavailable" in resolved) return;
+  const imported = resolved.file;
+  if (resolved.conditional === true) {
+    if (containsElement(imported.root, "compile")) {
+      sink.issues.push(`${file.relativePath} imports ${imported.relativePath}, which holds Compile items, under a condition that is not evaluated`);
+    }
+    return;
+  }
+  if (depth >= MAX_IMPORT_DEPTH || seen.has(imported.relativePath)) {
+    if (containsElement(imported.root, "compile")) {
+      sink.issues.push(`${imported.relativePath} (imported by ${file.relativePath}) is imported too deeply or in a cycle and holds Compile items`);
+    }
+    return;
+  }
+  for (const group of childrenNamed(imported.root, "PropertyGroup")) {
+    const name = group.children.map((p) => p.name.toLowerCase()).find((n) => COMPILE_PROPERTIES.has(n));
+    if (name !== undefined) {
+      sink.issues.push(`${imported.relativePath} (imported by ${file.relativePath}) sets <${name}>, which decides the compile set, and imported properties are not evaluated`);
+    }
+  }
+  collectCompileInOrder(imported, properties, sink, resolveImport, depth + 1, new Set([...seen, imported.relativePath]));
+}
+
+/** The `Compile` items and the `Import`s of one file, in document order (the order MSBuild applies them). */
+function collectCompileInOrder(
+  file: ParsedFile,
+  properties: ReadonlyMap<string, string>,
+  sink: CompileSink,
+  resolveImport: ImportResolver | undefined,
+  depth: number,
+  seen: ReadonlySet<string>,
+): void {
+  for (const child of file.root.children) {
+    const name = child.name.toLowerCase();
+    if (name === "import") {
+      collectImport(child, file, properties, sink, resolveImport, depth, seen);
+    } else if (name === "itemgroup") {
+      const groupCondition = conditionOf(child);
+      for (const item of child.children) {
+        if (item.name.toLowerCase() === "compile") collectCompileItem(item, groupCondition, file, properties, sink);
+      }
+    } else if (name === "choose" && containsElement(child, "compile")) {
+      sink.issues.push(`a <Choose> block in ${file.relativePath} contains Compile items; conditional blocks are not evaluated`);
+    }
+  }
+}
+
 export function collectItems(
   file: ParsedFile,
   label: string,
   warnings: string[],
   properties: ReadonlyMap<string, string> = new Map(),
+  resolveImport?: ImportResolver,
 ): FileItems {
   const usingOperations: UsingOperation[] = [];
   const projectReferences: string[] = [];
-  const compileOperations: CompileOperation[] = [];
-  const compileIssues: string[] = [];
+  const sink: CompileSink = { operations: [], issues: [], notes: [], uncertainRemoves: [] };
+  collectCompileInOrder(file, properties, sink, resolveImport, 0, new Set([file.relativePath]));
   for (const group of childrenNamed(file.root, "ItemGroup")) {
     const groupCondition = conditionOf(group);
     for (const item of group.children) {
       const kind = item.name.toLowerCase();
-      if (kind === "compile") {
-        collectCompileItem(item, groupCondition, file, properties, compileOperations, compileIssues);
-        continue;
-      }
+      if (kind === "compile") continue;
       if (kind === "projectreference") {
         // Conditional references are kept: a wider reference set only widens
         // symbol resolution, it never invents a symbol.
@@ -328,15 +418,17 @@ export function collectItems(
       break;
     }
   }
-  for (const choose of childrenNamed(file.root, "Choose")) {
-    if (containsElement(choose, "compile")) {
-      compileIssues.push(`a <Choose> block in ${file.relativePath} contains Compile items; conditional blocks are not evaluated`);
-    }
-  }
-  for (const reason of compileIssues) {
+  for (const reason of [...sink.issues, ...sink.notes]) {
     warnings.push(`${label}: ${reason}`);
   }
-  return { usingOperations, projectReferences, compileOperations, compileIssues };
+  return {
+    usingOperations,
+    projectReferences,
+    compileOperations: sink.operations,
+    compileIssues: sink.issues,
+    compileNotes: sink.notes,
+    uncertainRemoves: sink.uncertainRemoves,
+  };
 }
 
 function containsElement(element: XmlElement, lowerName: string, depth = 0): boolean {
@@ -344,35 +436,56 @@ function containsElement(element: XmlElement, lowerName: string, depth = 0): boo
   return element.children.some((child) => child.name.toLowerCase() === lowerName || containsElement(child, lowerName, depth + 1));
 }
 
-/** One `Compile` item: literal `Include`/`Exclude`/`Remove` lists under an evaluable condition; anything else is an issue. */
+/**
+ * One `Compile` item: literal `Include`/`Exclude`/`Remove` lists under an evaluable condition. An `Include` only adds
+ * files, so one the model cannot evaluate is a note (the evaluated set stays a subset of MSBuild's); a `Remove` it
+ * cannot evaluate is an issue, or, when only its condition is unknown, an uncertain remove limited to its spec.
+ */
 function collectCompileItem(
   item: XmlElement,
   groupCondition: string | null,
   file: ParsedFile,
   properties: ReadonlyMap<string, string>,
-  operations: CompileOperation[],
-  issues: string[],
+  sink: CompileSink,
 ): void {
-  for (const condition of [groupCondition, conditionOf(item)]) {
-    if (condition === null) continue;
-    const result = evaluateCompileCondition(condition, properties);
-    if (result === null) {
-      issues.push(`a Compile item in ${file.relativePath} is conditional (${snippet(condition)}) and the condition is not evaluated`);
-      return;
-    }
-    if (!result) return;
-  }
   const include = attribute(item, "Include");
   const remove = attribute(item, "Remove");
   const exclude = attribute(item, "Exclude");
-  const raw = [include, remove, exclude].filter((value): value is string => value !== undefined);
-  if (raw.some((value) => isUnevaluated(value))) {
-    issues.push(`a Compile item in ${file.relativePath} uses an MSBuild expression that is not evaluated (${snippet(raw.join(" | "))})`);
+  if (include === undefined && remove === undefined) return;
+  let unknownCondition: string | null = null;
+  for (const condition of [groupCondition, conditionOf(item)]) {
+    if (condition === null) continue;
+    const result = evaluateCompileCondition(condition, properties);
+    if (result === null) unknownCondition ??= condition;
+    else if (!result) return;
+  }
+  if (remove !== undefined) {
+    if (isUnevaluated(remove)) {
+      sink.issues.push(`a Compile item in ${file.relativePath} uses an MSBuild expression that is not evaluated (${snippet(remove)})`);
+    } else if (unknownCondition !== null) {
+      sink.uncertainRemoves.push({
+        specs: splitItemList(remove),
+        reason: `a Compile Remove in ${file.relativePath} is conditional (${snippet(unknownCondition)}) and the condition is not evaluated`,
+      });
+    } else {
+      sink.operations.push({ kind: "remove", specs: splitItemList(remove), excludes: [] });
+    }
     return;
   }
-  const excludes = exclude === undefined ? [] : splitItemList(exclude);
-  if (include !== undefined) operations.push({ kind: "include", specs: splitItemList(include), excludes });
-  if (remove !== undefined) operations.push({ kind: "remove", specs: splitItemList(remove), excludes: [] });
+  const raw = [include, exclude].filter((value): value is string => value !== undefined);
+  if (unknownCondition !== null) {
+    sink.notes.push(
+      `a Compile Include in ${file.relativePath} is conditional (${snippet(unknownCondition)}) and the condition is not evaluated; the files it adds may be missing from the analysis`,
+    );
+    return;
+  }
+  if (raw.some((value) => isUnevaluated(value))) {
+    sink.notes.push(
+      `a Compile Include in ${file.relativePath} uses an MSBuild expression that is not evaluated (${snippet(raw.join(" | "))}); the files it adds may be missing from the analysis`,
+    );
+    return;
+  }
+  sink.operations.push({ kind: "include", specs: splitItemList(include ?? ""), excludes: exclude === undefined ? [] : splitItemList(exclude) });
 }
 
 export function projectSdks(root: XmlElement): string[] {
