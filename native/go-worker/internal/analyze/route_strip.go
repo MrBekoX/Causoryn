@@ -346,7 +346,12 @@ func (sv *stripSolver) process(s *callSite) {
 	}
 	for _, p := range sv.runList[s.callee] { // the callee runs this parameter (a gin engine, an echo instance)
 		for i := p.pos; i < len(args) && (i == p.pos || p.variadic); i++ {
-			m.addRun(sv.servedOperands(s, i))
+			o := newOperands()
+			o.resultOnly, o.noArgs = true, true
+			if _, isLit := s.call.Args[i].(*ast.FuncLit); !isLit {
+				collectOperands(s.file, s.call.Args[i], o, 0)
+			}
+			m.addRun(o)
 		}
 	}
 	for i := range s.hotArgs { // a stripped router is passed: the callee's parameter there is stripped

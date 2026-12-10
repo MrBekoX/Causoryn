@@ -52,6 +52,9 @@ type routeMatch struct {
 // analysisContext — tek Analyze koşumunun paylaşılan indeksleri ve
 // çıktı toplayıcıları (parametre listesi patlamasın).
 type analysisContext struct {
+	// paramIDs — the router ids that a router-typed parameter gets (a helper `func(r *gin.Engine)`):
+	// the router passed at its call sites is not tied to them.
+	paramIDs             map[*routerID]bool
 	fset                 *token.FileSet
 	modRoots             []goModRoot
 	pkgFuncs             map[pkgKey]map[string][]*funcInfo
@@ -270,7 +273,7 @@ func handleRouteVerb(ctx *analysisContext, fi *funcInfo, match *routeMatch, verb
 	}[target.resolution]
 
 	for _, to := range target.refs() {
-		ctx.logRoute(match, verb, call, Edge{
+		ctx.logRoute(match, verb, call, fi.file, Edge{
 			Kind:       EdgeRoutesTo,
 			From:       endpointRef,
 			To:         to,

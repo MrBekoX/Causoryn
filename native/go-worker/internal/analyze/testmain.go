@@ -41,6 +41,9 @@ func testMainExitsEarly(ctx *fileCtx, decl *ast.FuncDecl) bool {
 		}
 	}
 	tm := testMainScan{param: param, osName: osName}
+	// m.Run only through a function that m is handed to (`code := run(m)`): the first
+	// statement that hands m on stands for m.Run, as in `os.Exit(run(m))` (not read).
+	tm.handOnRuns = !has(decl.Body, tm.isRunDeep)
 	switch tm.list(decl.Body.List) {
 	case tmEarly:
 		return true
@@ -59,8 +62,44 @@ const (
 )
 
 type testMainScan struct {
-	param  string
-	osName string
+	param      string
+	osName     string
+	handOnRuns bool
+}
+
+// immediateLit — the function literal that the statement s calls at once (`func() { ... }()`,
+// `os.Exit(func() int { ... }())`), outside other literals; nil for defer and go statements.
+func immediateLit(s ast.Stmt) *ast.FuncLit {
+	switch s.(type) {
+	case *ast.DeferStmt, *ast.GoStmt:
+		return nil
+	}
+	var lit *ast.FuncLit
+	has(s, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			if fl, ok := c.Fun.(*ast.FuncLit); ok {
+				lit = fl
+				return true
+			}
+		}
+		return false
+	})
+	return lit
+}
+
+// isRunDeep — m.Run, also inside function literals.
+func (t testMainScan) isRunDeep(n ast.Node) bool {
+	found := false
+	ast.Inspect(n, func(x ast.Node) bool {
+		if found {
+			return false
+		}
+		if x != nil && t.isRun(x) {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 func (t testMainScan) isRun(n ast.Node) bool {
@@ -112,7 +151,13 @@ func has(n ast.Node, pred func(ast.Node) bool) bool {
 
 func (t testMainScan) list(stmts []ast.Stmt) tmState {
 	for _, s := range stmts {
-		if has(s, t.isRun) {
+		if lit := immediateLit(s); lit != nil && lit.Body != nil && t.isRunDeep(lit.Body) {
+			if st := t.list(lit.Body.List); st != tmNotFound { // the literal runs now: its statements decide
+				return st
+			}
+			return tmEarly // m.Run deeper (a go statement, another literal): not read
+		}
+		if has(s, t.isRun) || (t.handOnRuns && t.handsOn(s)) {
 			return t.classify(s)
 		}
 		if has(s, t.isExit) {
@@ -133,7 +178,7 @@ func (t testMainScan) classify(s ast.Stmt) tmState {
 	case *ast.LabeledStmt:
 		return t.classify(v.Stmt)
 	case *ast.IfStmt:
-		if has(v.Init, t.isRun) || has(v.Cond, t.isRun) {
+		if has(v.Init, t.isRun) || has(v.Cond, t.isRun) || (t.handOnRuns && (t.handsOnNode(v.Init) || t.handsOnNode(v.Cond))) {
 			return tmRuns
 		}
 		return tmEarly
@@ -152,6 +197,16 @@ func (t testMainScan) classify(s ast.Stmt) tmState {
 func (t testMainScan) handsOn(s ast.Stmt) bool {
 	return has(s, func(n ast.Node) bool {
 		id, ok := n.(*ast.Ident)
+		return ok && id.Name == t.param
+	})
+}
+
+func (t testMainScan) handsOnNode(n ast.Node) bool {
+	if n == nil {
+		return false
+	}
+	return has(n, func(x ast.Node) bool {
+		id, ok := x.(*ast.Ident)
 		return ok && id.Name == t.param
 	})
 }

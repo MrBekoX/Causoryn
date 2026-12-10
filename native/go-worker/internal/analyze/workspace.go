@@ -35,6 +35,8 @@ type fileCtx struct {
 	// dotAnalysed — the file dot-imports a package of the analysed set: an identifier it
 	// uses may be a declaration of that package (route_operands.go reads it as untraceable).
 	dotAnalysed bool
+	// dotLibrary — the file dot-imports a package outside the analysed set (a library).
+	dotLibrary bool
 	// outsidePattern — the file lies in a directory that `./...` skips (testdata, vendor, _x, .x).
 	outsidePattern bool
 	testing        *testingBinding // cached "testing" import binding (test_funcs.go)
@@ -297,6 +299,8 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 			if local == "." {
 				if _, matched := resolveImportDir(modRoots, ctx.dir, pathValue); matched {
 					ctx.dotAnalysed = true
+				} else {
+					ctx.dotLibrary = true
 				}
 			}
 			if local != "_" && local != "." && local != "" {

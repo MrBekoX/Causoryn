@@ -42,18 +42,24 @@ type routeLog struct {
 	edges []loggedRoute
 	sites map[regKey]map[token.Pos]bool
 	verbs map[pathKey]map[string]bool
+	// mainDir — the directory of a `package main` file that registers on the DefaultServeMux
+	// ("" for a file of another package): each main package is a program with its own mux.
+	mainDir map[token.Pos]string
 }
 
 // logRoute holds the ROUTES_TO edge of a registration (or emits it at once when the router is not identified).
-func (ctx *analysisContext) logRoute(match *routeMatch, verb string, call *ast.CallExpr, edge Edge) {
+func (ctx *analysisContext) logRoute(match *routeMatch, verb string, call *ast.CallExpr, file *fileCtx, edge Edge) {
 	if match.rid == nil {
 		ctx.addEdge(edge)
 		return
 	}
 	log := ctx.routeLog
 	if log == nil {
-		log = &routeLog{sites: map[regKey]map[token.Pos]bool{}, verbs: map[pathKey]map[string]bool{}}
+		log = &routeLog{sites: map[regKey]map[token.Pos]bool{}, verbs: map[pathKey]map[string]bool{}, mainDir: map[token.Pos]string{}}
 		ctx.routeLog = log
+	}
+	if match.rid == &defaultMuxID && file.pkgName == "main" {
+		log.mainDir[call.Pos()] = file.dir
 	}
 	key := regKey{id: match.rid, verb: verb, path: match.path}
 	if log.sites[key] == nil {
@@ -81,6 +87,33 @@ func (ctx *analysisContext) flushRoutes() {
 		return
 	}
 	ctx.routeLog = nil
+	for key, sites := range log.sites {
+		if key.id == &defaultMuxID && len(sites) > 1 && log.distinctMains(sites) {
+			// one registration per program: no two of them share a DefaultServeMux
+			log.sites[key] = map[token.Pos]bool{token.NoPos: true}
+		}
+	}
+	// A registration on a router parameter may be on any router of a call site: the same
+	// method and path registered anywhere else makes every one of them a duplicate.
+	type vp struct{ verb, path string }
+	group := map[vp][]regKey{}
+	for key := range log.sites {
+		group[vp{key.verb, key.path}] = append(group[vp{key.verb, key.path}], key)
+	}
+	for _, keys := range group {
+		param, all := false, map[token.Pos]bool{}
+		for _, key := range keys {
+			param = param || ctx.paramIDs[key.id]
+			for p := range log.sites[key] {
+				all[p] = true
+			}
+		}
+		if param && len(all) > 1 {
+			for _, key := range keys {
+				log.sites[key] = all
+			}
+		}
+	}
 	candidates := map[regKey][]string{}
 	for _, r := range log.edges {
 		if len(log.sites[r.key]) > 1 {
@@ -107,6 +140,19 @@ func (ctx *analysisContext) flushRoutes() {
 		}
 		ctx.addEdge(edge)
 	}
+}
+
+// distinctMains — every site is in a `package main` file, and no two in the same directory.
+func (log *routeLog) distinctMains(sites map[token.Pos]bool) bool {
+	seen := map[string]bool{}
+	for pos := range sites {
+		dir, ok := log.mainDir[pos]
+		if !ok || seen[dir] {
+			return false
+		}
+		seen[dir] = true
+	}
+	return true
 }
 
 func dedupSorted(list []string) []string {

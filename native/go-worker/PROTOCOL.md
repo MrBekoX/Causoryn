@@ -390,6 +390,11 @@ turns every Test node of its directory (package and external test package) into 
 the attribute `goTestCandidate` ("its package's TestMain can exit before m.Run, so `go test` may run none of its tests") and no
 `TESTS` edge: `go test` runs a test only when `m.Run` is reached. A `TestMain` that hands `m` to another
 function (`os.Exit(run(m))`, `goleak.VerifyTestMain(m)`) is not read, nor is a path that ends in `log.Fatal` or `panic`.
+When the TestMain never calls `m.Run` itself, the first statement that hands `m` on stands for the `m.Run` statement
+(`code := run(m); os.Exit(code)`, `exitCode, err := testMain(m); ...; os.Exit(exitCode)`): an exit before it is an early
+exit, and the statements after it are not read. A function literal that a statement calls at once
+(`os.Exit(func() int { defer ...; return m.Run() }())`, `func() { code = m.Run() }()`) is read in place; `m.Run` deeper
+(a `go` statement, a literal that is called later) is not read and caps the package.
 The helper-process idiom (`if os.Getenv("GO_WANT_HELPER") != "" { ...; os.Exit(0) }`) is capped too.
 The Test node has the
 declaration `span`, `File CONTAINS Test` is `verified`, and every call in the test body is a
@@ -624,12 +629,28 @@ error of the trace is towards a cap, never towards `verified`.
   package set carries (methods are keyed by name only, so `A.Routes` and `B.Routes` cannot be told
   apart: neither is served through its name). Cost of this rule: the own routes of a server whose
   only handle is such a method (`func (s *Server) Routes() http.Handler`, `Handler()`) are not
-  verified when an untraced mount or strip exists.
+  verified when an untraced mount or strip exists. A method of a *library value* is none of the
+  package set's methods: a call `x.Handler(r)` in the served chain adds no method name when `x` is a
+  call or variable of an import that no `go.mod` of the request resolves (`middleware.NewCompressor(5)`,
+  `cors.New(o)`, `chi.Chain(...)`), a call of a dot-imported library, a local, package variable,
+  parameter or struct field (of a type declared in the same file) that is initialised from one or
+  declared with a library type, or a call of a function of the package whose single result has a library
+  type. So a library wrapper around the root (`return cors.AllowAll().Handler(r)`) does not give the
+  user's only `Handler()` method the served exemption. Cost: a method name that only a library value
+  calls is not a served name (two heuristic edges of the table's H01/H02 probes lose their Endpoint).
 - *Run and Start.* The receiver of a gin `Run`, `RunTLS`, `RunUnix`, `RunFd`, `RunListener`,
   `RunQUIC` and of an echo `Start`, `StartTLS`, `StartAutoTLS`, `StartServer`, `StartH2CServer`
   (echo v5 `StartConfig.Start(ctx, e)`: the engine argument) serves the engine; it is read as a
   served operand, result-only, for routers of gin and echo only (a `Run` or `Start` of another type
-  serves nothing). The engine through a field (`s.engine.Run()`), `autotls.Run(engine, ...)`,
+  serves nothing). The receiver is read without the arguments of its calls (`noArgs`):
+  `server.New(app, addr, base).Start()` serves what `Start` of that server does, not the router
+  that `New` was given, so an in-house server that serves the engine below a base path
+  (`http.StripPrefix(base, s.app)`) leaves the engine capped. The same holds for a function that is
+  served only through `Run`/`Start` (a returned call's arguments do not count: `return wrap(r, base)`
+  hands out the wrapper, not `r`), and for a helper parameter that is run. The echo v5 second argument is
+  read only when the callee is an echo v5 `StartConfig` (a composite literal of the imported type, or a
+  variable, parameter or package variable declared with it): an in-house `x.Start(ctx, h)` is not.
+  The engine through a field (`s.engine.Run()`), `autotls.Run(engine, ...)`,
   `Server.ListenAndServe` and `http.Server{Handler: r.Handler()}` are not read.
 - *Dot imports.* A call of a plain identifier in a file that dot-imports a package of the analysed
   set, where the identifier names no function of the current package, is a function of that
@@ -654,7 +675,16 @@ error of the trace is towards a cap, never towards `verified`.
   (the registrations of one router may lie in several files). A chi `Handle`/`HandleFunc`
   registers every method: when the same router registers another method on that path, the `*`
   `ROUTES_TO` edge is `heuristic`, and so are the method edges registered before it (a later
-  `Handle` replaces them). Net/http, gin and echo are not changed by the second rule.
+  `Handle` replaces them). Net/http, gin and echo are not changed by the second rule. A router
+  parameter of a helper (`func register(r *gin.Engine)`, `*echo.Echo`, `*echo.Group`,
+  `*gin.RouterGroup`) is a router of its own for the registration log, so two helpers that register
+  the same method and path would not meet: a (method, path) group with any parameter-derived router
+  and more than one call site is a duplicate for every router of the group (heuristic; two different
+  engines that register one path through two helpers are capped too). The `http.DefaultServeMux`
+  is one mux per program: a (method, path) group on it is a duplicate unless every site lies in a
+  `package main` file and no two sites share a directory (two `cmd/<app>` programs each registering
+  `/healthz`); a site in a package that is not `main` collides with every other site (it can be
+  linked into any program).
 
 **Capped registrations (no Endpoint, one warning).** A registration on a proven router whose
 full path cannot be read emits no Endpoint, only the warning `route registration '<call>'

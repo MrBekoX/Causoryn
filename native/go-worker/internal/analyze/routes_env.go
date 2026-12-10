@@ -65,15 +65,16 @@ var defaultMuxID routerID
 
 // routeEnv — the router values of one function body.
 type routeEnv struct {
-	actx     *analysisContext
-	fi       *funcInfo
-	objs     map[*ast.Object]*routerInfo
-	tainted  map[*ast.Object]bool    // reassigned or address-taken: not a proven value
-	manual   map[*ast.Object]bool    // `x.ServeHTTP(...)` is called inside a function literal
-	inLit    map[*ast.Object]bool    // declared inside a function literal: not what the function returns
-	returned map[*ast.Object]bool    // the variables a top-level return of the function hands out (lazy)
-	mounts   map[*ast.Object][]mount // `recv.Mount(pattern, sub)` calls that mount a local router
-	parents  map[ast.Node]ast.Node   // the parent of every call and selector expression
+	actx           *analysisContext
+	fi             *funcInfo
+	objs           map[*ast.Object]*routerInfo
+	tainted        map[*ast.Object]bool    // reassigned or address-taken: not a proven value
+	manual         map[*ast.Object]bool    // `x.ServeHTTP(...)` is called inside a function literal
+	inLit          map[*ast.Object]bool    // declared inside a function literal: not what the function returns
+	returned       map[*ast.Object]bool    // the variables a top-level return of the function hands out (lazy)
+	returnedDirect map[*ast.Object]bool    // the same without the arguments of a returned call (lazy)
+	mounts         map[*ast.Object][]mount // `recv.Mount(pattern, sub)` calls that mount a local router
+	parents        map[ast.Node]ast.Node   // the parent of every call and selector expression
 }
 
 type mount struct {
@@ -295,6 +296,10 @@ func newRouteEnv(actx *analysisContext, fi *funcInfo, binding *routerInfo) *rout
 				}
 				own := *info // each parameter is a router of its own, even when one type names several
 				own.id = &routerID{}
+				if actx.paramIDs == nil {
+					actx.paramIDs = map[*routerID]bool{}
+				}
+				actx.paramIDs[own.id] = true
 				info := &own
 				if binding != nil && helper != nil && name.Obj == helper.param {
 					copied := *binding // the router passed at one call site of the helper
@@ -453,6 +458,13 @@ func (e *routeEnv) served(obj *ast.Object, fw string) bool {
 	}
 	if e.inLit[obj] || !m.servedFunc(e.fi, fw) {
 		return false
+	}
+	if !m.servedNames[declKey(e.fi)] {
+		// served only through the receiver of a Run/Start call: the router itself must be returned
+		if e.returnedDirect == nil {
+			e.returnedDirect = returnedObjsArgs(e.fi, false)
+		}
+		return e.returnedDirect[obj]
 	}
 	if e.returned == nil {
 		e.returned = returnedObjs(e.fi)

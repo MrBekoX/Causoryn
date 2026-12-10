@@ -22,6 +22,9 @@ type operands struct {
 	// resultOnly — read only what the value itself is made of: not the receiver of a
 	// method call, not the elements of a composite literal (the served set).
 	resultOnly bool
+	// noArgs — do not read the arguments of a call (the receiver of a gin Run / echo Start:
+	// the value the method is called on, not what its constructor was given).
+	noArgs bool
 }
 
 // newOperands — an empty set; the maps are allocated by the first fact (most arguments are
@@ -95,7 +98,9 @@ func collectOperands(f *fileCtx, e ast.Expr, out *operands, depth int) {
 		case *ast.SelectorExpr:
 			key, _ := f.callKey(v)
 			if id, ok := fn.X.(*ast.Ident); !ok || !f.isImportName(id) {
-				out.addName(key)
+				if !out.resultOnly || !libraryValue(f, fn.X, 0) {
+					out.addName(key) // a method of a library value (cors.New(o).Handler(r)) is none of ours
+				}
 				if !out.resultOnly {
 					collectOperands(f, fn.X, out, depth+1)
 				}
@@ -105,8 +110,10 @@ func collectOperands(f *fileCtx, e ast.Expr, out *operands, depth int) {
 		default:
 			collectOperands(f, v.Fun, out, depth+1)
 		}
-		for _, arg := range v.Args {
-			collectOperands(f, arg, out, depth+1)
+		if !out.noArgs {
+			for _, arg := range v.Args {
+				collectOperands(f, arg, out, depth+1)
+			}
 		}
 	case *ast.Ident:
 		if v.Name == "_" || v.Name == "nil" {
@@ -371,6 +378,163 @@ func mayHoldRouter(t ast.Expr) bool {
 		return mayHoldRouter(v.Key) || mayHoldRouter(v.Value)
 	case *ast.SelectorExpr:
 		if pkg, ok := v.X.(*ast.Ident); ok && notRouterTypes[pkg.Name+"."+v.Sel.Name] {
+			return false
+		}
+	}
+	return true
+}
+
+// libraryValue — e is a value that a package outside the module set makes: a call or a
+// variable of an import that no go.mod of the request resolves (`cors.New(o)`,
+// `middleware.NewCompressor(5)`), a call chain on one, a call of a dot-imported library, a
+// variable (local, package level, parameter, struct field of a type of this file) that is
+// initialised from one or declared with a library type, or a call of a function of the
+// package that returns one. A method of such a value is no method of ours.
+func libraryValue(f *fileCtx, e ast.Expr, depth int) bool {
+	if depth > maxOperandDepth {
+		return false
+	}
+	switch v := ast.Unparen(e).(type) {
+	case *ast.CallExpr:
+		switch fn := v.Fun.(type) {
+		case *ast.SelectorExpr:
+			return libraryValue(f, fn, depth+1)
+		case *ast.Ident:
+			if f.dotLibrary && !f.dotAnalysed && !f.declaresName(fn) {
+				return true // `NewCompressor(5)` of a dot-imported library
+			}
+			return f.libraryResult(fn.Name)
+		}
+	case *ast.SelectorExpr:
+		if id, ok := v.X.(*ast.Ident); ok && f.isImportName(id) {
+			return !f.imports[id.Name].modMatched
+		}
+		if t := f.fieldType(v); t != nil && libraryType(f, t) {
+			return true
+		}
+		return libraryValue(f, v.X, depth+1)
+	case *ast.Ident:
+		if v.Obj == nil {
+			return false
+		}
+		if !f.boundLocally(v) { // a package-level variable
+			return f.libraryPkgVar(v.Name, depth)
+		}
+		switch d := v.Obj.Decl.(type) {
+		case *ast.AssignStmt:
+			if len(d.Lhs) == len(d.Rhs) {
+				for i, lhs := range d.Lhs {
+					if id, ok := lhs.(*ast.Ident); ok && id.Obj == v.Obj {
+						return libraryValue(f, d.Rhs[i], depth+1)
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			if d.Type != nil {
+				return libraryType(f, d.Type)
+			}
+			for i, n := range d.Names {
+				if n.Obj == v.Obj && len(d.Names) == len(d.Values) {
+					return libraryValue(f, d.Values[i], depth+1)
+				}
+			}
+		case *ast.Field:
+			return libraryType(f, d.Type)
+		}
+	}
+	return false
+}
+
+// libraryType — the type expression t names (a pointer to) a type of an import that no
+// go.mod of the request resolves.
+func libraryType(f *fileCtx, t ast.Expr) bool {
+	for {
+		switch v := t.(type) {
+		case *ast.StarExpr:
+			t = v.X
+			continue
+		case *ast.ParenExpr:
+			t = v.X
+			continue
+		case *ast.SelectorExpr:
+			id, ok := v.X.(*ast.Ident)
+			return ok && f.isImportName(id) && !f.imports[id.Name].modMatched
+		}
+		return false
+	}
+}
+
+// fieldType — the declared type of the struct field that the selector x.f reads, when x is a
+// parameter or receiver whose type is a struct declared in this file; nil otherwise.
+func (f *fileCtx) fieldType(sel *ast.SelectorExpr) ast.Expr {
+	id, ok := sel.X.(*ast.Ident)
+	if !ok || id.Obj == nil || f.f == nil || f.f.Scope == nil {
+		return nil
+	}
+	fld, ok := id.Obj.Decl.(*ast.Field)
+	if !ok {
+		return nil
+	}
+	t := fld.Type
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	tid, ok := t.(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	obj := f.f.Scope.Lookup(tid.Name)
+	if obj == nil {
+		return nil
+	}
+	ts, ok := obj.Decl.(*ast.TypeSpec)
+	if !ok {
+		return nil
+	}
+	st, ok := ts.Type.(*ast.StructType)
+	if !ok || st.Fields == nil {
+		return nil
+	}
+	for _, field := range st.Fields.List {
+		for _, n := range field.Names {
+			if n.Name == sel.Sel.Name {
+				return field.Type
+			}
+		}
+	}
+	return nil
+}
+
+// libraryPkgVar — every declaration of the package-level variable name in the package has a
+// value that is a library value.
+func (f *fileCtx) libraryPkgVar(name string, depth int) bool {
+	if f.tr == nil {
+		return false
+	}
+	decls := f.tr.vars[f.pkgKey][name]
+	if len(decls) == 0 {
+		return false
+	}
+	for _, d := range decls {
+		if d.expr == nil || !libraryValue(d.file, d.expr, depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
+// libraryResult — every function of the package called name returns a single library type.
+func (f *fileCtx) libraryResult(name string) bool {
+	if f.tr == nil || f.tr.actx == nil {
+		return false
+	}
+	fns := f.tr.actx.pkgFuncs[f.pkgKey][name]
+	if len(fns) == 0 {
+		return false
+	}
+	for _, fi := range fns {
+		res := fi.decl.Type.Results
+		if fi.recv != "" || res == nil || len(res.List) != 1 || len(res.List[0].Names) > 1 || !libraryType(fi.file, res.List[0].Type) {
 			return false
 		}
 	}

@@ -11,13 +11,18 @@ import "go/ast"
 // function hands to the caller: the result-only operands of the returned expressions (not
 // the receiver of a method call, not the elements of a composite literal), and, for a bare
 // `return`, the named results with what is assigned to them.
-func returnedObjs(fi *funcInfo) map[*ast.Object]bool {
+func returnedObjs(fi *funcInfo) map[*ast.Object]bool { return returnedObjsArgs(fi, true) }
+
+// returnedObjsArgs — returnedObjs; withArgs false leaves out the arguments of a returned call
+// (`return wrap(r)` does not hand out r itself).
+func returnedObjsArgs(fi *funcInfo, withArgs bool) map[*ast.Object]bool {
 	out := map[*ast.Object]bool{}
 	if fi.decl == nil || fi.decl.Body == nil {
 		return out
 	}
 	o := newOperands()
 	o.resultOnly = true
+	o.noArgs = !withArgs
 	ast.Inspect(fi.decl.Body, func(n ast.Node) bool {
 		switch r := n.(type) {
 		case *ast.FuncLit:

@@ -28,6 +28,7 @@ package analyze
 
 import (
 	"go/ast"
+	"go/token"
 )
 
 const (
@@ -272,6 +273,7 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 	mounted := newOperands()
 	returns := map[fnKey]map[fnKey]bool{}       // function → names its results are made of
 	servedReturns := map[fnKey]map[fnKey]bool{} // the same, read result only
+	runReturns := map[fnKey]map[fnKey]bool{}    // the same, without the arguments of a call (a Run / Start receiver)
 	params := map[fnKey][]paramAt{}             // function → parameter objects with their positions
 	resultCapable := map[fnKey]bool{}           // some declaration of the name has a result that may hold a router
 	var sites []*callSite
@@ -343,14 +345,19 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 				}
 			case *ast.ReturnStmt:
 				if inFunc && litDepth == 0 {
-					o, so := newOperands(), newOperands()
+					o, so, ro := newOperands(), newOperands(), newOperands()
 					so.resultOnly = true
+					ro.resultOnly, ro.noArgs = true, true
 					for _, res := range v.Results {
 						collectOperands(f, res, o, 0)
 						collectOperands(f, res, so, 0)
+						collectOperands(f, res, ro, 0)
 					}
 					if returns[fnK] == nil {
-						returns[fnK], servedReturns[fnK] = map[fnKey]bool{}, map[fnKey]bool{}
+						returns[fnK], servedReturns[fnK], runReturns[fnK] = map[fnKey]bool{}, map[fnKey]bool{}, map[fnKey]bool{}
+					}
+					for name := range ro.names {
+						runReturns[fnK][name] = true
 					}
 					for name := range o.names {
 						returns[fnK][name] = true
@@ -401,7 +408,7 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 				if recv := runReceiver(v); recv != nil && !isImportIdent(f, recv) {
 					m.addRunOperands(f, recv)
 				}
-				if h := startConfigHandler(v); h != nil {
+				if h := startConfigHandler(v); h != nil && isStartConfig(f, v.Fun.(*ast.SelectorExpr).X) {
 					m.addRunOperands(f, h)
 				}
 				if serverCalls[callee] {
@@ -430,7 +437,7 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 
 	m.strippedNames = m.withoutNoRouter(closeOverReturns(m.strippedNames, returns))
 	m.servedNames = closeOverReturns(m.servedNames, servedReturns)
-	m.runNames = closeOverReturns(m.runNames, servedReturns)
+	m.runNames = closeOverReturns(m.runNames, runReturns)
 	return m, mountedNames
 }
 
@@ -496,6 +503,60 @@ func startConfigHandler(call *ast.CallExpr) ast.Expr {
 	return nil
 }
 
+// isStartConfig — e is an echo v5 `StartConfig` value: a composite literal of the imported
+// type, or a local variable, parameter or package variable that is declared with it. An
+// in-house `x.Start(ctx, h)` in a file that merely imports echo v5 is not one.
+func isStartConfig(f *fileCtx, e ast.Expr) bool {
+	isType := func(t ast.Expr) bool {
+		if star, ok := t.(*ast.StarExpr); ok {
+			t = star.X
+		}
+		sel, ok := t.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "StartConfig" {
+			return false
+		}
+		id, ok := sel.X.(*ast.Ident)
+		return ok && f.isImportName(id) && f.imports[id.Name].importPath == "github.com/labstack/echo/v5"
+	}
+	var value func(x ast.Expr, depth int) bool
+	value = func(x ast.Expr, depth int) bool {
+		switch v := ast.Unparen(x).(type) {
+		case *ast.UnaryExpr:
+			return v.Op == token.AND && value(v.X, depth+1)
+		case *ast.CompositeLit:
+			return v.Type != nil && isType(v.Type)
+		}
+		return false
+	}
+	if value(e, 0) {
+		return true
+	}
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok || id.Obj == nil {
+		return false
+	}
+	switch d := id.Obj.Decl.(type) {
+	case *ast.AssignStmt:
+		for i, lhs := range d.Lhs {
+			if l, ok := lhs.(*ast.Ident); ok && l.Obj == id.Obj && len(d.Lhs) == len(d.Rhs) {
+				return value(d.Rhs[i], 0)
+			}
+		}
+	case *ast.ValueSpec:
+		if d.Type != nil {
+			return isType(d.Type)
+		}
+		for i, n := range d.Names {
+			if n.Obj == id.Obj && len(d.Names) == len(d.Values) {
+				return value(d.Values[i], 0)
+			}
+		}
+	case *ast.Field:
+		return isType(d.Type)
+	}
+	return false
+}
+
 // isImportIdent — e is an identifier that names an import of the file.
 func isImportIdent(f *fileCtx, e ast.Expr) bool {
 	id, ok := e.(*ast.Ident)
@@ -505,6 +566,7 @@ func isImportIdent(f *fileCtx, e ast.Expr) bool {
 func (m *mountIndex) addRunOperands(f *fileCtx, e ast.Expr) {
 	o := newOperands()
 	o.resultOnly = true
+	o.noArgs = true
 	collectOperands(f, e, o, 0)
 	m.addRun(o)
 }
