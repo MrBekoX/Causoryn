@@ -61,12 +61,12 @@ function compileAll(globs: readonly string[]): RegExp[] | undefined {
   return compiled;
 }
 
-function dirOf(relativePath: string): string {
+export function dirOf(relativePath: string): string {
   const index = relativePath.lastIndexOf("/");
   return index < 0 ? "" : relativePath.slice(0, index);
 }
 
-function joinDir(dir: string, name: string): string {
+export function joinDir(dir: string, name: string): string {
   return dir === "" ? name : `${dir}/${name}`;
 }
 
@@ -229,7 +229,7 @@ function rulesFromGlobs(include: readonly string[], exclude: readonly string[], 
   return { include: includeRegexps, exclude: excludeRegexps };
 }
 
-function stringList(value: OptionValue): readonly string[] | undefined {
+export function stringList(value: OptionValue): readonly string[] | undefined {
   if (value.kind !== "value") return undefined;
   if (typeof value.value === "string") return [value.value];
   return Array.isArray(value.value) ? value.value : undefined;
@@ -238,7 +238,14 @@ function stringList(value: OptionValue): readonly string[] | undefined {
 const JEST_UNMODELED = ["testRegex", "roots", "rootDir", "projects", "testPathIgnorePatterns", "testPathPattern", "preset"];
 const VITEST_UNMODELED = ["projects", "workspace", "dir", "root", "browser", "environmentMatchGlobs"];
 
-function jestRules(context: AnalysisContext, dir: string): { readonly rules: RulesOrUnreadable; readonly source: string } {
+interface RunnerRules {
+  readonly rules: RulesOrUnreadable;
+  readonly source: string;
+  /** The options the configuration sets, when the worker read them (a configuration it cannot read has none). */
+  readonly config?: ConfigObject;
+}
+
+function jestRules(context: AnalysisContext, dir: string): RunnerRules {
   const jsonPath = joinDir(dir, "jest.config.json");
   const manifest = manifestAt(context, dir);
   let config: ConfigObject | undefined;
@@ -249,6 +256,7 @@ function jestRules(context: AnalysisContext, dir: string): { readonly rules: Rul
     const object = exportedConfigObject(sourceConfig.content, sourceConfig.relativePath);
     if (object === "unreadable") return { rules: { unreadable: `${source} does not export a plain object` }, source };
     config = objectLiteralConfig(object);
+    if (config.spreads) return { rules: { unreadable: `${source} spreads another object` }, source };
   } else {
     const json = jsonConfigAt(context, jsonPath);
     if (json !== undefined) {
@@ -259,31 +267,35 @@ function jestRules(context: AnalysisContext, dir: string): { readonly rules: Rul
     }
   }
   if (config === undefined) return { rules: rulesFromGlobs(JEST_DEFAULT, [], dir), source };
+  const jestConfig = config;
   for (const key of JEST_UNMODELED) {
     if (config.has(key)) return { rules: { unreadable: `${source} sets '${key}'` }, source };
   }
   const testMatch = config.option("testMatch");
-  if (testMatch.kind === "absent") return { rules: rulesFromGlobs(JEST_DEFAULT, [], dir), source };
+  if (testMatch.kind === "absent") return { rules: rulesFromGlobs(JEST_DEFAULT, [], dir), source, config: jestConfig };
   const globs = stringList(testMatch);
   if (globs === undefined) return { rules: { unreadable: `${source} sets a testMatch that is not a list of strings` }, source };
-  return { rules: rulesFromGlobs(globs, [], dir), source };
+  return { rules: rulesFromGlobs(globs, [], dir), source, config: jestConfig };
 }
 
-function vitestRules(context: AnalysisContext, dir: string): { readonly rules: RulesOrUnreadable; readonly source: string } {
+function vitestRules(context: AnalysisContext, dir: string): RunnerRules {
   const sourceConfig = sourceConfigAt(context, dir, "vitest.config") ?? sourceConfigAt(context, dir, "vite.config");
   if (sourceConfig === undefined) return { rules: rulesFromGlobs(VITEST_DEFAULT, VITEST_EXCLUDE, dir), source: dir };
   const source = sourceConfig.relativePath;
   const object = exportedConfigObject(sourceConfig.content, source);
   if (object === "unreadable") return { rules: { unreadable: `${source} does not export a plain object` }, source };
   const top = objectLiteralConfig(object);
+  if (top.spreads) return { rules: { unreadable: `${source} spreads another object` }, source };
   let testObject: ConfigObject = top;
   const testProperty = object.properties.find((property) => property.name !== undefined && propertyName(property.name) === "test");
+  if (testProperty === undefined && top.has("test")) return { rules: { unreadable: `${source} gets its 'test' from a spread` }, source };
   if (testProperty !== undefined) {
     if (!ts.isPropertyAssignment(testProperty) || !ts.isObjectLiteralExpression(unwrapParenthesizedExpression(testProperty.initializer) ?? testProperty.initializer)) {
       return { rules: { unreadable: `${source} sets a 'test' that is not an object literal` }, source };
     }
     testObject = objectLiteralConfig((unwrapParenthesizedExpression(testProperty.initializer) ?? testProperty.initializer) as ts.ObjectLiteralExpression);
   }
+  if (testObject.spreads) return { rules: { unreadable: `${source} spreads another object` }, source };
   for (const key of VITEST_UNMODELED) {
     if (testObject.has(key) || top.has(key)) return { rules: { unreadable: `${source} sets '${key}'` }, source };
   }
@@ -293,7 +305,7 @@ function vitestRules(context: AnalysisContext, dir: string): { readonly rules: R
   const includeGlobs = include.kind === "absent" ? VITEST_DEFAULT : stringList(include);
   const excludeGlobs = exclude.kind === "absent" ? VITEST_EXCLUDE : stringList(exclude);
   if (includeGlobs === undefined || excludeGlobs === undefined) return { rules: { unreadable: `${source} sets include/exclude that are not lists of strings` }, source };
-  return { rules: rulesFromGlobs(includeGlobs, excludeGlobs, dir), source };
+  return { rules: rulesFromGlobs(includeGlobs, excludeGlobs, dir), source, config: testObject };
 }
 
 interface MochaSettings {
@@ -341,6 +353,7 @@ function mochaRules(context: AnalysisContext, dir: string): { readonly rules: Ru
   let source = joinDir(dir, "package.json");
   const fromConfig = (config: ConfigObject, label: string): void => {
     source = label;
+    if (config.spreads) settings.unreadable ??= `${label} spreads another object`;
     for (const key of ["spec", "extension", "ignore", "exclude", "recursive", "config", "require", "file", "watch-files"]) {
       if (!config.has(key)) continue;
       const option = config.option(key);
@@ -401,7 +414,7 @@ function matchesRules(rules: Rules, relative: string): boolean {
 }
 
 /** The nearest directory (from the file up) holding a config file of `runner`, else the nearest manifest directory, else the root. */
-function configDirOf(context: AnalysisContext, runner: Runner, fileDir: string): string {
+export function configDirOf(context: AnalysisContext, runner: Runner, fileDir: string): string {
   let nearestManifest: string | undefined;
   for (const dir of ancestorDirs(fileDir)) {
     if (nearestManifest === undefined && manifestAt(context, dir) !== undefined) nearestManifest = dir;
@@ -430,7 +443,18 @@ function warnOnce(context: AnalysisContext, key: string, message: string): void 
   context.assembler.addWarning(message);
 }
 
-function collectedBy(context: AnalysisContext, runner: Runner, relativePath: string): boolean {
+/** The rules of a Jest or Vitest configuration directory, read once per analysis. */
+export function runnerRulesOf(context: AnalysisContext, runner: "jest" | "vitest", dir: string): RunnerRules {
+  const memo = lazySlot(context, "runnerRules", () => new Map<string, RunnerRules>());
+  const key = `${runner}:${dir}`;
+  const known = memo.get(key);
+  if (known !== undefined) return known;
+  const found = runner === "jest" ? jestRules(context, dir) : vitestRules(context, dir);
+  memo.set(key, found);
+  return found;
+}
+
+export function collectedBy(context: AnalysisContext, runner: Runner, relativePath: string): boolean {
   const fileDir = dirOf(relativePath);
   const dir = configDirOf(context, runner, fileDir);
   const relative = relativeTo(dir, relativePath);
@@ -447,7 +471,7 @@ function collectedBy(context: AnalysisContext, runner: Runner, relativePath: str
     }
     return found.check(relative);
   }
-  const found = runner === "jest" ? jestRules(context, dir) : vitestRules(context, dir);
+  const found = runnerRulesOf(context, runner, dir);
   if ("unreadable" in found.rules) {
     warnOnce(context, `${runner}:${found.source}`, `Test collection not modeled: ${found.rules.unreadable}; the test files it governs are not declared as tests.`);
     return false;

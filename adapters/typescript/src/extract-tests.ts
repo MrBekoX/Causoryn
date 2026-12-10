@@ -16,6 +16,7 @@ import ts from "typescript";
 import { lazySlot, type AnalysisContext, type NodeRecord, type SourceEntry } from "./analyzer-graph.js";
 import { boundName, canonicalPath, ChosenChildren, toPosix, unwrapAliasSymbol, walkPreOrder } from "./analyzer-primitives.js";
 import { collectionOf, type Runner } from "./test-collection.js";
+import { setupFilesOf } from "./test-setup-files.js";
 import { expandEachTitles, mentionsTestBlocks, parseBlockCallee, readTitle, type BlockCallee } from "./test-titles.js";
 
 /** Why the edges of a test are candidates, by the test's node; absent for a test whose body runs the real code. */
@@ -24,7 +25,17 @@ const CAVEATS_SLOT = "testCaveats";
 export interface TestCaveats {
   readonly bodyOf: Map<NodeRecord, string>;
   /** Per test file: resolved files whose module is mocked, and the names of spied functions (`"*"`: any). */
-  readonly mocked: Map<string, { readonly files: Set<string>; readonly spied: Set<string> }>;
+  readonly mocked: Map<string, TestFileMocks>;
+}
+
+interface MockSet {
+  readonly files: Set<string>;
+  readonly spied: Set<string>;
+}
+
+/** What replaces code in the tests of one file: its own mocks and spies, and those of the setup files of the runner configuration. */
+interface TestFileMocks extends MockSet {
+  readonly setup: MockSet & { unreadable?: string };
 }
 
 /** The caveats the walk of the test files collected, or undefined while no test file has been walked. */
@@ -150,13 +161,10 @@ const SKIP_REASON = "The test is skipped (skip/todo), so its body does not run a
 const ONLY_REASON = "Another test of the file is marked only, so this test is excluded from the run and the edge is only a candidate.";
 const MOCK_REASON = "The test file mocks this module (mock/doMock), so the test body runs the replacement and the edge is only a candidate.";
 const SPY_REASON = "The test file replaces this function (spyOn/stub), so the call runs the replacement and the edge is only a candidate.";
+const SETUP_MOCK_REASON = "A setup file of the runner configuration mocks this module (mock/doMock), so the test body runs the replacement and the edge is only a candidate.";
+const SETUP_SPY_REASON = "A setup file of the runner configuration replaces this function (spyOn/stub), so the call runs the replacement and the edge is only a candidate.";
 
-function noteMockOrSpy(
-  context: AnalysisContext,
-  entry: SourceEntry,
-  call: ts.CallExpression,
-  info: { readonly files: Set<string>; readonly spied: Set<string> },
-): void {
+function noteMockOrSpy(context: AnalysisContext, entry: SourceEntry, call: ts.CallExpression, info: MockSet): void {
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return;
   const owner = callee.expression.text;
@@ -196,6 +204,9 @@ export function testEdgeCaveat(
   if (info.files.has("*") || (targetEntry !== undefined && info.files.has(toPosix(targetEntry.absolutePath)))) return MOCK_REASON;
   const last = target.node.qualifiedName.split(".").pop() ?? target.node.qualifiedName;
   if (info.spied.has("*") || info.spied.has(last)) return SPY_REASON;
+  if (info.setup.unreadable !== undefined) return `The runner configuration lists setup files the worker cannot fully read (${info.setup.unreadable}), so a mock they register is not known and the edge is only a candidate.`;
+  if (info.setup.files.has("*") || (targetEntry !== undefined && info.setup.files.has(toPosix(targetEntry.absolutePath)))) return SETUP_MOCK_REASON;
+  if (info.setup.spied.has("*") || info.setup.spied.has(last)) return SETUP_SPY_REASON;
   return undefined;
 }
 
@@ -213,7 +224,25 @@ export function extractTestDefinitions(
   const runners: ReadonlySet<Runner> = collection.runners;
   const jestOnly = runners.size === 1 && runners.has("jest");
   const caveats = lazySlot<TestCaveats>(context, CAVEATS_SLOT, () => ({ bodyOf: new Map(), mocked: new Map() }));
-  const info = { files: new Set<string>(), spied: new Set<string>() };
+  const setupMocks: MockSet & { unreadable?: string } = { files: new Set<string>(), spied: new Set<string>() };
+  const setup = setupFilesOf(context, runners, entry.relativePath);
+  if (setup.unreadable !== undefined) {
+    setupMocks.unreadable = setup.unreadable;
+    const warned = lazySlot(context, "setupWarned", () => new Set<string>());
+    if (!warned.has(setup.unreadable)) {
+      warned.add(setup.unreadable);
+      assembler.addWarning(`Test setup not modeled: ${setup.unreadable}; the mocks the setup files register are not known, so the TESTS and CALLS edges of the tests it covers are heuristic.`);
+    }
+  }
+  for (const setupEntry of setup.entries) {
+    const setupSource = setupEntry.sourceFile;
+    if (setupSource === undefined) continue;
+    walkPreOrder<undefined>(setupSource, undefined, (node) => {
+      if (ts.isCallExpression(node)) noteMockOrSpy(context, setupEntry, node, setupMocks);
+      return undefined;
+    });
+  }
+  const info: TestFileMocks = { files: new Set<string>(), spied: new Set<string>(), setup: setupMocks };
   caveats.mocked.set(entry.relativePath, info);
   const emitted: Array<{ record: NodeRecord; skipped: boolean; focused: boolean }> = [];
   let hasOnly = false;

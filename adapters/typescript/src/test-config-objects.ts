@@ -30,10 +30,13 @@ function literalValue(expression: ts.Expression): OptionValue {
 export interface ConfigObject {
   option(name: string): OptionValue;
   has(name: string): boolean;
+  /** True when the object spreads another object (`{ ...base, key: 1 }`): the spread can set any key that is not written explicitly after it. */
+  readonly spreads: boolean;
 }
 
 export function jsonObject(record: Readonly<Record<string, unknown>>): ConfigObject {
   return {
+    spreads: false,
     has: (name) => Object.prototype.hasOwnProperty.call(record, name),
     option: (name) => {
       if (!Object.prototype.hasOwnProperty.call(record, name)) return { kind: "absent" };
@@ -49,22 +52,76 @@ export function propertyName(name: ts.PropertyName): string | undefined {
   return ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : undefined;
 }
 
-export function objectLiteralConfig(object: ts.ObjectLiteralExpression): ConfigObject {
-  const find = (name: string): ts.ObjectLiteralElementLike | undefined =>
-    object.properties.find((property) => property.name !== undefined && propertyName(property.name) === name);
+type Entry = { readonly property: ts.ObjectLiteralElementLike } | { readonly opaque: true };
+
+const MAX_SPREAD_DEPTH = 4;
+
+/** The object literal a spread expression names: an inline literal, or a top-level `const` of the same file that holds one. */
+function spreadLiteralOf(sourceFile: ts.SourceFile | undefined, expression: ts.Expression): ts.ObjectLiteralExpression | undefined {
+  let node = unwrapParenthesizedExpression(expression) ?? expression;
+  while (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) node = unwrapParenthesizedExpression(node.expression) ?? node.expression;
+  if (ts.isObjectLiteralExpression(node)) return node;
+  if (!ts.isIdentifier(node) || sourceFile === undefined) return undefined;
+  for (const statement of sourceFile.statements) {
+    if (!ts.isVariableStatement(statement) || (statement.declarationList.flags & ts.NodeFlags.Const) === 0) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name) && declaration.name.text === node.text && declaration.initializer !== undefined) {
+        let value = unwrapParenthesizedExpression(declaration.initializer) ?? declaration.initializer;
+        while (ts.isAsExpression(value) || ts.isSatisfiesExpression(value)) value = unwrapParenthesizedExpression(value.expression) ?? value.expression;
+        return ts.isObjectLiteralExpression(value) ? value : undefined;
+      }
+    }
+  }
+  return undefined;
+}
+
+/** The properties an object literal writes, in order, with every spread of a readable object literal replaced by that literal's properties; any other spread is one opaque entry. */
+function flattenEntries(object: ts.ObjectLiteralExpression, sourceFile: ts.SourceFile | undefined, depth: number): Entry[] {
+  const entries: Entry[] = [];
+  for (const property of object.properties) {
+    if (!ts.isSpreadAssignment(property)) {
+      entries.push({ property });
+      continue;
+    }
+    const literal = depth < MAX_SPREAD_DEPTH ? spreadLiteralOf(sourceFile, property.expression) : undefined;
+    if (literal === undefined) entries.push({ opaque: true });
+    else entries.push(...flattenEntries(literal, sourceFile, depth + 1));
+  }
+  return entries;
+}
+
+/**
+ * The options an object literal writes. A later property of the same name replaces an earlier one (ECMA-262 13.2.5.5), and a
+ * spread (`{ ...base }`) copies the properties of another object in place. A spread of an object literal of the same file is
+ * read as if its properties were written there. Any other spread (an imported or required object, a call) may set or override
+ * any key that the object does not write explicitly after the last such spread, so that key is `unreadable`, never absent or
+ * the earlier value.
+ */
+export function objectLiteralConfig(object: ts.ObjectLiteralExpression, sourceFile?: ts.SourceFile): ConfigObject {
+  const entries = flattenEntries(object, sourceFile ?? object.getSourceFile(), 0);
+  const lastOpaque = entries.reduce((last, entry, index) => ("opaque" in entry ? index : last), -1);
+  const find = (name: string): { readonly property: ts.ObjectLiteralElementLike; readonly index: number } | undefined => {
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index] as Entry;
+      if ("property" in entry && entry.property.name !== undefined && propertyName(entry.property.name) === name) return { property: entry.property, index };
+    }
+    return undefined;
+  };
   return {
-    has: (name) => find(name) !== undefined,
+    spreads: lastOpaque >= 0,
+    has: (name) => find(name) !== undefined || lastOpaque >= 0,
     option: (name) => {
-      const property = find(name);
-      if (property === undefined) return { kind: "absent" };
-      return ts.isPropertyAssignment(property) ? literalValue(property.initializer) : { kind: "unreadable" };
+      const found = find(name);
+      if (found === undefined) return lastOpaque >= 0 ? { kind: "unreadable" } : { kind: "absent" };
+      if (found.index < lastOpaque) return { kind: "unreadable" };
+      return ts.isPropertyAssignment(found.property) ? literalValue(found.property.initializer) : { kind: "unreadable" };
     },
   };
 }
 
 /** The object literal a JavaScript / TypeScript config file exports, `"unreadable"` when it exports anything else. */
 export function exportedConfigObject(content: string, fileName: string): ts.ObjectLiteralExpression | "unreadable" {
-  const sourceFile = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, false);
+  const sourceFile = ts.createSourceFile(fileName, content, ts.ScriptTarget.Latest, true);
   const constants = new Map<string, ts.Expression>();
   for (const statement of sourceFile.statements) {
     if (!ts.isVariableStatement(statement)) continue;

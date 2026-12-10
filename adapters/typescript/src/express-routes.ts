@@ -9,8 +9,10 @@ import {
   unwrapAliasSymbol,
   walkPreOrder,
 } from "./analyzer-primitives.js";
+import { isConditionalSite } from "./conditional-site.js";
 import { expressBindingOf, joinExpressPaths, unwrap } from "./express-bindings.js";
 import { writtenSymbolsOf } from "./reassigned-callees.js";
+import { markShadowedClaims, withoutUnprovenAllClaims } from "./express-claim-rules.js";
 
 export { joinExpressPaths, unwrap };
 
@@ -26,7 +28,10 @@ export { joinExpressPaths, unwrap };
  *   application, is `verified` at every full path (a router mounted twice has two paths);
  * - a route of a router with no readable mount, or whose receiver is only known by its Express type, is `heuristic` at its own path;
  * - the handler is the LAST handler of the registration (the earlier ones are middleware that run first);
- * - a path registered twice (the same verb and full path) is `heuristic` for every handler: the first one that answers wins.
+ * - a path registered twice (the same verb and full path) is `heuristic` for every handler: the first one that answers wins;
+ * - a literal path that an earlier route of the same router and verb also matches (`/:id` before `/me`) is `heuristic`: the first route that matches wins;
+ * - a registration or a mount under a condition (`if`, `?:`, `&&`, `switch`, `catch`, or after an early `return`) is not proven: it gets no Endpoint (see `conditional-site.ts`);
+ * - `all(path, ...)` gets Endpoints only when its full path is a literal that no other registration matches: it is usually middleware.
  */
 
 interface ExpressInstance {
@@ -39,6 +44,8 @@ interface Mount {
   readonly child: ExpressInstance;
   /** The mount path, `""` for `use(router)`; `undefined` when the path is not a literal the worker can read. */
   readonly prefix: string | undefined;
+  /** True when the `use(...)` call runs only under a condition. */
+  readonly conditional: boolean;
 }
 
 interface Registration {
@@ -51,6 +58,8 @@ interface Registration {
   readonly instance: ExpressInstance | undefined;
   /** True for the registrations `all(...)` makes (one per method of the verb set). */
   readonly viaAll: boolean;
+  /** True when the registering call runs only under a condition. */
+  readonly conditional: boolean;
 }
 
 /** A route object (`app.route(path)`) of an Express application or router. */
@@ -63,6 +72,10 @@ interface Claim {
   readonly registration: Registration;
   readonly path: string;
   readonly proven: boolean;
+  /** True when the registering call runs only under a condition: the claim competes with the others of its path, but it gets no Endpoint. */
+  readonly conditional?: true;
+  /** The earlier route of the same router and verb that matches this literal path too, when there is one. */
+  shadowedBy?: Claim;
   /** A GET registration counted in the group of its HEAD route: a GET route answers HEAD requests (Route `_handles_method`), so it competes with a HEAD registration of the path. It gets no Endpoint of its own. */
   readonly implicit?: true;
 }
@@ -71,7 +84,7 @@ export interface ExpressModel {
   readonly claims: ReadonlyMap<string, readonly Claim[]>;
   /** Every `<x>.<verb>(...)` call on an Express receiver (the generic route phase skips them). */
   readonly handledCalls: ReadonlySet<ts.CallExpression>;
-  /** Registrations on a router that is mounted, but under a prefix the worker cannot read: no Endpoint (any path would be a guess). */
+  /** Registrations on a router that is mounted, but under a prefix the worker cannot read or under a condition: no Endpoint (any path would be a guess). */
   readonly unreadableMounts: readonly Registration[];
 }
 
@@ -426,11 +439,12 @@ class ExpressAnalysis {
           pathArgument = node.arguments[0];
         }
         handledCalls.add(node);
+        const conditional = isConditionalSite(node);
         const routePaths = pathArgument === undefined ? undefined : this.readPaths(pathArgument);
         if (routePaths === undefined) return undefined;
         for (const routePath of routePaths) {
           if (!routePath.startsWith("/")) continue;
-          for (const method of methods) registrations.push({ entry, sourceFile, call: node, method, routePath, instance, viaAll: isAll });
+          for (const method of methods) registrations.push({ entry, sourceFile, call: node, method, routePath, instance, viaAll: isAll, conditional });
         }
         return undefined;
       });
@@ -448,7 +462,7 @@ class ExpressAnalysis {
       } else {
         paths = [];
         for (const mount of parents) {
-          if (mount.prefix === undefined) continue;
+          if (mount.prefix === undefined || mount.conditional) continue; // a mount under a condition is not proven
           for (const base of pathsOf(mount.parent, [...stack, instance])) {
             const joined = mount.prefix === "" || mount.prefix === "/" ? base : `${base.endsWith("/") ? base.slice(0, -1) : base}${mount.prefix}`;
             if (!paths.includes(joined) && paths.length < MAX_PATHS) paths.push(joined);
@@ -469,7 +483,7 @@ class ExpressAnalysis {
           unreadableMounts.push(registration);
           continue;
         }
-        claims.push({ registration, path: registration.routePath, proven: false });
+        claims.push({ registration, path: registration.routePath, proven: false, ...(registration.conditional ? { conditional: true as const } : {}) });
         continue;
       }
       const seen = new Set<string>();
@@ -477,26 +491,10 @@ class ExpressAnalysis {
         const path = joinExpressPaths(prefix, registration.routePath);
         if (seen.has(path)) continue;
         seen.add(path);
-        claims.push({ registration, path, proven: true });
+        claims.push({ registration, path, proven: true, ...(registration.conditional ? { conditional: true as const } : {}) });
       }
     }
-    // `all(...)` is often the middleware of a path (`route("/p").all(auth).get(list)`): it answers the methods that nothing else
-    // registers only when it ends the response, which the worker cannot know. It gets Endpoints only when it is the sole
-    // registration of its full path.
-    const callsAtPath = new Map<string, Set<ts.CallExpression>>();
-    for (const claim of claims) {
-      const calls = callsAtPath.get(claim.path);
-      if (calls === undefined) callsAtPath.set(claim.path, new Set([claim.registration.call]));
-      else calls.add(claim.registration.call);
-    }
-    const kept = claims.filter((claim) => {
-      if (!claim.registration.viaAll || (callsAtPath.get(claim.path)?.size ?? 0) <= 1) return true;
-      const { registration } = claim;
-      this.context.assembler.addWarning(
-        `Route not modeled: ${registration.entry.relativePath} 'all("${registration.routePath}", ...)' shares its path with other registrations (it may be middleware that passes the request on); no Endpoint created for it`,
-      );
-      return false;
-    });
+    const kept = withoutUnprovenAllClaims(claims, (message) => this.context.assembler.addWarning(message));
     const byRoute = new Map<string, Claim[]>();
     for (const claim of kept) {
       const key = `${claim.registration.method} ${claim.path}`;
@@ -504,6 +502,7 @@ class ExpressAnalysis {
       if (group === undefined) byRoute.set(key, [claim]);
       else group.push(claim);
     }
+    markShadowedClaims(kept);
     for (const [key, group] of byRoute) {
       if (!key.startsWith("HEAD ")) continue;
       const own = new Set(group.map((claim) => claim.registration.call));
@@ -535,8 +534,9 @@ class ExpressAnalysis {
         orphans.add(child); // mounted by a receiver the worker cannot follow: its prefix is not readable
         continue;
       }
-      if (paths === "unreadable") mounts.push({ parent, child, prefix: undefined });
-      else for (const prefix of paths === "none" ? [""] : paths) mounts.push({ parent, child, prefix });
+      const conditional = isConditionalSite(call);
+      if (paths === "unreadable") mounts.push({ parent, child, prefix: undefined, conditional });
+      else for (const prefix of paths === "none" ? [""] : paths) mounts.push({ parent, child, prefix, conditional });
     }
   }
 }

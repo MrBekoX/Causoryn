@@ -54,11 +54,48 @@ function isUniqueAnonymousMember(context: AnalysisContext, declaration: ts.Node)
   return counts.get(declaration.name.text) === 1;
 }
 
+/** The bare name of an object-literal member that is a function: a method, an accessor, or a property assigned a function or arrow expression; undefined for anything else. */
+function objectLiteralMemberName(node: ts.Node): string | undefined {
+  let member: ts.Node = node;
+  if ((ts.isFunctionExpression(node) || ts.isArrowFunction(node)) && ts.isPropertyAssignment(node.parent) && node.parent.initializer === node) member = node.parent;
+  if (!ts.isObjectLiteralExpression(member.parent)) return undefined;
+  if (!ts.isMethodDeclaration(member) && !ts.isGetAccessorDeclaration(member) && !ts.isSetAccessorDeclaration(member) && !(ts.isPropertyAssignment(member) && (ts.isFunctionExpression(member.initializer) || ts.isArrowFunction(member.initializer)))) return undefined;
+  const name = member.name;
+  return ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : undefined;
+}
+
+/**
+ * A member of an object literal is keyed by its bare name (the literal has no name of its own). Two members of one file that
+ * share the bare name (`users.init`, `orders.init`) would be one node that stands for both declarations, so a call to either
+ * would become a `verified` edge to the pair. Such a member gets no node and no `verified` edge.
+ */
+function isSharedObjectLiteralMember(context: AnalysisContext, declaration: ts.Node): boolean {
+  const name = objectLiteralMemberName(declaration);
+  if (name === undefined) return false;
+  const sourceFile = declaration.getSourceFile();
+  const perFile = lazySlot(context, "objectLiteralMembers", () => new Map<ts.SourceFile, Map<string, number>>());
+  let counts = perFile.get(sourceFile);
+  if (counts === undefined) {
+    const found = new Map<string, number>();
+    walkPreOrder<undefined>(sourceFile, undefined, (node) => {
+      if (ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node) || ts.isPropertyAssignment(node)) {
+        const own = objectLiteralMemberName(node);
+        if (own !== undefined) found.set(own, (found.get(own) ?? 0) + 1);
+      }
+      return undefined;
+    });
+    counts = found;
+    perFile.set(sourceFile, counts);
+  }
+  return (counts.get(name) ?? 0) > 1;
+}
+
 export { isModuleLevelDeclaration };
 
 /** True when `declaration` is a node of the graph: a module-level declaration, a planned local or namespace declaration (see `local-declarations.ts`), or the unique method of an anonymous class expression. */
 export function isModeledDeclaration(context: AnalysisContext, declaration: ts.Node): boolean {
-  return isModuleLevelDeclaration(declaration) || plannedDeclarationOf(context, declaration) !== undefined || isUniqueAnonymousMember(context, declaration);
+  if (isModuleLevelDeclaration(declaration)) return !isSharedObjectLiteralMember(context, declaration);
+  return plannedDeclarationOf(context, declaration) !== undefined || isUniqueAnonymousMember(context, declaration);
 }
 
 /** The name of the owner (class, interface or class expression) of a member: the planned name of a local owner, the name of a registered class expression, else its bounded declared name. */

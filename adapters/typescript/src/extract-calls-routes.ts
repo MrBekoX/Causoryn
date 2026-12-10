@@ -22,6 +22,7 @@ import { keepUnprovenRoute } from "./unproven-routes.js";
 import { plannedDeclarationOf } from "./local-declarations.js";
 import { builtExpressModel } from "./express-routes.js";
 import { testEdgeCaveat } from "./extract-tests.js";
+import { overriddenThisCall } from "./dispatch-overrides.js";
 import { calleeSymbolOf, isRebound, writtenSymbolsOf, type WriteSite } from "./reassigned-callees.js";
 import {
   externalQualifiedName,
@@ -387,13 +388,15 @@ function emitCallEdge(
   const rebinding = isNew ? undefined : reboundCallee(context, entry, call);
   // A call from a test that the run replaces (mocked module, spied function) or never executes (skipped, excluded by `.only`) is only a candidate.
   const caveat = registryHit !== undefined && caller.node.kind === "Test" ? testEdgeCaveat(context, caller, entry.relativePath, registryHit) : undefined;
-  const callResolution = rebinding === undefined && caveat === undefined ? "verified" : "heuristic";
+  // A `this.m()` call reaches the override when a subclass of the enclosing class declares `m`: the visible target is only one candidate.
+  const dispatch = registryHit === undefined || isNew ? undefined : overriddenThisCall(context, entry, call, registryHit);
+  const callResolution = rebinding === undefined && caveat === undefined && dispatch === undefined ? "verified" : "heuristic";
   const ambiguityOf = (target: NodeRecord): { readonly candidates: readonly string[]; readonly reason: string } | undefined =>
     rebinding !== undefined
       ? { candidates: [...new Set([target.node.qualifiedName, ...rebinding.candidates])], reason: rebinding.reason }
-      : caveat === undefined
-        ? undefined
-        : { candidates: [target.node.qualifiedName], reason: caveat };
+      : caveat !== undefined
+        ? { candidates: [target.node.qualifiedName], reason: caveat }
+        : dispatch;
   if (registryHit !== undefined) {
     const ambiguity = ambiguityOf(registryHit);
     assembler.addEdge({
@@ -411,7 +414,9 @@ function emitCallEdge(
           ? `CALLS: call expression in ${caller.node.qualifiedName} was resolved by the TypeChecker to symbol ${registryHit.node.qualifiedName} (verified).`
           : rebinding !== undefined
             ? `CALLS: call expression in ${caller.node.qualifiedName} goes through a binding that is assigned again; the TypeChecker resolved it to ${registryHit.node.qualifiedName} by its declared type only (heuristic).`
-            : `CALLS: call expression in ${caller.node.qualifiedName} was resolved to ${registryHit.node.qualifiedName}, but the test does not run that code as written (heuristic).`,
+            : caveat === undefined
+              ? `CALLS: this-call in ${caller.node.qualifiedName} was resolved to ${registryHit.node.qualifiedName}, but a subclass of the enclosing class overrides the member, so the run-time target can differ (heuristic).`
+              : `CALLS: call expression in ${caller.node.qualifiedName} was resolved to ${registryHit.node.qualifiedName}, but the test does not run that code as written (heuristic).`,
       ),
     });
     if (caller.node.kind === "Test" && registryHit.node.kind !== "Test") {

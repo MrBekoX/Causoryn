@@ -15,6 +15,7 @@ import {
   toPosix,
 } from "./analyzer-primitives.js";
 import { emitExpressRoutes } from "./express-route-edges.js";
+import { nextBasePathOf } from "./next-config.js";
 import { collectModuleSpecifiers } from "./extract-imports.js";
 import { resolveSymbolRecord } from "./symbol-resolution.js";
 
@@ -348,9 +349,20 @@ export function collectNextAppRouterRoutes(
     );
     return;
   }
+  // The base path of the project prefixes every route; a configuration the worker cannot read leaves the path unknown.
+  const basePath = nextBasePathOf(context);
+  if (basePath.kind === "unreadable") {
+    const warned = lazySlot(context, "nextBasePathWarned", () => new Set<string>());
+    if (!warned.has(basePath.reason)) {
+      warned.add(basePath.reason);
+      context.assembler.addWarning(`Next.js route not modeled: the base path of the application is not known (${basePath.reason}); no Endpoint created for its App Router files`);
+    }
+    return;
+  }
+  const prefixed: NextConvention = basePath.prefix === "" ? convention : { ...convention, routePath: convention.routePath === "/" ? basePath.prefix : `${basePath.prefix}${convention.routePath}` };
   if (convention.kind === "route") {
-    collectNextRouteHandlers(context, entry, sourceFile, convention);
+    collectNextRouteHandlers(context, entry, sourceFile, prefixed);
   } else {
-    collectNextPageHandler(context, entry, sourceFile, convention);
+    collectNextPageHandler(context, entry, sourceFile, prefixed);
   }
 }

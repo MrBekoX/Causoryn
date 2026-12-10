@@ -11,7 +11,7 @@
       "HERIT src/a.ts:5 Derived EXTENDS Base -> src/a.ts:Base@1 baseTypes=[Base]"
     ]
   },
-  "model": "positive",
+  "model": "outside",
   "check": {
     "kind": "calls",
     "sites": [

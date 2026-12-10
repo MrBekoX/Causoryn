@@ -11,7 +11,7 @@
       "CALL src/a.ts:4 orders.init -> src/a.ts:orders.init@2  [sig:src/a.ts:orders.init@2] scope=fn"
     ]
   },
-  "model": "positive",
+  "model": "outside",
   "check": {
     "kind": "calls",
     "sites": [

@@ -539,15 +539,15 @@ describe("cyclomatic complexity (a node with several bodies)", { timeout: 120_00
     expect(table["Method src/several.ts::Local.run"]).toBeUndefined();
   });
 
-  it("takes the max for same-named methods of different object literals in one scope", () => {
-    // Object-literal methods are named without an owner, so `walk` is one node for both literals:
-    // left.walk 1 + 2 = 3, right.walk 1 + 1 = 2; the node is 3, not 1 + 3 = 4.
-    expect(table["Method src/several.ts::walk"]).toBe(3);
+  it("creates no node for same-named methods of different object literals in one file", () => {
+    // Object-literal methods are named without an owner, so two literals sharing `walk` would merge into one node
+    // that stands for two declarations. A name that is not unique in the file is not modelled at all.
+    expect(table["Method src/several.ts::walk"]).toBeUndefined();
   });
 
-  it("adds up same-named methods inside one object literal (a redefinition)", () => {
-    // `step` twice in one literal: 1 + 1 + 1 = 3.
-    expect(table["Method src/several.js::step"]).toBe(3);
+  it("creates no node for a name an object literal declares more than once", () => {
+    // `step` twice in one literal is a redefinition; the name is not unique, so it is not modelled.
+    expect(table["Method src/several.js::step"]).toBeUndefined();
   });
 
   it("takes the max for same-titled tests, in one describe block and across describe blocks", () => {

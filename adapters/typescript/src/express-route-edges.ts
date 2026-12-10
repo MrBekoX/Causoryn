@@ -11,6 +11,8 @@ import { keepUnprovenRoute } from "./unproven-routes.js";
 
 const HEURISTIC_REASON_UNMOUNTED =
   "The router is not mounted through readable `use(prefix, router)` calls up to an Express application in the analysis set (it may be mounted elsewhere, under a prefix, or never); the path is the path of the registration.";
+const HEURISTIC_REASON_SHADOWED =
+  "An earlier route of the same router and verb has a path pattern that also matches this path; Express runs the first route that matches, so this handler runs only when the earlier one calls next().";
 const HEURISTIC_REASON_DUPLICATE =
   "The same verb and path is registered more than once; the first handler that answers wins and the later ones run only when it calls next().";
 
@@ -45,7 +47,7 @@ export function emitExpressRoutes(context: AnalysisContext, entry: SourceEntry, 
     const last = registration.call.arguments[registration.call.arguments.length - 1];
     const kept = keepUnprovenRoute(context, entry, sourceFile, registration.call, registration.method, registration.routePath, last === undefined ? undefined : unwrap(last));
     assembler.addWarning(
-      `Route not modeled: ${entry.relativePath} '${registration.method} ${registration.routePath}' is on a router that is mounted under a prefix the worker cannot read (no Endpoint created${kept ? "; kept as an unproven registration site on the File node" : ""})`,
+      `Route not modeled: ${entry.relativePath} '${registration.method} ${registration.routePath}' is on a router that is mounted under a prefix the worker cannot read, or only under a condition (no Endpoint created${kept ? "; kept as an unproven registration site on the File node" : ""})`,
     );
   }
   for (const group of model.claims.values()) {
@@ -53,6 +55,15 @@ export function emitExpressRoutes(context: AnalysisContext, entry: SourceEntry, 
       const { registration } = claim;
       if (registration.entry !== entry || claim.implicit === true) continue;
       const call = registration.call;
+      if (claim.conditional === true) {
+        // The call runs only under a condition (`if`, `?:`, `&&`, `switch`, `catch`, or after an early `return`): the request does not decide that the route is registered, so no Endpoint.
+        const last = call.arguments[call.arguments.length - 1];
+        const kept = keepUnprovenRoute(context, entry, sourceFile, call, registration.method, claim.path, last === undefined ? undefined : unwrap(last));
+        assembler.addWarning(
+          `Route not modeled: ${entry.relativePath} '${registration.method} ${claim.path}' is registered under a condition (no Endpoint created${kept ? "; kept as an unproven registration site on the File node" : ""})`,
+        );
+        continue;
+      }
       const endpoint = assembler.ensureNode({
         kind: "Endpoint",
         qualifiedName: `${registration.method} ${claim.path}`,
@@ -70,7 +81,8 @@ export function emitExpressRoutes(context: AnalysisContext, entry: SourceEntry, 
       }
       const target = handler.record;
       const duplicate = group.length > 1;
-      const proven = claim.proven && !duplicate;
+      const shadowedBy = claim.shadowedBy;
+      const proven = claim.proven && !duplicate && shadowedBy === undefined;
       const evidence: SnapshotEvidenceInput = evidenceFor(
         entry,
         sourceFile,
@@ -87,13 +99,17 @@ export function emitExpressRoutes(context: AnalysisContext, entry: SourceEntry, 
           if ("record" in otherHandler) candidates.add(otherHandler.record.node.qualifiedName);
         }
       }
+      if (shadowedBy !== undefined) {
+        const otherHandler = handlerOf(context, shadowedBy.registration.entry, shadowedBy.registration.call);
+        if ("record" in otherHandler) candidates.add(otherHandler.record.node.qualifiedName);
+      }
       const edge = assembler.addEdge({
         kind: "ROUTES_TO",
         from: endpoint,
         to: target,
         resolution: proven ? "verified" : "heuristic",
         evidence,
-        ...(proven ? {} : { ambiguity: { candidates: [...candidates], reason: duplicate ? HEURISTIC_REASON_DUPLICATE : HEURISTIC_REASON_UNMOUNTED } }),
+        ...(proven ? {} : { ambiguity: { candidates: [...candidates], reason: duplicate ? HEURISTIC_REASON_DUPLICATE : shadowedBy !== undefined ? HEURISTIC_REASON_SHADOWED : HEURISTIC_REASON_UNMOUNTED } }),
       });
       context.framework.edges.push(edge);
     }

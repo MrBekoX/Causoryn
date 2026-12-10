@@ -11,7 +11,7 @@
       "HERIT src/a.ts:5 Impl EXTENDS Job -> src/a.ts:Job@1 baseTypes=[Job]"
     ]
   },
-  "model": "positive",
+  "model": "outside",
   "check": {
     "kind": "calls",
     "sites": [

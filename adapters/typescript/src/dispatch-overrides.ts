@@ -1,0 +1,154 @@
+import ts from "typescript";
+
+import { lazySlot, type AnalysisContext, type NodeRecord, type SourceEntry } from "./analyzer-graph.js";
+import { walkPreOrder } from "./analyzer-primitives.js";
+import { resolveSymbolRecord } from "./symbol-resolution.js";
+
+/**
+ * Methods dispatched at run time. A call `this.m()` runs the `m` of the receiver's own class (ECMA-262 13.3.2 property access
+ * on the `this` value, then [[Get]] along the prototype chain), so when a class that extends the enclosing class declares its
+ * own `m`, the call can reach that override. The TypeChecker binds the call to the declaration that is visible from the
+ * enclosing class, which is only one of the candidates. A private name (`this.#m`) is bound lexically and `super.m` names the
+ * parent's method, so neither is dispatched.
+ */
+
+const MAX_OVERRIDE_CANDIDATES = 16;
+
+export const OVERRIDE_REASON =
+  "The call goes through `this`; a class of the analysis set that extends the enclosing class declares a member of the same name, so the call can reach the override at run time (the type checker binds it to the declaration visible from the enclosing class).";
+
+/** The descendants of every class-like declaration of the analysis set, keyed by the class symbol, collected once per analysis. */
+interface SubclassIndex {
+  readonly descendants: ReadonlyMap<ts.Symbol, readonly ts.ClassLikeDeclaration[]>;
+}
+
+function flattenBaseTypes(type: ts.Type): readonly ts.Type[] {
+  return type.isIntersection() || type.isUnion() ? type.types.flatMap(flattenBaseTypes) : [type];
+}
+
+/** The class symbols a class extends, transitively, by the checker's base types (a mixin result and a generic base included). */
+function ancestorSymbolsOf(checker: ts.TypeChecker, type: ts.Type): readonly ts.Symbol[] {
+  const found = new Set<ts.Symbol>();
+  const pending: ts.Type[] = [type];
+  const seen = new Set<ts.Type>();
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    if (seen.has(current) || seen.size > 256) continue;
+    seen.add(current);
+    const target = (current as ts.TypeReference).target ?? current;
+    if (!target.isClass()) continue;
+    for (const base of checker.getBaseTypes(target as ts.InterfaceType)) {
+      for (const part of flattenBaseTypes(base)) {
+        const symbol = part.getSymbol();
+        if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Class) !== 0) found.add(symbol);
+        pending.push(part);
+      }
+    }
+  }
+  return [...found];
+}
+
+function buildSubclassIndex(context: AnalysisContext): SubclassIndex {
+  const descendants = new Map<ts.Symbol, ts.ClassLikeDeclaration[]>();
+  for (const entry of context.entryByRelativePath.values()) {
+    const sourceFile = entry.sourceFile;
+    if (sourceFile === undefined) continue;
+    try {
+      walkPreOrder<undefined>(sourceFile, undefined, (node) => {
+        if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+          if (node.heritageClauses?.some((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword) === true) {
+            const type = context.checker.getTypeAtLocation(node);
+            for (const ancestor of ancestorSymbolsOf(context.checker, type)) {
+              const list = descendants.get(ancestor);
+              if (list === undefined) descendants.set(ancestor, [node]);
+              else list.push(node);
+            }
+          }
+        }
+        return undefined;
+      });
+    } catch {
+      // a file the walk cannot finish keeps the classes found so far
+    }
+  }
+  return { descendants };
+}
+
+/** The class a `this` expression at `node` stands for, or undefined when `this` is not the instance (or class) of a class member. */
+function enclosingClassOfThis(node: ts.Node): { readonly owner: ts.ClassLikeDeclaration; readonly isStatic: boolean } | undefined {
+  for (let current: ts.Node | undefined = node.parent; current !== undefined; current = current.parent) {
+    if (ts.isArrowFunction(current)) continue;
+    if (ts.isFunctionDeclaration(current) || ts.isFunctionExpression(current) || ts.isSourceFile(current) || ts.isModuleDeclaration(current)) return undefined;
+    if (ts.isObjectLiteralExpression(current)) return undefined;
+    if (ts.isClassStaticBlockDeclaration(current)) {
+      return ts.isClassLike(current.parent) ? { owner: current.parent, isStatic: true } : undefined;
+    }
+    if (ts.isPropertyDeclaration(current) || ts.isMethodDeclaration(current) || ts.isGetAccessorDeclaration(current) || ts.isSetAccessorDeclaration(current) || ts.isConstructorDeclaration(current)) {
+      if (!ts.isClassLike(current.parent)) return undefined;
+      const isStatic = ts.canHaveModifiers(current) && (ts.getModifiers(current)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
+      return { owner: current.parent, isStatic };
+    }
+  }
+  return undefined;
+}
+
+function memberNameOf(member: ts.ClassElement): string | undefined {
+  const name = member.name;
+  if (name === undefined) return undefined;
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)) return name.text;
+  return undefined;
+}
+
+function isStaticMember(member: ts.ClassElement): boolean {
+  return ts.canHaveModifiers(member) && (ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
+}
+
+/** The member name a `this.m` / `this["m"]` callee asks for; undefined for a private name or a computed key. */
+function calleeMemberName(callee: ts.Expression): string | undefined {
+  let expression = callee;
+  while (ts.isParenthesizedExpression(expression) || ts.isNonNullExpression(expression)) expression = expression.expression;
+  if (ts.isPropertyAccessExpression(expression) && expression.expression.kind === ts.SyntaxKind.ThisKeyword) {
+    return ts.isIdentifier(expression.name) ? expression.name.text : undefined;
+  }
+  if (ts.isElementAccessExpression(expression) && expression.expression.kind === ts.SyntaxKind.ThisKeyword && ts.isStringLiteralLike(expression.argumentExpression)) {
+    return expression.argumentExpression.text;
+  }
+  return undefined;
+}
+
+/**
+ * When `call` is `this.m(...)` in a member of class `E` and a class that extends `E` declares `m` itself, the call can reach
+ * that override: the candidates are the visible target and every override. Undefined when no override exists.
+ */
+export function overriddenThisCall(
+  context: AnalysisContext,
+  entry: SourceEntry,
+  call: ts.CallExpression,
+  target: NodeRecord,
+): { readonly candidates: readonly string[]; readonly reason: string } | undefined {
+  const name = calleeMemberName(call.expression);
+  if (name === undefined) return undefined;
+  const site = enclosingClassOfThis(call);
+  if (site === undefined) return undefined;
+  const ownerType = context.checker.getTypeAtLocation(site.owner);
+  const ownerSymbol = ownerType.getSymbol();
+  if (ownerSymbol === undefined) return undefined;
+  const index = lazySlot(context, "subclassIndex", () => buildSubclassIndex(context));
+  const subclasses = index.descendants.get(ownerSymbol);
+  if (subclasses === undefined) return undefined;
+  const overrides = new Set<string>();
+  let overridden = false;
+  for (const subclass of subclasses) {
+    for (const member of subclass.members) {
+      if (memberNameOf(member) !== name || isStaticMember(member) !== site.isStatic) continue;
+      if (!ts.isMethodDeclaration(member) && !ts.isPropertyDeclaration(member) && !ts.isGetAccessorDeclaration(member)) continue;
+      overridden = true;
+      const symbol = context.checker.getSymbolAtLocation(member.name);
+      const record = resolveSymbolRecord(context, entry, symbol, member);
+      if (record !== undefined) overrides.add(record.node.qualifiedName);
+    }
+  }
+  if (!overridden) return undefined;
+  // Sorted, so that the order of the source files does not show in the output.
+  const sorted = [...overrides].filter((candidate) => candidate !== target.node.qualifiedName).sort().slice(0, MAX_OVERRIDE_CANDIDATES);
+  return { candidates: [target.node.qualifiedName, ...sorted], reason: OVERRIDE_REASON };
+}
