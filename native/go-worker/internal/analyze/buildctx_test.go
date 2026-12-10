@@ -54,7 +54,7 @@ func TestSkippedByPackagePattern(t *testing.T) {
 		"pkg/testdatax/a_test.go":  false,
 	}
 	for name, want := range cases {
-		if got := skippedByPackagePattern(name); got != want {
+		if got := skippedByPackagePattern(name, nil); got != want {
 			t.Errorf("skippedByPackagePattern(%q) = %v, want %v", name, got, want)
 		}
 	}

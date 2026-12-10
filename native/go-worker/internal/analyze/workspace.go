@@ -267,7 +267,7 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 			continue
 		}
 		ctx.f = parsed
-		ctx.outsidePattern = skippedByPackagePattern(sf.RelativePath)
+		ctx.outsidePattern = skippedByPackagePattern(sf.RelativePath, modRoots)
 		ctx.pkgName = parsed.Name.Name
 		ctx.pkgNameText = boundName(ctx.pkgName)
 		ctx.pkgKey = pkgKey{dir: ctx.dir, name: ctx.pkgName}

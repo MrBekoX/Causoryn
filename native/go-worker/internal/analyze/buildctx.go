@@ -134,9 +134,10 @@ func gateReason(relativePath, content string, importsC bool) string {
 }
 
 // skippedByPackagePattern — the file lies in a directory that the `./...`
-// pattern never enters: `testdata`, a name starting with `_` or `.`, or
-// `vendor` (go help packages; cmd/go/internal/search).
-func skippedByPackagePattern(relativePath string) bool {
+// pattern never enters: `testdata`, a name starting with `_` or `.`, `vendor`
+// (go help packages; cmd/go/internal/search), or a directory that an `ignore`
+// directive of the governing go.mod excludes (cmd/go/internal/modload/search.go).
+func skippedByPackagePattern(relativePath string, modRoots []goModRoot) bool {
 	dir := path.Dir(strings.ReplaceAll(relativePath, "\\", "/"))
 	if dir == "." || dir == "" {
 		return false
@@ -146,5 +147,45 @@ func skippedByPackagePattern(relativePath string) bool {
 			return true
 		}
 	}
+	if root := governingRoot(modRoots, dir); root != nil && len(root.ignores) > 0 {
+		rel := dir
+		if root.rootDir != "." {
+			rel = strings.TrimPrefix(dir, root.rootDir)
+		}
+		return shouldIgnoreDir(root.ignores, rel)
+	}
 	return false
+}
+
+// shouldIgnoreDir — cmd/go/internal/search `IgnorePatterns.ShouldIgnore`: rel is the
+// directory relative to the module root. A pattern `./x` ignores the directory x at the
+// module root and everything below it; a pattern `x` ignores any directory named x (a
+// slash-separated sequence of elements) at any depth. Wildcards are not supported.
+func shouldIgnoreDir(patterns []string, rel string) bool {
+	if rel == "" || rel == "." || rel == "/" {
+		return false
+	}
+	rel = normalizeIgnorePath(rel)
+	for _, pattern := range patterns {
+		body, isRelative := strings.CutPrefix(pattern, "./")
+		body = normalizeIgnorePath(body)
+		if isRelative && strings.HasPrefix(rel, body) {
+			return true
+		}
+		if !isRelative && strings.Contains(rel, body) {
+			return true
+		}
+	}
+	return false
+}
+
+// normalizeIgnorePath adds a slash to the front and the end of the path.
+func normalizeIgnorePath(p string) string {
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	if !strings.HasSuffix(p, "/") {
+		p += "/"
+	}
+	return p
 }

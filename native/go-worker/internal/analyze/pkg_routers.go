@@ -19,6 +19,9 @@
 //     function that no `Mount`/`Handle`/`Handler`/`StripPrefix` call takes: any other
 //     use (an argument of `Mount`, an alias, a store) may mount it under a prefix that
 //     is not read, so its registrations are not placed.
+//     An exported name is also classified by its `pkg.Name` uses in every analysed file
+//     (xuseOf); a router of any framework that flows into `http.StripPrefix`, and a chi or
+//     gorilla root that an untraceable Mount may place (route_mounts.go), is not placed either.
 //
 // Everything else is not proven: the registration is an ordinary call.
 package analyze
@@ -40,6 +43,7 @@ type pkgRouterVar struct {
 type pkgUse struct {
 	assigned bool // rebound: assigned, incremented, ranged into or address-taken
 	escaped  bool // used other than as a selector receiver or a server argument
+	stripped bool // the result of a function whose call is an argument of http.StripPrefix
 }
 
 type pkgRouterIndex struct {
@@ -50,6 +54,15 @@ type pkgRouterIndex struct {
 	assignedSel map[string]bool
 	selScanned  bool
 	allFiles    []*fileCtx
+	// xuses — how the files of every package use `pkg.Name` of an exported package
+	// router variable, keyed by name and the directory of the declaring package.
+	xuses    map[xuseKey]pkgUse
+	xScanned bool
+}
+
+type xuseKey struct {
+	dir  string
+	name string
 }
 
 // buildPkgRouters — the package-level `var name = expr` declarations of every package.
@@ -116,11 +129,24 @@ func (a *analysisContext) pkgRouter(from *fileCtx, name string) *routerInfo {
 			copied := *info
 			copied.gate = firstGate(copied.gate, d.file)
 			use := idx.useOf(a, d.file.pkgKey, name)
+			if isExported(name) {
+				x := idx.xuseOf(a, d.file.pkgKey.dir, name)
+				use.escaped = use.escaped || x.escaped
+				use.stripped = use.stripped || x.stripped
+			}
+			mi := a.mounts
+			chiLike := copied.fw == fwChi || copied.fw == fwGorilla
 			switch {
 			case use.assigned || (isExported(name) && idx.selectorAssigned(name)):
 				// rebound: the value of the initialiser is not what a registration sees
-			case use.escaped && (copied.fw == fwChi || copied.fw == fwGorilla):
+			case use.stripped || mi.strippedPkgVar(d.file.pkgKey, name):
+				copied.known, copied.why = false, whyStripped
+				d.info = &copied
+			case use.escaped && chiLike:
 				copied.known = false
+				d.info = &copied
+			case chiLike && copied.root && copied.known && mi.untraced && !mi.servedPkgVar(d.file.pkgKey, name):
+				copied.known, copied.why = false, whyUntraced
 				d.info = &copied
 			default:
 				d.info = &copied
@@ -151,6 +177,55 @@ func (idx *pkgRouterIndex) useOf(a *analysisContext, pk pkgKey, name string) pkg
 		idx.uses[pk] = uses
 	}
 	return uses[name]
+}
+
+// xuseOf — how the files of other packages use the exported variable `pkg.name` of the
+// package in directory dir (computed once for the whole analysed set).
+func (idx *pkgRouterIndex) xuseOf(a *analysisContext, dir, name string) pkgUse {
+	if !idx.xScanned {
+		idx.xScanned = true
+		idx.xuses = map[xuseKey]pkgUse{}
+		exported := map[string]bool{}
+		for _, byName := range idx.decls {
+			for n := range byName {
+				if isExported(n) {
+					exported[n] = true
+				}
+			}
+		}
+		if len(exported) > 0 {
+			for _, f := range idx.allFiles {
+				if f.f == nil || f.noScopes {
+					continue
+				}
+				var stack []ast.Node
+				ast.Inspect(f.f, func(n ast.Node) bool {
+					if n == nil {
+						stack = stack[:len(stack)-1]
+						return true
+					}
+					if sel, ok := n.(*ast.SelectorExpr); ok && exported[sel.Sel.Name] && len(stack) > 0 {
+						if id, isIdent := sel.X.(*ast.Ident); isIdent && f.isImportName(id) {
+							spec := f.imports[id.Name]
+							key := xuseKey{name: sel.Sel.Name}
+							if spec.modMatched {
+								key.dir = spec.modDir
+							}
+							idx.xuses[key] = classifyUse(a, idx.xuses[key], sel, stack)
+						}
+					}
+					stack = append(stack, n)
+					return true
+				})
+			}
+		}
+	}
+	known, any := idx.xuses[xuseKey{dir: dir, name: name}], idx.xuses[xuseKey{name: name}]
+	return pkgUse{
+		assigned: known.assigned || any.assigned,
+		escaped:  known.escaped || any.escaped,
+		stripped: known.stripped || any.stripped,
+	}
 }
 
 // selectorAssigned — whether `x.name` is assigned or address-taken anywhere in the analysed set.
@@ -225,31 +300,40 @@ func scanPkgUses(a *analysisContext, f *fileCtx, names map[string][]*pkgRouterVa
 
 // noteUse classifies one reference to a package variable by its parent node.
 func noteUse(a *analysisContext, uses map[string]pkgUse, id *ast.Ident, stack []ast.Node) {
-	use := uses[id.Name]
+	uses[id.Name] = classifyUse(a, uses[id.Name], id, stack)
+}
+
+// classifyUse — the use after one more reference `id` (an identifier, or the
+// `pkg.Name` selector of another package) whose ancestors are stack.
+func classifyUse(a *analysisContext, use pkgUse, id ast.Expr, stack []ast.Node) pkgUse {
 	switch p := stack[len(stack)-1].(type) {
 	case *ast.ReturnStmt:
 		// The result of a function that is mounted elsewhere is mounted too.
-		if name := enclosingFunc(stack); name == "" || a.mountedNames[name] {
+		name := enclosingFunc(stack)
+		if name == "" || a.mountedNames[name] {
 			use.escaped = true
+		}
+		if name != "" && a.mounts.strippedNames[name] {
+			use.stripped = true
 		}
 	case *ast.SelectorExpr:
 		if p.Sel == id {
-			return // a field or method of another value
+			return use // a field or method of another value
 		}
 	case *ast.ValueSpec:
 		for _, name := range p.Names {
-			if name == id {
-				return // the declaration itself
+			if ast.Expr(name) == id {
+				return use // the declaration itself
 			}
 		}
 		use.escaped = true
 	case *ast.CallExpr:
-		if p.Fun != ast.Expr(id) && !serverCall(p) {
+		if p.Fun != id && !serverCall(p) {
 			use.escaped = true
 		}
 	case *ast.AssignStmt:
 		for _, lhs := range p.Lhs {
-			if lhs == ast.Expr(id) {
+			if lhs == id {
 				use.assigned = p.Tok != token.DEFINE || use.assigned
 			}
 		}
@@ -262,7 +346,7 @@ func noteUse(a *analysisContext, uses map[string]pkgUse, id *ast.Ident, stack []
 	case *ast.IncDecStmt:
 		use.assigned = true
 	case *ast.RangeStmt:
-		if p.Tok == token.ASSIGN && (p.Key == ast.Expr(id) || p.Value == ast.Expr(id)) {
+		if p.Tok == token.ASSIGN && (p.Key == id || p.Value == id) {
 			use.assigned = true
 		}
 		use.escaped = true
@@ -271,7 +355,7 @@ func noteUse(a *analysisContext, uses map[string]pkgUse, id *ast.Ident, stack []
 	default:
 		use.escaped = true
 	}
-	uses[id.Name] = use
+	return use
 }
 
 // serverCall — the call is `ListenAndServe(...)`, `http.Serve(...)` or the like.

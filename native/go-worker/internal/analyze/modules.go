@@ -48,7 +48,8 @@ type goModRoot struct {
 	modulePath string
 	rootDir    string
 	replaces   []replaceDirective
-	goMinor    int // minor version of the `go` line (1.N); 0 when absent
+	ignores    []string // the paths of the `ignore` directives (Go 1.25+), as written
+	goMinor    int      // minor version of the `go` line (1.N); 0 when absent
 }
 
 // replaceDirective — one `replace old [version] => new [version]` of a go.mod.
@@ -144,6 +145,7 @@ func parseModuleFiles(moduleFiles []ModuleFile) []goModRoot {
 			modulePath: modPath,
 			rootDir:    pkgDirOf(mf.RelativePath),
 			replaces:   parseGoModReplaces(mf.Content),
+			ignores:    parseGoModIgnores(mf.Content),
 			goMinor:    parseGoModGoMinor(mf.Content),
 		})
 	}
@@ -293,6 +295,80 @@ func parseGoModReplaces(content string) []replaceDirective {
 		oldPath, newPath := unquoteField(oldFields[0]), unquoteField(newFields[0])
 		local := strings.HasPrefix(newPath, "./") || strings.HasPrefix(newPath, "../") || strings.HasPrefix(newPath, "/") || newPath == "." || newPath == ".."
 		out = append(out, replaceDirective{oldPath: oldPath, newPath: newPath, local: local})
+	}
+	return out
+}
+
+// parseGoModIgnores reads the `ignore` directives of a go.mod (Go 1.25+): a single
+// line `ignore ./legacy`, or a parenthesised block with one path per line. A path may
+// be quoted. The paths are returned as written.
+func parseGoModIgnores(content string) []string {
+	var out []string
+	inBlock := false
+	for _, rawLine := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(stripLineCommentOutsideQuotes(rawLine))
+		if line == "" {
+			continue
+		}
+		switch {
+		case inBlock && line == ")":
+			inBlock = false
+			continue
+		case inBlock:
+		case strings.HasPrefix(line, "ignore") && strings.HasPrefix(strings.TrimSpace(line[len("ignore"):]), "(") && (len(line) == len("ignore") || line[len("ignore")] == ' ' || line[len("ignore")] == '\t' || line[len("ignore")] == '('):
+			inBlock = true
+			if rest := strings.TrimSpace(strings.TrimSpace(line[len("ignore"):])[1:]); rest != "" && rest != ")" {
+				line = rest // `ignore ( ./a`: a path on the opening line is not valid go.mod; read it anyway
+			} else {
+				if rest == ")" {
+					inBlock = false
+				}
+				continue
+			}
+		case strings.HasPrefix(line, "ignore") && len(line) > len("ignore") && (line[len("ignore")] == ' ' || line[len("ignore")] == '\t'):
+			line = strings.TrimSpace(line[len("ignore"):])
+		default:
+			continue
+		}
+		for _, field := range splitModFields(line) {
+			out = append(out, unquoteField(field))
+		}
+	}
+	return out
+}
+
+// splitModFields splits a go.mod line at white space outside quotes (a quoted path may
+// hold a space).
+func splitModFields(line string) []string {
+	var out []string
+	start, quote := -1, byte(0)
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		switch {
+		case quote != 0:
+			if ch == '\\' && quote == '"' {
+				i++
+			} else if ch == quote {
+				quote = 0
+			}
+		case ch == '"' || ch == '`':
+			quote = ch
+			if start < 0 {
+				start = i
+			}
+		case ch == ' ' || ch == '\t':
+			if start >= 0 {
+				out = append(out, line[start:i])
+				start = -1
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	if start >= 0 {
+		out = append(out, line[start:])
 	}
 	return out
 }

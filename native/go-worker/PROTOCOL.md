@@ -276,6 +276,16 @@ file and the result becomes `partial`.
   that minor version is always true (the toolchain is at least the `go` line) and is dropped from
   the set; below 1.21, above the line, or negated (`!go1.N`) it stays a term. Tests do not use
   gate sets: a test in a gated file stays a Function node (Test / TESTS below).
+- **Never-built files.** `go/build` `matchFile` never compiles a file whose base name starts with
+  `_` or `.` (in any configuration), so no gate term can describe it: the target of a fact from
+  such a file may be as ungated as the file itself. Every fact (`CALLS`, `IMPORTS`, `INHERITS`,
+  `ROUTES_TO`, ...; not the structural `CONTAINS`) whose **source** file is a never-built file is
+  at most `heuristic`, with the ambiguity reason `the source file '<path>' is never compiled`
+  (`neverBuiltFile`, `capNeverBuilt` in `graph_builder.go`, applied where every edge is
+  admitted). Only the file name counts: a directory that starts with `_` or `.` (or is `testdata`
+  or `vendor`) is not covered by this rule (see Test / TESTS: its tests are candidates; its
+  non-test calls keep their resolution). A function declared only in a never-built file is still a
+  node, and a call to it from a built file is resolved as for any other declaration.
 
 ### Resolution rules — honesty table
 
@@ -365,7 +375,8 @@ the resolution labels stay honest because there is no `go/types`.
 **Test / TESTS.** A function is a Test node when `go test ./...` would run it as a unit test
 (`cmd/go` `isTest` + `isTestFunc`): it lives in a `_test.go` file whose name does not start with
 `_` or `.`, that is not gated (see Package identity) and whose directory the `./...` pattern
-enters (no `testdata`, `vendor` or `_`/`.`-prefixed element in the path); it has no receiver, no type parameters and no results; its name is `Test` or `Fuzz`
+enters (no `testdata`, `vendor` or `_`/`.`-prefixed element in the path, and no directory that an
+`ignore` directive of the governing go.mod excludes, below); it has no receiver, no type parameters and no results; its name is `Test` or `Fuzz`
 followed by nothing or by a rune that is not a lowercase letter (`Test`, `Test_x`, `TestÄ` yes;
 `Testfoo`, `Testé` no); and its single parameter (at most one name) is `*testing.T` (Test) or
 `*testing.F` (Fuzz), where `testing` is the local name the file binds to the import path
@@ -379,6 +390,19 @@ declaration `span`, `File CONTAINS Test` is `verified`, and every call in the te
 Method (not another Test, not UnknownExternal) a `TESTS` edge Test → target is also emitted with the
 resolution and ambiguity of the CALLS edge (`verified` for rows 1 and 4, `heuristic` for the
 unique-method-name rule, ...) and the call expression as `ast-span` evidence.
+
+**go.mod `ignore` (Go 1.25+).** The `ignore` directives of a go.mod (single-line `ignore ./legacy`
+and the block form, quoted paths allowed; `parseGoModIgnores` in `modules.go`) are read for
+the files the module governs (the deepest go.mod that contains the file; a nested module has its
+own). A directory is skipped by `./...` under the rule of `cmd/go/internal/search`
+`IgnorePatterns.ShouldIgnore` (read together with `modload/search.go`): the directory path
+relative to the module root is wrapped in slashes (`/legacy/sub/`); a pattern `./x` ignores the
+directory `x` at the module root and everything below it (a prefix test on the wrapped path); a
+pattern `x` ignores any directory path that contains the wrapped pattern (`/x/`), at any depth,
+element by element (`leg` does not match `legacy`); wildcards are not supported; the module root
+itself is never ignored. A test in an ignored directory is a `goTestCandidate` Function node like
+one in `testdata`: no Test node and no `TESTS` edge. Its `CALLS` edges are unchanged (the call is
+real when the package is built by naming it, which `go build ./legacy` does).
 
 **IMPORTS.** One edge per import spec, from the importing File (test files included), in the
 following order of decisions (blank and dot imports are imports; `import "C"` is the cgo
@@ -452,7 +476,8 @@ receiver that is not proven (an HTTP client, a path-keyed store, an in-house obj
 `echo/v4`, `chi/v5` import paths bind `echo`, `chi`), or `http.HandleFunc`/`http.Handle` and
 `http.DefaultServeMux` (the default mux); chi `Group`/`With` keep the router and its prefix; (2) a group, sub-router or closure parameter derived from such a value with a
 literal prefix (below); (3) a function parameter declared as the framework's root router
-(`*gin.Engine`, `*echo.Echo`, `*http.ServeMux`); (4) a package-level variable (below); (5) the
+(`*gin.Engine`, `*echo.Echo`, `*http.ServeMux`; not when a call of the function fills that position with a
+router that `http.StripPrefix` serves, below); (4) a package-level variable (below); (5) the
 group parameter of a helper function that every call site fills with a read prefix (below). A
 local variable that is assigned more than once, or whose address is taken, is not proven. A constructor name that is bound locally, or a package
 whose import path is not the framework's, proves nothing.
@@ -483,9 +508,12 @@ closure; an exported name is also not assigned through any selector `x.Name = ..
 analysed set). A declaring file with a non-empty gate set caps the route (Routes and gates below). A chi or
 gorilla variable is also not placed when the name is used other than as a selector receiver, the
 handler argument of `ListenAndServe`/`Serve`, or the result of a function that no `Mount`/`Handle`/
-`Handler`/`StripPrefix` call takes (it may be mounted under a prefix that is not read). Prefixes,
-groups and mounts join as for a local router. A variable that fails a condition is not proven:
-its registrations are ordinary calls and yield no Endpoint.
+`Handler`/`StripPrefix` call takes (it may be mounted under a prefix that is not read); for an
+exported variable the uses of `pkg.Name` in **every** analysed file are classified the same way
+(`xuseOf`: `r.Mount("/users", users.Router)` in another package places the variable under `/users`).
+A variable of any framework that flows into `http.StripPrefix` is not placed either (Mounted and
+stripped routers below). Prefixes, groups and mounts join as for a local router. A variable that
+fails a condition is not proven: its registrations are ordinary calls and yield no Endpoint.
 
 **Router group passed to a helper (`route_helpers.go`).** The registrations in
 `func registerUsers(g *gin.RouterGroup) { g.GET("/users", list) }` are placed once per call site,
@@ -521,14 +549,50 @@ chain of helpers that leads to the registration (judged per call site: another c
 same helper in an ungated file keeps its `verified` route). A handler that itself sits behind a
 gate follows the `CALLS` table (resolution of the handler identifier) on top of this cap.
 
+**Mounted and stripped routers (`route_mounts.go`).** One name-based pass over every analysed
+file (package-level initialisers included) reads where a router goes after it is built. Every
+error of the trace is towards a cap, never towards `verified`.
+- *Trace.* The operands of an argument are the functions called in it (through call arguments and
+  call-valued callees such as `mw(x)(y)`; constructors and adapters of a claimed framework such as
+  `chi.NewRouter` and `http.HandlerFunc` are not recorded), the local variables it names (chased to
+  their declaration, aliases included), the package-level names and `pkg.Name` selectors. A
+  function whose result flows into a `Mount`, `Handle`, `Handler` or `StripPrefix` argument is a
+  *mounted name*; `return other(...)` closes the set (`b()` returns `c()` and `b` is mounted: `c` is).
+  A chi or gorilla router created in a mounted name is not a root (its prefix is not read).
+- *StripPrefix.* A router of **any** claimed framework (net/http `ServeMux`, gin, echo, chi,
+  gorilla) that flows into the handler argument of `http.StripPrefix` is served under a path from
+  which a prefix is removed, so its registrations are not the paths that are served. This holds
+  directly, through a local variable or alias, a package variable (also another package's
+  `pkg.Var`), the result of a function (also through `return other()`), a wrapper call
+  (`StripPrefix(p, logging(api))`), a router parameter at a position that some call fills with such
+  a router (found through the call graph by function name and argument position, to a fixpoint;
+  also the reverse: a function that passes a parameter to `StripPrefix` strips the argument at
+  that position of every call), and a *strip middleware* (a function whose literal passes its
+  handler parameter to `StripPrefix`, also `middleware.StripPrefix`): what it is applied to
+  (`strip("/api")(api)`) and the receiver of `Use`/`With` that takes it are stripped. A sub-mux
+  under a plain `Handle("/api/", api)` **without** `StripPrefix` is correct and is read as before.
+  No path is modelled: the registrations get the capped-registration warning.
+- *Untraced mounts.* A `Mount`, or a two-argument `Handle`, whose handler argument cannot be
+  pinned by the trace (a parameter, a struct field, a map or slice element, a range variable, an
+  index or type-assertion expression, a variable declared without a value) makes every chi or
+  gorilla router that is a root only because no mount was found, and is not served directly, not
+  a root: a router returned from a function, a package variable, a local variable. A router passed
+  to `ListenAndServe`/`Serve`, assigned to a `Handler:` field or `x.Handler =`, or returned by a
+  function whose call is such an argument (wrapper calls included) stays a root.
+- *Test files.* A registration whose file is a `_test.go` file (`isTestFileName`) gives no
+  Endpoint (the route exists only while the test runs): the warning names the test file. It is the
+  same reason that caps a helper with a call site in a test file.
+
 **Capped registrations (no Endpoint, one warning).** A registration on a proven router whose
 full path cannot be read emits no Endpoint, only the warning `route registration '<call>'
 (<file>:<line>) is on a router whose full path cannot be proven (<reason>); no Endpoint is
 emitted`. Reasons: the prefix of a group or router is not a literal, or is reassigned; the
 router is a parameter of a helper that does not meet the conditions above (a group, `chi.Router`,
 `gin.IRouter`: no call site, used as a value, an unreadable argument prefix, recursion, ...); a chi or gorilla router is created in
-a function whose result is passed to `Mount`/`Handle`/`Handler`/`StripPrefix` (it may be mounted
-under a prefix the worker does not follow); the route value is used in a way that is not read.
+a function whose result flows into `Mount`/`Handle`/`Handler`/`StripPrefix`, or is mounted through
+an untraceable argument (it may be mounted under a prefix the worker does not follow); a router of
+any framework is served by `http.StripPrefix`; the registration is in a `_test.go` file; the route
+value is used in a way that is not read.
 
 ### `unsupportedConstructs` (not modeled)
 

@@ -48,6 +48,9 @@ type routerInfo struct {
 	// package variable, a call site of a helper) that depends on the build
 	// configuration: "" when there is none. A route on it is at most `heuristic`.
 	gate string
+	// root — a chi or gorilla router that is a root only because no Mount call of the
+	// analysed set was found to use it (a constructor result; groups of it are not).
+	root bool
 }
 
 // routeEnv — the router values of one function body.
@@ -206,7 +209,9 @@ func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
 		}
 		return &routerInfo{fw: base.fw, prefix: joinPrefix(base.fw, base.prefix, lit), known: true, gate: base.gate}
 	case base.fw == fwChi && (sel.Sel.Name == "Group" || sel.Sel.Name == "With"):
-		return base // an inline router: the prefix does not change
+		inline := *base // an inline router: the prefix does not change
+		inline.root = false
+		return &inline
 	}
 	return nil
 }
@@ -222,13 +227,20 @@ func firstArgLiteral(call *ast.CallExpr) (string, bool) {
 func (e *routeEnv) constructor(fw, name string) *routerInfo {
 	switch {
 	case fw == fwGin && (name == "New" || name == "Default"), fw == fwEcho && name == "New", fw == fwHTTP && name == "NewServeMux":
+		// The result of a function that is an argument of http.StripPrefix is served below a stripped prefix.
+		if e.actx.mounts.strippedNames[e.fi.name] {
+			return &routerInfo{fw: fw, why: whyStripped}
+		}
 		return &routerInfo{fw: fw, known: true}
 	case fw == fwChi && (name == "NewRouter" || name == "NewMux"), fw == fwGorilla && name == "NewRouter":
+		if e.actx.mounts.strippedNames[e.fi.name] {
+			return &routerInfo{fw: fw, why: whyStripped}
+		}
 		// A router that a Mount/Handle call elsewhere may mount under a prefix is not a root.
 		if e.actx.mountedNames[e.fi.name] {
 			return &routerInfo{fw: fw}
 		}
-		return &routerInfo{fw: fw, known: true}
+		return &routerInfo{fw: fw, known: true, root: true}
 	}
 	return nil
 }
@@ -251,15 +263,26 @@ func newRouteEnv(actx *analysisContext, fi *funcInfo, binding *routerInfo) *rout
 	}
 	helper := actx.helpers.of(fi)
 	if params := fi.decl.Type.Params; params != nil {
+		pos := 0
 		for _, field := range params.List {
 			info := env.typeRouter(field.Type)
+			if len(field.Names) == 0 {
+				pos++
+			}
 			for _, name := range field.Names {
+				at := pos
+				pos++
 				if info == nil || name.Obj == nil {
 					continue
 				}
 				if binding != nil && helper != nil && name.Obj == helper.param {
 					copied := *binding // the router passed at one call site of the helper
 					env.objs[name.Obj] = &copied
+					continue
+				}
+				if info.known && actx.mounts.strippedParams[fi.name][at] {
+					// A call of this function passes a router that http.StripPrefix serves.
+					env.objs[name.Obj] = &routerInfo{fw: info.fw, why: whyStripped}
 					continue
 				}
 				env.objs[name.Obj] = info
@@ -338,7 +361,8 @@ func (e *routeEnv) bind(obj *ast.Object, expr ast.Expr) {
 		return
 	}
 	copied := *info
-	if mounts := e.mounts[obj]; len(mounts) > 0 && (copied.fw == fwChi || copied.fw == fwGorilla) {
+	mounts := e.mounts[obj]
+	if len(mounts) > 0 && (copied.fw == fwChi || copied.fw == fwGorilla) {
 		// A router mounted under a pattern: its routes are registered below that pattern.
 		copied.known = false
 		if len(mounts) == 1 {
@@ -352,7 +376,19 @@ func (e *routeEnv) bind(obj *ast.Object, expr ast.Expr) {
 			}
 		}
 	}
+	switch {
+	case e.actx.mounts.strippedObjs[obj]:
+		copied.known, copied.why = false, whyStripped
+	case len(mounts) == 0 && copied.root && copied.known && e.actx.mounts.untraced && !e.served(obj):
+		copied.known, copied.why = false, whyUntraced
+	}
 	e.objs[obj] = &copied
+}
+
+// served — the router variable obj is handed directly to a server (ListenAndServe, a
+// Server's Handler field), or is the result of a function whose call is.
+func (e *routeEnv) served(obj *ast.Object) bool {
+	return e.actx.mounts.servedObjs[obj] || e.actx.mounts.servedNames[e.fi.name]
 }
 
 // bindClosure — chi `r.Route(pattern, func(r chi.Router) { ... })` and

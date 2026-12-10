@@ -61,10 +61,12 @@ type analysisContext struct {
 	addEdge              func(Edge)
 	addWarning           func(string) // charged against the response size budget
 	declSpan             func(*fileCtx, token.Pos, token.Pos) *Span
-	// mountedNames — names of the functions whose result is passed to a
+	// mountedNames — names of the functions whose result flows into a
 	// Mount/Handle/Handler/StripPrefix call: a chi or gorilla router that such a
 	// function creates may be mounted under a prefix that the worker does not follow.
 	mountedNames map[string]bool
+	// mounts — the StripPrefix, served and untraced-mount facts (route_mounts.go).
+	mounts *mountIndex
 	// pkgRouters — the package-level router variables (pkg_routers.go).
 	pkgRouters *pkgRouterIndex
 	// helpers — the functions that take a router group (route_helpers.go).
@@ -196,6 +198,15 @@ func (e *routeEnv) gorillaVerbs(reg *ast.CallExpr) ([]string, string) {
 // handleRoute — Endpoint node + (inline değilse) ROUTES_TO kenarı üretir.
 func handleRoute(ctx *analysisContext, fi *funcInfo, match *routeMatch, call *ast.CallExpr) {
 	line := ctx.declSpan(fi.file, call.Pos(), call.End()).StartLine
+	if isTestFileName(fi.file.relativePath) {
+		// The router of a test is built only while the test runs (route_helpers.go caps a
+		// helper with a call site in a test file for the same reason).
+		ctx.addWarning(fmt.Sprintf(
+			"%s: route registration '%s' (%s:%d) is on a router whose full path cannot be proven (the registration is in a test file: the route exists only while the test runs); no Endpoint is emitted",
+			AnalyzerID, sourceText(ctx.fset, fi.file, call.Fun), fi.file.relativePath, line,
+		))
+		return
+	}
 	if match.unplaced {
 		ctx.addWarning(fmt.Sprintf(
 			"%s: route registration '%s' (%s:%d) is on a router whose full path cannot be proven (%s); no Endpoint is emitted",
@@ -294,82 +305,4 @@ func classifyHandler(ctx *analysisContext, fi *funcInfo, expr ast.Expr) *callTar
 		}
 		return target
 	}
-}
-
-// collectMountedNames — the names of the functions whose result is an argument of a
-// Mount / Handle / Handler / StripPrefix call.
-func collectMountedNames(funcs []*funcInfo) map[string]bool {
-	names := map[string]bool{}
-	for _, fi := range funcs {
-		if fi.decl.Body == nil {
-			continue
-		}
-		ast.Inspect(fi.decl.Body, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			var callee string
-			switch f := call.Fun.(type) {
-			case *ast.SelectorExpr:
-				callee = f.Sel.Name
-			case *ast.Ident:
-				callee = f.Name
-			}
-			switch callee {
-			case "Mount", "Handle", "Handler", "StripPrefix":
-				for _, arg := range call.Args {
-					if name := producedBy(arg, 0); name != "" {
-						names[name] = true
-					}
-				}
-			}
-			return true
-		})
-	}
-	return names
-}
-
-// producedBy — the name of the function whose call produces e (through local
-// variables), "" when there is none.
-func producedBy(e ast.Expr, depth int) string {
-	if depth > 3 {
-		return ""
-	}
-	switch v := e.(type) {
-	case *ast.ParenExpr:
-		return producedBy(v.X, depth+1)
-	case *ast.UnaryExpr:
-		return producedBy(v.X, depth+1)
-	case *ast.CallExpr:
-		switch f := v.Fun.(type) {
-		case *ast.Ident:
-			return f.Name
-		case *ast.SelectorExpr:
-			return f.Sel.Name
-		}
-	case *ast.Ident:
-		if v.Obj == nil {
-			return ""
-		}
-		switch d := v.Obj.Decl.(type) {
-		case *ast.AssignStmt:
-			if len(d.Lhs) == len(d.Rhs) {
-				for i, lhs := range d.Lhs {
-					if id, ok := lhs.(*ast.Ident); ok && id.Obj == v.Obj {
-						return producedBy(d.Rhs[i], depth+1)
-					}
-				}
-			}
-		case *ast.ValueSpec:
-			if len(d.Names) == len(d.Values) {
-				for i, id := range d.Names {
-					if id.Obj == v.Obj {
-						return producedBy(d.Values[i], depth+1)
-					}
-				}
-			}
-		}
-	}
-	return ""
 }
