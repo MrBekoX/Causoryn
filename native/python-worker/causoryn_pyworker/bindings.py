@@ -106,7 +106,24 @@ def definitions(scope: Optional[Scope], name: str) -> List[ast.AST]:
     return [binding.node for binding in scope.bindings.get(name, []) if binding.kind == "def"]
 
 
-def exports_of(scope: Scope):
+def _all_is_mutated(tree: ast.AST) -> bool:
+    """True when the module changes `__all__` other than by a binding: a method
+    call on it (`append`, `extend`, `insert`, `remove`, ...) or an item or slice
+    store or deletion (`__all__[0] = ...`)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "__all__":
+            return True
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "__all__"
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+        ):
+            return True
+    return False
+
+
+def exports_of(scope: Scope, tree: Optional[ast.AST] = None):
     """Predicate of the names `from <module> import *` binds in `scope`'s
     module: `__all__` when it is a literal list or tuple of strings, otherwise
     every name that does not start with an underscore; a module with a star
@@ -115,6 +132,8 @@ def exports_of(scope: Scope):
     names.update(scope.global_writes)
     declared: Optional[set] = None
     unknown = bool(scope.star_imports)
+    if tree is not None and "__all__" in scope.bindings and _all_is_mutated(tree):
+        unknown = True
     for binding in scope.bindings.get("__all__", []):
         node = binding.node
         value = getattr(node, "value", None)

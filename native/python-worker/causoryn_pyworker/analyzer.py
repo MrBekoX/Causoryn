@@ -12,6 +12,7 @@ from .collector import RequestCollector
 from .bindings import exports_of
 from .complexity import cyclomatic
 from .discovery import DiscoveryStyle, module_classification
+from .guarded import widen_guarded_definitions
 from .heritage import declared_classes, emit_inherits
 from .imports import emit_imports, register_import_bindings
 from .runner import RunnerModel
@@ -239,7 +240,7 @@ class FileAnalyzer:
             self.scopes = None
         self.collector.analyzers[self.path] = self
         if self.scopes is not None:
-            self.collector.file_exports[self.path] = exports_of(self.scopes.root)
+            self.collector.file_exports[self.path] = exports_of(self.scopes.root, self.tree)
         register_import_bindings(self, self.tree.body)
         self.collector.file_origins[self.path] = self.import_origins
         self.declared_classes = declared_classes(self)
@@ -260,6 +261,7 @@ class FileAnalyzer:
         except RecursionError:
             # Isolated per file: the declarations collected so far are kept.
             self.recursion_exceeded = True
+        widen_guarded_definitions(self)
         for kind, qualified in self.module_symbols.values():
             self.collector.register_symbol(qualified, kind, self.path)
         for class_qn, members in self.class_members.items():
@@ -435,6 +437,7 @@ def analyze_request(
         [entry["path"] for entry in files],
         request.get("runnerConfig", []),
         {a.path: a.tree for a in analyzers if a.path.rsplit("/", 1)[-1] == "conftest.py"},  # type: ignore[misc]
+        {a.path: a.tree for a in analyzers},  # type: ignore[misc]
     )
     for analyzer in analyzers:
         analyzer.test_module_basis = collector.runner.module_state(analyzer.path)

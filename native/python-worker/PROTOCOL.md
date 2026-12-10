@@ -362,7 +362,13 @@ prove is `heuristic` with every candidate named, or `unresolved`.
   assignment, a `for` or `with` target, an import (also in `try`/`except`), a
   `del`, a function that declares the name `global` and assigns it, or a star
   import that may bind it (a star import of a module that is not in the request
-  always may). Otherwise the call is `heuristic`.
+  always may; a module that changes its `__all__` by a call, `__all__.append(...)`,
+  `extend`, `insert`, or by an item store, exports names that are not known).
+  Otherwise the call is `heuristic`. A definition under `if`/`try`/`with` that
+  redefines a name that the same body defines directly (`def f` under
+  `if sys.version_info >= (3, 9):` after a direct `def f`) is the same node: the
+  node of the name covers every definition, so an edit of the guarded body maps
+  to it.
 - **Decorators.** `@d def f` binds `f` to `d(f)`. A call to `f` stays
   `verified` only when every decorator is known to return the function itself,
   or a wrapper made of standard-library frames only (the table in
@@ -382,6 +388,27 @@ prove is `heuristic` with every candidate named, or `unresolved`.
   assigns an instance attribute `m`, no method writes attributes by a computed
   name or defines `__getattribute__`/`__setattr__`, and `m` is not
   name-mangled (`__m`); otherwise it is `heuristic` and lists the overrides.
+  The class graph that decides this holds the classes of every scope, so:
+  - a subclass defined in a function body (a test that defines
+    `class Dummy(Plugin)`) counts as a subclass;
+  - for every subclass D, any other ancestor of D outside the calling class
+    and its own ancestors that binds `m` counts too (a sibling mixin that comes
+    before the class in the MRO of D: `class View(Mixin, Base)`); an external
+    base is not treated as binding;
+  - a class whose base is a parameter, a local variable or a computed
+    expression (`class Sub(cls)`, `with_metaclass(M, B)`; not an import of an
+    outside package, not a module-level name) may derive from any class, so it
+    counts when its own body binds `m`;
+  - a class decorator of the request that writes on its argument
+    (`setattr(cls, ...)`, `cls.attr = ...`), an attribute store on a
+    module-level class from outside its body (`Service.step = ...`,
+    `setattr(Service, ...)`) and a call of such a function on the class
+    (`patch(Service)`) make a call of an attribute they write (any attribute
+    when the name is computed) `heuristic`. Other monkey-patching stays
+    unsupported;
+  - a `nonlocal` statement moves its bindings to the enclosing function scope
+    that binds the name, so a nested def that `nonlocal` rebinds has several
+    bindings and a call to it is not `verified`.
 - **Nested defs.** A call inside a nested `def`, `lambda` or comprehension is
   attributed to the function that contains the call text: a nested `def` is its
   own caller (its Function node), a lambda or comprehension is part of the
@@ -574,18 +601,34 @@ prefix `test`), `testpaths` (used only when the run has no argument and the
 directory has a configuration file), `norecursedirs` (default `*.egg .* _darcs
 build CVS dist node_modules venv {arch}`), and the words `--ignore`, `--ignore-glob` and `--import-mode` of
 `addopts`. The nearest `conftest.py` up to the root contributes `collect_ignore`
-and `collect_ignore_glob` lists with literal strings. Any other option that
+and `collect_ignore_glob` lists with literal strings (the top-level assignment).
+What may change the lists afterwards is read too, and only the files it names
+become `heuristic`: the string literals of `append`, `extend` and `insert`
+calls, of `+=`, of item stores and of assignments under `if`/`try`/`with` or in a
+function ("may be ignored" paths and, for `collect_ignore_glob`, globs, joined to
+the directory of the conftest and matched like `_pytest/main.py`
+`pytest_ignore_collect`, for the file and for every directory above it). A
+non-literal argument or value, an alias (`x = collect_ignore`) or any other use
+makes every test below the conftest `heuristic`. Any other option that
 changes collection (`-k`, `-m`, `--deselect`, `--pyargs`, `-c`, `--noconftest`,
 ...) or a conftest hook that filters items (`pytest_ignore_collect`,
 `pytest_collect_file`, `pytest_collect_directory`, `pytest_pycollect_makeitem`,
-`pytest_collection_modifyitems` that removes items) makes the collection unknown.
-Unknown or conditional means `heuristic`; a rule that excludes a file or
-directory means no `Test` node at all.
+`pytest_collection_modifyitems` that removes items, defined, assigned or imported
+in the conftest) makes the collection unknown. The modules that a conftest's
+`pytest_plugins` names are read like the conftest: a literal entry (a string, a
+list, tuple or set of strings, also assigned under a condition or extended by a
+call) that names a module of the request (any file whose dotted path ends with
+the entry) is scanned for the same hooks, and its own `pytest_plugins` too; a hook
+there, a module that cannot be parsed, or a non-literal value makes the tests
+below the conftest `heuristic`. An entry outside the request (an installed plugin
+such as `pytester`) changes nothing. Unknown or conditional means `heuristic`; a
+rule that excludes a file or directory means no `Test` node at all.
 
 *Conflicts.* In the default `prepend` import mode two collected modules with the
-same basename outside packages cannot both import; the first in path order is
-collected, every later one is `heuristic` (pytest reports an import error for
-it). `--import-mode importlib` lifts this.
+same basename outside packages cannot both import (pytest reports an import error
+for the later one and stops). Which one is the later depends on the order of
+`testpaths` and of the arguments, so every member of such a group is `heuristic`.
+`--import-mode importlib` lifts this.
 
 *Classes and functions.* A `Test*` class is collected unless it defines
 `__init__` or `__new__` (own or inherited from an in-workspace base), has a false
@@ -643,8 +686,17 @@ enclosing function scope or rebound at module level before the class statement
 (an assignment, a second class or def, a conditional import) is not the workspace
 class of that name: a workspace candidate whose binding is stable is `verified`,
 one whose binding may denote another object is `heuristic` with the candidate in
-the ambiguity and the reason in the rationale. A base defined in a function body
-resolves only inside that body.
+the ambiguity and the reason in the rationale. The binding is stable in the module
+that defines the class too: a class that its own module rebinds after the class
+statement (a `try`/`except` accelerator import, an assignment, a later import or
+star import, a `global` write; for a nested class `Outer.Inner` also the name
+`Outer` and the body of `Outer`) is `heuristic` when another module names it. A
+name that a package `__init__` re-exports by an import is followed to the class,
+but the hop is capped (the edge is `heuristic`) when the `__init__` binds the name
+by anything other than top-level import statements (an import under
+`try`/`if`/`with` or in a loop, an assignment, a def or class) or a function
+declares it `global`; several top-level imports are fine (the last wins). A base
+defined in a function body resolves only inside that body.
 `typing.Protocol`
 and `abc.ABC` bases are plain `INHERITS`: Python has no `implements` clause and
 a Protocol is structural; the worker emits no `IMPLEMENTS`.

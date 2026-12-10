@@ -17,13 +17,17 @@ from .pytestcfg import (
     conftest_hooks,
     default_settings,
     fnmatch_ex,
+    hook_definitions,
     load_config,
+    plugin_entries,
     settings_from,
 )
 
 _NEVER_TEST_MODULES = frozenset({"conftest.py", "__init__.py"})
 _TEST_DIRECTORIES = frozenset({"tests", "test"})
 _MAX_CONFIG_BYTES = 1_000_000
+# Plugin modules of the request that one conftest's `pytest_plugins` may reach.
+MAX_PLUGIN_ENTRIES = 256
 
 
 def _parent(path: str) -> str:
@@ -40,15 +44,23 @@ class RunnerModel:
         python_paths: List[str],
         config_files: List[Dict[str, Any]],
         conftests: Dict[str, ast.Module],
+        modules: Optional[Dict[str, ast.Module]] = None,
     ) -> None:
         self.files: Set[str] = set(python_paths)
+        self._sorted_files: List[str] = sorted(self.files)
         self.directories: Set[str] = set()
         for path in python_paths:
             parent = _parent(path)
             while parent and parent not in self.directories:
                 self.directories.add(parent)
                 parent = _parent(parent)
+        self.modules: Dict[str, ast.Module] = modules if modules is not None else dict(conftests)
         self.hooks: Dict[str, Hooks] = {_parent(path): conftest_hooks(tree) for path, tree in conftests.items()}
+        for path, tree in conftests.items():
+            reason = self._plugin_uncertainty(tree)
+            if reason is not None:
+                hooks = self.hooks[_parent(path)]
+                self.hooks[_parent(path)] = hooks._replace(unknown=hooks.unknown or reason)
         # directory -> settings of the configuration file that a run in it uses.
         self.configs: Dict[str, Settings] = {}
         by_dir: Dict[str, Dict[str, Optional[str]]] = {}
@@ -71,6 +83,49 @@ class RunnerModel:
                 break
         self.root = self.configs.get("", default_settings(""))
         self._conflicts: Optional[Set[str]] = None
+
+    def _plugin_uncertainty(self, tree: ast.Module) -> Optional[str]:
+        """Why a conftest's `pytest_plugins` may change the collection: a listed
+        module of the request defines a collection hook (or cannot be read), or
+        the value is not a literal. Entries outside the request (installed
+        plugins) change nothing the worker could know."""
+        pending: List[Tuple[ast.Module, str]] = [(tree, "conftest.py")]
+        seen: Set[str] = set()
+        while pending:
+            module, owner = pending.pop()
+            entries, unreadable = plugin_entries(module)
+            if unreadable is not None:
+                return f"{owner}: {unreadable}"
+            if len(entries) > MAX_PLUGIN_ENTRIES:
+                return f"{owner} lists more than {MAX_PLUGIN_ENTRIES} plugin modules"
+            for entry in sorted(entries):
+                for path in self._modules_named(entry):
+                    if path in seen:
+                        continue
+                    seen.add(path)
+                    if len(seen) > MAX_PLUGIN_ENTRIES:
+                        return "pytest_plugins loads more than %d modules of the request" % MAX_PLUGIN_ENTRIES
+                    found = self.modules.get(path)
+                    if found is None:
+                        return f"the plugin module {path} that pytest_plugins loads could not be read"
+                    hook = hook_definitions(found)
+                    if hook is not None:
+                        return f"the plugin module {path} that pytest_plugins loads {hook}"
+                    pending.append((found, path))
+        return None
+
+    def _modules_named(self, entry: str) -> List[str]:
+        """The files of the request that a dotted module name may denote (the
+        name is relative to a `sys.path` root that the worker does not know, so
+        any file whose dotted path ends with it counts)."""
+        found: List[str] = []
+        for path in self._sorted_files:
+            dotted = path[:-3].replace("/", ".") if path.endswith(".py") else ""
+            if dotted.endswith(".__init__"):
+                dotted = dotted[: -len(".__init__")]
+            if dotted == entry or dotted.endswith("." + entry):
+                found.append(path)
+        return found
 
     # -- configuration lookup -------------------------------------------------
     def models(self, path: str) -> List[Settings]:
@@ -98,6 +153,28 @@ class RunnerModel:
             if not current:
                 return None
             current = _parent(current)
+
+    def may_be_ignored(self, path: str) -> Optional[str]:
+        """Why a `collect_ignore` / `collect_ignore_glob` change that is made by a
+        method call or under a condition may prune `path` (or a directory above it)."""
+        segments = path.split("/")
+        for index in range(len(segments)):
+            full = "/".join(segments[: index + 1])
+            directory = _parent(full)
+            while True:
+                hooks = self.hooks.get(directory)
+                if hooks is not None:
+                    if any(_join(directory, item) == full for item in hooks.may_ignore):
+                        return f"a conftest.py may add '{full}' to collect_ignore"
+                    if any(
+                        fnmatch.fnmatchcase("/ws/" + full, "/ws/" + _join(directory, item))
+                        for item in hooks.may_ignore_glob
+                    ):
+                        return f"a conftest.py may add a pattern that matches '{full}' to collect_ignore_glob"
+                if not directory:
+                    break
+                directory = _parent(directory)
+        return None
 
     def hook_uncertainty(self, path: str) -> Optional[str]:
         directory = _parent(path)
@@ -180,8 +257,8 @@ class RunnerModel:
         return ".".join(reversed(parts))
 
     def conflicts(self) -> Set[str]:
-        """Modules that share an import name with an earlier module the root run
-        collects: with the default import mode they cannot be imported."""
+        """Modules that share an import name with another module the root run
+        collects: with the default import mode only one can be imported."""
         if self._conflicts is None:
             groups: Dict[str, List[str]] = {}
             if not self.root.importlib_mode:
@@ -190,13 +267,10 @@ class RunnerModel:
                         continue
                     if self.collected(path, self.root):
                         groups.setdefault(self._module_name(path), []).append(path)
-            # pytest visits the entries of a directory in name order: the first
-            # module imports under the name, every later one is an error.
-            self._conflicts = {
-                path
-                for members in groups.values()
-                for path in sorted(members, key=lambda item: item.split("/"))[1:]
-            }
+            # Which module imports under the name first depends on the order in
+            # which the run visits its arguments (`testpaths` order, then name
+            # order), so every member of a group is uncertain, not only the later ones.
+            self._conflicts = {path for members in groups.values() if len(members) > 1 for path in members}
         return self._conflicts
 
     def unittest_state(self, path: str) -> Optional[str]:
@@ -243,7 +317,7 @@ class RunnerModel:
         if any(model.unknown is not None for model in models) or "." in name[:-3]:
             # (a module name with a dot cannot be imported under its file name)
             return "heuristic"
-        if self.hook_uncertainty(path) is not None or path in self.conflicts():
+        if self.hook_uncertainty(path) is not None or self.may_be_ignored(path) is not None or path in self.conflicts():
             return "heuristic"
         return "verified"
 

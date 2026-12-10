@@ -14,7 +14,7 @@ heuristic.
 from __future__ import annotations
 
 import ast
-from typing import TYPE_CHECKING, Any, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional, Set, Tuple
 
 from .calls_util import dotted_chain
 from .bindings import stable_definition
@@ -195,4 +195,79 @@ def singledispatch_candidates(analyzer: FileAnalyzer, function: ast.AST, scope: 
                             if chain is not None and chain[0] == name:
                                 found.append(f"{analyzer.module}.{binding.node.name}")
             return found
+    return None
+
+
+def _parameter_names(function: ast.AST) -> Set[str]:
+    args = function.args  # type: ignore[attr-defined]
+    names = {a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs]}
+    return names
+
+
+def rewrite_effects(function: ast.AST) -> Optional[Tuple[Set[str], bool]]:
+    """What a function (or a function nested in it, for a decorator factory) writes
+    on its parameters: None when it writes nothing, else the attribute names it
+    assigns (`<parameter>.<attr> = ...`, `setattr(<parameter>, "<attr>", ...)`) and
+    whether a name is computed. Applied to a class it may replace those methods."""
+    parameters: Set[str] = set()
+    stack: List[Any] = [function]
+    nodes: List[Any] = []
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            parameters |= _parameter_names(node)
+        if isinstance(node, ast.ClassDef):
+            continue
+        nodes.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    names: Set[str] = set()
+    dynamic = False
+    found = False
+    for node in nodes:
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in ("setattr", "delattr")
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id in parameters
+        ):
+            found = True
+            second = node.args[1] if len(node.args) > 1 else None
+            if isinstance(second, ast.Constant) and isinstance(second.value, str):
+                names.add(second.value)
+            else:
+                dynamic = True
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.ctx, (ast.Store, ast.Del))
+            and isinstance(node.value, ast.Name)
+            and node.value.id in parameters
+        ):
+            found = True
+            names.add(node.attr)
+    return (names, dynamic) if found else None
+
+
+def rewriting_class_decorator(
+    analyzer: FileAnalyzer, node: ast.ClassDef
+) -> Optional[Tuple[str, Set[str], bool]]:
+    """A class decorator of the request that returns its argument but writes on it:
+    (the decorator's text, the attribute names it assigns, whether a name is
+    computed), None when there is none."""
+    scope = analyzer.scopes.scope_of(node) if analyzer.scopes is not None else None
+    enclosing = scope.parent if scope is not None else None
+    if enclosing is None:
+        return None
+    for decorator in node.decorator_list:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        if not isinstance(target, ast.Name):
+            continue
+        kind, _ = enclosing.resolve(target.id)
+        if kind != "global":
+            continue
+        function = _workspace_function(analyzer, target.id)
+        effects = rewrite_effects(function) if function is not None else None
+        if effects is not None:
+            return analyzer.render(decorator), effects[0], effects[1]
     return None

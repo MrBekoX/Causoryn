@@ -422,13 +422,27 @@ def _call_self(walk: _Walk, owner_class_qn: str, root: str, rest: List[str], fin
 def _override_targets(analyzer: FileAnalyzer, class_qn: str, name: str) -> List[Dict[str, Any]]:
     graph = class_graph(analyzer.collector)
     found: List[Dict[str, Any]] = []
-    for descendant in graph.descendants(class_qn):
+    for descendant in [*_override_classes(graph, class_qn), *_dynamic_classes(graph, class_qn, name)]:
         if graph.binds(descendant, name):
-            entry = analyzer.collector.class_table[descendant]
+            entry = graph.entry(descendant)
             member = entry.analyzer.class_members.get(descendant, {}).get(name)
             if member is not None:
                 found.append(_target(analyzer, member[0], member[1], entry.path))
     return found
+
+
+def _override_classes(graph: Any, class_qn: str) -> List[str]:
+    """The classes that can run instead of `class_qn` for a call on `self`: its
+    descendants, and the other bases of a descendant (a sibling mixin may come
+    before `class_qn` in the MRO of the descendant and bind the name)."""
+    descendants = graph.descendants(class_qn)
+    lineage = {class_qn, *graph.ancestors(class_qn)}
+    siblings = {other for d in descendants for other in graph.ancestors(d) if other not in lineage}
+    return [*descendants, *sorted(siblings - set(descendants))]
+
+
+def _dynamic_classes(graph: Any, class_qn: str, name: str) -> List[str]:
+    return [other for other in graph.dynamic_binders(name) if other != class_qn]
 
 
 def _member_uncertainty(
@@ -457,7 +471,23 @@ def _member_uncertainty(
     for descendant in graph.descendants(class_qn):
         if graph.binds(descendant, name):
             return f"a subclass of the request ({descendant}) binds '{name}', and the call is dispatched on the instance"
+    lineage = {class_qn, *graph.ancestors(class_qn)}
+    for descendant in graph.descendants(class_qn):
+        for other in graph.ancestors(descendant):
+            if other not in lineage and graph.binds(other, name):
+                return (
+                    f"{other}, another base of the subclass {descendant}, binds '{name}' "
+                    f"and may precede {class_qn} in its MRO"
+                )
+    for other in _dynamic_classes(graph, class_qn, name):
+        return f"{other} has a base class that the worker cannot resolve (it may derive from {class_qn}) and binds '{name}'"
     for member_class in [class_qn, *graph.ancestors(class_qn), *graph.descendants(class_qn)]:
+        rewriting = graph.rewriter(member_class)
+        if rewriting is not None and (rewriting[2] or name in rewriting[1]):
+            return f"the class decorator '{rewriting[0]}' of {member_class} may replace its methods (setattr on the class)"
+        outside = graph.written_from_outside(member_class, name)
+        if outside is not None:
+            return outside
         names, dynamic, intercepts = graph.stores(member_class)
         if name in names:
             return f"a method of {member_class} assigns an instance attribute '{name}' that shadows the method"

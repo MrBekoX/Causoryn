@@ -330,7 +330,25 @@ def _settle_declarations(result: ScopeTree) -> None:
             if moved:
                 root.global_writes.setdefault(name, []).extend(moved)
         for name in scope.nonlocal_decl:
-            scope.bindings.pop(name, None)
+            moved = scope.bindings.pop(name, None)
+            owner = _enclosing_binder(scope, name)
+            if moved and owner is not None:
+                owner.bindings.setdefault(name, []).extend(moved)
+
+
+def _enclosing_binder(scope: Scope, name: str) -> Optional[Scope]:
+    """The nearest enclosing function scope that binds `name` (a `nonlocal`
+    statement skips class scopes), or the outermost enclosing function when
+    none does."""
+    owner: Optional[Scope] = None
+    current = scope.parent
+    while current is not None:
+        if current.kind == "function":
+            owner = current
+            if name in current.bindings:
+                return current
+        current = current.parent
+    return owner
 
 
 def first_parameter(node: ast.AST) -> Optional[str]:

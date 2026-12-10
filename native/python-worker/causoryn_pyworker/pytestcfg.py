@@ -70,6 +70,11 @@ class Hooks(NamedTuple):
     # Why the tests below the directory are not certain (a filtering hook, a
     # `collect_ignore` that is not a literal list).
     unknown: Optional[str]
+    # Paths and globs that a method call (`append`, `extend`, `insert`), an
+    # augmented assignment or a binding under `if`/`try`/`with` may add to
+    # `collect_ignore` / `collect_ignore_glob`: a test in such a file is not certain.
+    may_ignore: Tuple[str, ...] = ()
+    may_ignore_glob: Tuple[str, ...] = ()
 
 
 def default_settings(base: str = "") -> Settings:
@@ -230,29 +235,151 @@ def name_matches(patterns: Iterable[str], name: str) -> bool:
 def conftest_hooks(tree: ast.Module) -> Hooks:
     """`collect_ignore`, `collect_ignore_glob` and the collection hooks of a conftest.py."""
     values: Dict[str, Optional[List[str]]] = {}
-    unknown: Optional[str] = None
+    hook = hook_definitions(tree)
+    unknown: Optional[str] = f"the conftest.py {hook}" if hook else None
     for statement in tree.body:
-        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if statement.name in COLLECTION_HOOKS:
-                unknown = unknown or f"the conftest.py defines the hook {statement.name}"
-            elif statement.name == "pytest_collection_modifyitems" and _removes_items(statement):
-                unknown = unknown or "the conftest.py removes items in pytest_collection_modifyitems"
-        elif isinstance(statement, (ast.Assign, ast.AnnAssign)):
+        if isinstance(statement, (ast.Assign, ast.AnnAssign)):
             targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
             for target in targets:
-                if isinstance(target, ast.Name) and target.id in ("collect_ignore", "collect_ignore_glob"):
+                if isinstance(target, ast.Name) and target.id in _IGNORE_NAMES:
                     value = statement.value
-                    if isinstance(value, (ast.List, ast.Tuple)) and all(
-                        isinstance(item, ast.Constant) and isinstance(item.value, str) for item in value.elts
-                    ):
-                        values[target.id] = [item.value for item in value.elts]  # type: ignore[attr-defined]
+                    items = _string_items(value)
+                    if items is not None and isinstance(value, (ast.List, ast.Tuple)):
+                        values[target.id] = items
                     else:
                         values[target.id] = None
                         unknown = unknown or f"{target.id} is not a literal list of strings"
-        elif isinstance(statement, ast.AugAssign) and isinstance(statement.target, ast.Name):
-            if statement.target.id in ("collect_ignore", "collect_ignore_glob"):
-                unknown = unknown or f"{statement.target.id} is extended after its definition"
-    return Hooks(values.get("collect_ignore"), values.get("collect_ignore_glob"), unknown)
+    may, other = _ignore_changes(tree)
+    unknown = unknown or other
+    return Hooks(
+        values.get("collect_ignore"),
+        values.get("collect_ignore_glob"),
+        unknown,
+        tuple(sorted(may["collect_ignore"])),
+        tuple(sorted(may["collect_ignore_glob"])),
+    )
+
+
+def plugin_entries(tree: ast.Module) -> Tuple[Set[str], Optional[str]]:
+    """The module names that a module's `pytest_plugins` lists (one string, or a
+    list, tuple or set of strings; also when assigned under a condition or
+    extended by a call), and why they are not all known (a non-literal value)."""
+    may, unknown = _name_changes(tree, ("pytest_plugins",), True)
+    return may["pytest_plugins"], (f"pytest_plugins is not a literal ({unknown})" if unknown else None)
+
+
+def hook_definitions(tree: ast.Module) -> Optional[str]:
+    """Why a module (a conftest.py, or a plugin module that `pytest_plugins` loads)
+    may change which files or items are collected: it defines, assigns or imports
+    a collection hook, or a `pytest_collection_modifyitems` that may drop items."""
+    for statement in tree.body:
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if statement.name in COLLECTION_HOOKS:
+                return f"defines the hook {statement.name}"
+            if statement.name == "pytest_collection_modifyitems" and _removes_items(statement):
+                return "removes items in pytest_collection_modifyitems"
+        elif isinstance(statement, ast.ImportFrom):
+            for alias in statement.names:
+                if (alias.asname or alias.name) in _HOOK_NAMES:
+                    return f"imports the hook {alias.asname or alias.name}"
+        elif isinstance(statement, (ast.Assign, ast.AnnAssign)):
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id in _HOOK_NAMES:
+                    return f"binds the hook {target.id}"
+    return None
+
+
+_IGNORE_NAMES = ("collect_ignore", "collect_ignore_glob")
+_HOOK_NAMES = COLLECTION_HOOKS | {"pytest_collection_modifyitems"}
+# Methods of a list that cannot add an element, and methods that add one.
+_NON_ADDING = frozenset({"remove", "pop", "clear", "sort", "reverse", "copy", "index", "count"})
+_ADDING = frozenset({"append", "extend", "insert"})
+_BENIGN_PARENTS = (ast.Compare, ast.UnaryOp, ast.BoolOp, ast.If, ast.IfExp, ast.Assert)
+
+
+def _string_items(node: Optional[ast.AST]) -> Optional[List[str]]:
+    """The strings of a literal list, tuple or set of strings, or of one string constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [node.value]
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)) and all(
+        isinstance(item, ast.Constant) and isinstance(item.value, str) for item in node.elts
+    ):
+        return [item.value for item in node.elts]  # type: ignore[attr-defined]
+    return None
+
+
+def _ignore_changes(tree: ast.Module) -> Tuple[Dict[str, Set[str]], Optional[str]]:
+    """Every use of `collect_ignore` / `collect_ignore_glob` other than a
+    top-level assignment (which defines the value): the literal strings that a
+    method call, an augmented assignment, an item store or a binding under a
+    condition may add, and why the use is unreadable (a non-literal argument or
+    value, an alias, a loop target) when it is."""
+    return _name_changes(tree, _IGNORE_NAMES, False)
+
+
+def _name_changes(
+    tree: ast.Module, watched: Tuple[str, ...], include_top: bool
+) -> Tuple[Dict[str, Set[str]], Optional[str]]:
+    """The scan of `_ignore_changes` for the list variables `watched`; with
+    `include_top` a top-level assignment counts too (and may be one string)."""
+    may: Dict[str, Set[str]] = {name: set() for name in watched}
+    unknown: Optional[str] = None
+    top = {id(statement) for statement in tree.body}
+    parents: Dict[int, ast.AST] = {}
+    names: List[ast.Name] = []
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+        if isinstance(node, ast.Name) and node.id in watched:
+            names.append(node)
+    for name in names:
+        parent = parents.get(id(name))
+        added: Optional[List[str]] = []
+        if isinstance(name.ctx, ast.Del):
+            continue
+        if isinstance(name.ctx, ast.Store):
+            if isinstance(parent, (ast.Assign, ast.AnnAssign)):
+                if id(parent) in top and not include_top:
+                    continue  # the defining assignment (read by conftest_hooks)
+                value = parent.value
+                literal = (ast.List, ast.Tuple, ast.Constant) if include_top else (ast.List, ast.Tuple)
+                added = [] if value is None else (_string_items(value) if isinstance(value, literal) else None)
+            elif isinstance(parent, ast.AugAssign):
+                literal = (ast.List, ast.Tuple, ast.Constant) if include_top else (ast.List, ast.Tuple)
+                added = _string_items(parent.value) if isinstance(parent.value, literal) else None
+            else:
+                added = None
+        elif isinstance(parent, ast.Attribute) and parent.value is name:
+            call = parents.get(id(parent))
+            if parent.attr in _NON_ADDING:
+                continue
+            added = None
+            if parent.attr in _ADDING and isinstance(call, ast.Call) and call.func is parent and not call.keywords:
+                position = 1 if parent.attr == "insert" else 0
+                argument = call.args[position] if len(call.args) == position + 1 else None
+                if parent.attr == "extend":
+                    added = _string_items(argument) if isinstance(argument, (ast.List, ast.Tuple, ast.Set)) else None
+                elif isinstance(argument, ast.Constant):
+                    added = _string_items(argument)
+        elif isinstance(parent, ast.Subscript) and parent.value is name:
+            if isinstance(parent.ctx, ast.Load):
+                continue
+            holder = parents.get(id(parent))
+            added = None
+            if isinstance(holder, (ast.Assign, ast.AugAssign)) and isinstance(holder.value, (ast.List, ast.Tuple, ast.Constant)):
+                added = _string_items(holder.value)
+        elif isinstance(parent, _BENIGN_PARENTS) or (
+            isinstance(parent, (ast.For, ast.AsyncFor, ast.comprehension)) and parent.iter is name
+        ):
+            continue
+        else:
+            added = None
+        if added is None:
+            unknown = unknown or f"{name.id} is changed or used in a way the worker does not read"
+        else:
+            may[name.id].update(added)
+    return may, unknown
 
 
 def _removes_items(function: Any) -> bool:

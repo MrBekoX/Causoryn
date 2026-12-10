@@ -149,7 +149,7 @@ def resolve_base(
     module = analyzer.scopes.root
     local = ".".join([f"{analyzer.module}.{root}", *rest])
     if local in collector.class_table and local != owner_qn:
-        reason = stable_definition(analyzer, module, root, before=_position(owner))
+        reason = _segments_rebind(analyzer, analyzer.module, [root, *rest], _position(owner))
         if reason is None:
             return BaseResolution("workspace", local, "the same-module class definition")
         return BaseResolution("rebound", local, reason)
@@ -206,6 +206,9 @@ def _resolve_dotted(analyzer: FileAnalyzer, dotted: str, hops: int, seen: Set[st
     collector = analyzer.collector
     if dotted in collector.class_table:
         note = "the module's import bindings" if hops == 0 else "a package re-export"
+        reason = _defining_module_rebinds(collector.class_table[dotted], dotted)
+        if reason is not None:
+            return BaseResolution("rebound", dotted, reason)
         return BaseResolution("workspace", dotted, note)
     parts = dotted.split(".")
     if len(parts) > MAX_DOTTED_PARTS:
@@ -220,13 +223,62 @@ def _resolve_dotted(analyzer: FileAnalyzer, dotted: str, hops: int, seen: Set[st
         origin = collector.file_origins.get(module_path, {}).get(parts[end])
         if origin is not None and hops < MAX_REEXPORT_HOPS and dotted not in seen:
             seen.add(dotted)
-            return _resolve_dotted(analyzer, ".".join([origin, *parts[end + 1:]]), hops + 1, seen)
+            target = _resolve_dotted(analyzer, ".".join([origin, *parts[end + 1:]]), hops + 1, seen)
+            reason = _reexport_rebinds(collector.analyzers.get(module_path), parts[end])
+            if reason is not None and target.kind == "workspace":
+                return BaseResolution("rebound", target.target, reason)
+            return target
         return BaseResolution("unresolved", dotted)
     if dotted in collector.module_set or parts[0] in collector.workspace_roots():
         # A module is not a class, and a workspace root that does not hold the
         # name is neither provably internal nor a foreign package.
         return BaseResolution("unresolved", dotted)
     return BaseResolution("external", dotted)
+
+
+def _defining_module_rebinds(entry: Any, dotted: str) -> Optional[str]:
+    """Why a module-level class `dotted` (or a class nested in one) may not be the
+    object its name denotes once its defining module has run (an accelerator
+    import, an assignment, a `global` write after the class statement; for a
+    nested class also a rebinding in the body of an enclosing class)."""
+    defining = entry.analyzer
+    prefix = defining.module + "."
+    if defining.scopes is None or not dotted.startswith(prefix):
+        return None
+    return _segments_rebind(defining, defining.module, dotted[len(prefix):].split("."), None)
+
+
+def _segments_rebind(
+    analyzer: Any, module_qn: str, names: List[str], before: Optional[Tuple[int, int]]
+) -> Optional[str]:
+    """`stable_definition` of every name of the path `names` (a class, then a class
+    nested in it, ...) below the module `module_qn`; `before` limits the first
+    name to the bindings that precede that position."""
+    prefix = module_qn
+    for index, segment in enumerate(names):
+        scope = analyzer.scopes.root if index == 0 else analyzer.scopes.classes.get(prefix)
+        reason = stable_definition(analyzer, scope, segment, before if index == 0 else None)
+        if reason is not None:
+            return reason
+        prefix = f"{prefix}.{segment}"
+    return None
+
+
+def _reexport_rebinds(reexporter: Any, name: str) -> Optional[str]:
+    """Why a package `__init__` that re-exports `name` through an import may
+    bind it to something else: a binding that is no top-level import statement
+    (an import under `try`/`if`/`with`/a loop, an assignment, a `def`, a class)
+    or a `global` write. Several top-level imports are fine: the last wins."""
+    if reexporter is None or reexporter.scopes is None:
+        return None
+    root = reexporter.scopes.root
+    if name in root.global_writes:
+        return f"a function declares '{name}' global and rebinds it in {reexporter.module}"
+    top = {id(statement) for statement in reexporter.tree.body}
+    bound = [b for b in root.bindings.get(name, []) if b.kind != "annassign"]
+    if any(b.kind != "import" or id(b.node) not in top for b in bound):
+        return f"'{name}' is also bound by a statement that is not a top-level import in {reexporter.module}"
+    return None
 
 
 def _direct_basis(resolution: BaseResolution) -> Optional[str]:
