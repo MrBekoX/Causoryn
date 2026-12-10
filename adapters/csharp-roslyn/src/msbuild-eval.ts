@@ -35,6 +35,30 @@ const COMPILE_PROPERTIES: ReadonlySet<string> = new Set(["enabledefaultitems", "
 /** Key in the property map under which a compile-set property the model could not evaluate is recorded (never a property name). */
 export const COMPILE_UNCERTAIN_KEY = "!compile-uncertain";
 
+/** Keys under which an unconditional literal project property (not modeled otherwise) or a property of unknown value is recorded for `Compile` specs. */
+const LITERAL_PROPERTY_PREFIX = "!literal:";
+const OPAQUE_PROPERTY_PREFIX = "!opaque:";
+
+/** Records a property the model does not read: its literal value when it is set unconditionally, otherwise that its value is unknown. */
+function recordSpecProperty(property: XmlElement, groupCondition: string | null, properties: Map<string, string>): void {
+  const key = property.name.toLowerCase();
+  const value = property.text.trim();
+  if (groupCondition === null && conditionOf(property) === null && !isUnevaluated(value)) {
+    properties.set(LITERAL_PROPERTY_PREFIX + key, value);
+  } else {
+    properties.set(OPAQUE_PROPERTY_PREFIX + key, "1");
+  }
+}
+
+/** Substitutes `$(Name)` of an unconditional literal project property in a `Compile` spec; any other expression stays. */
+function expandLiteralProperties(spec: string, properties: ReadonlyMap<string, string>): string {
+  return spec.replace(/\$\(([A-Za-z_][A-Za-z0-9_]*)\)/g, (whole: string, name: string) => {
+    const key = name.toLowerCase();
+    if (properties.has(OPAQUE_PROPERTY_PREFIX + key)) return whole;
+    return properties.get(LITERAL_PROPERTY_PREFIX + key) ?? whole;
+  });
+}
+
 /** Properties a `Compile` item condition may compare (`TargetFramework` only when the project does not multi-target). */
 const COMPILE_CONDITION_PROPERTIES: ReadonlySet<string> = new Set([
   "implicitusings",
@@ -206,7 +230,10 @@ export function evaluateProperties(
     const groupCondition = conditionOf(group);
     for (const property of group.children) {
       const name = property.name.toLowerCase();
-      if (!MODELED_PROPERTIES.has(name)) continue;
+      if (!MODELED_PROPERTIES.has(name)) {
+        recordSpecProperty(property, groupCondition, properties);
+        continue;
+      }
       const elementCondition = conditionOf(property);
       const conditions = [groupCondition, elementCondition].filter((c): c is string => c !== null);
       let applies = true;
@@ -330,8 +357,39 @@ function collectCompileInOrder(
         if (item.name.toLowerCase() === "compile") collectCompileItem(item, groupCondition, file, properties, sink);
       }
     } else if (name === "choose" && containsElement(child, "compile")) {
-      sink.issues.push(`a <Choose> block in ${file.relativePath} contains Compile items; conditional blocks are not evaluated`);
+      collectChooseCompile(child, file, properties, sink);
     }
+  }
+}
+
+/**
+ * A `<Choose>` block is not evaluated: a literal `Compile Remove` in it applies in some builds only (an uncertain
+ * remove limited to its spec); any other `Compile` item in it keeps the project-wide cap.
+ */
+function collectChooseCompile(choose: XmlElement, file: ParsedFile, properties: ReadonlyMap<string, string>, sink: CompileSink): void {
+  let other = false;
+  const visit = (element: XmlElement, depth: number): void => {
+    for (const child of element.children) {
+      const name = child.name.toLowerCase();
+      if (name === "compile") {
+        const remove = attribute(child, "Remove");
+        const spec = remove === undefined || attribute(child, "Include") !== undefined ? undefined : expandLiteralProperties(remove, properties);
+        if (spec === undefined || isUnevaluated(spec)) {
+          other = true;
+        } else {
+          sink.uncertainRemoves.push({
+            specs: splitItemList(spec),
+            reason: `a Compile Remove in a <Choose> block of ${file.relativePath} applies in some builds only and the block is not evaluated`,
+          });
+        }
+      } else if (depth < 16 && ["when", "otherwise", "itemgroup", "choose"].includes(name)) {
+        visit(child, depth + 1);
+      }
+    }
+  };
+  visit(choose, 0);
+  if (other) {
+    sink.issues.push(`a <Choose> block in ${file.relativePath} contains Compile items; conditional blocks are not evaluated`);
   }
 }
 
@@ -448,13 +506,21 @@ function collectCompileItem(
   properties: ReadonlyMap<string, string>,
   sink: CompileSink,
 ): void {
-  const include = attribute(item, "Include");
-  const remove = attribute(item, "Remove");
-  const exclude = attribute(item, "Exclude");
+  const expand = (value: string | undefined): string | undefined =>
+    value === undefined ? undefined : expandLiteralProperties(value, properties);
+  const include = expand(attribute(item, "Include"));
+  const remove = expand(attribute(item, "Remove"));
+  const exclude = expand(attribute(item, "Exclude"));
   if (include === undefined && remove === undefined) return;
   let unknownCondition: string | null = null;
+  let configurationCondition: string | null = null;
   for (const condition of [groupCondition, conditionOf(item)]) {
     if (condition === null) continue;
+    if (remove !== undefined && /\$\(Configuration\)/i.test(condition)) {
+      // A Remove under a Configuration condition applies in one configuration only: not proven in every build.
+      configurationCondition ??= condition;
+      continue;
+    }
     const result = evaluateCompileCondition(condition, properties);
     if (result === null) unknownCondition ??= condition;
     else if (!result) return;
@@ -462,10 +528,13 @@ function collectCompileItem(
   if (remove !== undefined) {
     if (isUnevaluated(remove)) {
       sink.issues.push(`a Compile item in ${file.relativePath} uses an MSBuild expression that is not evaluated (${snippet(remove)})`);
-    } else if (unknownCondition !== null) {
+    } else if (unknownCondition !== null || configurationCondition !== null) {
       sink.uncertainRemoves.push({
         specs: splitItemList(remove),
-        reason: `a Compile Remove in ${file.relativePath} is conditional (${snippet(unknownCondition)}) and the condition is not evaluated`,
+        reason:
+          unknownCondition !== null
+            ? `a Compile Remove in ${file.relativePath} is conditional (${snippet(unknownCondition)}) and the condition is not evaluated`
+            : `a Compile Remove in ${file.relativePath} depends on the build configuration (${snippet(configurationCondition ?? "")})`,
       });
     } else {
       sink.operations.push({ kind: "remove", specs: splitItemList(remove), excludes: [] });

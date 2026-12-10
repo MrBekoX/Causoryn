@@ -181,16 +181,17 @@ public static partial class WorkerAnalyzer
 
         var inRegion = IsConfigurationDependent(context.Entry, invocation);
         var viaAlias = !inRegion && IsAliasConfigurationDependent(context.Model, context.Entries, invocation.Expression);
-        var gated = inRegion || viaAlias;
+        var otherReason = inRegion || viaAlias ? null : context.Entry.PathUncertain ? PathUncertainReason : RemovedCallReason(context.Model, invocation);
+        var gated = inRegion || viaAlias || otherReason is not null;
         var target = ResolveTargetRecord(context, info.Symbol);
         if (target is not null)
         {
             AddCallEdges(context, caller, target, gated ? "heuristic" : "verified",
                 SpanEvidence(context.Entry, invocation, "semantic-symbol",
                     gated
-                        ? $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but it stands in a conditional-compilation region or is bound through a using alias that one declares (heuristic)."
+                        ? $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but it stands in a conditional-compilation region, is bound through a using alias that one declares, is removed or omitted by the compiler in some builds, or stands in a file the project may not compile (heuristic)."
                         : $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified)."),
-                gated ? GatedAmbiguity(viaAlias, target.Node.QualifiedName) : null, inWorkspace: true);
+                gated ? GatedAmbiguity(viaAlias, target.Node.QualifiedName, otherReason) : null, inWorkspace: true);
             return;
         }
 
@@ -201,12 +202,12 @@ public static partial class WorkerAnalyzer
         var external = context.Assembler.EnsureExternal(externalName);
         AddCallEdges(context, caller, external, gated ? "heuristic" : "verified",
             SpanEvidence(context.Entry, invocation, "semantic-symbol",
-                $"CALLS: the call in {caller.Node.QualifiedName} was resolved to symbol {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it stands in a conditional-compilation region or is bound through a using alias that one declares (heuristic)" : string.Empty)}."),
-            gated ? GatedAmbiguity(viaAlias, externalName) : null, inWorkspace: false);
+                $"CALLS: the call in {caller.Node.QualifiedName} was resolved to symbol {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it is not proven in every build: a conditional-compilation region, a using alias that one declares, a removed or omitted call, or a file the project may not compile (heuristic)" : string.Empty)}."),
+            gated ? GatedAmbiguity(viaAlias, externalName, otherReason) : null, inWorkspace: false);
     }
 
-    private static AmbiguityOut GatedAmbiguity(bool viaAlias, string candidate) =>
-        viaAlias ? AliasAmbiguity(candidate) : ConfigurationAmbiguity(candidate);
+    private static AmbiguityOut GatedAmbiguity(bool viaAlias, string candidate, string? otherReason = null) =>
+        viaAlias ? AliasAmbiguity(candidate) : otherReason is not null ? ReasonAmbiguity(otherReason, candidate) : ConfigurationAmbiguity(candidate);
 
     private static void EmitCreation(CallContext context, SyntaxNode creation, NodeRecord? caller)
     {
@@ -237,16 +238,17 @@ public static partial class WorkerAnalyzer
         // new X() hedefi TS adapter kuralıyla kurulan SINIFIN kendisidir.
         var inRegion = IsConfigurationDependent(context.Entry, creation);
         var viaAlias = !inRegion && IsAliasConfigurationDependent(context.Model, context.Entries, (creation as ObjectCreationExpressionSyntax)?.Type);
-        var gated = inRegion || viaAlias;
+        var otherReason = inRegion || viaAlias ? null : context.Entry.PathUncertain ? PathUncertainReason : null;
+        var gated = inRegion || viaAlias || otherReason is not null;
         var target = ResolveTargetRecord(context, containingType);
         if (target is not null)
         {
             AddCallEdges(context, caller, target, gated ? "heuristic" : "verified",
                 SpanEvidence(context.Entry, creation, "semantic-symbol",
                     gated
-                        ? $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName}, but it stands in a conditional-compilation region or is bound through a using alias that one declares (semantic-symbol, heuristic)."
+                        ? $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName}, but it is not proven in every build: a conditional-compilation region, a using alias that one declares, or a file the project may not compile (semantic-symbol, heuristic)."
                         : $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {target.Node.QualifiedName} (semantic-symbol, verified)."),
-                gated ? GatedAmbiguity(viaAlias, target.Node.QualifiedName) : null, inWorkspace: true);
+                gated ? GatedAmbiguity(viaAlias, target.Node.QualifiedName, otherReason) : null, inWorkspace: true);
             return;
         }
 
@@ -254,8 +256,8 @@ public static partial class WorkerAnalyzer
         var external = context.Assembler.EnsureExternal(externalName);
         AddCallEdges(context, caller, external, gated ? "heuristic" : "verified",
             SpanEvidence(context.Entry, creation, "semantic-symbol",
-                $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it stands in a conditional-compilation region or is bound through a using alias that one declares (heuristic)" : string.Empty)}."),
-            gated ? GatedAmbiguity(viaAlias, externalName) : null, inWorkspace: false);
+                $"CALLS: the object creation in {caller.Node.QualifiedName} was resolved to class {externalName} outside the analysis set; the external source is represented as an explicit UnknownExternal node{(gated ? ", and it is not proven in every build: a conditional-compilation region, a using alias that one declares, a removed or omitted call, or a file the project may not compile (heuristic)" : string.Empty)}."),
+            gated ? GatedAmbiguity(viaAlias, externalName, otherReason) : null, inWorkspace: false);
     }
 
     private static void EmitUnresolvedCall(

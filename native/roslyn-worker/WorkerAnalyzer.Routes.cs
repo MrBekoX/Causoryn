@@ -133,6 +133,7 @@ public static partial class WorkerAnalyzer
         var handlerRecord = ResolveHandler(context, handlerArguments);
         var receiver = invocation.Expression is MemberAccessExpressionSyntax receiverAccess ? receiverAccess.Expression : null;
         var prefix = receiver is null ? new KnownPrefix([], false) : EvaluateGroupPrefix(context.Model, receiver, 0);
+        var runtimeConditional = IsRuntimeConditional(context.Model, invocation);
         context.Registry.MinimalRoutes.Registrations.Add(new RouteRegistration(
             context.Entry,
             invocation,
@@ -141,8 +142,10 @@ public static partial class WorkerAnalyzer
             CapText(rawPath),
             handlerRecord,
             semanticBasis,
-            context.Entry.PathUncertain || IsConfigurationDependent(context.Entry, invocation),
-            prefix));
+            context.Entry.PathUncertain || IsConfigurationDependent(context.Entry, invocation) || runtimeConditional,
+            prefix,
+            RuntimeConditional: runtimeConditional,
+            Container: ContainingMethod(context.Model, invocation)));
     }
 
     private static List<string> ParseVerbsArgument(CallContext context, ExpressionSyntax expression)

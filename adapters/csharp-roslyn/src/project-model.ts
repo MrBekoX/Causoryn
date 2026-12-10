@@ -103,7 +103,11 @@ function createImportResolver(
           if (present === (exists[1] === "!")) return { skipped: true };
         }
       } else {
-        const result = evaluateCompileCondition(condition, new Map([["configuration", "Debug"]]));
+        // Only `$(Configuration)` is known at an import (no other property is evaluated at that point): any other
+        // property makes the condition unknown, so an imported Compile item is capped, never decided.
+        const result = /^'\$\(Configuration\)'/i.test(condition)
+          ? evaluateCompileCondition(condition, new Map([["configuration", "Debug"]]))
+          : null;
         if (result === false) return { skipped: true };
         if (result === null) conditional = true;
       }

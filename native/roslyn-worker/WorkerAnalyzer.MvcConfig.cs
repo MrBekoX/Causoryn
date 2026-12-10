@@ -81,6 +81,7 @@ public static partial class WorkerAnalyzer
 
         var receiver = invocation.Expression is MemberAccessExpressionSyntax access ? access.Expression : null;
         var prefix = receiver is null ? new UnreadablePrefix("the call has no receiver") : EvaluateGroupPrefix(context.Model, receiver, 0);
+        var runtimeConditional = IsRuntimeConditional(context.Model, invocation);
         context.Registry.MinimalRoutes.Registrations.Add(new RouteRegistration(
             context.Entry,
             invocation,
@@ -89,9 +90,11 @@ public static partial class WorkerAnalyzer
             string.Empty,
             null,
             semantic,
-            context.Entry.PathUncertain || IsConfigurationDependent(context.Entry, invocation),
+            context.Entry.PathUncertain || IsConfigurationDependent(context.Entry, invocation) || runtimeConditional,
             prefix,
-            IsControllerMap: true));
+            IsControllerMap: true,
+            RuntimeConditional: runtimeConditional,
+            Container: ContainingMethod(context.Model, invocation)));
     }
 
     private static string Where(SourceEntry entry, SyntaxNode node) =>

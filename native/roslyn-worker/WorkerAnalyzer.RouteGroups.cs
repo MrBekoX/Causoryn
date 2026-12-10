@@ -40,7 +40,9 @@ public static partial class WorkerAnalyzer
         bool SemanticBasis,
         bool Gated,
         GroupPrefix Prefix,
-        bool IsControllerMap = false);
+        bool IsControllerMap = false,
+        bool RuntimeConditional = false,
+        IMethodSymbol? Container = null);
 
     /** A `MapControllers`-family call whose receiver prefix is known: the controllers are mounted under it. */
     private sealed record ControllerMount(IReadOnlyList<string> Segments, bool IsVerified);
@@ -54,6 +56,9 @@ public static partial class WorkerAnalyzer
     {
         public List<RouteRegistration> Registrations { get; } = new();
         public List<GroupCallSite> CallSites { get; } = new();
+
+        /** Every invocation of a source method, per callee: the call sites that decide whether a registration in the method runs. */
+        public Dictionary<IMethodSymbol, List<(InvocationExpressionSyntax Site, SemanticModel Model)>> Invocations { get; } = new(SymbolEqualityComparer.Default);
 
         /** The readable, distinct mounts of the controllers (`MapControllers` and its siblings). */
         public List<ControllerMount> ControllerMounts { get; } = new();
@@ -273,7 +278,13 @@ public static partial class WorkerAnalyzer
         }
 
         var definition = (callee.ReducedFrom ?? callee).OriginalDefinition;
-        if (definition.DeclaringSyntaxReferences.IsEmpty || !definition.Parameters.Any(p => IsEndpointBuilderType(p.Type)))
+        if (definition.DeclaringSyntaxReferences.IsEmpty)
+        {
+            return;
+        }
+
+        RecordInvocation(context, definition, invocation);
+        if (!definition.Parameters.Any(p => IsEndpointBuilderType(p.Type)))
         {
             return;
         }
@@ -415,15 +426,24 @@ public static partial class WorkerAnalyzer
         assembler.AddWarning($"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — {reason}");
     }
 
+    private static string GatedText(RouteRegistration registration, string what) => registration.RuntimeConditional
+        ? $"the registration runs only under a run-time condition (an if or else branch, a ?: arm, a switch section, a catch, the right operand of &&, || or ??, or a ?. access), so {what} is not proven"
+        : $"the call stands in a conditional-compilation region (#if) or in a file the project may not compile (an unevaluated Compile Remove), so {what} depends on the build configuration";
+
     private static void EmitMinimalRoute(RouteRegistration registration, IReadOnlyList<string> segments, bool prefixVerified, GraphAssembler assembler, MinimalRouteScope scope)
     {
+        if (!registration.Gated && registration.Container is { } container && AllCallsConditional(scope, container, 0))
+        {
+            registration = registration with { Gated = true, RuntimeConditional = true };
+        }
+
         if (registration.IsControllerMap)
         {
             if (registration.Gated)
             {
                 scope.UnreadableControllerMaps++;
                 assembler.AddWarning(
-                    $"Controller route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the call stands in a conditional-compilation region (#if) or in a file the project may not compile (an unevaluated Compile Remove), so the mount of the controllers depends on the build configuration");
+                    $"Controller route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — {GatedText(registration, "the mount of the controllers")}");
             }
             else if (!scope.ControllerMounts.Any(m => m.Segments.SequenceEqual(segments)))
             {
@@ -443,7 +463,7 @@ public static partial class WorkerAnalyzer
             // An endpoint node has no resolution to cap: a registration inside a conditional-compilation region
             // exists in some build configurations only, so no endpoint is emitted.
             assembler.AddWarning(
-                $"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — the registration stands in a conditional-compilation region (#if) or in a file the project may not compile (an unevaluated Compile Remove), so the route depends on the build configuration");
+                $"Minimal API route not modeled: {registration.Entry.RelativePath} '{registration.MethodName}(...)' — {GatedText(registration, "the route")}");
             return;
         }
 
