@@ -260,6 +260,7 @@ and every candidate is listed in `ambiguity.candidates` and in the rationale.
 | Callee that is not a path (closure call, `f()()`, ...) | — | `unresolved` | UnknownExternal `(anonymous-call)` |
 | Bare call `foo()` where a local binding named `foo` is in scope (see "Local scopes") | — | `unresolved` | UnknownExternal `(anonymous-call)`; never an edge to the module-level `fn foo` |
 | Path call `T::f()` whose first segment is a type parameter of the fn, its `impl` or its trait | — | `unresolved` | UnknownExternal (call text); never a workspace type named `T` |
+| Qualified-self call `<X>::f()`, `<X as Trait>::f()` | `<Type>::f` is matched as `Type::f` and `<X as Trait>::f` as `Trait::f` (last two segments, as a path call); a self type that is no path (`<[T]>::f`, `<_>::f`, `<(A, B)>::f`) has no name to match | `heuristic` + ambiguity for one match, `unresolved` otherwise | never the module's own bare `fn f` (a qualified-self path is type-relative, whatever its segments after the `>` look like); `<T>::f()` on a type parameter is `unresolved` like `T::f()` |
 | Any call whose gates (see "Build configuration") do not all hold wherever its caller exists | as above | at most `heuristic` | `ambiguity.reason` states the gate; a `verified` candidate becomes `heuristic` |
 
 `verified` CALLS edges come only from same-module bare calls to a function that no local binding
@@ -336,13 +337,22 @@ bound to none of them in particular:
   `f` next to another declaration that calls `f` only under `#[cfg(feature = "x")]` is
   `heuristic`. A `#[cfg(P)]` / `#[cfg(not(P))]` pair of statements inside one declaration stays
   `heuristic` for both calls (the statement-pair rule, as everywhere).
+  "Makes that call" also excludes a name the declaration binds locally anywhere in its signature
+  or body (a parameter, a `let` or other pattern binding, a closure parameter, a nested `fn` or
+  other block-level item, a block-level `use`; a glob `use` or a pattern macro excludes every
+  name): the bare call may reach that binding, not the module's fn, so the other declaration's
+  plain call to the module's fn is `heuristic` (the walk ignores positions: a binding in an
+  unrelated block also excludes the name, a cap and never a fact). A trait method declared
+  with a default body under one alternative and without a body under another counts as a
+  declaration that makes no call, so the default body's calls are `heuristic`; the same holds
+  when the trait itself is declared once per alternative.
 
 **Route detection (L3):** an attribute whose last path segment is `get`, `post`, `put`, `delete`,
 `patch`, `head`, `options`, `connect` or `trace` (case-insensitive; `actix_web::get` works too)
 with a string-literal path, or `#[route("…", method = …)]` / `method(…)` (axum / actix / rocket
 patterns), declares a route handler. The framework serves the handler only when a registration
 passes it on, under the path the registration builds, so the worker reads the registrations of
-the request (`route_scan.rs`, `route_emit.rs`):
+the request (`route_scan.rs`, `route_emit.rs`). A qualified-self path (`<X>::scope(..)`) is type-relative and matches none of the registration forms below, as a handler or `configure` argument it is an unread registration (the route stays `heuristic`/absent):
 
 - Actix-Web: `App::new().service(h)`, `web::scope("/p")` (nested, also in `configure(f)` where
   `f(cfg: &mut web::ServiceConfig)` is a function of the request; a bare `scope("/p")` only when

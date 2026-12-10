@@ -323,7 +323,7 @@ def _has_added(function: ast.AST) -> bool:
 
 
 # Hops of names, imports, returns and wrapper calls that `_served_containers` follows.
-MAX_SERVED_DEPTH = 7
+MAX_SERVED_DEPTH = 12
 _VALUE_KINDS = frozenset({"param", "assign", "annassign", "augassign", "for", "with", "comp", "walrus", "match", "except"})
 
 
@@ -374,6 +374,71 @@ def _factory_values(analyzer: FileAnalyzer) -> List[Any]:
     return found
 
 
+def _stored_values(analyzer: FileAnalyzer, defining: Any, name: str) -> List[Tuple[Any, ast.AST]]:
+    """(scope, expression) of every value that is stored into the container a name holds:
+    `name[key] = value`, `name.update(...)`, `name.setdefault(key, value)`, anywhere in the
+    scope that binds the name (a loop that fills a dict of mounts)."""
+    graph = _graph(analyzer.collector)
+    key = (analyzer.path, id(defining), name)
+    if key in graph.stores:
+        return graph.stores[key]
+    graph.stores[key] = found = []
+    if analyzer.scopes is None:
+        return found
+    stack: List[Tuple[ast.AST, Any]] = [(defining.node, defining)]
+    while stack:
+        node, current = stack.pop()
+        inner = analyzer.scopes.scope_of(node) if isinstance(node, _NESTED) and node is not defining.node else None
+        current = inner or current
+        stack.extend((child, current) for child in ast.iter_child_nodes(node))
+        if isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name) and t.value.id == name for t in node.targets):
+                found.append((current, node.value))
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("update", "setdefault"):
+            if isinstance(node.func.value, ast.Name) and node.func.value.id == name:
+                found.extend((current, value) for value in [*node.args, *(k.value for k in node.keywords)])
+    return found
+
+
+def _iterated(analyzer: FileAnalyzer, scope: Any, iterable: ast.AST, depth: int) -> List[Any]:
+    """What a loop or comprehension over `iterable` binds its target to: the containers the iterable
+    denotes, and every container of a module of the request that it names (`for m in (v1, v2)`: the
+    target is a module, and any attribute of it may be an application)."""
+    found = _served_containers(analyzer, scope, iterable, depth + 1)
+    for sub in ast.walk(iterable):
+        if isinstance(sub, ast.Name) and scope is not None:
+            kind, defining = _binding_scope(analyzer, scope, sub.id)
+            bindings = defining.bindings.get(sub.id, []) if kind in ("local", "free", "global") and defining is not None else []
+            origin = import_origin(analyzer, defining, sub.id) if len(bindings) == 1 and bindings[0].kind == "import" else None
+            path = analyzer.collector.module_paths.get(origin) if origin else None
+            if path is not None:
+                found.extend(c for c in _graph(analyzer.collector).containers.values() if not c.local and c.key[0] == path)
+    return found
+
+
+def _passed_in(analyzer: FileAnalyzer, scope: Any, value: ast.AST) -> bool:
+    """Whether a value is (an attribute of) a parameter of the function it is read in."""
+    while isinstance(value, ast.Attribute):
+        value = value.value
+    if not isinstance(value, ast.Name):
+        return False
+    kind, defining = _binding_scope(analyzer, scope, value.id)
+    bindings = defining.bindings.get(value.id, []) if kind in ("local", "free", "global") and defining is not None else []
+    return bool(bindings) and all(b.kind == "param" for b in bindings)
+
+
+def _unresolved_loop(analyzer: FileAnalyzer, scope: Any, name: str, depth: int) -> bool:
+    """Whether a name is bound by a `for` or a comprehension whose iterable denotes no container
+    (`for m in load_plugins()`): the target may be anything, and an attribute of it too."""
+    kind, defining = _binding_scope(analyzer, scope, name)
+    for binding in defining.bindings.get(name, []) if kind in ("local", "free", "global") and defining is not None else []:
+        if binding.kind == "for" and isinstance(binding.node, (ast.For, ast.AsyncFor)) and not _iterated(analyzer, defining, binding.node.iter, depth):
+            return True
+        if binding.kind == "comp" and isinstance(binding.node, ast.comprehension) and not _iterated(analyzer, defining.parent or defining, binding.node.iter, depth):
+            return True
+    return False
+
+
 def _bound_values(analyzer: FileAnalyzer, scope: Any, name: ast.Name, depth: int) -> List[Any]:
     """The containers that the values bound to `name` serve: every assignment of it, the
     iterable of a loop that binds it, and what a module of the request that it imports
@@ -394,8 +459,35 @@ def _bound_values(analyzer: FileAnalyzer, scope: Any, name: ast.Name, depth: int
         elif binding.kind in ("assign", "annassign") and isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             found.extend(_served_containers(analyzer, defining, node.value, depth + 1))
         elif binding.kind == "for" and isinstance(node, (ast.For, ast.AsyncFor)):
-            found.extend(_served_containers(analyzer, defining, node.iter, depth + 1))
+            found.extend(_iterated(analyzer, defining, node.iter, depth))
+        elif binding.kind == "comp" and isinstance(node, ast.comprehension):
+            found.extend(_iterated(analyzer, defining.parent or defining, node.iter, depth))
+    if _is_filled(defining, name.id):
+        for stored_in, value in _stored_values(analyzer, defining, name.id):
+            found.extend(_served_containers(analyzer, stored_in, value, depth + 1))
     return found
+
+
+def _is_filled(defining: Any, name: str) -> bool:
+    """Whether a name is bound to a dict or list that the code fills afterwards (`mounts = {}`)."""
+    for binding in defining.bindings.get(name, []):
+        value = binding.node.value if isinstance(binding.node, (ast.Assign, ast.AnnAssign)) else None
+        if isinstance(value, (ast.Dict, ast.List, ast.Set, ast.DictComp, ast.ListComp, ast.SetComp)):
+            return True
+        if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in ("dict", "list", "defaultdict", "OrderedDict"):
+            return True
+    return False
+
+
+def _filled_from_parameters(analyzer: FileAnalyzer, scope: Any, argument: ast.AST) -> bool:
+    """Whether a mount argument is a dict that a function fills with its own parameters
+    (`def register(prefix, app): mounts[prefix] = app`): the caller decides which application it is."""
+    if not isinstance(argument, ast.Name):
+        return False
+    kind, defining = _binding_scope(analyzer, scope, argument.id)
+    if kind not in ("local", "free", "global") or defining is None or not _is_filled(defining, argument.id):
+        return False
+    return any(_passed_in(analyzer, stored_in, value) for stored_in, value in _stored_values(analyzer, defining, argument.id))
 
 
 def _served_by_assignment(analyzer: FileAnalyzer, scope: Any, name: ast.AST, depth: int = 0) -> List[Any]:
@@ -407,6 +499,10 @@ def _served_by_assignment(analyzer: FileAnalyzer, scope: Any, name: ast.AST, dep
         module, _, attr = ".".join([origin, *chain[1:]]).rpartition(".") if chain is not None and origin else ("", "", "")
         path = analyzer.collector.module_paths.get(module) if module else None
         other = analyzer.collector.analyzers.get(path) if path else None
+        if chain is not None and origin is None and _unresolved_loop(analyzer, scope, chain[0], depth):
+            # `for plugin in load(): app.mount(plugin.prefix, plugin.app)`: the loop lists nothing that is read.
+            return [c for other in analyzer.collector.analyzers.values() if other.scopes is not None
+                    for c in _served_containers(other, other.scopes.root, ast.Name(id=chain[-1], ctx=ast.Load()), depth + 1)]
         if other is None or other.scopes is None:
             return []
         return _bound_values(other, other.scopes.root, ast.Name(id=attr, ctx=ast.Load()), depth + 1)
@@ -432,15 +528,30 @@ def _served_containers(analyzer: FileAnalyzer, scope: Any, expression: ast.AST, 
     if isinstance(expression, (ast.Tuple, ast.List, ast.Set, ast.Dict)):
         parts = [*expression.values] if isinstance(expression, ast.Dict) else [*expression.elts]
         return [c for part in parts if part is not None for c in _served_containers(analyzer, scope, part, depth + 1)]
+    if isinstance(expression, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)) and analyzer.scopes is not None:
+        element = expression.value if isinstance(expression, ast.DictComp) else expression.elt
+        return _served_containers(analyzer, analyzer.scopes.scope_of(expression) or scope, element, depth + 1)
     if not isinstance(expression, ast.Call):
         return []
     target = resolve_declaration(analyzer, scope, expression.func)
     if target is None or target.kind != "Function" or target.analyzer.scopes is None:
         found: List[Any] = []
         if target is None and _held_by_value(analyzer, scope, expression.func):
-            for declared in _factory_values(analyzer):
-                found.extend(_served_containers(declared.analyzer, declared.analyzer.scopes.root, ast.Call(func=ast.Name(id=declared.name, ctx=ast.Load()), args=[], keywords=[]), depth + 1))
-        for argument in [*expression.args, *(item.value for item in expression.keywords)]:
+            # What the functions of a module serve depends only on the module and the depth that is left,
+            # so one mount walk expands them once per (module, depth): a call through a value inside a
+            # function that is itself expanded must not expand them all again.
+            expanded = _graph(analyzer.collector).expanded
+            if (analyzer.path, depth) not in expanded:
+                expanded[(analyzer.path, depth)] = reached = []
+                seen: Set[Tuple[str, str]] = set()
+                for declared in _factory_values(analyzer):
+                    for container in _served_containers(declared.analyzer, declared.analyzer.scopes.root, ast.Call(func=ast.Name(id=declared.name, ctx=ast.Load()), args=[], keywords=[]), depth + 1):
+                        if container.key not in seen:  # the same applications again would only multiply the lists
+                            seen.add(container.key)
+                            reached.append(container)
+            found.extend(expanded[(analyzer.path, depth)])
+        receiver = [expression.func.value] if isinstance(expression.func, ast.Attribute) else []  # `D.items()`, `D.values()`
+        for argument in [*receiver, *expression.args, *(item.value for item in expression.keywords)]:
             for sub in ast.walk(argument):
                 if isinstance(sub, (ast.Name, ast.Call)):
                     found.extend(_served_containers(analyzer, scope, sub, depth + 1))
@@ -497,10 +608,15 @@ def collect_factory_links(collector: RequestCollector) -> None:
         if id(call) in proven:
             continue
         callee = dotted_chain(call.func) or [""]
+        _graph(collector).expanded.clear()
         served_itself = serves_itself(analyzer, scope, call)  # `app.wsgi_app = DispatcherMiddleware(app.wsgi_app, ...)`
         for argument in [*call.args, *(item.value for item in call.keywords)]:
             if argument is served_itself:
                 continue
+            if _filled_from_parameters(analyzer, scope, argument):
+                for container in graph.containers.values():
+                    if not container.local:
+                        graph.escaped.setdefault(container.key, f"a function fills the mounts of {callee[-1]}() from its parameters (line {call.lineno})")
             for name in ast.walk(argument):
                 container = resolve_container(analyzer, scope, name) if isinstance(name, ast.Name) else None
                 if container is not None and container.local:

@@ -25,6 +25,10 @@ type operands struct {
 	// noArgs — do not read the arguments of a call (the receiver of a gin Run / echo Start:
 	// the value the method is called on, not what its constructor was given).
 	noArgs bool
+	// ctorNoArgs — do not read the arguments of a call of an in-house constructor (a function of
+	// the analysed set that returns a pointer to a named type or only composite literals; see
+	// isConstructor): what it stores, it does not serve.
+	ctorNoArgs bool
 }
 
 // newOperands — an empty set; the maps are allocated by the first fact (most arguments are
@@ -110,7 +114,7 @@ func collectOperands(f *fileCtx, e ast.Expr, out *operands, depth int) {
 		default:
 			collectOperands(f, v.Fun, out, depth+1)
 		}
-		if !out.noArgs {
+		if !out.noArgs && !(out.ctorNoArgs && f.structCtor(v)) {
 			for _, arg := range v.Args {
 				collectOperands(f, arg, out, depth+1)
 			}
@@ -398,18 +402,26 @@ func libraryValue(f *fileCtx, e ast.Expr, depth int) bool {
 	case *ast.CallExpr:
 		switch fn := v.Fun.(type) {
 		case *ast.SelectorExpr:
+			if id, ok := fn.X.(*ast.Ident); !ok || !f.isImportName(id) {
+				if f.libraryMethodResult(fn.Sel.Name) {
+					return true // `s.compressor().Handler(r)`: every method of that name returns a library type
+				}
+				if t := f.fieldType(fn); t != nil && f.libraryFuncType(t) {
+					return true // a function field that returns a library value
+				}
+			}
 			return libraryValue(f, fn, depth+1)
 		case *ast.Ident:
 			if f.dotLibrary && !f.dotAnalysed && !f.declaresName(fn) {
 				return true // `NewCompressor(5)` of a dot-imported library
 			}
-			return f.libraryResult(fn.Name)
+			return f.libraryResult(fn.Name) || f.libraryFuncValue(fn)
 		}
 	case *ast.SelectorExpr:
 		if id, ok := v.X.(*ast.Ident); ok && f.isImportName(id) {
 			return !f.imports[id.Name].modMatched
 		}
-		if t := f.fieldType(v); t != nil && libraryType(f, t) {
+		if t := f.fieldType(v); t != nil && f.foreignType(t) {
 			return true
 		}
 		return libraryValue(f, v.X, depth+1)
@@ -439,7 +451,7 @@ func libraryValue(f *fileCtx, e ast.Expr, depth int) bool {
 				}
 			}
 		case *ast.Field:
-			return libraryType(f, d.Type)
+			return f.foreignType(d.Type)
 		}
 	}
 	return false

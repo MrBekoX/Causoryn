@@ -47,7 +47,7 @@ export function emitExpressRoutes(context: AnalysisContext, entry: SourceEntry, 
     const last = registration.call.arguments[registration.call.arguments.length - 1];
     const kept = keepUnprovenRoute(context, entry, sourceFile, registration.call, registration.method, registration.routePath, last === undefined ? undefined : unwrap(last));
     assembler.addWarning(
-      `Route not modeled: ${entry.relativePath} '${registration.method} ${registration.routePath}' is on a router that is mounted under a prefix the worker cannot read, or only under a condition (no Endpoint created${kept ? "; kept as an unproven registration site on the File node" : ""})`,
+      `Route not modeled: ${entry.relativePath} '${registration.method} ${registration.routePath}' is on a router that is mounted under a prefix the worker cannot read, only under a condition, or through a mount that cannot tell which of several classes built it (no Endpoint created${kept ? "; kept as an unproven registration site on the File node" : ""})`,
     );
   }
   for (const group of model.claims.values()) {

@@ -12,7 +12,7 @@ use syn::{Expr, ExprMethodCall, Item, Pat, Token};
 use super::call_scopes::{expr_attrs, hoist_item, pattern_names, BindScope};
 use super::cfgs::is_gated;
 use super::route_scan::{
-    ends_with, flatten, is_rocket_ctor, path_names, unwrap_expr, Cx, RegScope, RegVisitor, Regs,
+    call_names, ends_with, flatten, is_rocket_ctor, unwrap_expr, Cx, RegScope, RegVisitor, Regs,
 };
 use super::tables::raw_name;
 
@@ -171,7 +171,7 @@ impl<'a, 'r, 'ast> Visit<'ast> for RegVisitor<'a, 'r> {
 
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         if let Expr::Path(func) = unwrap_expr(&call.func) {
-            let names = path_names(&func.path);
+            let names = call_names(func);
             if ends_with(&names, &["HttpServer", "new"])
                 || is_rocket_ctor(&names)
                 || ends_with(&names, &["rocket", "ignite"])

@@ -92,6 +92,7 @@ func AnalyzeWithModules(files []SourceFile, moduleFiles []ModuleFile, maxNodes i
 		importablePkgsByName: idx.importablePkgsByName,
 		methodsByName:        idx.methodsByName,
 		ifaceMethods:         idx.ifaceMethods,
+		typeIndex:            idx.typeIndex,
 		addNode:              gb.addNode,
 		addEdge:              gb.addEdge,
 		addWarning:           gb.addWarning,

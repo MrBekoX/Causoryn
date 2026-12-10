@@ -22,7 +22,7 @@ pub(super) fn process_bodies(tables: &mut Tables, ctx: &ItemCtx, items: &[Item],
                block: &syn::Block,
                (caller_gates, generics): (Gates, &[&syn::Generics])| {
         if scan {
-            altcalls::note(tables, &caller, &caller_gates, block);
+            altcalls::note(tables, &caller, &caller_gates, (sig, block));
             return;
         }
         // A fn declared under competing alternatives is one node: the gates it exists under
@@ -90,22 +90,25 @@ pub(super) fn process_bodies(tables: &mut Tables, ctx: &ItemCtx, items: &[Item],
                 let name = raw_name(&item_trait.ident);
                 for trait_item in &item_trait.items {
                     if let syn::TraitItem::Fn(method) = trait_item {
-                        if let Some(block) = &method.default {
-                            let method_name = raw_name(&method.sig.ident);
-                            let caller = NodeKey::with_path(
-                                "Method",
-                                join_q(&ctx.module, &format!("{name}::{method_name}")),
-                                ctx.rel_path,
-                            );
-                            let gated =
-                                union(&ctx.with(&item_trait.attrs), &gate_set(&method.attrs));
-                            run(
-                                tables,
-                                caller,
-                                &method.sig,
-                                block,
-                                (gated, &[&item_trait.generics, &method.sig.generics]),
-                            );
+                        let method_name = raw_name(&method.sig.ident);
+                        let caller = NodeKey::with_path(
+                            "Method",
+                            join_q(&ctx.module, &format!("{name}::{method_name}")),
+                            ctx.rel_path,
+                        );
+                        let gated = union(&ctx.with(&item_trait.attrs), &gate_set(&method.attrs));
+                        match &method.default {
+                            None if scan => altcalls::note_bodyless(tables, &caller, &gated),
+                            None => {}
+                            Some(block) => {
+                                run(
+                                    tables,
+                                    caller,
+                                    &method.sig,
+                                    block,
+                                    (gated, &[&item_trait.generics, &method.sig.generics]),
+                                );
+                            }
                         }
                     }
                 }

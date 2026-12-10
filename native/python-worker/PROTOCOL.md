@@ -501,21 +501,38 @@ their earlier warning texts).
   of the request (`app.mount("/v1", create_v1())`, `Mount("/v1", app=create_v1())`,
   `DispatcherMiddleware(root, {"/api": make_api()})`), a name that one assignment
   binds to such a call, or a call whose function returns the result of another
-  one (up to seven hops) marks every application that the function returns
+  one (up to twelve hops) marks every application that the function returns
   (`return app` in its own body) as passed, a module-level one too: its
   routes are served below the path and give no route. The hops follow what
   the value is: every assignment of a name (`sub = create_v1()` and later
-  `sub = create_v2()`), the iterable of a loop that binds the name, a name that
-  a module of the request imports (`from v1 import app`, `v1.app`), the
-  elements of a tuple, list or dict, and a wrapper call: a call that is not a
+  `sub = create_v2()`), the iterable of a loop or of a comprehension that binds
+  the name (`for prefix, sub in SUB_APPS.items()`, `.values()`, `[Mount(p, app=a)
+  for p, a in ...]`: the receiver of a call that is not a function of the request is
+  followed like its arguments), the values stored into a dict afterwards
+  (`mounts[prefix] = sub`, `mounts.update(...)`, `mounts.setdefault(...)`), a name
+  that a module of the request imports (`from v1 import app`, `v1.app`), the elements
+  of a tuple, list or dict, a comprehension, and a wrapper call: a call that is not a
   function of the request serves what its arguments denote
   (`CORSMiddleware(api)`, `GZipMiddleware(CORSMiddleware(api))`). A call
   through a value (a loop target, `FACTORIES[key]()`, a parameter, `self.build()`)
   may reach any factory: it marks the applications that every function of the
   request returns which the module, or a module it imports from, mentions as a
-  value (a dict or list of factories, an argument) too. An application that is
-  returned through a method of a class, or that a helper takes as a parameter
-  (`def mount_all(app, sub)`), is not followed.
+  value (a dict or list of factories, an argument) too. Where a mount takes a
+  value that the worker cannot read, it escapes broadly instead: a loop over modules of
+  the request (`for m in (v1, v2): app.mount(p, m.app)`) marks every container of those
+  modules; an attribute of a loop or comprehension target whose iterable lists nothing
+  that is read (`for plugin in load(): app.mount(plugin.prefix, plugin.app)`) marks
+  what every module of the request binds that attribute name to; a dict that is
+  itself the argument of the mount and that a function fills with its own parameter
+  (`def register(prefix, app): mounts[prefix] = app`) marks every application of the
+  request. A dict or list that is bound to a literal is followed through the values that
+  are stored into it afterwards; only the broad escape of a dict filled from parameters
+  needs the dict to be the argument of the mount itself (a dict that merely reaches a
+  constructor, `FastAPI(swagger_ui_parameters=cfg)`, marks nothing by it). The cost of one mount
+  walk is bounded: what the functions that a module mentions as values return is
+  expanded once per (module, hops left), not once per call through a value. An
+  application that is returned through a method of a class, or that a helper takes
+  as a parameter (`def mount_all(app, sub)`), is not followed.
 - **A Flask application behind `DispatcherMiddleware`.**
   `X.wsgi_app = DispatcherMiddleware(X.wsgi_app, {...})` (the `app=` keyword
   too; the prometheus_client idiom) leaves X served at its own paths: werkzeug
@@ -682,9 +699,23 @@ deselects from `config.option.keyword` and `config.option.markexpr` in
 `pytest_collection_modifyitems`), a write to `<config>.args`, a mutation of the `args`
 parameter inside a `pytest_*` function (`pytest_load_initial_conftests` may rewrite
 the arguments), a pluginmanager `register` / `import_plugin` / `consider_*` of an
-object that is not a class of the same module (pluggy adds the hooks of any
-object), and `addinivalue_line` or `getini` of `norecursedirs` or `testpaths`, or
-`addinivalue_line` with a name that is not a literal; the reason is session-wide.
+object that is not an instance of a class of the same module (a class with a base that is
+not a class of the module or `object`, or that has such a class as a base, inherits hooks that
+are not read: pluggy registers every method `dir()` lists), and `addinivalue_line` of a
+collection or selection ini name (`norecursedirs`, `testpaths`, `python_files`, `python_classes`,
+`python_functions`, `collect_imported_tests`, `consider_namespace_packages`, `doctest_glob`,
+`addopts`, `confcutdir`, `pythonpath`) or `getini` of `norecursedirs` or `testpaths`, or
+`addinivalue_line` with a name that is not a literal and not the target of a `for` over a literal
+list or tuple of strings or of string pairs (`for key, value in (("markers", "..."), ...)`:
+the names that the loop takes are read, and the loop caps only when one of them is such a name);
+the reason is session-wide. A store, delete or `setattr` on `<x>.option.*` caps only for a field
+that selects or collects (`keyword`, `markexpr`, `deselect`, `ignore`, `ignore_glob`, `importmode`,
+`lf`, `failedfirst`, `newfirst`, `stepwise*`, `file_or_dir`, `pyargs`, `confcutdir`, `noconftest`,
+`keepduplicates`, `collect_in_virtualenv`, `collectonly`, `doctestmodules`, `doctestglob`,
+`override_ini`, `inifilename`, `rootdir`, `plugins`, `args`) or a name that is not a literal;
+`config.option.verbose`, `tbstyle` or a plugin's own field (`astropy_header`, `numprocesses`) change
+nothing. `<x>.option` (or `known_args_namespace`, or a name bound to it by `=` or `:`) passed to any call
+other than `getattr`, `hasattr`, `isinstance`, `print`, `repr` or `str` may be written there: it caps.
 A module of the request that the plugin imports (one hop; a helper that it calls with
 the config) is scanned the same way, except that only a `pluginmanager` receiver counts
 as a registration (an application's own pluggy manager, `tox.plugin.manager`, does not).

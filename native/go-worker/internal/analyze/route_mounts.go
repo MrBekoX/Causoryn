@@ -369,7 +369,7 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 			case *ast.KeyValueExpr:
 				if key, ok := v.Key.(*ast.Ident); ok && key.Name == "Handler" {
 					o := newOperands()
-					o.resultOnly = true
+					o.resultOnly, o.ctorNoArgs = true, true
 					collectOperands(f, v.Value, o, 0)
 					m.addServed(o)
 				}
@@ -377,7 +377,7 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 				for i, lhs := range v.Lhs {
 					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "Handler" && len(v.Lhs) == len(v.Rhs) {
 						o := newOperands()
-						o.resultOnly = true
+						o.resultOnly, o.ctorNoArgs = true, true
 						collectOperands(f, v.Rhs[i], o, 0)
 						m.addServed(o)
 					}
@@ -413,7 +413,7 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 				}
 				if serverCalls[callee] {
 					o := newOperands()
-					o.resultOnly = true
+					o.resultOnly, o.ctorNoArgs = true, true
 					for _, arg := range v.Args {
 						collectOperands(f, arg, o, 0)
 					}

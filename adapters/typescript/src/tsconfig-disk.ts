@@ -173,7 +173,8 @@ export function createDiskConfigReader(
   return (rawRelPath: string): string | undefined => {
     const relPath = validateRelativeConfigPath(rawRelPath);
     if (relPath === undefined) return undefined;
-    if (!relPath.toLowerCase().endsWith(".json")) return undefined;
+    // Only `.json` files, and the presence of the three Mocha configs the worker does not parse (`.mocharc.yaml`, `.mocharc.yml`, `.mocharc.jsonc`).
+    if (!relPath.toLowerCase().endsWith(".json") && !/(?:^|\/)\.mocharc\.(?:ya?ml|jsonc)$/.test(relPath)) return undefined;
     if (hasForbiddenDiskSegment(relPath)) {
       addWarning(`rejected config path with a forbidden segment: ${relPath}`);
       return undefined;

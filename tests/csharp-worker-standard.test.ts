@@ -15,7 +15,7 @@
  * apart from MSTest 3 by the assembly that declares the attribute) is compiled once into a temporary directory and handed to the adapter as a reference directory.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,10 +142,10 @@ const dotnetAvailable = spawnSync("dotnet", ["--version"], { encoding: "utf8", s
 function sourcesOf(directory: string): { path: string; content: string }[] {
   const found: { path: string; content: string }[] = [];
   const visit = (current: string): void => {
-    for (const name of readdirSync(current).sort()) {
-      const full = path.join(current, name);
-      if (statSync(full).isDirectory()) visit(full);
-      else if (name.endsWith(".cs")) found.push({ path: path.relative(directory, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
+    for (const entry of readdirSync(current, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (entry.isFile() && entry.name.endsWith(".cs")) found.push({ path: path.relative(directory, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
     }
   };
   visit(directory);

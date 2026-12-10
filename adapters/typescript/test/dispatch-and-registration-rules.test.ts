@@ -198,7 +198,7 @@ describe("test configuration and setup files", () => {
         "jest.config.js": "module.exports = { setupFilesAfterEnv: ['<rootDir>/setup.js'] };\n",
         "setup.js": "jest.mock('./src/lib');\n",
         "src/lib.js": lib,
-        "src/lib.test.js": spec.replace("./lib", "./lib"),
+        "src/lib.test.js": spec,
       },
       JEST,
     );

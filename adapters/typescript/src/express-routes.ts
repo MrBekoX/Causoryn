@@ -14,6 +14,9 @@ import { expressBindingOf, joinExpressPaths, unwrap } from "./express-bindings.j
 import { writtenSymbolsOf } from "./reassigned-callees.js";
 import { markShadowedClaims, withoutUnprovenAllClaims } from "./express-claim-rules.js";
 import { CallSiteIndex } from "./express-call-sites.js";
+import { runsForBuiltClass } from "./dispatch-overrides.js";
+import { builtClassOf, creationSharedAcrossClasses } from "./express-class-mounts.js";
+import { readPath, readPaths } from "./express-paths.js";
 import { hasComputedLoad, loadProvesNothing, loadSitesIndex, testsRequireMain } from "./module-load-sites.js";
 import { TestFiles } from "./test-files.js";
 
@@ -49,6 +52,8 @@ interface Mount {
   readonly prefix: string | undefined;
   /** True when the `use(...)` call runs only under a condition. */
   readonly conditional: boolean;
+  /** The class a mounted `new C(...).router` (or a `const c = new C()` variable's `.router`) is built from; undefined when the worker cannot tell which class built the mounted object. */
+  readonly childClass: ts.ClassLikeDeclaration | undefined;
 }
 
 interface Registration {
@@ -172,8 +177,8 @@ class ExpressAnalysis {
     const loads = loadSitesIndex(this.context).get(file);
     if (loads === undefined) return hasComputedLoad(this.context);
     if (loads.length > MAX_CALL_SITES) return true;
-    // A module that tests `require.main === module` is written to be run: it is an entry even when a test also loads it (the test, not the application, is then its only loader).
-    if (loads.every((load) => this.tests.isTestFile(load.getSourceFile())) && testsRequireMain(file)) return hasComputedLoad(this.context);
+    // A module that tests `require.main === module` is written to be run: it is an entry even when a test (or a helper only tests load) also loads it (the tests, not the application, are then its only loaders).
+    if (loads.every((load) => this.tests.isTestFile(load.getSourceFile()) || this.tests.loadedOnlyByTests(load.getSourceFile())) && testsRequireMain(file)) return hasComputedLoad(this.context);
     path.add(file);
     return !loads.some((load) => !this.tests.isTestFile(load.getSourceFile()) && !loadProvesNothing(this.context, load) && !this.siteConditional(load, instance, path, depth + 1));
   }
@@ -350,63 +355,16 @@ class ExpressAnalysis {
     return undefined;
   }
 
-  /** The texts of a path argument made of literals and constants (several for an array of paths), or undefined when any of them is not readable. */
-  readPaths(expression: ts.Expression): readonly string[] | undefined {
-    const node = unwrap(expression);
-    if (!ts.isArrayLiteralExpression(node)) {
-      const one = this.readPath(node);
-      return one === undefined ? undefined : [one];
-    }
-    const paths: string[] = [];
-    for (const element of node.elements) {
-      const one = ts.isSpreadElement(element) ? undefined : this.readPath(element);
-      if (one === undefined) return undefined;
-      if (!paths.includes(one)) paths.push(one);
-    }
-    return paths.length === 0 ? undefined : paths;
-  }
-
-  /** The text of a path argument made of literals and constants, or undefined. */
-  readPath(expression: ts.Expression, depth = 0): string | undefined {
-    const node = unwrap(expression);
-    if (ts.isStringLiteralLike(node)) return node.text;
-    if (depth > 4) return undefined;
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      const left = this.readPath(node.left, depth + 1);
-      const right = left === undefined ? undefined : this.readPath(node.right, depth + 1);
-      return left === undefined || right === undefined ? undefined : left + right;
-    }
-    if (ts.isTemplateExpression(node)) {
-      let text = node.head.text;
-      for (const span of node.templateSpans) {
-        const part = this.readPath(span.expression, depth + 1);
-        if (part === undefined) return undefined;
-        text += part + span.literal.text;
-      }
-      return text;
-    }
-    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
-      const symbol = unwrapAliasSymbol(this.checker, this.checker.getSymbolAtLocation(ts.isIdentifier(node) ? node : node.name));
-      const declarations = symbol?.getDeclarations() ?? [];
-      const declaration = declarations[0];
-      if (symbol === undefined || declarations.length !== 1 || declaration === undefined || !ts.isVariableDeclaration(declaration)) return undefined;
-      if ((ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const) === 0 || declaration.initializer === undefined) return undefined;
-      if (writtenSymbolsOf(this.context).writes.has(symbol)) return undefined;
-      return this.readPath(declaration.initializer, depth + 1);
-    }
-    return undefined;
-  }
-
   /** The mount paths of the first argument of `use(...)`: the paths it names, `"none"` when it is no path (a handler or a router), `"unreadable"` when it is a path the worker cannot read. */
   private mountPaths(first: ts.Expression): readonly string[] | "none" | "unreadable" {
     const node = unwrap(first);
-    const text = this.readPath(node);
+    const text = readPath(this.context, node);
     if (text !== undefined) return [text];
     if (ts.isRegularExpressionLiteral(node)) return "unreadable";
     if (ts.isArrayLiteralExpression(node)) {
       const paths: string[] = [];
       for (const element of node.elements) {
-        const one = ts.isSpreadElement(element) ? undefined : this.readPath(element);
+        const one = ts.isSpreadElement(element) ? undefined : readPath(this.context, element);
         if (one === undefined) return this.instanceOf(node.elements[0] ?? node) !== undefined || node.elements.every((element) => !ts.isSpreadElement(element) && this.callable(element)) ? "none" : "unreadable";
         paths.push(one);
       }
@@ -467,7 +425,7 @@ class ExpressAnalysis {
         }
         handledCalls.add(node);
         const conditional = this.reachedConditionally(node, instance);
-        const routePaths = pathArgument === undefined ? undefined : this.readPaths(pathArgument);
+        const routePaths = pathArgument === undefined ? undefined : readPaths(this.context, pathArgument);
         if (routePaths === undefined) return undefined;
         for (const routePath of routePaths) {
           if (!routePath.startsWith("/")) continue;
@@ -477,6 +435,14 @@ class ExpressAnalysis {
       });
     }
 
+    /** The full paths one mount gives its child: the paths of the parent joined with the mount prefix. */
+    const joinedThrough = (mount: Mount, stack: readonly ExpressInstance[], paths: string[]): void => {
+      if (mount.prefix === undefined || mount.conditional) return; // a mount under a condition is not proven
+      for (const base of pathsOf(mount.parent, stack)) {
+        const joined = mount.prefix === "" || mount.prefix === "/" ? base : `${base.endsWith("/") ? base.slice(0, -1) : base}${mount.prefix}`;
+        if (!paths.includes(joined) && paths.length < MAX_PATHS) paths.push(joined);
+      }
+    };
     const memo = new Map<ExpressInstance, readonly string[]>();
     const pathsOf = (instance: ExpressInstance, stack: readonly ExpressInstance[]): readonly string[] => {
       const known = memo.get(instance);
@@ -488,22 +454,49 @@ class ExpressAnalysis {
         paths = instance.kind === "app" ? [""] : [];
       } else {
         paths = [];
-        for (const mount of parents) {
-          if (mount.prefix === undefined || mount.conditional) continue; // a mount under a condition is not proven
-          for (const base of pathsOf(mount.parent, [...stack, instance])) {
-            const joined = mount.prefix === "" || mount.prefix === "/" ? base : `${base.endsWith("/") ? base.slice(0, -1) : base}${mount.prefix}`;
-            if (!paths.includes(joined) && paths.length < MAX_PATHS) paths.push(joined);
-          }
-        }
+        for (const mount of parents) joinedThrough(mount, [...stack, instance], paths);
       }
       memo.set(instance, paths);
+      return paths;
+    };
+
+    // An instance created per object by a class that several concrete classes inherit (`router = Router()` in a base class) is one creation site for one object per class. When it is mounted at several
+    // places, or several classes register on it, a mount of `new C().router` serves only what an object of C registers, so each registration is composed with the mounts of the classes that run it.
+    const splitByClass = new Map<ExpressInstance, boolean>();
+    const isSplitByClass = (instance: ExpressInstance): boolean => {
+      let known = splitByClass.get(instance);
+      if (known === undefined) {
+        const own = mounts.filter((mount) => mount.child === instance);
+        const apart = own.some((first, index) => own.slice(index + 1).some((second) => first.parent !== second.parent || first.prefix === undefined || second.prefix === undefined || first.prefix !== second.prefix));
+        const registering = new Set(registrations.filter((registration) => registration.instance === instance).map((registration) => ts.findAncestor(registration.call, ts.isClassLike)));
+        known = own.length > 0 && (apart || registering.size >= 2) && creationSharedAcrossClasses(this.context, instance.creation);
+        splitByClass.set(instance, known);
+      }
+      return known;
+    };
+    /** The full paths a registration is served under, or "unknown" when the mounts cannot tell which class's objects serve it. */
+    const prefixesOf = (registration: Registration): readonly string[] | "unknown" => {
+      const instance = registration.instance;
+      if (instance === undefined) return [];
+      if (orphans.has(instance) || !isSplitByClass(instance)) return pathsOf(instance, []);
+      const paths: string[] = [];
+      for (const mount of mounts.filter((candidate) => candidate.child === instance)) {
+        if (mount.childClass === undefined) return "unknown";
+        const relation = runsForBuiltClass(this.context, registration.call, mount.childClass);
+        if (relation === "unknown") return "unknown";
+        if (relation === "run") joinedThrough(mount, [instance], paths);
+      }
       return paths;
     };
 
     const claims: Claim[] = [];
     const unreadableMounts: Registration[] = [];
     for (const registration of registrations) {
-      const prefixes = registration.instance === undefined ? [] : pathsOf(registration.instance, []);
+      const prefixes = prefixesOf(registration);
+      if (prefixes === "unknown") {
+        unreadableMounts.push(registration);
+        continue;
+      }
       if (prefixes.length === 0) {
         const { instance } = registration;
         if (instance !== undefined && (orphans.has(instance) || mounts.some((mount) => mount.child === instance))) {
@@ -546,6 +539,7 @@ class ExpressAnalysis {
     const paths = this.mountPaths(first);
     const rest = paths === "none" ? call.arguments : call.arguments.slice(1);
     const children: ExpressInstance[] = [];
+    const childClasses = new Map<ExpressInstance, ts.ClassLikeDeclaration | undefined>();
     const visit = (argument: ts.Expression): void => {
       const node = unwrap(argument);
       if (ts.isArrayLiteralExpression(node)) {
@@ -553,7 +547,10 @@ class ExpressAnalysis {
         return;
       }
       const child = ts.isSpreadElement(node) ? undefined : this.instanceOf(node);
-      if (child !== undefined && !children.includes(child)) children.push(child);
+      if (child !== undefined && !children.includes(child)) {
+        children.push(child);
+        childClasses.set(child, builtClassOf(this.context, node));
+      }
     };
     for (const argument of rest) visit(argument);
     for (const child of children) {
@@ -562,8 +559,9 @@ class ExpressAnalysis {
         continue;
       }
       const conditional = this.reachedConditionally(call, parent);
-      if (paths === "unreadable") mounts.push({ parent, child, prefix: undefined, conditional });
-      else for (const prefix of paths === "none" ? [""] : paths) mounts.push({ parent, child, prefix, conditional });
+      const childClass = childClasses.get(child);
+      if (paths === "unreadable") mounts.push({ parent, child, prefix: undefined, conditional, childClass });
+      else for (const prefix of paths === "none" ? [""] : paths) mounts.push({ parent, child, prefix, conditional, childClass });
     }
   }
 }

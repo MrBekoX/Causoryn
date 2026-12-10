@@ -392,9 +392,13 @@ the attribute `goTestCandidate` ("its package's TestMain can exit before m.Run, 
 function (`os.Exit(run(m))`, `goleak.VerifyTestMain(m)`) is not read, nor is a path that ends in `log.Fatal` or `panic`.
 When the TestMain never calls `m.Run` itself, the first statement that hands `m` on stands for the `m.Run` statement
 (`code := run(m); os.Exit(code)`, `exitCode, err := testMain(m); ...; os.Exit(exitCode)`): an exit before it is an early
-exit, and the statements after it are not read. A function literal that a statement calls at once
-(`os.Exit(func() int { defer ...; return m.Run() }())`, `func() { code = m.Run() }()`) is read in place; `m.Run` deeper
-(a `go` statement, a literal that is called later) is not read and caps the package.
+exit, and the statements after it are not read. A function literal that an expression, assignment or declaration
+statement calls at once
+(`os.Exit(func() int { defer ...; return m.Run() }())`, `func() { code = m.Run() }()`, `code := func() int {...}()`) is read in
+place, outside the right operand of `&&`/`||`; a literal called inside an `if`/`else`, `switch`, loop or `select` branch (or by a
+`defer` or `go` statement) runs `m.Run` only on that path: it is not read and caps the package, as is `m.Run` deeper
+(a literal that is called later). Cost: a literal called in both branches of an `if` (`m.Run` on every path) and an
+`if err := func() error {...}(); err != nil {...}` init that holds `m.Run` are capped.
 The helper-process idiom (`if os.Getenv("GO_WANT_HELPER") != "" { ...; os.Exit(0) }`) is capped too.
 The Test node has the
 declaration `span`, `File CONTAINS Test` is `verified`, and every call in the test body is a
@@ -636,8 +640,30 @@ error of the trace is towards a cap, never towards `verified`.
   parameter or struct field (of a type declared in the same file) that is initialised from one or
   declared with a library type, or a call of a function of the package whose single result has a library
   type. So a library wrapper around the root (`return cors.AllowAll().Handler(r)`) does not give the
-  user's only `Handler()` method the served exemption. Cost: a method name that only a library value
-  calls is not a served name (two heuristic edges of the table's H01/H02 probes lose their Endpoint).
+  user's only `Handler()` method the served exemption. The same holds for a call `x.m(...).Handler(r)` where every
+  method of the analysed set named `m` returns a single library type (`s.compressor().Handler(r)`), a call of a
+  function field whose type returns one, a local function value (`c := s.compressor; c().Handler(r)`, a function
+  literal, a function-typed parameter) that returns one, and for a receiver whose type is not one of the set's:
+  a parameter, local or struct field of an interface type (a literal, a name that any file of the package or of an
+  analysed imported package declares as an interface, an embedded interface), of a type parameter, or of a struct that
+  embeds an interface or a library type. These add no served method name either (a cap: the user's method keeps no
+  exemption). The type index of the request answers; nothing is traced. Cost: a method name that only a library value
+  calls is not a served name (two heuristic edges of the table's H01/H02 probes lose their Endpoint); a struct
+  field of a type declared in another file is read only through its own (library or interface) type.
+- *Constructor arguments are not served.* Reading a served operand (`ListenAndServe`/`Serve` arguments,
+  `Handler:`, `x.Handler =`) does not follow the arguments of a call of an in-house constructor: a function of the
+  analysed set that returns a single pointer to a plain type name, or whose every `return` is a composite literal
+  (`&T{...}`, `T{...}`, a local initialised from one) of one, whatever result type it declares (`http.Handler`). `server.New(router.New(), base)`
+  serves what the server's `ServeHTTP` does with its field (a `http.StripPrefix(base, s.app)` below an
+  environment base path), not what `New` was given, so the router stays capped. A middleware (`logging(r)`, a
+  function that returns `http.HandlerFunc(...)`, `next` or its parameter) keeps the old reading and serves what it
+  wraps; so does a decorator that returns the router itself. Cost: an in-house delegating server (`s.app.ServeHTTP`
+  only) next to an untraced `http.StripPrefix` loses the routes of the router it wraps (the form of the
+  accepted `s.engine.Run()` cost), and so does a struct-typed middleware (`return &logger{next}`); a variable that
+  `:=` or `var` initialises from such a literal counts as the literal, and so does a call of another such
+  constructor of the same package (`return build(app, base)`, up to 3 levels); a constructor that returns the
+  result of a function of another package, of a method or of a non-constructor is not recognised and keeps the old
+  reading.
 - *Run and Start.* The receiver of a gin `Run`, `RunTLS`, `RunUnix`, `RunFd`, `RunListener`,
   `RunQUIC` and of an echo `Start`, `StartTLS`, `StartAutoTLS`, `StartServer`, `StartH2CServer`
   (echo v5 `StartConfig.Start(ctx, e)`: the engine argument) serves the engine; it is read as a
