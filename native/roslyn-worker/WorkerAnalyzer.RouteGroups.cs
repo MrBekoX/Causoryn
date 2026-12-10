@@ -49,7 +49,10 @@ public static partial class WorkerAnalyzer
 
     private sealed record GroupCallSite(
         SourceEntry Entry,
-        IReadOnlyList<(IParameterSymbol Parameter, GroupPrefix Prefix)> Arguments);
+        IReadOnlyList<(IParameterSymbol Parameter, GroupPrefix Prefix)> Arguments,
+        bool Gated = false,
+        bool RuntimeConditional = false,
+        IMethodSymbol? Container = null);
 
     /** Registrations and the calls that hand a route group to another method, in visiting order. */
     private sealed class MinimalRouteScope
@@ -308,7 +311,9 @@ public static partial class WorkerAnalyzer
 
         if (arguments.Count > 0)
         {
-            context.Registry.MinimalRoutes.CallSites.Add(new GroupCallSite(context.Entry, arguments));
+            var runtime = IsRuntimeConditional(context.Model, invocation);
+            var gated = context.Entry.PathUncertain || IsConfigurationDependent(context.Entry, invocation) || runtime;
+            context.Registry.MinimalRoutes.CallSites.Add(new GroupCallSite(context.Entry, arguments, gated, runtime, ContainingMethod(context.Model, invocation)));
         }
     }
 
@@ -355,7 +360,24 @@ public static partial class WorkerAnalyzer
             }
         }
 
-        void Instantiate(IParameterSymbol parameter, IReadOnlyList<string> segments, bool verified, HashSet<IParameterSymbol> stack)
+        // A call that hands the group over under a condition (or from a method every analysed call of which is conditional)
+        // instantiates the registrations it reaches as gated: they exist only when that call runs.
+        (bool Gated, bool Runtime) SiteGate(GroupCallSite site, (bool Gated, bool Runtime) outer)
+        {
+            if (outer.Gated)
+            {
+                return outer;
+            }
+
+            if (site.Gated)
+            {
+                return (true, site.RuntimeConditional);
+            }
+
+            return site.Container is { } container && AllCallsConditional(scope, container, 0) ? (true, true) : (false, false);
+        }
+
+        void Instantiate(IParameterSymbol parameter, IReadOnlyList<string> segments, bool verified, HashSet<IParameterSymbol> stack, (bool Gated, bool Runtime) gate)
         {
             if (!stack.Add(parameter) || stack.Count > 8)
             {
@@ -368,15 +390,16 @@ public static partial class WorkerAnalyzer
                 {
                     var relative = (ParameterPrefix)registration.Prefix;
                     reached.Add(registration);
-                    EmitMinimalRoute(registration, segments.Concat(relative.Segments).ToList(), verified && relative.IsVerified, assembler, scope);
+                    var gated = gate.Gated && !registration.Gated ? registration with { Gated = true, RuntimeConditional = gate.Runtime || registration.RuntimeConditional } : registration;
+                    EmitMinimalRoute(gated, segments.Concat(relative.Segments).ToList(), verified && relative.IsVerified, assembler, scope);
                 }
             }
 
             if (callsByParameter.TryGetValue(parameter, out var calls))
             {
-                foreach (var (_, calleeParameter, prefix) in calls)
+                foreach (var (site, calleeParameter, prefix) in calls)
                 {
-                    Instantiate(calleeParameter, segments.Concat(prefix.Segments).ToList(), verified && prefix.IsVerified, stack);
+                    Instantiate(calleeParameter, segments.Concat(prefix.Segments).ToList(), verified && prefix.IsVerified, stack, SiteGate(site, gate));
                 }
             }
 
@@ -402,7 +425,7 @@ public static partial class WorkerAnalyzer
             {
                 if (prefix is KnownPrefix known)
                 {
-                    Instantiate(parameter, known.Segments, known.IsVerified, new HashSet<IParameterSymbol>(SymbolEqualityComparer.Default));
+                    Instantiate(parameter, known.Segments, known.IsVerified, new HashSet<IParameterSymbol>(SymbolEqualityComparer.Default), SiteGate(site, (false, false)));
                 }
             }
         }

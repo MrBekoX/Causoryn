@@ -86,14 +86,19 @@ public static partial class WorkerAnalyzer
         return value.HasValue && value.Value is bool constant && constant == inThen;
     }
 
-    /** The method declaration (not a local function, accessor or lambda owner) that holds `node`; lambdas are passed through. */
+    /** The method or local function declaration (not an accessor) that holds `node`; lambdas are passed through. */
     private static IMethodSymbol? ContainingMethod(SemanticModel model, SyntaxNode node)
     {
         foreach (var ancestor in node.Ancestors())
         {
-            if (ancestor is LocalFunctionStatementSyntax or AccessorDeclarationSyntax or BaseTypeDeclarationSyntax)
+            if (ancestor is AccessorDeclarationSyntax or BaseTypeDeclarationSyntax)
             {
                 return null;
+            }
+
+            if (ancestor is LocalFunctionStatementSyntax localFunction)
+            {
+                return model.GetDeclaredSymbol(localFunction)?.OriginalDefinition;
             }
 
             if (ancestor is MethodDeclarationSyntax method)
@@ -184,6 +189,12 @@ public static partial class WorkerAnalyzer
         return null;
     }
 
+    private static readonly HashSet<string> ImplementingGeneratorAttributes = new(StringComparer.Ordinal)
+    {
+        "Microsoft.Extensions.Logging.LoggerMessageAttribute",
+        "System.Runtime.InteropServices.JavaScript.JSImportAttribute",
+    };
+
     /**
      * A partial method the compiler removes when nothing implements it (C# standard 15.6.9): returns void, has no out
      * parameter and no access or other modifier. One with a modifier (`private static partial Regex Lower();` of a
@@ -192,6 +203,12 @@ public static partial class WorkerAnalyzer
     private static bool IsRemovablePartial(IMethodSymbol method)
     {
         if (!method.ReturnsVoid || method.Parameters.Any(p => p.RefKind == RefKind.Out))
+        {
+            return false;
+        }
+
+        // A source generator implements the partial methods that carry its attribute, whatever their modifiers.
+        if (method.GetAttributes().Any(a => ImplementingGeneratorAttributes.Contains(a.AttributeClass?.ToDisplayString() ?? string.Empty)))
         {
             return false;
         }
@@ -220,10 +237,36 @@ public static partial class WorkerAnalyzer
         }
 
         var defined = tree.Options.PreprocessorSymbolNames.ToHashSet(StringComparer.Ordinal);
-        var everywhere = symbols.Any(s => defined.Contains(s) && s != "DEBUG") ||
-            (symbols.Any() && tree.GetRoot().DescendantTrivia(descendIntoTrivia: false).Where(t => t.IsDirective).Select(t => t.GetStructure())
-                .OfType<DefineDirectiveTriviaSyntax>()
-                .Any(d => symbols.Contains(d.Name.ValueText)));
+        var everywhere = symbols.Any(s => defined.Contains(s) && s != "DEBUG") || FileDefines(tree).Overlaps(symbols);
         return !everywhere;
     }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SyntaxTree, HashSet<string>> DefineCache = new();
+
+    /**
+     * The names a file `#define`s in every configuration, computed once per tree: the active `#define` directives that
+     * stand outside every `#if` region (one inside a region defines its symbol in some configurations only).
+     */
+    private static HashSet<string> FileDefines(SyntaxTree tree) => DefineCache.GetValue(tree, static t =>
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        var depth = 0;
+        foreach (var trivia in t.GetRoot().DescendantTrivia(descendIntoTrivia: false))
+        {
+            switch (trivia.IsDirective ? trivia.GetStructure() : null)
+            {
+                case IfDirectiveTriviaSyntax:
+                    depth++;
+                    break;
+                case EndIfDirectiveTriviaSyntax:
+                    depth--;
+                    break;
+                case DefineDirectiveTriviaSyntax { IsActive: true } define when depth == 0:
+                    names.Add(define.Name.ValueText);
+                    break;
+            }
+        }
+
+        return names;
+    });
 }

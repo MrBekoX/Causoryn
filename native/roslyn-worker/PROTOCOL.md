@@ -149,8 +149,8 @@ result; the worker never reads project files itself.
 | `globalUsings` | object[] | Optional, ≤ 512. `name`: dotted C# name (identifier segments only); `alias`: one identifier; `static`: boolean. An entry whose `name` is not a dotted C# name, whose `alias` is not one identifier, or that is `static` together with an `alias` is dropped with a warning (it never reaches the generated tree); an unknown field, a missing `name` or more than 512 entries still reject the request. |
 | `projectReferences` | string[] | Optional, ≤ 512. Workspace-relative `.csproj` paths. |
 | `excludedSources` | string[] | Optional, ≤ 5000 (the file limit; more rejects the request with `LIMIT_EXCEEDED`). Workspace-relative POSIX paths of request files inside the project's directory that the project does not compile: a `Compile Remove`, `EnableDefaultCompileItems=false`, `EnableDefaultItems=false`, a `DefaultItemExcludes` entry, or the SDK's own excludes (`bin/**`, `obj/**`, `**/.*/**`, `**/*.user`, ...). The worker leaves these files out of the analysis (no node, no edge, no diagnostic of theirs) and says so in one warning. Entries outside the project's directory are ignored. Absent: every file of the directory is compiled. |
-| `compileItemsUncertain` | boolean | Optional. A `Compile Remove` the adapter could not evaluate (an MSBuild expression in its spec that is not an unconditional literal project property, a `Choose` block that holds a `Compile` item other than a literal `Remove`, a pattern that matches only when the case is ignored, an `<Import>` of a file that holds `Compile` items under a condition it cannot evaluate (any condition that reads a property other than `$(Configuration)` is one), an imported file that sets a compile-set property) or a compile-set property it could not read (`EnableDefaultCompileItems`, `EnableDefaultItems`, `DefaultItemExcludes` under a condition or with an expression). The `CONTAINS` and `TESTS` edges of every test in the project's files are `heuristic` (`ambiguity.reason`: the project has a Compile item the adapter cannot evaluate). A `Compile Include` the adapter cannot evaluate does not set this flag: an `Include` only adds files, so the evaluated set stays a subset of MSBuild's (a warning says the files it adds may be missing). Absent or `false`: the compile set is known. |
-| `compileUncertainSources` | string[] | Optional, ≤ 5000, paths like `excludedSources`. Request files that a `Compile Remove` with a literal spec (after the unconditional literal project properties in it are expanded) may remove in some builds: its `Condition` the adapter cannot evaluate, its condition or group reads `$(Configuration)` (a Remove that applies in one configuration only), or it stands inside a `<Choose>` block. The files its spec matches (the case ignored) that the project otherwise compiles. Per file, not per project: the tests of these files are `heuristic` (as with `compileItemsUncertain`), a controller route or Minimal API registration declared in them gets **no endpoint** and a warning, like a route inside `#if`, and their `CALLS`, `INHERITS` and `IMPLEMENTS` edges are `heuristic` (`ambiguity.reason`: the file may not be compiled by the project). Other files of the project keep their facts. Absent: none. |
+| `compileItemsUncertain` | boolean | Optional. A `Compile Remove` the adapter could not evaluate (an MSBuild expression in its spec that is not an unconditional literal project property; a property that a `<Choose>` block or a followed `<Import>` also sets is not one, whatever its value in the project body, a `Choose` block that holds a `Compile` item other than a literal `Remove`, a pattern that matches only when the case is ignored, an `<Import>` of a file that holds `Compile` items under a condition it cannot evaluate (any condition that reads a property other than `$(Configuration)` is one), an imported file that sets a compile-set property) or a compile-set property it could not read (`EnableDefaultCompileItems`, `EnableDefaultItems`, `DefaultItemExcludes` under a condition or with an expression). The `CONTAINS` and `TESTS` edges of every test in the project's files are `heuristic` (`ambiguity.reason`: the project has a Compile item the adapter cannot evaluate). A `Compile Include` the adapter cannot evaluate does not set this flag: an `Include` only adds files, so the evaluated set stays a subset of MSBuild's (a warning says the files it adds may be missing). Absent or `false`: the compile set is known. |
+| `compileUncertainSources` | string[] | Optional, ≤ 5000, paths like `excludedSources`. Request files that a `Compile Remove` with a literal spec (after the unconditional literal project properties in it are expanded) may remove in some builds: its `Condition` the adapter cannot evaluate, its condition or group reads `$(Configuration)` (a Remove that applies in one configuration only), it stands inside a `<Choose>` block, or it stands in an `<Import>`ed file whose own condition the adapter cannot evaluate (the project-wide `compileItemsUncertain` is set as well). The files its spec matches (the case ignored) that the project otherwise compiles. Per file, not per project: the tests of these files are `heuristic` (as with `compileItemsUncertain`), a controller route or Minimal API registration declared in them gets **no endpoint** and a warning, like a route inside `#if`, and their `CALLS`, `INHERITS` and `IMPLEMENTS` edges are `heuristic` (`ambiguity.reason`: the file may not be compiled by the project). Other files of the project keep their facts. Absent: none. |
 | `preprocessorSymbols` | string[] | Optional, ≤ 1024 (more rejects the request with `LIMIT_EXCEEDED`). The conditional-compilation symbols of the Debug configuration the project's files are parsed with: the project's `DefineConstants` (including `Directory.Build.props`), `DEBUG` and `TRACE` of the configuration, and the target-framework symbols (`NET10_0`, `NET10_0_OR_GREATER`, `NETCOREAPP3_1_OR_GREATER`, `NETSTANDARD2_0`, `NETFRAMEWORK`, ...). Each entry is one C# identifier of at most 256 characters; other entries are dropped with one warning; the list is sorted and de-duplicated. Absent: the worker parses with no symbol defined (the behaviour before this field existed). The adapter (`adapters/csharp-roslyn/src/preprocessor-symbols.ts`) computes the list from the MSBuild evaluation; the worker never reads project files itself. |
 
 Unknown fields, invalid project names or paths → `INVALID_ARGUMENT`; more than
@@ -529,10 +529,19 @@ Beyond `#if`, three more families of fact are not proven in every build or run
   counts for: an `if` or `else` branch, a `?:` arm, a switch section or arm, a
   `catch` clause, the right operand of `&&`, `||` or `??`, and a `?.` access. A
   condition that is a compile-time constant keeps the branch it selects and drops
-  the other. A method that holds a registration is conditional when the
-  analysed sources call it and every call (at most four caller levels deep)
-  runs under such a condition; a method nothing calls (a framework hook such as
-  `Startup.Configure`) is not capped. A loop body, an early `return` before the
+  the other. A method or local function that holds a registration is conditional
+  when the analysed sources call it and every call (at most four caller levels
+  deep) runs under such a condition; a method nothing calls (a framework hook
+  such as `Startup.Configure`) is not capped. **A route group or controller
+  mount handed to a registering method** is gated the same way: the call that
+  hands the group over (`app.MapGroup("/v2").MapTodos()`,
+  `app.MapGroup("/dev").MapApi()`) is checked with the same rules, and so is the
+  method that holds that call (every analysed call of it conditional). Each hand-over is
+  instantiated by its own call: the instantiation made by a conditional call
+  (also one made through a chain of hand-overs, one conditional link is enough),
+  one that stands in `#if` or in a file the project may not compile gets no
+  Endpoint and the run-time-condition warning, while another, unconditional call
+  of the same method keeps its Endpoint. A loop body, an early `return` before the
   registration, and a registration inside a method that a framework or another
   assembly calls under a condition are **not** modeled. The same policy as the
   TypeScript adapter (`conditional-site.ts`) and the Python worker (`routeadd.py`).
@@ -541,12 +550,20 @@ Beyond `#if`, three more families of fact are not proven in every build or run
   `ambiguity.reason`: a call to a partial method (void, no modifier, no `out`
   parameter) that no analysed part implements (C# standard 15.6.9; the worker
   runs no source generator, so an implementing part may exist in generated code;
-  a partial method with a modifier must be implemented and is not capped), and a
+  a partial method with a modifier must be implemented and is not capped; a
+  definition that carries `Microsoft.Extensions.Logging.LoggerMessageAttribute`
+  or `System.Runtime.InteropServices.JavaScript.JSImportAttribute` is implemented
+  by that attribute's source generator, with or without an access modifier, so its
+  calls stay `verified`; `LibraryImport` needs no entry, its generator rejects a
+  partial method with no access modifier; any other attribute keeps the cap), and a
   call to a `[Conditional]` method none of whose symbols is defined in every
   configuration (C# standard 22.5.3.2): `DEBUG` is Debug-only, a symbol the
   project does not define is never defined; `TRACE`, the project's other
   `preprocessorSymbols` and a symbol the file `#define`s count as defined
-  everywhere, so `Trace.WriteLine` stays `verified`.
+  everywhere, so `Trace.WriteLine` stays `verified`. A `#define` counts only
+  when it is active and stands outside every `#if` region (one inside a region
+  defines its symbol in some builds only); the file's names are computed once per
+  syntax tree.
 - **A file the project may not compile** (`compileUncertainSources`): the
   `CALLS`, `INHERITS` and `IMPLEMENTS` edges whose syntax stands in it are
   `heuristic` (`ambiguity.reason`: the file may not be compiled by the project).

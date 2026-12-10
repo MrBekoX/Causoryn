@@ -37,6 +37,7 @@ import {
   collectItems,
   evaluateCompileCondition,
   evaluateProperties,
+  markOverriddenProperties,
   hasPlainImports,
   type ImportResolver,
   snippet,
@@ -298,11 +299,14 @@ export function resolveCSharpProjectsFrom(
       ["configuration", "Debug"],
       ["defineconstants", "TRACE"],
     ]);
+    const resolveImport = createImportResolver(source, projectDir, parsedImports, warnings);
     if (propsFile !== null) evaluateProperties(propsFile, label, properties, warnings);
     evaluateProperties(parsedProject, label, properties, warnings);
     if (targetsFile !== null) evaluateProperties(targetsFile, label, properties, warnings);
+    for (const file of [propsFile, parsedProject, targetsFile]) {
+      if (file !== null) markOverriddenProperties(file, properties, resolveImport);
+    }
 
-    const resolveImport = createImportResolver(source, projectDir, parsedImports, warnings);
     const propsItems = propsFile !== null ? collectItems(propsFile, label, warnings, properties, resolveImport) : null;
     const projectItems = collectItems(parsedProject, label, warnings, properties, resolveImport);
     const targetsItems = targetsFile !== null ? collectItems(targetsFile, label, warnings, properties, resolveImport) : null;

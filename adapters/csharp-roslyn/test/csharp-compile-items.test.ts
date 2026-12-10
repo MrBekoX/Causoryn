@@ -266,4 +266,64 @@ describe("compile items of a project", () => {
     );
     expect(configuration.project?.excludedSources).toEqual(["App/Legacy/Old.cs"]);
   });
+
+  it("a literal Compile Remove of an <Import> under an unknown condition marks the files its spec matches, besides the project-wide cap", () => {
+    const sources = ["App/A.cs", "App/Legacy/Old.cs", "App/Other/New.cs"];
+    const imported = (body: string) => `<Project>${body}</Project>`;
+    const cases: Array<[string, string, string[]]> = [
+      ["a plain ItemGroup", imported('<ItemGroup><Compile Remove="Legacy/**" /></ItemGroup>'), ["App/Legacy/Old.cs"]],
+      [
+        "a Choose block",
+        imported('<Choose><When Condition="\'$(X)\' == \'1\'"><ItemGroup><Compile Remove="Legacy/**" /></ItemGroup></When></Choose>'),
+        ["App/Legacy/Old.cs"],
+      ],
+      ["a spec that matches nothing", imported('<ItemGroup><Compile Remove="Nothing/**" /></ItemGroup>'), []],
+    ];
+    for (const [name, content, expected] of cases) {
+      const { project } = resolveFiles(
+        { "App/App.csproj": csproj("<Import Project=\"build/r.props\" Condition=\"'$(TargetFramework)' != 'net48'\" />"), "App/build/r.props": content },
+        sources,
+      );
+      expect(project?.compileItemsUncertain, name).toBe(true);
+      expect(project?.compileUncertainSources ?? [], name).toEqual(expected);
+      expect(project?.excludedSources, name).toBeUndefined();
+    }
+  });
+
+  it("a property that a Choose block or a followed Import sets is not expanded in a Compile spec; an unrelated property does not stop the expansion", () => {
+    const sources = ["App/A.cs", "App/Legacy/Old.cs"];
+    const group = "<PropertyGroup><ExcludedSources>Unused/</ExcludedSources></PropertyGroup>";
+    const remove = '<ItemGroup><Compile Remove="$(ExcludedSources)**" /></ItemGroup>';
+    const choose = (name: string) =>
+      `<Choose><When Condition="'$(X)' == '1'" /><Otherwise><PropertyGroup><${name}>Legacy/</${name}></PropertyGroup></Otherwise></Choose>`;
+    const viaChoose = resolve(`${group}${choose("ExcludedSources")}${remove}`, sources);
+    expect(viaChoose.project?.compileItemsUncertain).toBe(true);
+    expect(viaChoose.project?.excludedSources).toBeUndefined();
+    const viaImport = resolveFiles(
+      {
+        "App/App.csproj": csproj(`${group}<Import Project="build/layout.props" />${remove}`),
+        "App/build/layout.props": "<Project><PropertyGroup><ExcludedSources>Legacy/</ExcludedSources></PropertyGroup></Project>",
+      },
+      sources,
+    );
+    expect(viaImport.project?.compileItemsUncertain).toBe(true);
+    const viaNested = resolveFiles(
+      {
+        "App/App.csproj": csproj(`${group}<Import Project="build/outer.props" />${remove}`),
+        "App/build/outer.props": '<Project><Import Project="inner.props" /></Project>',
+        "App/build/inner.props": "<Project><PropertyGroup><ExcludedSources>Legacy/</ExcludedSources></PropertyGroup></Project>",
+      },
+      sources,
+    );
+    expect(viaNested.project?.compileItemsUncertain).toBe(true);
+    const unrelated = resolveFiles(
+      {
+        "App/App.csproj": csproj(`<PropertyGroup><ExcludedSources>Legacy/</ExcludedSources></PropertyGroup>${choose("Other")}<Import Project="build/other.props" />${remove}`),
+        "App/build/other.props": "<Project><PropertyGroup><Third>y</Third></PropertyGroup></Project>",
+      },
+      sources,
+    );
+    expect(unrelated.project?.compileItemsUncertain).toBeUndefined();
+    expect(unrelated.project?.excludedSources).toEqual(["App/Legacy/Old.cs"]);
+  });
 });

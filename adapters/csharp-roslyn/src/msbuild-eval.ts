@@ -8,7 +8,12 @@
  * conditions, MSBuild expressions, `<Choose>` blocks and plain `<Import>`s are
  * reported via explicit warnings.
  */
-import type { XmlElement } from "./msbuild-xml.js";
+import { attribute, childrenNamed, conditionOf, isUnevaluated, type ImportResolver, type ParsedFile, type XmlElement } from "./msbuild-xml.js";
+import { MAX_IMPORT_DEPTH, expandLiteralProperties, markOverriddenProperties, recordSpecProperty } from "./msbuild-spec-properties.js";
+
+export { attribute, childrenNamed, conditionOf, isUnevaluated, markOverriddenProperties };
+export type { ImportResolver, ParsedFile };
+
 
 /** Same assembly name rule as the worker (ProjectModel.cs AssemblyNamePattern). */
 export const ASSEMBLY_NAME_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,255}$/;
@@ -34,30 +39,6 @@ const COMPILE_PROPERTIES: ReadonlySet<string> = new Set(["enabledefaultitems", "
 
 /** Key in the property map under which a compile-set property the model could not evaluate is recorded (never a property name). */
 export const COMPILE_UNCERTAIN_KEY = "!compile-uncertain";
-
-/** Keys under which an unconditional literal project property (not modeled otherwise) or a property of unknown value is recorded for `Compile` specs. */
-const LITERAL_PROPERTY_PREFIX = "!literal:";
-const OPAQUE_PROPERTY_PREFIX = "!opaque:";
-
-/** Records a property the model does not read: its literal value when it is set unconditionally, otherwise that its value is unknown. */
-function recordSpecProperty(property: XmlElement, groupCondition: string | null, properties: Map<string, string>): void {
-  const key = property.name.toLowerCase();
-  const value = property.text.trim();
-  if (groupCondition === null && conditionOf(property) === null && !isUnevaluated(value)) {
-    properties.set(LITERAL_PROPERTY_PREFIX + key, value);
-  } else {
-    properties.set(OPAQUE_PROPERTY_PREFIX + key, "1");
-  }
-}
-
-/** Substitutes `$(Name)` of an unconditional literal project property in a `Compile` spec; any other expression stays. */
-function expandLiteralProperties(spec: string, properties: ReadonlyMap<string, string>): string {
-  return spec.replace(/\$\(([A-Za-z_][A-Za-z0-9_]*)\)/g, (whole: string, name: string) => {
-    const key = name.toLowerCase();
-    if (properties.has(OPAQUE_PROPERTY_PREFIX + key)) return whole;
-    return properties.get(LITERAL_PROPERTY_PREFIX + key) ?? whole;
-  });
-}
 
 /** Properties a `Compile` item condition may compare (`TargetFramework` only when the project does not multi-target). */
 const COMPILE_CONDITION_PROPERTIES: ReadonlySet<string> = new Set([
@@ -91,34 +72,10 @@ const MAX_SNIPPET_CHARS = 160;
 /* XML helpers                                                         */
 /* ------------------------------------------------------------------ */
 
-export function attribute(element: XmlElement, name: string): string | undefined {
-  const wanted = name.toLowerCase();
-  for (const [key, value] of element.attributes) {
-    if (key.toLowerCase() === wanted) return value;
-  }
-  return undefined;
-}
-
-export function childrenNamed(element: XmlElement, name: string): XmlElement[] {
-  const wanted = name.toLowerCase();
-  return element.children.filter((child) => child.name.toLowerCase() === wanted);
-}
-
-export function conditionOf(element: XmlElement): string | null {
-  const raw = attribute(element, "Condition");
-  if (raw === undefined) return null;
-  const trimmed = raw.trim();
-  return trimmed.length === 0 ? null : trimmed;
-}
-
 /** Project-file text quoted in a warning: control characters flattened, length capped. */
 export function snippet(value: string): string {
   const flat = value.replace(/[\u0000-\u001f\u007f]+/g, " ");
   return flat.length > MAX_SNIPPET_CHARS ? `${flat.slice(0, MAX_SNIPPET_CHARS)}...` : flat;
-}
-
-export function isUnevaluated(value: string): boolean {
-  return value.includes("$(") || value.includes("@(") || value.includes("%(");
 }
 
 export function splitItemList(value: string): string[] {
@@ -147,11 +104,6 @@ export type UsingOperation =
   | { readonly kind: "include"; readonly specs: readonly string[]; readonly alias: string | undefined; readonly isStatic: boolean; readonly source: string }
   | { readonly kind: "remove"; readonly specs: readonly string[] };
 
-export interface ParsedFile {
-  readonly relativePath: string;
-  readonly root: XmlElement;
-}
-
 /** One literal `Compile` item (`Include` with an optional `Exclude`, or `Remove`) of a project file, in document order. */
 export interface CompileOperation {
   readonly kind: "include" | "remove";
@@ -175,18 +127,6 @@ export interface UncertainRemove {
   readonly specs: readonly string[];
   readonly reason: string;
 }
-
-/** What the project model gives `collectItems` to follow a plain `<Import>`: the parsed file, or why it is not available. */
-export type ImportResolver = (
-  from: ParsedFile,
-  project: string,
-  condition: string | null,
-) =>
-  | { readonly file: ParsedFile; /** The import's condition could not be evaluated: it may or may not apply. */ readonly conditional?: boolean }
-  | { readonly skipped: true }
-  | { readonly unavailable: string };
-
-const MAX_IMPORT_DEPTH = 8;
 
 interface CompileSink {
   readonly operations: CompileOperation[];
@@ -320,6 +260,8 @@ function collectImport(
   if (resolved.conditional === true) {
     if (containsElement(imported.root, "compile")) {
       sink.issues.push(`${file.relativePath} imports ${imported.relativePath}, which holds Compile items, under a condition that is not evaluated`);
+      // The literal Removes of such a file apply in some builds only: the files they match are uncertain, not just the tests.
+      collectUncertainRemoves(imported.root, properties, sink, `a Compile Remove in ${imported.relativePath}, imported by ${file.relativePath} under a condition that is not evaluated`);
     }
     return;
   }
@@ -367,6 +309,22 @@ function collectCompileInOrder(
  * remove limited to its spec); any other `Compile` item in it keeps the project-wide cap.
  */
 function collectChooseCompile(choose: XmlElement, file: ParsedFile, properties: ReadonlyMap<string, string>, sink: CompileSink): void {
+  const reason = `a Compile Remove in a <Choose> block of ${file.relativePath} applies in some builds only and the block is not evaluated`;
+  if (collectUncertainRemoves(choose, properties, sink, reason)) {
+    sink.issues.push(`a <Choose> block in ${file.relativePath} contains Compile items; conditional blocks are not evaluated`);
+  }
+}
+
+/**
+ * Sends the literal `Compile Remove` items below `root` (item groups, `<Choose>`, `<When>`, `<Otherwise>`) to the
+ * uncertain removes, as `reason` says. Returns true when a `Compile` item of another form is there (the caller keeps the cap).
+ */
+function collectUncertainRemoves(
+  root: XmlElement,
+  properties: ReadonlyMap<string, string>,
+  sink: CompileSink,
+  reason: string,
+): boolean {
   let other = false;
   const visit = (element: XmlElement, depth: number): void => {
     for (const child of element.children) {
@@ -377,20 +335,15 @@ function collectChooseCompile(choose: XmlElement, file: ParsedFile, properties: 
         if (spec === undefined || isUnevaluated(spec)) {
           other = true;
         } else {
-          sink.uncertainRemoves.push({
-            specs: splitItemList(spec),
-            reason: `a Compile Remove in a <Choose> block of ${file.relativePath} applies in some builds only and the block is not evaluated`,
-          });
+          sink.uncertainRemoves.push({ specs: splitItemList(spec), reason });
         }
       } else if (depth < 16 && ["when", "otherwise", "itemgroup", "choose"].includes(name)) {
         visit(child, depth + 1);
       }
     }
   };
-  visit(choose, 0);
-  if (other) {
-    sink.issues.push(`a <Choose> block in ${file.relativePath} contains Compile items; conditional blocks are not evaluated`);
-  }
+  visit(root, 0);
+  return other;
 }
 
 export function collectItems(

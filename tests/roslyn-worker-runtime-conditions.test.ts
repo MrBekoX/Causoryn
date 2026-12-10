@@ -162,6 +162,103 @@ describe.skipIf(!dotnetAvailable)("roslyn-worker: a route registered under a run
   });
 });
 
+describe.skipIf(!dotnetAvailable)("roslyn-worker: a call that hands a route group to a registering method under a condition", () => {
+  const items = [
+    "public static class Ext",
+    "{",
+    '    public static IEndpointRouteBuilder MapItems(this IEndpointRouteBuilder e) { e.MapGet("/items", () => "i"); return e; }',
+    '    public static void MapMounts(this IEndpointRouteBuilder e) { e.MapControllers(); }',
+    "}",
+  ].join("\n");
+  const extras = [
+    "public static class Extras",
+    "{",
+    '    public static void AddExtras(WebApplication a) { a.MapGroup("/x").MapItems(); }',
+    '    public static void Outer(WebApplication a) { Inner(a); }',
+    '    static void Inner(WebApplication a) { a.MapGroup("/y").MapItems(); }',
+    "}",
+  ].join("\n");
+  const controller = [
+    "using Microsoft.AspNetCore.Mvc;",
+    '[ApiController][Route("api/[controller]")]',
+    "public class PingController : ControllerBase { [HttpGet] public string Get() => \"pong\"; }",
+  ].join("\n");
+
+  it("an unconditional call keeps its route; the call under an if, a ?: arm, a switch section, a catch or an && is not proven", () => {
+    const body = [
+      'app.MapGroup("/a").MapItems();',
+      'app.MapGroup("/b").MapItems();',
+      'if (app.Configuration.GetValue<bool>("F")) { app.MapGroup("/flag").MapItems(); }',
+      'if (app.Environment.IsDevelopment()) app.MapGroup("/dev").MapItems();',
+      'var arm = app.Configuration["X"] == "1" ? app.MapGroup("/arm").MapItems() : null;',
+      'switch (app.Environment.EnvironmentName) { case "Staging": app.MapGroup("/stg").MapItems(); break; }',
+      'try { app.MapGroup("/try").MapItems(); } catch (System.Exception) { app.MapGroup("/catch").MapItems(); }',
+      '_ = app.Environment.IsDevelopment() && app.MapGroup("/and").MapItems() is not null;',
+    ].join("\n");
+    const response = analyze([{ path: "App/Program.cs", content: webProgram(body, items) }]);
+    expect(endpoints(response)).toEqual(["GET /a/items", "GET /b/items", "GET /try/items"]);
+  });
+
+  it("a call in a method (or local function) whose every call is conditional is not proven; one reached unconditionally is", () => {
+    const body = [
+      'app.MapGroup("/p").MapItems();',
+      'if (app.Configuration.GetValue<bool>("E")) { Extras.AddExtras(app); }',
+      'if (app.Environment.IsDevelopment()) { Extras.Outer(app); }',
+      'static void Local(WebApplication a) { a.MapGroup("/l").MapItems(); }',
+      'if (app.Configuration.GetValue<bool>("L")) { Local(app); }',
+      'static void Both(WebApplication a) { a.MapGroup("/m").MapItems(); }',
+      "Both(app);",
+      'if (app.Configuration.GetValue<bool>("M")) { Both(app); }',
+    ].join("\n");
+    const response = analyze([{ path: "App/Program.cs", content: webProgram(body, `${items}\n${extras}`) }]);
+    expect(endpoints(response)).toEqual(["GET /m/items", "GET /p/items"]);
+  });
+
+  it("a nested hand-over keeps the condition of the outer call; a constant condition keeps the branch it selects", () => {
+    const extra = [
+      items,
+      "public static class Nest { public static void MapAll(this IEndpointRouteBuilder b) { b.MapGroup(\"/inner\").MapItems(); } }",
+      "public static class Flags { public const bool On = true; public const bool Off = false; }",
+    ].join("\n");
+    const body = [
+      'app.MapGroup("/o1").MapAll();',
+      'if (app.Environment.IsDevelopment()) { app.MapGroup("/o2").MapAll(); }',
+      'if (Flags.On) { app.MapGroup("/on").MapItems(); }',
+      'if (Flags.Off) { app.MapGroup("/off").MapItems(); }',
+    ].join("\n");
+    const response = analyze([{ path: "App/Program.cs", content: webProgram(body, extra) }]);
+    expect(endpoints(response)).toEqual(["GET /o1/inner/items", "GET /on/items"]);
+  });
+
+  it("a call site under #if or in a file the project may not compile is not proven", () => {
+    const hash = analyze([
+      { path: "App/Program.cs", content: webProgram('app.MapGroup("/a").MapItems();\n#if DEBUG\napp.MapGroup("/dbg").MapItems();\n#endif', items) },
+    ]);
+    expect(endpoints(hash)).toEqual(["GET /a/items"]);
+    const uncertain = analyze(
+      [
+        { path: "App/Program.cs", content: webProgram('app.MapGroup("/a").MapItems();\nOptional.Mount(app);', items) },
+        { path: "App/Optional.cs", content: 'public static class Optional { public static void Mount(WebApplication a) { a.MapGroup("/opt").MapItems(); } }' },
+      ],
+      { compileUncertainSources: ["App/Optional.cs"] },
+    );
+    expect(endpoints(uncertain)).toEqual(["GET /a/items"]);
+  });
+
+  it("a controller mount handed over under a condition gives no endpoint; an unconditional mount keeps it", () => {
+    const run = (body: string) =>
+      endpoints(
+        analyze([
+          { path: "App/Program.cs", content: webProgram(body, items) },
+          { path: "App/Ping.cs", content: controller },
+        ]),
+      );
+    expect(run('app.MapMounts();\nif (app.Environment.IsDevelopment()) { app.MapGroup("/dev").MapMounts(); }')).toEqual(["GET /api/Ping"]);
+    expect(run('app.MapMounts();\napp.MapGroup("/v1").MapMounts();')).toEqual(["GET /api/Ping", "GET /v1/api/Ping"]);
+    expect(run('app.MapGroup("/v2").MapMounts();\nif (app.Environment.IsDevelopment()) { app.MapMounts(); }')).toEqual(["GET /v2/api/Ping"]);
+  });
+});
+
 describe.skipIf(!dotnetAvailable)("roslyn-worker: calls the compiler removes or omits are heuristic", () => {
   const symbols = { preprocessorSymbols: ["DEBUG", "FEATURE", "TRACE"] };
   const hooks = [
@@ -219,6 +316,72 @@ describe.skipIf(!dotnetAvailable)("roslyn-worker: calls the compiler removes or 
       symbols,
     );
     expect(calls(response, "P.Use.A")).toEqual(["P.Log.V verified"]);
+  });
+
+  it("a #define inside an #if region defines its symbol in some builds only; an active top-level one in every build", () => {
+    const response = analyze(
+      [
+        {
+          path: "App/Log.cs",
+          content: [
+            "#define TOP",
+            "#if RELEASE",
+            "#define INREGION",
+            "#endif",
+            "using System.Diagnostics;",
+            "namespace P;",
+            "public static class Log",
+            "{",
+            '    [Conditional("TOP")] public static void T(string m) { }',
+            '    [Conditional("INREGION")] public static void R(string m) { }',
+            "}",
+            'public class Use { public void A() { Log.T("t"); } public void B() { Log.R("r"); } public void C() { Log.T("t"); Log.R("r"); } }',
+          ].join("\n"),
+        },
+      ],
+      symbols,
+    );
+    expect(calls(response, "P.Use.A")).toEqual(["P.Log.T verified"]);
+    expect(calls(response, "P.Use.B")).toEqual(["P.Log.R heuristic"]);
+    expect(calls(response, "P.Use.C")).toEqual(["P.Log.R heuristic", "P.Log.T verified"]);
+  });
+
+  it("a partial method with no access modifier that a source generator implements keeps verified calls; another attribute keeps the cap", () => {
+    const response = analyze(
+      [
+        {
+          path: "App/Gen.cs",
+          content: [
+            "using System;",
+            "using System.Runtime.InteropServices.JavaScript;",
+            "using Microsoft.Extensions.Logging;",
+            "namespace P;",
+            "[AttributeUsage(AttributeTargets.Method)] public sealed class HookAttribute : Attribute { }",
+            "public partial class Worker",
+            "{",
+            '    [LoggerMessage(Level = LogLevel.Information, Message = "start {Id}")] partial void LogStart(int id);',
+            '    [JSImport("globalThis.console.log")] static partial void ConsoleLog(string message);',
+            "    [Hook] partial void OnTick(int n);",
+            '    [Obsolete("x")] partial void OnLegacy(int n);',
+            "    partial void OnPlain(int n);",
+            "    static int PickA(int i) => i;",
+            "    static int PickB(int i) => i;",
+            "    public void Run(int id) { LogStart(PickA(id)); ConsoleLog(\"x\"); OnTick(PickB(id)); OnLegacy(id); OnPlain(id); }",
+            "}",
+          ].join("\n"),
+        },
+      ],
+      symbols,
+    );
+    expect(calls(response, "P.Worker.Run")).toEqual([
+      "P.Worker.ConsoleLog verified",
+      "P.Worker.LogStart verified",
+      "P.Worker.OnLegacy heuristic",
+      "P.Worker.OnPlain heuristic",
+      "P.Worker.OnTick heuristic",
+      "P.Worker.PickA verified",
+      "P.Worker.PickB heuristic",
+    ]);
   });
 
   it("a call to a partial method nobody implements is heuristic, with its arguments; an implemented one and a source-generator style partial are verified", () => {
