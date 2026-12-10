@@ -32,6 +32,9 @@ type fileCtx struct {
 	gate buildGate
 	// noScopes — the file was parsed without object resolution (see parseWorkspaceFiles).
 	noScopes bool
+	// dotAnalysed — the file dot-imports a package of the analysed set: an identifier it
+	// uses may be a declaration of that package (route_operands.go reads it as untraceable).
+	dotAnalysed bool
 	// outsidePattern — the file lies in a directory that `./...` skips (testdata, vendor, _x, .x).
 	outsidePattern bool
 	testing        *testingBinding // cached "testing" import binding (test_funcs.go)
@@ -218,6 +221,8 @@ type parsedWorkspace struct {
 	types       []*typeInfo
 	diagnostics []Diagnostic
 	importCount int
+	// testMainDirs — the directories whose TestMain can exit before m.Run (testmain.go).
+	testMainDirs map[string]bool
 }
 
 // parseWorkspaceFiles — Phase 1: parse files and collect imports, functions, and types.
@@ -289,6 +294,11 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 					local = local[idx+1:]
 				}
 			}
+			if local == "." {
+				if _, matched := resolveImportDir(modRoots, ctx.dir, pathValue); matched {
+					ctx.dotAnalysed = true
+				}
+			}
 			if local != "_" && local != "." && local != "" {
 				out.importCount++
 				spec := newImportSpec(out.importCount, local, pathValue, aliased, modRoots, ctx.dir)
@@ -319,6 +329,12 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 			case *ast.FuncDecl:
 				recv := receiverTypeName(d)
 				fi := &funcInfo{file: ctx, decl: d, pkg: ctx.pkgName, pkgKey: ctx.pkgKey, name: d.Name.Name, recv: recv}
+				if isTestMain(ctx, d) && testMainExitsEarly(ctx, d) {
+					if out.testMainDirs == nil {
+						out.testMainDirs = map[string]bool{}
+					}
+					out.testMainDirs[ctx.dir] = true
+				}
 				if isGoTestFunc(ctx, d) {
 					switch {
 					case ctx.gated != "":
@@ -357,6 +373,11 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 					out.types = append(out.types, ti)
 				}
 			}
+		}
+	}
+	for _, fi := range out.funcs {
+		if fi.isTest && out.testMainDirs[fi.file.dir] {
+			fi.isTest, fi.testCandidate = false, gateTestMain
 		}
 	}
 	return out

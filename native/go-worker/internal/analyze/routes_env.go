@@ -40,6 +40,7 @@ func frameworkOf(importPath string) string {
 // routerInfo — what the worker proves about a router value: the framework and
 // the path prefix of the routes registered on it (known = the prefix is read).
 type routerInfo struct {
+	id     *routerID // the router the value belongs to: a group or sub-router keeps its parent's
 	fw     string
 	prefix string
 	known  bool
@@ -55,16 +56,24 @@ type routerInfo struct {
 	root bool
 }
 
+// routerID — the identity of one router: every group and sub-router derived from it, and
+// every copy of its value, carry the same pointer (route_dups.go).
+type routerID struct{ _ byte }
+
+// defaultMuxID — http.DefaultServeMux, whichever file registers on it.
+var defaultMuxID routerID
+
 // routeEnv — the router values of one function body.
 type routeEnv struct {
-	actx    *analysisContext
-	fi      *funcInfo
-	objs    map[*ast.Object]*routerInfo
-	tainted map[*ast.Object]bool    // reassigned or address-taken: not a proven value
-	manual  map[*ast.Object]bool    // `x.ServeHTTP(...)` is called inside a function literal
-	inLit   map[*ast.Object]bool    // declared inside a function literal: not what the function returns
-	mounts  map[*ast.Object][]mount // `recv.Mount(pattern, sub)` calls that mount a local router
-	parents map[ast.Node]ast.Node   // the parent of every call and selector expression
+	actx     *analysisContext
+	fi       *funcInfo
+	objs     map[*ast.Object]*routerInfo
+	tainted  map[*ast.Object]bool    // reassigned or address-taken: not a proven value
+	manual   map[*ast.Object]bool    // `x.ServeHTTP(...)` is called inside a function literal
+	inLit    map[*ast.Object]bool    // declared inside a function literal: not what the function returns
+	returned map[*ast.Object]bool    // the variables a top-level return of the function hands out (lazy)
+	mounts   map[*ast.Object][]mount // `recv.Mount(pattern, sub)` calls that mount a local router
+	parents  map[ast.Node]ast.Node   // the parent of every call and selector expression
 }
 
 type mount struct {
@@ -102,12 +111,12 @@ func (e *routeEnv) typeRouter(t ast.Expr) *routerInfo {
 	fw := frameworkOf(importPath)
 	switch {
 	case fw == fwGin && sel.Sel.Name == "Engine", fw == fwEcho && sel.Sel.Name == "Echo", fw == fwHTTP && sel.Sel.Name == "ServeMux":
-		return &routerInfo{fw: fw, known: true}
+		return &routerInfo{fw: fw, known: true, id: &routerID{}}
 	case fw == fwGin && (sel.Sel.Name == "RouterGroup" || sel.Sel.Name == "IRouter" || sel.Sel.Name == "IRoutes"),
 		fw == fwEcho && sel.Sel.Name == "Group",
 		fw == fwChi && (sel.Sel.Name == "Router" || sel.Sel.Name == "Mux"),
 		fw == fwGorilla && sel.Sel.Name == "Router":
-		return &routerInfo{fw: fw}
+		return &routerInfo{fw: fw, id: &routerID{}}
 	}
 	return nil
 }
@@ -163,9 +172,9 @@ func (e *routeEnv) eval(expr ast.Expr) *routerInfo {
 		if pkg, ok := v.X.(*ast.Ident); ok && v.Sel.Name == "DefaultServeMux" {
 			if importPath, ok := e.importPathOf(pkg); ok && importPath == "net/http" {
 				if e.actx.mounts.defaultMuxMoved {
-					return &routerInfo{fw: fwHTTP, why: whyDefaultMux}
+					return &routerInfo{fw: fwHTTP, why: whyDefaultMux, id: &defaultMuxID}
 				}
-				return &routerInfo{fw: fwHTTP, known: true}
+				return &routerInfo{fw: fwHTTP, known: true, id: &defaultMuxID}
 			}
 		}
 	case *ast.CallExpr:
@@ -200,9 +209,9 @@ func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
 		}
 		lit, isLit := firstArgLiteral(inner)
 		if !isLit || !base.known {
-			return &routerInfo{fw: fwGorilla, gate: base.gate}
+			return &routerInfo{fw: fwGorilla, gate: base.gate, id: base.id}
 		}
-		return &routerInfo{fw: fwGorilla, prefix: joinPrefix(fwGorilla, base.prefix, lit), known: true, gate: base.gate}
+		return &routerInfo{fw: fwGorilla, prefix: joinPrefix(fwGorilla, base.prefix, lit), known: true, gate: base.gate, id: base.id}
 	}
 	base := e.eval(sel.X)
 	if base == nil {
@@ -212,9 +221,9 @@ func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
 	case (base.fw == fwGin || base.fw == fwEcho) && sel.Sel.Name == "Group":
 		lit, isLit := firstArgLiteral(call)
 		if !isLit || !base.known {
-			return &routerInfo{fw: base.fw, gate: base.gate}
+			return &routerInfo{fw: base.fw, gate: base.gate, id: base.id}
 		}
-		return &routerInfo{fw: base.fw, prefix: joinPrefix(base.fw, base.prefix, lit), known: true, gate: base.gate}
+		return &routerInfo{fw: base.fw, prefix: joinPrefix(base.fw, base.prefix, lit), known: true, gate: base.gate, id: base.id}
 	case base.fw == fwChi && (sel.Sel.Name == "Group" || sel.Sel.Name == "With"):
 		inline := *base // an inline router: the prefix does not change
 		inline.root = false
@@ -236,18 +245,18 @@ func (e *routeEnv) constructor(fw, name string) *routerInfo {
 	case fw == fwGin && (name == "New" || name == "Default"), fw == fwEcho && name == "New", fw == fwHTTP && name == "NewServeMux":
 		// The result of a function that is an argument of http.StripPrefix is served below a stripped prefix.
 		if e.actx.mounts.strippedFunc(e.fi) {
-			return &routerInfo{fw: fw, why: whyStripped}
+			return &routerInfo{fw: fw, why: whyStripped, id: &routerID{}}
 		}
-		return &routerInfo{fw: fw, known: true, root: true}
+		return &routerInfo{fw: fw, known: true, root: true, id: &routerID{}}
 	case fw == fwChi && (name == "NewRouter" || name == "NewMux"), fw == fwGorilla && name == "NewRouter":
 		if e.actx.mounts.strippedFunc(e.fi) {
-			return &routerInfo{fw: fw, why: whyStripped}
+			return &routerInfo{fw: fw, why: whyStripped, id: &routerID{}}
 		}
 		// A router that a Mount/Handle call elsewhere may mount under a prefix is not a root.
 		if e.actx.mountedNames[declKey(e.fi)] {
-			return &routerInfo{fw: fw}
+			return &routerInfo{fw: fw, id: &routerID{}}
 		}
-		return &routerInfo{fw: fw, known: true, root: true}
+		return &routerInfo{fw: fw, known: true, root: true, id: &routerID{}}
 	}
 	return nil
 }
@@ -284,6 +293,9 @@ func newRouteEnv(actx *analysisContext, fi *funcInfo, binding *routerInfo) *rout
 				if info == nil || name.Obj == nil {
 					continue
 				}
+				own := *info // each parameter is a router of its own, even when one type names several
+				own.id = &routerID{}
+				info := &own
 				if binding != nil && helper != nil && name.Obj == helper.param {
 					copied := *binding // the router passed at one call site of the helper
 					env.objs[name.Obj] = &copied
@@ -291,13 +303,13 @@ func newRouteEnv(actx *analysisContext, fi *funcInfo, binding *routerInfo) *rout
 				}
 				if info.known && actx.mounts.strippedParams[declKey(fi)][at] {
 					// A call of this function passes a router that http.StripPrefix serves.
-					env.objs[name.Obj] = &routerInfo{fw: info.fw, why: whyStripped}
+					env.objs[name.Obj] = &routerInfo{fw: info.fw, why: whyStripped, id: info.id}
 					continue
 				}
-				if info.known && actx.mounts.stripUntraced && !env.served(name.Obj) {
+				if info.known && actx.mounts.stripUntraced && !env.served(name.Obj, info.fw) {
 					// A router parameter of a function that nothing of the analysed set serves
 					// directly: a call may pass a router that an untraced StripPrefix serves.
-					env.objs[name.Obj] = &routerInfo{fw: info.fw, why: whyStripUnk}
+					env.objs[name.Obj] = &routerInfo{fw: info.fw, why: whyStripUnk, id: info.id}
 					continue
 				}
 				env.objs[name.Obj] = info
@@ -416,9 +428,13 @@ func (e *routeEnv) bind(obj *ast.Object, expr ast.Expr) {
 		copied.known, copied.why = false, whyStripped
 	case e.manual[obj]:
 		copied.known, copied.why = false, whyManual
-	case len(mounts) == 0 && copied.root && copied.known && e.actx.mounts.stripUntraced && !e.served(obj):
+	case copied.known && (copied.fw == fwChi || copied.fw == fwGorilla) && e.actx.mounts.mountedObjs[obj]:
+		// An operand of a Mount call that wraps it (`r.Mount(p, mw(sub))`): mounted under a
+		// pattern that the registration does not carry.
+		copied.known, copied.why = false, whyUntraced
+	case len(mounts) == 0 && copied.root && copied.known && e.actx.mounts.stripUntraced && !e.served(obj, copied.fw):
 		copied.known, copied.why = false, whyStripUnk
-	case len(mounts) == 0 && copied.root && copied.known && (copied.fw == fwChi || copied.fw == fwGorilla) && e.actx.mounts.untraced && !e.served(obj):
+	case len(mounts) == 0 && copied.root && copied.known && (copied.fw == fwChi || copied.fw == fwGorilla) && e.actx.mounts.untraced && !e.served(obj, copied.fw):
 		copied.known, copied.why = false, whyUntraced
 	}
 	e.objs[obj] = &copied
@@ -426,8 +442,22 @@ func (e *routeEnv) bind(obj *ast.Object, expr ast.Expr) {
 
 // served — the router variable obj is handed directly to a server (ListenAndServe, a
 // Server's Handler field), or is the result of a function whose call is.
-func (e *routeEnv) served(obj *ast.Object) bool {
-	return e.actx.mounts.servedObjs[obj] || (e.actx.mounts.servedFunc(e.fi) && !e.inLit[obj])
+//
+// The function's own exemption holds for the routers that its `return` statements hand
+// out, and not at all for a method whose name more than one declaration carries. A router
+// is also served by the `Run` or `Start` of its engine (gin and echo only).
+func (e *routeEnv) served(obj *ast.Object, fw string) bool {
+	m := e.actx.mounts
+	if m.servedObjs[obj] || (runServes(fw) && m.runObjs[obj]) {
+		return true
+	}
+	if e.inLit[obj] || !m.servedFunc(e.fi, fw) {
+		return false
+	}
+	if e.returned == nil {
+		e.returned = returnedObjs(e.fi)
+	}
+	return e.returned[obj]
 }
 
 // bindClosure — chi `r.Route(pattern, func(r chi.Router) { ... })` and
@@ -457,7 +487,7 @@ func (e *routeEnv) bindClosure(call *ast.CallExpr) {
 			pattern, isLit = literalString(call.Args[0])
 		}
 		if !isLit || !base.known {
-			info = routerInfo{fw: fwChi, gate: base.gate}
+			info = routerInfo{fw: fwChi, gate: base.gate, id: base.id}
 		} else {
 			info.prefix = joinPrefix(fwChi, base.prefix, pattern)
 		}

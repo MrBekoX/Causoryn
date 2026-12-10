@@ -159,7 +159,7 @@ func (t *tracer) followPkgVar(pk pkgKey, name string, out *operands, depth int) 
 	if out.pkgs[key] {
 		return
 	}
-	out.pkgs[key] = true
+	out.addPkg(key)
 	for _, d := range t.vars[pk][name] {
 		if d.expr != nil {
 			collectOperands(d.file, d.expr, out, depth+1)

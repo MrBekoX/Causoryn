@@ -299,7 +299,7 @@ func (h *helperIndex) collect(actx *analysisContext, hp *routeHelper, depth int)
 			if info == nil || !info.known || info.fw != hp.fw {
 				return nil, "the router passed at a call site has no prefix that is read"
 			}
-			infos = append(infos, routerInfo{fw: info.fw, prefix: info.prefix, known: true, gate: firstGate(info.gate, site.caller.file)})
+			infos = append(infos, routerInfo{fw: info.fw, prefix: info.prefix, known: true, gate: firstGate(info.gate, site.caller.file), id: info.id})
 		}
 	}
 	if !found {

@@ -176,6 +176,7 @@ func extractBodyEdges(
 			resolveAndAddCallEdge(actx, fi, call)
 		}
 	}
+	actx.flushRoutes()
 	return diagnostics
 }
 

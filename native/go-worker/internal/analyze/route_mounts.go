@@ -46,10 +46,12 @@ type callSite struct {
 	ops    []*operands    // one per argument, lazily computed
 	sops   []*operands    // the same, result only (the served set), lazily computed
 	fun    map[fnKey]bool // names the callee expression is made of, lazily computed
-	recv   *operands      // what the receiver of a selector call reads, lazily computed
-	queued bool
-	enc    fnKey // the declared function that holds the call
-	hasEnc bool
+	// hotArgs — the arguments whose operands the site watches (route_strip.go register).
+	hotArgs map[int]bool
+	recv    *operands // what the receiver of a selector call reads, lazily computed
+	queued  bool
+	enc     fnKey // the declared function that holds the call
+	hasEnc  bool
 	// done — per argument: its operands are already stripped / its position is already
 	// marked as a stripped parameter of the callee (both only ever happen once).
 	stripDone, markDone []bool
@@ -66,6 +68,7 @@ type paramAt struct {
 	obj      *ast.Object
 	pos      int
 	variadic bool
+	capable  bool // the declared type may hold a router or a handler (mayHoldRouter)
 }
 
 type mountIndex struct {
@@ -81,6 +84,20 @@ type mountIndex struct {
 	servedObjs  map[*ast.Object]bool
 	servedPkg   map[pkgName]bool
 	servedSel   map[string]bool
+	// run* — the same for the receiver of a gin `Run` or an echo `Start` call: it serves
+	// the engine at the root, but the name of the call is not proof of the type, so the
+	// exemption holds for gin and echo routers only (runServes).
+	runNames map[fnKey]bool
+	runObjs  map[*ast.Object]bool
+	runPkg   map[pkgName]bool
+	runSel   map[string]bool
+
+	// mountedObjs — local variables among the operands of the handler argument of a
+	// `Mount` call that is not the bare variable itself (`r.Mount(p, mw(sub))`): the
+	// router they hold is mounted under a pattern that its own mount does not carry.
+	mountedObjs map[*ast.Object]bool
+	// methodCount — the number of method declarations of a name in the analysed set.
+	methodCount func(name string) int
 
 	// untraced — a Mount or Handle call has a handler argument that is not traceable.
 	untraced bool
@@ -90,21 +107,39 @@ type mountIndex struct {
 	// http.Handle and http.HandleFunc are served below a prefix that is not read.
 	defaultMuxMoved bool
 
-	returns map[fnKey]map[fnKey]bool // function → names its results are made of
-	notify  func(key any)            // the solver's hook for a new fact (nil outside the solver)
+	// noRouterResult — declared functions none of whose results may hold a router or a
+	// handler (no result, or scalars, strings, errors): they are never a stripped router.
+	noRouterResult map[fnKey]bool
+	returns        map[fnKey]map[fnKey]bool // function → names its results are made of
+	notify         func(key any)            // the solver's hook for a new fact (nil outside the solver)
 }
 
 func (m *mountIndex) strippedPkgVar(pk pkgKey, name string) bool {
 	return m.strippedPkg[pkgName{pk: pk, name: name}] || (isExported(name) && m.strippedSel[name])
 }
 
-func (m *mountIndex) servedPkgVar(pk pkgKey, name string) bool {
-	return m.servedPkg[pkgName{pk: pk, name: name}] || (isExported(name) && m.servedSel[name])
+// runServes — a gin or echo router is served by the `Run` or `Start` of its engine.
+func runServes(fw string) bool { return fw == fwGin || fw == fwEcho }
+
+func (m *mountIndex) servedPkgVar(pk pkgKey, name string, fw string) bool {
+	key := pkgName{pk: pk, name: name}
+	if m.servedPkg[key] || (isExported(name) && m.servedSel[name]) {
+		return true
+	}
+	return runServes(fw) && (m.runPkg[key] || (isExported(name) && m.runSel[name]))
 }
 
 // strippedFunc / servedFunc — the function fi builds a router that is stripped / served.
+// A method is keyed by its name alone, so a method name that more than one declaration
+// carries serves nothing: the call that serves one of them may be on another.
 func (m *mountIndex) strippedFunc(fi *funcInfo) bool { return m.strippedNames[declKey(fi)] }
-func (m *mountIndex) servedFunc(fi *funcInfo) bool   { return m.servedNames[declKey(fi)] }
+func (m *mountIndex) servedFunc(fi *funcInfo, fw string) bool {
+	if fi.recv != "" && m.methodCount != nil && m.methodCount(fi.name) > 1 {
+		return false
+	}
+	key := declKey(fi)
+	return m.servedNames[key] || (runServes(fw) && m.runNames[key])
+}
 
 func calleeName(call *ast.CallExpr) string {
 	switch f := call.Fun.(type) {
@@ -151,7 +186,7 @@ func (m *mountIndex) addStripped(o *operands) {
 
 // addStrippedName adds a function and, through `return other()`, what its results are made of.
 func (m *mountIndex) addStrippedName(n fnKey) {
-	if m.strippedNames[n] {
+	if m.strippedNames[n] || m.noRouterResult[n] {
 		return
 	}
 	m.strippedNames[n] = true
@@ -203,6 +238,25 @@ func (m *mountIndex) addServed(o *operands) {
 	}
 }
 
+// addRun — the operands are the receiver of a gin `Run` or an echo `Start` call.
+func (m *mountIndex) addRun(o *operands) {
+	for n := range o.names {
+		m.runNames[n] = true
+	}
+	for n := range o.objs {
+		if !m.runObjs[n] {
+			m.runObjs[n] = true
+			m.emit(runObj{n})
+		}
+	}
+	for n := range o.pkgs {
+		m.runPkg[n] = true
+	}
+	for n := range o.sels {
+		m.runSel[n] = true
+	}
+}
+
 // buildMountIndex reads every analysed file once. It returns the index and the mounted
 // names (see the file comment).
 func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[fnKey]bool) {
@@ -211,11 +265,15 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 		strippedNames: map[fnKey]bool{}, strippedObjs: map[*ast.Object]bool{}, strippedPkg: map[pkgName]bool{}, strippedSel: map[string]bool{},
 		strippedParams: map[fnKey]map[int]bool{},
 		servedNames:    map[fnKey]bool{}, servedObjs: map[*ast.Object]bool{}, servedPkg: map[pkgName]bool{}, servedSel: map[string]bool{},
+		runNames: map[fnKey]bool{}, runObjs: map[*ast.Object]bool{}, runPkg: map[pkgName]bool{}, runSel: map[string]bool{},
+		mountedObjs: map[*ast.Object]bool{}, noRouterResult: map[fnKey]bool{},
+		methodCount: func(name string) int { return len(actx.methodsByName[name]) },
 	}
 	mounted := newOperands()
 	returns := map[fnKey]map[fnKey]bool{}       // function → names its results are made of
 	servedReturns := map[fnKey]map[fnKey]bool{} // the same, read result only
 	params := map[fnKey][]paramAt{}             // function → parameter objects with their positions
+	resultCapable := map[fnKey]bool{}           // some declaration of the name has a result that may hold a router
 	var sites []*callSite
 
 	var litParams []litParam // parameters of function literals, with the function that holds them
@@ -245,6 +303,18 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 				if v.Recv != nil {
 					fnK = fnKey{name: v.Name.Name, method: true}
 				}
+				capable := false
+				if v.Type.Results != nil {
+					for _, field := range v.Type.Results.List {
+						capable = capable || mayHoldRouter(field.Type)
+					}
+				}
+				if !capable && !resultCapable[fnK] {
+					m.noRouterResult[fnK] = true
+				} else {
+					resultCapable[fnK] = true
+					delete(m.noRouterResult, fnK)
+				}
 				if v.Type.Params != nil {
 					pos := 0
 					for _, field := range v.Type.Params.List {
@@ -254,7 +324,7 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 						}
 						for _, name := range field.Names {
 							if name.Obj != nil {
-								params[fnK] = append(params[fnK], paramAt{obj: name.Obj, pos: pos, variadic: variadic})
+								params[fnK] = append(params[fnK], paramAt{obj: name.Obj, pos: pos, variadic: variadic, capable: mayHoldRouter(field.Type)})
 							}
 							pos++
 						}
@@ -321,9 +391,18 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 					for _, arg := range v.Args {
 						collectOperands(f, arg, mounted, 0)
 					}
+					if callee == "Mount" && len(v.Args) == 2 {
+						m.addMountedObjs(f, v.Args[1])
+					}
 					if (callee == "Mount" || callee == "Handle") && len(v.Args) == 2 && !traceable(f, v.Args[1], 0) {
 						m.untraced = true
 					}
+				}
+				if recv := runReceiver(v); recv != nil && !isImportIdent(f, recv) {
+					m.addRunOperands(f, recv)
+				}
+				if h := startConfigHandler(v); h != nil {
+					m.addRunOperands(f, h)
 				}
 				if serverCalls[callee] {
 					o := newOperands()
@@ -344,13 +423,14 @@ func buildMountIndex(actx *analysisContext, files []*fileCtx) (*mountIndex, map[
 
 	// `return other(...)`: what a mounted (stripped) function returns is mounted too.
 	mountedNames := closeOverReturns(mounted.names, returns)
-	m.strippedNames = closeOverReturns(m.strippedNames, returns)
+	m.strippedNames = m.withoutNoRouter(closeOverReturns(m.strippedNames, returns))
 
 	m.returns = returns
 	solveStrip(m, sites, params, returns, litParams)
 
-	m.strippedNames = closeOverReturns(m.strippedNames, returns)
+	m.strippedNames = m.withoutNoRouter(closeOverReturns(m.strippedNames, returns))
 	m.servedNames = closeOverReturns(m.servedNames, servedReturns)
+	m.runNames = closeOverReturns(m.runNames, servedReturns)
 	return m, mountedNames
 }
 
@@ -374,4 +454,67 @@ func closeOverReturns(names map[fnKey]bool, returns map[fnKey]map[fnKey]bool) ma
 		}
 	}
 	return out
+}
+
+// addMountedObjs records the local variables among the operands of the handler argument of
+// a Mount call. The variable that is the argument itself is left out: its own `Mount` call
+// is joined (or capped) with the pattern it carries (routeEnv.bind).
+func (m *mountIndex) addMountedObjs(f *fileCtx, arg ast.Expr) {
+	o := newOperands()
+	collectOperands(f, arg, o, 0)
+	if id, ok := ast.Unparen(arg).(*ast.Ident); ok && id.Obj != nil {
+		delete(o.objs, id.Obj)
+	}
+	for obj := range o.objs {
+		m.mountedObjs[obj] = true
+	}
+}
+
+// runMethods — the calls that serve the engine they are called on: gin `Run*` and echo
+// `Start*` (gin.go Engine.Run, RunTLS, RunUnix, RunFd, RunListener, RunQUIC: a http.Server
+// with `Handler: engine.Handler()`; echo.go Echo.Start, StartTLS, StartAutoTLS, StartServer,
+// StartH2CServer: `e.Server.Handler = e`).
+var runMethods = map[string]bool{
+	"Run": true, "RunTLS": true, "RunUnix": true, "RunFd": true, "RunListener": true, "RunQUIC": true,
+	"Start": true, "StartTLS": true, "StartAutoTLS": true, "StartServer": true, "StartH2CServer": true,
+}
+
+// runReceiver — the receiver `x` of a call `x.Run(...)` / `x.Start(...)` of the list above.
+func runReceiver(call *ast.CallExpr) ast.Expr {
+	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && runMethods[sel.Sel.Name] {
+		return sel.X
+	}
+	return nil
+}
+
+// startConfigHandler — echo v5 serves the handler of `StartConfig.Start(ctx, e)` and
+// `StartConfig.StartTLS(ctx, e, cert, key)`: the second argument.
+func startConfigHandler(call *ast.CallExpr) ast.Expr {
+	if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Start" || sel.Sel.Name == "StartTLS") && len(call.Args) >= 2 {
+		return call.Args[1]
+	}
+	return nil
+}
+
+// isImportIdent — e is an identifier that names an import of the file.
+func isImportIdent(f *fileCtx, e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && f.isImportName(id)
+}
+
+func (m *mountIndex) addRunOperands(f *fileCtx, e ast.Expr) {
+	o := newOperands()
+	o.resultOnly = true
+	collectOperands(f, e, o, 0)
+	m.addRun(o)
+}
+
+// withoutNoRouter — the names without the functions that have no result that may hold a router.
+func (m *mountIndex) withoutNoRouter(names map[fnKey]bool) map[fnKey]bool {
+	for n := range names {
+		if m.noRouterResult[n] {
+			delete(names, n)
+		}
+	}
+	return names
 }

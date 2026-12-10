@@ -24,8 +24,36 @@ type operands struct {
 	resultOnly bool
 }
 
-func newOperands() *operands {
-	return &operands{names: map[fnKey]bool{}, objs: map[*ast.Object]bool{}, pkgs: map[pkgName]bool{}, sels: map[string]bool{}}
+// newOperands — an empty set; the maps are allocated by the first fact (most arguments are
+// literals or plain names that read nothing).
+func newOperands() *operands { return &operands{} }
+
+func (o *operands) addName(k fnKey) {
+	if o.names == nil {
+		o.names = map[fnKey]bool{}
+	}
+	o.names[k] = true
+}
+
+func (o *operands) addObj(k *ast.Object) {
+	if o.objs == nil {
+		o.objs = map[*ast.Object]bool{}
+	}
+	o.objs[k] = true
+}
+
+func (o *operands) addPkg(k pkgName) {
+	if o.pkgs == nil {
+		o.pkgs = map[pkgName]bool{}
+	}
+	o.pkgs[k] = true
+}
+
+func (o *operands) addSel(k string) {
+	if o.sels == nil {
+		o.sels = map[string]bool{}
+	}
+	o.sels[k] = true
 }
 
 // maxOperandDepth — bound on call nesting and on local variable chains.
@@ -63,16 +91,16 @@ func collectOperands(f *fileCtx, e ast.Expr, out *operands, depth int) {
 		switch fn := v.Fun.(type) {
 		case *ast.Ident:
 			key, _ := f.callKey(v)
-			out.names[key] = true
+			out.addName(key)
 		case *ast.SelectorExpr:
 			key, _ := f.callKey(v)
 			if id, ok := fn.X.(*ast.Ident); !ok || !f.isImportName(id) {
-				out.names[key] = true
+				out.addName(key)
 				if !out.resultOnly {
 					collectOperands(f, fn.X, out, depth+1)
 				}
 			} else if frameworkOf(f.imports[id.Name].importPath) == "" || fn.Sel.Name == "StripPrefix" {
-				out.names[key] = true // a function of another package (of the module, or a library)
+				out.addName(key) // a function of another package (of the module, or a library)
 			} // else: a constructor or adapter of a claimed framework (chi.NewRouter, http.HandlerFunc)
 		default:
 			collectOperands(f, v.Fun, out, depth+1)
@@ -90,14 +118,14 @@ func collectOperands(f *fileCtx, e ast.Expr, out *operands, depth int) {
 			if f.tr != nil {
 				f.tr.followPkgVar(f.pkgKey, v.Name, out, depth)
 			} else {
-				out.pkgs[pkgName{pk: f.pkgKey, name: v.Name}] = true
+				out.addPkg(pkgName{pk: f.pkgKey, name: v.Name})
 			}
 			return
 		}
 		if v.Obj == nil || out.objs[v.Obj] {
 			return
 		}
-		out.objs[v.Obj] = true
+		out.addObj(v.Obj)
 		if f.tr != nil {
 			for _, rhs := range f.tr.localAssigns[v.Obj] {
 				collectOperands(f, rhs, out, depth+1)
@@ -127,7 +155,7 @@ func collectOperands(f *fileCtx, e ast.Expr, out *operands, depth int) {
 		}
 	case *ast.SelectorExpr:
 		if id, ok := v.X.(*ast.Ident); ok && f.isImportName(id) {
-			out.sels[v.Sel.Name] = true
+			out.addSel(v.Sel.Name)
 			if f.tr != nil {
 				f.tr.followSelector(f.imports[id.Name], v.Sel.Name, out, depth)
 			}
@@ -181,6 +209,9 @@ func traceable(f *fileCtx, e ast.Expr, depth int) bool {
 		case *ast.Ident:
 			if f.boundLocally(fn) {
 				return false // a call of a function value (a parameter, a local closure)
+			}
+			if f.dotAnalysed && !f.declaresName(fn) {
+				return false // a function of a dot-imported package: not read
 			}
 		case *ast.SelectorExpr:
 			if id, ok := fn.X.(*ast.Ident); !ok || !f.isImportName(id) {
@@ -277,4 +308,71 @@ func calleeNames(f *fileCtx, call *ast.CallExpr) map[fnKey]bool {
 		}
 	}
 	return out
+}
+
+// universeNames — the predeclared functions and types that a call may name.
+var universeNames = map[string]bool{
+	"append": true, "cap": true, "clear": true, "close": true, "complex": true, "copy": true, "delete": true,
+	"imag": true, "len": true, "make": true, "max": true, "min": true, "new": true, "panic": true, "print": true,
+	"println": true, "real": true, "recover": true, "any": true, "bool": true, "byte": true, "error": true,
+	"float32": true, "float64": true, "int": true, "int8": true, "int16": true, "int32": true, "int64": true,
+	"rune": true, "string": true, "uint": true, "uint8": true, "uint16": true, "uint32": true, "uint64": true,
+	"uintptr": true,
+}
+
+// declaresName — the identifier of a call names a predeclared name or a declaration of the
+// file's own package (a function, a package variable, or a declaration of this file). In a
+// file that dot-imports a package of the analysed set, any other name may be that package's.
+func (f *fileCtx) declaresName(id *ast.Ident) bool {
+	if universeNames[id.Name] {
+		return true
+	}
+	if f.f != nil && f.f.Scope != nil && f.f.Scope.Lookup(id.Name) != nil {
+		return true
+	}
+	if f.tr == nil || f.tr.actx == nil {
+		return false
+	}
+	return len(f.tr.actx.pkgFuncs[f.pkgKey][id.Name]) > 0 || len(f.tr.vars[f.pkgKey][id.Name]) > 0
+}
+
+// notRouterTypes — selector types (`pkg.Name`) that no router or handler value has.
+var notRouterTypes = map[string]bool{
+	"context.Context": true, "time.Duration": true, "time.Time": true, "reflect.Value": true, "reflect.Type": true,
+	"testing.T": true, "testing.B": true, "testing.F": true, "testing.M": true, "testing.TB": true,
+	"io.Reader": true, "io.Writer": true, "io.Closer": true, "io.ReadCloser": true, "io.WriteCloser": true, "io.ReadWriter": true,
+	"http.ResponseWriter": true, "http.Request": true, "http.Header": true, "http.Cookie": true, "http.Client": true,
+	"bytes.Buffer": true, "strings.Builder": true, "strings.Reader": true, "regexp.Regexp": true, "os.File": true,
+	"url.URL": true, "url.Values": true, "sync.Mutex": true, "sync.RWMutex": true, "sync.WaitGroup": true, "sync.Once": true,
+	"big.Int": true, "slog.Logger": true, "log.Logger": true, "template.Template": true,
+}
+
+// mayHoldRouter — whether a parameter of the declared type could receive a router or a
+// handler: false for the scalar types, strings, errors, and slices, arrays, maps and
+// pointers of them, and for the library types above. Any other type (an interface, a
+// function type, a type of the analysed set, a type of another package) may.
+func mayHoldRouter(t ast.Expr) bool {
+	switch v := t.(type) {
+	case *ast.Ident:
+		switch v.Name {
+		case "bool", "string", "byte", "rune", "error", "uintptr", "int", "int8", "int16", "int32", "int64",
+			"uint", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "complex64", "complex128":
+			return false
+		}
+	case *ast.StarExpr:
+		return mayHoldRouter(v.X)
+	case *ast.ParenExpr:
+		return mayHoldRouter(v.X)
+	case *ast.Ellipsis:
+		return mayHoldRouter(v.Elt)
+	case *ast.ArrayType:
+		return mayHoldRouter(v.Elt)
+	case *ast.MapType:
+		return mayHoldRouter(v.Key) || mayHoldRouter(v.Value)
+	case *ast.SelectorExpr:
+		if pkg, ok := v.X.(*ast.Ident); ok && notRouterTypes[pkg.Name+"."+v.Sel.Name] {
+			return false
+		}
+	}
+	return true
 }

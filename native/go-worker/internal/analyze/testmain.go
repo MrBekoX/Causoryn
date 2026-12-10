@@ -1,0 +1,165 @@
+// testmain.go — a TestMain that can finish before it runs the tests.
+//
+// `go test` builds one binary for the package and its external test package; when a
+// TestMain exists, the binary's main calls it and the tests run only when it calls
+// `m.Run()` (testing package, "Main"; `go test -list` is answered inside m.Run too). A
+// TestMain with a path that returns or calls os.Exit before m.Run, or that calls m.Run
+// under a condition, may run no test at all (an environment gate:
+// `if os.Getenv("X") == "" { os.Exit(0) }`). The tests of that directory are then no
+// Test nodes (`goTestCandidate`, as for a file of another build configuration).
+//
+// Not read: a path that ends in `log.Fatal` or `panic` before m.Run, and a TestMain that
+// hands `m` to another function (`goleak.VerifyTestMain(m)`, `os.Exit(run(m))`).
+package analyze
+
+import "go/ast"
+
+const gateTestMain = "its package's TestMain can exit before m.Run, so `go test` may run none of its tests"
+
+// isTestMain — `func TestMain(m *testing.M)` of a `_test.go` file.
+func isTestMain(ctx *fileCtx, decl *ast.FuncDecl) bool {
+	if decl.Recv != nil || decl.Name.Name != "TestMain" || decl.Body == nil || !isTestFileName(ctx.relativePath) {
+		return false
+	}
+	binding := ctx.testingBinding()
+	return isTestingPtrParam(decl, "M", binding.locals, binding.dot)
+}
+
+// testMainExitsEarly — a path of the TestMain leaves before `m.Run` runs the tests.
+func testMainExitsEarly(ctx *fileCtx, decl *ast.FuncDecl) bool {
+	param := ""
+	if names := decl.Type.Params.List[0].Names; len(names) == 1 {
+		param = names[0].Name
+	}
+	if param == "" || param == "_" {
+		return true // m is not named: nothing runs the tests
+	}
+	osName := ""
+	for name, imp := range ctx.imports {
+		if imp.importPath == "os" {
+			osName = name
+		}
+	}
+	tm := testMainScan{param: param, osName: osName}
+	switch tm.list(decl.Body.List) {
+	case tmEarly:
+		return true
+	case tmNotFound:
+		return !tm.paramUsed(decl.Body) // m is handed on: not read
+	}
+	return false
+}
+
+type tmState int
+
+const (
+	tmNotFound tmState = iota
+	tmRuns             // the first statement that holds m.Run runs it on every path
+	tmEarly            // a path leaves first, or m.Run is conditional
+)
+
+type testMainScan struct {
+	param  string
+	osName string
+}
+
+func (t testMainScan) isRun(n ast.Node) bool {
+	call, ok := n.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Run" {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == t.param
+}
+
+func (t testMainScan) isExit(n ast.Node) bool {
+	switch v := n.(type) {
+	case *ast.ReturnStmt:
+		return true
+	case *ast.CallExpr:
+		if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Exit" {
+			id, isIdent := sel.X.(*ast.Ident)
+			return isIdent && t.osName != "" && id.Name == t.osName
+		}
+	}
+	return false
+}
+
+// has — a node of n (outside function literals) satisfies pred.
+func has(n ast.Node, pred func(ast.Node) bool) bool {
+	if n == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(n, func(x ast.Node) bool {
+		if found {
+			return false
+		}
+		if _, isLit := x.(*ast.FuncLit); isLit {
+			return false
+		}
+		if x != nil && pred(x) {
+			found = true
+		}
+		return !found
+	})
+	return found
+}
+
+func (t testMainScan) list(stmts []ast.Stmt) tmState {
+	for _, s := range stmts {
+		if has(s, t.isRun) {
+			return t.classify(s)
+		}
+		if has(s, t.isExit) {
+			if t.handsOn(s) {
+				return tmRuns // `os.Exit(run(m))`: m is handed on, not read
+			}
+			return tmEarly
+		}
+	}
+	return tmNotFound
+}
+
+// classify — the statement s holds m.Run: whether it runs on every path through s.
+func (t testMainScan) classify(s ast.Stmt) tmState {
+	switch v := s.(type) {
+	case *ast.BlockStmt:
+		return t.list(v.List)
+	case *ast.LabeledStmt:
+		return t.classify(v.Stmt)
+	case *ast.IfStmt:
+		if has(v.Init, t.isRun) || has(v.Cond, t.isRun) {
+			return tmRuns
+		}
+		return tmEarly
+	case *ast.SwitchStmt:
+		if has(v.Init, t.isRun) || has(v.Tag, t.isRun) {
+			return tmRuns
+		}
+		return tmEarly
+	case *ast.ForStmt, *ast.RangeStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		return tmEarly
+	}
+	return tmRuns
+}
+
+// handsOn — the statement s uses `m` (outside m.Run, which is not in s here).
+func (t testMainScan) handsOn(s ast.Stmt) bool {
+	return has(s, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		return ok && id.Name == t.param
+	})
+}
+
+// paramUsed — `m` appears in the body other than as the receiver of m.Run.
+func (t testMainScan) paramUsed(body *ast.BlockStmt) bool {
+	return has(body, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		return ok && id.Name == t.param
+	})
+}

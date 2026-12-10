@@ -147,13 +147,13 @@ func (a *analysisContext) pkgRouter(from *fileCtx, name string) *routerInfo {
 			case use.manual:
 				copied.known, copied.why = false, whyManual
 				d.info = &copied
-			case copied.root && copied.known && mi.stripUntraced && !mi.servedPkgVar(d.file.pkgKey, name):
+			case copied.root && copied.known && mi.stripUntraced && !mi.servedPkgVar(d.file.pkgKey, name, copied.fw):
 				copied.known, copied.why = false, whyStripUnk
 				d.info = &copied
 			case use.escaped && chiLike:
 				copied.known = false
 				d.info = &copied
-			case chiLike && copied.root && copied.known && mi.untraced && !mi.servedPkgVar(d.file.pkgKey, name):
+			case chiLike && copied.root && copied.known && mi.untraced && !mi.servedPkgVar(d.file.pkgKey, name, copied.fw):
 				copied.known, copied.why = false, whyUntraced
 				d.info = &copied
 			default:

@@ -384,7 +384,14 @@ followed by nothing or by a rune that is not a lowercase letter (`Test`, `Test_x
 (not run by a plain `go test`) and `ExampleXxx` stay Function nodes. A function of the Test shape in a gated file or in a
 directory that `./...` skips is also a Function node (a Test node carries no resolution, and the
 worker cannot say that `go test` collects it); it carries the attribute
-`goTestCandidate` with the reason (build-configuration or `./...` pattern). The Test node has the
+`goTestCandidate` with the reason (build-configuration or `./...` pattern, or a `TestMain`: below). A `TestMain` that can finish before `m.Run` (a `return` or `os.Exit` before the first
+statement that holds `m.Run`, `m.Run` under an `if`, `switch`, loop or `select`, or a parameter that is unnamed or `_`)
+turns every Test node of its directory (package and external test package) into a Function node with
+the attribute `goTestCandidate` ("its package's TestMain can exit before m.Run, so `go test` may run none of its tests") and no
+`TESTS` edge: `go test` runs a test only when `m.Run` is reached. A `TestMain` that hands `m` to another
+function (`os.Exit(run(m))`, `goleak.VerifyTestMain(m)`) is not read, nor is a path that ends in `log.Fatal` or `panic`.
+The helper-process idiom (`if os.Getenv("GO_WANT_HELPER") != "" { ...; os.Exit(0) }`) is capped too.
+The Test node has the
 declaration `span`, `File CONTAINS Test` is `verified`, and every call in the test body is a
 `CALLS` edge whose `from` is the Test node. When the call resolves to an in-workspace Function or
 Method (not another Test, not UnknownExternal) a `TESTS` edge Test → target is also emitted with the
@@ -559,6 +566,13 @@ error of the trace is towards a cap, never towards `verified`.
   function whose result flows into a `Mount`, `Handle`, `Handler` or `StripPrefix` argument is a
   *mounted name*; `return other(...)` closes the set (`b()` returns `c()` and `b` is mounted: `c` is).
   A chi or gorilla router created in a mounted name is not a root (its prefix is not read).
+  *Mounted objects:* every local variable among the operands of a `Mount` (one literal pattern and
+  a handler argument of any shape) is mounted, not only the bare identifier: `Mount("/api",
+  middleware.Timeout(d)(api))`, `Mount("/api", wrapped)` with `wrapped := mw(api)`, `Mount("/api",
+  http.HandlerFunc(api.ServeHTTP))`. A chi or gorilla router of such an object is not a root (no
+  Endpoint, the capped-registration warning), because the wrapper may change the path. A
+  bare-identifier `Mount` with a literal pattern keeps its joined path, a function literal and a
+  basic literal stay traceable. The two-argument `Handle` is not extended (known open item).
 - *StripPrefix.* A router of **any** claimed framework (net/http `ServeMux`, gin, echo, chi,
   gorilla) that flows into the handler argument of `http.StripPrefix` is served under a path from
   which a prefix is removed, so its registrations are not the paths that are served. This holds
@@ -585,7 +599,10 @@ error of the trace is towards a cap, never towards `verified`.
   them, and a method does not mix with a function of the same name. Mounted, stripped and served
   names, the parameter index and the root test (`constructor`) use this key. The StripPrefix
   propagation is a worklist over the call sites whose arguments or callee changed, run to a
-  fixed point (no round limit); the parameters of a callee are not scanned at every call.
+  fixed point (no round limit); the parameters of a callee are not scanned at every call. The
+  operands of an argument are read only at a call site whose callee has a parameter that can hold a
+  router (not a string, number, error or `context.Context`), or that is a `Use`/`With` call, and
+  only when the worklist needs them.
 - *Package variables.* A package-level variable named in an operand contributes what its
   initialisers read (`var api = newAPI()`), also when it is declared in another file of the
   package or is `pkg.Name` of an imported package of the analysed set (a (package, name) index of
@@ -600,7 +617,23 @@ error of the trace is towards a cap, never towards `verified`.
   `NewServer` stores in its fields), and the returns of a served function are closed with the same
   rule. A parameter that a function hands to a server serves the argument at that position of each
   call (`server.Run(addr, router.New())`). A router declared inside a function literal is never
-  exempt through its function being served.
+  exempt through its function being served. A router is exempt as *returned* only when it is a
+  result-only operand of a top-level `return` of a served function (`return r`, `return
+  logging(r)`; not the receiver of a method call, not a slice or struct element, not a router
+  that is only mounted), and never through a method name that more than one declaration in the
+  package set carries (methods are keyed by name only, so `A.Routes` and `B.Routes` cannot be told
+  apart: neither is served through its name). Cost of this rule: the own routes of a server whose
+  only handle is such a method (`func (s *Server) Routes() http.Handler`, `Handler()`) are not
+  verified when an untraced mount or strip exists.
+- *Run and Start.* The receiver of a gin `Run`, `RunTLS`, `RunUnix`, `RunFd`, `RunListener`,
+  `RunQUIC` and of an echo `Start`, `StartTLS`, `StartAutoTLS`, `StartServer`, `StartH2CServer`
+  (echo v5 `StartConfig.Start(ctx, e)`: the engine argument) serves the engine; it is read as a
+  served operand, result-only, for routers of gin and echo only (a `Run` or `Start` of another type
+  serves nothing). The engine through a field (`s.engine.Run()`), `autotls.Run(engine, ...)`,
+  `Server.ListenAndServe` and `http.Server{Handler: r.Handler()}` are not read.
+- *Dot imports.* A call of a plain identifier in a file that dot-imports a package of the analysed
+  set, where the identifier names no function of the current package, is a function of that
+  package: it is not traced, so a `Mount` whose argument holds it is untraced.
 - *Untraced strips.* A `StripPrefix` handler argument that cannot be pinned (a
   parameter, a struct field, a map element, a call of a function literal or of a function value,
   a reassigned variable whose assignments cannot be pinned, `http.DefaultServeMux`) sets a
@@ -614,6 +647,14 @@ error of the trace is towards a cap, never towards `verified`.
 - *Test files.* A registration whose file is a `_test.go` file (`isTestFileName`) gives no
   Endpoint (the route exists only while the test runs): the warning names the test file. It is the
   same reason that caps a helper with a call site in a test file.
+- *Duplicate registrations.* A router that registers one method and path at more than one call site
+  (an `if` and an `else`, two helpers, a `switch`) serves one handler that the source does not
+  name: every `ROUTES_TO` edge of that method and path of that router is `heuristic` with the
+  registered handlers as candidates. The edges are held until every function body has been read
+  (the registrations of one router may lie in several files). A chi `Handle`/`HandleFunc`
+  registers every method: when the same router registers another method on that path, the `*`
+  `ROUTES_TO` edge is `heuristic`, and so are the method edges registered before it (a later
+  `Handle` replaces them). Net/http, gin and echo are not changed by the second rule.
 
 **Capped registrations (no Endpoint, one warning).** A registration on a proven router whose
 full path cannot be read emits no Endpoint, only the warning `route registration '<call>'

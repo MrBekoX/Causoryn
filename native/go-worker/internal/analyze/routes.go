@@ -44,6 +44,9 @@ type routeMatch struct {
 	// it uses or on a helper call site that leads to it: the route exists only in some
 	// configurations, so its ROUTES_TO is at most `heuristic` (protocol: Routes and gates).
 	gate string
+	// rid, fw — the router the registration is on and its framework (route_dups.go).
+	rid *routerID
+	fw  string
 }
 
 // analysisContext — tek Analyze koşumunun paylaşılan indeksleri ve
@@ -67,6 +70,9 @@ type analysisContext struct {
 	mountedNames map[fnKey]bool
 	// mounts — the StripPrefix, served and untraced-mount facts (route_mounts.go).
 	mounts *mountIndex
+	// routeLog — the ROUTES_TO edges of the registrations, held until every registration of
+	// every router is read (route_dups.go).
+	routeLog *routeLog
 	// pkgRouters — the package-level router variables (pkg_routers.go).
 	pkgRouters *pkgRouterIndex
 	// helpers — the functions that take a router group (route_helpers.go).
@@ -119,9 +125,9 @@ func (e *routeEnv) matchRoute(call *ast.CallExpr) *routeMatch {
 	if importPath, isImport := e.importPathOf(recv); isImport {
 		// http.HandleFunc / http.Handle register on the DefaultServeMux.
 		if importPath == "net/http" {
-			info = &routerInfo{fw: fwHTTP, known: true}
+			info = &routerInfo{fw: fwHTTP, known: true, id: &defaultMuxID}
 			if e.actx.mounts.defaultMuxMoved {
-				info = &routerInfo{fw: fwHTTP, why: whyDefaultMux}
+				info = &routerInfo{fw: fwHTTP, why: whyDefaultMux, id: &defaultMuxID}
 			}
 		}
 	} else {
@@ -142,7 +148,7 @@ func (e *routeEnv) matchRoute(call *ast.CallExpr) *routeMatch {
 	if info.fw == fwGin {
 		handler = call.Args[len(call.Args)-1] // the chain's last function is the route's handler
 	}
-	match := &routeMatch{verbs: []string{verb}, handler: handler, gate: firstGate(info.gate, e.fi.file)}
+	match := &routeMatch{verbs: []string{verb}, handler: handler, gate: firstGate(info.gate, e.fi.file), rid: info.id, fw: info.fw}
 	if !info.known {
 		match.unplaced, match.why = true, "the path prefix of the group or router is not read"
 		if info.why != "" {
@@ -264,7 +270,7 @@ func handleRouteVerb(ctx *analysisContext, fi *funcInfo, match *routeMatch, verb
 	}[target.resolution]
 
 	for _, to := range target.refs() {
-		ctx.addEdge(Edge{
+		ctx.logRoute(match, verb, call, Edge{
 			Kind:       EdgeRoutesTo,
 			From:       endpointRef,
 			To:         to,
