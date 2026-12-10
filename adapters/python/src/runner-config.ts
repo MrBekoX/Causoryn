@@ -10,10 +10,13 @@
  * link, too large, not UTF-8) is reported as unreadable: the worker then
  * treats the tests below it as not certain.
  */
-import { lstat, readFile } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 
 /** The names pytest looks for, in its order of precedence. */
+const OPEN_RDONLY_NOFOLLOW = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+
 export const PYTEST_CONFIG_NAMES: readonly string[] = [
   "pytest.toml",
   ".pytest.toml",
@@ -80,12 +83,17 @@ export async function readRunnerConfig(
       const relative = directory === "" ? name : `${directory}/${name}`;
       const absolute = join(workspaceRoot, ...relative.split("/"));
       try {
-        const info = await lstat(absolute);
-        if (!info.isFile() || info.size > MAX_CONFIG_BYTES) {
-          throw new Error("not a regular file of readable size");
+        // One open handle: the checks and the read see the same file (a symbolic link fails to open: ELOOP).
+        const handle = await open(absolute, OPEN_RDONLY_NOFOLLOW);
+        try {
+          const info = await handle.stat();
+          if (!info.isFile() || info.size > MAX_CONFIG_BYTES) {
+            throw new Error("not a regular file of readable size");
+          }
+          files.push({ path: relative, content: decoder.decode(await handle.readFile()) });
+        } finally {
+          await handle.close();
         }
-
-        files.push({ path: relative, content: decoder.decode(await readFile(absolute)) });
       } catch (error) {
         if (isMissing(error)) continue;
         unreadable.push(relative);

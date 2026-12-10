@@ -89,6 +89,8 @@ class RouteGraph:
         self.wrapped: Dict[int, Tuple[Any, ...]] = {}
         self.shadows: Dict[Tuple[str, str], List[str]] = {}
         self.factory_values: Dict[str, List[Any]] = {}  # routefactory.py: functions mentioned as values, by module
+        self.stores: Dict[Tuple[str, int, str], List[Tuple[Any, ast.AST]]] = {}  # routefactory.py: values stored into a container name, by (module, scope, name)
+        self.expanded: Dict[Tuple[str, int], List[Any]] = {}  # routefactory.py: the containers of those functions, by (module, depth); one mount walk
         # Why a registration of a child is not a link (a factory that may not run, ...).
         self.capped: Dict[Tuple[str, str], str] = {}
         self.added: List[Any] = []  # (analyzer, call, scope) of the add_api_route / add_url_rule calls
