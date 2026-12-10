@@ -235,6 +235,85 @@ fn an_ungated_declaration_of_a_merged_caller_keeps_its_calls() {
 }
 
 #[test]
+fn a_gate_on_a_statement_macro_a_field_or_any_expression_caps_the_calls_inside_it() {
+    let g = "#[cfg(feature = \"f\")]";
+    let ng = "#[cfg(not(feature = \"f\"))]";
+    // A statement macro: the gate on `assert_eq!(..);` applies to its arguments.
+    let src = format!(
+        "fn a() {{ {g} assert_eq!(gated(), 1); {g} debug_assert!(gated2()); assert_ne!(plain(), 0); }}\nfn gated() -> u32 {{ 1 }}\nfn gated2() -> bool {{ true }}\nfn plain() -> u32 {{ 1 }}\n"
+    );
+    let result = run(&[("src/main.rs", &src)]);
+    assert_eq!(verified_calls(&result, "crate::a"), ["crate::plain"]);
+    // A struct-literal field (also in `Self {{ .. }}`) and a `return` / `break` pair.
+    let src = format!(
+        "struct S {{ x: u32, y: u32 }}\nimpl S {{ fn new() -> Self {{ Self {{ {g} x: fx(), {ng} x: fy(), y: fz() }} }} }}\nfn lit() -> S {{ S {{ {g} x: fx(), y: fz() }} }}\nfn ret() -> u32 {{ {g} return fx(); {ng} return fy(); }}\nfn brk() -> u32 {{ loop {{ {g} break fx(); {ng} break fy(); }} }}\nfn fx() -> u32 {{ 1 }}\nfn fy() -> u32 {{ 2 }}\nfn fz() -> u32 {{ 3 }}\n"
+    );
+    let result = run(&[("src/main.rs", &src)]);
+    assert_eq!(verified_calls(&result, "crate::S::new"), ["crate::fz"]);
+    assert_eq!(verified_calls(&result, "crate::lit"), ["crate::fz"]);
+    assert!(verified_calls(&result, "crate::ret").is_empty());
+    assert!(verified_calls(&result, "crate::brk").is_empty());
+    // Array and tuple elements, a `let` initializer, a nested gate inside a gated block.
+    let src = format!(
+        "fn e() -> usize {{ let a: &[u32] = &[fz(), {g} fx()]; let t = (fz(), {g} fy()); {g} let _v = fx(); a.len() + t.0 as usize }}\nfn n() {{ {g} {{ {ng} fx(); fy(); }} fz(); }}\nfn fx() -> u32 {{ 1 }}\nfn fy() -> u32 {{ 2 }}\nfn fz() -> u32 {{ 3 }}\n"
+    );
+    let result = run(&[("src/main.rs", &src)]);
+    assert_eq!(verified_calls(&result, "crate::e"), ["crate::fz"]);
+    assert_eq!(verified_calls(&result, "crate::n"), ["crate::fz"]);
+    // A `cfg_attr` that adds no `cfg` does not gate; the test edge follows the capped call.
+    let src = format!(
+        "fn c() {{ #[cfg_attr(feature = \"f\", allow(unused))] fz(); }}\nfn fz() -> u32 {{ 3 }}\n#[cfg(test)]\nmod tests {{ fn target() -> u32 {{ 1 }} fn other() -> u32 {{ 1 }}\n #[test]\n fn t() {{ assert_eq!(target(), 1); {g} assert_eq!(other(), 1); }} }}\n"
+    );
+    let result = run(&[("src/main.rs", &src)]);
+    assert_eq!(verified_calls(&result, "crate::c"), ["crate::fz"]);
+    let tests: Vec<_> = edges(&result, "TESTS")
+        .iter()
+        .filter(|e| e["resolution"] == "verified")
+        .map(|e| e["to"]["qualifiedName"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(tests, ["crate::tests::target"]);
+}
+
+#[test]
+fn a_gate_inside_a_route_handler_body_caps_its_calls_not_the_route() {
+    let src = "use actix_web::{get, App, HttpServer};\n#[get(\"/x\")]\nasync fn h() -> String {\n    #[cfg(feature = \"f\")]\n    assert_eq!(gated(), 1);\n    plain();\n    String::new()\n}\nfn gated() -> u32 { 1 }\nfn plain() {}\nfn main() { App::new().service(h); }\n";
+    let result = run(&[("src/main.rs", src)]);
+    assert_eq!(verified_calls(&result, "crate::h"), ["crate::plain"]);
+    assert_eq!(routes(&result), [route("verified", "GET /x", "crate::h")]);
+}
+
+fn warning_of(result: &Value, name: &str) -> String {
+    result["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w.as_str())
+        .find(|w| w.starts_with("RUST_TEST_NOT_COLLECTED") && w.contains(&format!("fn '{name}'")))
+        .unwrap_or_else(|| panic!("no warning for {name}"))
+        .to_string()
+}
+
+#[test]
+fn a_test_attribute_with_arguments_names_the_macro_that_rewrites_the_fn() {
+    let src = "#[test_case(3)]\n#[tokio::test]\nasync fn cased(x: u8) {}\n#[tokio::test]\n#[serial]\nasync fn serial(x: u8) {}\n#[test]\nfn lone(x: u8) {}\n#[tokio::test(flavor = \"multi_thread\")]\n#[ignore]\n#[should_panic]\nasync fn lone_async(x: u8) {}\n#[test]\n#[allow(unused)]\n#[cfg_attr(not(feature = \"f\"), inline)]\nfn lone_plain_attrs(x: u8) {}\n";
+    let result = run(&[("src/lib.rs", src)]);
+    let rewritten =
+        "another attribute macro rewrites the fn; the tests it generates are not modelled";
+    assert!(warning_of(&result, "cased").ends_with(rewritten));
+    assert!(warning_of(&result, "serial").ends_with(rewritten));
+    for lone in ["lone", "lone_async", "lone_plain_attrs"] {
+        assert!(warning_of(&result, lone)
+            .ends_with("a plain `#[test]` fn takes no arguments (rustc rejects it)"));
+    }
+    // No fact changes: every one of them stays a Function.
+    assert!(result["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|n| n["kind"] != "Test"));
+}
+
+#[test]
 fn a_block_level_use_hides_the_module_handler_in_a_registration() {
     let src = "use actix_web::{get, web, App};\n#[get(\"/\")]\nasync fn index() {}\nmod admin {\n    use actix_web::get;\n    #[get(\"/a\")]\n    pub async fn index() {}\n}\nfn config(cfg: &mut web::ServiceConfig) {\n    use crate::admin::index;\n    cfg.service(index);\n}\nfn main() { App::new().configure(config); }\n";
     let result = run(&[("src/main.rs", src)]);

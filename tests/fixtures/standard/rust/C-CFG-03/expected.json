@@ -1,0 +1,24 @@
+{
+  "rule": "A `cfg` on a statement macro (`assert!`), a struct-literal field, a block or a `return` removes what it is on: only the calls that exist in every configuration (`base_budget`, `default_name`) are facts; the calls under `feature = \"tls\"` (`handshake_budget`, `read_cert`, `valid_name`, `secure_port`) and the `cfg`/`not(cfg)` pair of `return`s (`secure_port`, `plain_port`) are not.",
+  "source": "https://doc.rust-lang.org/reference/attributes.html (outer attributes on statements, expression statements and macro invocation statements) and https://doc.rust-lang.org/reference/expressions/struct-expr.html (a struct expression field takes outer attributes); https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: the cfg attribute conditionally includes what it is attached to)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo rustc --bin probe_plain [--features tls] -- --emit=mir (default features, then --features tls; the direct calls of the listed fns in rustc's MIR)"
+    ],
+    "tools": [
+      "rustc 1.97.0 --emit=mir"
+    ],
+    "output": "$ cargo rustc --bin probe_plain [--features tls] -- --emit=mir\n## default features\nFN fn load() -> Settings {\n  CALL _2 = base_budget()\n  CALL _3 = default_name()\nFN fn port() -> u16 {\n  CALL _0 = plain_port()\n## --features tls\nFN fn load() -> Settings {\n  CALL _2 = base_budget()\n  CALL _3 = handshake_budget()\n  CALL _4 = AddWithOverflow(copy _2, copy _3);\n  CALL _6 = default_name()\n  CALL _8 = read_cert()\n  CALL _9 = valid_name(copy _10)\nFN fn port() -> u16 {\n  CALL _0 = secure_port()\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::config::load -> crate::config::base_budget",
+    "CALL crate::config::load -> crate::config::default_name",
+    "CALL crate::config::port -> NONE"
+  ],
+  "manifest": "[features]\ntls = []"
+}

@@ -76,23 +76,53 @@ pub(super) fn hoist_item(item: &Item, scope: &mut BindScope) {
     }
 }
 
-/// The outer attributes of the expression kinds that can carry a `#[cfg]` in a body.
+/// The outer attributes of an expression, for every `syn::Expr` variant of syn 3 that has an
+/// `attrs` field. The list is exhaustive on purpose: a `#[cfg]` on any expression (a `return`,
+/// a `break`, an operand, an array or tuple element, a call argument) gates the calls inside it.
+/// The only variant left out is `Verbatim` (tokens syn could not parse: no attributes) and the
+/// variants a later syn adds to this non-exhaustive enum; a syn bump must re-list them here.
 pub(super) fn expr_attrs(expr: &Expr) -> &[Attribute] {
     match expr {
-        Expr::Call(e) => &e.attrs,
-        Expr::MethodCall(e) => &e.attrs,
-        Expr::Block(e) => &e.attrs,
-        Expr::If(e) => &e.attrs,
-        Expr::Match(e) => &e.attrs,
-        Expr::ForLoop(e) => &e.attrs,
-        Expr::While(e) => &e.attrs,
-        Expr::Loop(e) => &e.attrs,
-        Expr::Unsafe(e) => &e.attrs,
-        Expr::Macro(e) => &e.attrs,
-        Expr::Closure(e) => &e.attrs,
+        Expr::Array(e) => &e.attrs,
         Expr::Assign(e) => &e.attrs,
+        Expr::Async(e) => &e.attrs,
         Expr::Await(e) => &e.attrs,
+        Expr::Binary(e) => &e.attrs,
+        Expr::Block(e) => &e.attrs,
+        Expr::Break(e) => &e.attrs,
+        Expr::Call(e) => &e.attrs,
+        Expr::Cast(e) => &e.attrs,
+        Expr::Closure(e) => &e.attrs,
+        Expr::Const(e) => &e.attrs,
+        Expr::Continue(e) => &e.attrs,
+        Expr::Field(e) => &e.attrs,
+        Expr::ForLoop(e) => &e.attrs,
+        Expr::Group(e) => &e.attrs,
+        Expr::If(e) => &e.attrs,
+        Expr::Index(e) => &e.attrs,
+        Expr::Infer(e) => &e.attrs,
+        Expr::Let(e) => &e.attrs,
+        Expr::Lit(e) => &e.attrs,
+        Expr::Loop(e) => &e.attrs,
+        Expr::Macro(e) => &e.attrs,
+        Expr::Match(e) => &e.attrs,
+        Expr::MethodCall(e) => &e.attrs,
+        Expr::Paren(e) => &e.attrs,
+        Expr::Path(e) => &e.attrs,
+        Expr::Range(e) => &e.attrs,
+        Expr::RawAddr(e) => &e.attrs,
+        Expr::Reference(e) => &e.attrs,
+        Expr::Repeat(e) => &e.attrs,
+        Expr::Return(e) => &e.attrs,
+        Expr::Struct(e) => &e.attrs,
         Expr::Try(e) => &e.attrs,
+        Expr::TryBlock(e) => &e.attrs,
+        Expr::Tuple(e) => &e.attrs,
+        Expr::Unary(e) => &e.attrs,
+        Expr::Unsafe(e) => &e.attrs,
+        Expr::While(e) => &e.attrs,
+        Expr::Yield(e) => &e.attrs,
+        Expr::Verbatim(_) => &[],
         _ => &[],
     }
 }

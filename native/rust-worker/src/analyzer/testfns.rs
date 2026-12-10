@@ -34,3 +34,50 @@ pub(super) fn test_attr(attrs: &[Attribute]) -> TestAttr {
     }
     TestAttr::No
 }
+
+/// Attribute paths that leave the fn alone (compiler built-ins and the test attributes
+/// themselves). Any other attribute that is not a tool attribute (`clippy::..`, `rustfmt::..`,
+/// `rustc_..`) is a macro that may rewrite the fn: `test_case`, `test_matrix`, `rstest`,
+/// `serial`, `tracing::instrument`, an in-house macro.
+const INERT_ATTRIBUTES: [&str; 20] = [
+    "test",
+    "ignore",
+    "should_panic",
+    "cfg",
+    "cfg_attr",
+    "doc",
+    "allow",
+    "warn",
+    "deny",
+    "forbid",
+    "expect",
+    "inline",
+    "cold",
+    "must_use",
+    "deprecated",
+    "track_caller",
+    "no_mangle",
+    "export_name",
+    "link_section",
+    "automatically_derived",
+];
+
+/// True when the fn carries an attribute macro besides the plain test attributes: such a macro
+/// rewrites the fn (it may turn the parameters into cases and generate the tests itself).
+pub(super) fn has_other_attribute_macro(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        let segments: Vec<String> = attr
+            .path()
+            .segments
+            .iter()
+            .map(|segment| segment.ident.to_string())
+            .collect();
+        let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
+        match parts.as_slice() {
+            [one] => !INERT_ATTRIBUTES.contains(one) && !one.starts_with("rustc_"),
+            ["tokio", "test"] | ["async_std", "test"] => false,
+            ["clippy", ..] | ["rustfmt", ..] => false,
+            _ => true,
+        }
+    })
+}

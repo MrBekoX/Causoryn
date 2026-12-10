@@ -383,6 +383,20 @@ impl<'a, 'ast> Visit<'ast> for CallVisitor<'a> {
         self.leave_gates(entered);
     }
 
+    /// A statement macro (`#[cfg(..)] assert_eq!(..);`): its own attributes gate its arguments.
+    fn visit_stmt_macro(&mut self, mac: &'ast syn::StmtMacro) {
+        let entered = self.enter_gates(&mac.attrs);
+        syn::visit::visit_stmt_macro(self, mac);
+        self.leave_gates(entered);
+    }
+
+    /// A struct-literal field (`S { #[cfg(..)] a: f(), .. }`): its attributes gate its value.
+    fn visit_field_value(&mut self, field: &'ast syn::FieldValue) {
+        let entered = self.enter_gates(&field.attrs);
+        syn::visit::visit_field_value(self, field);
+        self.leave_gates(entered);
+    }
+
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
         let walked = mac
             .path

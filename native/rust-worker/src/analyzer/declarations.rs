@@ -17,7 +17,7 @@ use super::tables::{
     clip, insert_node, join_q, push_edge, push_evidence, raw_name, span_lines, widen_node_span,
     Diagnostic, NodeKey, Reach, Tables,
 };
-use super::testfns::{test_attr, TestAttr};
+use super::testfns::{has_other_attribute_macro, test_attr, TestAttr};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -243,7 +243,8 @@ fn register_type(tables: &mut Tables, ctx: &ItemCtx, name: &str, key: &NodeKey) 
 /// file is reached by a crate root (a file that no `mod` declares is not compiled), the crate
 /// root does not lie in an `examples/` or `benches/` target or a deeper folder of `tests/`, `examples/`
 /// or `benches/` (not run by `cargo test`, or not known to be), and a plain
-/// `#[test]` takes no arguments. Anything else stays a `Function`; the reason goes to a warning.
+/// `#[test]` takes no arguments (when another attribute macro such as `#[test_case]` sits on it, the
+/// reason says that macro rewrites the fn instead). Anything else stays a `Function`; the reason goes to a warning.
 pub(super) fn classify_fn(
     ctx: &ItemCtx,
     item_fn: &syn::ItemFn,
@@ -258,6 +259,11 @@ pub(super) fn classify_fn(
         Some("its file is reached by no crate root (no `mod` declaration, not a Cargo target)")
     } else if !ctx.modid.runs_tests() {
         Some("its crate root lies inside a `tests/`, `examples/` or `benches/` folder, and without Cargo.toml it cannot be told whether `cargo test` builds and runs it")
+    } else if attr == TestAttr::Plain
+        && !item_fn.sig.inputs.is_empty()
+        && has_other_attribute_macro(&item_fn.attrs)
+    {
+        Some("another attribute macro rewrites the fn; the tests it generates are not modelled")
     } else if attr == TestAttr::Plain && !item_fn.sig.inputs.is_empty() {
         Some("a plain `#[test]` fn takes no arguments (rustc rejects it)")
     } else {

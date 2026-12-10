@@ -290,7 +290,15 @@ attribute, a `cfg_attr` that can add `cfg` or `path`, and the gates of every enc
 (gating propagates to the file a gated `mod x;` loads). Let `G(F)` be the gates on the syntax that
 creates the fact: the statement, expression or match arm around a call, the `mod` item of an
 IMPORTS edge, the `use` item, the `impl` item of an IMPLEMENTS edge, the trait item of a
-supertrait bound. A fact from `S` to `T` is capped to `heuristic` (with `ambiguity.reason`) only
+supertrait bound. The gates of the syntax around a call are read from every position that carries
+an outer attribute: any expression (`syn::Expr` has an `attrs` field on every variant but the
+unparsed `Verbatim`: a `return`, a `break` with a value, an operand, an array or tuple element, a
+block, a method call), a statement macro (`#[cfg(f)] assert_eq!(g(), 1);`, `debug_assert!`,
+`assert_ne!`), a `let` statement, a match arm and a struct-literal field (`S { #[cfg(f)] a: g() }`,
+`Self { .. }`). A `#[cfg(P)] return a();` next to `#[cfg(not(P))] return b();` is a pair of
+statements, each with its own gate; only the text of the predicate is compared, so the
+calls of such a pair are `heuristic` (the worker does not add that the pair is exhaustive for
+statements). `TESTS` edges follow the capped `CALLS`. A fact from `S` to `T` is capped to `heuristic` (with `ambiguity.reason`) only
 when `G(F) ∪ G(T)` is not a subset of `G(S)`, or when competing gated declarations of the called
 name exist. So a call inside a feature-gated module to a function of the same module, or of a
 module with the same or a weaker gate, stays `verified`; `#[cfg(windows)] mod win;` in an ungated
@@ -439,7 +447,10 @@ nothing declares, `tests/sub/helper.rs` next to a `tests/sub/main.rs`), its crat
 `examples/` or `benches/` target (`cargo test` builds examples and does not run them), or a
 `main.rs` / `lib.rs` more than one directory below `tests/`, `examples/` or `benches/` (a fixture
 crate, not an auto-discovered Cargo target), or a plain `#[test]` takes arguments (rustc rejects
-it). The warning for the last two cases reads "its crate root lies inside a `tests/`,
+it; when another attribute macro sits on the fn (`#[test_case(..)]`, `#[test_matrix(..)]`, `#[rstest]`,
+`#[serial]` or any attribute the worker does not know) the warning says "another attribute macro rewrites
+the fn; the tests it generates are not modelled", because such a macro may turn the arguments into cases
+and generate the tests itself; no fact differs). The warning for the last two cases reads "its crate root lies inside a `tests/`,
 `examples/` or `benches/` folder, and without Cargo.toml it cannot be told whether `cargo test`
 builds and runs it". Known gap: a workspace member crate under `examples/<name>/` or
 `tests/<name>/` (listed in `[workspace] members`, so `cargo test --workspace` runs its tests) is

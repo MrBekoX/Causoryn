@@ -1,0 +1,25 @@
+{
+  "rule": "A `cfg` on `debug_assert!`/`assert_ne!`, on a struct-literal field of `Self { .. }` and on a `return` pair inside a loop gates the calls in it: `total` verifiably calls `base` and `always_checked`, `Pool::new` calls `default_size`, `first_big` calls neither `fast_path` nor `early` in every configuration.",
+  "source": "https://doc.rust-lang.org/reference/attributes.html (outer attributes on statements, expression statements and macro invocation statements) and https://doc.rust-lang.org/reference/expressions/struct-expr.html (a struct expression field takes outer attributes); https://doc.rust-lang.org/reference/conditional-compilation.html#the-cfg-attribute (rule cfg.attr.intro: the cfg attribute conditionally includes what it is attached to)",
+  "realistic": true,
+  "oracle": {
+    "commands": [
+      "cargo rustc --bin probe_plain [--features tls] -- --emit=mir (default features, then --features tls; the direct calls of the listed fns in rustc's MIR)"
+    ],
+    "tools": [
+      "rustc 1.97.0 --emit=mir"
+    ],
+    "output": "$ cargo rustc --bin probe_plain [--features tls] -- --emit=mir\n## default features\nFN fn limits::<impl at src/limits.rs:49:1: 49:10>::new() -> Pool {\n  CALL _2 = default_size()\nFN fn total() -> u32 {\n  CALL _0 = base()\n  CALL _2 = always_checked(copy _0)\nFN fn first_big(_1: &[u32]) -> u32 {\n  CALL _7 = discriminant(_5);\n  CALL _9 = Gt(move _10, const 20_u32);\n  CALL _0 = early(move _11)\n## --features tls\nFN fn limits::<impl at src/limits.rs:49:1: 49:10>::new() -> Pool {\n  CALL _2 = default_size()\n  CALL _3 = tls_sessions()\nFN fn total() -> u32 {\n  CALL _0 = base()\n  CALL _2 = sane(copy _0)\n  CALL _6 = not_zero(copy _0)\n  CALL _10 = Eq(move _11, move _12);\n  CALL _16 = always_checked(copy _0)\nFN fn first_big(_1: &[u32]) -> u32 {\n  CALL _7 = discriminant(_5);\n  CALL _9 = Gt(move _10, const 20_u32);\n  CALL _0 = fast_path(move _11)\n[exit 0]"
+  },
+  "model": "positive",
+  "scope": [
+    "calls"
+  ],
+  "facts": [
+    "CALL crate::limits::total -> crate::limits::base",
+    "CALL crate::limits::total -> crate::limits::always_checked",
+    "CALL crate::limits::Pool::new -> crate::limits::default_size",
+    "CALL crate::limits::first_big -> NONE"
+  ],
+  "manifest": "[features]\ntls = []"
+}
