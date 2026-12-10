@@ -477,10 +477,11 @@ and is not reported (`interface-satisfaction` in `unsupportedConstructs`).
 A call is a route registration only when its receiver is **proven** to be a router of a claimed
 framework, and a route becomes an Endpoint only when its **full path** is proven (`routes.go`, `routes_env.go`).
 
-Recognized registration calls: a selector call `x.Name(...)` where `Name` is, case-insensitively,
-`Handle` or `HandleFunc` (method `"*"`), `GET`, `POST`, `PUT`, `DELETE`, `PATCH`, `HEAD` or
-`OPTIONS` (chi `Get` and gin/echo `GET` both match), at least two arguments, and the first
-argument a string literal starting with `/`. Recognized registrations produce NO `CALLS` edge;
+Recognized registration calls: a selector call `x.Name(...)` where `Name`, matched exactly and
+per framework (`verbOf` in `routes.go`), is `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD` or
+`OPTIONS` for gin and echo, `Get`, `Post`, `Put`, `Patch`, `Delete`, `Head` or `Options` for chi,
+and `Handle` or `HandleFunc` (method `"*"`) for chi, `net/http` and gorilla/mux, at least two
+arguments, and the first argument a string literal starting with `/`. Recognized registrations produce NO `CALLS` edge;
 the Endpoint node and its `ROUTES_TO` edge represent them. The receiver must be an identifier
 (`r.Group("/x").GET(...)` is not read, except gorilla `.Methods` chains); anything else, including a call on a
 receiver that is not proven (an HTTP client, a path-keyed store, an in-house object with a

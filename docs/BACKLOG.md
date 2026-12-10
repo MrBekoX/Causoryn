@@ -99,7 +99,7 @@ Sert bağımlılık omurgası: **Temel → Derin eşleme → Mimari zekâ → S�
 | c | **Kontrol karakterli adlar:** adı kontrol karakteri içeren bir kontrat, tüketicileri olmadan tüketilmeyen bir değişiklik olarak raporlanır | **Open** |
 | d | **Portal:** mimari portal bir kontratın producer ve consumer'larını göstermez | **Open** |
 | e | **Dört hostta canlı koşu** (Claude Code, Codex, ZCode, Antigravity): route çapaları, preflight kontrat bağlantıları ve verify contracts denetiminin kullanıcı profillerinde koşusu (kapı 13'ün parçası) | **Partial** — 2026-12-06'da Claude Code, Codex ve Antigravity'de model oturumuyla, ZCode CLI'da elle stdio ile koşuldu; ZCode uygulama içi model oturumu **NOT RUN** |
-| f | **Framework linker'ları ve route biçimleri:** Fastify, Koa ve Hono route'ları, başka dosyadan içe aktarılan `router` ve Go 1.22 `"GET /x"` kalıpları kanıtlı değil veya okunmuyor | **Open** |
+| f | **Framework linker'ları ve route biçimleri:** Fastify, Koa ve Hono kayıtları `Endpoint` vermez (`unprovenRoutes` verisi olarak tutulur) ve Go 1.22 `"GET /x"` kalıpları okunmaz | **Open** |
 
 ### Kapı listesi dışındaki bilinen sınırlar
 
