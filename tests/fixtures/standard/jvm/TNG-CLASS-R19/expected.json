@@ -1,0 +1,11 @@
+{
+  "rule": "Under a class-level @Test every public method that returns nothing is a test, a static one included; a method that is not public is not.",
+  "source": "TestNG 7.12.0 org/testng/internal/reflect/ReflectionHelper (excludingMain, getLocalMethods), org/testng/internal/annotations/AnnotationHelper (findMethodsWithAnnotation)",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.Statics :: fin",
+    "p.Statics :: plain",
+    "p.Statics :: run"
+  ]
+}

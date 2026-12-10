@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: companion object implementing an interface: inherited member called from the class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Box.go -> Method:p.I.hi"
+  ]
+}

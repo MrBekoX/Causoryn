@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: member call through this.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Svc.a -> Method:p.Svc.b"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "rule": "@testdox, @testWith and @testdoxx are other annotations and do not make a test; neither does the word \"test\" in prose.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); phpunit-documentation-english 11.5 src/annotations.rst (the annotation is exactly @test); verified with the oracle",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "negative",
+  "tests": []
+}

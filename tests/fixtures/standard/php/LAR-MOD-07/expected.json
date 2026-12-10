@@ -1,0 +1,12 @@
+{
+  "rule": "A registrar attribute written twice keeps the last value: Route::prefix(\"a\")->prefix(\"b\")->get(\"/x\") is /b/x.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteRegistrar.php::attribute(): `$this->attributes[$attributeKey] = $value`",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /b/x -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

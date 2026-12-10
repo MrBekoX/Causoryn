@@ -1,0 +1,13 @@
+{
+  "rule": "The scaffolded WordPress test bootstrap requires the main file of the plugin from a function that a hook calls: it is the program of the tests, not of the plugin, so the main file stays an entry point and the files it loads without a condition stay sure; a library behind a class_exists guard is still capped.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); PHPUnit manual, the bootstrap attribute",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS SampleTest.test_sample -> acme_twice verified",
+    "CALLS acme_lib -> Acme_Lib.v heuristic",
+    "CALLS acme_run -> Acme_Util.x verified",
+    "CALLS acme_twice -> acme_run verified"
+  ]
+}

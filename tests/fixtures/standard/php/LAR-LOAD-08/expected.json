@@ -1,0 +1,19 @@
+{
+  "rule": "withRouting(api: ...) where the api file contains a route and a nested group: the file is loaded once with the api prefix; the same file is never loaded without it.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Configuration/ApplicationBuilder.php::buildRoutingCallback()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /api/posts -> App\\Http\\Controllers\\PostController::index",
+    "POST /api/posts -> App\\Http\\Controllers\\PostController::store",
+    "GET /api/posts/{post} -> App\\Http\\Controllers\\PostController::show",
+    "PATCH /api/posts/{post} -> App\\Http\\Controllers\\PostController::update",
+    "PUT /api/posts/{post} -> App\\Http\\Controllers\\PostController::update",
+    "DELETE /api/posts/{post} -> App\\Http\\Controllers\\PostController::destroy",
+    "GET /api/ping -> closure",
+    "GET /home -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

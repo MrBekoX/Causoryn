@@ -1,0 +1,10 @@
+### oracle lar13 (primary): laravel/framework v13.45.0 (illuminate/routing v13.45.0)
+$ php tools/lara-oracle.php lar13 fixtures/LAR-LOAD-R14
+GET /a -> App\Http\Controllers\PageController@a
+GET /login -> App\Http\Controllers\PageController@login
+GET /more -> App\Http\Controllers\PageController@more
+### oracle lar12: laravel/framework v12.75.0 (illuminate/routing v12.75.0)
+$ php tools/lara-oracle.php lar12 fixtures/LAR-LOAD-R14
+GET /a -> App\Http\Controllers\PageController@a
+GET /login -> App\Http\Controllers\PageController@login
+GET /more -> App\Http\Controllers\PageController@more

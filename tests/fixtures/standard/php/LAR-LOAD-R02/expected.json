@@ -1,0 +1,12 @@
+{
+  "rule": "When using: is a closure and then: is absent, web:, api: and health: place nothing: routes/web.php, named in web:, is not loaded.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Configuration/ApplicationBuilder.php::withRouting() (the callback is built from web, api and health only when using is null or then is given); laravel/docs branch 13.x, routing.md \"Routing Customization\"",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /api/users/{id} -> App\\Http\\Controllers\\UserController::show"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: property of an object type before a class of the same name.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Scopes and identifiers",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Svc.go -> Method:p.Repo.save"
+  ]
+}

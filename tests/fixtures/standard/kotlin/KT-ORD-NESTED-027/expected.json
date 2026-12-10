@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: abstract member called through an abstract-typed parameter.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Method:p.Shape.area"
+  ]
+}

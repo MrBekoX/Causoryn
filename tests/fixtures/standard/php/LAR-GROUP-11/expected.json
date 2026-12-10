@@ -1,0 +1,13 @@
+{
+  "rule": "Route::namespace(\"X\")->group(fn) and the array key namespace prefix the class of a string handler \"Ctl@method\" with X.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteGroup.php::formatNamespace(); Router.php::prependGroupNamespace()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /dash -> App\\Http\\Controllers\\Admin\\DashboardController::index",
+    "GET /p/users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: default method of an interface called from the implementor.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Impl.go -> Method:p.Greeter.hi"
+  ]
+}

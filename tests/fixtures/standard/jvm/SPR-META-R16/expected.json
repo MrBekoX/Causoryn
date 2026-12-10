@@ -1,0 +1,10 @@
+{
+  "rule": "An element that aliases one member of the mirror set (value) of a meta-annotation decides the whole set, also when the meta-annotation writes the other member (path).",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping.collectAliases and processAliases, TypeMappedAnnotation.getValue, AliasFor); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a -> p.A.d",
+    "GET /a/x -> p.A.x"
+  ]
+}

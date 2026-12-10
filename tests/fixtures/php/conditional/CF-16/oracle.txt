@@ -1,0 +1,6 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run-dup.php
+
+Fatal error: Cannot declare class L1, because the name is already in use in request/lib/l1.php on line 2
+$ php oracle/run-alone.php
+done

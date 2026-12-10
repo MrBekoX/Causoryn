@@ -24,6 +24,7 @@ import {
   hasToolchainProbeWarn,
   probeSidecarToolchains,
 } from "./doctor-toolchains.js";
+import { hasBuiltInLanguageWarn, inspectBuiltInLanguages } from "./doctor-tree-sitter.js";
 import {
   findNonFullyQualifiedPathEntries,
   inspectDataDirAcl,
@@ -46,6 +47,7 @@ import {
   resolveEffectiveHomeDir,
 } from "./setup.js";
 import {
+  BUILT_IN_LANGUAGE_IDS,
   CAUSORYN_PACKAGE_VERSION,
   HOST_CLIENT_IDS,
   SIDECAR_TOOLCHAIN_IDS,
@@ -96,7 +98,8 @@ export function computeDoctorOverallStatus(
     (c) => report.hosts[c].status === "ok" || report.hosts[c].status === "warn",
   ).length;
   const hostWarns = clients.some((c) => report.hosts[c].status === "warn");
-  const probeWarns = hasToolchainProbeWarn(report.toolchains);
+  const probeWarns =
+    hasToolchainProbeWarn(report.toolchains) || hasBuiltInLanguageWarn(report.builtInLanguages);
 
   if (!report.node.ok || !report.runtime.ok || hostErrors) {
     return { overallStatus: "UNHEALTHY", configuredCount };
@@ -115,6 +118,12 @@ type ExtendedDoctorOptions = DoctorOptions & {
   readonly claudeConfigDir?: string | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
 };
+
+function sameDirectory(a: string, b: string, platform: NodeJS.Platform): boolean {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  return platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
 
 export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWithStatus {
   const effectiveEnv = options.env ?? process.env;
@@ -146,6 +155,12 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
   const nodeCheck = checkNodeVersion(nodeVersion);
   const runtimeCheck = checkRuntime(packageRoot, homeDir, platform, arch, musl);
   const toolchains = probeSidecarToolchains(probe, platform);
+  const builtInLanguages = inspectBuiltInLanguages(
+    packageRoot,
+    runtimeCheck.stagedRuntimeDir !== null && !sameDirectory(runtimeCheck.stagedRuntimeDir, packageRoot, platform)
+      ? runtimeCheck.stagedRuntimeDir
+      : null,
+  );
 
   const detectedSet = new Set<HostClientId>(
     detectInstalledClients(homeDir, codexHomeDir, claudeConfigDir),
@@ -192,6 +207,7 @@ export function runDoctor(options: ExtendedDoctorOptions = {}): DoctorReportWith
     node: nodeCheck,
     runtime: runtimeCheck,
     toolchains,
+    builtInLanguages,
     hosts,
     legacyIndexFiles,
     ignoreDiscovery,
@@ -240,6 +256,11 @@ export function formatDoctorReportText(
         "Summary: A sidecar toolchain is installed but unusable (see [Sidecar Toolchains]); install a supported version or fix it, then run `causoryn doctor` again.",
       );
     }
+    if (hasBuiltInLanguageWarn(report.builtInLanguages)) {
+      lines.push(
+        "Summary: A built-in language file is missing or changed (see [Built-in Languages]); reinstall the package, then run `causoryn doctor` again.",
+      );
+    }
   }
   lines.push("");
   lines.push(`[Node.js] ${report.node.ok ? "OK" : "ERROR"} — ${report.node.detail}`);
@@ -256,6 +277,16 @@ export function formatDoctorReportText(
   for (const tcId of SIDECAR_TOOLCHAIN_IDS) {
     const tc = report.toolchains[tcId];
     lines.push(`  - ${tc.id}: ${tc.status.toUpperCase()} — ${tc.mode} (${tc.detail})`);
+  }
+  lines.push("");
+  lines.push("[Built-in Languages]");
+  for (const id of BUILT_IN_LANGUAGE_IDS) {
+    const lang = report.builtInLanguages[id];
+    lines.push(
+      lang.status === "ok"
+        ? `  - ${id}: OK — ${lang.mode} (no toolchain required)`
+        : `  - ${id}: WARN — ${lang.mode} (${lang.detail})`,
+    );
   }
   lines.push("");
   lines.push("[Hosts]");

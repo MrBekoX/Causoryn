@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin + TestNG class-level `@Test`: the visibility is taken through a chain of overrides that write none, so the override two levels below a `protected` member is no test.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations/AnnotationHelper (findMethodsWithAnnotation: a class-level `@Test` takes the public methods of the class) and org/testng/internal/reflect/ReflectionHelper (getLocalMethods); Kotlin 2.5.0 documentation, Visibility modifiers (class members) and Java to Kotlin interop (Visibility, Function names), JVM methods read with javap",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0",
+  "model": "positive",
+  "tests": [
+    "p.T :: runs"
+  ]
+}

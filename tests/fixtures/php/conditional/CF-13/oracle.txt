@@ -1,0 +1,7 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other base constructor
+other base run + sync
+$ php oracle/run-alone.php
+request base constructor
+request base run + sync

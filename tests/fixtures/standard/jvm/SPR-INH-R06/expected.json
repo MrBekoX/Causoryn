@@ -1,0 +1,15 @@
+{
+  "rule": "An implementation overrides an interface default method when its parameter types are the same erased classes (Map<String, String> in the same spelling or qualified, java.util.Date against java.util.Date); an implementation that spells a parameter of a class with a different package (the class of the package that has the same name) does not override it. The route whose parameter list holds a generic spelling that is not decided is not verified.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (hasSameParameterTypes, isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside",
+  "routes": [
+    "GET /date -> p.Api.date",
+    "GET /list -> p.Impl.list",
+    "GET /mapw -> p.Impl.mapw"
+  ],
+  "allowVerified": [
+    "GET /date -> p.Api.date",
+    "GET /mapw -> p.Impl.mapw"
+  ]
+}

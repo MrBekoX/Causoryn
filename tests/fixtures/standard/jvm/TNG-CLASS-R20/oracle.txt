@@ -1,0 +1,8 @@
+# TestNG 7.12.0
+TEST p.E1 :: keep   {testng, passed}
+TEST p.E2 :: keep   {testng, passed}
+TEST p.E3 :: keep   {testng, passed}
+TEST p.E4 :: keep   {testng, passed}
+TEST p.E5 :: keep   {testng, passed}
+TEST p.E6 :: keep   {testng, passed}
+TEST p.E7 :: keep   {testng, passed}

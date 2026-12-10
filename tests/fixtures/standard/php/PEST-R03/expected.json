@@ -1,0 +1,14 @@
+{
+  "rule": "The Pest class is named from the path below the project root (the directory that holds vendor) with its first letter in upper case: a module's tests keep the whole path, so a file below Modules/Blog/tests is P\\Modules\\Blog\\tests\\Feature\\PostTest, not P\\Tests\\Feature\\PostTest.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); bin/pest ($rootPath = dirname($autoloadPath, 2)), src/Factories/TestCaseFactory.php::evaluate() ($relativePath = str_replace($rootPath.DIRECTORY_SEPARATOR, \"\", $filename)); src/Support/Str.php::evaluable()",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "outside",
+  "tests": [
+    "P\\Tests\\Feature\\ExampleTest :: adds_up",
+    "P\\Tests\\Feature\\ExampleTest :: it_works",
+    "P\\Modules\\Blog\\tests\\Feature\\PostTest :: adds_up",
+    "P\\Modules\\Blog\\tests\\Feature\\PostTest :: it_works"
+  ]
+}

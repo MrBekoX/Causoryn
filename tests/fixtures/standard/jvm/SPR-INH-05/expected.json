@@ -1,0 +1,9 @@
+{
+  "rule": "A subclass overriding a mapped method without annotations keeps the superclass method's mapping, under the subclass's class-level path.",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMappingHandlerMapping.createRequestMappingInfo (:265-285, MergedAnnotations.from(element, SearchStrategy.TYPE_HIERARCHY)); spring-core AnnotatedElementUtils.hasAnnotation (:537)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /s/x -> p.Sub.x"
+  ]
+}

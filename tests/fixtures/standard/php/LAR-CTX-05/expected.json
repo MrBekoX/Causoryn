@@ -1,0 +1,10 @@
+{
+  "rule": "A route call that is a method call of another class (Route::get on a class with a get() method that is not the facade) is no route; a call on a class that merely contains the text Route is no route.",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Classes: static method calls on the class named",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "negative",
+  "routes": []
+}

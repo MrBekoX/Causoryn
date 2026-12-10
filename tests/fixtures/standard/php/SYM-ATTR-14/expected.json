@@ -1,0 +1,14 @@
+{
+  "rule": "Other attributes next to Route (IsGranted, Cache, etc.) in the same or another attribute group do not matter.",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Language reference > Attributes (grouping)",
+  "oracle": [
+    "symfony/routing v8.2.0 + framework-bundle v8.2.0 (run on php 8.3 with --ignore-platform-req=php: 8.2 asks for php>=8.4.1)",
+    "symfony/routing v7.4.24 + framework-bundle v7.4.24",
+    "symfony/routing v6.4.51 + framework-bundle v6.4.51"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /secure/a -> App\\Controller\\SecureController::a",
+    "ANY /secure/b -> App\\Controller\\SecureController::b"
+  ]
+}

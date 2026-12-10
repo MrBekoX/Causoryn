@@ -1,0 +1,12 @@
+{
+  "rule": "Chained registrar calls before the group (middleware, name, domain, where, ...) do not change the path.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteRegistrar.php::attribute(), group(); laravel/docs branch 13.x, routing.md \"Route Groups > Middleware\"",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /account/profile -> App\\Http\\Controllers\\UserController::show"
+  ]
+}

@@ -8,9 +8,13 @@ import type { WorkspacePolicyConfig } from "@causoryn/workspace";
 
 import type {
   GoIndexSettings,
+  JavaIndexSettings,
+  KotlinIndexSettings,
+  PhpIndexSettings,
   PythonIndexSettings,
   RoslynAdapterSettings,
   RustIndexSettings,
+  TreeSitterIndexSettings,
 } from "./fingerprint.js";
 import type {
   AnalyzeCSharpFunction,
@@ -19,8 +23,12 @@ import type {
   IndexLimits,
   IndexServiceOptions,
   IndexWorkerServiceConfig,
+  JavaIndexOptions,
+  KotlinIndexOptions,
+  PhpIndexOptions,
   PythonIndexOptions,
   RustIndexOptions,
+  TreeSitterIndexOptions,
 } from "./index-service-types.js";
 
 /**
@@ -73,12 +81,42 @@ export function computeIndexConfigHash(
   return sha256Hex(utf8Encode(canonicalJson(hashInput)));
 }
 
+/**
+ * Effective settings of a tree-sitter worker language: an explicit option, else the port's own
+ * default. Empty `workerPath`/`assetsDir` mean "the adapter resolves its bundled files", so the
+ * fingerprint of a default setup does not depend on where the package is installed.
+ */
+function resolveTreeSitterSettings(
+  options: TreeSitterIndexOptions | undefined,
+  port: { readonly defaultRequestTimeoutMs: number; readonly defaultResponseMaxChars: number },
+): TreeSitterIndexSettings {
+  return {
+    workerPath: options?.workerPath ?? "",
+    assetsDir: options?.assetsDir ?? "",
+    requestTimeoutMs: options?.requestTimeoutMs ?? port.defaultRequestTimeoutMs,
+    responseMaxChars: port.defaultResponseMaxChars,
+  };
+}
+
+/** The raw (as given) settings of the tree-sitter languages, forwarded to the index worker thread. */
+export interface RawTreeSitterOptions {
+  readonly java: JavaIndexOptions | undefined;
+  readonly kotlin: KotlinIndexOptions | undefined;
+  readonly php: PhpIndexOptions | undefined;
+}
+
 export interface ResolvedAdapterSettings {
   readonly csharpSettings: RoslynAdapterSettings;
   readonly pythonSettings: PythonIndexSettings;
   readonly goSettings: GoIndexSettings;
   readonly rustSettings: RustIndexSettings;
   readonly hasExplicitRustWorkerDir: boolean;
+  /** The three tree-sitter languages' settings, named as `AdapterDispatchContext` names them. */
+  readonly treeSitterSettings: {
+    readonly javaSettings: JavaIndexSettings;
+    readonly kotlinSettings: KotlinIndexSettings;
+    readonly phpSettings: PhpIndexSettings;
+  };
   readonly analyzeCSharpFn: AnalyzeCSharpFunction;
   readonly hasCustomCsharpStub: boolean;
 }
@@ -172,12 +210,17 @@ export function resolveAdapterSettings(
       rustOptions.cargoBuildTimeoutMs ?? adapters.rust.defaultCargoBuildTimeoutMs,
   };
 
+  const javaSettings = resolveTreeSitterSettings(options.java, adapters.java);
+  const kotlinSettings = resolveTreeSitterSettings(options.kotlin, adapters.kotlin);
+  const phpSettings = resolveTreeSitterSettings(options.php, adapters.php);
+
   return {
     csharpSettings,
     pythonSettings,
     goSettings,
     rustSettings,
     hasExplicitRustWorkerDir,
+    treeSitterSettings: { javaSettings, kotlinSettings, phpSettings },
     analyzeCSharpFn,
     hasCustomCsharpStub,
   };
@@ -195,6 +238,7 @@ export function buildWorkerServiceConfig(input: {
   readonly rawPythonOptions: PythonIndexOptions | undefined;
   readonly rawGoOptions: GoIndexOptions | undefined;
   readonly rawRustOptions: RustIndexOptions | undefined;
+  readonly rawTreeSitterOptions: RawTreeSitterOptions;
   readonly tolerateConcurrentPublishRace: boolean;
   readonly hostLabel: string | undefined;
   readonly leaseTtlMs: number;
@@ -251,6 +295,11 @@ export function buildWorkerServiceConfig(input: {
     ...(input.rawPythonOptions === undefined ? {} : { python: { ...input.rawPythonOptions } }),
     ...(input.rawGoOptions === undefined ? {} : { go: { ...input.rawGoOptions } }),
     ...(input.rawRustOptions === undefined ? {} : { rust: { ...input.rawRustOptions } }),
+    ...(input.rawTreeSitterOptions.java === undefined ? {} : { java: { ...input.rawTreeSitterOptions.java } }),
+    ...(input.rawTreeSitterOptions.kotlin === undefined
+      ? {}
+      : { kotlin: { ...input.rawTreeSitterOptions.kotlin } }),
+    ...(input.rawTreeSitterOptions.php === undefined ? {} : { php: { ...input.rawTreeSitterOptions.php } }),
     tolerateConcurrentPublishRace: input.tolerateConcurrentPublishRace,
     ...(input.hostLabel === undefined ? {} : { hostLabel: input.hostLabel }),
     leaseTtlMs: input.leaseTtlMs,

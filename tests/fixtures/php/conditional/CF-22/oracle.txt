@@ -1,0 +1,9 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+/guarded/other-list   GuardedChild::list (method declared in other.php)
+/own/extra            OwnChild::extra (method declared in OwnChild.php)
+/own/other-list       OwnChild::list (method declared in other.php)
+/deep/other-list      DeepChild::list (method declared in other.php)
+/trait/other-shown    TraitChild::shown (method declared in other.php)
+/included/other-legacyIncludedChild::list (method declared in other.php)
+/solid/list           SolidChild::list (method declared in SolidBase.php)

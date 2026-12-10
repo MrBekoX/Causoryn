@@ -1,0 +1,10 @@
+{
+  "rule": "Routes registered in a loop from a list are known only at run time.",
+  "source": "Ktor 3.6.2 ktor-server-core-jvm io/ktor/server/routing (RoutingBuilder.kt, Route.kt, RouteSelector.kt, RoutingPath.kt:31-33 drops empty path segments)",
+  "oracle": "Ktor 3.6.2 and 2.3.13, kotlinc 2.5.0",
+  "model": "outside",
+  "routes": [
+    "GET /a -> -",
+    "GET /b -> -"
+  ]
+}

@@ -17,6 +17,7 @@
     { "path": "../wiki" },
     { "path": "../../adapters/csharp-roslyn" },
     { "path": "../../adapters/go" },
+    { "path": "../../adapters/jvm-php" },
     { "path": "../../adapters/python" },
     { "path": "../../adapters/rust" },
     { "path": "../../adapters/typescript" }

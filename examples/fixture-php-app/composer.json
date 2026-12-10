@@ -1,0 +1,10 @@
+{
+  "name": "shop/fixture-php-app",
+  "description": "Causoryn PHP fixture: Laravel routes and PHPUnit tests",
+  "type": "project",
+  "autoload": {
+    "psr-4": {
+      "App\\": "app/"
+    }
+  }
+}

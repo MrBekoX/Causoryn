@@ -1,0 +1,12 @@
+{
+  "rule": "A group namespace does not change an array handler [X::class, \"m\"] (X::class is already absolute).",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::prependGroupNamespace() is applied to string actions of the convertToControllerAction() result (a callable array becomes the string \"X@m\" with the full class name, which starts with the namespace written)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

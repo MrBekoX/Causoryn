@@ -1,0 +1,13 @@
+{
+  "rule": "parent::__construct() and parent::method() of a child whose parent is guarded run the body of whichever parent was declared first, so both calls are capped; the call of a method the child declares itself is not.",
+  "source": "php-src 8.3 Zend/zend_inheritance.c zend_do_link_class and Zend/zend_compile.c zend_compile_class_decl (a class resolves its parent, interfaces and traits by name when it is declared); PHP manual, Constructors and Destructors (a class without a constructor runs the one of its parent)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS Sync_Job.__construct -> Base_Job.__construct heuristic",
+    "CALLS Sync_Job.__construct -> Sync_Job.prepare verified",
+    "CALLS Sync_Job.run -> Base_Job.run heuristic",
+    "INHERITS Sync_Job -> Base_Job heuristic"
+  ]
+}

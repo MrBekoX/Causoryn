@@ -1,0 +1,7 @@
+{
+  "rule": "An own annotation named Controller (another package) does not make a handler.",
+  "source": "Spring Framework 7.1.0 spring-webmvc, org/springframework/web/servlet/mvc/method/annotation/RequestMappingHandlerMapping.java:177 isHandler() = AnnotatedElementUtils.hasAnnotation(beanType, Controller.class) (6.2.19: same, line 299)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "negative",
+  "routes": []
+}

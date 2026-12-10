@@ -1,0 +1,14 @@
+{
+  "rule": "@Ignore on a method of a class with a class-level @Test turns that method off only when the method has an @Test of its own; a test of a concrete class that an @Ignore subclass inherits depends on the order of the classes and is not verified.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (IgnoreListener, AnnotationHelper.findMethodsWithAnnotation), org/testng/internal/MethodHelper (isEnabled, collectAndOrderMethods)",
+  "oracle": "TestNG 7.12.0",
+  "model": "outside",
+  "tests": [
+    "p.ClassLevelTest :: ignoredPlain",
+    "p.ClassLevelTest :: runs"
+  ],
+  "allowVerified": [
+    "p.ClassLevelTest :: ignoredPlain",
+    "p.ClassLevelTest :: runs"
+  ]
+}

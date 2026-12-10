@@ -1,0 +1,13 @@
+{
+  "rule": "An include that no condition guards (a statement, an error-suppressed include_once, the value of an assignment, a call argument, directly in a namespace or in a declare) loads its file whenever the includer runs, and a second copy of a class of that file is a fatal error, so no other body can run: the calls stay verified.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class whose name is in use is a fatal error when it is declared)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS use_all -> L1.v verified",
+    "CALLS use_all -> L2.v verified",
+    "CALLS use_all -> L3.v verified",
+    "CALLS use_all -> L4.v verified"
+  ]
+}

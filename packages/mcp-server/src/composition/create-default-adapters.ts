@@ -18,6 +18,13 @@ import {
   analyzeGoWorkspace,
 } from "@causoryn/adapter-go";
 import {
+  JAVA_WORKER_ADAPTER_ID,
+  KOTLIN_WORKER_ADAPTER_ID,
+  PHP_WORKER_ADAPTER_ID,
+  TREE_SITTER_ADAPTER_VERSION,
+  createTreeSitterAdapters,
+} from "@causoryn/adapter-jvm-php";
+import {
   DEFAULT_PYTHON_COMMAND,
   DEFAULT_REQUEST_TIMEOUT_MS as DEFAULT_PYTHON_REQUEST_TIMEOUT_MS,
   DEFAULT_RESPONSE_MAX_CHARS as DEFAULT_PYTHON_RESPONSE_MAX_CHARS,
@@ -123,10 +130,44 @@ export const DEFAULT_INDEXED_ADAPTERS: readonly IndexedAdapterInfo[] = Object.fr
     }),
     source: "adapters/rust",
   }),
+  Object.freeze<IndexedAdapterInfo>({
+    language: "java",
+    analyzerId: JAVA_WORKER_ADAPTER_ID,
+    version: TREE_SITTER_ADAPTER_VERSION,
+    levels: Object.freeze({
+      astParse: "L1",
+      symbolResolution: "L2",
+      frameworkLinkers: "spring-jaxrs-route-annotations (L3)",
+    }),
+    source: "adapters/jvm-php",
+  }),
+  Object.freeze<IndexedAdapterInfo>({
+    language: "kotlin",
+    analyzerId: KOTLIN_WORKER_ADAPTER_ID,
+    version: TREE_SITTER_ADAPTER_VERSION,
+    levels: Object.freeze({
+      astParse: "L1",
+      symbolResolution: "L2",
+      frameworkLinkers: "spring-route-annotations (L3)",
+    }),
+    source: "adapters/jvm-php",
+  }),
+  Object.freeze<IndexedAdapterInfo>({
+    language: "php",
+    analyzerId: PHP_WORKER_ADAPTER_ID,
+    version: TREE_SITTER_ADAPTER_VERSION,
+    levels: Object.freeze({
+      astParse: "L1",
+      symbolResolution: "L2",
+      frameworkLinkers: "laravel-symfony-route-pattern (L3)",
+    }),
+    source: "adapters/jvm-php",
+  }),
 ]);
 
-/** Constructs the default Ring 0 `IndexingAdaptersPort` backed by the 5 concrete adapters. */
+/** Constructs the default Ring 0 `IndexingAdaptersPort` backed by the 8 concrete adapters. */
 export function createDefaultIndexingAdapters(): IndexingAdaptersPort {
+  const treeSitter = createTreeSitterAdapters();
   return {
     indexedAdapters: DEFAULT_INDEXED_ADAPTERS,
     typescript: {
@@ -170,6 +211,9 @@ export function createDefaultIndexingAdapters(): IndexingAdaptersPort {
       defaultWorkerDir,
       analyzeWorkspace: analyzeRustWorkspace,
     },
+    java: treeSitter.java,
+    kotlin: treeSitter.kotlin,
+    php: treeSitter.php,
     // Index-time contract discovery (WP7b): spec files become contract nodes and edges.
     contracts: contractIndexingPort,
   };

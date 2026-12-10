@@ -1,0 +1,2 @@
+# TestNG 7.12.0
+TEST p.ConstEnabled :: literal   {testng, passed}

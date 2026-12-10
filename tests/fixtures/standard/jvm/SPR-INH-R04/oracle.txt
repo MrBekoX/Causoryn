@@ -1,0 +1,6 @@
+# spring-webmvc 7.1.0
+ROUTE GET /pet/findByStatus -> p.PetController.findPetsByStatus
+ROUTE GET /pet/{petId} -> p.PetController.getPetById
+# spring-webmvc 6.2.19
+ROUTE GET /pet/findByStatus -> p.PetController.findPetsByStatus
+ROUTE GET /pet/{petId} -> p.PetController.getPetById

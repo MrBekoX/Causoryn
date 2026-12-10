@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: an abstract generic base with mappings, extended by the @RestController.",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMappingHandlerMapping.createRequestMappingInfo (:265-285, MergedAnnotations.from(element, SearchStrategy.TYPE_HIERARCHY)); spring-core AnnotatedElementUtils.hasAnnotation (:537)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19, kotlinc 2.5.0",
+  "model": "positive",
+  "routes": [
+    "GET /users/{id} -> p.CrudBase.get"
+  ]
+}

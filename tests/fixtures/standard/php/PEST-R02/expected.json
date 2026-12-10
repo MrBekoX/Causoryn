@@ -1,0 +1,13 @@
+{
+  "rule": "The Pest class is named from the path below the directory that holds vendor, which is the project root and is not shown by PHP files: a test file below a directory other than the workspace root has no verified name.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); bin/pest ($rootPath = dirname($autoloadPath, 2)), src/Factories/TestCaseFactory.php::evaluate() ($relativePath = str_replace($rootPath.DIRECTORY_SEPARATOR, \"\", $filename))",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "outside",
+  "tests": [
+    "P\\Tests\\Feature\\UserTest :: users_can_register",
+    "P\\Tests\\Feature\\UserTest :: it_shows_the_🚀_launch_page",
+    "P\\Tests\\Feature\\UserTest :: it_handles_100__of__20_cases"
+  ]
+}

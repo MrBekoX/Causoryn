@@ -1,0 +1,16 @@
+{
+  "rule": "An include whose path is a constant that the request defines once (plugin_dir_path(__FILE__), __DIR__ . '/', dirname(__FILE__) . '/'), or whose beginning is not read but whose end is a literal file name, loads its file only under the guard: the call into a class of that file binds the copy that another plugin declared first, so it is capped; the same includes without the guard are not. A constant that is defined twice (an if and its else) is not resolved: its value depends on which definition ran, so the include that uses it is capped wherever it sits (the oracle shows the request copy here: an over-cap, never a wrong fact).",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); PHP manual, `define` and Constants (a constant holds the value of the statement that ran first; defining a name in use is a warning and keeps the first value)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS a_run -> A_Util.x heuristic",
+    "CALLS b_run -> B_Util.x heuristic",
+    "CALLS c_run -> C_Util.x heuristic",
+    "CALLS d_run -> D_Util.x heuristic",
+    "CALLS e_run -> E_Util.x verified",
+    "CALLS f_run -> F_Util.x verified",
+    "CALLS g_run -> G_Util.x heuristic"
+  ]
+}

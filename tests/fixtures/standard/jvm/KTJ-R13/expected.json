@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin + kotlin.test.Test: a public class inside a private class is run by JUnit 5 and JUnit 4 and is not reached by TestNG, so its test is a guess.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (isValidStandaloneTestClass); TestNG 7.12.0 org/testng/internal/ClassImpl (getClasses); Kotlin 2.5.0 kotlin-test-junit5, kotlin-test-junit and kotlin-test-testng",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5, JUnit 4.13.2 and TestNG 7.12.0 with kotlin-test 2.5.0, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.Holder.Priv.Pub :: t"
+  ]
+}

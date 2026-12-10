@@ -1,0 +1,18 @@
+{
+  "rule": "A test class that is declared inside a condition or a function exists only when that code runs: PHPUnit lists the classes the included file declared, so a class in an if that is not taken has no tests, and one that is declared at run time has them.",
+  "source": "phpunit/phpunit 12.5.48 and 11.5.58, src/Runner/TestSuiteLoader.php::load() (the file is included, then the classes it declared are read); PHP manual, Classes and Objects (\"a class declared inside a condition or a function exists only when that code runs\"), `return`",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58"
+  ],
+  "model": "outside",
+  "tests": [
+    "Tests\\ControlTest :: testA",
+    "Tests\\ExistsTest :: testA",
+    "Tests\\FunctionTest :: testA"
+  ],
+  "notVerified": [
+    "Tests\\ExistsTest :: testA",
+    "Tests\\FunctionTest :: testA"
+  ]
+}

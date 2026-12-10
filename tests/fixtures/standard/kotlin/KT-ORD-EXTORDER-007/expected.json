@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: default-import function shadowed by a function of the package.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call without an explicit receiver",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Function:p.println"
+  ]
+}

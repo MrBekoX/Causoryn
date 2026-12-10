@@ -1,0 +1,24 @@
+{
+  "rule": "Every call a guarded class or trait makes to itself (self::, static::, new self, new static, its own name, a private $this-> method, a public one) runs only when its own declaration was the one made, so it stays verified; the clause and the calls of a class that extends a guarded class, and the calls from outside, are capped.",
+  "source": "php-src 8.3 Zend/zend_compile.c (self:: compiles to ZEND_FETCH_CLASS_SELF, new self to NEW with ZEND_FETCH_CLASS_SELF) and Zend/zend_execute_API.c zend_fetch_class (self is the scope of the executing function); PHP manual, Scope Resolution Operator (::) and Visibility; Zend/zend_inheritance.c zend_do_link_class (a name that is already in use is a fatal error, so a guard is the only way to a second class of the name)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS Own_Child.go -> Own_Lib.shared heuristic",
+    "CALLS Own_Child.go -> Own_Lib.viaName heuristic",
+    "CALLS Own_Child.go -> Own_Lib.viaSelf heuristic",
+    "CALLS Own_Lib.viaName -> Own_Lib.secret verified",
+    "CALLS Own_Lib.viaNew -> Own_Lib verified",
+    "CALLS Own_Lib.viaNewStatic -> Own_Lib verified",
+    "CALLS Own_Lib.viaParentless -> Own_Lib.shared verified",
+    "CALLS Own_Lib.viaSelf -> Own_Lib.secret verified",
+    "CALLS Own_Lib.viaStatic -> Own_Lib.secret verified",
+    "CALLS Own_Lib.viaThis -> Own_Lib.hidden verified",
+    "CALLS Own_Trait.fromTrait -> Own_Trait.mine verified",
+    "CALLS outside -> Own_Lib heuristic",
+    "CALLS outside -> Own_Lib.viaSelf heuristic",
+    "IMPLEMENTS Own_User -> Own_Trait heuristic",
+    "INHERITS Own_Child -> Own_Lib heuristic"
+  ]
+}

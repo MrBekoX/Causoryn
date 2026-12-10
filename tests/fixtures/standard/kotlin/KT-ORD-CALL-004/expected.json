@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: chained calls on declared types.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Method:p.A.b",
+    "Method:p.A.b -> Class:p.B"
+  ]
+}

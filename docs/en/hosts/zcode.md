@@ -182,8 +182,8 @@ Profiles combine with commas (`wiki,history`). Precedence is `--tool-profile` > 
 For contributors testing from a source checkout, `integrations/zcode/` provides a local development marketplace (`causoryn-dev` in `integrations/zcode/.claude-plugin/marketplace.json`, plugin source `./causoryn`) and the plugin fixture `integrations/zcode/causoryn/.zcode-plugin/plugin.json`, which ships the single routing skill `skills/map-system/SKILL.md`.
 
 ```bash
-# Build the deterministic bundle: bundle-manifest.json (36 entries) + mcp-server.mjs +
-# index-worker.mjs + mcp-server.mjs.LEGAL.txt + vendored node_modules/better-sqlite3/
+# Build the deterministic bundle: bundle-manifest.json (41 entries) + mcp-server.mjs +
+# index-worker.mjs + tree-sitter-worker.mjs + tree-sitter/ + mcp-server.mjs.LEGAL.txt + vendored node_modules/better-sqlite3/
 npm run build:bundle --workspace packages/mcp-server
 ```
 

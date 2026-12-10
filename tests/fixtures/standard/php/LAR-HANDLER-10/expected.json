@@ -1,0 +1,12 @@
+{
+  "rule": "A qualified class name (Admin\\DashboardController::class) written after importing the namespace prefix resolves through that import.",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Namespaces > Using namespaces: Aliasing/Importing, name resolution rule 3 (qualified names: first segment through the import table)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /admin -> App\\Http\\Controllers\\Admin\\DashboardController::index"
+  ]
+}

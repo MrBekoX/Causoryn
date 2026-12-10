@@ -1,0 +1,9 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+Error: Class "Compat" not found
+$ php -d opcache.enable_cli=1 -d opcache.opt_debug_level=0x10000 oracle/run.php   # declaring and leaving opcodes of the request files only
+; opcodes of request/Stringable.php (opcache dump, "before optimizer"):
+0000 JMPZ bool(true) 0002
+0001 RETURN null
+0002 DECLARE_CLASS string("compat")
+0003 RETURN int(1)

@@ -1,0 +1,6 @@
+# TestNG 7.12.0
+TEST p.MemRepoTest :: reads   [declared p.AbstractRepoTest]   {testng, passed}
+TEST p.MemRepoTest :: saves   [declared p.AbstractRepoTest]   {testng, passed}
+TEST p.SubRepoTest :: more   {testng, passed}
+TEST p.SubRepoTest :: reads   [declared p.AbstractRepoTest]   {testng, passed}
+TEST p.SubRepoTest :: saves   [declared p.AbstractRepoTest]   {testng, passed}

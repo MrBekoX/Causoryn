@@ -1,0 +1,10 @@
+{
+  "rule": "Spring MVC: @HttpExchange / @GetExchange on a controller's interface define server mappings (Spring 7.1.0 and 6.2.19 alike).",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMappingHandlerMapping.getMappingForMethod (:200, typeInfo.combine(info)); RequestMappingInfo.combine (:374); PathPatternsRequestCondition.combine (:160); spring-web PathPattern.combine (PathPattern.java:399) (RequestMappingHandlerMapping.createRequestMappingInfo :265-293 handles HttpExchange since 7.0)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /api/x -> p.Impl.x",
+    "POST /api/y -> p.Impl.y"
+  ]
+}

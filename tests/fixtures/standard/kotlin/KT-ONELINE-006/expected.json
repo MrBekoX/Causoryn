@@ -1,0 +1,9 @@
+{
+  "rule": "Two members on one line are a real syntax error: the file stays damaged, and nothing in it is verified.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Syntax, classMemberDeclarations (a semicolon between members is optional, none is needed before the closing brace)",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "outside",
+  "calls": [
+    "Function:p.run -> Method:p.E.f"
+  ]
+}

@@ -6,7 +6,8 @@
  * 1. `SERVER_VERSION` (SemVer) ile tüm kök ve paket içi manifestlerin sürüm,
  *    `mcpName`, MCP Registry `server.json` ve `--expected-version` eşliğini
  *    fail-closed doğrular.
- * 2. `packages/mcp-server/dist/{mcp-server.mjs,mcp-server.mjs.LEGAL.txt,bundle-manifest.json,node_modules}`
+ * 2. `packages/mcp-server/dist/{mcp-server.mjs,mcp-server.mjs.LEGAL.txt,bundle-manifest.json,node_modules,
+ *    tree-sitter-worker.mjs,tree-sitter}`
  *    artefaktlarını `packages/causoryn/dist/` içine sahneler (`tsc` çıktılarını korur),
  *    ardından `src/cli-stdio.ts` girişini `legalComments: "linked"` ile paketler.
  * 3. `node_modules/typescript/lib/lib*.d.ts` dosyalarını `packages/causoryn/dist/typescript-lib/`
@@ -360,6 +361,8 @@ function resolveBundledNpmPackages(repoRoot, mcpServerPkgDir, metafile) {
     packageDirs.add(path.resolve(mcpServerPkgDir, prefix));
   }
   packageDirs.add(path.join(repoRoot, "node_modules", "better-sqlite3"));
+  // web-tree-sitter is bundled into dist/tree-sitter-worker.mjs, a separate bundle from the server's.
+  packageDirs.add(path.join(repoRoot, "node_modules", "web-tree-sitter"));
 
   const byKey = new Map();
   for (const dir of [...packageDirs].sort()) {
@@ -445,6 +448,69 @@ function parseRustCargoLockCrates(cargoLockPath) {
   return crates.sort((a, b) =>
     a.name < b.name ? -1 : a.name > b.name ? 1 : a.version < b.version ? -1 : a.version > b.version ? 1 : 0,
   );
+}
+
+/** The files the worker loads from `dist/tree-sitter/`; nothing else is staged from that directory. */
+const TREE_SITTER_ASSET_NAMES = [
+  "web-tree-sitter.wasm",
+  "tree-sitter-java.wasm",
+  "tree-sitter-kotlin.wasm",
+  "tree-sitter-php.wasm",
+];
+
+/**
+ * Section 4 of THIRD-PARTY-NOTICES.md: the three Tree-sitter grammars that ship as prebuilt wasm
+ * files in `dist/tree-sitter/`. Each entry has its upstream source, release tag, size, SHA-256,
+ * copyright line(s) and the MIT licence text. The shipped file is read and must equal the lock
+ * (size and SHA-256), so the notices never describe a file that is not the one in the package.
+ * The output is deterministic (grammars in the lock's order).
+ *
+ * @param {{ grammars: Record<string, { file: string, repository: string, version: string, tag: string, url: string, bytes: number, sha256: string, license: string, copyright: string }> }} lock
+ * @param {string} assetsDir directory that holds the staged wasm files
+ * @returns {string[]} lines
+ */
+export function renderTreeSitterGrammarNotices(lock, assetsDir) {
+  const lines = [
+    "## 4. Vendored Tree-sitter Grammars (`dist/tree-sitter/`)",
+    "",
+    "Causoryn ships the Java, Kotlin and PHP grammars as prebuilt WebAssembly files, copied unchanged from the",
+    "upstream release assets and pinned by SHA-256 (`native/tree-sitter-worker/grammars.lock.json`). They are data",
+    "for the Tree-sitter parser, not executable code of their own. The runtime that loads them, web-tree-sitter,",
+    "is listed in section 1.",
+    "",
+  ];
+  for (const grammar of Object.values(lock.grammars)) {
+    const name = path.basename(grammar.file);
+    const shipped = path.join(assetsDir, name);
+    if (!existsSync(shipped)) {
+      throw new Error(`[build:package] grammar file for the notices is missing: ${name}`);
+    }
+    const bytes = readFileSync(shipped);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    if (bytes.length !== grammar.bytes || digest !== grammar.sha256) {
+      throw new Error(
+        `[build:package] ${name} does not match grammars.lock.json (size or SHA-256 differs); the notices would describe another file`,
+      );
+    }
+    const packageName = name.replace(/\.wasm$/, "");
+    lines.push(`### ${packageName} (${grammar.version}) — ${grammar.license}`);
+    lines.push("");
+    lines.push(`- Upstream repository: ${grammar.repository}`);
+    lines.push(`- Release asset: ${grammar.url}`);
+    lines.push(`- Release tag: ${grammar.tag}`);
+    lines.push(`- Packaged file: \`dist/tree-sitter/${name}\` (${String(grammar.bytes)} bytes)`);
+    lines.push(`- SHA-256: ${grammar.sha256}`);
+    lines.push("");
+    lines.push("```text");
+    lines.push("The MIT License (MIT)");
+    lines.push("");
+    for (const copyrightLine of grammar.copyright.split("; ")) lines.push(copyrightLine);
+    lines.push("");
+    lines.push(MIT_LICENSE_TEMPLATE);
+    lines.push("```");
+    lines.push("");
+  }
+  return lines;
 }
 
 function stageThirdPartyLicensesAndNotices({
@@ -566,6 +632,10 @@ function stageThirdPartyLicensesAndNotices({
     lines.push(`- \`${crate.name}\` \`${crate.version}\` (crates.io — see upstream crate license in Cargo.lock / crates.io)`);
   }
   lines.push("");
+  lines.push("---");
+  lines.push("");
+  const treeSitterLock = readJson(path.join(repoRoot, "native", "tree-sitter-worker", "grammars.lock.json"));
+  lines.push(...renderTreeSitterGrammarNotices(treeSitterLock, path.join(pkgDir, "dist", "tree-sitter")));
 
   const noticesPath = path.join(pkgDir, "THIRD-PARTY-NOTICES.md");
   writeFileSync(noticesPath, `${lines.join("\n")}`, "utf8");
@@ -582,12 +652,16 @@ export function stageVerifiedBundleArtifacts(options) {
   const bundleSrc = path.join(resolvedMcpDist, "mcp-server.mjs");
   const bundleLegalSrc = path.join(resolvedMcpDist, "mcp-server.mjs.LEGAL.txt");
   const workerBundleSrc = path.join(resolvedMcpDist, "index-worker.mjs");
+  const treeSitterWorkerSrc = path.join(resolvedMcpDist, "tree-sitter-worker.mjs");
+  const treeSitterAssetsSrc = path.join(resolvedMcpDist, "tree-sitter");
   const bundleManifestSrc = path.join(resolvedMcpDist, "bundle-manifest.json");
   const vendorNodeModulesSrc = path.join(resolvedMcpDist, "node_modules");
 
   const destBundle = path.join(resolvedPkgDist, "mcp-server.mjs");
   const destLegal = path.join(resolvedPkgDist, "mcp-server.mjs.LEGAL.txt");
   const destWorkerBundle = path.join(resolvedPkgDist, "index-worker.mjs");
+  const destTreeSitterWorker = path.join(resolvedPkgDist, "tree-sitter-worker.mjs");
+  const destTreeSitterAssets = path.join(resolvedPkgDist, "tree-sitter");
   const destManifest = path.join(resolvedPkgDist, "bundle-manifest.json");
   const destVendorNodeModules = path.join(resolvedPkgDist, "node_modules");
   const pkgDistBoundary = resolvedPkgDist.endsWith(path.sep)
@@ -617,6 +691,23 @@ export function stageVerifiedBundleArtifacts(options) {
         copyFileSync(workerBundleSrc, destWorkerBundle);
       } else {
         rmSync(destWorkerBundle, { force: true });
+      }
+      // The Java/Kotlin/PHP worker bundle and its wasm assets. The manifest check below verifies
+      // every one of them, and verify-package-ready (the prepack gate) requires all five.
+      if (existsSync(treeSitterWorkerSrc)) {
+        copyFileSync(treeSitterWorkerSrc, destTreeSitterWorker);
+      } else {
+        rmSync(destTreeSitterWorker, { force: true });
+      }
+      // Only the four pinned names are copied: a stray temporary file or an obsolete grammar in the
+      // build directory must never reach the package, where no hash would cover it.
+      rmSync(destTreeSitterAssets, { recursive: true, force: true });
+      if (existsSync(treeSitterAssetsSrc)) {
+        mkdirSync(destTreeSitterAssets, { recursive: true });
+        for (const assetName of TREE_SITTER_ASSET_NAMES) {
+          const assetSrc = path.join(treeSitterAssetsSrc, assetName);
+          if (existsSync(assetSrc)) copyFileSync(assetSrc, path.join(destTreeSitterAssets, assetName));
+        }
       }
       copyFileSync(bundleManifestSrc, destManifest);
       rmSync(destVendorNodeModules, { recursive: true, force: true });
@@ -675,6 +766,8 @@ export function stageVerifiedBundleArtifacts(options) {
   rmSync(destBundle, { force: true });
   rmSync(destLegal, { force: true });
   rmSync(destWorkerBundle, { force: true });
+  rmSync(destTreeSitterWorker, { force: true });
+  rmSync(destTreeSitterAssets, { recursive: true, force: true });
   rmSync(destManifest, { force: true });
   rmSync(destVendorNodeModules, { recursive: true, force: true });
   throw new Error(

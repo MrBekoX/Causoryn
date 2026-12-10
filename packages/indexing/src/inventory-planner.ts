@@ -28,6 +28,12 @@ const CS_EXTENSIONS = new Set([".cs"]);
 const PY_EXTENSIONS = new Set([".py"]);
 const GO_EXTENSIONS = new Set([".go"]);
 const RS_EXTENSIONS = new Set([".rs"]);
+/** Tree-sitter worker languages (java/kotlin/php); matching is case-insensitive. */
+const JAVA_EXTENSIONS = new Set([".java"]);
+const KOTLIN_EXTENSIONS = new Set([".kt", ".kts"]);
+const PHP_EXTENSIONS = new Set([".php"]);
+/** A Gradle Kotlin build script is a manifest, not Kotlin source. */
+const GRADLE_KOTLIN_SCRIPT_SUFFIX = ".gradle.kts";
 
 const TS_JS_CONFIG_FILE_PATTERN = /^(?:ts|js)config(?:\..+|-.*)?\.json$/i;
 
@@ -55,14 +61,38 @@ export function isCSharpSourcePath(relativePath: string): boolean {
   return CS_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
 }
 
-/** Uzantının dil pipeline kapsamında olup olmadığı (senkron + async ortak). */
-export function isLanguageSource(extension: string): boolean {
+/** Whether the Java adapter analyzes the path. */
+export function isJavaSourcePath(relativePath: string): boolean {
+  return JAVA_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
+}
+
+/** Whether the Kotlin adapter analyzes the path (`.kt`, and `.kts` except `*.gradle.kts` build scripts). */
+export function isKotlinSourcePath(relativePath: string): boolean {
+  const lower = relativePath.toLowerCase();
+  return KOTLIN_EXTENSIONS.has(path.extname(lower)) && !lower.endsWith(GRADLE_KOTLIN_SCRIPT_SUFFIX);
+}
+
+/** Whether the PHP adapter analyzes the path (`.phtml`, `.inc` and `.php3`-`.php7` are not analyzed). */
+export function isPhpSourcePath(relativePath: string): boolean {
+  return PHP_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
+}
+
+/**
+ * Uzantının dil pipeline kapsamında olup olmadığı (senkron + async ortak). Verilen `relativePath`
+ * (opsiyonel) `*.gradle.kts` build script'lerini Kotlin kaynağından ayırır; yalnızca uzantı
+ * verilirse `.kts` Kotlin sayılır.
+ */
+export function isLanguageSource(extension: string, relativePath?: string): boolean {
+  if (extension === ".kts" && relativePath !== undefined) return isKotlinSourcePath(relativePath);
   return (
     TS_EXTENSIONS.has(extension) ||
     CS_EXTENSIONS.has(extension) ||
     PY_EXTENSIONS.has(extension) ||
     GO_EXTENSIONS.has(extension) ||
-    RS_EXTENSIONS.has(extension)
+    RS_EXTENSIONS.has(extension) ||
+    JAVA_EXTENSIONS.has(extension) ||
+    KOTLIN_EXTENSIONS.has(extension) ||
+    PHP_EXTENSIONS.has(extension)
   );
 }
 
@@ -75,7 +105,7 @@ export function isLanguageSource(extension: string): boolean {
  */
 export function isIndexRelevantFile(relativePath: string): boolean {
   return (
-    isLanguageSource(path.extname(relativePath).toLowerCase()) ||
+    isLanguageSource(path.extname(relativePath).toLowerCase(), relativePath) ||
     isTsConfigFile(relativePath) ||
     isGoModFile(relativePath) ||
     isWorkspacePackageJsonFile(relativePath) ||
@@ -90,7 +120,10 @@ export function countLanguageEntries(prepared: PreparedRun): number {
     prepared.csEntries.length +
     prepared.pyEntries.length +
     prepared.goEntries.length +
-    prepared.rsEntries.length
+    prepared.rsEntries.length +
+    prepared.javaEntries.length +
+    prepared.kotlinEntries.length +
+    prepared.phpEntries.length
   );
 }
 
@@ -120,6 +153,9 @@ export function partitionPreparedRun(
   const rsEntries = entries.filter((entry) =>
     RS_EXTENSIONS.has(path.extname(entry.relativePath).toLowerCase()),
   );
+  const javaEntries = entries.filter((entry) => isJavaSourcePath(entry.relativePath));
+  const kotlinEntries = entries.filter((entry) => isKotlinSourcePath(entry.relativePath));
+  const phpEntries = entries.filter((entry) => isPhpSourcePath(entry.relativePath));
   return {
     canonicalRoot,
     entries,
@@ -131,6 +167,9 @@ export function partitionPreparedRun(
     goEntries,
     goModEntries,
     rsEntries,
+    javaEntries,
+    kotlinEntries,
+    phpEntries,
   };
 }
 
@@ -167,7 +206,7 @@ export async function collectInjectedInventory(
 /**
  * Karma tabanlı değişim analizi (senkron + async ortak karar girdisi):
  * önceki files tablosu karmalarıyla güncel envanter karşılaştırılır.
- * Dil kümeleri (TS, C# ve M2 ile python/go/rust) birlikte değerlendirilir
+ * Dil kümeleri (TS, C#, python/go/rust ve java/kotlin/php) birlikte değerlendirilir
  * (hepsi graph'a katkı verir); dil-dışı dosyalar kararı etkilemez (bkz.
  * buildNoOpResult).
  */
@@ -277,7 +316,7 @@ export function matchesPublishedSnapshotInputs(
       return false;
     }
     entryHashByPath.set(entry.relativePath, entry.contentHash);
-    if (isLanguageSource(path.extname(entry.relativePath).toLowerCase())) {
+    if (isLanguageSource(path.extname(entry.relativePath).toLowerCase(), entry.relativePath)) {
       languageEntryCount += 1;
     }
   }

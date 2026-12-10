@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: companion function called through the class name.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Method:p.Box.Companion.make",
+    "Method:p.Box.Companion.make -> Class:p.Box"
+  ]
+}

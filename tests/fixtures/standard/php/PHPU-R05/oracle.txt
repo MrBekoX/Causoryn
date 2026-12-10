@@ -1,0 +1,11 @@
+### oracle pu125 (primary): phpunit/phpunit 12.5.48
+$ phpunit --no-configuration --list-tests tests   # one file that returns before its class; the two versions disagree
+PHPUnit 12.5.48 by Sebastian Bergmann and contributors.
+
+Available test:
+ - Tests\FooTest::testA
+### oracle pu115: phpunit/phpunit 11.5.58
+$ phpunit --no-configuration --list-tests tests   # one file that returns before its class; the two versions disagree
+PHPUnit 11.5.58 by Sebastian Bergmann and contributors.
+
+Available test:

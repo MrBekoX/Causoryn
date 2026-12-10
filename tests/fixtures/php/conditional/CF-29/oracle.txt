@@ -1,0 +1,17 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other-a other-b req-d req-e
+$ php oracle/run-alone.php
+req-a req-b req-d req-e
+$ php oracle/run-both.php
+
+Warning: Constant C_LIB_DIR already defined in request/pc2/c2.php on line 2
+req-c1
+
+Fatal error: Uncaught Error: Class "C2_Client" not found in request/pc2/c2.php:6
+Stack trace:
+#0 oracle/run-both.php(6): c2_run()
+#1 {main}
+  thrown in request/pc2/c2.php on line 6
+$ php oracle/run-second.php
+req-c2

@@ -10,7 +10,15 @@ import { baseNameOfPath, compareStrings, directoryOfPath } from "./layer-paths.j
  * `setup.py` is deliberately never parsed because its name lives in code.
  */
 
-export type PackageEcosystem = "cargo" | "dotnet" | "go" | "npm" | "python";
+export type PackageEcosystem =
+  | "cargo"
+  | "composer"
+  | "dotnet"
+  | "go"
+  | "gradle"
+  | "maven"
+  | "npm"
+  | "python";
 
 export interface PackageManifest {
   /** Workspace-relative POSIX path of the manifest file. */
@@ -34,6 +42,12 @@ const MANIFEST_FILE_NAMES: ReadonlyMap<string, PackageEcosystem> = new Map([
   ["pyproject.toml", "python"],
   ["setup.py", "python"],
   ["setup.cfg", "python"],
+  ["pom.xml", "maven"],
+  ["settings.gradle", "gradle"],
+  ["settings.gradle.kts", "gradle"],
+  ["build.gradle", "gradle"],
+  ["build.gradle.kts", "gradle"],
+  ["composer.json", "composer"],
 ]);
 
 const CSPROJ_EXTENSION = ".csproj";
@@ -51,8 +65,10 @@ const MAX_NAME_SCAN_CHARS = 256 * 1024;
  */
 const UNSAFE_NAME_CHARACTER = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
 
-function isInsideNodeModules(relativePath: string): boolean {
-  return relativePath.split("/").includes("node_modules");
+/** node_modules is never indexed; vendor is skipped for composer only (other ecosystems may use it). */
+function isIgnoredLocation(relativePath: string, ecosystem: PackageEcosystem): boolean {
+  const segments = relativePath.split("/");
+  return segments.includes("node_modules") || (ecosystem === "composer" && segments.includes("vendor"));
 }
 
 function ecosystemOf(baseName: string): PackageEcosystem | undefined {
@@ -79,6 +95,52 @@ function npmName(content: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Project `artifactId` of a pom.xml: the one that is a direct child of the root `project`
+ * element. `parent`, `dependencies`, plugins and comments never match. One linear pass over the
+ * tags, no XML library.
+ */
+function mavenName(content: string): string | undefined {
+  const tag = /<(\/?)([A-Za-z_][\w.-]*)/uy;
+  const stack: string[] = [];
+  let position = content.indexOf("<");
+  while (position !== -1) {
+    let next: number;
+    if (content.startsWith("<!--", position)) {
+      next = content.indexOf("-->", position + 4);
+    } else if (content.startsWith("<![CDATA[", position)) {
+      next = content.indexOf("]]>", position + 9);
+    } else if (content.startsWith("<?", position) || content.startsWith("<!", position)) {
+      next = content.indexOf(">", position + 2);
+    } else {
+      tag.lastIndex = position;
+      const match = tag.exec(content);
+      const end = content.indexOf(">", position + 1);
+      if (match === null || end === -1) return undefined;
+      const name = match[2] ?? "";
+      if (match[1] === "/") {
+        stack.pop();
+      } else if (content[end - 1] !== "/") {
+        if (name === "artifactId" && stack.length === 1 && stack[0] === "project") {
+          const close = content.indexOf("<", end + 1);
+          return usableName(content.slice(end + 1, close === -1 ? content.length : close));
+        }
+        stack.push(name);
+      }
+      next = end;
+    }
+    if (next === -1) return undefined;
+    position = content.indexOf("<", next + 1);
+  }
+  return undefined;
+}
+
+/** `rootProject.name = 'x'` (Groovy DSL) or `rootProject.name = "x"` (Kotlin DSL), literal only. */
+function gradleName(content: string): string | undefined {
+  const match = /^[ \t]*rootProject\.name[ \t]*=[ \t]*(?:'([^'\r\n]*)'|"([^"\r\n]*)")/mu.exec(content);
+  return usableName(match?.[1] ?? match?.[2]);
 }
 
 function goModuleName(content: string): string | undefined {
@@ -134,6 +196,12 @@ function nameFromContent(ecosystem: PackageEcosystem, baseName: string, content:
       return npmName(content);
     case "go":
       return goModuleName(content);
+    case "maven":
+      return mavenName(content);
+    case "gradle":
+      return gradleName(content);
+    case "composer":
+      return npmName(content); // composer.json carries a top-level "name" string like package.json
     case "cargo":
       return usableName(tomlString(sectionValue(content, ["package"], "name", TOML_PAIR)));
     case "python":
@@ -158,7 +226,8 @@ function nameFromContent(ecosystem: PackageEcosystem, baseName: string, content:
  */
 export function isPackageManifestPath(relativePath: string): boolean {
   const normalized = relativePath.replaceAll("\\", "/");
-  return !isInsideNodeModules(normalized) && ecosystemOf(baseNameOfPath(normalized)) !== undefined;
+  const ecosystem = ecosystemOf(baseNameOfPath(normalized));
+  return ecosystem !== undefined && !isIgnoredLocation(normalized, ecosystem);
 }
 
 /**
@@ -168,10 +237,9 @@ export function isPackageManifestPath(relativePath: string): boolean {
 export function detectPackageManifests(entries: readonly ManifestSource[]): PackageManifest[] {
   const manifests: PackageManifest[] = [];
   for (const entry of entries) {
-    if (isInsideNodeModules(entry.relativePath)) continue;
     const baseName = baseNameOfPath(entry.relativePath);
     const ecosystem = ecosystemOf(baseName);
-    if (ecosystem === undefined) continue;
+    if (ecosystem === undefined || isIgnoredLocation(entry.relativePath, ecosystem)) continue;
     const name =
       ecosystem === "dotnet"
         ? usableName(baseName.slice(0, baseName.length - CSPROJ_EXTENSION.length))

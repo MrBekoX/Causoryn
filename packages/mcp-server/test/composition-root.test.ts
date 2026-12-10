@@ -38,7 +38,7 @@ function collectTsFiles(dir: string): string[] {
 }
 
 describe("mcp-server composition root (ADR-014 Ring 3)", () => {
-  it("constructs default IndexingAdaptersPort with all 5 concrete adapters matching DEFAULT_INDEXED_ADAPTERS", () => {
+  it("constructs default IndexingAdaptersPort with all 8 concrete adapters matching DEFAULT_INDEXED_ADAPTERS", () => {
     const adapters = createDefaultIndexingAdapters();
     expect(adapters.indexedAdapters).toBe(DEFAULT_INDEXED_ADAPTERS);
     expect(DEFAULT_INDEXED_ADAPTERS.map((entry) => entry.language)).toEqual([
@@ -47,6 +47,9 @@ describe("mcp-server composition root (ADR-014 Ring 3)", () => {
       "python",
       "go",
       "rust",
+      "java",
+      "kotlin",
+      "php",
     ]);
     expect(typeof adapters.typescript.analyzeProgram).toBe("function");
     expect(typeof adapters.csharp.analyzeWorkspace).toBe("function");
@@ -54,6 +57,9 @@ describe("mcp-server composition root (ADR-014 Ring 3)", () => {
     expect(typeof adapters.go.analyzeWorkspace).toBe("function");
     expect(typeof adapters.rust.analyzeWorkspace).toBe("function");
     expect(typeof adapters.rust.defaultWorkerDir).toBe("function");
+    expect(typeof adapters.java.analyzeWorkspace).toBe("function");
+    expect(typeof adapters.kotlin.analyzeWorkspace).toBe("function");
+    expect(typeof adapters.php.analyzeWorkspace).toBe("function");
   });
 
   it("exposes Ring 2 I/O port factories (createGitReader, createSourceRevisionReader, createWikiArtifactWriter)", () => {

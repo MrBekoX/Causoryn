@@ -32,7 +32,7 @@ export function trackedKey(relativePath: string, foldCase: boolean = FOLD_CASE):
 
 /** The index reads these (the indexing planner's list, never a copy). */
 function isSourcePath(relativePath: string): boolean {
-  return isLanguageSource(path.posix.extname(relativePath).toLowerCase());
+  return isLanguageSource(path.posix.extname(relativePath).toLowerCase(), relativePath);
 }
 
 /** The order of git's own path bytes (UTF-8), so the "first" of a colliding group never depends on the input order. */

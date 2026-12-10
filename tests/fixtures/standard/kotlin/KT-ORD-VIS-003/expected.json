@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: protected member of a superclass.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Visibility",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Sub.go -> Method:p.Base.hook"
+  ]
+}

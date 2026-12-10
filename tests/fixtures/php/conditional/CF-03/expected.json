@@ -1,0 +1,10 @@
+{
+  "rule": "A defined() guard around a require decides every class of the file it loads, not only a name it checks: another copy of the plugin that defines the constant first makes the guarded require a no-op.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS my_plugin_get -> My_Cache.get heuristic"
+  ]
+}

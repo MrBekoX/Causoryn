@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: extension function on a class of the request.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call without an explicit receiver",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": []
+}

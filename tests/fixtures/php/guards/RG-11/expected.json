@@ -1,0 +1,10 @@
+{
+  "rule": "A function that follows a defined() guard that returns cannot be won by another declaration: a top-level function is declared when the file is compiled, and a name in use is a fatal error.",
+  "source": "php-src 8.3 Zend/zend_compile.c zend_begin_func_decl (a top-level function is added to the function table when the file is compiled, so a name already in use is a fatal error then, whatever the file does at run time)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "calls": [
+    "Post.slug -> str_slug verified"
+  ]
+}

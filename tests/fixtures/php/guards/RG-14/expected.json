@@ -1,0 +1,10 @@
+{
+  "rule": "A named argument called exit is no exit: the file goes on, and the class that follows it is declared.",
+  "source": "PHP manual, Function arguments, Named Arguments (any identifier, a reserved word too, may name an argument); `exit` as the name of an argument is no exit",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "calls": [
+    "use_it -> Util.ping verified"
+  ]
+}

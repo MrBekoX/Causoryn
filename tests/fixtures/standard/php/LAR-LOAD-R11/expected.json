@@ -1,0 +1,13 @@
+{
+  "rule": "The same provider with the early return not taken (config/features.php turns reports on): the group load runs.",
+  "source": "PHP: a statement after a return that is not taken runs; laravel/framework v13.45.0 and v12.75.0 src/Illuminate/Routing/Router.php::group(), loadRoutes()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /reports -> App\\Http\\Controllers\\CController::index",
+    "GET /dashboard -> App\\Http\\Controllers\\AController::index"
+  ]
+}

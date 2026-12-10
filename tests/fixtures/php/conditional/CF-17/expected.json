@@ -1,0 +1,17 @@
+{
+  "rule": "An include inside a switch, a loop, a catch, an operand of or or ?:, a closure, a method, or after a return of its file that may be taken runs only if that code does: the classes of its file are declared only then, so a call into them binds a copy that another plugin loaded first.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS use_all -> L1.v heuristic",
+    "CALLS use_all -> L2.v heuristic",
+    "CALLS use_all -> L3.v heuristic",
+    "CALLS use_all -> L4.v heuristic",
+    "CALLS use_all -> L5.v heuristic",
+    "CALLS use_all -> L6.v heuristic",
+    "CALLS use_all -> L7.v heuristic",
+    "CALLS use_all -> L8.v heuristic"
+  ]
+}

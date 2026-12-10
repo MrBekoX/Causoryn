@@ -1,0 +1,13 @@
+{
+  "rule": "Facade method names are PHP method names, so they are case-insensitive: Route::GET(...) is Route::get(...).",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Functions > \"Method names are case-insensitive\" (language.oop5 / functions); illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::get() reached through Illuminate\\Support\\Facades\\Facade::__callStatic",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /upper -> App\\Http\\Controllers\\UserController::index",
+    "POST /mixed -> App\\Http\\Controllers\\UserController::store"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin + TestNG class-level `@Test`: an `override` of a member of a type that the request does not hold takes a visibility that the source does not show (here `protected`), so the worker cannot tell whether it is a test.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations/AnnotationHelper (findMethodsWithAnnotation: a class-level `@Test` takes the public methods of the class) and org/testng/internal/reflect/ReflectionHelper (getLocalMethods); Kotlin 2.5.0 documentation, Visibility modifiers (class members) and Java to Kotlin interop (Visibility, Function names), JVM methods read with javap",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0 (the base class is compiled from a Java stand-in that is not part of the Kotlin request)",
+  "model": "outside",
+  "tests": [
+    "p.T :: runs"
+  ]
+}

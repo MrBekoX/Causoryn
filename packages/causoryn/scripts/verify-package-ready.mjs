@@ -24,6 +24,9 @@
  *    so the packed tarball carries the exec bit.
  * 7. `dist/index.js` and every published `dist/**\/*.d.ts` (outside `dist/typescript-lib` and
  *    `dist/node_modules`) name ZERO private `@causoryn/*` packages.
+ * 8. The Java/Kotlin/PHP worker is complete: `dist/tree-sitter-worker.mjs` and the four wasm files in
+ *    `dist/tree-sitter/` exist, `bundle-manifest.json` lists all five with the hash of the file on
+ *    disk, and every wasm is the one the lock embedded in the worker bundle names.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -44,6 +47,10 @@ const REQUIRED_NOTICE_STRINGS = [
   "Evgeny Poberezkin",
   "Joshua Wise",
   "Microsoft Corporation",
+  "Max Brunsfeld",
+  "Ayman Nadeem",
+  "Amaan Qureshi",
+  "Josh Vera",
 ];
 
 const REQUIRED_LICENSE_FILES = [
@@ -80,6 +87,98 @@ const LEAKED_BINARY_PATTERNS = [
 
 function sha256File(filePath) {
   return createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+/** The tree-sitter worker bundle, relative to `dist/`. */
+const TREE_SITTER_WORKER_FILE = "tree-sitter-worker.mjs";
+
+/** The wasm files the worker loads from `dist/tree-sitter/` (the runtime and the three grammars). */
+const TREE_SITTER_ASSET_FILES = [
+  "tree-sitter/web-tree-sitter.wasm",
+  "tree-sitter/tree-sitter-java.wasm",
+  "tree-sitter/tree-sitter-kotlin.wasm",
+  "tree-sitter/tree-sitter-php.wasm",
+];
+
+/** Every file the package must carry for the Java, Kotlin and PHP worker, relative to `dist/`. */
+export const TREE_SITTER_DIST_FILES = [TREE_SITTER_WORKER_FILE, ...TREE_SITTER_ASSET_FILES];
+
+/** The lock the worker bundle embeds, as esbuild writes it: one `var define_TREE_SITTER_LOCK_default = {...};` line. */
+const EMBEDDED_LOCK_LINE = /^var define_TREE_SITTER_LOCK_default = (\{.*\});\s*$/mu;
+
+/**
+ * Reads the pins out of the grammar lock that the worker bundle embeds: a map from each wasm file
+ * name to its `{ sha256, bytes }`. The literal is turned into JSON and parsed; nothing from the bundle
+ * is evaluated.
+ */
+export function readEmbeddedTreeSitterPins(bundleText) {
+  const match = EMBEDDED_LOCK_LINE.exec(bundleText);
+  if (match === null) {
+    throw new Error(`[verify-package-ready] ${TREE_SITTER_WORKER_FILE} embeds no grammar lock that can be read`);
+  }
+  let lock;
+  try {
+    lock = JSON.parse(match[1].replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:/gu, '$1"$2":'));
+  } catch {
+    throw new Error(`[verify-package-ready] the grammar lock embedded in ${TREE_SITTER_WORKER_FILE} is not readable`);
+  }
+  const pins = new Map();
+  const add = (name, entry) => {
+    if (typeof name === "string" && typeof entry?.sha256 === "string" && Number.isInteger(entry?.bytes)) {
+      pins.set(name, { sha256: entry.sha256.toLowerCase(), bytes: entry.bytes });
+    }
+  };
+  for (const [name, entry] of Object.entries(lock?.runtime ?? {})) add(name, entry);
+  for (const entry of Object.values(lock?.grammars ?? {})) add(entry?.file, entry);
+  return pins;
+}
+
+/**
+ * Checks the tree-sitter worker files of a staged `dist/`: each one exists, the manifest lists it with
+ * the hash of the file on disk, and each wasm equals ITS OWN pin in the grammar lock that the worker
+ * bundle embeds, keyed by file name (the worker refuses a wasm that differs from that lock when it
+ * starts, so a package whose wasm and bundle disagree would parse nothing). `dist/tree-sitter/` holds
+ * nothing but the four pinned files: a leftover temporary file or an obsolete grammar would be
+ * published without any hash covering it.
+ */
+export function verifyTreeSitterWorkerArtifacts(distDir, manifestFiles) {
+  const distBoundary = distDir.endsWith(path.sep) ? distDir : `${distDir}${path.sep}`;
+  const hashes = new Map();
+  for (const relPath of TREE_SITTER_DIST_FILES) {
+    const file = path.resolve(distDir, ...relPath.split("/"));
+    if (!file.startsWith(distBoundary) || !existsSync(file) || !statSync(file).isFile()) {
+      throw new Error(`[verify-package-ready] missing tree-sitter worker artifact: dist/${relPath}`);
+    }
+    const actual = sha256File(file);
+    const recorded = manifestFiles[relPath];
+    if (typeof recorded !== "string") {
+      throw new Error(`[verify-package-ready] bundle-manifest.json does not list dist/${relPath}`);
+    }
+    if (recorded.toLowerCase() !== actual) {
+      throw new Error(
+        `[verify-package-ready] SHA-256 mismatch for ${relPath}: manifest ${recorded}, file ${actual}`,
+      );
+    }
+    hashes.set(relPath, { sha256: actual, bytes: statSync(file).size });
+  }
+  const pins = readEmbeddedTreeSitterPins(readFileSync(path.join(distDir, TREE_SITTER_WORKER_FILE), "utf8"));
+  for (const relPath of TREE_SITTER_ASSET_FILES) {
+    const pin = pins.get(path.posix.basename(relPath));
+    const actual = hashes.get(relPath);
+    if (pin === undefined || pin.sha256 !== actual.sha256 || pin.bytes !== actual.bytes) {
+      throw new Error(
+        `[verify-package-ready] ${relPath} is not the file the lock embedded in ${TREE_SITTER_WORKER_FILE} pins for it (SHA-256 ${actual.sha256})`,
+      );
+    }
+  }
+  const pinned = new Set(TREE_SITTER_ASSET_FILES.map((relPath) => path.posix.basename(relPath)));
+  for (const entry of readdirSync(path.join(distDir, "tree-sitter"), { withFileTypes: true })) {
+    if (!entry.isFile() || !pinned.has(entry.name)) {
+      throw new Error(
+        `[verify-package-ready] dist/tree-sitter/${entry.name} is not one of the four pinned assets; no hash covers it`,
+      );
+    }
+  }
 }
 
 function collectFilesRecursive(rootDir) {
@@ -228,6 +327,9 @@ export function verifyPackageReady(pkgDir = DEFAULT_PKG_DIR) {
       );
     }
   }
+
+  // 2d) The Java/Kotlin/PHP worker bundle and its wasm files
+  verifyTreeSitterWorkerArtifacts(distDir, filesMap);
 
   // 3) Third-party notices and standalone license texts
   const noticesPath = path.join(resolvedPkgDir, "THIRD-PARTY-NOTICES.md");

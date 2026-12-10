@@ -1,6 +1,6 @@
 # @causoryn/indexing
 
-Adapter-free 5-language indexing coordinator handling workspace inventory, per-file `file_facts` early-cutoff incremental builds, `worker_threads` job management, build leases, and atomic snapshot publication.
+Adapter-free 8-language indexing coordinator handling workspace inventory, per-file `file_facts` early-cutoff incremental builds, `worker_threads` job management, build leases, and atomic snapshot publication.
 
 ## Agent Map
 

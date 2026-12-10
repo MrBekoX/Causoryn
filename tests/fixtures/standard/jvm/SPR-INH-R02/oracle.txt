@@ -1,0 +1,12 @@
+# spring-webmvc 7.1.0
+ROUTE GET /f -> p.Sub.f
+ROUTE GET /g -> p.Sub.g
+ROUTE GET /l -> p.Sub.l
+ROUTE GET /n -> p.Base.n   [bean p.Sub]
+ROUTE GET /q -> p.Sub.q
+# spring-webmvc 6.2.19
+ROUTE GET /f -> p.Sub.f
+ROUTE GET /g -> p.Sub.g
+ROUTE GET /l -> p.Sub.l
+ROUTE GET /n -> p.Base.n   [bean p.Sub]
+ROUTE GET /q -> p.Sub.q

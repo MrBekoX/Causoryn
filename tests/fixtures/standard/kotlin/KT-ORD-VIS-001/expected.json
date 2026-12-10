@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: private member called inside its class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Visibility",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Box.go -> Method:p.Box.secret"
+  ]
+}

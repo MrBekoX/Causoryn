@@ -1,0 +1,12 @@
+{
+  "rule": "Implicit aliases with a non-empty default and a third element that aliases the attribute value of RequestMapping: the written value wins in any element, the default applies only when no element was written.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AliasFor, AnnotationTypeMapping.MirrorSets.MirrorSet.resolve, AnnotationTypeMappings); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/dflt -> p.A.none",
+    "GET /a/x -> p.A.x",
+    "GET /a/y -> p.A.y",
+    "GET /a/z -> p.A.z"
+  ]
+}

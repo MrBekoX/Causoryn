@@ -1,0 +1,15 @@
+{
+  "rule": "Route::singleton(\"profile\", ProfileController::class) registers GET/PUT/PATCH profile (Laravel 11+).",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::singleton(), SingletonResourceRegistration; laravel/docs 13.x controllers.md \"Singleton Resource Controllers\"",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /profile -> App\\Http\\Controllers\\ProfileController::show",
+    "GET /profile/edit -> App\\Http\\Controllers\\ProfileController::edit",
+    "PATCH /profile -> App\\Http\\Controllers\\ProfileController::update",
+    "PUT /profile -> App\\Http\\Controllers\\ProfileController::update"
+  ]
+}

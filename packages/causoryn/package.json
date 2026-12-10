@@ -53,6 +53,8 @@
     "dist/mcp-server.mjs",
     "dist/mcp-server.mjs.LEGAL.txt",
     "dist/index-worker.mjs",
+    "dist/tree-sitter-worker.mjs",
+    "dist/tree-sitter/**",
     "dist/bundle-manifest.json",
     "dist/node_modules/**",
     "dist/typescript-lib/**",

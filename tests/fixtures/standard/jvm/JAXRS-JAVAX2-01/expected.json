@@ -1,0 +1,11 @@
+{
+  "rule": "Java EE / JAX-RS 2.1 (javax.ws.rs, Jersey 2.47): class and method @Path with verbs.",
+  "source": "Jakarta RESTful Web Services 4.0.0 jakarta.ws.rs-api jakarta/ws/rs/Path.java Javadoc (\"a leading '/' in a path is ignored and base URIs are treated as if they ended in '/'\"); Jersey 4.0.3 jersey-server org/glassfish/jersey/server/model/Resource.java (Resource.from) and IntrospectionModeller.java:102",
+  "oracle": "Jersey 2.47 with javax.ws.rs (jakarta.ws.rs-api 2.1.6)",
+  "model": "positive",
+  "routes": [
+    "DELETE /r/z -> p.R.z",
+    "GET /r/x/{id} -> p.R.x",
+    "POST /r -> p.R.y"
+  ]
+}

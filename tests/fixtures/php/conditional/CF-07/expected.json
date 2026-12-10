@@ -1,0 +1,16 @@
+{
+  "rule": "The calls a guarded class makes to itself (self::, static::, new self, $this->private(), its own name) run only inside this declaration, so they stay verified; a member that a class inherits from a guarded class is capped.",
+  "source": "php-src 8.3 Zend/zend_compile.c (self:: compiles to ZEND_FETCH_CLASS_SELF, new self to NEW with ZEND_FETCH_CLASS_SELF) and Zend/zend_execute_API.c zend_fetch_class (self is the scope of the executing function); PHP manual, Scope Resolution Operator (::) and Visibility; Zend/zend_inheritance.c zend_do_link_class (a name that is already in use is a fatal error, so a guard is the only way to a second class of the name)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS Acme_Logger.__construct -> Acme_Logger.boot verified",
+    "CALLS Acme_Logger.boot -> Acme_Logger.ready verified",
+    "CALLS Acme_Logger.copy -> Acme_Logger.__construct verified",
+    "CALLS Acme_Logger.instance -> Acme_Logger.__construct verified",
+    "CALLS Acme_Logger.make -> Acme_Logger.__construct verified",
+    "CALLS File_Logger.open -> Acme_Logger.ready heuristic",
+    "INHERITS File_Logger -> Acme_Logger heuristic"
+  ]
+}

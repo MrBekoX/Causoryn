@@ -158,7 +158,7 @@ function makeService(
 /* INDEXED_ADAPTERS — beş adapter kaydı (get_capabilities yüzeyi)       */
 /* ------------------------------------------------------------------ */
 
-describe("buildIndexedAdapters — beş adapter kaydı (M2)", () => {
+describe("buildIndexedAdapters — sekiz adapter kaydı (tree-sitter dahil)", () => {
   it("python/go/rust kayıtları gerçek worker kimlikleri + dürüst seviyelerle", () => {
     const indexedAdapters = buildIndexedAdapters(TEST_INDEXING_ADAPTERS);
     expect(indexedAdapters.map((a) => a.language)).toEqual([
@@ -167,6 +167,9 @@ describe("buildIndexedAdapters — beş adapter kaydı (M2)", () => {
       "python",
       "go",
       "rust",
+      "java",
+      "kotlin",
+      "php",
     ]);
 
     const py = indexedAdapters.find((a) => a.language === "python");

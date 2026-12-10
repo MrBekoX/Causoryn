@@ -52,3 +52,6 @@ Thumbs.db
 # Test bootstrap kilit dosyası (tests/rust-worker-build.ts koşum-içi kilit;
 # sert kill'de diskte kalabilir — untracked kalıntı olmasın)
 native/rust-worker/test-build.lock
+
+# Built tree-sitter worker bundles and assets (scripts/build-tree-sitter-worker.mjs)
+native/tree-sitter-worker/dist/

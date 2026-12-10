@@ -1,0 +1,12 @@
+{
+  "rule": "Modifier method names are case-insensitive for Route methods (->NAME() is ->name()), but a RouteRegistrar attribute must be written in its exact (lower-case) form.",
+  "source": "PHP language rule (method names are case-insensitive; confirmed by the oracle run); illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteRegistrar.php::attribute(): in_array($key, $this->allowedAttributes) is case-sensitive -> InvalidArgumentException",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /a -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

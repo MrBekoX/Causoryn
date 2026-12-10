@@ -1,0 +1,6 @@
+{
+  "rule": "A test method written with a composed annotation (an annotation declared in the request and meta-annotated with Jupiter's `@Test`) sits in a class that Jupiter may not run (a private or an inner class without `@Nested`): the worker proves the composition only by the simple name, so it never claims a test of such a class as verified on either edge.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates/TestClassPredicates (isValidStandaloneTestClass, isValidNestedTestClass), ClassSelectorResolver",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5",
+  "model": "outside"
+}

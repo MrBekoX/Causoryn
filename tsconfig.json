@@ -18,6 +18,7 @@
     { "path": "adapters/csharp-roslyn" },
     { "path": "adapters/rust" },
     { "path": "adapters/python" },
-    { "path": "adapters/go" }
+    { "path": "adapters/go" },
+    { "path": "adapters/jvm-php" }
   ]
 }

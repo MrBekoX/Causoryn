@@ -1,0 +1,14 @@
+{
+  "rule": "include and a require inside an expression load the file as require does when the file exists; only the statement require is in the standard, so the routes they load are not verified.",
+  "source": "PHP manual, include and require; laravel/framework v13.45.0 and v12.75.0 src/Illuminate/Routing/Router.php::loadRoutes()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /a -> App\\Http\\Controllers\\PageController::a",
+    "GET /login -> App\\Http\\Controllers\\PageController::login",
+    "GET /more -> App\\Http\\Controllers\\PageController::more"
+  ]
+}

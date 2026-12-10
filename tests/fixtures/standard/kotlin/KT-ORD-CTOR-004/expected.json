@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: constructor call of an inner class through the outer instance.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": []
+}

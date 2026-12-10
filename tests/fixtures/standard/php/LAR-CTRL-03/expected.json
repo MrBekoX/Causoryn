@@ -1,0 +1,12 @@
+{
+  "rule": "Group array attribute ['controller' => X::class] has the same effect as Route::controller(X::class).",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteGroup.php::merge() (the controller attribute is kept in the group stack); Router.php::prependGroupController()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

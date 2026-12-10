@@ -1,0 +1,16 @@
+{
+  "rule": "A concrete test class extended by another test class: the test methods of the parent are tests of the child as well.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); src/Framework/TestSuite.php (ReflectionClass::getMethods(), inherited public methods included)",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\ChildTest :: testParent",
+    "Tests\\Unit\\ChildTest :: testChild",
+    "Tests\\Unit\\ParentTest :: testParent"
+  ]
+}

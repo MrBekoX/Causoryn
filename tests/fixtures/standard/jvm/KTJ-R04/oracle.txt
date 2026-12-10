@@ -1,0 +1,6 @@
+# JUnit Jupiter 6.1.3
+TEST p.InternalTest :: i$main   {junit-jupiter, test}
+TEST p.InternalTest :: pub   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.InternalTest :: i$main   {junit-jupiter, test}
+TEST p.InternalTest :: pub   {junit-jupiter, test}

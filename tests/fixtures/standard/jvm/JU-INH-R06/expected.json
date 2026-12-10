@@ -1,0 +1,12 @@
+{
+  "rule": "`kotlin.test.Test` in a base class whose only subclass is an inner class without @Nested: JUnit 5 and JUnit 4 do not run the inner class, TestNG runs it with its enclosing instance, so the worker keeps the test only as a guess.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery (ClassSelectorResolver, predicates/TestClassPredicates), junit-platform-commons org/junit/platform/commons/util/ReflectionUtils (findNestedClasses, visitAllNestedClasses); TestNG 7.12.0 org/testng/internal/ClassImpl (getClasses); Kotlin 2.5.0 kotlin-test-junit5, kotlin-test-junit and kotlin-test-testng",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5, JUnit 4.13.2 and TestNG 7.12.0 with kotlin-test 2.5.0, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.Holder.InnerSub :: saves"
+  ],
+  "declared": {
+    "p.Holder.InnerSub :: saves": "p.Base"
+  }
+}

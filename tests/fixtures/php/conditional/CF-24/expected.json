@@ -1,0 +1,11 @@
+{
+  "rule": "A PHPUnit bootstrap that requires the class files of a plugin without a condition does not make them sure: it is a program of its own, and in the program that runs the plugin the guarded require is skipped when another copy of the library was loaded first, so the production call binds the other copy.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); PHPUnit manual, the bootstrap attribute (the script is included by the test runner before the tests run)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS SanitizerTest.test_clean_trims -> Acme_Forms_Sanitizer.clean heuristic",
+    "CALLS acme_forms_render_field -> Acme_Forms_Sanitizer.clean heuristic"
+  ]
+}

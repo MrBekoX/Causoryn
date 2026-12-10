@@ -1,0 +1,6 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other plugin constructor ran
+other async dispatch
+$ php oracle/run-alone.php
+bundled async dispatch

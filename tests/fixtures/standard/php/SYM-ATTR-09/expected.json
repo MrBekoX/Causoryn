@@ -1,0 +1,17 @@
+{
+  "rule": "methods listed on the class and on the method are merged (array_unique(array_merge(class, method))); a method without methods inherits the class ones; none at all is every verb.",
+  "source": "symfony/routing v8.2.0 (v7.4.24, v6.4.51) Loader/AttributeClassLoader.php::addRoute(): `$methods = array_unique(array_merge($globals[\"methods\"], $attr->methods))`",
+  "oracle": [
+    "symfony/routing v8.2.0 + framework-bundle v8.2.0 (run on php 8.3 with --ignore-platform-req=php: 8.2 asks for php>=8.4.1)",
+    "symfony/routing v7.4.24 + framework-bundle v7.4.24",
+    "symfony/routing v6.4.51 + framework-bundle v6.4.51"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /m/a -> App\\Controller\\MergeController::a",
+    "POST /m/a -> App\\Controller\\MergeController::a",
+    "GET /m/b -> App\\Controller\\MergeController::b",
+    "GET /m/c -> App\\Controller\\MergeController::c",
+    "POST /m/c -> App\\Controller\\MergeController::c"
+  ]
+}

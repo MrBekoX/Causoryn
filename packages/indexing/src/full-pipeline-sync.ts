@@ -6,7 +6,6 @@ import type {
 import type { PublishableState } from "@causoryn/domain/ports";
 
 import {
-  buildSyncRunFingerprint,
   l0LanguageAnalyzerId,
   l0LanguageAnalyzerVersion,
   type AdapterDispatchContext,
@@ -24,6 +23,7 @@ import {
 } from "./index-service-types.js";
 import type { InventoryEntry } from "./inventory.js";
 import { countLanguageEntries } from "./inventory-planner.js";
+import { buildSyncRunFingerprint } from "./run-fingerprint.js";
 import { ModuleLayerCollector, type ModuleLayerSettings } from "./module-layer.js";
 import { finishModuleLayer } from "./module-layer-assembly.js";
 
@@ -41,10 +41,10 @@ export interface PipelineRuntime {
  * (adapter L0/L1 fallback node şemasıyla birebir: kind File, language
  * csharp, attributes.sourceHash) ve durum partial'a zorlanır.
  *
- * M2: python/go/rust dosyaları için aynı köprü sözleşmesi geçerlidir —
+ * python/go/rust ve java/kotlin/php dosyaları için aynı köprü sözleşmesi geçerlidir —
  * sidecar worker'lar async koşar; senkron yol onları SPAWN ETMEZ, L0
  * envanter düzeyinde temsil eder ve bunu explicit warning + partial
- * fingerprint etiketiyle (pystate/gostate/ruststate=sync-run-degraded)
+ * fingerprint etiketiyle (pystate/gostate/ruststate/javastate/kotlinstate/phpstate=sync-run-degraded)
  * raporlar.
  *
  * Girdi aynıysa çıktı graph JSON'ı birebir aynıdır (TŞ §8 invariant vi);
@@ -64,6 +64,9 @@ export function runSyncFullPipeline(
     pyEntries,
     goEntries,
     rsEntries,
+    javaEntries,
+    kotlinEntries,
+    phpEntries,
   } = prepared;
   const warnings: string[] = [];
   const diagnostics: IndexDiagnostic[] = [];
@@ -101,7 +104,10 @@ export function runSyncFullPipeline(
         csEntries.length === 0 &&
         pyEntries.length === 0 &&
         goEntries.length === 0 &&
-        rsEntries.length === 0
+        rsEntries.length === 0 &&
+        javaEntries.length === 0 &&
+        kotlinEntries.length === 0 &&
+        phpEntries.length === 0
       ) {
         publisher.syncInventoryRecordsForBuild(opened.buildId, entries);
         warnings.push(NO_ANALYZABLE_SOURCES_WARNING);
@@ -229,6 +235,9 @@ export function runSyncFullPipeline(
           { label: "Python", language: "python", workerName: "python worker", entries: pyEntries },
           { label: "Go", language: "go", workerName: "go worker", entries: goEntries },
           { label: "Rust", language: "rust", workerName: "Rust worker", entries: rsEntries },
+          { label: "Java", language: "java", workerName: "Java worker", entries: javaEntries },
+          { label: "Kotlin", language: "kotlin", workerName: "Kotlin worker", entries: kotlinEntries },
+          { label: "PHP", language: "php", workerName: "PHP worker", entries: phpEntries },
         ];
         let syncHasL0Language = csEntries.length > 0;
         for (const l0 of syncL0Languages) {

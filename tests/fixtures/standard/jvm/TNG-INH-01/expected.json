@@ -1,0 +1,13 @@
+{
+  "rule": "An abstract base class with @Test methods and a concrete subclass.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, IAnnotationFinder), org/testng/internal/MethodHelper",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.ChildTest :: own",
+    "p.ChildTest :: shared"
+  ],
+  "declared": {
+    "p.ChildTest :: shared": "p.BaseTest"
+  }
+}

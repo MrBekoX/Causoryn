@@ -1,0 +1,9 @@
+{
+  "rule": "A file may start with a shebang line: it is a comment of the file, not a declaration, so the file is not damaged and the call of a function of the same file is bound.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Syntax, kotlinFile (shebangLine) and the lexical grammar (ShebangLine)",
+  "oracle": "kotlinc 2.5.0, 2.2.21 and 1.9.25, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.use -> Function:p.greet"
+  ]
+}

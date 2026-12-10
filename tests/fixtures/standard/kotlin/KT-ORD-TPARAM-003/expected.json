@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: extension function on a type parameter called from a member.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Type parameters",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "outside",
+  "calls": []
+}

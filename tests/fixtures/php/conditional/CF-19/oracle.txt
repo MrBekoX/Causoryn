@@ -1,0 +1,10 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+otherother shared
+other sharedotherother name
+other trait
+$ php oracle/run-alone.php
+request secretrequest shared
+request sharedrequest secretrequest secret
+user peertrait mine
+request hidden Own_Lib Own_Lib request secret

@@ -1,0 +1,10 @@
+# Jersey 4.0.3
+ROUTE GET /users/a -> p.Users.a   [dispatch=ok]
+ROUTE GET /users/b -> p.Users.b   [dispatch=ok]
+ROUTE GET /users/c -> p.Users.c   [dispatch=ok]
+ROUTE GET /users/d -> p.Users.d   [dispatch=ok]
+# Jersey 3.1.12
+ROUTE GET /users/a -> p.Users.a   [dispatch=ok]
+ROUTE GET /users/b -> p.Users.b   [dispatch=ok]
+ROUTE GET /users/c -> p.Users.c   [dispatch=ok]
+ROUTE GET /users/d -> p.Users.d   [dispatch=ok]

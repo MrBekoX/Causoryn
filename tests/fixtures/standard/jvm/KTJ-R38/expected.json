@@ -1,0 +1,13 @@
+{
+  "rule": "Kotlin + TestNG class-level `@Test`: the override of an `internal` member is `internal`, public in the bytecode under the name `name$module`, so TestNG takes it as a test under that name.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations/AnnotationHelper (findMethodsWithAnnotation: a class-level `@Test` takes the public methods of the class) and org/testng/internal/reflect/ReflectionHelper (getLocalMethods); Kotlin 2.5.0 documentation, Visibility modifiers (class members) and Java to Kotlin interop (Visibility, Function names), JVM methods read with javap",
+  "oracle": "TestNG 7.12.0, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.T :: runs",
+    "p.T :: wire$main"
+  ],
+  "allowVerified": [
+    "p.T :: runs"
+  ]
+}

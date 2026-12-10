@@ -1,0 +1,24 @@
+{
+  "rule": "A Laravel route to a method that the controller inherits from a parent class or a trait that is declared only under a condition (a guard in the route file, a guard in the parent's own file) calls the method of the copy that was declared first, so its ROUTES_TO edge is capped, whatever the number of classes between; a method the controller declares itself, and a parent that is declared without a condition, are not.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared); PHP manual, Classes and Objects (a class takes its parent and its traits by name when it is declared); laravel/framework 12 Illuminate/Routing/Route.php (the controller class of the action is made by name when the route runs)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "IMPLEMENTS App\\Http\\Controllers\\SolidTraitController -> App\\Support\\SolidGreets verified",
+    "IMPLEMENTS App\\Http\\Controllers\\TraitController -> App\\Support\\Greets heuristic",
+    "INHERITS App\\Http\\Controllers\\DeepController -> App\\Http\\Controllers\\MidController verified",
+    "INHERITS App\\Http\\Controllers\\GuardedController -> App\\Support\\BaseController heuristic",
+    "INHERITS App\\Http\\Controllers\\InlineController -> App\\Support\\InlineBase heuristic",
+    "INHERITS App\\Http\\Controllers\\MidController -> App\\Support\\BaseController heuristic",
+    "INHERITS App\\Http\\Controllers\\OverrideController -> App\\Support\\BaseController heuristic",
+    "INHERITS App\\Http\\Controllers\\SolidController -> App\\Support\\SolidBase verified",
+    "ROUTES_TO GET /deep -> App\\Support\\BaseController.index heuristic",
+    "ROUTES_TO GET /guarded -> App\\Support\\BaseController.index heuristic",
+    "ROUTES_TO GET /inline -> App\\Support\\InlineBase.index heuristic",
+    "ROUTES_TO GET /override -> App\\Http\\Controllers\\OverrideController.index verified",
+    "ROUTES_TO GET /solid -> App\\Support\\SolidBase.index verified",
+    "ROUTES_TO GET /solid-trait -> App\\Support\\SolidGreets.show verified",
+    "ROUTES_TO GET /trait -> App\\Support\\Greets.show heuristic"
+  ]
+}

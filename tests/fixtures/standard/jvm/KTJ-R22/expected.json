@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin + kotlin.test.Test: the test that the nested subclasses of a sealed top-level class inherit is run by JUnit 5 and, for a class, by JUnit 4 (an `object` is not run by JUnit 4), and by no test of TestNG.",
+  "source": "TestNG 7.12.0 org/testng/internal/ClassImpl (getClasses lists the member classes that are public in the bytecode) and org/testng/internal/annotations/AnnotationHelper; Kotlin 2.5.0 kotlin-test-junit5, kotlin-test-junit and kotlin-test-testng (kotlin.test.Test is the annotation of the engine that the classpath names); JUnit 4.13.2 org/junit/runners/BlockJUnit4ClassRunner (validation: a public class with a public constructor, public void no-argument methods)",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5, JUnit 4.13.2 and TestNG 7.12.0 with kotlin-test 2.5.0, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.Shape.Square :: area",
+    "p.Shape.Unit0 :: area"
+  ]
+}

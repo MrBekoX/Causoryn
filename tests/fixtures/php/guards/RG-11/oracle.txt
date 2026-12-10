@@ -1,0 +1,3 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+Fatal error:  Cannot redeclare str_slug() (previously declared in oracle/other.php:3) in request/compat.php on line 9

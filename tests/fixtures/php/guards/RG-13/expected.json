@@ -1,0 +1,11 @@
+{
+  "rule": "A class that follows defined('ABSPATH') || exit; or an if with exit, and holds a method called test_*, is declared whenever the script runs on: the calls into it are verified.",
+  "source": "PHP manual, `exit` (ends the script, an includer does not go on); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class with no parent and no interface is bound when the file is compiled)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "calls": [
+    "My_Api.test_connection -> My_Api.ping verified",
+    "my_plugin_status -> My_Api.ping verified"
+  ]
+}

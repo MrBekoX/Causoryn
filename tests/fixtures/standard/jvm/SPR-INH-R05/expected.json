@@ -1,0 +1,17 @@
+{
+  "rule": "Parameter types are compared as erased classes: the same class spelled qualified or imported, Map.Entry, a nested class, an array and a varargs parameter are the same type; java.sql.Date against java.util.Date, long against Long and Optional against a class of the package that has the same name are different, so those methods do not override.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (hasSameParameterTypes, isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /s/arr -> p.Sub.arr",
+    "GET /s/box -> p.Sub.box",
+    "GET /s/date -> p.Base.date",
+    "GET /s/entry -> p.Sub.entry",
+    "GET /s/inner -> p.Sub.inner",
+    "GET /s/opt -> p.Base.opt",
+    "GET /s/prim -> p.Base.prim",
+    "GET /s/same -> p.Sub.same",
+    "GET /s/var -> p.Sub.var"
+  ]
+}

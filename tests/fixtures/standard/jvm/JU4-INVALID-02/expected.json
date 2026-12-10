@@ -1,0 +1,7 @@
+{
+  "rule": "JUnit 4: a static @Test method is invalid.",
+  "source": "@JU4_SRC",
+  "oracle": "JUnit 4.13.2 on JUnit Vintage Engine 6.1.3 and 5.14.5",
+  "model": "negative",
+  "tests": []
+}

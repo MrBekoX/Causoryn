@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: overloaded member with a subtype argument.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Choosing the most specific candidate",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.C.go -> Class:p.B",
+    "Method:p.C.go -> Method:p.C.take"
+  ]
+}

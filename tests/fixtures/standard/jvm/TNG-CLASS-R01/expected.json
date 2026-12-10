@@ -1,0 +1,10 @@
+{
+  "rule": "A class-level @Test(enabled = false) turns off the plain public methods of the class; a method with its own @Test (or one that names groups) runs.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (IgnoreListener, AnnotationHelper.findMethodsWithAnnotation), org/testng/internal/MethodHelper (isEnabled)",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.OffTest :: annotated",
+    "p.OffTest :: grouped"
+  ]
+}

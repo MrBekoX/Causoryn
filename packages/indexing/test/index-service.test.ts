@@ -467,7 +467,7 @@ describe("IndexService.runIncrementalIndex — karma tabanlı incremental (sprin
 describe("buildIndexedAdapters — adapter yetenek metadata'sı", () => {
   it("frameworkLinkers metadata'sı adapter'ın aktif linker beyanıyla tutarlıdır", () => {
     const indexedAdapters = buildIndexedAdapters(TEST_INDEXING_ADAPTERS);
-    expect(indexedAdapters).toHaveLength(5);
+    expect(indexedAdapters).toHaveLength(8);
     const adapter = indexedAdapters[0] as (typeof indexedAdapters)[number];
     expect(adapter.language).toBe("typescript");
     expect(adapter.levels.frameworkLinkers).toBe("express+nextjs");

@@ -1,0 +1,9 @@
+# JUnit Jupiter 6.1.3
+TEST p.T :: blockBody   {junit-jupiter, test}
+(1) [WARNING] @Test method 'public final int p.T.valueBody()' must not return a value. It will not be executed.
+# JUnit Jupiter 5.14.5
+TEST p.T :: blockBody   {junit-jupiter, test}
+(1) [WARNING] @Test method 'public final int p.T.valueBody()' must not return a value. It will not be executed.
+# JUnit 4.13.2 (junit-vintage-engine 6.1.3, kotlin-test-junit 2.5.0)
+# TestNG 7.12.0
+TEST p.T :: blockBody   {testng, passed}

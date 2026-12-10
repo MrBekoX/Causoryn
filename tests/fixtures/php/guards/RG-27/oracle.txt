@@ -1,0 +1,9 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+1plain plain
+$ php -d opcache.enable_cli=1 -d opcache.opt_debug_level=0x10000 oracle/run.php   # declaring and leaving opcodes of the request files only
+; opcodes of request/helpers.php (opcache dump, "before optimizer"):
+0000 INIT_FCALL 1 96 string("function_exists")
+0004 JMPZ T1 0006
+0005 DECLARE_FUNCTION string("tap_value") 0
+0006 RETURN int(1)

@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: jvmStatic companion function called by name from the class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Box.Companion.make -> Class:p.Box",
+    "Method:p.Box.again -> Method:p.Box.Companion.make"
+  ]
+}

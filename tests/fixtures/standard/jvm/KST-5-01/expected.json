@@ -1,0 +1,10 @@
+{
+  "rule": "Kotest 5.9.1 (previous major): FunSpec with nested context.",
+  "source": "Kotest 6.2.7 kotest-framework-engine-jvm, io/kotest/core/spec/style (spec style classes and scopes)",
+  "oracle": "Kotest 5.9.1, kotlinc 2.5.0",
+  "model": "positive",
+  "tests": [
+    "p.S :: outer > a",
+    "p.S :: top"
+  ]
+}

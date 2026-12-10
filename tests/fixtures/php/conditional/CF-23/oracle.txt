@@ -1,0 +1,20 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+A util is declared in other.php and returns other A util
+B util is declared in other.php and returns other B util
+C util is declared in other.php and returns other C util
+D util is declared in other.php and returns other D util
+E util is declared in class-e-util.php and returns request E util
+F util is declared in class-f-util.php and returns request F util
+G util is declared in class-g-util.php and returns request G util
+$ php oracle/run-alone.php
+A util is declared in class-a-util.php and returns request A util
+B util is declared in class-b-util.php and returns request B util
+C util is declared in class-c-util.php and returns request C util
+D util is declared in class-d-util.php and returns request D util
+E util is declared in class-e-util.php and returns request E util
+F util is declared in class-f-util.php and returns request F util
+G util is declared in class-g-util.php and returns request G util
+$ php oracle/run-control.php
+
+Fatal error: Cannot declare class E_Util, because the name is already in use in request/pe/lib/class-e-util.php on line 2

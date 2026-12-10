@@ -9,6 +9,11 @@
  * prebuild'lerine derlenmiş SQLite kütüphanesi, sürümü
  * `node_modules/better-sqlite3/deps/sqlite3/sqlite3.h` başlığından okunarak
  * ayrı bir bileşen olarak eklenir.
+ *
+ * Notices bölüm 4 (vendored Tree-sitter grammar wasm dosyaları) `pkg:generic`
+ * bileşenleri olur: sürüm, lisans, SHA-256 özeti ve upstream release asset
+ * adresiyle. Bir girdide SHA-256 veya release asset satırı yoksa SBOM üretimi
+ * fail-closed durur.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -39,8 +44,35 @@ function parseRedistributedComponentsFromNotices(noticesPath) {
   let section = 0;
   const npmComponents = [];
   const nugetComponents = [];
+  const grammarComponents = [];
+  /** The grammar entry of section 4 that is being read. */
+  let grammar;
+  const finishGrammar = () => {
+    if (grammar === undefined) return;
+    if (grammar.sha256 === undefined || grammar.url === undefined) {
+      throw new Error(
+        `[generate-sbom] ${grammar.name}: the notices entry needs a "SHA-256:" line and a "Release asset:" line`,
+      );
+    }
+    grammarComponents.push({
+      type: "library",
+      name: grammar.name,
+      version: grammar.version,
+      description: "Prebuilt Tree-sitter grammar (WebAssembly) shipped in dist/tree-sitter/",
+      purl: `pkg:generic/${grammar.name}@${grammar.version}`,
+      licenses: [{ license: { id: grammar.license } }],
+      hashes: [{ alg: "SHA-256", content: grammar.sha256 }],
+      externalReferences: [{ type: "distribution", url: grammar.url }],
+    });
+    grammar = undefined;
+  };
 
   for (const line of lines) {
+    if (line.startsWith("## ")) finishGrammar();
+    if (line.startsWith("## 4.")) {
+      section = 4;
+      continue;
+    }
     if (line.startsWith("## 1.")) {
       section = 1;
       continue;
@@ -54,6 +86,12 @@ function parseRedistributedComponentsFromNotices(noticesPath) {
       continue;
     }
 
+    if (section === 4 && grammar !== undefined) {
+      const assetMatch = line.match(/^-\s+Release asset:\s+(\S+)\s*$/);
+      const shaMatch = line.match(/^-\s+SHA-256:\s+([0-9a-fA-F]{64})\s*$/);
+      if (assetMatch) grammar.url = assetMatch[1];
+      if (shaMatch) grammar.sha256 = shaMatch[1].toLowerCase();
+    }
     const headingMatch = line.match(/^###\s+(.+?)\s+\(([^)]+)\)\s+—\s+(.+)$/);
     if (!headingMatch) continue;
     const [, rawName, rawVersion, rawLicense] = headingMatch;
@@ -61,7 +99,10 @@ function parseRedistributedComponentsFromNotices(noticesPath) {
     const version = rawVersion.trim();
     const license = rawLicense.trim();
 
-    if (section === 1) {
+    if (section === 4) {
+      finishGrammar();
+      grammar = { name, version, license };
+    } else if (section === 1) {
       if (name.toLowerCase().startsWith("sqlite")) {
         // Its notices heading carries no version; the component is added by
         // readEmbeddedSqliteComponent() from the vendored amalgamation header.
@@ -85,7 +126,8 @@ function parseRedistributedComponentsFromNotices(noticesPath) {
     }
   }
 
-  return [...npmComponents, ...nugetComponents];
+  finishGrammar();
+  return [...npmComponents, ...nugetComponents, ...grammarComponents];
 }
 
 const SQLITE_VERSION_DEFINE = /^#define SQLITE_VERSION\s+"(\d+\.\d+\.\d+)"/m;

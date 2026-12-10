@@ -1,0 +1,10 @@
+{
+  "rule": "A controller that implements a generated interface and repeats the parameter types with imported names (the OpenAPI generator pattern) overrides the interface method: the route is the controller method, with the mapping inherited from the interface.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (hasSameParameterTypes, isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /pet/findByStatus -> p.PetController.findPetsByStatus",
+    "GET /pet/{petId} -> p.PetController.getPetById"
+  ]
+}

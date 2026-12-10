@@ -14,6 +14,7 @@ import type {
   PythonIndexOptions,
   RustIndexOptions,
 } from "./index-service.js";
+import type { JavaIndexOptions, KotlinIndexOptions, PhpIndexOptions } from "./index-service-types.js";
 
 /**
  * Message protocol between the main thread and the index worker (types only).
@@ -39,6 +40,9 @@ export interface IndexWorkerTaskInput {
   readonly python?: PythonIndexOptions;
   readonly go?: GoIndexOptions;
   readonly rust?: RustIndexOptions;
+  readonly java?: JavaIndexOptions;
+  readonly kotlin?: KotlinIndexOptions;
+  readonly php?: PhpIndexOptions;
   readonly tolerateConcurrentPublishRace?: boolean;
   readonly hostLabel?: string;
   readonly leaseTtlMs?: number;

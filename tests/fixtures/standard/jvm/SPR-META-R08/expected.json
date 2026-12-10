@@ -1,0 +1,9 @@
+{
+  "rule": "Mirror aliases without an annotation attribute on a composed @RequestMapping: Spring 6.2 overrides the meta path by name (PUT /a/m1), Spring 7 does not (PUT /a), so the route is not verified.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping, AnnotationTypeMappings, AnnotationsScanner); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside",
+  "routes": [
+    "PUT /a -> p.A.m1"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "rule": "Class-level and method-level request methods are united: class POST + method GET => GET and POST.",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMethodsRequestCondition.combine (:101, union of class-level and method-level request methods); RequestMappingHandlerMapping.getMappingForMethod (:200)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/b -> p.A.b",
+    "POST /a/b -> p.A.b"
+  ]
+}

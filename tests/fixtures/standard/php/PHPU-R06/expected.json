@@ -1,0 +1,14 @@
+{
+  "rule": "The name of a named argument is no exit: a call written make_app(exit: false) does not end the script, so the class that follows it is declared and PHPUnit lists its test.",
+  "source": "phpunit/phpunit 12.5.48, 11.5.58, 10.5.67 and 9.6, src/Runner/TestSuiteLoader.php::load() (the file is included, then the classes it declared are read); PHP manual, Function arguments, Named Arguments (any identifier, a reserved word too, may name an argument)",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\FooTest :: testA"
+  ]
+}

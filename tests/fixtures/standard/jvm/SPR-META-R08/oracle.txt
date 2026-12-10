@@ -1,0 +1,4 @@
+# spring-webmvc 7.1.0
+ROUTE PUT /a -> p.A.m1
+# spring-webmvc 6.2.19
+ROUTE PUT /a/m1 -> p.A.m1

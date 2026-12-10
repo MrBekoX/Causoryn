@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: object calls its own function.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Util.a -> Method:p.Util.b"
+  ]
+}

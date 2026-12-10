@@ -32,6 +32,8 @@ export const BUNDLE_PATH = path.join(DIST_DIR, "mcp-server.mjs");
 export const LEGAL_PATH = path.join(DIST_DIR, "mcp-server.mjs.LEGAL.txt");
 export const INDEX_WORKER_PATH = path.join(DIST_DIR, "index-worker.mjs");
 export const DIST_NODE_MODULES = path.join(DIST_DIR, "node_modules");
+export const TREE_SITTER_WORKER_PATH = path.join(DIST_DIR, "tree-sitter-worker.mjs");
+export const TREE_SITTER_ASSETS_DIR = path.join(DIST_DIR, "tree-sitter");
 export const MANIFEST_PATH = path.join(DIST_DIR, "bundle-manifest.json");
 export const BUILD_SCRIPT = path.join(PKG_DIR, "scripts", "build-bundle.mjs");
 export const READY_MARKER = "causoryn mcp server ready";
@@ -130,20 +132,17 @@ export function cloneBundleTo(destDir: string): string {
   let lastError: unknown = undefined;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
-      if (
-        !existsSync(BUNDLE_PATH) ||
-        !existsSync(LEGAL_PATH) ||
-        !existsSync(INDEX_WORKER_PATH) ||
-        !existsSync(path.join(DIST_NODE_MODULES, "better-sqlite3", "package.json"))
-      ) {
-        runBuildSync();
-      }
+      if (distNeedsBuild()) runBuildSync();
       // Yarım önceki denemenin artıkları üzerine değil temiz kopya.
       rmSync(path.join(destDir, "node_modules"), { recursive: true, force: true });
+      rmSync(path.join(destDir, "tree-sitter"), { recursive: true, force: true });
       copyFileSync(BUNDLE_PATH, target);
       copyFileSync(LEGAL_PATH, path.join(destDir, "mcp-server.mjs.LEGAL.txt"));
       copyFileSync(INDEX_WORKER_PATH, path.join(destDir, "index-worker.mjs"));
       cpSync(DIST_NODE_MODULES, path.join(destDir, "node_modules"), { recursive: true });
+      // Java, Kotlin ve PHP worker'ı: manifest bu beş dosyayı da listeler.
+      copyFileSync(TREE_SITTER_WORKER_PATH, path.join(destDir, "tree-sitter-worker.mjs"));
+      cpSync(TREE_SITTER_ASSETS_DIR, path.join(destDir, "tree-sitter"), { recursive: true });
       copyFileSync(MANIFEST_PATH, path.join(destDir, "bundle-manifest.json"));
       if (!cloneMatchesManifest(destDir)) {
         throw new Error(
@@ -418,4 +417,46 @@ export function readBundleManifestFiles(): Record<string, string> {
   };
   if (manifest.files === undefined) throw new Error("bundle-manifest.json files alanı yok");
   return manifest.files;
+}
+
+/** The Java, Kotlin and PHP worker and the wasm files it loads, as the manifest keys them. */
+const TREE_SITTER_ARTIFACTS: readonly string[] = [
+  "tree-sitter-worker.mjs",
+  "tree-sitter/web-tree-sitter.wasm",
+  "tree-sitter/tree-sitter-java.wasm",
+  "tree-sitter/tree-sitter-kotlin.wasm",
+  "tree-sitter/tree-sitter-php.wasm",
+];
+
+/**
+ * Whether `distDir` must be rebuilt before it is cloned: an artifact is missing, or the manifest
+ * does not list the tree-sitter worker or one of its wasm files with the hash of the file on disk
+ * (a dist built before the worker existed, or a worker or wasm file that was changed or half
+ * written after its manifest). This checks that the manifest and the files agree. It does NOT
+ * compare the dist with the sources: a dist built from older sources is self-consistent and counts
+ * as current, so rebuild it by hand after changing the worker. The older artifacts only need to
+ * exist: the clone check compares them with the manifest afterwards.
+ */
+export function distNeedsBuild(distDir: string = DIST_DIR): boolean {
+  const at = (relativeKey: string): string => path.join(distDir, ...relativeKey.split("/"));
+  const required = [
+    "mcp-server.mjs",
+    "mcp-server.mjs.LEGAL.txt",
+    "index-worker.mjs",
+    "node_modules/better-sqlite3/package.json",
+    "bundle-manifest.json",
+    ...TREE_SITTER_ARTIFACTS,
+  ];
+  if (required.some((relativeKey) => !existsSync(at(relativeKey)))) return true;
+  let files: Record<string, unknown>;
+  try {
+    files = (JSON.parse(readFileSync(at("bundle-manifest.json"), "utf8")) as { files?: Record<string, unknown> }).files ?? {};
+  } catch {
+    return true;
+  }
+  try {
+    return TREE_SITTER_ARTIFACTS.some((relativeKey) => files[relativeKey] !== sha256FileSync(at(relativeKey)));
+  } catch {
+    return true;
+  }
 }

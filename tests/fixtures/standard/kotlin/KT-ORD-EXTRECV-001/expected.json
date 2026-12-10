@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: member extension function called inside its class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call with an explicit receiver",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": []
+}

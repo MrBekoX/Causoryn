@@ -644,7 +644,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 
-  it("docs/architecture.md: 5 dil adapter'ı, 4 native sidecar, 18 npm workspace paketi, 17 tsconfig referansı, sidecar-ipc, packages/causoryn ve secret-scan kapısıyla senkron; bayat ifadeler yok", () => {
+  it("docs/architecture.md: 8 dil için 6 adapter paketi, 5 native sidecar, 19 npm workspace paketi, 18 tsconfig referansı, sidecar-ipc, packages/causoryn ve secret-scan kapısıyla senkron; bayat ifadeler yok", () => {
     const text = readDoc("architecture");
     for (const adapter of [
       "`adapters/typescript`",
@@ -652,6 +652,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
       "`adapters/python`",
       "`adapters/go`",
       "`adapters/rust`",
+      "`adapters/jvm-php`",
     ]) {
       expect(text).toContain(adapter);
     }
@@ -660,6 +661,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
       "`native/python-worker`",
       "`native/go-worker`",
       "`native/rust-worker`",
+      "`native/tree-sitter-worker`",
     ]) {
       expect(text).toContain(sidecar);
     }
@@ -671,9 +673,9 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     const tsconfig = JSON.parse(readFileSync(TSCONFIG_PATH, "utf8")) as {
       references?: Array<{ path?: string }>;
     };
-    expect(tsconfig.references).toHaveLength(17);
-    expect(text).toMatch(/\b18\b[^\n]*workspace paket/i);
-    expect(text).toMatch(/tsconfig\.json[^\n]*\b17\b[^\n]*refer/i);
+    expect(tsconfig.references).toHaveLength(18);
+    expect(text).toMatch(/\b19\b[^\n]*workspace paket/i);
+    expect(text).toMatch(/tsconfig\.json[^\n]*\b18\b[^\n]*refer/i);
 
     const rootPkg = JSON.parse(readFileSync(DOC_PATHS.rootPkg, "utf8")) as {
       scripts?: Record<string, string>;
@@ -963,7 +965,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
     expect(text.slice(relatedIdx)).toContain("`integrations/antigravity/causoryn/README.md`");
   });
 
-  it("TR / EN tam dokümantasyon paritesi: 17 TR dokümanın her birinin docs/en/ karşılığı mevcut, kırık yerel markdown linki yok, EN tool-contracts 29 aracı ve EN security-pass/benchmarks pinli hashleri taşır", async () => {
+  it("TR / EN tam dokümantasyon paritesi: 18 TR dokümanın her birinin docs/en/ karşılığı mevcut, kırık yerel markdown linki yok, EN tool-contracts 29 aracı ve EN security-pass/benchmarks pinli hashleri taşır", async () => {
     const bilingualPairs: ReadonlyArray<readonly [string, string]> = [
       ["docs/README.md", "docs/en/README.md"],
       ["docs/prompting-and-architecture-portals.md", "docs/en/prompting-and-architecture-portals.md"],
@@ -978,6 +980,7 @@ describe("BAĞIMSIZ DENETİM DÖNGÜSÜ (2026-11-18): doküman↔kod tam parite 
       ["docs/implementation-status.md", "docs/en/implementation-status.md"],
       ["docs/BACKLOG.md", "docs/en/BACKLOG.md"],
       ["docs/adr/ADR-002-no-llm.md", "docs/en/adr/ADR-002-no-llm.md"],
+      ["docs/adr/ADR-015-tree-sitter-wasm-languages.md", "docs/en/adr/ADR-015-tree-sitter-wasm-languages.md"],
       ["docs/hosts/claude-code.md", "docs/en/hosts/claude-code.md"],
       ["docs/hosts/codex.md", "docs/en/hosts/codex.md"],
       ["docs/hosts/antigravity.md", "docs/en/hosts/antigravity.md"],
@@ -1334,9 +1337,12 @@ describe("Wave 3 Track 3B: Jargon-free public English docs, 5-minute tutorial & 
     for (const filePath of publicEnglishFiles) {
       const rel = path.relative(REPO_ROOT, filePath).replace(/\\/g, "/");
       const raw = readFileSync(filePath, "utf8");
-      // Preserve valid relative/URL links pointing to the file `adr/ADR-002-no-llm.md`
-      // without flagging the literal filename inside URLs or markdown link targets.
-      const proseForScan = raw.replace(/(?:docs\/en\/)?(?:adr\/)?ADR-002-no-llm\.md/g, "no-llm-policy.md");
+      // Preserve valid relative/URL links pointing to the decision-record files
+      // `adr/ADR-002-no-llm.md` and `adr/ADR-015-tree-sitter-wasm-languages.md` without flagging the
+      // literal filename inside URLs or markdown link targets.
+      const proseForScan = raw
+        .replace(/(?:docs\/en\/)?(?:adr\/)?ADR-002-no-llm\.md/g, "no-llm-policy.md")
+        .replace(/(?:docs\/en\/)?(?:adr\/)?ADR-015-tree-sitter-wasm-languages\.md/g, "tree-sitter-wasm-languages.md");
       for (const { label, re } of forbiddenPatterns) {
         expect(proseForScan, `${rel} contains forbidden internal jargon: ${label}`).not.toMatch(re);
       }
@@ -1863,5 +1869,522 @@ describe("Bayat sürüm/durum satırları 0.5.3 gerçeğiyle senkron (TR + EN)",
       ["`macos-26-intel`", "`macos-26`", "`agy` 1.5.20", "\n### Documentation\n", "0.4.0"],
       "CHANGELOG [Unreleased]",
     );
+  });
+});
+
+/**
+ * Java, Kotlin ve PHP (web-tree-sitter): dokümanlardaki dil satırları, iddia cümleleri ve sayımlar.
+ * Her iddia TR ve EN dokümanda birlikte aranır; iki dil birbirinden ayrışamaz.
+ */
+describe("Java, Kotlin ve PHP dil analizörleri: dil satırları, iddia cümleleri ve sayımlar (TR + EN)", () => {
+  const docRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const read = (rel: string): string => readFileSync(path.join(docRoot, ...rel.split("/")), "utf8");
+  const pair = (rel: string): ReadonlyArray<readonly [string, string]> => [
+    [rel, read(rel)],
+    [`docs/en/${rel.slice("docs/".length)}`, read(`docs/en/${rel.slice("docs/".length)}`)],
+  ];
+  const tableRow = (text: string, needle: string): string | undefined =>
+    text.split("\n").find((line) => line.startsWith("|") && line.includes(needle));
+
+  it("language-analyzers: üç dil satırı, çalışma modeli ve sidecar'sız yerleşik worker", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      for (const [id, grammar, framework] of [
+        ["java-worker", "tree-sitter-java", "junit5"],
+        ["kotlin-worker", "tree-sitter-kotlin", "kotest"],
+        ["php-worker", "tree-sitter-php", "phpunit"],
+      ] as const) {
+        const row = tableRow(text, `\`${id}\``);
+        expect(row, `${rel}: ${id} yetenek satırı`).toBeTruthy();
+        expect(row, `${rel}: ${id} sürümü`).toContain("`0.1.0`");
+        expect(row, `${rel}: ${id} çalışma modeli`).toContain("adapters/jvm-php");
+        expect(row, `${rel}: ${id} test çerçevesi`).toContain(framework);
+        expect(text, `${rel}: ${grammar}`).toContain(grammar);
+      }
+      expect(tableRow(text, "`java-worker`"), rel).toContain("Spring");
+      expect(tableRow(text, "`java-worker`"), rel).toContain("JAX-RS");
+      expect(tableRow(text, "`kotlin-worker`"), rel).toContain("Ktor");
+      expect(tableRow(text, "`php-worker`"), rel).toContain("Laravel");
+      expect(tableRow(text, "`php-worker`"), rel).toContain("Symfony");
+      for (const token of ["web-tree-sitter", "0.27.2", "native/tree-sitter-worker", "--permission"]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+    }
+  });
+
+  it("language-analyzers: zaman korumaları, kota formülleri, belirlilik notu ve V8 bayrakları", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      for (const token of [
+        "`max(30 s, 20 s + bytes / 64 KiB per s)`",
+        "`max(T/2, T - max(5 s, 20 % of T))`",
+        "`5,000 ms + bytes / 64`",
+        "`10,000 + bytes / 16`",
+        "PARSE_TIME_EXCEEDED",
+        "REQUEST_DEADLINE_EXCEEDED",
+        "PARSE_BUDGET_EXCEEDED",
+        "GRAMMAR_INTEGRITY_FAILED",
+        "RESPONSE_TRUNCATED",
+        "--liftoff-only",
+        "--max-semi-space-size=8",
+        "--max-semi-space-size=4",
+        "--optimize-for-size",
+        "154",
+        "175",
+        "128",
+        "507",
+      ]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+    }
+  });
+
+  it("language-analyzers: desteklenmeyenler (Route::resource, Ktor ROUTES_TO, *.gradle.kts) ve parmak izi blokları", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      for (const token of [
+        "Route::resource",
+        "apiResource",
+        "*.gradle.kts",
+        "unsupportedConstructs",
+        "javastate=",
+        "kotlinstate=",
+        "phpstate=",
+        "javaopts=",
+        "modules2",
+        "derive=contracts2+modules2",
+        "pom.xml",
+        "composer.json",
+      ]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+      expect(text, `${rel}: eski modules1 parmak izi örneği kalmamalı`).not.toContain("derive=contracts2+modules1");
+    }
+  });
+
+  it("architecture: 6 adapter paketi, 5 native sidecar, 19 workspace paketi, 18 tsconfig referansı (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/architecture.md")) {
+      expect(text, `${rel}: adapters/jvm-php`).toContain("`adapters/jvm-php`");
+      expect(text, `${rel}: native/tree-sitter-worker`).toContain("`native/tree-sitter-worker`");
+      expect(text, `${rel}: 41 girdili manifest`).toMatch(/\*\*41[- ](?:kayıtlı|entry)\*\*/);
+      expect(text, `${rel}: eski 36 girdili manifest kalmamalı`).not.toMatch(/\b36[- ](?:kayıtlı|entry|girdi)/);
+    }
+    const en = read("docs/en/architecture.md");
+    expect(en).toMatch(/\b19\b[^\n]*workspace package/i);
+    expect(en).toMatch(/tsconfig\.json[^\n]*\b18\b[^\n]*reference/i);
+    expect(en).toMatch(/\b5\b[^\n]*native/i);
+  });
+
+  it("bundle manifest girdi sayısı 41: belgeler ve (varsa) gerçek dist/bundle-manifest.json aynı sayıyı söyler", () => {
+    const current: ReadonlyArray<readonly [string, RegExp]> = [
+      ["docs/compatibility-matrix.md", /\b41 dosya\b/],
+      ["docs/en/compatibility-matrix.md", /\b41 files\b/],
+      ["docs/adr/ADR-002-no-llm.md", /\b41\b/],
+      ["docs/en/adr/ADR-002-no-llm.md", /\b41\b/],
+      ["docs/hosts/claude-code.md", /\b41 girdili\b/],
+      ["docs/en/hosts/claude-code.md", /\b41-entry\b/],
+      ["docs/hosts/codex.md", /\b41 girdili\b/],
+      ["docs/en/hosts/codex.md", /\b41-entry\b/],
+    ];
+    for (const [rel, re] of current) {
+      expect(read(rel), `${rel}: 41 girdili manifest`).toMatch(re);
+      expect(read(rel), `${rel}: eski 36 girdili manifest kalmamalı`).not.toMatch(
+        /\b36[- ](?:girdili|girdi|kayıtlı|entry|files|dosya)\b/,
+      );
+    }
+    for (const rel of ["docs/hosts/zcode.md", "docs/hosts/antigravity.md", "docs/en/hosts/zcode.md", "docs/en/hosts/antigravity.md"]) {
+      expect(read(rel), `${rel}: eski 36 girdili manifest kalmamalı`).not.toMatch(
+        /\b36[- ](?:girdili|girdi|kayıtlı|entry|files|dosya|SHA-256 entries)\b/,
+      );
+    }
+    const manifestPath = path.join(docRoot, "packages", "mcp-server", "dist", "bundle-manifest.json");
+    if (existsSync(manifestPath)) {
+      let count: number | undefined;
+      try {
+        const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { files?: Record<string, string> };
+        count = Object.keys(manifest.files ?? {}).length;
+      } catch {
+        count = undefined; // yarım yazılmış manifest (koşut derleme): sayım atlanır
+      }
+      if (count !== undefined) expect(count).toBe(41);
+    }
+  });
+
+  it("benchmarks: ölçülen bellek zirveleri ve zamanlamanın %50 oynadığı, belleğin kararlı olduğu cümlesi (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/benchmarks.md")) {
+      for (const token of ["154", "175", "128", "507", "583", "116", "--liftoff-only", "VmHWM", "node:24"]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+      expect(text, `${rel}: %50 zamanlama oynaklığı`).toMatch(/(?:50 %|%50|50 percent|50%)/);
+    }
+  });
+
+  it("compatibility-matrix: Java/Kotlin/PHP için canlı host satırı eklenmedi (canlı dört-host koşusu NOT RUN)", () => {
+    for (const [rel, text] of pair("docs/compatibility-matrix.md")) {
+      expect(text, `${rel}: canlı host satırı Java/Kotlin/PHP iddia etmemeli`).not.toMatch(/\|[^\n]*\b(?:Java|Kotlin|PHP)\b[^\n]*\|[^\n]*\b(?:PASS|Verified|Doğrulandı)\b/);
+    }
+  });
+
+  it("ADR-015: karar, alternatifler ve artık riskler TR ve EN çiftinde var; yerel imza doğrulaması iddia edilmez", () => {
+    const tr = read("docs/adr/ADR-015-tree-sitter-wasm-languages.md");
+    const en = read("docs/en/adr/ADR-015-tree-sitter-wasm-languages.md");
+    for (const [rel, text] of [
+      ["TR", tr],
+      ["EN", en],
+    ] as const) {
+      for (const token of [
+        "web-tree-sitter",
+        "0.27.2",
+        "tree-sitter-java",
+        "0.23.5",
+        "tree-sitter-kotlin",
+        "1.1.0",
+        "tree-sitter-php",
+        "0.25.2",
+        "adapters/jvm-php",
+        "--permission",
+        "grammars.lock.json",
+        "4fdeac4c",
+        "7009d694",
+        "48127939",
+      ]) {
+        expect(text, `${rel}: ${token}`).toContain(token);
+      }
+    }
+    expect(tr).toContain("## Karar");
+    expect(tr).toContain("## Değerlendirilen Alternatifler");
+    expect(tr).toContain("## Artık Riskler");
+    expect(en).toContain("## Decision");
+    expect(en).toContain("## Alternatives Considered");
+    expect(en).toContain("## Residual Risks");
+    expect(tr).toMatch(/imzalar[^\n]*yerel(?:de)?[^\n]*doğrulanma/i);
+    expect(en).toMatch(/signatures[^\n]*not verified locally/i);
+    expect(en).toMatch(/seat belt/i);
+    expect(read("docs/en/README.md")).toContain("adr/ADR-015-tree-sitter-wasm-languages.md");
+    expect(read("docs/README.md")).toContain("adr/ADR-015-tree-sitter-wasm-languages.md");
+  });
+
+  it("README ve doküman merkezleri: dil listeleri Java, Kotlin ve PHP'yi içerir; '5 dil' ifadesi kalmaz", () => {
+    for (const rel of ["README.md", "docs/README.md", "docs/en/README.md", "packages/causoryn/README.md", "adapters/jvm-php/README.md"]) {
+      const text = read(rel);
+      for (const language of ["Java", "Kotlin", "PHP"]) {
+        expect(text, `${rel}: ${language}`).toContain(language);
+      }
+    }
+    for (const rel of ["README.md", "docs/README.md", "docs/en/README.md", "packages/causoryn/README.md"]) {
+      expect(read(rel), `${rel}: eski 5 dil başlığı`).not.toMatch(/5-Dil Analiz|5-Language Analyzers/);
+    }
+    for (const rel of ["integrations/zcode/causoryn/skills/map-system/SKILL.md"]) {
+      expect(read(rel), `${rel}: dil listesi`).toMatch(/Java[^\n]*Kotlin[^\n]*PHP/);
+    }
+  });
+
+  it("CHANGELOG [Unreleased]: Java/Kotlin/PHP girişi sınırları, determinizm notunu, ölçümleri ve NOT RUN kalemlerini içerir", () => {
+    const text = read("CHANGELOG.md");
+    const start = text.indexOf("## [Unreleased]");
+    const end = text.indexOf("## [0.5.3]");
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const unreleased = text.slice(start, end);
+    for (const token of [
+      "Java",
+      "Kotlin",
+      "PHP",
+      "web-tree-sitter",
+      "PARSE_TIME_EXCEEDED",
+      "REQUEST_DEADLINE_EXCEEDED",
+      "byte-identical",
+      "Route::resource",
+      "NOT RUN",
+      "Apple Silicon",
+      "507",
+    ]) {
+      expect(unreleased, `CHANGELOG [Unreleased]: ${token}`).toContain(token);
+    }
+  });
+
+  const lineStarting = (text: string, prefix: string | readonly string[], label: string): string => {
+    const prefixes = typeof prefix === "string" ? [prefix] : prefix;
+    const line = text.split("\n").find((candidate) => prefixes.some((one) => candidate.startsWith(one)));
+    expect(line, `${label}: satır bulunamadı: ${prefixes.join(" | ")}`).toBeDefined();
+    return line ?? "";
+  };
+
+  it("ADR-002: 19 paket / 20 manifest, web-tree-sitter bağımlılık listesinde, ağ taraması worker bundle'ının fetch( noktalarını açıkça söyler (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/adr/ADR-002-no-llm.md")) {
+      expect(text, `${rel}: web-tree-sitter`).toContain("`web-tree-sitter`");
+      expect(text, `${rel}: eski 18 paket sayımı kalmamalı`).not.toMatch(/\b18 npm workspace/);
+      expect(text, `${rel}: 19 paket / 20 manifest`).toMatch(/\b19 npm workspace[^\n]*\b20 `package\.json`/);
+      const scan = lineStarting(text, ["| Statik ağ taraması", "| Static network scan"], rel);
+      for (const token of ["mcp-server.mjs", "tree-sitter-worker.mjs", "fetch(", "web-tree-sitter", "tests/bundle-transport-absence.test.ts"]) {
+        expect(scan, `${rel}: ağ taraması satırı: ${token}`).toContain(token);
+      }
+    }
+  });
+
+  it("tool-contracts ve wiki-spec: UNSUPPORTED_LANGUAGE ve language filtresi Java, Kotlin ve PHP'yi sayar (TR + EN)", () => {
+    for (const rel of ["docs/tool-contracts.md", "docs/en/tool-contracts.md"]) {
+      const row = lineStarting(read(rel), "| `UNSUPPORTED_LANGUAGE`", rel);
+      for (const language of ["`csharp`", "`go`", "`java`", "`javascript`", "`kotlin`", "`php`", "`python`", "`rust`", "`typescript`"]) {
+        expect(row, `${rel}: ${language}`).toContain(language);
+      }
+    }
+    for (const rel of ["docs/wiki-spec.md", "docs/en/wiki-spec.md"]) {
+      const text = read(rel);
+      const line = text.split("\n").find((candidate) => candidate.includes("`javascript` is the language") || candidate.includes("`javascript`, TypeScript analyzer"));
+      expect(line, `${rel}: language filtresi satırı`).toBeDefined();
+      for (const language of ["`java`", "`kotlin`", "`php`"]) {
+        expect(line, `${rel}: ${language}`).toContain(language);
+      }
+    }
+  });
+
+  it("durum sayfaları: kapı 14 (Java, Kotlin, PHP) üç NOT RUN kalemini taşır; kapı 13 koşusunun worker'dan önce olduğu yazılır; kapı 6 sekiz dil der (TR + EN)", () => {
+    const cases = [
+      { rel: "docs/BACKLOG.md", gate14: "| 14 | **Java", gate13: "| 13 | **Yeni", gate6: "| 6 | **Sidecar", before: "öncedir", eight: "sekiz dilde", five: "beş dilde", cyc: "sekiz analyzer" },
+      { rel: "docs/en/BACKLOG.md", gate14: "| 14 | **Java", gate13: "| 13 | **Live", gate6: "| 6 | **`Test`", before: "predates", eight: "all eight languages", five: "all five languages", cyc: "all eight analyzers" },
+      { rel: "docs/implementation-status.md", gate14: "14. **Java", gate13: "13. **Yeni", gate6: "6. **Sidecar", before: "öncedir", eight: "sekiz dilde", five: "beş dilde", cyc: "" },
+      { rel: "docs/en/implementation-status.md", gate14: "14. **Java", gate13: "13. **Live", gate6: "6. **`Test`", before: "predates", eight: "all eight languages", five: "all five languages", cyc: "" },
+    ] as const;
+    for (const c of cases) {
+      const text = read(c.rel);
+      const g14 = lineStarting(text, c.gate14, c.rel);
+      for (const token of ["Java, Kotlin", "PHP", "NOT RUN", "Apple Silicon", "Linux", "macOS", "SHA-256"]) {
+        expect(g14, `${c.rel}: kapı 14: ${token}`).toContain(token);
+      }
+      expect(lineStarting(text, c.gate13, c.rel), `${c.rel}: kapı 13 worker'dan önce`).toContain(c.before);
+      const g6 = lineStarting(text, c.gate6, c.rel);
+      expect(g6, `${c.rel}: kapı 6`).toContain(c.eight);
+      expect(g6, `${c.rel}: kapı 6 eski sayım`).not.toContain(c.five);
+      if (c.cyc !== "") expect(text, `${c.rel}: cyclomatic`).toContain(c.cyc);
+    }
+    for (const rel of ["docs/implementation-status.md", "docs/en/implementation-status.md"]) {
+      const row = lineStarting(read(rel), "| **Java / Kotlin / PHP", rel);
+      expect(row, `${rel}: alt sistem satırı`).toContain("**Partial**");
+      expect(row, `${rel}: alt sistem satırı NOT RUN`).toContain("`NOT RUN`");
+    }
+    const changelog = read("CHANGELOG.md");
+    expect(changelog).toContain("the same 14 gates as this file");
+    expect(changelog).not.toContain("the same 13 gates as this file");
+  });
+
+  it("language-analyzers: sınırlar istek başınadır ve istek bir dilin tamamıdır; saat bağımlı üçüncü yol (host öldürmesi) adlandırılır; Java/Kotlin/PHP kısa devre ve L2 listelerinde (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      const response = lineStarting(text, ["| Yanıt |", "| Response |"], rel);
+      expect(response, `${rel}: yanıt satırı toplam kaynak`).toMatch(/1,5 MB|1\.5 MB/);
+      expect(response, `${rel}: yanıt satırı tek dosya anlatımı kalmamalı`).not.toMatch(/tek bir 2 MB|a single 2 MB/);
+      const note = lineStarting(text, ["**Sınırlar istek başınadır", "**The limits are per request"], rel);
+      const counts = rel.startsWith("docs/en/") ? ["5,000", "64,000,000"] : ["5.000", "64.000.000"];
+      for (const token of [...counts, "LIMIT_EXCEEDED", "`L0`"]) {
+        expect(note, `${rel}: istek başına notu: ${token}`).toContain(token);
+      }
+      const determinism = lineStarting(text, ["**Determinizm notu.", "**Determinism note."], rel);
+      expect(determinism, `${rel}: determinizm notu host öldürmesi`).toMatch(/öldürme|kill/);
+      expect(determinism, `${rel}: determinizm notu 'tek yol' kalmamalı`).not.toMatch(/tek yoldur|tek yol budur|the only way/);
+      const shortCircuit = lineStarting(text, ["| kısa devre işleçleri", "| short-circuit operators"], rel);
+      for (const language of ["Java", "Kotlin", "PHP"]) {
+        expect(shortCircuit, `${rel}: kısa devre: ${language}`).toContain(language);
+      }
+      const l2 = lineStarting(text, "- **`L2`", rel);
+      for (const language of ["Java", "Kotlin"]) {
+        expect(l2, `${rel}: L2 maddesi: ${language}`).toContain(language);
+      }
+    }
+  });
+
+  it("doctor: yerleşik dil uyarısı DEGRADED verir ama UNHEALTHY / NOT CONFIGURED önce gelir (TR + EN)", () => {
+    for (const rel of ["docs/cli-and-configuration.md", "docs/en/cli-and-configuration.md"]) {
+      const item = lineStarting(read(rel), "10. **", rel);
+      for (const token of ["DEGRADED", "UNHEALTHY", "NOT CONFIGURED"]) {
+        expect(item, `${rel}: ${token}`).toContain(token);
+      }
+    }
+  });
+
+  it("map-system skili: iki kopya aynıdır ve sekiz dilin sembol düğümlerinin bildirim aralığı taşıdığını söyler", () => {
+    const canonical = read("skills/map-system/SKILL.md");
+    expect(read("integrations/zcode/causoryn/skills/map-system/SKILL.md")).toBe(canonical);
+    const flat = canonical.replace(/\s+/g, " ");
+    expect(flat).toContain("Symbol nodes in all eight languages");
+    expect(flat).toMatch(/`File`, `UnknownExternal` and most `Endpoint` nodes only anchor the file/);
+    expect(flat, "C#, Python, Go ve Rust düğümleri artık yalnızca dosyaya çapalanmış sayılmaz").not.toMatch(/C#, Python, Go, and Rust node locations only anchor/);
+  });
+
+  it("language-analyzers: PHP çıplak çağrısı, Kotlin lambdası ve yapıcıların miras alınmaması dürüst kurallarla yazılıdır (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/language-analyzers.md")) {
+      const en = rel.startsWith("docs/en/");
+      const php = lineStarting(text, en ? "- **PHP:** a bare `f()`" : "- **PHP:** çıplak `f()`", rel);
+      expect(php, `${rel}: PHP çıplak çağrı yalnızca işlev`).toContain(en ? "function call only" : "yalnızca bir işlev çağrısıdır");
+      expect(php, `${rel}: PHP çıplak çağrı metoda gitmez`).toContain(en ? "never reaches a method" : "metoduna asla gitmez");
+      expect(php, `${rel}: parent::__construct()`).toContain("`parent::__construct()`");
+      const lambda = lineStarting(text, en ? "- **Lambdas:**" : "- **Lambdalar:**", rel);
+      for (const token of ["Kotlin", "`heuristic`", "Java", "`verified`"]) {
+        expect(lambda, `${rel}: lambda maddesi: ${token}`).toContain(token);
+      }
+      const constructors = lineStarting(text, en ? "- **Java and Kotlin constructors are not inherited.**" : "- **Java ve Kotlin yapıcıları miras alınmaz.**", rel);
+      for (const token of ["`verified`", "`heuristic`", en ? "implicit constructor" : "örtük yapıcı"]) {
+        expect(constructors, `${rel}: yapıcı maddesi: ${token}`).toContain(token);
+      }
+      const anonymous = lineStarting(text, en ? "- **Java anonymous class and enum-constant bodies" : "- **Java anonim sınıf ve enum sabiti gövdesi", rel);
+      for (const token of ["`this.m()`", "`super.m()`", "`unresolved`", "`heuristic`"]) {
+        expect(anonymous, `${rel}: anonim gövde maddesi: ${token}`).toContain(token);
+      }
+    }
+    const changelog = read("CHANGELOG.md");
+    for (const token of [
+      "a bare `f()` is a function call only",
+      "Java and Kotlin constructors are not inherited",
+      "an unqualified call is at most `heuristic` whatever it reaches",
+      "Java lambda bodies stay `verified`",
+    ]) {
+      expect(changelog, `CHANGELOG: ${token}`).toContain(token);
+    }
+  });
+
+  it("tool-contracts: rota kayıtları Java, Kotlin ve PHP'yi sayar; Ktor ve closure rotaları ROUTES_TO vermez (TR + EN)", () => {
+    for (const [rel, text] of pair("docs/tool-contracts.md")) {
+      const line = lineStarting(text, ["**Route kayıtları kontrat çapası olarak.**", "**Route registrations as contract anchors.**"], rel);
+      expect(line, `${rel}: sağlayıcı listesi`).toMatch(/TypeScript\/JavaScript, Java, Kotlin (?:ve|and) PHP/);
+      for (const token of ["Spring", "JAX-RS", "Laravel", "Symfony", "Ktor", "ROUTES_TO"]) {
+        expect(line, `${rel}: ${token}`).toContain(token);
+      }
+    }
+  });
+
+  it("language-analyzers ve README: dosya kuralları ve yanıt sınırı kesmesi koddaki gibi anlatılır (TR + EN)", () => {
+    const en = readFileSync(path.join(docRoot, "docs/en/language-analyzers.md"), "utf8");
+    const tr = readFileSync(path.join(docRoot, "docs/language-analyzers.md"), "utf8");
+    const readme = readFileSync(path.join(docRoot, "adapters/jvm-php/README.md"), "utf8");
+    const changelog = readFileSync(DOC_PATHS.changelog, "utf8");
+    expect(en).not.toContain("keeps all declarations");
+    expect(tr).not.toContain("tüm bildirimleri korur");
+    expect(en).toContain("does not keep every declaration");
+    expect(tr).toContain("her bildirimi korumaz");
+    expect(en).toContain("withheld by the host");
+    expect(tr).toContain("host göndermez");
+    for (const text of [en, tr, readme, changelog]) {
+      expect(text, "backslash is normalized by the host and cannot be a reason").not.toMatch(/or a backslash|ters eğik çizgi/);
+    }
+    expect(en).toContain("at most 20 path lines plus one line");
+    expect(readme).toContain("at most 20 path lines plus one line");
+  });
+
+  it("CHANGELOG, ADR-002, tool-contracts: türetme belirteci, fast-check ve Kotlin JAX-RS iddiaları doğru (TR + EN)", () => {
+    const changelog = readFileSync(DOC_PATHS.changelog, "utf8");
+    expect(changelog).not.toContain("bit for bit");
+    expect(changelog).toContain("every index is rebuilt once");
+    for (const rel of ["docs/adr/ADR-002-no-llm.md", "docs/en/adr/ADR-002-no-llm.md"]) {
+      expect(readFileSync(path.join(docRoot, rel), "utf8"), rel).toContain("`fast-check`");
+    }
+    expect(readFileSync(path.join(docRoot, "docs/en/tool-contracts.md"), "utf8")).toContain("JAX-RS routes (Java and Kotlin)");
+    expect(readFileSync(path.join(docRoot, "docs/tool-contracts.md"), "utf8")).toContain("JAX-RS rotaları (Java ve Kotlin)");
+    for (const rel of ["docs/benchmarks.md", "docs/en/benchmarks.md"]) {
+      expect(readFileSync(path.join(docRoot, rel), "utf8"), rel).not.toMatch(/at the release gate|sürüm kapısında paketlenmiş/);
+    }
+  });
+
+  it("language-analyzers ve CHANGELOG: lambda/anonim kuralı, Kotlin kurucu sırası ve eksik istek kuralı koddaki gibidir (TR + EN)", () => {
+    const en = readFileSync(path.join(docRoot, "docs/en/language-analyzers.md"), "utf8");
+    const tr = readFileSync(path.join(docRoot, "docs/language-analyzers.md"), "utf8");
+    const changelog = readFileSync(DOC_PATHS.changelog, "utf8");
+    for (const text of [en, tr, changelog]) {
+      expect(text).not.toContain("any member match inside a Kotlin lambda");
+      expect(text).not.toContain("Kotlin lambdası içindeki her üye eşleşmesi");
+      expect(text).toContain("FILES_NOT_SENT");
+      expect(text).toContain("the request is incomplete; a closer declaration may be in a file that was not analyzed");
+      expect(text).toContain("incomplete");
+    }
+    expect(en).toContain("an unqualified call is at most `heuristic` whatever it reaches");
+    expect(tr).toContain("niteliksiz bir çağrı, nereye giderse gitsin");
+    expect(en).toContain("A Kotlin `this.f()` or `super.f()` that matches an enclosing member in a lambda is `heuristic`");
+    expect(tr).toContain("kapsayan bir üyeyle eşleşen Kotlin `this.f()` ya da `super.f()` `heuristic` olur");
+    expect(en).toContain("whichever class is declared first");
+    expect(tr).toContain("hangi sınıf önce bildirilirse bildirilsin");
+    expect(en).toContain("A type nested in another type or declared inside a function body is not visible at the class and never stands in for a top-level type of that name");
+    expect(tr).toContain("Başka bir türün içine yerleştirilmiş ya da bir fonksiyon gövdesinde bildirilen tür sınıfın göreceği bir tür değildir ve aynı adlı üst düzey türün yerini asla almaz");
+    expect(en).not.toContain("is not prescanned and counts as a candidate");
+    expect(tr).not.toContain("ön taramaya girmez ve aday sayılır");
+    // The spec walk has a bound: a supertype graph over 512 types of the file is a candidate, as the builder rule says.
+    expect(en).toContain("when the supertype graph the class reaches holds more than 512 types of the file (the class itself counted; the answer does not depend on which class is decided first)");
+    expect(tr).toContain("sınıfın ulaştığı üst tür grafiği dosyanın 512'den fazla türünü içeriyorsa (sınıfın kendisi sayılır; cevap hangi sınıfın önce karara bağlandığına bağlı değildir)");
+    expect(changelog).toContain("a supertype graph that reaches more than 512 types of the file (the class included; the answer does not depend on which class is decided first)");
+    // Kotlin: a call without a receiver reaches the companion object; `parent::foo()` skips the calling class and its traits.
+    expect(en).toContain("A call without a receiver also reaches the companion object of the class and its supertypes, then the companion objects of its superclasses in inheritance order (each with its supertypes), after the class's own members and before outer types and top-level functions; `this.f()` does not reach the companion.");
+    expect(tr).toContain("ardından üst sınıflarının companion nesnelerine (kalıtım sırasıyla, her biri kendi üst türleriyle) de ulaşır; `this.f()` companion'a ulaşmaz.");
+    expect(changelog).toContain("then the companion objects of its superclasses in inheritance order, after the class's own members and before outer classes and top-level functions; `this.f()` does not reach the companion.");
+    expect(en).toContain("`parent::foo()` skips the calling class and its traits");
+    expect(tr).toContain("`parent::foo()` çağıran sınıfı ve onun trait'lerini atlar");
+    // The doctor takes each file's kind from one listing and never opens a link; its one residual is named where its tree-sitter check is documented.
+    const doctorEn = readFileSync(path.join(docRoot, "docs/en/cli-and-configuration.md"), "utf8");
+    const doctorTr = readFileSync(path.join(docRoot, "docs/cli-and-configuration.md"), "utf8");
+    const residualEn = "On Windows, a swap of the file for a link between the directory listing and the open can open the link target once. The identity check made after the open (device and file ID, not a link) rejects the file before any read.";
+    const residualTr = "Windows'ta, dizin listelemesi ile açma arasında bir dosyanın bağlantıyla değiştirilmesi, bağlantının hedefinin bir kez açılmasına yol açabilir. Açılıştan sonra yapılan kimlik denetimi (aygıt ve dosya kimliği, bağlantı olmaması) dosyayı herhangi bir okuma yapılmadan reddeder.";
+    expect(doctorEn).toContain(residualEn);
+    expect(doctorTr).toContain(residualTr);
+    expect(doctorEn).toContain("comes from one listing of `dist/tree-sitter`");
+    expect(doctorTr).toContain("`dist/tree-sitter` dizininin tek bir listelenmesinden gelir");
+    expect(changelog).toContain(residualEn);
+    expect(changelog).toContain("comes from one listing of `dist/tree-sitter`");
+    for (const text of [doctorEn, doctorTr, changelog]) {
+      expect(text).not.toContain("between the examination and the open");
+      expect(text).not.toContain("reported as changed before any open");
+      expect(text).not.toContain("inceleme ile açma arasındaki");
+    }
+    // A call is verified only when its target is proven by uniqueness; the language order only chooses the target.
+    const protocol = readFileSync(path.join(docRoot, "native/tree-sitter-worker/PROTOCOL.md"), "utf8");
+    const uniquenessEn = "A call is `verified` only when its target is proven by uniqueness.";
+    for (const text of [en, changelog, protocol]) expect(text).toContain(uniquenessEn);
+    expect(tr).toContain("Bir çağrı yalnızca hedefi tekillikle kanıtlanabiliyorsa `verified` olur.");
+    for (const text of [en, changelog, protocol]) {
+      expect(text).toContain("is `verified` only when it is the only candidate of that name in the whole search, every supertype graph of the search is closed (no supertype outside the request, no cut by a hop or scan cap, no unproven binding in an incomplete request), and, in PHP, no trait `use` has an `insteadof`/`as` adaptation.");
+      expect(text).toContain("`several declarations of this name are visible; overriding is not modelled`");
+      expect(text).toContain("`a trait adaptation (insteadof/as) applies`");
+      expect(text).toContain("The worker models access");
+      expect(text).toContain("overriding, sub-interface defaults, abstract against concrete declarations or trait conflict resolution");
+      expect(text).toContain("In PHP, methods and functions are matched by name at any arity (there is no overloading) and without regard to ASCII case; constructors keep the argument-count check for the existing mismatch downgrade.");
+    }
+    expect(tr).toContain("ancak şu üç koşul birlikte sağlanırsa `verified` olur: o isimde tüm aramadaki tek aday olması, aramadaki her üst tip grafiğinin kapalı olması (istek dışında üst tip yok, hop veya tarama sınırıyla kesilmemiş, eksik istekte kanıtlanmamış bağ yok) ve PHP'de hiçbir trait `use` ifadesinde `insteadof`/`as` uyarlaması bulunmaması.");
+    expect(tr).toContain("Worker erişimi modeller: çağıranın ulaşamadığı ya da alıcı türün üye olarak taşımadığı bir bildirim aday değildir ve aramayı durdurmaz. Override'ı, alt arayüz varsayılanlarını, soyut ile somut bildirimin ayrımını ve trait çakışma çözümünü modellemez");
+    expect(tr).toContain("PHP'de metot ve fonksiyonlar aşırı yükleme olmadığı için her argüman sayısında ve ASCII büyük/küçük harf ayrımı yapılmadan ada göre eşleşir; kurucular mevcut uyuşmazlık düşürmesi için argüman sayısı denetimini korur.");
+    // The precision cost is stated: inherited calls of a class with a supertype outside the request are heuristic, its own members stay verified.
+    expect(en).toContain("gets `heuristic` for every inherited call, but its own members stay `verified`. Example: with `Order implements Comparable`, the call `Order.label -> Entity.describe` is `heuristic`.");
+    expect(tr).toContain("miras alınan her çağrı `heuristic` olur, ama sınıfın kendi üyeleri `verified` kalır. Örnek: `Order implements Comparable` ise `Order.label -> Entity.describe` çağrısı `heuristic` olur.");
+    expect(changelog).toContain("gets `heuristic` for every inherited call, but its own members stay `verified`; with `Order implements Comparable`, the call `Order.label -> Entity.describe` is `heuristic`.");
+    // The retired lookup-order claims are gone.
+    for (const text of [en, changelog, protocol]) {
+      expect(text).not.toContain("only above the declaring type does not cap");
+      expect(text).not.toContain("lies between the calling type");
+      expect(text).not.toContain("or at the same distance");
+      expect(text).not.toContain("a class method beats a default method");
+      expect(text).not.toContain("a trait beats the parent class");
+    }
+    expect(tr).not.toContain("yalnızca bildiren türün üstünde kalan bir kütüphane üst türü sınırlamaz");
+    expect(tr).not.toContain("aynı uzaklıkta ve kazanabiliyorsa");
+    // An unknown supertype caps a call in every mode, and the incomplete request covers the files the worker did not finish.
+    const openChain = "a supertype outside the request, or one bound through a wildcard import in an incomplete request, may declare the name nearer";
+    for (const text of [en, tr, changelog]) expect(text).toContain(openChain);
+    expect(en).toContain("**Open supertype chains:**");
+    expect(tr).toContain("**Açık üst tür zincirleri:**");
+    expect(en).toContain("or when the worker itself ended a file it had received without its whole outline");
+    expect(tr).toContain("ya da worker aldığı bir dosyayı tam anahat (outline) üretmeden bıraktıysa");
+    // FILES_NOT_SENT belongs to withheld files, FILE_SKIPPED to files skipped after a restart; a withheld file turns every async incremental run into a full run.
+    expect(changelog).not.toContain("or the worker skipped files after a restart, every resolution");
+    for (const text of [en, tr, changelog]) expect(text).toContain("FILE_SKIPPED");
+    expect(en).toContain("a file skipped after a restart gets a per-file `FILE_SKIPPED` diagnostic");
+    expect(tr).toContain("Yeniden başlatmadan sonra atlanan dosya ise dosya başına bir `FILE_SKIPPED` tanılaması alır");
+    expect(changelog).toContain("a file skipped after a restart gets a per-file `FILE_SKIPPED` diagnostic");
+    expect(en).toContain("every asynchronous incremental run falls back to a full run of the whole workspace");
+    expect(tr).toContain("her asenkron artımlı koşu çalışma alanının tamamı için tam koşuya düşer");
+    expect(changelog).toContain("every asynchronous incremental run falls back to a full run of the whole workspace");
+    expect(en).toContain("renaming the file ends it");
+    expect(tr).toContain("dosyayı yeniden adlandırmak bunu bitirir");
+    expect(en).not.toContain("or lies outside the file");
+    expect(tr).not.toContain("dosya dışında bulunan bir sınıfta test okunur");
+    expect(en).toContain("the PHP global-function fallback, wildcard functions and types");
+    expect(tr).toContain("PHP global fonksiyon yedeği");
+    for (const text of [en, tr, changelog]) expect(text).not.toMatch(/68 ?%/);
+  });
+
+  it("fixture'lar: Java, Kotlin ve PHP örnek uygulamaları README ile birlikte repoda", () => {
+    for (const dir of ["fixture-java-app", "fixture-kotlin-app", "fixture-php-app"]) {
+      expect(existsSync(path.join(docRoot, "examples", dir, "README.md")), dir).toBe(true);
+    }
   });
 });

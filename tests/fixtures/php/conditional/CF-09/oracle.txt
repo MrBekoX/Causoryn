@@ -1,0 +1,6 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+
+Fatal error: Cannot declare class Both_Lib, because the name is already in use in request/lib.php on line 2
+$ php oracle/run-alone.php
+request copy

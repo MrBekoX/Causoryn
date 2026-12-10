@@ -1,0 +1,12 @@
+{
+  "rule": "With the default test suite settings only files whose name ends in Test.php are loaded: a test class in CalcTests.php is not run.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); phpunit/phpunit src/TextUI/Configuration (default directory suffix \"Test.php\"); verified with the oracle; sebastianbergmann/phpunit-documentation-english 12.5 src/organizing-tests.rst / configuration.rst \"directory suffix\"",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "outside",
+  "tests": []
+}

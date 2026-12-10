@@ -1,0 +1,5 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+<input value="v1: x ">
+$ php oracle/run-alone.php
+<input value="v2:x">

@@ -1,0 +1,9 @@
+{
+  "rule": "The default of an alias attribute that the use site does not write overrides the value of the meta-annotation: path = {} replaces the meta path \"/default\", so the route is the class path alone.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping, AnnotationTypeMappings, AnnotationsScanner); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a -> p.A.x"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "rule": "A static call and a new into a class that follows an if (class_exists('X', false)) { return; } guard are capped: the class of another plugin, loaded first, wins.",
+  "source": "PHP manual, `return` and `include` (a `return` in an included file ends that file and the includer goes on); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class whose name is already in use, or that implements an interface, uses a trait, is an enum or extends a class that is not yet declared, is declared by a DECLARE_CLASS opcode at its place in the file, so a taken return skips it)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "calls": [
+    "Page.label -> Slugger heuristic",
+    "Post.permalink -> Slugger.slug heuristic"
+  ]
+}

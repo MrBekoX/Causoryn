@@ -1,0 +1,12 @@
+{
+  "rule": "Without an import, Route::get in a routes file of the global namespace is the framework alias `Route` (AliasLoader, Facade::defaultAliases()).",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Support/Facades/Facade.php::defaultAliases() (Route => Facades\\Route); laravel/framework v13.45.0 src/Illuminate/Foundation/Bootstrap/RegisterFacades.php",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: call on a value of a bounded type parameter.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Type parameters",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": []
+}

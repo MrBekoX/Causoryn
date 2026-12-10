@@ -1,0 +1,18 @@
+{
+  "rule": "A public method of a TestCase subclass whose name starts with \"test\" is a test (also test_snake_case and the bare name \"test\").",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); src/Util/Test.php::isTestMethod() (public, name starts with \"test\", else Metadata isTest); sebastianbergmann/phpunit-documentation-english 12.5 src/writing-tests-for-phpunit.rst \"Writing Tests for PHPUnit\": \"The tests are public methods that are named test*\"",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\CalcTest :: testAdd",
+    "Tests\\Unit\\CalcTest :: test_it_adds_numbers",
+    "Tests\\Unit\\CalcTest :: test",
+    "Tests\\Unit\\CalcTest :: testing",
+    "Tests\\Unit\\CalcTest :: testsPlural"
+  ]
+}

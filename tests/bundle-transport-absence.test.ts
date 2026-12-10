@@ -16,6 +16,8 @@
  * instead of passing with an empty module list. A last case bundles the SDK's HTTP
  * transports with the installed esbuild and checks that the same reading flags them.
  *
+ * The tree-sitter worker bundles (tree-sitter-worker.mjs) are covered by the second group below.
+ *
  * The bundles are build outputs (dist/ is not committed). A bundle that is not built is
  * skipped; run `npm run build`, `npm run build:bundle --workspace packages/mcp-server`
  * and `npm run build:package --workspace packages/causoryn` to cover all of them.
@@ -162,5 +164,85 @@ describe("shipped MCP bundles contain no HTTP transport (hono, @hono/node-server
       ).toBe(true);
     }
     expect(findings.httpImports.length).toBeGreaterThan(0);
+  });
+});
+
+/*
+ * The tree-sitter worker bundle (Java, Kotlin and PHP analysis) parses untrusted source, so it gets
+ * the stricter reading: no networking or process-spawning module may be imported, and no call to
+ * `fetch` may exist outside the web-tree-sitter runtime, whose browser-only loader branches contain
+ * three of them. Those branches never run: the worker hands the runtime and every grammar over as
+ * bytes (tests/tree-sitter-worker-protocol.test.ts replaces `fetch` with a tripwire while parsing).
+ * The count is pinned, so a runtime upgrade that adds a call site has to be reviewed.
+ */
+
+/** Node modules the worker must never import (also under their `node:` names). */
+const WORKER_BANNED_IMPORT =
+  /(?:\bfrom\s*|\bimport\s*\(\s*|require\s*\(\s*)["'](?:node:)?(?:http|https|http2|net|tls|dgram|dns|dns\/promises|child_process|worker_threads|cluster)["']/;
+
+const WEB_TREE_SITTER_MODULE = "node_modules/web-tree-sitter/web-tree-sitter.js";
+const WORKER_ENTRY_MODULE = "adapters/jvm-php/src/worker/main.ts";
+/** `fetch(` call sites inside web-tree-sitter 0.27.2 (all in loader branches that need a browser). */
+const WEB_TREE_SITTER_FETCH_SITES = 3;
+
+const WORKER_BUNDLES: readonly ShippedBundle[] = [
+  { relPath: "packages/mcp-server/dist/tree-sitter-worker.mjs", sentinel: WORKER_ENTRY_MODULE },
+  { relPath: "packages/causoryn/dist/tree-sitter-worker.mjs", sentinel: WORKER_ENTRY_MODULE },
+  { relPath: "integrations/antigravity/causoryn/scripts/tree-sitter-worker.mjs", sentinel: WORKER_ENTRY_MODULE },
+];
+
+interface WorkerNetworkFindings {
+  readonly bannedImports: string[];
+  /** The module (esbuild comment path) of every `fetch(` call, one entry per call. */
+  readonly fetchModules: string[];
+}
+
+function findWorkerNetworkAccess(bundleText: string): WorkerNetworkFindings {
+  const bannedImports: string[] = [];
+  const fetchModules: string[] = [];
+  let currentModule = "";
+  for (const line of bundleText.split(/\r?\n/)) {
+    const moduleMatch = MODULE_PATH_COMMENT.exec(line);
+    if (moduleMatch?.[1] !== undefined) currentModule = moduleMatch[1];
+    if (WORKER_BANNED_IMPORT.test(line)) bannedImports.push(line.trim());
+    if (/\bfetch\s*\(/.test(line)) fetchModules.push(currentModule);
+  }
+  return { bannedImports, fetchModules };
+}
+
+describe("shipped tree-sitter worker bundles import no network or process module and call fetch only inside the runtime", () => {
+  for (const bundle of WORKER_BUNDLES) {
+    const absPath = path.join(REPO_ROOT, ...bundle.relPath.split("/"));
+    const built = existsSync(absPath);
+    it.skipIf(!built)(
+      `${bundle.relPath}${built ? "" : " (skipped: not built, see the file header for the build commands)"}`,
+      () => {
+        const text = readSettled(absPath);
+        const modules = bundledModulePaths(text);
+        expect(modules, `${bundle.relPath} must list ${bundle.sentinel} (was it minified?)`).toContain(bundle.sentinel);
+        expect(modules, "the runtime must be bundled in, not imported").toContain(WEB_TREE_SITTER_MODULE);
+        const findings = findWorkerNetworkAccess(text);
+        expect(findings.bannedImports).toEqual([]);
+        expect(findings.fetchModules.filter((module) => module !== WEB_TREE_SITTER_MODULE)).toEqual([]);
+        expect(findings.fetchModules).toHaveLength(WEB_TREE_SITTER_FETCH_SITES);
+        expect(findHttpTransport(text)).toEqual({ forbiddenModules: [], httpImports: [] });
+      },
+    );
+  }
+
+  it("flags a networking import and a fetch call in the worker's own code (detector check)", () => {
+    const synthetic = [
+      `// ${WORKER_ENTRY_MODULE}`,
+      'import https from "node:https";',
+      'import { spawn } from "child_process";',
+      'const dynamic = await import("node:net");',
+      "const reply = await fetch(address);",
+      `// ${WEB_TREE_SITTER_MODULE}`,
+      "const loader = fetch(binaryFile);",
+      "",
+    ].join("\n");
+    const findings = findWorkerNetworkAccess(synthetic);
+    expect(findings.bannedImports).toHaveLength(3);
+    expect(findings.fetchModules).toEqual([WORKER_ENTRY_MODULE, WEB_TREE_SITTER_MODULE]);
   });
 });

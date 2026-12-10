@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: compact one-line interface with an abstract function (valid Kotlin).",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "outside",
+  "calls": []
+}

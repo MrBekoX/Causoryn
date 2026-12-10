@@ -1,0 +1,12 @@
+{
+  "rule": "Route::prefix(\"a\")->group(...) with a registrar prefix and a prefix() on the route inside: group prefix first, route prefix is put in front (route->prefix is applied last).",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Route.php::prefix(); RouteGroup.php::formatPrefix()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /b/a/x -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

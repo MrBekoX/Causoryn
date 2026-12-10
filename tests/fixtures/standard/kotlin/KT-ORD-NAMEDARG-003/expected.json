@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: vararg function.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call with named and default parameters",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Function:p.total"
+  ]
+}

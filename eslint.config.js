@@ -78,6 +78,25 @@ function ring1PureCoreImportRule({ allowWorkspaceRoot }) {
   ];
 }
 
+const TREE_SITTER_WORKER_BUILTIN_MESSAGE =
+  "The tree-sitter worker must not use networking, process-spawning or worker-thread built-ins.";
+
+/** Networking and process-spawning built-ins, by bare and by `node:` name. */
+const TREE_SITTER_WORKER_BANNED_BUILTINS = [
+  "net",
+  "http",
+  "https",
+  "http2",
+  "dns",
+  "dns/promises",
+  "tls",
+  "dgram",
+  "child_process",
+  "worker_threads",
+  "cluster",
+  "inspector",
+].flatMap((name) => [name, `node:${name}`]);
+
 const DEEP_IMPORT_PATTERNS = [
   {
     group: [
@@ -329,6 +348,50 @@ export default tseslint.config(
             "causoryn",
           ],
           patterns: DEEP_IMPORT_PATTERNS,
+        },
+      ],
+    },
+  },
+  // The tree-sitter worker parses untrusted source: it talks to the host through a JSON protocol only,
+  // so it may not import any workspace package, networking or process-spawning built-in, or load
+  // modules dynamically (a later block replaces the adapter rule above for these files, so the
+  // adapter bans are repeated).
+  {
+    files: ["adapters/jvm-php/src/worker/**/*.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            ...TREE_SITTER_WORKER_BANNED_BUILTINS.map((name) => ({
+              name,
+              message: TREE_SITTER_WORKER_BUILTIN_MESSAGE,
+            })),
+            "causoryn",
+          ],
+          patterns: [
+            ...DEEP_IMPORT_PATTERNS,
+            {
+              group: ["@causoryn/*"],
+              message:
+                "The tree-sitter worker must not import @causoryn/* packages; the host and the worker share a JSON protocol only.",
+            },
+            {
+              group: TREE_SITTER_WORKER_BANNED_BUILTINS.map((name) => `${name}/*`),
+              message: TREE_SITTER_WORKER_BUILTIN_MESSAGE,
+            },
+          ],
+        },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "ImportExpression",
+          message: "The tree-sitter worker must import statically so the import rules apply.",
+        },
+        {
+          selector: "CallExpression[callee.type='Identifier'][callee.name='require']",
+          message: "The tree-sitter worker must import statically so the import rules apply.",
         },
       ],
     },

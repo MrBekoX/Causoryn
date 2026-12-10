@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: import alias of a function.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Packages and imports",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Function:q.helper"
+  ]
+}

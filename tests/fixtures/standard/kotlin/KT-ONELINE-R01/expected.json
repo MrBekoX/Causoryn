@@ -1,0 +1,10 @@
+{
+  "rule": "A one-line annotation class followed by a class with a one-line body is read by tree-sitter-kotlin as one expression (infix calls ending in a lambda) without an error node, which hides the class; the file is damaged, so a call into a name it may declare is not verified.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call without an explicit receiver (the declarations of the same package come before the star imports)",
+  "oracle": "kotlinc 2.5.0 and 1.9.25, javap: both bind p.Clock",
+  "model": "outside",
+  "calls": [
+    "Function:p.stamp -> Class:p.Clock",
+    "Function:p.stamp -> Method:p.Clock.now"
+  ]
+}

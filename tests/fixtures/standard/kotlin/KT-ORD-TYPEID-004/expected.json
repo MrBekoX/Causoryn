@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: top-level function and member of the same name with different parameter types.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Choosing the most specific candidate",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "outside",
+  "calls": []
+}

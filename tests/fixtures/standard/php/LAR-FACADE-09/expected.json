@@ -1,0 +1,12 @@
+{
+  "rule": "The root alias written with a leading backslash (\\Route::get) is the framework alias of the facade.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Support/Facades/Facade.php::defaultAliases(); PHP name resolution (fully qualified global name)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

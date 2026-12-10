@@ -610,10 +610,10 @@ describe("IndexService.runIndex — senkron koşum C# derin analiz yürütmez (B
 /* get_capabilities yüzeyi: INDEXED_ADAPTERS metadata'sı                */
 /* ------------------------------------------------------------------ */
 
-describe("buildIndexedAdapters — beş adapter kaydı (get_capabilities yüzeyi)", () => {
+describe("buildIndexedAdapters — sekiz adapter kaydı (get_capabilities yüzeyi)", () => {
   it("csharp-roslyn kaydı gerçek yeteneklerle + TS kaydı değişmedi", () => {
     const indexedAdapters = buildIndexedAdapters(TEST_INDEXING_ADAPTERS);
-    expect(indexedAdapters).toHaveLength(5);
+    expect(indexedAdapters).toHaveLength(8);
     const ts = indexedAdapters.find((a) => a.language === "typescript");
     expect(ts).toBeDefined();
     expect(ts?.analyzerId).toBe("ts-adapter");
@@ -821,12 +821,11 @@ describe("runIndexAsync — boş workspace dürüstlüğü (denetim bulgusu B1)"
       const run = await service.runIndexAsync(root);
       expect(run.published).toBe(true);
       expect(run.snapshot.meta.state).toBe("partial");
-      // Uyarı metni beş dil kapsamını taşır (M2 denetim bulgusu: kapsam
-      // beş dile genişledi ama kullanıcıya yönelik erken-çıkış metni
-      // yalnızca TypeScript/TSX/C# sayıyordu — geride kalmıştı).
+      // Uyarı metni sekiz dil kapsamını taşır (M2 denetim bulgusu: kapsam
+      // genişleyince kullanıcıya yönelik erken-çıkış metni geride kalmıştı).
       expect(
         run.warnings.some((w) =>
-          w.includes("contains no analyzable TypeScript/TSX/C#/Python/Go/Rust sources"),
+          w.includes("contains no analyzable TypeScript/TSX/C#/Python/Go/Rust/Java/Kotlin/PHP sources"),
         ),
       ).toBe(true);
       expect(run.warnings.some((w) => w.includes("README.md"))).toBe(true);

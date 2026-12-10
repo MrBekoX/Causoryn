@@ -1,0 +1,10 @@
+{
+  "rule": "A class-level @Test makes every public method of the class a test, without a method-level annotation.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, IAnnotationFinder), org/testng/internal/MethodHelper",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.ClassLevelTest :: a",
+    "p.ClassLevelTest :: b"
+  ]
+}

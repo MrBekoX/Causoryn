@@ -4,7 +4,7 @@
  *
  * Pipeline: dosya envanteri (WorkspaceAccessPolicy ile) → enjekte edilen
  * `IndexingAdaptersPort` dil adapter'ları (TypeScript senkron, C#/Python/Go/Rust
- * sidecar worker'lar async) → graph inşası (domain deterministik ID'leri) →
+ * sidecar ve Java/Kotlin/PHP tree-sitter worker'lar async) → graph inşası (domain deterministik ID'leri) →
  * atomik snapshot publish (TŞ v2.1 §9, §25/4-5).
  *
  * Bağımlılık sınırları (ADR-014): bu paket yalnızca `@causoryn/domain`
@@ -41,6 +41,12 @@ export type {
   AnalyzerFingerprintInput,
   GoFingerprintContext,
   GoIndexSettings,
+  JavaFingerprintContext,
+  JavaIndexSettings,
+  KotlinFingerprintContext,
+  KotlinIndexSettings,
+  PhpFingerprintContext,
+  PhpIndexSettings,
   PythonFingerprintContext,
   PythonIndexSettings,
   RoslynAdapterSettings,
@@ -49,6 +55,7 @@ export type {
   RoslynRefPackEntry,
   RustFingerprintContext,
   RustIndexSettings,
+  TreeSitterIndexSettings,
   WorkerRunStatus,
 } from "./fingerprint.js";
 export {
@@ -86,6 +93,12 @@ export type {
   PythonIndexOptions,
   RustIndexOptions,
 } from "./index-service.js";
+export type {
+  JavaIndexOptions,
+  KotlinIndexOptions,
+  PhpIndexOptions,
+  TreeSitterIndexOptions,
+} from "./index-service-types.js";
 export {
   buildInputNotesOf,
   isBuildInputPath,
@@ -96,7 +109,13 @@ export {
   selectCSharpBuildInputPaths,
 } from "./build-inputs.js";
 export type { BuildInputFile } from "./build-inputs.js";
-export { isCSharpSourcePath, isTypeScriptSourcePath } from "./inventory-planner.js";
+export {
+  isCSharpSourcePath,
+  isJavaSourcePath,
+  isKotlinSourcePath,
+  isPhpSourcePath,
+  isTypeScriptSourcePath,
+} from "./inventory-planner.js";
 export {
   runIndexWorkerTask,
   runInventoryAnalysisTask,
@@ -151,15 +170,15 @@ export type {
 } from "./watcher.js";
 
 /**
- * Derives the five registered language adapter descriptors (`get_capabilities`
- * surface contract) from an injected `IndexingAdaptersPort` (or its five
+ * Derives the eight registered language adapter descriptors (`get_capabilities`
+ * surface contract) from an injected `IndexingAdaptersPort` (or its eight
  * adapter ports during composition-root construction) without importing any
  * concrete language adapter package inside `@causoryn/indexing`.
  */
 export function buildIndexedAdapters(
   adapters: Pick<
     IndexingAdaptersPort,
-    "typescript" | "csharp" | "python" | "go" | "rust"
+    "typescript" | "csharp" | "python" | "go" | "rust" | "java" | "kotlin" | "php"
   >,
 ): readonly IndexedAdapterInfo[] {
   const frameworkLinkersLabel =
@@ -222,6 +241,39 @@ export function buildIndexedAdapters(
         frameworkLinkers: "attribute-macro-route (L3)",
       },
       source: "adapters/rust",
+    },
+    {
+      language: "java",
+      analyzerId: adapters.java.analyzerId,
+      version: adapters.java.version,
+      levels: {
+        astParse: "L1",
+        symbolResolution: "L2",
+        frameworkLinkers: "spring-jaxrs-route-annotations (L3)",
+      },
+      source: "adapters/jvm-php",
+    },
+    {
+      language: "kotlin",
+      analyzerId: adapters.kotlin.analyzerId,
+      version: adapters.kotlin.version,
+      levels: {
+        astParse: "L1",
+        symbolResolution: "L2",
+        frameworkLinkers: "spring-route-annotations (L3)",
+      },
+      source: "adapters/jvm-php",
+    },
+    {
+      language: "php",
+      analyzerId: adapters.php.analyzerId,
+      version: adapters.php.version,
+      levels: {
+        astParse: "L1",
+        symbolResolution: "L2",
+        frameworkLinkers: "laravel-symfony-route-pattern (L3)",
+      },
+      source: "adapters/jvm-php",
     },
   ];
 }

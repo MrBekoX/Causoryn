@@ -1,0 +1,13 @@
+{
+  "rule": "Kotlin + kotlin.test.Test: an inner class without @Nested is run by TestNG (with its enclosing instance) and by no other engine, so its test is a guess; a private member class is run by none.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (IsInnerClass, IsNestedTestClass); TestNG 7.12.0 org/testng/internal/ClassImpl (getClasses lists the member classes that are public in the bytecode); Kotlin 2.5.0 kotlin-test-junit5, kotlin-test-junit and kotlin-test-testng",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5, JUnit 4.13.2 and TestNG 7.12.0 with kotlin-test 2.5.0, kotlinc 2.5.0",
+  "model": "outside",
+  "tests": [
+    "p.Outer.In :: inn",
+    "p.Outer.Pub :: pub"
+  ],
+  "allowVerified": [
+    "p.Outer.Pub :: pub"
+  ]
+}

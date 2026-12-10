@@ -1,0 +1,12 @@
+{
+  "rule": "The name of a named argument is no exit: a call written run_helper(exit: false) does not end the file, so every test call that follows it is registered.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); overrides/Runner/TestSuiteLoader.php::load() (`include_once $suiteClassFile;`); PHP manual, Function arguments, Named Arguments (any identifier, a reserved word too, may name an argument)",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "positive",
+  "tests": [
+    "P\\Tests\\Feature\\NamedExitTest :: after_a_named_argument_called_exit",
+    "P\\Tests\\Feature\\NamedExitTest :: it_registers_the_next_one_as_well"
+  ]
+}

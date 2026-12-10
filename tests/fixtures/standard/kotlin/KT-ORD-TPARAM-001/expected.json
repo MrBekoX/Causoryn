@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: generic class member call.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Type parameters",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Method:p.Box.get"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "rule": "The @test doc-comment annotation marks a test in PHPUnit 9 to 11 (deprecated in 11); PHPUnit 12 no longer reads doc-comment metadata.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); phpunit-documentation-english branch 11.5 src/annotations.rst exists, branch 12.5 has no annotations.rst; verified with the oracle (11.5/10.5/9.6 list the method, 12.5 does not)",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "outside",
+  "tests": []
+}

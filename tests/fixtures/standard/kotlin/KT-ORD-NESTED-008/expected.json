@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: super call.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Sub.hi -> Method:p.Base.hi"
+  ]
+}

@@ -1,0 +1,13 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other-greet
+$ php -d opcache.enable_cli=1 -d opcache.opt_debug_level=0x10000 oracle/run.php   # declaring and leaving opcodes of the request files only
+; opcodes of request/Base.php (opcache dump, "before optimizer"):
+0000 INIT_FCALL 2 112 string("class_exists")
+0004 JMPZ V0 0006
+0005 RETURN null
+0006 DECLARE_CLASS_DELAYED string("base") string("")
+0007 RETURN int(1)
+; opcodes of request/Child.php (opcache dump, "before optimizer"):
+0000 DECLARE_CLASS_DELAYED string("child") string("base")
+0001 RETURN int(1)

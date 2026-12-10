@@ -1,0 +1,7 @@
+{
+  "rule": "JUnit 4: a non-public @Test method is invalid (the class fails to initialise; no test is discovered for it).",
+  "source": "@JU4_SRC",
+  "oracle": "JUnit 4.13.2 on JUnit Vintage Engine 6.1.3 and 5.14.5",
+  "model": "negative",
+  "tests": []
+}

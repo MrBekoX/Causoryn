@@ -1,0 +1,12 @@
+{
+  "rule": "A method name written in another case is the same method (PHP method names are case-insensitive); the route action keeps the written text.",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Classes > method names are case-insensitive; illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteAction.php::parse()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::INDEX"
+  ]
+}

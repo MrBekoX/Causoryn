@@ -1,0 +1,2 @@
+# Jersey 2.47 (javax.ws.rs)
+ROUTE DELETE /users/{id} -> p.UserResource.delete   [dispatch=ok]

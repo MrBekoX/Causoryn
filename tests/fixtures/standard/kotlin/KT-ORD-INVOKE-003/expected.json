@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: top-level property of function type called as a function.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": []
+}

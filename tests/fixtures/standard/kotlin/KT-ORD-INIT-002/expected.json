@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: call in a property initializer.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.Svc.Svc -> Method:p.Svc.compute"
+  ]
+}

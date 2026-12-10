@@ -1,0 +1,11 @@
+{
+  "rule": "A composed mapping annotation whose elements value and path are both @AliasFor(annotation = RequestMapping.class) is one set of implicit aliases (the pattern of @GetMapping): the value that was written is used, in whichever element, and the default of the other element does not replace it.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AliasFor, AnnotationTypeMapping.MirrorSets.MirrorSet.resolve, AnnotationTypeMappings); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/x -> p.A.x",
+    "GET /a/y -> p.A.y",
+    "GET /a/z -> p.A.z"
+  ]
+}

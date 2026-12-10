@@ -1,0 +1,10 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # hooks, a dataset and exits that all belong to bodies of their own, before and between the tests
+   INFO  Available tests:
+
+ - P\Tests\Feature\BodiesTest::__pest_evaluable_leaves_its_own_closure
+ - P\Tests\Feature\BodiesTest::__pest_evaluable_after_the_bodies
+ - P\Tests\Feature\BodiesTest::__pest_evaluable__group__→_it_nested
+ - P\Tests\Feature\BodiesTest::__pest_evaluable__group__→_it_nested_after_a_closure
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_adds_up
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_it_works.

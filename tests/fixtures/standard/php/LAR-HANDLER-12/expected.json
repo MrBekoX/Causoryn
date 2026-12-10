@@ -1,0 +1,13 @@
+{
+  "rule": "Group use declarations (use A\\{B, C}) import each name.",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Namespaces > Importing/aliasing: group use declarations",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::index",
+    "GET /posts -> App\\Http\\Controllers\\PostController::index"
+  ]
+}

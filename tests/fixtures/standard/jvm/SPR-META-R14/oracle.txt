@@ -1,0 +1,4 @@
+# spring-webmvc 7.1.0
+(no ROUTE line: the application fails at startup, IllegalStateException: Invalid mapping on handler class [p.A], caused by AnnotationConfigurationException: Different @AliasFor mirror values for annotation [p.ApiGet] declared on public java.lang.String p.A.clash(); attribute 'path' and its alias 'value' are declared with values of [{/two}] and [{/one}])
+# spring-webmvc 6.2.19
+(no ROUTE line: the same exception)

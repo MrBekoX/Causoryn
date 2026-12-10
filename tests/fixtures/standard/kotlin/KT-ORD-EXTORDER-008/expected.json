@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: standard library function with the name of a member.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Call without an explicit receiver",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.C.go -> Method:p.C.listOf"
+  ]
+}

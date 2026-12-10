@@ -1,0 +1,14 @@
+{
+  "rule": "A file that one entry point requires without a condition is not sure when another entry point reaches it only under a guard: uninstall.php and a command file are programs of their own, and in the program of the main file the guarded require is skipped when another copy was loaded first.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS plug_cli -> Plug_Core.go heuristic",
+    "CALLS plug_run -> Plug_Core.go heuristic",
+    "CALLS plug_run -> Plug_Util.go verified",
+    "CALLS plug_uninstall -> Plug_Core.go heuristic",
+    "CALLS plug_uninstall -> Plug_Util.go verified"
+  ]
+}

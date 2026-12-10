@@ -20,6 +20,10 @@
 *.rs text eol=lf
 *.cs text eol=lf
 *.csproj text eol=lf
+*.java text eol=lf
+*.kt text eol=lf
+*.kts text eol=lf
+*.php text eol=lf
 
 *.node binary
 *.dll binary
@@ -27,3 +31,4 @@
 *.pdf binary
 *.png binary
 *.tgz binary
+*.wasm binary

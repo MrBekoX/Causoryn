@@ -220,6 +220,35 @@ describe("test-file detection needs a name boundary", () => {
   });
 });
 
+describe("PHP test files", () => {
+  it("treats PHPUnit and Pest files as tests, by directory and by file name", () => {
+    for (const path of [
+      "tests/Feature/OrdersTest.php",
+      "tests/Unit/OrderTest.php",
+      "tests/Pest.php",
+      "src/OrderTest.php",
+      "app/Http/OrdersTests.php",
+      "src/Test.php",
+      "src/OrderTest.PHP",
+      "src\\OrderTest.php",
+    ]) {
+      expect(isTestSourcePath(path), path).toBe(true);
+    }
+  });
+
+  it("does not treat PHP production files that merely end in 'test' as tests", () => {
+    for (const path of ["src/Latest.php", "src/Contest.php", "src/Protest.php", "app/Http/OrderController.php", "src/latest.php"]) {
+      expect(isTestSourcePath(path), path).toBe(false);
+    }
+  });
+
+  it("links a publisher in a PHP production file and skips the same line in a PHPUnit file", () => {
+    const line = 'bus.publish("order-created-v1");\n';
+    expect(producerEdges("src/Latest.php", line)).toHaveLength(1);
+    expect(producerEdges("src/OrderTest.php", line)).toHaveLength(0);
+  });
+});
+
 describe("attach points are the handler kinds of the domain", () => {
   it("admits exactly HANDLER_NODE_KINDS as declarations, next to the file symbol", () => {
     const symbol = (kind: ContractIndexSymbol["ref"]["kind"]): ContractIndexSymbol => ({

@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: function of the package beats a star import.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Packages and imports",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Function:p.helper"
+  ]
+}

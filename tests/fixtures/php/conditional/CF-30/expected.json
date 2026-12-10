@@ -1,0 +1,20 @@
+{
+  "rule": "A class that a file declares in both branches of an if/else has one declaration that runs: a call from a member of one declaration to a member that only the other declaration has (self::, $this->, the class's own name, new self) is not that member's, so it is capped, and so is the call from the declaration that has the member, because the graph names both declarations alike; a member that every declaration has keeps its call verified, and so does a parent clause that every declaration has; a parent clause that only one declaration has is capped.",
+  "source": "php-src 8.3 Zend/zend_inheritance.c zend_do_link_class (a name in use is a fatal error, so only one of two declarations of a name is ever made) and Zend/zend_compile.c (self:: compiles to ZEND_FETCH_CLASS_SELF); PHP manual, Scope Resolution Operator (::)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS Acme\\Support\\Acme_Coll.only1 -> Acme\\Support\\Acme_Coll.sole heuristic",
+    "CALLS Acme_Both.f -> Acme_Both.x verified",
+    "CALLS Acme_Both.g -> Acme_Both.y verified",
+    "CALLS Acme_Compat.f -> Acme_Compat.x heuristic",
+    "CALLS Acme_Compat.g -> Acme_Compat.y heuristic",
+    "CALLS Acme_Compat.h -> Acme_Compat.x heuristic",
+    "CALLS Acme_Compat.make -> Acme_Compat.__construct heuristic",
+    "CALLS Acme_Same.g -> Acme_Base.y verified",
+    "INHERITS Acme_Both -> Acme_Base heuristic",
+    "INHERITS Acme_Compat -> Acme_Base heuristic",
+    "INHERITS Acme_Same -> Acme_Base verified"
+  ]
+}

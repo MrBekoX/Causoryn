@@ -37,6 +37,7 @@ import {
   type ToolchainProbeFn,
 } from "../src/index.js";
 import { isLinuxMusl } from "../src/doctor.js";
+import { writeTreeSitterAssets } from "./helpers/tree-sitter-assets.js";
 
 const CAUSORYN_PKG_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -202,6 +203,8 @@ function createFakePackageRoot(
       );
     }
   }
+
+  writeTreeSitterAssets(pkgRoot);
 
   for (const skillName of CANONICAL_SKILL_NAMES) {
     const skillDir = path.join(pkgRoot, "skills", skillName);
@@ -1463,6 +1466,30 @@ describe(
         sqliteLicContent,
         "utf8",
       );
+      // The tree-sitter worker: small stand-in wasm files, and a stand-in worker bundle that embeds
+      // their hashes the way the real bundle embeds the grammar lock.
+      mkdirSync(path.join(pkgDir, "dist", "tree-sitter"), { recursive: true });
+      const treeSitterManifest: Record<string, string> = {};
+      const embeddedLock: { runtime: Record<string, unknown>; grammars: Record<string, unknown> } = {
+        runtime: {},
+        grammars: {},
+      };
+      for (const wasmName of [
+        "web-tree-sitter.wasm",
+        "tree-sitter-java.wasm",
+        "tree-sitter-kotlin.wasm",
+        "tree-sitter-php.wasm",
+      ]) {
+        const wasmContent = `\0asm stand-in for ${wasmName}\n`;
+        writeFileSync(path.join(pkgDir, "dist", "tree-sitter", wasmName), wasmContent, "utf8");
+        treeSitterManifest[`tree-sitter/${wasmName}`] = shaOf(wasmContent);
+        const pin = { sha256: shaOf(wasmContent), bytes: Buffer.byteLength(wasmContent) };
+        if (wasmName === "web-tree-sitter.wasm") embeddedLock.runtime[wasmName] = pin;
+        else embeddedLock.grammars[wasmName.replace(/^tree-sitter-|\.wasm$/gu, "")] = { file: wasmName, ...pin };
+      }
+      const workerBundleContent = `// worker bundle\nvar define_TREE_SITTER_LOCK_default = ${JSON.stringify(embeddedLock)};\n`;
+      writeFileSync(path.join(pkgDir, "dist", "tree-sitter-worker.mjs"), workerBundleContent, "utf8");
+      treeSitterManifest["tree-sitter-worker.mjs"] = shaOf(workerBundleContent);
       writeFileSync(
         path.join(pkgDir, "dist", "bundle-manifest.json"),
         JSON.stringify(
@@ -1470,6 +1497,7 @@ describe(
             files: {
               "mcp-server.mjs": shaOf(bundleContent),
               "node_modules/better-sqlite3/LICENSE": shaOf(sqliteLicContent),
+              ...treeSitterManifest,
             },
           },
           null,
@@ -1505,6 +1533,10 @@ describe(
           "Evgeny Poberezkin",
           "Joshua Wise",
           "Microsoft Corporation",
+          "Max Brunsfeld",
+          "Ayman Nadeem",
+          "Amaan Qureshi",
+          "Josh Vera",
         ].join("\n") + "\n",
         "utf8",
       );
@@ -1587,7 +1619,8 @@ describe(
     const okDir = buildReadyPkg("ok");
     const res = verifyMod.verifyPackageReady(okDir);
     expect(res.ok).toBe(true);
-    expect(res.verifiedFiles).toBe(2);
+    // The two original entries plus the worker bundle and the four wasm files.
+    expect(res.verifiedFiles).toBe(7);
 
     // Negative 1: SHA-256 mismatch
     const badShaDir = buildReadyPkg("bad-sha");

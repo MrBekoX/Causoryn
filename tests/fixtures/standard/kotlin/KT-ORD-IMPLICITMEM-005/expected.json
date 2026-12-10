@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: top-level function named like a member of Any, called inside a class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Classifier declaration",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.C.go -> Function:p.toString"
+  ]
+}

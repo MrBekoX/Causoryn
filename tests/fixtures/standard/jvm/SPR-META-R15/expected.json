@@ -1,0 +1,12 @@
+{
+  "rule": "An element of a composed annotation that aliases an annotation which has a value/path mirror set decides the attribute of the request mapping, written or default: the value written for the mirror set on the meta-annotation does not count.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping.collectAliases and processAliases, TypeMappedAnnotation.getValue, AliasFor); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a -> p.A.d",
+    "GET /a/j -> p.A.j",
+    "GET /a/o -> p.A.o",
+    "GET /a/x -> p.A.x"
+  ]
+}

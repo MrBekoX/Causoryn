@@ -1,0 +1,9 @@
+{
+  "rule": "@Ignore on a method turns off its @Test and @Ignore on a class turns off its tests; a method of the same class without @Ignore runs.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (IgnoreListener, AnnotationHelper.findMethodsWithAnnotation), org/testng/internal/MethodHelper (isEnabled)",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.PartlyTest :: runs"
+  ]
+}

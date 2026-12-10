@@ -1,0 +1,19 @@
+{
+  "rule": "A resource inside a prefix group takes the group prefix; nested resource \"photos.comments\" has the path photos/{photo}/comments.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/ResourceRegistrar.php::register(), getResourceUri(); Router.php::prefix() applies the group prefix; laravel/docs 13.x controllers.md \"Nested Resources\"",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /gallery/photos/{photo}/comments -> App\\Http\\Controllers\\PhotoController::index",
+    "GET /gallery/photos/{photo}/comments/create -> App\\Http\\Controllers\\PhotoController::create",
+    "POST /gallery/photos/{photo}/comments -> App\\Http\\Controllers\\PhotoController::store",
+    "GET /gallery/comments/{comment} -> App\\Http\\Controllers\\PhotoController::show",
+    "GET /gallery/comments/{comment}/edit -> App\\Http\\Controllers\\PhotoController::edit",
+    "PATCH /gallery/comments/{comment} -> App\\Http\\Controllers\\PhotoController::update",
+    "PUT /gallery/comments/{comment} -> App\\Http\\Controllers\\PhotoController::update",
+    "DELETE /gallery/comments/{comment} -> App\\Http\\Controllers\\PhotoController::destroy"
+  ]
+}

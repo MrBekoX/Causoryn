@@ -1,0 +1,12 @@
+{
+  "rule": "Named arguments may be written in any order (uri:, action:).",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Functions > Named arguments (language.functions); illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::get($uri, $action = null)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /swapped -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "rule": "A class-level @RequestMapping declared only on an interface supplies the prefix of the implementing @RestController's own method mappings.",
+  "source": "Spring Framework 7.1.0 spring-webmvc RequestMappingHandlerMapping.createRequestMappingInfo (:265-285, MergedAnnotations.from(element, SearchStrategy.TYPE_HIERARCHY)); spring-core AnnotatedElementUtils.hasAnnotation (:537)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /api/x -> p.Impl.x"
+  ]
+}

@@ -1,0 +1,21 @@
+### oracle pu125 (primary): phpunit/phpunit 12.5.48
+$ phpunit --no-configuration --list-tests tests   # one file that calls a function with a named argument called exit before its class
+PHPUnit 12.5.48 by Sebastian Bergmann and contributors.
+
+Available test:
+ - Tests\FooTest::testA
+### oracle pu115: phpunit/phpunit 11.5.58
+PHPUnit 11.5.58 by Sebastian Bergmann and contributors.
+
+Available test:
+ - Tests\FooTest::testA
+### oracle pu105: phpunit/phpunit 10.5.67
+PHPUnit 10.5.67 by Sebastian Bergmann and contributors.
+
+Available test(s):
+ - Tests\FooTest::testA
+### oracle pu96: phpunit/phpunit 9.6.39
+PHPUnit 9.6.39 by Sebastian Bergmann and contributors.
+
+Available test(s):
+ - Tests\FooTest::testA

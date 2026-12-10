@@ -1,0 +1,10 @@
+# spring-webmvc 7.1.0
+ROUTE ANY / -> p.A3.h
+ROUTE GET /c0 -> p.A0.h
+ROUTE POST /c1/x -> p.A1.h
+ROUTE PUT /c2 -> p.A2.h
+# spring-webmvc 6.2.19
+ROUTE ANY / -> p.A3.h
+ROUTE GET /c0 -> p.A0.h
+ROUTE POST /c1/x -> p.A1.h
+ROUTE PUT /c2 -> p.A2.h

@@ -1,10 +1,7 @@
 import type { GraphRepository, IndexingAdaptersPort } from "@causoryn/domain/ports";
 import type { WorkspaceAccessPolicy } from "@causoryn/workspace";
 
-import {
-  isPreviousFingerprintCurrent,
-  type AdapterDispatchContext,
-} from "./adapter-dispatch.js";
+import type { AdapterDispatchContext } from "./adapter-dispatch.js";
 import type { BuildInputFile } from "./build-inputs.js";
 import { BuildLeaseCoordinator } from "./build-lease.js";
 import {
@@ -50,7 +47,9 @@ import {
   partitionPreparedRun,
   readLatestPublishedMeta,
 } from "./inventory-planner.js";
+import { isPreviousFingerprintCurrent } from "./run-fingerprint.js";
 import {
+  type RawTreeSitterOptions,
   buildWorkerServiceConfig,
   computeIndexConfigHash,
   resolveAdapterSettings,
@@ -99,7 +98,7 @@ export type {
  * entegrasyonu):
  *
  *   dosya envanteri (WorkspaceAccessPolicy ile) → dil adapter'ları
- *   (TypeScript senkron, C#/Python/Go/Rust sidecar worker'lar async) →
+ *   (TypeScript senkron, C#/Python/Go/Rust sidecar ve Java/Kotlin/PHP tree-sitter worker'lar async) →
  *   graph inşası (deterministik domain ID'leri) → atomik snapshot publish
  */
 export class IndexService {
@@ -118,6 +117,7 @@ export class IndexService {
   private readonly rawPythonOptions: PythonIndexOptions | undefined;
   private readonly rawGoOptions: GoIndexOptions | undefined;
   private readonly rawRustOptions: RustIndexOptions | undefined;
+  private readonly rawTreeSitterOptions: RawTreeSitterOptions;
   private readonly tolerateConcurrentPublishRace: boolean;
   private readonly hostLabel: string | undefined;
   /** Injected inventory of the async pipeline (undefined: walk the root on disk). */
@@ -141,6 +141,7 @@ export class IndexService {
     this.rawPythonOptions = options.python;
     this.rawGoOptions = options.go;
     this.rawRustOptions = options.rust;
+    this.rawTreeSitterOptions = { java: options.java, kotlin: options.kotlin, php: options.php };
     this.inventorySource = options.inventorySource;
     this.moduleLayer = { limits: options.moduleLayerLimits, enabled: options.moduleLayer !== false };
     this.buildInputs = options.buildInputs;
@@ -204,6 +205,7 @@ export class IndexService {
       goSettings: resolvedAdapters.goSettings,
       rustSettings: resolvedAdapters.rustSettings,
       hasExplicitRustWorkerDir: resolvedAdapters.hasExplicitRustWorkerDir,
+      ...resolvedAdapters.treeSitterSettings,
       analyzeCSharpFn: resolvedAdapters.analyzeCSharpFn,
       ...(this.buildInputs === undefined ? {} : { buildInputs: this.buildInputs }),
     };
@@ -278,6 +280,7 @@ export class IndexService {
       rawPythonOptions: this.rawPythonOptions,
       rawGoOptions: this.rawGoOptions,
       rawRustOptions: this.rawRustOptions,
+      rawTreeSitterOptions: this.rawTreeSitterOptions,
       tolerateConcurrentPublishRace: this.tolerateConcurrentPublishRace,
       hostLabel: this.hostLabel,
       leaseTtlMs: this.leaseCoordinator.leaseTtlMs,
@@ -381,14 +384,11 @@ export class IndexService {
         );
       }
     }
-    if (
-      latestMeta !== undefined &&
-      !fingerprintStale &&
-      prepared.csEntries.length === 0 &&
-      prepared.pyEntries.length === 0 &&
-      prepared.goEntries.length === 0 &&
-      prepared.rsEntries.length === 0
-    ) {
+    // The TypeScript-only shortcut builds the snapshot from TypeScript facts alone, so it is taken
+    // only when no other language has a file (every language that is analyzed by a worker, now
+    // and later, is counted by countLanguageEntries); otherwise the full pipeline keeps their
+    // File nodes and cached facts.
+    if (latestMeta !== undefined && !fingerprintStale && totalLangFiles === prepared.tsEntries.length) {
       const incremental = tryRunSyncTsIncremental({
         publisher: this.publisher,
         moduleLayer: this.moduleLayer,

@@ -1,0 +1,13 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+a CF-27 v1: x 
+b CF-27 v1: x 
+c CF-27 v1: x 
+d CF-27 v1: x 
+e pe v2:x
+$ php oracle/run-alone.php
+a pa v2:x
+b pb v2:x
+c pc v2:x
+d pd v2:x
+e pe v2:x

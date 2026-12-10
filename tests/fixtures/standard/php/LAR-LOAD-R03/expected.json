@@ -1,0 +1,13 @@
+{
+  "rule": "Laravel 8 layout: a registered provider that extends RouteServiceProvider and defines map() loads the files of the methods that map() calls (mapApiRoutes(), mapWebRoutes()).",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Support/Providers/RouteServiceProvider.php::register(), loadRoutes() (loadRoutes runs the routes() closure, or else map()); src/Illuminate/Foundation/Configuration/ApplicationBuilder.php::withProviders()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /api/users -> App\\Http\\Controllers\\UserController::index",
+    "GET /home -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

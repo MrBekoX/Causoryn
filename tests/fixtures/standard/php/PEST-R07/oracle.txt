@@ -1,0 +1,11 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # four files with a guard in the middle, in a describe closure, after the last test and between two nested tests; every guard is taken
+   INFO  Available tests:
+
+ - P\Tests\Feature\DescribeTest::__pest_evaluable_plain_after_the_describe
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_adds_up
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_it_works
+ - P\Tests\Feature\LastTest::__pest_evaluable_one
+ - P\Tests\Feature\LastTest::__pest_evaluable_it_two
+ - P\Tests\Feature\LaterDescribeTest::__pest_evaluable__group__→_it_first_nested
+ - P\Tests\Feature\MiddleTest::__pest_evaluable_before_the_guard.

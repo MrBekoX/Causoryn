@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: call inside a plain lambda.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Expressions, Lambda literals",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Function:p.helper"
+  ]
+}

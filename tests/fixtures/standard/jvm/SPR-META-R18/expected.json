@@ -1,0 +1,11 @@
+{
+  "rule": "Two elements of a composed annotation that alias the two members of the mirror set of a meta-annotation form one set at the root: the written one wins over the default one.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping.collectAliases and processAliases, TypeMappedAnnotation.getValue, AliasFor); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a -> p.A.d",
+    "GET /a/x -> p.A.x",
+    "GET /a/y -> p.A.y"
+  ]
+}

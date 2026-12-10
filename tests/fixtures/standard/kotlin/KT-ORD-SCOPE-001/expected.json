@@ -1,0 +1,11 @@
+{
+  "rule": "Kotlin: local class calling a function of the package.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Scopes and identifiers",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Class:p.run(src/main/kotlin/p/A.kt).Local",
+    "Function:p.run -> Method:p.run(src/main/kotlin/p/A.kt).Local.go",
+    "Method:p.run(src/main/kotlin/p/A.kt).Local.go -> Function:p.helper"
+  ]
+}

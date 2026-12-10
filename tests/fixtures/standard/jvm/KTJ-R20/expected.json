@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin + JUnit Jupiter: an `override` of a member of a type that the request does not hold takes a visibility that the source does not show, so its test is a guess.",
+  "source": "JUnit 6.1.3 junit-jupiter-engine, org/junit/jupiter/engine/discovery/predicates (IsTestMethod, TestClassPredicates) and junit-platform-commons ReflectionUtils (findMethods); Kotlin 2.5.0 documentation, Visibility modifiers (class members) and Java to Kotlin interop (Visibility, Function names of value classes), JVM method names read with javap",
+  "oracle": "JUnit Jupiter 6.1.3 and 5.14.5, kotlinc 2.5.0 (the base class is compiled from a Java stand-in that is not part of the Kotlin request)",
+  "model": "outside",
+  "tests": [
+    "p.C :: r"
+  ]
+}

@@ -1,0 +1,5 @@
+# TestNG 7.12.0
+TEST p.ClassLevel :: intl$main   {testng, passed}
+TEST p.ClassLevel :: pub   {testng, passed}
+TEST p.ClassLevel :: published   {testng, passed}
+TEST p.ClassLevel :: renamedOnJvm   {testng, passed}

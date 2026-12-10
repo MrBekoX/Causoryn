@@ -1,0 +1,13 @@
+{
+  "rule": "A requirement in the requirements: argument leaves the path as written.",
+  "source": "symfony/symfony-docs 7.4 routing.rst \"Parameters Validation\"",
+  "oracle": [
+    "symfony/routing v8.2.0 + framework-bundle v8.2.0 (run on php 8.3 with --ignore-platform-req=php: 8.2 asks for php>=8.4.1)",
+    "symfony/routing v7.4.24 + framework-bundle v7.4.24",
+    "symfony/routing v6.4.51 + framework-bundle v6.4.51"
+  ],
+  "model": "positive",
+  "routes": [
+    "ANY /req/{id} -> App\\Controller\\ReqController::a"
+  ]
+}

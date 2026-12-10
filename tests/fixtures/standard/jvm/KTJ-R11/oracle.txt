@@ -1,0 +1,8 @@
+# JUnit Jupiter 6.1.3
+TEST p.ExtTest :: ext   {junit-jupiter, test}
+TEST p.ExtTest :: extOnValue-Bj0nuMk   {junit-jupiter, test}
+TEST p.ExtTest :: plain   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.ExtTest :: ext   {junit-jupiter, test}
+TEST p.ExtTest :: extOnValue-Bj0nuMk   {junit-jupiter, test}
+TEST p.ExtTest :: plain   {junit-jupiter, test}

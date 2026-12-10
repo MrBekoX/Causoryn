@@ -1,0 +1,13 @@
+{
+  "rule": "A double-quoted string without variables is a literal path; so is a heredoc/nowdoc-free concatenation of literals only when PHP folds it (the value is the same string).",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Language reference > Types > Strings (double quoted, no interpolation)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /double -> App\\Http\\Controllers\\UserController::index",
+    "GET /concat -> App\\Http\\Controllers\\UserController::show"
+  ]
+}

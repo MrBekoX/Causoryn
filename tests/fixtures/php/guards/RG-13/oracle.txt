@@ -1,0 +1,7 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+pong
+$ php -d opcache.enable_cli=1 -d opcache.opt_debug_level=0x10000 oracle/run.php   # declaring and leaving opcodes of the request files only
+; opcodes of request/plugin.php (opcache dump, "before optimizer"):
+0002 JMPZ T1 0004
+0005 RETURN int(1)

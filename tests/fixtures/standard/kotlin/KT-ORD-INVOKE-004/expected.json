@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: member function and property of the same name: the function binds.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Method:p.C.go -> Method:p.C.act"
+  ]
+}

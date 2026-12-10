@@ -1,0 +1,11 @@
+{
+  "rule": "A class-based PHPUnit test in a Pest project is still a test; Pest only adds functions.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); Pest runs PHPUnit TestCase classes unchanged",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\ClassStyleTest :: testClassStyle"
+  ]
+}

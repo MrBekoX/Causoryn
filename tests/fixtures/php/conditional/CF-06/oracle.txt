@@ -1,0 +1,12 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other constructor
+other Money::of
+other constructor
+other Money::of
+other constructor
+3
+parent declared in: other.php
+$ php oracle/run-alone.php
+3
+parent declared in: Money.php

@@ -82,6 +82,9 @@ export async function tryRunIncrementalPipelineAsync(input: {
     ["python", prepared.pyEntries],
     ["go", prepared.goEntries],
     ["rust", prepared.rsEntries],
+    ["java", prepared.javaEntries],
+    ["kotlin", prepared.kotlinEntries],
+    ["php", prepared.phpEntries],
   ];
   for (const [lang, langEntries] of activeLangCounts) {
     const hadLang = (cachedByLang.get(lang)?.size ?? 0) > 0;
@@ -148,7 +151,7 @@ export async function tryRunIncrementalPipelineAsync(input: {
     await yieldToEventLoop();
   }
 
-  // 2) Sidecar languages (C#, Python, Go, Rust) — skip adapter completely when 0 files changed!
+  // 2) Sidecar languages (C#, Python, Go, Rust, Java, Kotlin, PHP) — skip adapter completely when 0 files changed!
   const sidecarSpecs = buildAsyncSidecarSpecs(dispatch, prepared);
   for (const spec of sidecarSpecs) {
     if (spec.entries.length === 0) continue;
@@ -284,6 +287,9 @@ export async function tryRunIncrementalPipelineAsync(input: {
         ...prepared.pyEntries.map((e) => e.relativePath),
         ...prepared.goEntries.map((e) => e.relativePath),
         ...prepared.rsEntries.map((e) => e.relativePath),
+        ...prepared.javaEntries.map((e) => e.relativePath),
+        ...prepared.kotlinEntries.map((e) => e.relativePath),
+        ...prepared.phpEntries.map((e) => e.relativePath),
       ]);
       publisher.persistFileFactsForBuild(
         currentLangPaths,

@@ -9,18 +9,22 @@ import type {
   PublishableState,
   PythonAdapterPortResult,
   RustAdapterPortResult,
+  TreeSitterAdapterPortResult,
 } from "@causoryn/domain/ports";
 
 import {
-  buildAsyncRunFingerprint,
   buildFullRunFileFactMaps,
   collectSidecarDiagnostics,
   runCSharpAdapter,
   runGoAdapter,
+  runJavaAdapter,
+  runKotlinAdapter,
+  runPhpAdapter,
   runPythonAdapter,
   runRustAdapter,
 } from "./adapter-dispatch.js";
 import { packageManifestInputs } from "./build-inputs.js";
+import { buildAsyncRunFingerprint } from "./run-fingerprint.js";
 import { runContractLayer } from "./contract-layer.js";
 import { NO_ANALYZABLE_SOURCES_WARNING, publishEmptyLanguageRun } from "./empty-language-run.js";
 import { countPathlessDiagnostic } from "./file-facts.js";
@@ -42,7 +46,8 @@ import { countLanguageEntries } from "./inventory-planner.js";
 /**
  * TAM pipeline (runIndexAsync/runIncrementalIndexAsync gövdesi; B9+M2).
  * .cs dosyaları analyzeCSharpWorkspace'e; .py/.go/.rs dosyaları ilgili
- * analyzeXWorkspace'e yönlendirilir; beş dilin çıktısı TEK build'e
+ * analyzeXWorkspace'e, .java/.kt/.php dosyaları tree-sitter worker adapter'larına yönlendirilir;
+ * sekiz dilin çıktısı TEK build'e
  * katılır (dangling yok — cross-boundary sözleşmesi). Bir worker
  * kullanılamazsa ilgili adapter L0/L1'e düşer (motor çökmez; diğer
  * dillerin analizi yaşar); partial + explicit warning ile yayımlanır.
@@ -64,6 +69,9 @@ export async function runAsyncFullPipeline(
     goEntries,
     goModEntries,
     rsEntries,
+    javaEntries,
+    kotlinEntries,
+    phpEntries,
   } = prepared;
   const warnings: string[] = [];
   const diagnostics: IndexDiagnostic[] = [];
@@ -139,7 +147,7 @@ export async function runAsyncFullPipeline(
     collectSidecarDiagnostics("csharp", csharpResult, warnings, diagnostics, pathlessByLanguage);
   }
 
-  // M2: python/go/rust adapter koşumları (sıra sabittir: python, go, rust).
+  // python/go/rust/java/kotlin/php adapter koşumları (sıra sabittir).
   let pythonResult: PythonAdapterPortResult | undefined;
   if (pyEntries.length > 0) {
     pythonResult = await runPythonAdapter(dispatch, canonicalRoot, pyEntries);
@@ -155,6 +163,21 @@ export async function runAsyncFullPipeline(
     rustResult = await runRustAdapter(dispatch, canonicalRoot, rsEntries);
     collectSidecarDiagnostics("rust", rustResult, warnings, diagnostics, pathlessByLanguage);
   }
+  let javaResult: TreeSitterAdapterPortResult | undefined;
+  if (javaEntries.length > 0) {
+    javaResult = await runJavaAdapter(dispatch, canonicalRoot, javaEntries);
+    collectSidecarDiagnostics("java", javaResult, warnings, diagnostics, pathlessByLanguage);
+  }
+  let kotlinResult: TreeSitterAdapterPortResult | undefined;
+  if (kotlinEntries.length > 0) {
+    kotlinResult = await runKotlinAdapter(dispatch, canonicalRoot, kotlinEntries);
+    collectSidecarDiagnostics("kotlin", kotlinResult, warnings, diagnostics, pathlessByLanguage);
+  }
+  let phpResult: TreeSitterAdapterPortResult | undefined;
+  if (phpEntries.length > 0) {
+    phpResult = await runPhpAdapter(dispatch, canonicalRoot, phpEntries);
+    collectSidecarDiagnostics("php", phpResult, warnings, diagnostics, pathlessByLanguage);
+  }
 
   // Index-time contract discovery (WP7b): spec files + the nodes of every language adapter.
   const contractOutput = runContractLayer(
@@ -168,6 +191,9 @@ export async function runAsyncFullPipeline(
         pythonResult?.nodes ?? [],
         goResult?.nodes ?? [],
         rustResult?.nodes ?? [],
+        javaResult?.nodes ?? [],
+        kotlinResult?.nodes ?? [],
+        phpResult?.nodes ?? [],
       ],
       edgeSets: [
         tsEdges,
@@ -175,6 +201,9 @@ export async function runAsyncFullPipeline(
         pythonResult?.edges ?? [],
         goResult?.edges ?? [],
         rustResult?.edges ?? [],
+        javaResult?.edges ?? [],
+        kotlinResult?.edges ?? [],
+        phpResult?.edges ?? [],
       ],
     },
     { warnings, diagnostics, pathlessByLanguage },
@@ -186,6 +215,9 @@ export async function runAsyncFullPipeline(
     pythonResult,
     goResult,
     rustResult,
+    javaResult,
+    kotlinResult,
+    phpResult,
   });
 
   await yieldToEventLoop();
@@ -223,7 +255,10 @@ export async function runAsyncFullPipeline(
         csEntries.length === 0 &&
         pyEntries.length === 0 &&
         goEntries.length === 0 &&
-        rsEntries.length === 0
+        rsEntries.length === 0 &&
+        javaEntries.length === 0 &&
+        kotlinEntries.length === 0 &&
+        phpEntries.length === 0
       ) {
         warnings.push(NO_ANALYZABLE_SOURCES_WARNING);
         publishEmptyLanguageRun({ publisher, opened, entries, contentHashByPath, contractOutput, warnings });
@@ -253,7 +288,15 @@ export async function runAsyncFullPipeline(
               layer,
             );
           }
-          for (const result of [csharpResult, pythonResult, goResult, rustResult]) {
+          for (const result of [
+            csharpResult,
+            pythonResult,
+            goResult,
+            rustResult,
+            javaResult,
+            kotlinResult,
+            phpResult,
+          ]) {
             if (result === undefined) continue;
             addAdapterGraph(
               publisher.repository,
@@ -306,6 +349,9 @@ export async function runAsyncFullPipeline(
             pythonResult,
             goResult,
             rustResult,
+            javaResult,
+            kotlinResult,
+            phpResult,
           });
           const currentLangPaths = new Set<string>([
             ...tsEntries.map((e) => e.relativePath),
@@ -313,6 +359,9 @@ export async function runAsyncFullPipeline(
             ...pyEntries.map((e) => e.relativePath),
             ...goEntries.map((e) => e.relativePath),
             ...rsEntries.map((e) => e.relativePath),
+            ...javaEntries.map((e) => e.relativePath),
+            ...kotlinEntries.map((e) => e.relativePath),
+            ...phpEntries.map((e) => e.relativePath),
           ]);
           publisher.persistFileFactsForBuild(
             currentLangPaths,

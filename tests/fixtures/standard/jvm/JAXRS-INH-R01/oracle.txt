@@ -1,0 +1,4 @@
+# Jersey 4.0.3
+ROUTE DELETE /users/{id} -> p.UserResource.delete   [dispatch=ok]
+# Jersey 3.1.12
+ROUTE DELETE /users/{id} -> p.UserResource.delete   [dispatch=ok]

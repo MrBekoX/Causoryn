@@ -1,0 +1,16 @@
+{
+  "rule": "A return, throw or exit inside the closure of a test, a function, a method, a closure or an arrow function ends that body only: the test calls of the file are all registered, in order.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); overrides/Runner/TestSuiteLoader.php::load() (`include_once $suiteClassFile;`); PHP manual, `return` (\"if called from within an included file, return ends execution of that file\")",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "positive",
+  "tests": [
+    "P\\Tests\\Feature\\BodiesTest :: _group__→_it_nested",
+    "P\\Tests\\Feature\\BodiesTest :: _group__→_it_nested_after_a_closure",
+    "P\\Tests\\Feature\\BodiesTest :: after_the_bodies",
+    "P\\Tests\\Feature\\BodiesTest :: leaves_its_own_closure",
+    "P\\Tests\\Feature\\ExampleTest :: adds_up",
+    "P\\Tests\\Feature\\ExampleTest :: it_works"
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "rule": "Mirror pairs at the first level, aliases of them at the second and the third level, the same value written on both members of a pair, and nothing written: every route is the one the algorithm gives.",
+  "source": "Spring Framework 7.1.0 and 6.2.19 spring-core org/springframework/core/annotation (AnnotationTypeMapping.collectAliases and processAliases, MirrorSets.MirrorSet.resolve, TypeMappedAnnotation.getValue, AliasFor); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a0 -> p.A0.h",
+    "GET /a1/x -> p.A1.h",
+    "GET /a2/x -> p.A2.h",
+    "GET /a3/x -> p.A3.h",
+    "GET /a4/x -> p.A4.h",
+    "GET /a5/x -> p.A5.h",
+    "GET /a6 -> p.A6.h",
+    "GET /a7/x -> p.A7.h",
+    "GET /a8/x -> p.A8.h"
+  ]
+}

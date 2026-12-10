@@ -1,0 +1,18 @@
+### oracle: php 8.3.6 (CLI)
+$ php oracle/run.php
+other ready / other ready
+$ php oracle/run-alone.php
+plugin ready / plugin ready
+copy() builds the class declared in class-acme-logger.php
+$ php -d opcache.enable_cli=1 -d opcache.file_update_protection=0 -d opcache.opt_debug_level=0x10000 oracle/run-alone.php   # the opcodes of the methods of the request class (self, static and the class name)
+Acme_Logger::instance:
+0003 V3 = NEW 0 (self) (exception)
+Acme_Logger::make:
+0000 V0 = NEW 0 (static) (exception)
+Acme_Logger::copy:
+0000 V0 = NEW 0 string("Acme_Logger")
+Acme_Logger::__construct:
+0000 INIT_METHOD_CALL 0 THIS string("boot")
+Acme_Logger::boot:
+0000 INIT_STATIC_METHOD_CALL 0 (self) (exception) string("ready")
+Acme_Logger::ready:

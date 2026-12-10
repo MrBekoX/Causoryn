@@ -1,0 +1,12 @@
+{
+  "rule": "A test file above or beside the directory that holds vendor is not a test of the project: the tool lists only the files below the project root, and the name starts below that root, so a workspace-root tests/ directory next to a backend project has no verified name.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); bin/pest ($rootPath = dirname($autoloadPath, 2)), src/Factories/TestCaseFactory.php::evaluate() ($relativePath = str_replace($rootPath.DIRECTORY_SEPARATOR, \"\", $filename)); src/Support/Str.php::evaluable()",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "outside",
+  "tests": [
+    "P\\Tests\\Feature\\UserTest :: adds_up",
+    "P\\Tests\\Feature\\UserTest :: it_works"
+  ]
+}

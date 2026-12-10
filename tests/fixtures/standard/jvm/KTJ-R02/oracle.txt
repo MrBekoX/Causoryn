@@ -1,0 +1,8 @@
+# JUnit Jupiter 6.1.3
+TEST p.KHolderTest :: top   {junit-jupiter, test}
+TEST p.PrivateTopTest :: privTop   {junit-jupiter, test}
+(1) [WARNING] Test class 'p.KHolderTest$Hidden' must not be private. It will not be executed.
+# JUnit Jupiter 5.14.5
+TEST p.KHolderTest :: top   {junit-jupiter, test}
+TEST p.PrivateTopTest :: privTop   {junit-jupiter, test}
+(1) [WARNING] Test class 'p.KHolderTest$Hidden' must not be private. It will not be executed.

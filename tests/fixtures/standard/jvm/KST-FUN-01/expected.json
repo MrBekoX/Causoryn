@@ -1,0 +1,11 @@
+{
+  "rule": "FunSpec: test(\"x\") { } and nested context(\"c\") { test(...) }; names are joined by the nesting.",
+  "source": "Kotest 6.2.7 kotest-framework-engine-jvm, io/kotest/core/spec/style (spec style classes and scopes)",
+  "oracle": "Kotest 6.2.7 and 5.9.1, kotlinc 2.5.0",
+  "model": "positive",
+  "tests": [
+    "p.S :: outer > a",
+    "p.S :: outer > inner > b",
+    "p.S :: top"
+  ]
+}

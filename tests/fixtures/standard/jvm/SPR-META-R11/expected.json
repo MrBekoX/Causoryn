@@ -1,0 +1,10 @@
+{
+  "rule": "A composed annotation placed on an annotation that is itself composed: an alias of the outer annotation names the attribute of RequestMapping and takes the value of the outermost annotation (the alias default of the inner annotation does not replace it).",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AliasFor, AnnotationTypeMapping.MirrorSets.MirrorSet.resolve, AnnotationTypeMappings); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/x -> p.A.x",
+    "GET /a/y -> p.A.y"
+  ]
+}

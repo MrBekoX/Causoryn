@@ -1,0 +1,13 @@
+{
+  "rule": "@Test attributes (groups, dependsOnMethods, invocationCount, expectedExceptions, dataProvider) do not change which methods are tests.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, IAnnotationFinder), org/testng/internal/MethodHelper",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.BTest :: a",
+    "p.BTest :: b",
+    "p.BTest :: c",
+    "p.BTest :: d",
+    "p.BTest :: e"
+  ]
+}

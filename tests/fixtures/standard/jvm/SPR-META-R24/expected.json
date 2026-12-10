@@ -1,0 +1,12 @@
+{
+  "rule": "The element that aliases the root attribute directly and the one that aliases a meta-annotation form one mirror set: a value written through either replaces the `value` that a meta-annotation writes, and with nothing written the default replaces it.",
+  "source": "Spring Framework 7.1.0 and 6.2.19 spring-core org/springframework/core/annotation (AnnotationTypeMapping.collectAliases and processAliases, MirrorSets.MirrorSet.resolve, TypeMappedAnnotation.getValue, AliasFor); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a0 -> p.A0.h",
+    "GET /a1/x -> p.A1.h",
+    "GET /a2/y -> p.A2.h",
+    "GET /a3/z -> p.A3.h"
+  ]
+}

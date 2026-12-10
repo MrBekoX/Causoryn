@@ -1,0 +1,4 @@
+# JUnit Jupiter 6.1.3
+TEST p.BaseOuterTest.InMemory :: saves   [declared p.AbstractContractTest]   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.BaseOuterTest.InMemory :: saves   [declared p.AbstractContractTest]   {junit-jupiter, test}

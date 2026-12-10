@@ -1,0 +1,12 @@
+{
+  "rule": "A Pest test file is loaded with include_once, so a return that is taken at the top of the file ends it before its test() and it() calls: the tool lists none of them, and a worker cannot know whether the guard is taken.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); overrides/Runner/TestSuiteLoader.php::load() (`include_once $suiteClassFile;`); PHP manual, `return` (\"if called from within an included file, return ends execution of that file\")",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "outside",
+  "tests": [
+    "P\\Tests\\Feature\\ExampleTest :: adds_up",
+    "P\\Tests\\Feature\\ExampleTest :: it_works"
+  ]
+}

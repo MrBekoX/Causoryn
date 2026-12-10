@@ -1,0 +1,12 @@
+{
+  "rule": "An override with @Test(enabled = false) of its own replaces the inherited test of that name for its class and is not run; the other inherited tests of the class are still run.",
+  "source": "TestNG 7.12.0 org/testng/internal/MethodHelper (isEnabled), org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, JDK15AnnotationFinder.findAnnotationInSuperClasses)",
+  "oracle": "TestNG 7.12.0",
+  "model": "outside",
+  "tests": [
+    "p.MemRepoTest :: reads"
+  ],
+  "declared": {
+    "p.MemRepoTest :: reads": "p.AbstractRepoTest"
+  }
+}

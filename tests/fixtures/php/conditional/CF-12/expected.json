@@ -1,0 +1,12 @@
+{
+  "rule": "An interface or a trait that a library declares behind interface_exists or trait_exists may be another copy: the IMPLEMENTS edge of a class that implements it, or uses it, is capped, and so is the call into the trait's method.",
+  "source": "php-src 8.3 Zend/zend_inheritance.c zend_do_link_class and Zend/zend_compile.c zend_compile_class_decl (a class resolves its parent, interfaces and traits by name when it is declared); PHP manual, Constructors and Destructors (a class without a constructor runs the one of its parent)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS Widget.render -> Acme_Hooks.boot heuristic",
+    "IMPLEMENTS Widget -> Acme_Hooks heuristic",
+    "IMPLEMENTS Widget -> Acme_Renderable heuristic"
+  ]
+}

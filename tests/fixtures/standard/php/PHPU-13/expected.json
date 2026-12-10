@@ -1,0 +1,15 @@
+{
+  "rule": "A data provider whose name starts with test is itself a public test* method and is listed as a test too.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); src/Util/Test.php::isTestMethod() (applies to every public method, providers included)",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\ProviderNameTest :: testAdds",
+    "Tests\\Unit\\ProviderNameTest :: testCases"
+  ]
+}

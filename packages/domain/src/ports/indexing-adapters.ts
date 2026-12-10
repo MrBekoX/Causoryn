@@ -16,7 +16,18 @@ export type { AdapterDiagnostic } from "./diagnostic.js";
  * Concrete adapters are injected by the Ring 3 composition root.
  */
 
-export type AdapterLanguage = "typescript" | "csharp" | "python" | "go" | "rust";
+export type AdapterLanguage =
+  | "typescript"
+  | "csharp"
+  | "python"
+  | "go"
+  | "rust"
+  | "java"
+  | "kotlin"
+  | "php";
+
+/** Languages analyzed by the shared tree-sitter worker. */
+export type TreeSitterLanguage = "java" | "kotlin" | "php";
 
 export interface IndexedAdapterLevels {
   readonly astParse: string;
@@ -289,6 +300,48 @@ export interface RustAdapterPort {
 }
 
 /* ------------------------------------------------------------------ */
+/* Tree-sitter adapter port (Java, Kotlin, PHP)                        */
+/* ------------------------------------------------------------------ */
+
+export interface TreeSitterAdapterPortOptions {
+  readonly workerPath?: string;
+  readonly assetsDir?: string;
+  readonly requestTimeoutMs?: number;
+  readonly responseMaxChars?: number;
+}
+
+export interface AnalyzeTreeSitterWorkspacePortInput {
+  readonly workspaceId: string;
+  readonly files: readonly AdapterSourceFile[];
+  readonly workspaceRoot?: string;
+  readonly options?: TreeSitterAdapterPortOptions;
+}
+
+export interface TreeSitterAdapterPortResult {
+  readonly analyzerId: string;
+  readonly analyzerVersion: string;
+  readonly workerAvailable: boolean;
+  readonly state: "ready" | "partial";
+  readonly coverageRatio: number;
+  readonly capabilities: SidecarWorkerCapabilities;
+  readonly unsupportedConstructs: readonly string[];
+  readonly warnings: readonly string[];
+  readonly diagnostics: readonly AdapterDiagnostic[];
+  readonly nodes: readonly SnapshotNodeInput[];
+  readonly edges: readonly SnapshotEdgeInput[];
+  readonly evidence: readonly SnapshotEvidenceInput[];
+}
+
+export interface TreeSitterAdapterPort {
+  readonly language: TreeSitterLanguage;
+  readonly analyzerId: string;
+  readonly version: string;
+  readonly defaultRequestTimeoutMs: number;
+  readonly defaultResponseMaxChars: number;
+  analyzeWorkspace(input: AnalyzeTreeSitterWorkspacePortInput): Promise<TreeSitterAdapterPortResult>;
+}
+
+/* ------------------------------------------------------------------ */
 /* Aggregate indexing adapters port                                    */
 /* ------------------------------------------------------------------ */
 
@@ -300,6 +353,9 @@ export interface IndexingAdaptersPort {
   readonly python: PythonAdapterPort;
   readonly go: GoAdapterPort;
   readonly rust: RustAdapterPort;
+  readonly java: TreeSitterAdapterPort;
+  readonly kotlin: TreeSitterAdapterPort;
+  readonly php: TreeSitterAdapterPort;
   /** Index-time contract discovery (WP7b): contract nodes and PRODUCES/CONSUMES edges. */
   readonly contracts: ContractIndexingPort;
 }

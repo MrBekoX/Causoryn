@@ -1,0 +1,13 @@
+{
+  "rule": "Route::controller(X::class)->group(...) gives every route inside it the controller X: a string handler 'method' is X@method.",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::prependGroupController(); RouteRegistrar.php::group(); laravel/docs branch 13.x, routing.md \"Route Groups > Controllers\" (https://laravel.com/docs/13.x/routing#route-group-controllers)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /users -> App\\Http\\Controllers\\UserController::index",
+    "POST /users -> App\\Http\\Controllers\\UserController::store"
+  ]
+}

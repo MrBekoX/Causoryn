@@ -1,0 +1,6 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # the Pest project root is backend (the directory that holds vendor), tests/Feature/UserTest.php below it
+ - P\Tests\Feature\UserTest::__pest_evaluable_users_can_register
+ - P\Tests\Feature\UserTest::__pest_evaluable_it_shows_the_🚀_launch_page
+ - P\Tests\Feature\UserTest::__pest_evaluable_it_handles_100__of__20_cases.
+(with the workspace as the root instead, the class is P\Backend\tests\Feature\UserTest: the root is the directory that holds vendor, which a request of PHP files does not show)

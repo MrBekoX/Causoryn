@@ -1,0 +1,14 @@
+{
+  "rule": "#[Test] without any import in a namespaced file is Tests\\Unit\\Test, which does not exist: not a test.",
+  "source": "PHP language rule (PHP language reference; behaviour confirmed with the php 8.3.6 CLI), Namespaces > Name resolution rules",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\NoImportAttrTest :: testReal"
+  ]
+}

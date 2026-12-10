@@ -1,0 +1,10 @@
+{
+  "rule": "Kotlin: call on the result of a call of the same class.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Class:p.Builder",
+    "Function:p.run -> Method:p.Builder.a"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "rule": "JUnit 4: @Ignore'd tests are still reported by the runner (as ignored).",
+  "source": "@JU4_SRC",
+  "oracle": "JUnit 4.13.2 on JUnit Vintage Engine 6.1.3 and 5.14.5",
+  "model": "positive",
+  "tests": [
+    "p.IgnTest :: i",
+    "p.IgnTest :: t"
+  ]
+}

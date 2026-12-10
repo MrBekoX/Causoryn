@@ -1,0 +1,19 @@
+{
+  "rule": "A subclass method overrides an inherited mapped method only when the parameter types are the same after erasure and substitution of the type arguments of the superclass; the generic override (g(T) by g(String)) is not decided, so its route is not verified.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "outside",
+  "routes": [
+    "GET /f -> p.Sub.f",
+    "GET /g -> p.Sub.g",
+    "GET /l -> p.Sub.l",
+    "GET /n -> p.Base.n",
+    "GET /q -> p.Sub.q"
+  ],
+  "allowVerified": [
+    "GET /f -> p.Sub.f",
+    "GET /l -> p.Sub.l",
+    "GET /n -> p.Base.n",
+    "GET /q -> p.Sub.q"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "rule": "Route::any registers one route that answers every verb (the router lists all verbs for it).",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::any() (Router::$verbs); laravel/docs branch 13.x, routing.md \"Available Router Methods\"",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "ANY /anything -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "rule": "describe() groups tests; nested it() calls are tests named \"group > description\".",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); src/Functions.php::describe(); pestphp/docs master grouping-tests / describe-blocks",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "positive",
+  "tests": [
+    "P\\Tests\\DescribeTest :: _Calc__→_it_adds",
+    "P\\Tests\\DescribeTest :: _Calc__→_it_adds_zero"
+  ]
+}

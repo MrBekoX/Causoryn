@@ -1,0 +1,11 @@
+{
+  "rule": "A composed annotation declared in another package, written qualified, imported on demand and on the class: the aliases are followed through the imports.",
+  "source": "Spring Framework 7.1.0 and 6.2.19 spring-core org/springframework/core/annotation (AnnotationTypeMapping.collectAliases and processAliases, MirrorSets.MirrorSet.resolve, TypeMappedAnnotation.getValue, AliasFor); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /base/z -> p.A2.h",
+    "GET /x -> p.A0.h",
+    "GET /y -> p.A1.h"
+  ]
+}

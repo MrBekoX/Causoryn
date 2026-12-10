@@ -1,0 +1,20 @@
+# spring-webmvc 7.1.0
+ROUTE GET /s/arr -> p.Sub.arr
+ROUTE GET /s/box -> p.Sub.box
+ROUTE GET /s/date -> p.Base.date   [bean p.Sub]
+ROUTE GET /s/entry -> p.Sub.entry
+ROUTE GET /s/inner -> p.Sub.inner
+ROUTE GET /s/opt -> p.Base.opt   [bean p.Sub]
+ROUTE GET /s/prim -> p.Base.prim   [bean p.Sub]
+ROUTE GET /s/same -> p.Sub.same
+ROUTE GET /s/var -> p.Sub.var
+# spring-webmvc 6.2.19
+ROUTE GET /s/arr -> p.Sub.arr
+ROUTE GET /s/box -> p.Sub.box
+ROUTE GET /s/date -> p.Base.date   [bean p.Sub]
+ROUTE GET /s/entry -> p.Sub.entry
+ROUTE GET /s/inner -> p.Sub.inner
+ROUTE GET /s/opt -> p.Base.opt   [bean p.Sub]
+ROUTE GET /s/prim -> p.Base.prim   [bean p.Sub]
+ROUTE GET /s/same -> p.Sub.same
+ROUTE GET /s/var -> p.Sub.var

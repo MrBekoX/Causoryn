@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: property of a class with an invoke operator next to a top-level function.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "outside",
+  "calls": [
+    "Method:p.C.C -> Class:p.Adder"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "rule": "withRouting(web: [file1, file2]) loads several web files; none gets a prefix.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Configuration/ApplicationBuilder.php::buildRoutingCallback() (array branch)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /home -> App\\Http\\Controllers\\UserController::index",
+    "GET /extra -> App\\Http\\Controllers\\UserController::show"
+  ]
+}

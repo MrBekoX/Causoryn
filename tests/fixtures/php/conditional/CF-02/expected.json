@@ -1,0 +1,11 @@
+{
+  "rule": "A function_exists guard over a require decides every function of the file it loads: when another package declared money() first, the guarded require is skipped and a call to money_format_amount() runs the other copy.",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS Invoice.total -> money_format_amount heuristic",
+    "CALLS money -> money_format_amount heuristic"
+  ]
+}

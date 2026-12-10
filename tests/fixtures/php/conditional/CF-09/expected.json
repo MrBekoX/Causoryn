@@ -1,0 +1,10 @@
+{
+  "rule": "A file that is also included without a condition by the program that includes it under a guard is loaded whenever that program runs: a copy of its class that was declared before makes that require a fatal error, so no other body can run, and its calls stay verified. (Two entry points that reach the file one under a guard and one without are two programs: CF-26.)",
+  "source": "PHP manual, `include` and `require` (the code of an included file runs only when the include statement runs); php-src 8.3 Zend/zend_compile.c zend_compile_class_decl (a top-level class is declared by compiling or running its file, never when the file is not included) and zend_begin_func_decl (a function of a file that is not compiled is not declared)",
+  "oracle": [
+    "php 8.3.6 (CLI)"
+  ],
+  "edges": [
+    "CALLS both_use -> Both_Lib.name verified"
+  ]
+}

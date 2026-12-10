@@ -1,0 +1,15 @@
+{
+  "rule": "A class that follows a return that is taken, in the only file of the suite: PHPUnit 12.5 lists its test and PHPUnit 11.5 does not, so a worker must not call the test verified.",
+  "source": "phpunit/phpunit 12.5.48 and 11.5.58, src/Runner/TestSuiteLoader.php::load() (the file is included, then the classes it declared are read); PHP manual, Classes and Objects (\"a class declared inside a condition or a function exists only when that code runs\"), `return`",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58"
+  ],
+  "model": "outside",
+  "tests": [
+    "Tests\\FooTest :: testA"
+  ],
+  "notVerified": [
+    "Tests\\FooTest :: testA"
+  ]
+}

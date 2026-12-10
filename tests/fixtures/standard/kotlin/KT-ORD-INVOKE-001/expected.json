@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: invoke operator of an object.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": [
+    "Function:p.run -> Method:p.Adder.invoke"
+  ]
+}

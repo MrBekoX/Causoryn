@@ -1,0 +1,13 @@
+{
+  "rule": "Laravel 7 style: Route::prefix(\"api\")->middleware(\"api\")->namespace(\"App\\\\Http\\\\Controllers\")->group(base_path(\"routes/api.php\")) with \"UserController@index\" strings in the api file.",
+  "source": "laravel/framework v7.x RouteServiceProvider::mapApiRoutes(); illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/RouteGroup.php::formatNamespace(); Router.php::prependGroupNamespace()",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /home -> App\\Http\\Controllers\\UserController::index",
+    "GET /api/users -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

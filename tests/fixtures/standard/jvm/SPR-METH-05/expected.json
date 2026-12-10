@@ -1,0 +1,13 @@
+{
+  "rule": "GetMapping, PostMapping, PutMapping, DeleteMapping and PatchMapping map their verb.",
+  "source": "Spring Framework 7.1.0 spring-web GetMapping.java:52 (@RequestMapping(method = RequestMethod.GET) as meta-annotation), RequestMapping.java:103 and :123 (@AliasFor path/value)",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "DELETE /r/d -> p.A.d",
+    "GET /r/g -> p.A.g",
+    "PATCH /r/pa -> p.A.pa",
+    "POST /r/p -> p.A.p",
+    "PUT /r/u -> p.A.u"
+  ]
+}

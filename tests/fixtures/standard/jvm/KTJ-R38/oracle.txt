@@ -1,0 +1,3 @@
+# TestNG 7.12.0
+TEST p.T :: runs   {testng, passed}
+TEST p.T :: wire$main   {testng, passed}

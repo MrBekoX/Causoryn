@@ -1,0 +1,9 @@
+{
+  "rule": "Kotlin: function with the name of a class, different parameters.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Overload resolution, Callables and invoke convention",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "outside",
+  "calls": [
+    "Function:p.run -> Method:p.Box.Box"
+  ]
+}

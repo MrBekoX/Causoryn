@@ -72,6 +72,9 @@ export function renderLegendHtml(): string {
     '<span><span class="leg-dot" style="background:#10b981"></span>Python</span>',
     '<span><span class="leg-dot" style="background:#06b6d4"></span>Go</span>',
     '<span><span class="leg-dot" style="background:#f97316"></span>Rust</span>',
+    '<span><span class="leg-dot" style="background:#0ea5e9"></span>Java</span>',
+    '<span><span class="leg-dot" style="background:#c026d3"></span>Kotlin</span>',
+    '<span><span class="leg-dot" style="background:#4f46e5"></span>PHP</span>',
     "</div>",
   ].join("");
 }

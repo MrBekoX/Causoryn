@@ -1,0 +1,11 @@
+{
+  "rule": "Kotlin parameter types of the same erased class written qualified or imported (UUID against java.util.UUID, Long against kotlin.Long, List against List) are one type: the subclass method overrides the inherited mapped method.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation/AnnotationsScanner (hasSameParameterTypes, isOverride); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/{id} -> p.Sub.a",
+    "GET /b/{id} -> p.Sub.b",
+    "GET /c -> p.Sub.c"
+  ]
+}

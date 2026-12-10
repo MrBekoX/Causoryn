@@ -21,10 +21,20 @@
  * node_modules/typescript/lib yokken) da TS adapter'ının varsayılan lib'ini
  * çözebilsin ve snapshot "partial" yerine "ready" olsun. Sahneleme mantığı
  * packages/causoryn build-package.mjs ile paylaşılan
- * scripts/lib/stage-typescript-lib.mjs'tedir. Bu dosyalar 36 girdili
- * manifest sözleşmesine eklenmez (npm paketindeki dist/typescript-lib
+ * scripts/lib/stage-typescript-lib.mjs'tedir. Bu dosyalar manifest
+ * sözleşmesine eklenmez (npm paketindeki dist/typescript-lib
  * ile aynı davranış); içerikleri sabitlenmiş `typescript` sürümünden bire bir
  * kopyalanır.
+ *
+ * Java/Kotlin/PHP çözümleyicisi (tree-sitter worker): ana bundle'ın yanına
+ * dist/tree-sitter-worker.mjs ve dist/tree-sitter/ (web-tree-sitter.wasm +
+ * üç gramer .wasm) konur; gömülü host adaptörü worker'ı kendi bundle
+ * dizininde arar (adapters/jvm-php/src/worker-locate.ts). Worker bundle'ı
+ * scripts/build-tree-sitter-worker.mjs üretir (gramer kilidi gömülü, her
+ * wasm kilide karşı sha256 ile doğrulanır); burada yalnızca kilide karşı
+ * yeniden doğrulanır, manifest'e 5 girdi olarak yazılır (36 → 41) ve
+ * Antigravity dizinine aynen sahnelenir. Kopya, içerik aynıysa yeniden
+ * yazılmaz (çalışan bir worker dosyayı açık tutuyor olabilir).
  *
  * PAKETLEME KARARI (görev sözleşmesi + ADR-010 dürüstlük):
  *
@@ -89,14 +99,18 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { buildTreeSitterWorker } from "../../../scripts/build-tree-sitter-worker.mjs";
 import { stageTypeScriptLib, TYPESCRIPT_LIB_DIR_NAME } from "../../../scripts/lib/stage-typescript-lib.mjs";
+import { acquireBuildLock, defaultBuildLockDir } from "./lib/build-lock.mjs";
 import { listFiles } from "./lib/list-files.mjs";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -124,6 +138,11 @@ const ANTIGRAVITY_VENDOR_DEST = path.join(
   "better-sqlite3",
 );
 
+const TREE_SITTER_LOCK_PATH = path.join(REPO_ROOT, "native", "tree-sitter-worker", "grammars.lock.json");
+const TREE_SITTER_WORKER_FILE = "tree-sitter-worker.mjs";
+const TREE_SITTER_ASSETS_DIR_NAME = "tree-sitter";
+const TREE_SITTER_RUNTIME_WASM = "web-tree-sitter.wasm";
+
 /** Vendored kopyaya giren allowlist: yalnızca çalışma zamanı ve lisans dosyaları. */
 const VENDOR_ENTRIES = ["package.json", "LICENSE", "lib", "prebuilds"];
 
@@ -145,8 +164,43 @@ function writeFileAtomic(destPath, content) {
   renameSync(tmpPath, destPath);
 }
 
+/** Writes atomically, but leaves a file that already holds the same bytes alone (a running worker may have it open). */
+function writeFileIfChanged(destPath, content) {
+  if (existsSync(destPath) && Buffer.compare(readFileSync(destPath), content) === 0) return;
+  writeFileAtomic(destPath, content);
+}
+
+/**
+ * Removes everything from a staged `tree-sitter/` directory that is not one of the pinned assets: a
+ * temporary file left by an interrupted write, a grammar that the lock no longer names, a nested
+ * directory. Such a file would be packed without any hash, notice or SBOM entry covering it.
+ */
+function pruneTreeSitterAssets(assetsDir, pinnedAssets) {
+  if (!existsSync(assetsDir)) return;
+  for (const entry of readdirSync(assetsDir, { withFileTypes: true })) {
+    if (entry.isFile() && pinnedAssets.has(entry.name)) continue;
+    rmSync(path.join(assetsDir, entry.name), { recursive: true, force: true });
+  }
+}
+
 assertExists(path.join(PKG_DIR, "src", "stdio.ts"), "entry point src/stdio.ts");
 assertExists(SQLITE_SRC, "repo node_modules/better-sqlite3 (npm install gerekli)");
+
+// --- 0) Tek yazar: aynı dist/ dizinini eşzamanlı iki build birbirinin üstüne yazmasın ---
+// Test paketleri bu script'i paralel koşturur; vendor kopyası ve staging adımları
+// silip yeniden yazdığı için eşzamanlı iki build EPIPE/ENOENT ile çöker. Kilit
+// repo içindeki git-ignore'lu node_modules/.cache/causoryn/ altında (paylaşımlı OS geçici
+// dizininde değil; başka bir yerel kullanıcı yolu önceden oluşturamaz) atomik mkdir ile alınır ve içine sahibin pid'i ile
+// rastgele bir belirteç yazılır; yalnızca kendi belirtecini taşıyan kilit bırakılır.
+// Sahibi ölmüş kilit hemen bozulur (süreç sinyalle öldürülse de), yaş yalnızca son çaredir.
+// Ayrıntı: scripts/lib/build-lock.mjs.
+const BUILD_LOCK_DIR = defaultBuildLockDir(REPO_ROOT, DIST_DIR);
+try {
+  await acquireBuildLock({ lockDir: BUILD_LOCK_DIR });
+} catch (error) {
+  console.error(`[build:bundle] ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
 
 // --- 1) Bundle (in-memory + atomik yazım: koşut testlerde ENOENT penceresi yok) ---
 const buildResult = await build({
@@ -261,6 +315,32 @@ const finalWorkerText =
 const finalWorkerBytes = Buffer.from(finalWorkerText, "utf8");
 writeFileAtomic(WORKER_BUNDLE_PATH, finalWorkerBytes);
 
+// --- 1c) Java/Kotlin/PHP tree-sitter worker bundle + wasm assets --------------
+// The bundle and the assets are read back from the worker build directory and every wasm is checked
+// against the grammar lock again, so a stale or tampered file there never reaches dist/.
+const treeSitterLock = JSON.parse(readFileSync(TREE_SITTER_LOCK_PATH, "utf8"));
+const treeSitterBuild = await buildTreeSitterWorker({ force: true });
+const treeSitterAssetPins = new Map([
+  [TREE_SITTER_RUNTIME_WASM, treeSitterLock.runtime.files[TREE_SITTER_RUNTIME_WASM]],
+  ...Object.values(treeSitterLock.grammars).map((grammar) => [path.basename(grammar.file), grammar]),
+]);
+const treeSitterWorkerBytes = readFileSync(path.join(treeSitterBuild.outDir, "worker.mjs"));
+const treeSitterAssets = new Map();
+for (const [name, pin] of [...treeSitterAssetPins].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  const bytes = readFileSync(path.join(treeSitterBuild.outDir, TREE_SITTER_ASSETS_DIR_NAME, name));
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  if (bytes.length !== pin.bytes || digest !== pin.sha256) {
+    console.error(`[build:bundle] ${name} does not match native/tree-sitter-worker/grammars.lock.json; refusing to bundle it`);
+    process.exit(1);
+  }
+  treeSitterAssets.set(name, bytes);
+}
+writeFileIfChanged(path.join(DIST_DIR, TREE_SITTER_WORKER_FILE), treeSitterWorkerBytes);
+for (const [name, bytes] of treeSitterAssets) {
+  writeFileIfChanged(path.join(DIST_DIR, TREE_SITTER_ASSETS_DIR_NAME, name), bytes);
+}
+pruneTreeSitterAssets(path.join(DIST_DIR, TREE_SITTER_ASSETS_DIR_NAME), treeSitterAssets);
+
 // --- 2) Vendored better-sqlite3 çalışma zamanı ----------------------------
 mkdirSync(VENDOR_DEST, { recursive: true });
 for (const entry of VENDOR_ENTRIES) {
@@ -278,6 +358,10 @@ const files = {};
 files["mcp-server.mjs"] = createHash("sha256").update(finalBundleBytes).digest("hex");
 files["mcp-server.mjs.LEGAL.txt"] = createHash("sha256").update(finalLegalBytes).digest("hex");
 files["index-worker.mjs"] = createHash("sha256").update(finalWorkerBytes).digest("hex");
+files[TREE_SITTER_WORKER_FILE] = createHash("sha256").update(treeSitterWorkerBytes).digest("hex");
+for (const [name, bytes] of treeSitterAssets) {
+  files[`${TREE_SITTER_ASSETS_DIR_NAME}/${name}`] = createHash("sha256").update(bytes).digest("hex");
+}
 for (const rel of listFiles(VENDOR_DEST)) {
   files[`node_modules/better-sqlite3/${rel}`] = sha256(
     path.join(VENDOR_DEST, ...rel.split("/")),
@@ -294,6 +378,11 @@ mkdirSync(ANTIGRAVITY_VENDOR_DEST, { recursive: true });
 writeFileAtomic(path.join(ANTIGRAVITY_SCRIPTS_DIR, "mcp-server.mjs"), finalBundleBytes);
 writeFileAtomic(path.join(ANTIGRAVITY_SCRIPTS_DIR, "mcp-server.mjs.LEGAL.txt"), finalLegalBytes);
 writeFileAtomic(path.join(ANTIGRAVITY_SCRIPTS_DIR, "index-worker.mjs"), finalWorkerBytes);
+writeFileIfChanged(path.join(ANTIGRAVITY_SCRIPTS_DIR, TREE_SITTER_WORKER_FILE), treeSitterWorkerBytes);
+for (const [name, bytes] of treeSitterAssets) {
+  writeFileIfChanged(path.join(ANTIGRAVITY_SCRIPTS_DIR, TREE_SITTER_ASSETS_DIR_NAME, name), bytes);
+}
+pruneTreeSitterAssets(path.join(ANTIGRAVITY_SCRIPTS_DIR, TREE_SITTER_ASSETS_DIR_NAME), treeSitterAssets);
 for (const entry of VENDOR_ENTRIES) {
   cpSync(
     path.join(VENDOR_DEST, entry),
@@ -321,5 +410,5 @@ const stagedLibFiles = stageTypeScriptLib({
 
 const bundleHash = files["mcp-server.mjs"];
 console.error(
-  `[build:bundle] ok — dist/mcp-server.mjs sha256=${bundleHash} · vendored better-sqlite3 (${Object.keys(files).length - 1} dosya) · dist/bundle-manifest.json · dist/typescript-lib (${String(stagedLibFiles.length)} dosya) · staged integrations/antigravity/causoryn/scripts/`,
+  `[build:bundle] ok — dist/mcp-server.mjs sha256=${bundleHash} · vendored better-sqlite3 (${Object.keys(files).filter((key) => key.startsWith("node_modules/better-sqlite3/")).length} dosya) · tree-sitter worker + ${String(treeSitterAssets.size)} wasm · dist/bundle-manifest.json · dist/typescript-lib (${String(stagedLibFiles.length)} dosya) · staged integrations/antigravity/causoryn/scripts/`,
 );

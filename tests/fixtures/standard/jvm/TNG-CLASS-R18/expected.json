@@ -1,0 +1,9 @@
+{
+  "rule": "A class-level @Test(enabled = false) on the abstract base switches off the plain methods that the base declares and the ones that a class below it declares without a class-level @Test of its own; a class below it with its own class-level @Test runs its plain methods.",
+  "source": "TestNG 7.12.0 org/testng/internal/MethodHelper (isEnabled), org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, JDK15AnnotationFinder.findAnnotationInSuperClasses)",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.MemRepoTest :: own"
+  ]
+}

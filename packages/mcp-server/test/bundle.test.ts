@@ -557,7 +557,8 @@ describe("F1 bundle — Antigravity eklenti sahnelemesi (integrations/antigravit
       files?: Record<string, string>;
     };
     // mcp-server.mjs + mcp-server.mjs.LEGAL.txt + index-worker.mjs + 33 better-sqlite3 dosyası (LICENSE dahil)
-    expect(Object.keys(distManifest.files ?? {}).length).toBe(36);
+    // + tree-sitter-worker.mjs + 4 wasm dosyası (tree-sitter/)
+    expect(Object.keys(distManifest.files ?? {}).length).toBe(41);
     expect(distManifest.files?.["index-worker.mjs"]).toMatch(/^[0-9a-f]{64}$/);
     const workerBundleText = readFileSync(WORKER_BUNDLE_PATH, "utf8");
     expect(workerBundleText).toContain("SqliteGraphRepository");
@@ -575,6 +576,9 @@ describe("F1 bundle — Antigravity eklenti sahnelemesi (integrations/antigravit
     const buildScriptSource = readFileSync(BUILD_SCRIPT, "utf8");
     expect(buildScriptSource).toContain("DÖRT çıktı");
     expect(buildScriptSource).toContain("integrations/antigravity/causoryn/scripts/");
+    // The single-writer lock records its owner and is released only by that owner (build-lock.test.ts).
+    expect(buildScriptSource).toContain("acquireBuildLock");
+    expect(buildScriptSource).not.toMatch(/rmSync\(BUILD_LOCK_DIR/);
   }, 60_000);
 });
 

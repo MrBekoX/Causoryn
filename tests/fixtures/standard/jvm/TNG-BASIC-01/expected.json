@@ -1,0 +1,10 @@
+{
+  "rule": "@Test on public void methods.",
+  "source": "TestNG 7.12.0 org/testng/internal/annotations (AnnotationHelper.findMethodsWithAnnotation, IAnnotationFinder), org/testng/internal/MethodHelper",
+  "oracle": "TestNG 7.12.0",
+  "model": "positive",
+  "tests": [
+    "p.ATest :: a",
+    "p.ATest :: b"
+  ]
+}

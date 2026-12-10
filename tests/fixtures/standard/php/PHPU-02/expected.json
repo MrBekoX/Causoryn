@@ -1,0 +1,14 @@
+{
+  "rule": "The prefix test is case-sensitive: Test*, TEST*, tEst* are not tests; neither are helper methods.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); src/Util/Test.php::isTestMethod(): `str_starts_with($method->getName(), \"test\")` (case-sensitive)",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "positive",
+  "tests": [
+    "Tests\\Unit\\CaseTest :: testReal"
+  ]
+}

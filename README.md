@@ -15,7 +15,7 @@
 
 # Causoryn
 
-**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It analyzes **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, and **Rust** strictly read-only, exposes a lean **11-tool default `core` profile** (with optional `wiki`, `history`, and backward-compatible `full` profiles), and ships **5 canonical agent skills**.
+**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It analyzes **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, **Rust**, **Java**, **Kotlin**, and **PHP** strictly read-only, exposes a lean **11-tool default `core` profile** (with optional `wiki`, `history`, and backward-compatible `full` profiles), and ships **5 canonical agent skills**.
 
 > **Pre-1.0 Release Status:** `0.5.3` is a **Pre-1.0** release (not `1.0.0`; historical `v0.1.0` remains frozen at `4c9c188f`). Since `0.3.0` the default MCP tool surface is the 11-tool `core` profile (previously 29 tools); start the server with `--tool-profile full` to keep the legacy tool names (see the migration notes in [`CHANGELOG.md`](CHANGELOG.md)). Remaining `1.0.0` release gates are tracked transparently in [`CHANGELOG.md`](CHANGELOG.md) and [`docs/en/implementation-status.md`](docs/en/implementation-status.md).
 >
@@ -36,7 +36,7 @@ AI coding agents frequently explore repositories with ad-hoc `grep` and partial 
 
 ```mermaid
 flowchart LR
-  WS["Your Repository<br/>(Strictly Read-Only)"] --> AN["Deterministic Zero-LLM Engine<br/>TS/JS · C#/Roslyn · Python · Go · Rust"]
+  WS["Your Repository<br/>(Strictly Read-Only)"] --> AN["Deterministic Zero-LLM Engine<br/>TS/JS · C#/Roslyn · Python · Go · Rust · Java · Kotlin · PHP"]
   AN --> DB["External Data Root<br/>Shared graph.sqlite (WAL · Leases · file_facts · FTS5)"]
   DB --> MCP["Causoryn MCP Server<br/>11 Core Tools (core|wiki|history|insights|full) · 5 Skills"]
   MCP <-->|"MCP evidence & optional annotations"| AGENT["Your Host Coding Agent<br/>Claude Code · Codex · Antigravity · ZCode"]
@@ -250,8 +250,9 @@ Causoryn is **not** a single-file JS artifact — its runtime properties vary tr
 | **Python** (L2 + L3) | **Python 3.10+** (`python -I -B -X utf8`, `python3` tried first on POSIX, stdlib `ast`) | Zero-compile | 100% offline |
 | **Go** (L1/heuristic + L3: directory + `go.mod` package keying) | **Go 1.26+** (`GOTOOLCHAIN=local`, `GOWORK=off`, `GOPROXY=off`, stdlib `go/parser`) | On-demand `go run` (or prebuilt `CAUSORYN_GO_WORKER_BIN`) | 100% offline |
 | **Rust** (L1/heuristic + L3: staged crate build outside the workspace + SHA-256 binary pinning) | **Rust / Cargo** (`syn` 3 sidecar) | On-demand `cargo build --locked` of a staged crate copy in `~/.causoryn/cache/rust-worker-target` | An uncached build can fetch locked crates from `crates.io`; a populated cache supports offline use |
+| **Java, Kotlin, PHP** (L2 syntactic + L3 routes: Spring/JAX-RS, Ktor `Endpoint` only, Laravel/Symfony; no expression type inference) | **None** — built in: pinned `web-tree-sitter` 0.27.2 + hash-pinned grammar `.wasm` files run in an isolated Node child process (`--permission`) | Prebuilt (zero-compile) | 100% offline |
 
-Missing optional sidecar toolchains (`dotnet`, `python`, `go`, `cargo`) never crash the server — they degrade honestly to L0/L1 file-level provenance (`npx causoryn@latest doctor` inspects sidecar readiness). Every tool the MCP server starts is resolved to an absolute path outside the analyzed workspace.
+Missing optional sidecar toolchains (`dotnet`, `python`, `go`, `cargo`) never crash the server — they degrade honestly to L0/L1 file-level provenance (`npx causoryn@latest doctor` inspects sidecar readiness; Java, Kotlin and PHP are built in and need no toolchain). Every tool the MCP server starts is resolved to an absolute path outside the analyzed workspace.
 
 ---
 
@@ -277,7 +278,7 @@ Full bilingual engineering documentation is organized by [Diátaxis](https://dia
 |---|---|---|
 | **Documentation Hubs** | [English Documentation Hub](docs/en/README.md) | [Türkçe Dokümantasyon Merkezi](docs/README.md) |
 | **Tutorials & How-To** | **[5-Minute Quickstart Tutorial](docs/en/tutorial-5-minutes.md)** · [Prompting & Architecture Portals](docs/en/prompting-and-architecture-portals.md) · [CLI & Configuration](docs/en/cli-and-configuration.md) · [Host Setup Guides](docs/en/README.md#1-tutorials--how-to-guides) | [Prompt ve Mimari Portal Rehberi](docs/prompting-and-architecture-portals.md) · [CLI ve Konfigürasyon](docs/cli-and-configuration.md) · [Host Kurulum Kılavuzları](docs/README.md#1-başlangıç-ve-uygulama-rehberleri-tutorials--how-to) |
-| **Reference** | [MCP Tool Contracts (11 Core / 32 Full)](docs/en/tool-contracts.md) · [5-Language Analyzers](docs/en/language-analyzers.md) · [Living Wiki Spec](docs/en/wiki-spec.md) · [Compatibility Matrix](docs/en/compatibility-matrix.md) | [MCP Araç Sözleşmeleri](docs/tool-contracts.md) · [5-Dil Analizörleri](docs/language-analyzers.md) · [Living Wiki Belirtimi](docs/wiki-spec.md) · [Uyumluluk Matrisi](docs/compatibility-matrix.md) |
+| **Reference** | [MCP Tool Contracts (11 Core / 32 Full)](docs/en/tool-contracts.md) · [8-Language Analyzers](docs/en/language-analyzers.md) · [Living Wiki Spec](docs/en/wiki-spec.md) · [Compatibility Matrix](docs/en/compatibility-matrix.md) | [MCP Araç Sözleşmeleri](docs/tool-contracts.md) · [8 Dilli Analizörler](docs/language-analyzers.md) · [Living Wiki Belirtimi](docs/wiki-spec.md) · [Uyumluluk Matrisi](docs/compatibility-matrix.md) |
 | **Explanation & Architecture** | [Architecture Overview](docs/en/architecture.md) · [No-LLM Architecture Policy](docs/en/adr/ADR-002-no-llm.md) | [Mimari Özeti](docs/architecture.md) · [No-LLM Politikası](docs/adr/ADR-002-no-llm.md) |
 | **Assurance & Benchmarks** | [Security Audit](docs/en/security-pass.md) · [Benchmarks](docs/en/benchmarks.md) · [Implementation Status](docs/en/implementation-status.md) | [Güvenlik Denetimi](docs/security-pass.md) · [Performans Ölçümleri](docs/benchmarks.md) · [Uygulama Durumu](docs/implementation-status.md) |
 | **Single-File Bilingual Overview** | [Bilingual Architecture & Project Overview (TR · EN)](docs/project-overview.tr-en.md) | [İki Dilli Proje ve Mimari Özeti (TR · EN)](docs/project-overview.tr-en.md) |

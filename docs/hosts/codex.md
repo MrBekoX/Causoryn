@@ -183,13 +183,15 @@ CAUSORYN_TOOL_PROFILE = "full"
 npm run build:bundle --workspace packages/mcp-server
 ```
 
-Betik yalnızca `packages/mcp-server/package.json` içinde tanımlıdır (depo kökünde `--workspace` olmadan çalıştırmak `Missing script` hatasıyla başarısız olur). Deterministik çıktı 36 girdili bir `bundle-manifest.json` ile tanımlanır:
+Betik yalnızca `packages/mcp-server/package.json` içinde tanımlıdır (depo kökünde `--workspace` olmadan çalıştırmak `Missing script` hatasıyla başarısız olur). Deterministik çıktı 41 girdili bir `bundle-manifest.json` ile tanımlanır:
 
 ```text
 packages/mcp-server/dist/
-├── bundle-manifest.json         ← sıralı SHA-256 manifesti (36 girdi)
+├── bundle-manifest.json         ← sıralı SHA-256 manifesti (41 girdi)
 ├── mcp-server.mjs               ← stdio giriş noktası (src/stdio.ts'ten derlenir)
 ├── index-worker.mjs             ← indeksleme worker_threads giriş noktası
+├── tree-sitter-worker.mjs       ← Java/Kotlin/PHP worker bundle'ı
+├── tree-sitter/                 ← web-tree-sitter.wasm + üç gramer .wasm (SHA-256 ile sabit)
 ├── mcp-server.mjs.LEGAL.txt     ← esbuild'in ürettiği üçüncü taraf lisans bildirimleri
 └── node_modules/better-sqlite3/ ← native modül (LICENSE, package.json, lib/, prebuilds/)
 ```

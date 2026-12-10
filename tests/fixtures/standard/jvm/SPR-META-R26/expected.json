@@ -1,0 +1,15 @@
+{
+  "rule": "A default that is written on the composed annotation equals the default of the attribute and counts as the default: the value of the meta-annotation applies, through two levels of defaults.",
+  "source": "Spring Framework 7.1.0 and 6.2.19 spring-core org/springframework/core/annotation (AnnotationTypeMapping.collectAliases and processAliases, MirrorSets.MirrorSet.resolve, TypeMappedAnnotation.getValue, AliasFor); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a0 -> p.A0.h",
+    "GET /a1/u -> p.A1.h",
+    "GET /a2/d2 -> p.A2.h",
+    "GET /a3/u -> p.A3.h",
+    "GET /a4/d2 -> p.A4.h",
+    "GET /a5 -> p.A5.h",
+    "GET /a6/u -> p.A6.h"
+  ]
+}

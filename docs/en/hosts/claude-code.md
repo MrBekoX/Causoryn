@@ -166,13 +166,15 @@ Profiles combine with commas (`wiki,history`). Precedence is `--tool-profile` > 
 npm run build:bundle --workspace packages/mcp-server
 ```
 
-The script exists only in `packages/mcp-server/package.json`; running it at the repository root without `--workspace` fails with `Missing script`. The output is deterministic across builds and is described by a 36-entry `bundle-manifest.json` (sorted SHA-256 per file):
+The script exists only in `packages/mcp-server/package.json`; running it at the repository root without `--workspace` fails with `Missing script`. The output is deterministic across builds and is described by a 41-entry `bundle-manifest.json` (sorted SHA-256 per file):
 
 ```text
 packages/mcp-server/dist/
-├── bundle-manifest.json         ← sorted SHA-256 manifest (36 entries)
+├── bundle-manifest.json         ← sorted SHA-256 manifest (41 entries)
 ├── mcp-server.mjs               ← stdio entrypoint (built from src/stdio.ts)
 ├── index-worker.mjs             ← indexing worker_threads entrypoint
+├── tree-sitter-worker.mjs       ← Java/Kotlin/PHP worker bundle
+├── tree-sitter/                 ← web-tree-sitter.wasm + three grammar .wasm files (SHA-256 pinned)
 ├── mcp-server.mjs.LEGAL.txt     ← third-party license notices emitted by esbuild
 └── node_modules/better-sqlite3/ ← native module (LICENSE, package.json, lib/, prebuilds/)
 ```

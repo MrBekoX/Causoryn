@@ -1,0 +1,30 @@
+{
+  "rule": "A test call that follows a return, throw, exit or die of its file or describe closure is registered only when that one is not taken; when the guard is not taken the tool lists the test, and a worker that cannot know must not call it verified.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); overrides/Runner/TestSuiteLoader.php::load() (`include_once $suiteClassFile;`); PHP manual, `return` (\"if called from within an included file, return ends execution of that file\")",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "outside",
+  "tests": [
+    "P\\Tests\\Feature\\DieTest :: after_the_die_guard",
+    "P\\Tests\\Feature\\ExampleTest :: adds_up",
+    "P\\Tests\\Feature\\ExampleTest :: it_works",
+    "P\\Tests\\Feature\\ExitTest :: after_the_exit_guard",
+    "P\\Tests\\Feature\\GotoTest :: after_the_label",
+    "P\\Tests\\Feature\\GroupTest :: _group__→_it_nested_after_the_guard",
+    "P\\Tests\\Feature\\OrExitTest :: after_the_bare_exit_guard",
+    "P\\Tests\\Feature\\ReturnTest :: after_the_return_guard",
+    "P\\Tests\\Feature\\TernaryTest :: after_the_ternary_guard",
+    "P\\Tests\\Feature\\ThrowTest :: after_the_throw_guard"
+  ],
+  "notVerified": [
+    "P\\Tests\\Feature\\DieTest :: after_the_die_guard",
+    "P\\Tests\\Feature\\ExitTest :: after_the_exit_guard",
+    "P\\Tests\\Feature\\GotoTest :: after_the_label",
+    "P\\Tests\\Feature\\GroupTest :: _group__→_it_nested_after_the_guard",
+    "P\\Tests\\Feature\\OrExitTest :: after_the_bare_exit_guard",
+    "P\\Tests\\Feature\\ReturnTest :: after_the_return_guard",
+    "P\\Tests\\Feature\\TernaryTest :: after_the_ternary_guard",
+    "P\\Tests\\Feature\\ThrowTest :: after_the_throw_guard"
+  ]
+}

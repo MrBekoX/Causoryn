@@ -1,0 +1,7 @@
+{
+  "rule": "Kotlin: constructor call through a type alias.",
+  "source": "Kotlin language specification (kotlinlang.org/spec): Declarations, Type alias",
+  "oracle": "kotlinc 2.5.0, javap",
+  "model": "positive",
+  "calls": []
+}

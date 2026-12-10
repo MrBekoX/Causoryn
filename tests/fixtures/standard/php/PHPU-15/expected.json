@@ -1,0 +1,12 @@
+{
+  "rule": "Only classes that extend PHPUnit\\Framework\\TestCase (directly or through other classes) are test classes; a class named FooTest with test* methods that does not extend it is not.",
+  "source": "phpunit/phpunit 12.5.48 (11.5.58, 10.5.67, 9.6.39); src/Runner/TestSuiteLoader.php line 63 (`isSubclassOf(TestCase::class)`); sebastianbergmann/phpunit-documentation-english 12.5 src/writing-tests-for-phpunit.rst",
+  "oracle": [
+    "phpunit/phpunit 12.5.48",
+    "phpunit/phpunit 11.5.58",
+    "phpunit/phpunit 10.5.67",
+    "phpunit/phpunit 9.6.39"
+  ],
+  "model": "negative",
+  "tests": []
+}

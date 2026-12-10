@@ -1,0 +1,22 @@
+{
+  "rule": "A verb and path registered more than once keeps the last registration, whichever file registers it: withRouting loads api before web, the health route is registered after the web files, and a require places the routes of the file at the statement.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Configuration/ApplicationBuilder.php::buildRoutingCallback(); illuminate/routing v13.45.0 src/Illuminate/Routing/RouteCollection.php::addToCollections() (a route is stored under its method and its domain and uri)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "positive",
+  "routes": [
+    "GET /api/health -> App\\Http\\Controllers\\PhotoController::index",
+    "GET /up -> App\\Http\\Controllers\\PostController::show",
+    "GET /photos -> App\\Http\\Controllers\\PhotoCommentController::index",
+    "GET /posts -> App\\Http\\Controllers\\PostController::index",
+    "GET /posts/create -> App\\Http\\Controllers\\PostController::create",
+    "POST /posts -> App\\Http\\Controllers\\PostController::store",
+    "GET /posts/{post} -> App\\Http\\Controllers\\PhotoController::show",
+    "GET /posts/{post}/edit -> App\\Http\\Controllers\\PostController::edit",
+    "PUT /posts/{post} -> App\\Http\\Controllers\\PostController::update",
+    "PATCH /posts/{post} -> App\\Http\\Controllers\\PostController::update",
+    "DELETE /posts/{post} -> App\\Http\\Controllers\\PostController::destroy"
+  ]
+}

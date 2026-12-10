@@ -1,0 +1,12 @@
+{
+  "rule": "Route::query registers a route for the HTTP QUERY method (exists in Laravel 13 only; Laravel 12 has no such method).",
+  "source": "illuminate/routing v13.45.0 (laravel/framework v13.45.0) src/Illuminate/Routing/Router.php::query() (Laravel 13.45.0; absent in 12.75.0)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "QUERY /search -> App\\Http\\Controllers\\UserController::index"
+  ]
+}

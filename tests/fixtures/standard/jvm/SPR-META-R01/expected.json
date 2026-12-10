@@ -1,0 +1,10 @@
+{
+  "rule": "A composed @RequestMapping annotation whose attributes are aliases of the mapping's path and method (@AliasFor(annotation = RequestMapping.class, attribute = ...)): the alias value is the path, and the alias default (GET) is the method even when the use site does not write it.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping, AnnotationTypeMappings, AnnotationsScanner); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "GET /a/x -> p.A.x",
+    "POST /a/y -> p.A.y"
+  ]
+}

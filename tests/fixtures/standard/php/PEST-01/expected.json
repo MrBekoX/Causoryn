@@ -1,0 +1,12 @@
+{
+  "rule": "test(\"description\", closure) and it(\"description\", closure) define tests (Pest 4); the file name ends in Test.php.",
+  "source": "pestphp/pest v4.7.8 (phpunit/phpunit 12.5); src/Functions.php::test(), it(); pestphp/docs master writing-tests.md",
+  "oracle": [
+    "pestphp/pest v4.7.8 (phpunit/phpunit 12.5)"
+  ],
+  "model": "positive",
+  "tests": [
+    "P\\Tests\\CalcTest :: adds_numbers",
+    "P\\Tests\\CalcTest :: it_adds_zero"
+  ]
+}

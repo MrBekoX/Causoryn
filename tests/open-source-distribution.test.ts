@@ -14,7 +14,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -34,6 +34,14 @@ import {
   resolveCodexPluginCommand,
   type CodexManifestEntry,
 } from "./helpers/codex-plugin-launch.js";
+import {
+  PROBE_SYMBOLS,
+  createProbeWorkspace,
+  probeRootArgs,
+  probeWorkspace,
+  removeProbeWorkspace,
+  type ProbeLanguage,
+} from "./helpers/jvm-php-workspace-probe.js";
 
 /**
  * K-021 Açık Kaynak Çoklu-Host Dağıtım Sözleşme ve Uçtan Uca Paket Testi.
@@ -106,6 +114,25 @@ const EXPECTED_SKILLS = [
   "verify-change",
   "architecture-blueprint",
 ] as const;
+
+/** The runtime wasm and the three vendored grammars the tree-sitter worker loads from dist/tree-sitter/. */
+const TREE_SITTER_ASSET_FILES = [
+  "web-tree-sitter.wasm",
+  "tree-sitter-java.wasm",
+  "tree-sitter-kotlin.wasm",
+  "tree-sitter-php.wasm",
+] as const;
+
+/**
+ * The published causoryn@0.5.3 tarball, measured before the Java, Kotlin and PHP worker was added.
+ * The total is only logged: a tree can carry other changes since 0.5.3 (native workers, host code),
+ * so the budget below applies to the files this feature adds, which are measured on their own.
+ */
+const BASELINE_PACKED_BYTES = 17_695_539;
+const BASELINE_UNPACKED_BYTES = 57_577_580;
+/** What the worker bundle and its four wasm files may add: under 1.0 MB packed (gzip) and 6.5 MB unpacked. */
+const MAX_PACKED_GROWTH_BYTES = 1_000_000;
+const MAX_UNPACKED_GROWTH_BYTES = 6_500_000;
 
 const tempDirs: string[] = [];
 
@@ -184,6 +211,8 @@ function isCausorynPackageAlreadyStaged(): boolean {
     path.join(PKG_DIR, "dist", "node_modules", "better-sqlite3", "package.json"),
     path.join(PKG_DIR, "dist", "node_modules", "better-sqlite3", "LICENSE"),
     path.join(PKG_DIR, "dist", "typescript-lib", "lib.es2022.full.d.ts"),
+    path.join(PKG_DIR, "dist", "tree-sitter-worker.mjs"),
+    ...TREE_SITTER_ASSET_FILES.map((name) => path.join(PKG_DIR, "dist", "tree-sitter", name)),
     path.join(PKG_DIR, "native", "python-worker", "worker.py"),
     path.join(PKG_DIR, "native", "roslyn-worker", "Causoryn.RoslynWorker.dll"),
     path.join(PKG_DIR, "native", "roslyn-worker", "Microsoft.CodeAnalysis.CSharp.dll"),
@@ -1037,6 +1066,8 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
       expect(files).toContain("dist/node_modules/better-sqlite3/package.json");
       expect(files).toContain("dist/node_modules/better-sqlite3/LICENSE");
       expect(files).toContain("dist/typescript-lib/lib.es2022.full.d.ts");
+      expect(files).toContain("dist/tree-sitter-worker.mjs");
+      for (const asset of TREE_SITTER_ASSET_FILES) expect(files).toContain(`dist/tree-sitter/${asset}`);
       expect(files).toContain("scripts/lib/node-version-guard.mjs");
       expect(files).toContain("scripts/lib/asset-root.mjs");
       expect(files).toContain("scripts/causoryn-plugin");
@@ -1141,6 +1172,14 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
         "Eemeli Aro",
         "Stefan Terdell",
         "SQLite",
+        "web-tree-sitter",
+        "tree-sitter-java",
+        "tree-sitter-kotlin",
+        "tree-sitter-php",
+        "Max Brunsfeld",
+        "Ayman Nadeem",
+        "Amaan Qureshi",
+        "Josh Vera",
       ]) {
         expect(noticesContent).toContain(requiredAttribution);
       }
@@ -1223,6 +1262,85 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
       };
       expect(cliInitMsg.serverInfo?.name).toBe(SERVER_NAME);
       expect(cliInitMsg.serverInfo?.version).toBe(SERVER_VERSION);
+    },
+  );
+
+  /**
+   * The Java, Kotlin and PHP worker travels in the tarball: the packed server, started from the
+   * unpacked package, indexes a small workspace of the three languages with symbols and CALLS
+   * edges (without the worker every file would be a bare File node at tier L0), and the tarball
+   * grew by no more than the worker bundle and its four wasm files.
+   */
+  it.runIf(bundlePresent)(
+    "the packed tarball ships the tree-sitter worker: sizes stay within the budget and Java, Kotlin and PHP are analysed",
+    { timeout: 240_000 },
+    async () => {
+      const sandbox = createTempDir("tgz-tree-sitter");
+      const unpackedPkg = packAndUnpackCausorynTarball(sandbox);
+      const packOut = path.join(sandbox, "pack-out");
+      const tgz = readdirSync(packOut)
+        .filter((name) => name.endsWith(".tgz"))
+        .map((name) => path.join(packOut, name))[0];
+      expect(tgz).toBeDefined();
+
+      const manifest = readJsonObject(path.join(unpackedPkg, "package.json"));
+      expect(manifest["dependencies"]).toEqual({});
+
+      const files = listAllFilesRelative(unpackedPkg);
+      expect(files).toContain("dist/tree-sitter-worker.mjs");
+      for (const asset of TREE_SITTER_ASSET_FILES) expect(files).toContain(`dist/tree-sitter/${asset}`);
+      const packedBytes = statSync(tgz ?? "").size;
+      const unpackedBytes = files.reduce((sum, rel) => sum + statSync(path.join(unpackedPkg, rel)).size, 0);
+      // The files this feature adds, measured on their own: raw size and gzip -9 size (the packed cost).
+      const addedFiles = ["dist/tree-sitter-worker.mjs", ...TREE_SITTER_ASSET_FILES.map((asset) => `dist/tree-sitter/${asset}`)];
+      let addedUnpacked = 0;
+      let addedPacked = 0;
+      for (const rel of addedFiles) {
+        const bytes = readFileSync(path.join(unpackedPkg, rel));
+        addedUnpacked += bytes.length;
+        addedPacked += gzipSync(bytes, { level: 9 }).length;
+      }
+      // The measured sizes go to the run log so a release can be compared with the 0.5.3 reference.
+      console.info(
+        `[tarball size] total packed=${String(packedBytes)} (${String(packedBytes - BASELINE_PACKED_BYTES)} over the 0.5.3 reference) unpacked=${String(unpackedBytes)} (${String(unpackedBytes - BASELINE_UNPACKED_BYTES)} over) files=${String(files.length)}; added by the worker: unpacked=${String(addedUnpacked)} gzip=${String(addedPacked)}`,
+      );
+      expect(addedPacked).toBeLessThan(MAX_PACKED_GROWTH_BYTES);
+      expect(addedUnpacked).toBeLessThan(MAX_UNPACKED_GROWTH_BYTES);
+
+      const fakeHome = path.join(sandbox, "fake-home");
+      mkdirSync(fakeHome, { recursive: true });
+      const workspace = createProbeWorkspace();
+      tempDirs.push(workspace);
+      try {
+        const env: NodeJS.ProcessEnv = {
+          ...process.env,
+          HOME: fakeHome,
+          USERPROFILE: fakeHome,
+          CODEX_HOME: path.join(fakeHome, ".codex"),
+        };
+        delete env["CLAUDE_CONFIG_DIR"];
+        delete env["CAUSORYN_CONFIG"];
+        const outcome = await probeWorkspace({
+          command: process.execPath,
+          args: [path.join(unpackedPkg, "scripts", "causoryn.mjs"), "mcp", ...probeRootArgs(workspace)],
+          cwd: unpackedPkg,
+          env,
+        });
+        for (const language of Object.keys(PROBE_SYMBOLS) as ProbeLanguage[]) {
+          const names = PROBE_SYMBOLS[language];
+          expect(outcome.tiers[language], `${language} tier`).toBeDefined();
+          expect(outcome.tiers[language], `${language} tier`).not.toBe("L0");
+          for (const query of [names.type, names.member]) {
+            expect(
+              (outcome.hits[query] ?? []).some((hit) => hit.language === language && hit.kind !== "File"),
+              `${language} symbol ${query}: ${JSON.stringify(outcome.hits[query])}`,
+            ).toBe(true);
+          }
+        }
+        expect(outcome.callsEdges).toBeGreaterThanOrEqual(3);
+      } finally {
+        removeProbeWorkspace(workspace);
+      }
     },
   );
 

@@ -1,0 +1,7 @@
+### pest4: pestphp/pest v4.7.8 (phpunit/phpunit 12.5)
+$ php vendor/bin/pest --list-tests   # the project root holds tests/Pest.php, phpunit.xml lists tests/Feature and Modules/*/tests/Feature
+   INFO  Available tests:
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_adds_up
+ - P\Tests\Feature\ExampleTest::__pest_evaluable_it_works
+ - P\Modules\Blog\tests\Feature\PostTest::__pest_evaluable_adds_up
+ - P\Modules\Blog\tests\Feature\PostTest::__pest_evaluable_it_works.

@@ -1,0 +1,11 @@
+{
+  "rule": "Aliases with defaults: an alias with a non-empty default for another attribute (produces) does not hide the path alias, and a use site without arguments gets the alias default (an empty path), so the route is the class path alone.",
+  "source": "Spring Framework 7.1.0 spring-core org/springframework/core/annotation (AnnotationTypeMapping, AnnotationTypeMappings, AnnotationsScanner); spring-webmvc RequestMappingHandlerMapping.getMappingForMethod",
+  "oracle": "spring-webmvc 7.1.0 and 6.2.19",
+  "model": "positive",
+  "routes": [
+    "DELETE /a/e -> p.A.e",
+    "GET /a -> p.A.h2",
+    "GET /a/h -> p.A.h"
+  ]
+}

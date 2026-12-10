@@ -1,0 +1,6 @@
+# JUnit Jupiter 6.1.3
+TEST p.RenamedTest :: plain   {junit-jupiter, test}
+TEST p.RenamedTest :: renamedOnJvm   {junit-jupiter, test}
+# JUnit Jupiter 5.14.5
+TEST p.RenamedTest :: plain   {junit-jupiter, test}
+TEST p.RenamedTest :: renamedOnJvm   {junit-jupiter, test}

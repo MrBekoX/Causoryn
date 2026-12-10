@@ -1,0 +1,13 @@
+{
+  "rule": "Laravel 8 layout: a method of the provider that map() does not call (mapAdminRoutes()) is never run, so the file it loads under its prefix is not loaded there.",
+  "source": "laravel/framework v13.45.0 src/Illuminate/Foundation/Support/Providers/RouteServiceProvider.php::loadRoutes() (runs routes() closure or map(), never another method)",
+  "oracle": [
+    "laravel/framework v13.45.0 (illuminate/routing v13.45.0)",
+    "laravel/framework v12.75.0 (illuminate/routing v12.75.0)"
+  ],
+  "model": "outside",
+  "routes": [
+    "GET /api/users -> App\\Http\\Controllers\\UserController::index",
+    "GET /home -> App\\Http\\Controllers\\UserController::index"
+  ]
+}
