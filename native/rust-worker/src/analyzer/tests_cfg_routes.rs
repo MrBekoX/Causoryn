@@ -282,6 +282,38 @@ fn a_gate_inside_a_route_handler_body_caps_its_calls_not_the_route() {
     assert_eq!(routes(&result), [route("verified", "GET /x", "crate::h")]);
 }
 
+#[test]
+fn an_in_body_gate_in_one_declaration_does_not_make_the_other_declarations_call_common() {
+    let g = "#[cfg(feature = \"f\")]";
+    // Two declarations of one caller (unix / not(unix)): one makes the call only under a gated
+    // `let`, a match arm, a struct field, an expression statement or a nested gate.
+    let src = format!(
+        "#[cfg(unix)] fn a() {{ {g} let _x = fx(); fz(); }}\n#[cfg(not(unix))] fn a() {{ let _x = fx(); fz(); }}\n\
+#[cfg(unix)] fn b(n: u32) -> u32 {{ match n {{ {g} 0 => fx(), _ => fz() }} }}\n#[cfg(not(unix))] fn b(n: u32) -> u32 {{ match n {{ 0 => fx(), _ => fz() }} }}\n\
+struct S {{ x: u32, {g} y: u32 }}\n#[cfg(unix)] fn c() -> u32 {{ let s = S {{ x: fz(), {g} y: fx() }}; s.x }}\n#[cfg(not(unix))] fn c() -> u32 {{ let s = S {{ x: fz(), y: fx() }}; s.x }}\n\
+#[cfg(unix)] fn d() {{ {g} {{ #[cfg(unix)] fx(); }} fz(); }}\n#[cfg(not(unix))] fn d() {{ fx(); fz(); }}\n\
+fn fx() -> u32 {{ 1 }}\nfn fz() -> u32 {{ 3 }}\n"
+    );
+    let result = run(&[("src/main.rs", &src)]);
+    for caller in ["a", "b", "c", "d"] {
+        assert_eq!(
+            verified_calls(&result, &format!("crate::{caller}")),
+            ["crate::fz"],
+            "{caller}"
+        );
+    }
+    // A body gate that is one of the declaration's own gates holds wherever it exists; a stricter
+    // one does not; `cfg_attr` without a `cfg` is no gate.
+    let src = "#[cfg(feature = \"f\")] fn s() { #[cfg(feature = \"f\")] fx(); }\n#[cfg(not(feature = \"f\"))] fn s() { fx(); }\n\
+#[cfg(feature = \"f\")] fn t() { #[cfg(all(feature = \"f\", feature = \"g\"))] fx(); }\n#[cfg(not(feature = \"f\"))] fn t() { fx(); }\n\
+#[cfg(feature = \"f\")] fn u() { #[cfg_attr(feature = \"g\", allow(unused))] fx(); }\n#[cfg(not(feature = \"f\"))] fn u() { fx(); }\n\
+fn fx() -> u32 { 1 }\n";
+    let result = run(&[("src/main.rs", src)]);
+    assert_eq!(verified_calls(&result, "crate::s"), ["crate::fx"]);
+    assert!(verified_calls(&result, "crate::t").is_empty());
+    assert_eq!(verified_calls(&result, "crate::u"), ["crate::fx"]);
+}
+
 fn warning_of(result: &Value, name: &str) -> String {
     result["warnings"]
         .as_array()

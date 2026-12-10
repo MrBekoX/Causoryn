@@ -152,8 +152,8 @@ const expectedOf = (id: string): Expected => JSON.parse(readFileSync(path.join(R
 describe.skipIf(!bootstrap.workerReady)("the Rust standard", () => {
   const responses = new Map<string, Response>();
 
-  it("has a fixture for every row of the table and for the scope-attribute rows R-ACT-21 to 23 and the gated-statement rows C-CFG-03 and 04", () => {
-    expect(rows.length).toBe(192);
+  it("has a fixture for every row of the table and for the scope-attribute rows R-ACT-21 to 23 and the gated-statement rows C-CFG-03 to 06", () => {
+    expect(rows.length).toBe(194);
     expect(rows.filter((id) => !/^[CHIRT]-[A-Z]+-\d{2}$/.test(id))).toEqual([]);
   });
 

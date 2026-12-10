@@ -328,6 +328,14 @@ bound to none of them in particular:
   the gates shared by all declarations (an inherent `fn fmt` next to a `#[cfg(feature = "display")]
   impl Display ... fn fmt`) exists wherever the node does, so its calls keep their resolution;
   only declarations that carry extra gates are held to the calls every alternative makes.
+  "Makes that call" counts a call only when it exists in every configuration of the declaration:
+  a call inside a subtree that carries an in-body gate (an expression of any kind, a `let`, a
+  match arm or a struct-literal field under `#[cfg(..)]`) is not counted, unless every gate of
+  that subtree is already one of the declaration's own gates (`#[cfg(unix)] fn go()` with a
+  `#[cfg(unix)] let ..` inside; a gate repeating the enclosing module's gate). So a plain call to
+  `f` next to another declaration that calls `f` only under `#[cfg(feature = "x")]` is
+  `heuristic`. A `#[cfg(P)]` / `#[cfg(not(P))]` pair of statements inside one declaration stays
+  `heuristic` for both calls (the statement-pair rule, as everywhere).
 
 **Route detection (L3):** an attribute whose last path segment is `get`, `post`, `put`, `delete`,
 `patch`, `head`, `options`, `connect` or `trace` (case-insensitive; `actix_web::get` works too)
