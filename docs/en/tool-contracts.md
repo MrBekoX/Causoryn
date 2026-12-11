@@ -45,7 +45,7 @@ Every tool returns the strict 10-field `EnvelopeSchema` (`packages/mcp-server/sr
 9. `nextCursor` — `string | null` (opaque pagination cursor).
 10. `error` — `null` when `status` is `ok` or `partial`; `{ code, message, retryable, userAction }` when `status` is `error`.
 
-Domain, policy and authorization errors travel inside `envelope.error` with MCP `isError: false`; they are never protocol crashes. Inputs that fail the wire schema are rejected by the MCP SDK with a protocol-level `isError: true`; inputs that pass the schema but violate semantic rules return an envelope `INVALID_ARGUMENT`. `INTERNAL_ERROR` is the catch-all for unexpected failures on every tool: the raw message is logged to `stderr` only, and the client receives a generic message that includes the `requestId`.
+Domain, policy and authorization errors travel inside `envelope.error` with MCP `isError: false`; they are never protocol crashes. Inputs that fail the wire schema are rejected by the MCP SDK with an `isError: true` result (without `structuredContent`); an unknown tool name is a JSON-RPC protocol error (`-32602`, invalid params; in both protocol eras), not an `isError` result; inputs that pass the schema but violate semantic rules return an envelope `INVALID_ARGUMENT`. `INTERNAL_ERROR` is the catch-all for unexpected failures on every tool: the raw message is logged to `stderr` only, and the client receives a generic message that includes the `requestId`.
 
 `stdout` carries only MCP JSON-RPC frames; operational logs go to `stderr` with a `[causoryn]` prefix. Every tool declares MCP `annotations` with `idempotentHint: true` and `openWorldHint: false`, and with `destructiveHint: false`; the one exception is `causoryn_wiki_annotate` (`destructiveHint: true`, because it rewrites notes in place and deletes overlay rows). `readOnlyHint` is listed per tool below. `idempotentHint` says that repeating a call with the same arguments leaves no additional effect: it is obvious for the read-only tools and also holds for the tools that write Causoryn-owned state, because an index refresh coalesces into the identical pending job or is `reused`, history calls serve the same commit analysis from the cache, an export writes the same bytes, a wiki build republishes the same snapshot, and a repeated `causoryn_wiki_annotate` call adds nothing further (an identical add is reported as unchanged; a stale `expectedVersion` is refused with `WIKI_NOTE_CONFLICT`).
 
@@ -333,7 +333,7 @@ Typical error codes: `WORKSPACE_NOT_AUTHORIZED`, `INDEX_NOT_READY`, `INVALID_ARG
 - `SERVER_NAME = "causoryn"` — `serverInfo.name` in the MCP `initialize` response.
 - `SERVER_VERSION` — kept in sync with `package.json`; `0.6.0` for the latest release. `1.0.0` is not declared.
 - `SCHEMA_VERSION = "2.0"` — `envelope.schemaVersion` on every tool.
-- `protocol.revision` — `LATEST_PROTOCOL_VERSION` re-exported from `@modelcontextprotocol/sdk` (1.32.2). Causoryn runs only a stdio server.
+- `protocol.revision` — a fixed revision that Causoryn reports (`2025-11-25`), not one read from the SDK. An SDK upgrade does not change the envelope bytes, and the value is the same in both protocol eras; it does not say which era a connection uses. Causoryn runs only a stdio server.
 
 ### 2. Language Adapter Matrix (`INDEXED_ADAPTERS`, `packages/indexing/src/index.ts`)
 

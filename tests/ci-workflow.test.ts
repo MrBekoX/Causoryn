@@ -1691,12 +1691,20 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
 
     const names = sbom.components.map((c) => c.name);
     for (const requiredComp of [
-      "@modelcontextprotocol/sdk",
+      // The MCP SDK v2 packages are bundled; ajv, ajv-formats, fast-deep-equal,
+      // json-schema-traverse, fast-uri and content-type are inlined into their dist files.
+      "@modelcontextprotocol/server",
+      "@modelcontextprotocol/core",
+      "ajv",
+      "ajv-formats",
+      "fast-deep-equal",
+      "json-schema-traverse",
+      "fast-uri",
+      "content-type",
       "zod",
       "better-sqlite3",
       "typescript",
       "yaml",
-      "ajv",
       "Microsoft.CodeAnalysis.Common",
       "Microsoft.CodeAnalysis.CSharp",
       "sqlite",
@@ -1707,6 +1715,21 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
     ]) {
       expect(names, `SBOM bileşeni eksik: ${requiredComp}`).toContain(requiredComp);
     }
+    // The v1 SDK is gone and must not be listed.
+    expect(names).not.toContain("@modelcontextprotocol/sdk");
+    // The listed versions are the ones really inside the bundle: the SDK's own
+    // package version, and the inlined ajv version read from the region marker
+    // the SDK build leaves in its dist file.
+    const sdkServerDir = path.join(REPO_ROOT, "node_modules", "@modelcontextprotocol", "server");
+    const sdkServerVersion = (JSON.parse(readFileSync(path.join(sdkServerDir, "package.json"), "utf8")) as { version: string })
+      .version;
+    expect(sbom.components.find((c) => c.name === "@modelcontextprotocol/server")?.version).toBe(sdkServerVersion);
+    const ajvProviderFile = readdirSync(path.join(sdkServerDir, "dist")).find((f) => /^ajvProvider-.*\.mjs$/.test(f));
+    const inlinedAjvVersion = /^\/\/#region .*\/\.pnpm\/ajv@(\d+\.\d+\.\d+)\//m.exec(
+      readFileSync(path.join(sdkServerDir, "dist", ajvProviderFile ?? "missing"), "utf8"),
+    )?.[1];
+    expect(inlinedAjvVersion, "the SDK dist must mark its inlined ajv version").toBeDefined();
+    expect(sbom.components.find((c) => c.name === "ajv")?.version).toBe(inlinedAjvVersion);
     for (const comp of sbom.components) {
       expect(comp.version, `SBOM sürümü boş: ${comp.name}`).toMatch(/^\d+\.\d+\.\d+/);
       expect(comp.purl, `SBOM purl sürümü içermeli: ${comp.name}`).toContain(`@${comp.version}`);

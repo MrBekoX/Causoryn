@@ -25,6 +25,9 @@ const DOCS = {
   claudeDoc: fileURLToPath(
     new URL("../docs/hosts/claude-code.md", import.meta.url),
   ),
+  claudeDocEn: fileURLToPath(
+    new URL("../docs/en/hosts/claude-code.md", import.meta.url),
+  ),
   codexDoc: fileURLToPath(
     new URL("../docs/hosts/codex.md", import.meta.url),
   ),
@@ -36,6 +39,9 @@ const DOCS = {
   ),
   antigravityDoc: fileURLToPath(
     new URL("../docs/hosts/antigravity.md", import.meta.url),
+  ),
+  antigravityDocEn: fileURLToPath(
+    new URL("../docs/en/hosts/antigravity.md", import.meta.url),
   ),
   zcodeDoc: fileURLToPath(
     new URL("../docs/hosts/zcode.md", import.meta.url),
@@ -353,6 +359,82 @@ describe("docs/hosts/codex.md (F4)", () => {
       // The inline bootstrap is gone; the docs must not describe it.
       expect(text, doc).not.toContain("--eval");
       expect(text, doc).not.toContain("[causoryn-codex]");
+    }
+  });
+});
+
+/**
+ * Protocol negotiation escape hatches: the server answers both protocol eras;
+ * the Claude Code and Codex pages must name the switches a user needs when a
+ * host picks the wrong era, and must record the eras measured live on each host.
+ */
+describe("protocol negotiation escape hatches (Claude Code and Codex pages, TR + EN)", () => {
+  it("Claude Code pages name MCP_PROTOCOL_NEGOTIATION=legacy, MCP_SDK_GENERATION=v1 and the 7-day probe skip", () => {
+    for (const doc of [DOCS.claudeDoc, DOCS.claudeDocEn]) {
+      expect(existsSync(doc), `${doc} must exist`).toBe(true);
+      const text = readFileSync(doc, "utf8");
+      expect(text, doc).toContain("MCP_PROTOCOL_NEGOTIATION=legacy");
+      expect(text, doc).toContain("MCP_SDK_GENERATION=v1");
+      expect(text, doc).toContain("MCP_PROTOCOL_NEGOTIATION=auto");
+      expect(text, doc).toMatch(/7 (days|gün)/);
+      expect(text, doc).toMatch(/4[.,]096/);
+    }
+  });
+
+  it("Codex pages state what was measured on Codex 0.173.0: 2026-07-28 by default, no 2025-era fallback, sandbox-state binding", () => {
+    const sentences = {
+      [DOCS.codexDoc]: [
+        "Codex varsayılan olarak 2026-07-28 dönemini kullanır.",
+        "`CODEX_MCP_PROTOCOL_VERSION=2025-11-25` verildiğinde Codex yine 2026-07-28 kullandı: değişkenin bu sürümde etkisi olmadı ve 2025 dönemine geri dönüş gözlenmedi.",
+        "Ölçümde üç koşunun üçünde de workspace bu yoldan bağlandı.",
+      ],
+      [DOCS.codexDocEn]: [
+        "Codex uses the 2026-07-28 era by default.",
+        "With `CODEX_MCP_PROTOCOL_VERSION=2025-11-25` Codex still used 2026-07-28: the variable had no effect in this version and no 2025-era fallback was observed.",
+        "In the measurement the workspace bound through this path in all three runs.",
+      ],
+    };
+    for (const [doc, expected] of Object.entries(sentences)) {
+      const text = readFileSync(doc, "utf8");
+      expect(text, doc).toContain("CODEX_MCP_PROTOCOL_VERSION=2026-07-28");
+      expect(text, doc).toContain("0.173.0");
+      for (const sentence of expected) expect(text, `${doc}: ${sentence}`).toContain(sentence);
+      expect(text, doc).not.toMatch(/opt-in/i);
+    }
+  });
+
+  it("Claude Code pages record the measured eras and that Claude Code answers the roots request with its own working directory", () => {
+    const sentences = {
+      [DOCS.claudeDoc]: [
+        "Claude Code 2.1.337 ile ölçüldü (2026-12-06): `roots` bildirir ve çağrı içi roots isteğine kendi çalışma dizini ile cevap verir; `--add-dir` dizinlerini göndermez.",
+        "varsayılan modda 2026-07-28 dönemi görüşüldü; `MCP_PROTOCOL_NEGOTIATION=legacy` ve `MCP_SDK_GENERATION=v1` ile 2025-11-25 dönemi kullanıldı",
+      ],
+      [DOCS.claudeDocEn]: [
+        "Measured with Claude Code 2.1.337 (2026-12-06): it declares `roots` and answers the in-call roots request with its own working directory; it does not send `--add-dir` directories.",
+        "the default mode negotiated 2026-07-28; `MCP_PROTOCOL_NEGOTIATION=legacy` and `MCP_SDK_GENERATION=v1` used 2025-11-25",
+      ],
+    };
+    for (const [doc, expected] of Object.entries(sentences)) {
+      const text = readFileSync(doc, "utf8");
+      for (const sentence of expected) expect(text, `${doc}: ${sentence}`).toContain(sentence);
+    }
+  });
+
+  it("Antigravity pages record that agy 1.5.25 selects 2026-07-28, answers the in-call roots request and sends roots/list_changed", () => {
+    const sentences = {
+      [DOCS.antigravityDoc]: [
+        "`agy` 2026-07-28 dönemini seçer (`server/discover` gönderir) ve çağrı içi roots isteğini cevaplar",
+        "`initialize` isteği görülmeden gelen ve istek zarfı taşımayan `notifications/roots/list_changed` bildirimi yok sayılır",
+      ],
+      [DOCS.antigravityDocEn]: [
+        "`agy` selects the 2026-07-28 era (it sends `server/discover`) and answers the in-call roots request",
+        "a `notifications/roots/list_changed` that carries no per-request envelope and arrives before any `initialize` request is ignored",
+      ],
+    };
+    for (const [doc, expected] of Object.entries(sentences)) {
+      const text = readFileSync(doc, "utf8");
+      expect(text, doc).toContain("1.5.25");
+      for (const sentence of expected) expect(text, `${doc}: ${sentence}`).toContain(sentence);
     }
   });
 });

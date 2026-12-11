@@ -347,6 +347,11 @@ describe("0.6.0 sürüm kararı — Pre-1.0 minor (1.0.0 DEĞİL)", () => {
       "`schemaVersion` (`2.0`) is unchanged",
       "`LIMIT_EXCEEDED`",
       "`INVALID_ARGUMENT`",
+      "`@modelcontextprotocol/server` 2.4.0",
+      "`@modelcontextprotocol/sdk` 1.32.2",
+      "`server/discover`",
+      "`-32602`",
+      "Apache-2.0",
       "SERVER_VERSION",
       "package.json",
       "`NOT RUN`",
@@ -356,6 +361,16 @@ describe("0.6.0 sürüm kararı — Pre-1.0 minor (1.0.0 DEĞİL)", () => {
     }
     // The first subsection of the release is the Release Decision.
     expect(section.indexOf("\n### ")).toBe(section.indexOf("\n### Release Decision"));
+  });
+
+  it("[Unreleased] no longer lists the SDK upgrade as planned; the SDK v2 work is in [0.6.0]", () => {
+    const text = readDoc("changelog");
+    const unreleased = text.slice(text.indexOf("## [Unreleased]"), text.indexOf("## [0.6.0]"));
+    expect(unreleased).not.toContain("planned on a separate branch");
+    expect(unreleased).not.toMatch(/SDK upgrade from v1/);
+    const section = changelogSection(text, "0.6.0");
+    expect(section).toContain("The server runs on the MCP TypeScript SDK v2 and answers both protocol eras");
+    expect(section).toContain("An unknown tool name is now a JSON-RPC protocol error");
   });
 
   it("[Unreleased] yalnızca 1.0.0 kapılarını taşır; sürüm bölümleri [0.6.0] altındadır", () => {
@@ -1918,6 +1933,47 @@ describe("Bayat sürüm/durum satırları 0.5.3 gerçeğiyle senkron (TR + EN)",
       ["`macos-26-intel`", "`macos-26`", "`agy` 1.5.20", "\n### Documentation\n", "0.4.0"],
       "CHANGELOG [Unreleased]",
     );
+  });
+
+  it("CHANGELOG [0.6.0]: the stray roots/list_changed fix, the measured eras and the remaining NOT RUN items", () => {
+    const text = docText("CHANGELOG.md");
+    const start = text.indexOf("## [0.6.0]");
+    const end = text.indexOf("## [0.5.3]");
+    const unreleased = text.slice(start, end);
+    expectAll(
+      unreleased,
+      [
+        "**A stray `notifications/roots/list_changed` could pin a 2026-07-28 connection to the 2025 era:**",
+        "`classifyOpeningMessage`",
+        "arrives before any `initialize` request on the connection",
+        "Antigravity `agy` 1.5.25 selects 2026-07-28 and answers the in-call roots request",
+        "with `CODEX_MCP_PROTOCOL_VERSION=2025-11-25` (the variable had no effect; no 2025-era fallback)",
+        "Still `NOT RUN`: the era the ZCode app selects and its in-app model session",
+      ],
+      "CHANGELOG [0.6.0]",
+    );
+    expectNone(
+      unreleased,
+      ["the 2026-07-28 mode is an opt-in", "Protocol eras are `NOT RUN` live", "states the `CODEX_MCP_PROTOCOL_VERSION=2026-07-28` opt-in and no default"],
+      "CHANGELOG [0.6.0]",
+    );
+  });
+
+  it("compatibility matrix item 7 records the measured eras and keeps ZCode's app era and Apple Silicon NOT RUN (TR + EN)", () => {
+    const tr = docText("docs/compatibility-matrix.md");
+    const en = docText("docs/en/compatibility-matrix.md");
+    expectAll(tr, ["7. **Protokol dönemi: Windows x64'te `Partial`.**", "(2025 dönemine geri dönüş yok)", "`NOT RUN`: ZCode uygulamasının seçtiği dönem"], "docs/compatibility-matrix.md");
+    expectAll(en, ["7. **Protocol era: `Partial` on Windows x64.**", "(no 2025-era fallback)", "`NOT RUN`: the era the ZCode app selects"], "docs/en/compatibility-matrix.md");
+    expectNone(tr, ["7. **Protokol dönemi: `NOT RUN`.**"], "docs/compatibility-matrix.md");
+    expectNone(en, ["7. **Protocol era: `NOT RUN`.**"], "docs/en/compatibility-matrix.md");
+  });
+
+  it("Security Pass names the v2 SDK packages, not @modelcontextprotocol/sdk 1.32.2 (TR + EN)", () => {
+    for (const file of ["docs/security-pass.md", "docs/en/security-pass.md"]) {
+      const text = docText(file);
+      expectAll(text, ["`@modelcontextprotocol/server` **2.4.0**", "`@modelcontextprotocol/client` 2.4.0"], file);
+      expectNone(text, ["**1.32.2**"], file);
+    }
   });
 });
 

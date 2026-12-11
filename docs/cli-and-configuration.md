@@ -255,7 +255,7 @@ Host plugin manifestleri (`.claude-plugin/plugin.json`, `.zcode-plugin/plugin.js
 | Mod | Nasıl başlar | Kök kaynağı | İlk indeks |
 |---|---|---|---|
 | **Çıplak** | Argümansız `node dist/mcp-server.mjs` (veya `packages/mcp-server/src/stdio.ts`) | Yalnızca `CAUSORYN_CONFIG.allowRoots`; yoksa `allowRoots: []` ve bir `stderr` notu; bu durumda çalışma alanı araçları `WORKSPACE_NOT_AUTHORIZED` döner | `autoIndex` açık ve bir kök ayarlıysa: `storage.dataDbPath` içinde yayımlanmış bir snapshot varsa onu yeniden kullanır, yoksa sunucu bağlanmadan **önce senkron olarak** indeksler. |
-| **CLI etkinleştirmesi** | Herhangi bir `causoryn mcp ...` argümanı | `--root` / `CAUSORYN_CONFIG.allowRoots` > `--allow-cwd` ile güvenli cwd > `--allow-cwd` ile MCP `roots/list` > hiçbiri | Ertelenir: MCP `initialized`'dan yaklaşık 100 ms sonra veya ilk `causoryn_status` çağrısında başlar; böylece `initialize` ve `tools/list` hemen yanıt verir. SQLite deposunda zaten yayımlanmış bir snapshot varsa hemen sunulur ve arka planda bir incremental yenileme kuyruğa alınır. |
+| **CLI etkinleştirmesi** | Herhangi bir `causoryn mcp ...` argümanı | `--root` / `CAUSORYN_CONFIG.allowRoots` > `--allow-cwd` ile güvenli cwd > `--allow-cwd` ile MCP `roots/list` > hiçbiri | Ertelenir: MCP `initialized`'dan yaklaşık 100 ms sonra (2026-07-28 bağlantısında `initialized` yoktur: bağlantı açıldığında) veya ilk `causoryn_status` çağrısında başlar; böylece `initialize` ve `tools/list` hemen yanıt verir. SQLite deposunda zaten yayımlanmış bir snapshot varsa hemen sunulur ve arka planda bir incremental yenileme kuyruğa alınır. |
 
 Her iki mod da başlangıç ayarlarını aynı çözümleyiciyle (`resolveMcpServerSettings`) belirler: araç profili `--tool-profile` > `CAUSORYN_TOOL_PROFILE` > `CAUSORYN_CONFIG.toolProfile` > `core`, çıktı şeması profili `--output-schema` > `CAUSORYN_MCP_OUTPUT_SCHEMA_PROFILE` > `omit`, `CAUSORYN_INDEX_WAIT_MS`, çağrı limitleri ([§3.6](#36-çağrı-sınırlayıcı-ve-iptal)) ve canlı izleyici ([§3.7](#37-canlı-dosya-izleyici-isteğe-bağlı---watch)). Çıplak mod bayrak almaz; bu yüzden yalnızca ortam ve `CAUSORYN_CONFIG` uygulanır.
 
@@ -285,9 +285,16 @@ Herhangi bir dosya sistemi çağrısından önce `isUncOrDevicePath` (`packages/
 `--allow-cwd` verildiğinde ve açık kök olmadığında kökü `attachMcpRootsWorkspaceBinder` yönetir:
 
 1. cwd güvensizse (sunucuları `$HOME`, `/` veya bir plugin klasöründe başlatan masaüstü IDE'lerde tipiktir), sunucu başarısız olmak yerine `allowRoots: []` ile başlar.
-2. `oninitialized` anında, ilk araç çağrısından önce ve her `notifications/roots/list_changed` bildiriminde, istemci `roots` yeteneğini bildiriyorsa single-flight bir `roots/list` isteği (5.000 ms zaman aşımı) çalıştırır.
+2. 2025 dönemi bağlantıda `oninitialized` anında, ilk araç çağrısından önce ve her `notifications/roots/list_changed` bildiriminde, istemci `roots` yeteneğini bildiriyorsa single-flight bir `roots/list` isteği (5.000 ms zaman aşımı) çalıştırır.
 3. `file://` URI'leri sırayla `inspectProjectRootSafety` ile denetlenir; ilk güvenli dizin (`--client antigravity` ile yalnızca listelenen son kök, yani oturum dizini: Antigravity, `agy` sürecinin dizini oturum dizininden farklıysa `[<agy süreç dizini>, <oturum dizini>]` bildirir, agy 1.5.16 Windows'ta ölçüldü; bu kök güvensizse sunucu agy'nin süreç dizinine düşmek yerine bağsız kalır) `DynamicCausorynContext.rebind()` aracılığıyla atomik olarak bağlanır (`--auto-data-dir` açıksa veri dizini hazırlanır ve önceki SQLite tanıtıcıları kapatılır).
 4. Sonraki bir liste hiç güvenli kök içermiyorsa sunucu `allowRoots: []` durumuna yeniden bağlanır. Başlangıçta bağlanan bir cwd de istemci `roots/list_changed` gönderdiğinde değiştirilebilir.
+
+**2026-07-28 bağlantısı.** Bu dönemde `oninitialized` ve `notifications/roots/list_changed` yoktur ve sunucu istemciye roots isteği itemez; yukarıdaki 2025 dönemi yol aynen bu eski bağlantılar için kalır. Bunun yerine:
+
+- Açık kök (`--root`, `CAUSORYN_CONFIG.allowRoots`), güvenli cwd (`--allow-cwd`) veya Codex'in `_meta["codex/sandbox-state"]` durumu çalışma alanını bağladıysa roots hiç istenmez; `--root` hiçbir zaman sormaz. Codex sandbox durumundan, soru sormadan bağlanır.
+- Bağlı değilse ve istemci `roots` yeteneğini bildirdiyse sunucu bir araç çağrısı içinde sorar (çağrı içi girdi isteği); istemci cevabı verip çağrıyı yineler. `causoryn_get_capabilities` dışındaki her araç sorar: o araç sabit sunucu verisi döndürür ve çalışma alanı gerektirmez (`causoryn_status` da sorar, çünkü hangi çalışma alanının bağlı olduğunu bildirir ve 2025 dönemi bir istemci el sıkışmasından sonra onu bağlı görür). Soru yalnızca ilk cevap uygulanana kadar tekrarlanır; aynı anda çalışan iki ilk çağrının her ikisine de sorulabilir. Cevap yalnızca sunucu sormuşsa ve ilk cevapsa uygulanır; sonraki veya istenmemiş bir cevap yok sayılır ve stderr'de bir kez bildirilir. Cevap aynı file-URI, kök güvenliği ve bağlama hattından geçer; ilk bağlama kalıcıdır, 64'ten fazla girişli cevap atılır, boş veya güvensiz bir cevap bu süreçte yeniden sorulmaz.
+- `roots` yeteneğini bildirmeyen bir istemciye hiç sorulmaz (`-32021` yoktur); mevcut yedek yolu veya "yetkili değil" envelope'u döner.
+- Codex'in `sandbox-state` deneysel sunucu yeteneği iki dönemde de bildirilir.
 
 ### 3.5 Ignore keşfi ve akıllı `bin/` işleme
 

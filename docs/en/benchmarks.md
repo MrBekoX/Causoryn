@@ -22,7 +22,7 @@ No timings are reported for these later changes in the fixture table; it records
 ### Methodology
 
 - **Fixture:** Deterministic synthetic TypeScript workspace, 1,000 files (`tests/bench-release/fixture.ts`; identical `fileCount` produces byte-identical content; sha256: `2b14c5ab89f5f1c2059f3152d5da6156d726d9d498343acd2fbf2aea64e8d958`).
-- **Measurement layer:** MCP protocol layer (`client.callTool` over `@modelcontextprotocol/sdk` `InMemoryTransport`), timed via `process.hrtime.bigint()`; 1 unmeasured warm-up call + N=3 timed runs reporting the median (per-call deadline: `30000 ms`). A deadline breach or exception marks the row `not measured`.
+- **Measurement layer:** MCP protocol layer (`client.callTool` over `@modelcontextprotocol/client` `InMemoryTransport`), timed via `process.hrtime.bigint()`; 1 unmeasured warm-up call + N=3 timed runs reporting the median (per-call deadline: `30000 ms`). A deadline breach or exception marks the row `not measured`.
 - **Reference targets:** the targets in the table (warm workspace summary < 1 s, small graph neighborhood < 500 ms, bounded 200-node map < 2 s on a 1,000-file TypeScript fixture) are design targets from the original design document, not results.
 - **Cold index (informational):** `16370.3 ms` (1,000 files); no fixed wall-clock SLA is promised for cold indexing. Snapshot state `ready`, `0` parse diagnostics (diagnostic-free fixture).
 - **Environment:** Node.js `v24.16.0`, `win32 10.0.26300 x64`, Intel Core i7-10750H @ 2.60 GHz, 32 GB RAM.

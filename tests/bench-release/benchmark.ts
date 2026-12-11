@@ -2,9 +2,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import { createCausorynContext, createCausorynMcpServer } from "@causoryn/mcp-server";
 import type { CausorynContext } from "@causoryn/mcp-server";
 
@@ -14,7 +13,7 @@ import { buildFixtureModel, writeFixture } from "./fixture.js";
  * F7 benchmark koşum düzeneği (sprint-7 F7; TŞ v2.1 §21 s.22).
  *
  * Ölçüm yöntemi (docs/benchmarks.md'te birebir beyan edilir):
- * - MCP protokol düzeyi: @modelcontextprotocol/sdk InMemoryTransport +
+ * - MCP protokol düzeyi: @modelcontextprotocol/client InMemoryTransport +
  *   client.callTool — motor + validasyon + envelope'un tamamı ölçüm içindedir.
  * - Süre kaynağı: process.hrtime.bigint().
  * - Her ölçümde önce 1 warm-up çağrısı (ölçülmez), ardından N=3 koşum;
@@ -95,7 +94,7 @@ const DEFAULT_RUNS = 3;
 const DEFAULT_DEADLINE_MS = 30_000;
 
 export const TIMING_METHOD =
-  "MCP protokol düzeyi (@modelcontextprotocol/sdk InMemoryTransport üzerinde client.callTool); " +
+  "MCP protokol düzeyi (@modelcontextprotocol/client InMemoryTransport üzerinde client.callTool); " +
   "süre process.hrtime.bigint(); her ölçümde 1 warm-up çağrısı (ölçülmez) + N koşum; " +
   "raporlanan değer medyan; çağrı başına deadline aşımı/istisnası satırı 'not measured' yapar";
 

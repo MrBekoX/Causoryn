@@ -269,7 +269,7 @@ export function renderBenchmarksDoc(report: BenchReport): string {
       `sha256: \`${report.fixtureHash}\`).`,
   );
   lines.push(
-    "- **Ölçüm katmanı:** MCP protokol katmanı (`@modelcontextprotocol/sdk` `InMemoryTransport` " +
+    "- **Ölçüm katmanı:** MCP protokol katmanı (`@modelcontextprotocol/client` `InMemoryTransport` " +
       "üzerinden `client.callTool`), süre `process.hrtime.bigint()` ile ölçülür; 1 ölçülmeyen ısınma " +
       `çağrısı + medyanı raporlanan N=${String(report.runsPerMeasurement)} ölçülen koşum (çağrı başına ` +
       `deadline: \`${String(report.callDeadlineMs)} ms\`). Deadline aşımı veya istisna satırı ` +

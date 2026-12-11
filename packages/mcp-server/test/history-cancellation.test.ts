@@ -3,8 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import os from "node:os";
 import path from "node:path";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -113,7 +112,6 @@ describe("D15 — history call cancellation", () => {
     const controller = new AbortController();
     const call = client.callTool(
       { name: "causoryn_architecture_timeline", arguments: { refs: ["t1", "t2"] } },
-      undefined,
       { signal: controller.signal },
     );
     call.catch(() => undefined);

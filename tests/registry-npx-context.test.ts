@@ -406,15 +406,12 @@ describe.skipIf(NPM_CLI === undefined)("F20 round 3: the server starts with npm'
    * The schema is a verbatim copy of
    * https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json
    * (sha256 3fba09590c99f61735d234822279f4223fab9e300c0a81e81c91ab62a4114de0,
-   * fetched 2026-11-26), validated with the ajv the MCP SDK itself depends on.
+   * fetched 2026-11-26), validated with the root devDependencies ajv and ajv-formats.
    */
   it("validates server.json against the MCP Registry 2025-12-11 schema, with NoDefaultCurrentDirectoryInExePath=1 set", () => {
-    const sdkEntry = createRequire(path.join(REPO_ROOT, "packages", "mcp-server", "package.json")).resolve(
-      "@modelcontextprotocol/sdk/server/index.js",
-    );
-    const sdkRequire = createRequire(sdkEntry);
-    const ajvModule = sdkRequire("ajv") as { default?: AjvConstructor } & AjvConstructor;
-    const formatsModule = sdkRequire("ajv-formats") as { default?: (ajv: AjvInstance) => void } & ((ajv: AjvInstance) => void);
+    const rootRequire = createRequire(path.join(REPO_ROOT, "package.json"));
+    const ajvModule = rootRequire("ajv") as { default?: AjvConstructor } & AjvConstructor;
+    const formatsModule = rootRequire("ajv-formats") as { default?: (ajv: AjvInstance) => void } & ((ajv: AjvInstance) => void);
     const Ajv = ajvModule.default ?? ajvModule;
     const addFormats = formatsModule.default ?? formatsModule;
     const ajv = new Ajv({ strict: false, allErrors: true });

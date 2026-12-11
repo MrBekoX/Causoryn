@@ -10,7 +10,7 @@ Causoryn, kod zekâsı (code intelligence) için yerel ve deterministik bir MCP 
 
 ## Doğrulama kaydı
 
-Canlı Codex CLI koşuları (`2026-11-30` ve `2026-12-01` satırları yayımlanmadan önce 0.4.0 ve 0.5.0'ın yerel build'leriyle, ilk `2026-12-04` satırı yayımlanmış 0.5.2 paketiyle, ikincisi 0.5.3 dal paketiyle, `2026-12-06` satırı yayımdan önce entegrasyon dalı build'iyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
+Canlı Codex CLI koşuları (`2026-11-30` ve `2026-12-01` satırları yayımlanmadan önce 0.4.0 ve 0.5.0'ın yerel build'leriyle, ilk `2026-12-04` satırı yayımlanmış 0.5.2 paketiyle, ikincisi 0.5.3 dal paketiyle, `2026-12-06` satırları yayımdan önce entegrasyon dalı ve SDK v2 dalı build'leriyle; önceki satırlar **0.3.0 öncesi** derlemelerle):
 
 | Tarih | Codex CLI | Ne çalıştırıldı | Sonuç |
 |---|---|---|---|
@@ -22,6 +22,9 @@ Canlı Codex CLI koşuları (`2026-11-30` ve `2026-12-01` satırları yayımlanm
 | `2026-12-04` | `codex-cli 0.173.0` | yayımlanmış `causoryn@0.5.2` paketi kullanıcının profilinde; örnek bir projede model oturumu | Codex `causoryn_find_symbols`, `causoryn_get_symbol_context` ve `causoryn_map_system` çağırdı ve doğru cevap verdi. Geri yükleme: `config.toml` bayt bayt aynı |
 | `2026-12-04` | günlükte kayıtlı değil | 0.5.3 dal paketi (yayımdan önce), C# örnekli proje; kullanıcının profilinde model oturumu | Codex `TaxCalculator.Apply` ve Roslyn doğrulamalı çağıranını buldu ve `Generated.cs` tanısını raporladı. Geri yükleme: `config.toml` yedekle bayt bayt aynı |
 | `2026-12-06` | `codex-cli 0.173.0` | entegrasyon dalı build'i `4906b68` (yayımdan önce; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`, bundle pin `2ba34308…`); plugin yerel marketplace'ten kullanıcının Codex profiline kuruldu; Express + OpenAPI örnek projesinde model oturumu: `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change`, bir düzenleme (`Order.total` `number` iken `string`) ve `checks: ["contracts"]` ile `preflightId` kullanan `causoryn_verify_change` | Plugin sunucusu 11 araç listeledi. `targetFiles: ["src/app.ts"]` ile preflight 2 `contractChecks` verdi (ikisi `produces` / `verified`); `getOrder` sembolüyle 0 verdi (belgelenmiş `app` alıcı sınırı: çapa dosyaya bağlanır). Verify `blocking_findings` verdi: contracts denetimi `evaluated`, 2 `response-property-type-changed` `breaking_candidate` drift kaydı |
+| `2026-12-06` | `codex-cli 0.173.0` | SDK v2 dal build'i `b75527a` (yayımdan önce; tarball sha256 `77e052cfbb74afd7c64f28b97d941f47e149dde903614cf5859045db22b9e779`, bundle `aa371ac5…`); plugin yerel marketplace'ten kullanıcının Codex profiline kuruldu; aynı Express + OpenAPI örnek proje koşusu üç ortamda: varsayılan, `CODEX_MCP_PROTOCOL_VERSION=2026-07-28` ve `CODEX_MCP_PROTOCOL_VERSION=2025-11-25` | Dönem `RUST_LOG` ile ölçüldü: varsayılan olarak 2026-07-28; `CODEX_MCP_PROTOCOL_VERSION=2026-07-28` ile de 2026-07-28; `CODEX_MCP_PROTOCOL_VERSION=2025-11-25` ile YİNE 2026-07-28 (değişkenin etkisi olmadı). Workspace üç koşuda da `_meta["codex/sandbox-state"]` üzerinden bağlandı. Üç koşu da geçti: 11 araç; `targetFiles: ["src/app.ts"]` ile 2 `contractChecks` (`produces` / `verified`) ve 2 `response-property-type-changed` `breaking_candidate` kaydıyla `blocking_findings` |
+
+> **Ölçüldü:** ikinci `2026-12-06` satırı protokol dönemini üç ortamda ölçer; ayrıntı [bölüm 8](#8-protokol-dönemi). Codex'in macOS ve Linux'ta canlı koşusu `NOT RUN` kalır.
 
 Bu sayfada kullanılan 0.3.0 kod yollarının otomatik kapsamı: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (izole geçici `$HOME`, TOML yaması), `tests/open-source-distribution.test.ts` (paketlenmiş `.tgz` handshake'i ve manifest paritesi) ve `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` boyutu).
 
@@ -288,6 +291,14 @@ Her Causoryn giriş noktası `stdout`'a **yalnızca MCP JSON-RPC 2.0 çerçevele
 | Codex plugin sunucusu yalnızca `connection closed: initialize response` ile duruyor | Başlatıcı Node.js'i başlatamadı: `node`, `PATH` üzerinde yok (plugin başlatıcısı onu kurulu plugin'den arar). `PATH` üzerine Node.js 24+ kurun ya da mutlak Node binary'sini kaydeden Seçenek A'yı kullanın. |
 | Wiki veya history araçları `tools/list` içinde yok | Varsayılan `core` profili etkin. Bkz. bölüm 3. |
 | Plugin kurulu ama Codex hâlâ eski `causoryn` komutunu başlatıyor | Seçenek A'nın (`causoryn setup --client codex`) yazdığı `[mcp_servers.causoryn]` tablosu aynı sunucu adını taşır ve plugin sunucusunu gölgeler (Codex 0.172.0'da ölçüldü; `codex mcp list` yalnızca tabloyu gösterir). İkisinden birini tutun: plugin'i kullanmak için tabloyu kaldırın (ya da `npx causoryn@0.6.0 setup --client codex --uninstall --yes` çalıştırın). |
+
+## 8. Protokol dönemi
+
+Causoryn, tek bir stdio sürecinden her iki MCP protokol dönemine de yanıt verir (2025 dönemi `initialize`, 2026-07-28 `server/discover`). Codex 0.173.0 ile ölçüldü (Windows x64, 2026-12-06, `RUST_LOG` ile): Codex varsayılan olarak 2026-07-28 dönemini kullanır. `CODEX_MCP_PROTOCOL_VERSION=2026-07-28` ile de 2026-07-28 kullanıldı. `CODEX_MCP_PROTOCOL_VERSION=2025-11-25` verildiğinde Codex yine 2026-07-28 kullandı: değişkenin bu sürümde etkisi olmadı ve 2025 dönemine geri dönüş gözlenmedi.
+
+Workspace bağlama döneme bağlı değildir: Codex sandbox durumunu isteğin `_meta["codex/sandbox-state"]` alanında gönderir ve Causoryn workspace'i istemciye soru sormadan buradan bağlar (iki dönemde testlerle sabitlenmiştir). Ölçümde üç koşunun üçünde de workspace bu yoldan bağlandı.
+
+**Doğrulama durumu.** Windows x64'te Codex 0.173.0 ile ölçüldü (build `b75527a`): üç koşu da geçti. NOT RUN: başka Codex sürümleri, macOS ve Linux, Apple Silicon.
 
 ## İlgili sayfalar
 
