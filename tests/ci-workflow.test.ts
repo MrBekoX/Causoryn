@@ -147,7 +147,7 @@ interface WorkflowJob {
   readonly "runs-on"?: string;
   readonly environment?: string | Readonly<Record<string, unknown>>;
   readonly permissions?: Readonly<Record<string, unknown>>;
-  readonly "timeout-minutes"?: number;
+  readonly "timeout-minutes"?: number | string;
   readonly "continue-on-error"?: boolean | string;
   readonly outputs?: Readonly<Record<string, unknown>>;
   readonly env?: Readonly<Record<string, unknown>>;
@@ -454,8 +454,19 @@ describe("Tüm GitHub Actions iş akışları — ortak tedarik zinciri güvenli
 
       for (const [jobId, job] of jobs) {
         const jobLabel = `${label}#${jobId}`;
-        expect(job["timeout-minutes"], `${jobLabel} timeout-minutes tanımlamalı`).toBeGreaterThan(0);
-        expect(job["timeout-minutes"], `${jobLabel} timeout-minutes <= 60 olmalı`).toBeLessThanOrEqual(60);
+        const timeout = job["timeout-minutes"];
+        if (typeof timeout === "string") {
+          // Only the CI verify job may give one leg a longer limit: the Intel macOS
+          // leg, whose slow runners reached 60 minutes with passing tests. Every other
+          // leg of that job, and every other job, keeps the 60-minute policy.
+          expect(jobLabel, `${jobLabel} timeout-minutes ifadesi yalnızca CI verify job'ında olabilir`).toBe(
+            ".github/workflows/ci.yml#verify",
+          );
+          expect(timeout).toBe("${{ matrix.os == 'macos-26-intel' && 90 || 60 }}");
+        } else {
+          expect(timeout, `${jobLabel} timeout-minutes tanımlamalı`).toBeGreaterThan(0);
+          expect(timeout, `${jobLabel} timeout-minutes <= 60 olmalı`).toBeLessThanOrEqual(60);
+        }
 
         const steps = job.steps ?? [];
         expect(steps.length, `${jobLabel} en az bir step içermeli`).toBeGreaterThan(0);
