@@ -3,9 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import os from "node:os";
 import path from "node:path";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { MAX_WORKSPACE_MANIFESTS } from "../adapters/typescript/src/index.js";
@@ -120,7 +119,7 @@ async function openSession(root: string): Promise<Session> {
   return {
     dataDir,
     call: async (name, args) => {
-      const result = (await client.callTool({ name, arguments: args }, undefined, {
+      const result = (await client.callTool({ name, arguments: args }, {
         timeout: CALL_TIMEOUT_MS,
       })) as CallToolResult;
       const parsed = EnvelopeSchema.safeParse(result.structuredContent);

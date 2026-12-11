@@ -14,12 +14,8 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import {
-  ListRootsRequestSchema,
-  type CallToolResult,
-} from "@modelcontextprotocol/sdk/types.js";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -952,7 +948,7 @@ describe("DynamicCausorynContext + attachMcpRootsWorkspaceBinder — dinamik MCP
         { name: "desktop-ide-client", version: "1.0.0" },
         { capabilities: { roots: { listChanged: true } } },
       );
-      client.setRequestHandler(ListRootsRequestSchema, async () => {
+      client.setRequestHandler("roots/list", async () => {
         listRootsCallCount += 1;
         return { roots: advertisedRoots };
       });
@@ -1070,7 +1066,7 @@ describe("DynamicCausorynContext + attachMcpRootsWorkspaceBinder — dinamik MCP
           { name: "antigravity-git-plugin-host", version: "1.0.0" },
           { capabilities: { roots: { listChanged: true } } },
         );
-        client.setRequestHandler(ListRootsRequestSchema, async () => ({
+        client.setRequestHandler("roots/list", async () => ({
           roots: [
             { uri: pathToFileURL(geminiCloneDir).href, name: "gemini-plugin" },
             { uri: pathToFileURL(claudeCloneDir).href, name: "claude-plugin" },
@@ -1132,7 +1128,7 @@ describe("DynamicCausorynContext + attachMcpRootsWorkspaceBinder — dinamik MCP
         { capabilities: { roots: { listChanged: true } } },
       );
       client.setRequestHandler(
-        ListRootsRequestSchema,
+        "roots/list",
         () => new Promise<{ roots: never[] }>(() => {}),
       );
 
@@ -1224,7 +1220,7 @@ describe("DynamicCausorynContext + attachMcpRootsWorkspaceBinder — dinamik MCP
           { name: "sensitive-roots-client", version: "1.0.0" },
           { capabilities: { roots: { listChanged: true } } },
         );
-        client.setRequestHandler(ListRootsRequestSchema, async () => ({
+        client.setRequestHandler("roots/list", async () => ({
           roots: advertised,
         }));
 
@@ -1288,7 +1284,7 @@ describe("DynamicCausorynContext + attachMcpRootsWorkspaceBinder — dinamik MCP
         { name: "roots-order-client", version: "1.0.0" },
         { capabilities: { roots: { listChanged: true } } },
       );
-      mcpClient.setRequestHandler(ListRootsRequestSchema, async () => ({
+      mcpClient.setRequestHandler("roots/list", async () => ({
         roots: roots.map((root, index) => ({ uri: pathToFileURL(root).href, name: `root-${String(index)}` })),
       }));
       const [clientTx, serverTx] = InMemoryTransport.createLinkedPair();

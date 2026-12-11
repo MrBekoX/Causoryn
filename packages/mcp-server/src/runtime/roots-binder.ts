@@ -1,12 +1,15 @@
 import { fileURLToPath } from "node:url";
-
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { RootsListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
-
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { CausorynServerConfig } from "../config.js";
 import { createCausorynContext, type ContextOverrides } from "../context.js";
 import { logLine } from "../log-escape.js";
-import type { BeforeToolCallContext } from "../server.js";
+import {
+  NON_BLOCKING_BOOT_TOOLS,
+  WORKSPACE_FREE_TOOLS,
+  type BeforeToolCallContext,
+  type BeforeToolCallOutcome,
+  type ListedRoot,
+} from "../server-types.js";
 import { buildWorkspaceAutoConfig } from "./auto-config.js";
 import { resolveIndexWaitTimeoutMs } from "./cli-args.js";
 import { prepareWorkspaceDatabase } from "./data-dir.js";
@@ -20,8 +23,17 @@ import {
   inspectProjectRootSafety,
   type SafeProjectRootOptions,
 } from "./root-safety.js";
+import {
+  attachLegacyRootsTransport,
+  type LegacyRootsSource,
+  type RootsFetchResult,
+  type RootsWorkspaceBinder,
+} from "./roots-legacy-transport.js";
 
-export interface AttachMcpRootsBinderOptions {
+// The binder shapes live next to the transport that consumes them, so the two modules do not import each other.
+export type { LegacyRootsSource, RootsFetchResult, RootsWorkspaceBinder };
+
+export interface CreateRootsBinderOptions {
   readonly allowCwd?: boolean;
   /**
    * `--bind-codex-sandbox-cwd`: declares `capabilities.experimental["codex/sandbox-state"]`
@@ -44,6 +56,10 @@ export interface AttachMcpRootsBinderOptions {
   readonly logger?: (message: string) => void;
 }
 
+/** Same options as `createRootsWorkspaceBinder`; the name the 2025-era wiring has always used. */
+export type AttachMcpRootsBinderOptions = CreateRootsBinderOptions;
+
+/** The 2025-era binder shape: the hook result is always `void` there. */
 export interface McpRootsWorkspaceBinder {
   readonly beforeToolCall: (
     toolName: string,
@@ -53,6 +69,8 @@ export interface McpRootsWorkspaceBinder {
 }
 
 const DEFAULT_LIST_ROOTS_TIMEOUT_MS = 5_000;
+/** A roots answer longer than this is not a workspace listing; the 2026-07-28 answer is dropped whole. */
+const MAX_ANSWER_ROOTS = 64;
 
 function hasExplicitBaseAllowRoots(rawBaseConfig: unknown): boolean {
   if (!isPlainObject(rawBaseConfig)) return false;
@@ -72,7 +90,7 @@ function fileUriToLocalPath(uri: string): string | null {
   }
 }
 
-const CODEX_SANDBOX_STATE_KEY = "codex/sandbox-state";
+export const CODEX_SANDBOX_STATE_KEY = "codex/sandbox-state";
 /**
  * Codex adds the same sandbox state object under both keys of every tools/call
  * `_meta` once the server declares `capabilities.experimental["codex/sandbox-state"]`;
@@ -96,20 +114,25 @@ function readCodexSandboxCwd(meta: Readonly<Record<string, unknown>> | undefined
  * When `--allow-cwd` is enabled and no explicit `--root` or
  * `CAUSORYN_CONFIG.allowRoots` was given:
  * - binds `cwd` immediately when it is a safe project root;
- * - otherwise starts with `allowRoots: []` and performs single-flight
- *   `roots/list` binding on `oninitialized`, `notifications/roots/list_changed`,
- *   and `beforeToolCall` (`--client antigravity` inspects only the last root,
- *   the session directory; other clients bind the first safe `file://` root).
+ * - otherwise starts with `allowRoots: []` and binds from the client's roots:
+ *   on a 2025-era connection through single-flight `roots/list` requests
+ *   (`oninitialized`, `notifications/roots/list_changed`, `beforeToolCall`),
+ *   on a 2026-07-28 connection through an in-call request for the roots, made from
+ *   the first call to any tool except the workspace-free ones and repeated only
+ *   until the first answer is applied (`--client antigravity` inspects only the last
+ *   root, the session directory; other clients bind the first safe `file://` root).
  *
  * When `bindCodexSandboxCwd` (`--bind-codex-sandbox-cwd`) is enabled without
  * explicit roots, binds the first safe `_meta["codex/sandbox-state"].sandboxCwd`
  * sticky for the session and starts deferred indexing in the background.
+ *
+ * The binder lives as long as the process: every server instance of either era
+ * shares it, so a binding is made once.
  */
-export function attachMcpRootsWorkspaceBinder(
-  server: McpServer,
+export function createRootsWorkspaceBinder(
   dynamicContext: DynamicCausorynContext,
-  options: AttachMcpRootsBinderOptions = {},
-): McpRootsWorkspaceBinder {
+  options: CreateRootsBinderOptions = {},
+): RootsWorkspaceBinder {
   const allowCwd = options.allowCwd ?? true;
   const hasExplicitRoots =
     (options.explicitRoots !== undefined && options.explicitRoots.length > 0) ||
@@ -117,17 +140,24 @@ export function attachMcpRootsWorkspaceBinder(
   const rootsEnabled = allowCwd && !hasExplicitRoots;
   const sandboxEnabled = options.bindCodexSandboxCwd === true && !hasExplicitRoots;
 
+  const listRootsTimeoutMs =
+    options.listRootsTimeoutMs !== undefined &&
+    Number.isFinite(options.listRootsTimeoutMs) &&
+    options.listRootsTimeoutMs > 0
+      ? options.listRootsTimeoutMs
+      : DEFAULT_LIST_ROOTS_TIMEOUT_MS;
+
   if (!rootsEnabled && !sandboxEnabled) {
     return {
-      beforeToolCall: async (): Promise<void> => {},
+      beforeToolCall: async (): Promise<BeforeToolCallOutcome> => undefined,
       syncFromClientRoots: async (): Promise<void> => {},
+      applyCodexSandboxState: async (): Promise<void> => {},
+      useLegacyRootsSource: () => () => {},
+      followsClientRoots: false,
+      declaresCodexSandboxState: false,
     };
   }
 
-  if (sandboxEnabled) {
-    // Codex adds the sandbox state to tools/call `_meta` only for servers that declare it.
-    server.server.registerCapabilities({ experimental: { [CODEX_SANDBOX_STATE_KEY]: {} } });
-  }
   const clientTag = options.client !== undefined ? `, client=${options.client}` : "";
 
   const log =
@@ -206,41 +236,13 @@ export function attachMcpRootsWorkspaceBinder(
   /** The last `--client antigravity` session-directory refusal logged, so a repeated sync does not repeat it. */
   let lastSessionRootRefusal: string | null = null;
 
-  const listRootsTimeoutMs =
-    options.listRootsTimeoutMs !== undefined &&
-    Number.isFinite(options.listRootsTimeoutMs) &&
-    options.listRootsTimeoutMs > 0
-      ? options.listRootsTimeoutMs
-      : DEFAULT_LIST_ROOTS_TIMEOUT_MS;
+  /** The 2025-era roots request of the connection that is attached right now. */
+  let legacySource: LegacyRootsSource | undefined;
 
-  const performRootsSyncOnce = async (): Promise<boolean> => {
-    let clientCaps = server.server.getClientCapabilities();
-    if (clientCaps === undefined) {
-      // In pipelined stdio streams, notifications/initialized can run one
-      // microtask before async _oninitialize stores client capabilities.
-      await Promise.resolve();
-      clientCaps = server.server.getClientCapabilities();
-    }
-    if (clientCaps === undefined) {
-      return false;
-    }
-    if (!clientCaps.roots) {
-      return true;
-    }
-
-    let listedRoots: ReadonlyArray<{ readonly uri: string; readonly name?: string | undefined }>;
-    try {
-      const response = await server.server.listRoots(undefined, {
-        timeout: listRootsTimeoutMs,
-      });
-      listedRoots = response.roots;
-    } catch (error) {
-      log(
-        logLine`[causoryn] could not fetch MCP roots/list: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      return true;
-    }
-
+  /** Picks the workspace from a roots list and binds it (the caller holds the binding queue). */
+  const bindFromListedRoots = async (
+    listedRoots: readonly ListedRoot[],
+  ): Promise<void> => {
     // Antigravity lists its own process directory first and the session
     // directory last when the two differ, e.g.
     // ["file:///…/hostcwd", "file:///…/repo"], and a single root when they are
@@ -293,11 +295,11 @@ export function attachMcpRootsWorkspaceBinder(
           );
         }
       }
-      return true;
+      return;
     }
 
     if (currentBoundRoot !== null && isSameComparablePath(currentBoundRoot, selectedRoot)) {
-      return true;
+      return;
     }
 
     try {
@@ -312,7 +314,24 @@ export function attachMcpRootsWorkspaceBinder(
         logLine`[causoryn] could not bind the MCP roots/list workspace (${selectedRoot}): ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    return true;
+  };
+
+  /** One 2025-era sync: `false` while the handshake is unfinished (the caller retries later). */
+  const performRootsSyncOnce = async (): Promise<boolean> => {
+    if (legacySource === undefined) return true;
+    const fetched = await legacySource.fetchRoots(listRootsTimeoutMs);
+    switch (fetched.kind) {
+      case "not_ready":
+        return false;
+      case "unsupported":
+        return true;
+      case "failed":
+        log(logLine`[causoryn] could not fetch MCP roots/list: ${fetched.message}`);
+        return true;
+      case "roots":
+        await bindFromListedRoots(fetched.roots);
+        return true;
+    }
   };
 
   /**
@@ -366,19 +385,42 @@ export function attachMcpRootsWorkspaceBinder(
     return inFlight;
   };
 
-  if (rootsEnabled) {
-    const previousOnInitialized = server.server.oninitialized;
-    server.server.oninitialized = (): void => {
-      previousOnInitialized?.();
-      if (!initialSyncDone) {
-        void syncFromClientRoots(false);
-      }
-    };
+  /** Set once this process answered a 2026-07-28 call with `need_roots`. */
+  let rootsAsked = false;
+  /** Set once an answer was applied (even one with nothing usable): no later answer counts. */
+  let modernRootsAnswered = false;
+  let ignoredAnswerLogged = false;
 
-    server.server.setNotificationHandler(RootsListChangedNotificationSchema, async () => {
-      await syncFromClientRoots(true);
+  /**
+   * The answer to the in-call roots request. It is client data: every entry goes
+   * through the same file-URI, project-root-safety and authorization chain as a
+   * 2025-era `roots/list` result. Only the first answer to a question this process
+   * asked is applied (any client can put an answer on any call, and there is no
+   * `roots/list_changed` on this era); a list too long to be a workspace listing is
+   * dropped whole. The check runs inside the binding queue, so concurrent answers
+   * are judged one after the other.
+   */
+  const applyRootsAnswer = (roots: readonly ListedRoot[]): Promise<void> =>
+    serializeBinding(async (): Promise<void> => {
+      if (!rootsAsked || modernRootsAnswered) {
+        if (!ignoredAnswerLogged) {
+          ignoredAnswerLogged = true;
+          log(
+            "[causoryn] ignored an MCP roots answer that was not asked for or came after the first answer; the binding is unchanged",
+          );
+        }
+        return;
+      }
+      modernRootsAnswered = true;
+      if (currentBoundRoot !== null) return;
+      if (roots.length > MAX_ANSWER_ROOTS) {
+        log(
+          logLine`[causoryn] ignored an MCP roots answer with ${roots.length} entries (limit ${MAX_ANSWER_ROOTS}); the workspace stays unbound`,
+        );
+        return;
+      }
+      await bindFromListedRoots(roots);
     });
-  }
 
   /** Last sandboxCwd compared against an existing binding (each new value is reported once). */
   let lastSandboxCwdSeen: string | undefined;
@@ -390,7 +432,7 @@ export function attachMcpRootsWorkspaceBinder(
     log(message);
   };
 
-  const applyCodexSandboxState = async (
+  const bindFromCodexSandboxState = async (
     meta: Readonly<Record<string, unknown>> | undefined,
   ): Promise<void> => {
     const sandboxCwd = readCodexSandboxCwd(meta);
@@ -452,50 +494,114 @@ export function attachMcpRootsWorkspaceBinder(
     dynamicContext.startDeferredIndex?.();
   };
 
-  // Serialized with the roots/list sync: concurrent first tools/calls bind
-  // once; later calls take the fast path.
-  const syncFromCodexSandboxState = (
+  // Serialized with the roots sync: concurrent first tools/calls bind once;
+  // later calls take the fast path.
+  const applyCodexSandboxState = (
     meta: Readonly<Record<string, unknown>> | undefined,
-  ): Promise<void> => serializeBinding(() => applyCodexSandboxState(meta));
+  ): Promise<void> => serializeBinding(() => bindFromCodexSandboxState(meta));
 
-  const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
-    "causoryn_status",
-    "causoryn_get_capabilities",
-    "causoryn_index_status",
-    "causoryn_refresh_index",
-  ]);
+  /** Whether a 2026-07-28 call should be answered with a request for the client's roots. */
+  const shouldAskForRoots = async (
+    toolName: string,
+    hookContext: BeforeToolCallContext,
+  ): Promise<boolean> => {
+    if (WORKSPACE_FREE_TOOLS.has(toolName)) return false;
+    // A binding in progress (a sandbox rebind, an answer being applied) may settle the question.
+    await bindingQueue;
+    return (
+      rootsEnabled &&
+      currentBoundRoot === null &&
+      !modernRootsAnswered &&
+      hookContext.clientDeclaresRoots
+    );
+  };
+
+  const waitForBoot = async (
+    toolName: string,
+    hookContext: BeforeToolCallContext | undefined,
+  ): Promise<void> => {
+    if (toolName === "causoryn_status" || toolName === "causoryn_index_status") {
+      dynamicContext.startDeferredIndex?.();
+      return;
+    }
+    if (!NON_BLOCKING_BOOT_TOOLS.has(toolName)) {
+      const timeoutMs = resolveIndexWaitTimeoutMs(options.env ?? process.env);
+      await dynamicContext.waitForInitialIndex?.({
+        timeoutMs,
+        ...(hookContext?.signal === undefined ? {} : { signal: hookContext.signal }),
+        ...(hookContext?.progressToken === undefined
+          ? {}
+          : {
+              onProgress: (update) =>
+                hookContext.sendProgress({
+                  progress: update.progress,
+                  total: update.total,
+                  message: update.message,
+                }),
+            }),
+      });
+    }
+  };
 
   return {
     beforeToolCall: async (
       toolName: string,
       hookContext?: BeforeToolCallContext,
-    ): Promise<void> => {
-      await syncFromClientRoots(false);
-      if (sandboxEnabled) {
-        await syncFromCodexSandboxState(hookContext?.meta);
+    ): Promise<BeforeToolCallOutcome> => {
+      if (hookContext?.era === "modern") {
+        // No handshake and no server-to-client request: the sandbox state first, then the
+        // client's roots, asked for inside this call and answered on the retried call.
+        if (sandboxEnabled) await applyCodexSandboxState(hookContext.meta);
+        if (rootsEnabled && hookContext.rootsAnswer !== undefined) {
+          await applyRootsAnswer(hookContext.rootsAnswer.roots);
+        } else if (await shouldAskForRoots(toolName, hookContext)) {
+          rootsAsked = true;
+          return { kind: "need_roots" };
+        }
+      } else {
+        await syncFromClientRoots(false);
+        if (sandboxEnabled) await applyCodexSandboxState(hookContext?.meta);
       }
-      if (toolName === "causoryn_status" || toolName === "causoryn_index_status") {
-        dynamicContext.startDeferredIndex?.();
-        return;
-      }
-      if (!NON_BLOCKING_BOOT_TOOLS.has(toolName)) {
-        const timeoutMs = resolveIndexWaitTimeoutMs(options.env ?? process.env);
-        await dynamicContext.waitForInitialIndex?.({
-          timeoutMs,
-          ...(hookContext?.signal === undefined ? {} : { signal: hookContext.signal }),
-          ...(hookContext?.progressToken === undefined
-            ? {}
-            : {
-                onProgress: (update) =>
-                  hookContext.sendProgress({
-                    progress: update.progress,
-                    total: update.total,
-                    message: update.message,
-                  }),
-              }),
-        });
-      }
+      await waitForBoot(toolName, hookContext);
+      return undefined;
     },
     syncFromClientRoots,
+    applyCodexSandboxState,
+    useLegacyRootsSource: (source) => {
+      legacySource = source;
+      // A new 2025-era connection syncs at its own handshake.
+      if (currentBoundRoot === null) initialSyncDone = false;
+      return (): void => {
+        // A connection that attached since keeps its source.
+        if (legacySource === source) legacySource = undefined;
+      };
+    },
+    followsClientRoots: rootsEnabled,
+    declaresCodexSandboxState: sandboxEnabled,
+  };
+}
+
+/**
+ * The 2025-era wiring around a binder of its own: declares the Codex sandbox
+ * capability when asked, and follows the connected client's `roots/list`.
+ * Kept for embedders and the tests that connect one transport themselves; the
+ * stdio entry builds one process-level binder with `createRootsWorkspaceBinder`.
+ */
+export function attachMcpRootsWorkspaceBinder(
+  server: McpServer,
+  dynamicContext: DynamicCausorynContext,
+  options: AttachMcpRootsBinderOptions = {},
+): McpRootsWorkspaceBinder {
+  const binder = createRootsWorkspaceBinder(dynamicContext, options);
+  if (binder.declaresCodexSandboxState) {
+    // Codex adds the sandbox state to tools/call `_meta` only for servers that declare it.
+    server.server.registerCapabilities({ experimental: { [CODEX_SANDBOX_STATE_KEY]: {} } });
+  }
+  attachLegacyRootsTransport(server, binder);
+  return {
+    beforeToolCall: async (toolName, hookContext): Promise<void> => {
+      await binder.beforeToolCall(toolName, hookContext);
+    },
+    syncFromClientRoots: binder.syncFromClientRoots,
   };
 }

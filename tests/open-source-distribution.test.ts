@@ -1164,13 +1164,11 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
       for (const requiredAttribution of [
         "Apache License",
         "Gary Court",
-        "Anthropic, PBC",
         "Colin McDonnell",
         "Evgeny Poberezkin",
         "Joshua Wise",
         "Microsoft Corporation",
         "Eemeli Aro",
-        "Stefan Terdell",
         "SQLite",
         "web-tree-sitter",
         "tree-sitter-java",
@@ -1180,9 +1178,24 @@ describe("4. build-package.mjs + isolated npm pack end-to-end verification", () 
         "Ayman Nadeem",
         "Amaan Qureshi",
         "Josh Vera",
+        // The MCP SDK v2 license file (Apache-2.0 with the MIT-licensed contributions) and the
+        // copyright holder of the content-type module the SDK inlines.
+        "Model Context Protocol",
+        "Douglas Christopher Wilson",
       ]) {
         expect(noticesContent).toContain(requiredAttribution);
       }
+      // The SDK packages are Apache-2.0 (v1 was MIT) and ship no NOTICE file, so the full
+      // license text in the notices satisfies section 4; the code the SDK inlines is listed too.
+      for (const heading of [
+        /^### @modelcontextprotocol\/server \(\d+\.\d+\.\d+\) — Apache-2\.0$/m,
+        /^### @modelcontextprotocol\/core \(\d+\.\d+\.\d+\) — Apache-2\.0$/m,
+        /^### ajv \(\d+\.\d+\.\d+\) — MIT$/m,
+        /^### fast-uri \(\d+\.\d+\.\d+\) — BSD-3-Clause$/m,
+      ]) {
+        expect(noticesContent).toMatch(heading);
+      }
+      expect(noticesContent).not.toMatch(/^### @modelcontextprotocol\/sdk /m);
 
       const isolatedEnv: NodeJS.ProcessEnv = {
         ...process.env,

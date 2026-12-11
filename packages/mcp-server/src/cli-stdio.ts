@@ -1,11 +1,13 @@
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-
+import type { McpServerFactory } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { runCheckCommand } from "./check/check-main.js";
 import { createCausorynContext, type CausorynContext, type ContextOverrides } from "./context.js";
 import { logLine } from "./log-escape.js";
 import { reportNpxLaunchShell } from "./npx-shell-tripwire.js";
+import { bindStdioLifecycle, createStdioWire, reportStdioError } from "./runtime/process-lifecycle.js";
+import { createRootsWorkspaceBinder, type RootsWorkspaceBinder } from "./runtime/roots-binder.js";
+import { createCausorynServerFactory, createServerRuntime } from "./runtime/server-runtime.js";
 import {
-  attachMcpRootsWorkspaceBinder,
   buildWorkspaceAutoConfig,
   createDynamicCausorynContext,
   inspectProjectRootSafety,
@@ -15,7 +17,8 @@ import {
   type McpServerSettings,
   type ParsedMcpCliArgs,
 } from "./runtime-cli.js";
-import { createCausorynMcpServer, type BeforeToolCallContext } from "./server.js";
+import type { BeforeToolCallContext, BeforeToolCallOutcome } from "./server.js";
+import { NON_BLOCKING_BOOT_TOOLS } from "./server-types.js";
 import { describeStartupError, refuseStartup } from "./startup-refusal.js";
 import { SERVER_NAME, SERVER_VERSION } from "./version.js";
 
@@ -34,13 +37,6 @@ import { SERVER_NAME, SERVER_VERSION } from "./version.js";
  * (npx-shell-tripwire.ts): a shell other than the system one is reported on
  * stderr and in causoryn_status `warnings`.
  */
-
-const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
-  "causoryn_status",
-  "causoryn_get_capabilities",
-  "causoryn_index_status",
-  "causoryn_refresh_index",
-]);
 
 function hasNonEmptyAllowRoots(value: unknown): boolean {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -102,9 +98,6 @@ async function main(): Promise<void> {
   };
 
   let activeContext: CausorynContext;
-  let beforeToolCallHook:
-    | ((toolName: string, hookContext?: BeforeToolCallContext) => Promise<void>)
-    | undefined;
   let needsDynamicBinder = false;
 
   try {
@@ -190,21 +183,52 @@ async function main(): Promise<void> {
     );
   }
 
-  const server = createCausorynMcpServer(activeContext, {
+  // One binder for the process, built before the first connection: a 2025-era instance
+  // attaches its handshake to it, and a 2026-07-28 call reaches it through the hook.
+  let rootsBinder: RootsWorkspaceBinder | undefined;
+  if (needsDynamicBinder && "rebind" in activeContext) {
+    try {
+      rootsBinder = createRootsWorkspaceBinder(
+        activeContext as ReturnType<typeof createDynamicCausorynContext>,
+        {
+          allowCwd: cliArgs.allowCwd,
+          ...(cliArgs.bindCodexSandboxCwd === true ? { bindCodexSandboxCwd: true } : {}),
+          ...(cliArgs.allowCwd && activeContext.config.allowRoots.length === 0
+            ? { cwd: process.cwd() }
+            : {}),
+          autoDataDir: cliArgs.autoDataDir,
+          ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
+          ...(cliArgs.client !== undefined ? { client: cliArgs.client } : {}),
+          rawBaseConfig: parsed,
+          // Each roots or sandbox rebind builds a new context: it keeps the launch warnings.
+          contextOverrides,
+        },
+      );
+    } catch (error) {
+      return refuseStartup(
+        `[causoryn] startup failed: ${error instanceof Error ? error.message : String(error)}`,
+        `startup failed: ${describeStartupError(error)}`,
+      );
+    }
+  }
+  const beforeToolCallHook = rootsBinder?.beforeToolCall;
+
+  const runtime = createServerRuntime(activeContext, {
     outputSchemaProfile,
     toolProfile,
     indexWaitTimeoutMs,
     callLimits,
     liveWatch,
+    // Defer the initial background indexing briefly so MCP initialize + tools/list stay instant.
+    startDeferredIndexOnConnect: cliArgs.hasCliActivation,
     ...(cliArgs.hasCliActivation
       ? {
           beforeToolCall: async (
             toolName: string,
             hookContext?: BeforeToolCallContext,
-          ): Promise<void> => {
+          ): Promise<BeforeToolCallOutcome> => {
             if (beforeToolCallHook !== undefined) {
-              await beforeToolCallHook(toolName, hookContext);
-              return;
+              return beforeToolCallHook(toolName, hookContext);
             }
             if (toolName === "causoryn_status" || toolName === "causoryn_index_status") {
               activeContext.startDeferredIndex?.();
@@ -224,62 +248,26 @@ async function main(): Promise<void> {
                     }),
               });
             }
+            return undefined;
           },
         }
       : {}),
-  });
+  }, { rootsBinder });
 
-  if (needsDynamicBinder && "rebind" in activeContext) {
-    const binder = attachMcpRootsWorkspaceBinder(
-      server,
-      activeContext as ReturnType<typeof createDynamicCausorynContext>,
-      {
-        allowCwd: cliArgs.allowCwd,
-        ...(cliArgs.bindCodexSandboxCwd === true ? { bindCodexSandboxCwd: true } : {}),
-        ...(cliArgs.allowCwd && activeContext.config.allowRoots.length === 0
-          ? { cwd: process.cwd() }
-          : {}),
-        autoDataDir: cliArgs.autoDataDir,
-        ...(cliArgs.dataDir !== undefined ? { dataDir: cliArgs.dataDir } : {}),
-        ...(cliArgs.client !== undefined ? { client: cliArgs.client } : {}),
-        rawBaseConfig: parsed,
-        // Each roots/list or sandbox rebind builds a new context: it keeps the launch warnings.
-        contextOverrides,
-      },
-    );
-    beforeToolCallHook = binder.beforeToolCall;
-  }
+  const factory: McpServerFactory = createCausorynServerFactory(runtime);
 
-  const previousOnInitialized = server.server.oninitialized;
-  server.server.oninitialized = (): void => {
-    previousOnInitialized?.();
-    if (cliArgs.hasCliActivation) {
-      // Defer initial background indexing briefly so MCP initialize + tools/list stay instant.
-      const bootTimer = setTimeout(() => {
-        activeContext.startDeferredIndex?.();
-      }, 100);
-      bootTimer.unref();
-    }
-  };
-
-  const previousOnClose = server.server.onclose;
-  server.server.onclose = (): void => {
-    previousOnClose?.();
-    activeContext.close();
-  };
-
-  server
-    .connect(new StdioServerTransport())
-    .then(() => {
-      activeContext.logger(`causoryn mcp server ready (${SERVER_NAME}@${SERVER_VERSION})`);
-    })
-    .catch((error: unknown) => {
+  // The factory serves both protocol eras; the 2025 handshake stays enabled.
+  const wire = createStdioWire();
+  const handle = serveStdio(factory, { legacy: "serve", transport: wire, onerror: reportStdioError });
+  // The context lives as long as the process, not as long as one server instance.
+  bindStdioLifecycle(
+    handle,
+    () => {
       activeContext.close();
-      console.error(
-        `[causoryn] failed to start stdio transport: ${error instanceof Error ? error.message : String(error)}`,
-      );
-      process.exit(1);
-    });
+    },
+    { wire },
+  );
+  activeContext.logger(`causoryn mcp server ready (${SERVER_NAME}@${SERVER_VERSION})`);
 }
 
 /**

@@ -23,10 +23,11 @@ jobs:
   verify:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The Intel macOS pool runs the full suite in 20-45 minutes depending on load
-    # (the Java, Kotlin and PHP worker suites added about 10); 45 cancelled runs
-    # whose tests were passing, so the limit is the 60 the workflow policy allows.
-    timeout-minutes: 60
+    # The Intel macOS pool runs the full suite in 32-48 minutes on a normal runner,
+    # but a slow runner (setup 10 minutes instead of 4, every test file two to three
+    # times slower) reached 60 with all finished tests passing in three of four pull
+    # requests, so that leg alone gets 90. Every other leg keeps the policy's 60.
+    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 90 || 60 }}
     permissions:
       contents: read
     strategy:

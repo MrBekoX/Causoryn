@@ -10,7 +10,7 @@ Causoryn is a local, deterministic MCP server for code intelligence. It makes no
 
 ## Verification record
 
-Live Claude Code CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of 0.4.0 and 0.5.0 before their release, the first `2026-12-04` row the published 0.5.2 package and the second the 0.5.3 branch package, and the `2026-12-06` row the integration branch build before release; the earlier rows used builds **before 0.3.0**):
+Live Claude Code CLI runs (the `2026-11-30` and `2026-12-01` rows used local builds of 0.4.0 and 0.5.0 before their release, the first `2026-12-04` row the published 0.5.2 package and the second the 0.5.3 branch package, and the two `2026-12-06` rows the integration branch build and the SDK v2 branch build before release; the earlier rows used builds **before 0.3.0**):
 
 | Date | Claude Code | What was executed | Result |
 |---|---|---|---|
@@ -22,6 +22,9 @@ Live Claude Code CLI runs (the `2026-11-30` and `2026-12-01` rows used local bui
 | `2026-12-04` | `2.1.336` | Published `causoryn@0.5.2` package in the user's profile; model session in a sample project | Claude Code called `causoryn_find_symbols`, `causoryn_get_symbol_context` and `causoryn_map_system` and answered correctly. Restore: 11 settings files and 6 plugin folders (all hosts together) identical by hash |
 | `2026-12-04` | not recorded in the log | 0.5.3 branch package (before release), project with a C# sample; model session in the user's profile | Claude Code found `TaxCalculator.Apply` and its Roslyn-verified caller and reported the `Generated.cs` diagnostic. Restore: 11 settings files and 6 plugin folders identical by digest |
 | `2026-12-06` | `2.1.337` | Integration branch build `4906b68` (before release; tarball sha256 `707d79fffcbf218cafba4e540fab4f77e2c259bd1797ab6cb2f80ef205fd240b`, bundle pin `2ba34308…`); plugin installed into the user's profile from a local marketplace; model session in a sample Express + OpenAPI project: `causoryn_status`, `causoryn_find_symbols`, `causoryn_preflight_change`, an edit (`Order.total` from `number` to `string`), then `causoryn_verify_change` with `checks: ["contracts"]` and the `preflightId`. Also `causoryn_insights` (`complexity`) and `causoryn_git_insights` (`churn`) on a `--tool-profile core,insights` server started through `--mcp-config` with the plugin's launcher | The plugin server listed 11 tools. `preflight_change` with `targetFiles: ["src/app.ts"]` gave 2 `contractChecks` (both `produces` / `verified`); with the symbol `getOrder` it gave 0 (the documented `app` receiver limit: the anchor attaches to the file). Verify gave `blocking_findings`: the contracts check was `evaluated` with 2 `response-property-type-changed` `breaking_candidate` drift records. The `core,insights` server is not the plugin-managed server and listed 13 tools |
+| `2026-12-06` | `2.1.337` | SDK v2 branch build `b75527a` (before release; tarball sha256 `77e052cfbb74afd7c64f28b97d941f47e149dde903614cf5859045db22b9e779`, bundle `aa371ac5…`); plugin installed from a local marketplace into the user's profile; the same Express + OpenAPI sample-project run in three environments: default, `MCP_PROTOCOL_NEGOTIATION=legacy` and `MCP_SDK_GENERATION=v1`; also `causoryn_insights` (`complexity`) and `causoryn_git_insights` (`churn`) on a server started with `--tool-profile core,insights` | The default run negotiated 2026-07-28 (the `--debug` log shows `protocolEra":"modern","negotiatedProtocolVersion":"2026-07-28"`); `MCP_PROTOCOL_NEGOTIATION=legacy` and `MCP_SDK_GENERATION=v1` both gave 2025-11-25. All runs passed: 11 tools by default and 13 with `--tool-profile core,insights`, where both insights tools answered. The results equal the earlier `2026-12-06` row: `targetFiles: ["src/app.ts"]` gave 2 `contractChecks` (`produces` / `verified`) and `blocking_findings` with 2 `response-property-type-changed` `breaking_candidate` records. On a 2026-07-28 connection that neither the working directory nor `--root` had bound, Claude Code answered the in-call roots request with its own working directory; it does not send `--add-dir` directories. With its working directory in the temp folder it answered an unsafe root and the workspace stayed unbound, as designed |
+
+> **Measured:** the second `2026-12-06` row measures the protocol era in three environments; details in [section 8](#8-protocol-era-and-escape-hatches). A live Claude Code run on macOS and Linux stays `NOT RUN`.
 
 Automated coverage of the 0.3.0 code paths used on this page: `tests/causoryn-setup.test.ts`, `tests/causoryn-doctor.test.ts`, `packages/causoryn/test/setup-and-doctor.test.ts` (isolated temporary `$HOME`), `tests/open-source-distribution.test.ts` (packed `.tgz` handshake), `tests/mcp-tool-surface-budget.test.ts` (core `tools/list` size), and `tests/hosts-docs.test.ts` (monorepo bundle presence and manifest hash).
 
@@ -279,6 +282,24 @@ Every Causoryn entrypoint (`causoryn.mjs mcp`, `plugin-mcp-launcher.mjs`, and th
 | Workspace tools return `WORKSPACE_NOT_AUTHORIZED` | `--allow-cwd` rejected the start directory and the host has not reported a usable root, or the bare bundle has no `allowRoots`. See section 4 or 5.1. |
 | Wiki or history tools are missing from `tools/list` | Default `core` profile. See section 3. |
 | First call returns `status: "partial"` with `data.status: "indexing"` | The first index is still being built. Retry after `retryAfterMs`, or call `causoryn_status`. |
+
+## 8. Protocol era and escape hatches
+
+Causoryn answers both MCP protocol eras from one stdio process. A 2025-era client opens with `initialize`; a client that speaks revision 2026-07-28 opens with `server/discover`. Tool names, the envelope (`schemaVersion: "2.0"`) and the tool surface of each profile are the same in both eras (pinned by tests). The core `tools/list` measures 14,601 characters in both eras (budget 15,000), and the server instructions are held to at most 4,096 characters, the point at which Claude Code cuts server instructions and the descriptions of tools that load upfront.
+
+Claude Code's v2 MCP client runtime is the default from v2.1.274 (from v2.1.232 in sessions that fetch feature flags), and it asks stdio servers by default whether they support revision 2026-07-28. If a session misbehaves on one era, choose the era in the environment that starts Claude Code:
+
+| Setting | Effect |
+|---|---|
+| `MCP_PROTOCOL_NEGOTIATION=legacy` | v2 runtime only (Claude Code v2.1.221 or later). Claude Code does not ask any server for revision 2026-07-28, so Causoryn is served on the 2025-era handshake. |
+| `MCP_SDK_GENERATION=v1` | Claude Code v2.1.218 or later. Uses the v1 client runtime, built on MCP TypeScript SDK 1.x. |
+| `MCP_PROTOCOL_NEGOTIATION=auto` | Claude Code asks the server kinds that support it. With the variable unset, Claude Code can skip asking a stdio server for 7 days, for example after the server exits when asked; set `auto` to have an upgraded Causoryn asked sooner. |
+
+Claude Code ignores any other value of `MCP_PROTOCOL_NEGOTIATION` and writes a warning to its debug log. These variables belong to Claude Code, not to Causoryn; the behaviour is taken from Claude Code's MCP and environment-variable documentation (read 2026-12-06).
+
+**Workspace roots on a 2026-07-28 connection.** The plugin and `setup` entries pass `--allow-cwd`, so a safe working directory binds without any roots request. If it does not and the client declares the `roots` capability, Causoryn asks inside a tool call (any tool except `causoryn_get_capabilities`, until the first answer is applied; details: [CLI and Configuration](../cli-and-configuration.md#34-dynamic-mcp-rootslist-binding)). Measured with Claude Code 2.1.337 (2026-12-06): it declares `roots` and answers the in-call roots request with its own working directory; it does not send `--add-dir` directories. If the working directory is not a safe project root (the temp folder in the measurement), an unsafe root arrives and the workspace stays unbound, as designed; pass `--root` in that case.
+
+**Verification status.** Measured on Windows x64 with Claude Code 2.1.337 (2026-12-06, build `b75527a`): the default mode negotiated 2026-07-28; `MCP_PROTOCOL_NEGOTIATION=legacy` and `MCP_SDK_GENERATION=v1` used 2025-11-25; all three runs passed. NOT RUN: Claude Code on macOS and Linux, Apple Silicon.
 
 ## Related pages
 

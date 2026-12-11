@@ -1,41 +1,29 @@
 /**
- * @causoryn/mcp-server — MCP protokol adaptasyonu paketi (Faz A dilimi,
- * sprint-1 görev 6; sprint-2 B6: causoryn_index_status +
- * causoryn_refresh_index, sprint-2 B5: causoryn_get_symbol_context,
- * sprint-3 C8: Faz C'nin 7 çekirdek aracı, sprint-4 W5: Living Wiki'nin
- * 7 aracı, sprint-5 D2-D6: Faz D'nin 5 farklılaştırma aracı, sprint-6
- * E1-E3: Faz E'nin causoryn_verify_change aracı — TŞ §16A.8 + §10.2).
+ * @causoryn/mcp-server: the MCP protocol adapter package.
  *
- * Sorumluluk alanı (TŞ v2.1 §5 + §10): local stdio transport (ADR-003),
- * Zod input/output doğrulaması, authorization, SIZE limitleri
- * (results.maxNodes/maxSymbols/maxDepth/maxPaths, index.maxFiles,
- * workspace.maxFileBytes) ve ApplicationService yönlendirmesi. tools/list
- * tam olarak 29 gerçek araç yayımlar; boş handler yayınlanmaz (ADR-010,
- * wiki/mcp-tools.md).
+ * Responsibilities: the local stdio transport, Zod validation of tool input and
+ * output, workspace authorization, size limits (results.maxNodes, maxSymbols,
+ * maxDepth, maxPaths, index.maxFiles, workspace.maxFileBytes) and routing to the
+ * application services. The server publishes only real tools; an empty handler
+ * is never registered. The tool catalog is resolved from the tool profile (see
+ * version.ts), not hard-coded here.
  *
- * Kasıtlı kapsam dışı (dürüstlük beyanı): İSTEK HIZI (rate) limiti bu
- * dilimde YOKTUR — TŞ §19/§20'nin kaynak tüketimi sınırları bu dilimde
- * yalnızca boyut limitleriyle karşılanır. Rate limit sonraki dilimlere
- * aittir (K-010, wiki/decisions.md:36).
+ * Request rate limiting is not part of this package. Resource use is bounded by
+ * the size limits above and by the server-wide call limiter (call-limiter.ts).
  *
- * SDK sürüm notu: TŞ §6 hedefi "resmî SDK v2 (@modelcontextprotocol/server)"
- * iken bu dilim KURULU @modelcontextprotocol/sdk 1.32.2 (v1.x hattı,
- * LATEST_PROTOCOL_VERSION 2025-11-25) ile yazılmıştır — npm install yasağı
- * nedeniyle sürüm yükseltmesi yapılmamıştır (K-009, wiki/decisions.md:35).
+ * SDK: the official MCP TypeScript SDK v2 (`@modelcontextprotocol/server`). The
+ * stdio entries serve both protocol eras from one process: a 2025-era client
+ * keeps the `initialize` handshake, a 2026-07-28 client discovers the server
+ * through `server/discover`. The protocol revision reported in the capabilities
+ * envelope is a fixed value of this package, so it does not move with the SDK.
  *
- * Kırmızı çizgiler (TŞ §10.1):
- * - stdout YALNIZCA MCP stdio protokol trafiği; tüm loglar stderr.
- * - Bu paket parser/analysis detayı içermez; workspace/indexing/graph
- *   uygulama servislerini tüketir (wiki/architecture.md bağımlılık sınırı 3).
- * - Envelope hata kodları sabittir (TŞ §10.1 + ÜÇ proje uzantısı:
- *   INVALID_ARGUMENT + EVIDENCE_NOT_FOUND (K-008) ve SYMBOL_NOT_FOUND
- *   (sprint-2 B5 get_symbol_context) — bkz. errors.ts başlığı. Sprint-3 C8'in
- *   guard/export/git-revision araçları YENİ uzantı kodu basmaz: POLICY_INVALID,
- *   INVALID_REVISION ve EXPORT_NOT_ALLOWED TŞ §10.1 sabit listesinin
- *   üyeleridir ve bu dilimde ilk kez kullanıldılar (takım denetimi bulgusu).
- *   ADR durumu (wiki/decisions.md): INVALID_ARGUMENT + EVIDENCE_NOT_FOUND
- *   K-008 ile, SYMBOL_NOT_FOUND ise K-011 (wiki/decisions.md:37) ile karara
- *   bağlanmıştır).
+ * Red lines:
+ * - stdout carries only MCP protocol traffic; all logs go to stderr.
+ * - This package contains no parser or analysis details; it consumes the
+ *   workspace, indexing and graph application services.
+ * - Envelope error codes are a fixed list (see errors.ts): the base contract
+ *   list plus three project extensions, INVALID_ARGUMENT, EVIDENCE_NOT_FOUND
+ *   and SYMBOL_NOT_FOUND.
  */
 export {
   CORE_TOOL_NAMES,
@@ -92,12 +80,25 @@ export {
   PREFLIGHT_MANIFEST_STORE_LIMIT,
   PreflightManifestStore,
 } from "./preflight-store.js";
-export { createCausorynMcpServer } from "./server.js";
+export {
+  buildCausorynMcpServer,
+  createCausorynMcpServer,
+  createCausorynServerFactory,
+  createServerRuntime,
+} from "./runtime/server-runtime.js";
+export type {
+  CausorynServerRuntime,
+  ConnectionInfo,
+  ResolvedToolSetup,
+} from "./runtime/server-runtime.js";
 export { CALL_LIMIT_MAXIMA, DEFAULT_CALL_LIMITS } from "./call-limiter.js";
 export type { CallLimits } from "./call-limiter.js";
 export type {
   BeforeToolCallContext,
+  BeforeToolCallOutcome,
+  ConnectionEra,
   CreateCausorynServerOptions,
+  ListedRoot,
   OutputSchemaProfile,
 } from "./server.js";
 export {

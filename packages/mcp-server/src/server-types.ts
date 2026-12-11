@@ -7,6 +7,22 @@ import type { ToolProfile } from "./version.js";
 
 export const DEFAULT_INDEX_RETRY_AFTER_MS = 3_000;
 
+/** Tools that never wait for the first index (they report or start it) and that skip the call queue. */
+export const NON_BLOCKING_BOOT_TOOLS: ReadonlySet<string> = new Set([
+  "causoryn_status",
+  "causoryn_get_capabilities",
+  "causoryn_index_status",
+  "causoryn_refresh_index",
+]);
+
+/**
+ * Tools whose answer does not depend on the workspace at all (static server data), so a
+ * 2026-07-28 call to one of them never asks the client for its roots. Every other tool needs
+ * the bound workspace or reports it: `causoryn_status` states which workspace is bound, and a
+ * 2025-era client always sees it bound by the end of its handshake.
+ */
+export const WORKSPACE_FREE_TOOLS: ReadonlySet<string> = new Set(["causoryn_get_capabilities"]);
+
 export interface ToolRegistration {
   readonly name: string;
   readonly title: string;
@@ -50,8 +66,29 @@ export const WRITE_TOOL_ANNOTATIONS = {
 
 export type OutputSchemaProfile = "full" | "omit";
 
+/** The protocol era a connection (and the server instance serving it) speaks. */
+export type ConnectionEra = "legacy" | "modern";
+
+/** One root a client listed (a `file://` URI plus an optional display name); untrusted client data. */
+export interface ListedRoot {
+  readonly uri: string;
+  readonly name?: string | undefined;
+}
+
 export interface BeforeToolCallContext {
   readonly toolName: string;
+  /** The era of the connection that sent this call. */
+  readonly era: ConnectionEra;
+  /**
+   * Whether the client declared the roots capability: from the per-request
+   * envelope in the modern era, from the initialize handshake in the legacy era.
+   */
+  readonly clientDeclaresRoots: boolean;
+  /**
+   * The roots the client listed in answer to a `need_roots` outcome, present only on
+   * the retried call. Untrusted client data: the receiver validates every entry.
+   */
+  readonly rootsAnswer?: { readonly roots: readonly ListedRoot[] };
   readonly progressToken?: string | number;
   /**
    * The tools/call request `params._meta` as the client sent it (for example
@@ -66,6 +103,13 @@ export interface BeforeToolCallContext {
   readonly signal: AbortSignal;
 }
 
+/**
+ * What `beforeToolCall` may answer: nothing (run the tool), or `need_roots`, which makes
+ * the server ask the client for its roots inside this call and re-enter the hook with
+ * `rootsAnswer` once the client answered.
+ */
+export type BeforeToolCallOutcome = void | { readonly kind: "need_roots" };
+
 export interface CreateCausorynServerOptions {
   /** Server-wide call limits (defaults to DEFAULT_CALL_LIMITS). */
   readonly callLimits?: CallLimits;
@@ -77,7 +121,14 @@ export interface CreateCausorynServerOptions {
   readonly beforeToolCall?: (
     toolName: string,
     hookContext?: BeforeToolCallContext,
-  ) => void | Promise<void>;
+  ) => BeforeToolCallOutcome | Promise<BeforeToolCallOutcome>;
+  /**
+   * Start the deferred first index when a connection becomes ready: after the
+   * handshake in the legacy era, when the server instance is built in the modern
+   * era. Off by default; the stdio CLI turns it on when it is started with
+   * workspace flags.
+   */
+  readonly startDeferredIndexOnConnect?: boolean;
 }
 
 export function activeIndexingJobOf(context: CausorynContext): ActiveIndexJobInfo | null {

@@ -6,7 +6,7 @@ MCP `stdio` server, Zod-validated 10-field envelope protocol layer, vertical too
 
 - **Onion Ring:** `Ring 3` — Delivery & Explicit Composition Root
 - **Public Entrypoints:** `src/index.ts` (`@causoryn/mcp-server`); bundle entries `src/stdio.ts`, `src/cli-stdio.ts`, and `src/index-worker-entry.ts`
-- **Allowed Dependencies:** Ring 0, Ring 1, and Ring 2 `@causoryn/*` packages, `@modelcontextprotocol/sdk`, `better-sqlite3`, and `zod`.
+- **Allowed Dependencies:** Ring 0, Ring 1, and Ring 2 `@causoryn/*` packages, `@modelcontextprotocol/server` (and `@modelcontextprotocol/client` for tests only), `better-sqlite3`, and `zod`.
 - **Forbidden Dependencies:** Concrete `@causoryn/adapter-*` imports are strictly forbidden everywhere outside `src/composition/**` and `src/index-worker-entry.ts`; deep `@causoryn/*/{src,dist}/**` imports are forbidden everywhere.
 - **Test Command:** `npx vitest run packages/mcp-server/test`
 

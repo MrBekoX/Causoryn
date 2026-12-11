@@ -265,6 +265,34 @@ describe("cli-stdio.ts answers the host when it refuses to start", { timeout: 12
     }
   });
 
+  it("answers a 2026-07-28 server/discover and request with -32000, then exits 2 after initialize", async () => {
+    const envelope = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "refusal-test", version: "0.0.0" },
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+    const session = startCliStdio(["mcp", "--bogus-flag"], {});
+    try {
+      session.send({ jsonrpc: "2.0", id: 10, method: "server/discover", params: { _meta: envelope } });
+      session.send({ jsonrpc: "2.0", id: 11, method: "tools/list", params: { _meta: envelope } });
+      const [discoverLine] = await session.lines(2);
+      // The process stays up: an error is the legal "not a 2026-07-28 server" answer, and
+      // the 2025 handshake that follows is answered with the same refusal before exit 2.
+      session.send(INITIALIZE);
+      const all = await session.lines(3);
+      expect(await session.exited, session.stderr()).toBe(2);
+      const answers = all.map(parseAnswer);
+      expect(answers.map((answer) => answer.id)).toEqual([10, 11, 1]);
+      expect(discoverLine).toBe(all[0]);
+      for (const answer of answers) {
+        expect(answer.reason).toBe("CLI argument error: Unknown CLI flag: --bogus-flag");
+      }
+      expect(session.stdoutLines()).toEqual(all);
+    } finally {
+      session.kill();
+    }
+  });
+
   it("an unknown CLI flag: answers initialize (the Codex order) and exits 2", async () => {
     const session = startCliStdio(["mcp", "--bogus-flag"], {});
     try {

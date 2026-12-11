@@ -147,7 +147,7 @@ interface WorkflowJob {
   readonly "runs-on"?: string;
   readonly environment?: string | Readonly<Record<string, unknown>>;
   readonly permissions?: Readonly<Record<string, unknown>>;
-  readonly "timeout-minutes"?: number;
+  readonly "timeout-minutes"?: number | string;
   readonly "continue-on-error"?: boolean | string;
   readonly outputs?: Readonly<Record<string, unknown>>;
   readonly env?: Readonly<Record<string, unknown>>;
@@ -454,8 +454,19 @@ describe("Tüm GitHub Actions iş akışları — ortak tedarik zinciri güvenli
 
       for (const [jobId, job] of jobs) {
         const jobLabel = `${label}#${jobId}`;
-        expect(job["timeout-minutes"], `${jobLabel} timeout-minutes tanımlamalı`).toBeGreaterThan(0);
-        expect(job["timeout-minutes"], `${jobLabel} timeout-minutes <= 60 olmalı`).toBeLessThanOrEqual(60);
+        const timeout = job["timeout-minutes"];
+        if (typeof timeout === "string") {
+          // Only the CI verify job may give one leg a longer limit: the Intel macOS
+          // leg, whose slow runners reached 60 minutes with passing tests. Every other
+          // leg of that job, and every other job, keeps the 60-minute policy.
+          expect(jobLabel, `${jobLabel} timeout-minutes ifadesi yalnızca CI verify job'ında olabilir`).toBe(
+            ".github/workflows/ci.yml#verify",
+          );
+          expect(timeout).toBe("${{ matrix.os == 'macos-26-intel' && 90 || 60 }}");
+        } else {
+          expect(timeout, `${jobLabel} timeout-minutes tanımlamalı`).toBeGreaterThan(0);
+          expect(timeout, `${jobLabel} timeout-minutes <= 60 olmalı`).toBeLessThanOrEqual(60);
+        }
 
         const steps = job.steps ?? [];
         expect(steps.length, `${jobLabel} en az bir step içermeli`).toBeGreaterThan(0);
@@ -1680,12 +1691,20 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
 
     const names = sbom.components.map((c) => c.name);
     for (const requiredComp of [
-      "@modelcontextprotocol/sdk",
+      // The MCP SDK v2 packages are bundled; ajv, ajv-formats, fast-deep-equal,
+      // json-schema-traverse, fast-uri and content-type are inlined into their dist files.
+      "@modelcontextprotocol/server",
+      "@modelcontextprotocol/core",
+      "ajv",
+      "ajv-formats",
+      "fast-deep-equal",
+      "json-schema-traverse",
+      "fast-uri",
+      "content-type",
       "zod",
       "better-sqlite3",
       "typescript",
       "yaml",
-      "ajv",
       "Microsoft.CodeAnalysis.Common",
       "Microsoft.CodeAnalysis.CSharp",
       "sqlite",
@@ -1696,6 +1715,21 @@ describe(".github/workflows/release.yml — üç-job hermetik OIDC Trusted Publi
     ]) {
       expect(names, `SBOM bileşeni eksik: ${requiredComp}`).toContain(requiredComp);
     }
+    // The v1 SDK is gone and must not be listed.
+    expect(names).not.toContain("@modelcontextprotocol/sdk");
+    // The listed versions are the ones really inside the bundle: the SDK's own
+    // package version, and the inlined ajv version read from the region marker
+    // the SDK build leaves in its dist file.
+    const sdkServerDir = path.join(REPO_ROOT, "node_modules", "@modelcontextprotocol", "server");
+    const sdkServerVersion = (JSON.parse(readFileSync(path.join(sdkServerDir, "package.json"), "utf8")) as { version: string })
+      .version;
+    expect(sbom.components.find((c) => c.name === "@modelcontextprotocol/server")?.version).toBe(sdkServerVersion);
+    const ajvProviderFile = readdirSync(path.join(sdkServerDir, "dist")).find((f) => /^ajvProvider-.*\.mjs$/.test(f));
+    const inlinedAjvVersion = /^\/\/#region .*\/\.pnpm\/ajv@(\d+\.\d+\.\d+)\//m.exec(
+      readFileSync(path.join(sdkServerDir, "dist", ajvProviderFile ?? "missing"), "utf8"),
+    )?.[1];
+    expect(inlinedAjvVersion, "the SDK dist must mark its inlined ajv version").toBeDefined();
+    expect(sbom.components.find((c) => c.name === "ajv")?.version).toBe(inlinedAjvVersion);
     for (const comp of sbom.components) {
       expect(comp.version, `SBOM sürümü boş: ${comp.name}`).toMatch(/^\d+\.\d+\.\d+/);
       expect(comp.purl, `SBOM purl sürümü içermeli: ${comp.name}`).toContain(`@${comp.version}`);

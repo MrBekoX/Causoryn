@@ -271,4 +271,106 @@ describe("stdio server — stdout saflığı ve protokol el sıkışması", () =
     // Zaman aşımı kill ağırının (90 s) üzerinde: asıl iddia kümesi
     // DEĞİŞMEDİ — yalnızca soğuk başlangıç bütçesi gerçek ölçüme göre.
   }, 180_000);
+
+  it("2026-07-28 oturumu: stdout yalnızca JSON-RPC taşır; server/discover, tools/list ve tools/call yanıtlanır; loglar stderr'de", async () => {
+    const MODERN_ENVELOPE = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientInfo": { name: "stdio-purity-test", version: "0.0.0" },
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+    const child = spawn(
+      process.execPath,
+      [
+        "--experimental-transform-types",
+        "--import",
+        pathToFileURL(LOADER_ENTRY).href,
+        STDIO_ENTRY,
+      ],
+      {
+        cwd: REPO_ROOT,
+        env: { ...process.env, CAUSORYN_CONFIG: JSON.stringify(CONFIG) },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+    const killTimer = setTimeout(() => {
+      child.kill("SIGKILL");
+    }, 150_000);
+    const stdoutLines: string[] = [];
+    let stderrText = "";
+    let stdoutBuffer = "";
+    let requestsSent = false;
+    const exited = new Promise<number | null>((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (code) => resolve(code));
+    });
+    const waitForLines = (count: number): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const check = (): void => {
+          if (stdoutLines.length >= count) resolve();
+          else if (child.exitCode !== null) {
+            reject(new Error(`child exited early; stdout=${JSON.stringify(stdoutLines)} stderr=${stderrText}`));
+          } else setTimeout(check, 50);
+        };
+        check();
+      });
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      stdoutBuffer += chunk;
+      let newlineIndex = stdoutBuffer.indexOf("\n");
+      while (newlineIndex >= 0) {
+        const line = stdoutBuffer.slice(0, newlineIndex).trim();
+        stdoutBuffer = stdoutBuffer.slice(newlineIndex + 1);
+        newlineIndex = stdoutBuffer.indexOf("\n");
+        if (line.length > 0) stdoutLines.push(line);
+      }
+    });
+    child.stderr?.setEncoding("utf8");
+    child.stderr?.on("data", (chunk: string) => {
+      stderrText += chunk;
+      if (!requestsSent && stderrText.includes(READY_MARKER)) {
+        requestsSent = true;
+        const messages = [
+          { jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: MODERN_ENVELOPE } },
+          { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: MODERN_ENVELOPE } },
+          {
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: { name: "causoryn_status", arguments: {}, _meta: MODERN_ENVELOPE },
+          },
+        ];
+        for (const message of messages) child.stdin?.write(`${JSON.stringify(message)}\n`);
+      }
+    });
+
+    await waitForLines(3);
+    child.stdin?.end();
+    const exitCode = await exited;
+    clearTimeout(killTimer);
+
+    expect(stdoutLines).toHaveLength(3);
+    const messages = stdoutLines.map((line) => {
+      let message: JsonRpcMessage | undefined;
+      expect(() => {
+        message = JSON.parse(line) as JsonRpcMessage;
+      }, `stdout satırı JSON değil: ${line}`).not.toThrow();
+      expect(message?.jsonrpc, `stdout satırı protokol dışı: ${line}`).toBe("2.0");
+      return message as JsonRpcMessage;
+    });
+    const byId = new Map(messages.map((message) => [message.id, message]));
+
+    expect(JSON.stringify(byId.get(1)?.result)).toContain("2026-07-28");
+    const listResult = byId.get(2)?.result as { tools?: Array<{ name?: string }> };
+    expect(listResult.tools?.map((tool) => tool.name).sort()).toEqual([...CORE_TOOL_NAMES].sort());
+    const callResult = byId.get(3)?.result as {
+      structuredContent?: { status?: string; schemaVersion?: string };
+      isError?: boolean;
+    };
+    expect(callResult.isError).toBeFalsy();
+    expect(callResult.structuredContent?.schemaVersion).toBe("2.0");
+    expect(callResult.structuredContent?.status).toBe("ok");
+
+    expect(stderrText).toContain(READY_MARKER);
+    expect(exitCode).toBe(0);
+  }, 180_000);
 });

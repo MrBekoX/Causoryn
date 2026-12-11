@@ -348,6 +348,113 @@ function normalizeLf(text) {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trimEnd();
 }
 
+/**
+ * Third-party code the MCP SDK inlines into its own dist files. The SDK build
+ * leaves a `//#region .../node_modules/.pnpm/<name>@<version>/node_modules/<name>/...`
+ * marker in front of every inlined module, so the bundle holds the code of these
+ * packages without a package directory of their own, and the metafile scan in
+ * resolveBundledNpmPackages never sees them. Their license texts are read from the
+ * copy installed in the repository; a package the SDK starts to inline that is not
+ * listed here fails the build, so no inlined code ships without its notice.
+ */
+const SDK_INLINED_PACKAGES = new Map([
+  ["ajv", { license: "MIT", homepage: "https://github.com/ajv-validator/ajv" }],
+  ["ajv-formats", { license: "MIT", homepage: "https://github.com/ajv-validator/ajv-formats" }],
+  ["fast-deep-equal", { license: "MIT", homepage: "https://github.com/epoberezkin/fast-deep-equal" }],
+  ["json-schema-traverse", { license: "MIT", homepage: "https://github.com/epoberezkin/json-schema-traverse" }],
+  ["fast-uri", { license: "BSD-3-Clause", homepage: "https://github.com/fastify/fast-uri" }],
+  [
+    "content-type",
+    {
+      license: "MIT",
+      homepage: "https://github.com/jshttp/content-type",
+      // Not installed in the repository; the SDK keeps this copyright line as a legal comment.
+      mitCopyright: "Copyright (c) 2015 Douglas Christopher Wilson",
+    },
+  ],
+]);
+
+const SDK_INLINED_REGION =
+  /^\/\/#region (?:\.\.\/)+node_modules\/\.pnpm\/([^/]+)\/node_modules\/((?:@[^/]+\/)?[^/]+)\//gm;
+/** Any region marker that points into a node_modules folder, whatever its layout. */
+const ANY_NODE_MODULES_REGION = /^\/\/#region .*node_modules\/.*$/gm;
+
+function resolveSdkInlinedPackages(repoRoot, mcpServerPkgDir, metafile) {
+  const emittedInputs = Object.values(metafile?.outputs ?? {}).flatMap((output) =>
+    Object.entries(output.inputs ?? {}),
+  );
+  const contributing = new Set(emittedInputs.filter(([, info]) => info.bytesInOutput > 0).map(([key]) => key));
+  const found = new Map();
+  let sdkInputsSeen = 0;
+  for (const inputKey of Object.keys(metafile?.inputs ?? {})) {
+    if (!/node_modules\/@modelcontextprotocol\/[^/]+\/dist\/[^/]+\.mjs$/.test(inputKey)) continue;
+    if (contributing.size > 0 && !contributing.has(inputKey)) continue;
+    sdkInputsSeen += 1;
+    const source = readFileSync(path.resolve(mcpServerPkgDir, inputKey), "utf8");
+    // A marker in a layout this script does not read would ship that code without a notice.
+    const recognizedMarkers = [...source.matchAll(SDK_INLINED_REGION)];
+    const unreadMarkers = [...source.matchAll(ANY_NODE_MODULES_REGION)].filter(
+      ([line]) => !recognizedMarkers.some(([recognized]) => line.startsWith(recognized)),
+    );
+    if (unreadMarkers.length > 0) {
+      throw new Error(
+        `[build:package] ${inputKey} has an inlined-package marker this script cannot read: ${unreadMarkers[0][0]}`,
+      );
+    }
+    for (const [, pnpmId, name] of recognizedMarkers) {
+      if (name.startsWith("@modelcontextprotocol/")) continue;
+      const version = pnpmId.match(/@(\d+\.\d+\.\d+[^_/]*)/)?.[1];
+      if (version === undefined) {
+        throw new Error(`[build:package] cannot read the inlined package version from "${pnpmId}" in ${inputKey}`);
+      }
+      found.set(`${name}@${version}`, { name, version, source: inputKey });
+    }
+  }
+
+  if (sdkInputsSeen > 0 && found.size === 0) {
+    throw new Error(
+      `[build:package] ${String(sdkInputsSeen)} MCP SDK dist file(s) are bundled but none lists an inlined package; the marker format probably changed, so their notices cannot be attributed`,
+    );
+  }
+
+  const components = [];
+  for (const { name, version, source } of found.values()) {
+    const known = SDK_INLINED_PACKAGES.get(name);
+    if (known === undefined) {
+      throw new Error(
+        `[build:package] the MCP SDK inlines ${name}@${version} (${source}) but SDK_INLINED_PACKAGES has no license entry for it`,
+      );
+    }
+    let licenseText;
+    let licenseFile = "";
+    let installedVersion = "";
+    if (known.mitCopyright !== undefined) {
+      licenseText = ["The MIT License (MIT)", "", known.mitCopyright, "", MIT_LICENSE_TEMPLATE].join("\n");
+    } else {
+      const installedDir = path.join(repoRoot, "node_modules", name);
+      licenseFile = ["LICENSE", "LICENSE.txt", "LICENSE.md", "LICENCE"].find((f) =>
+        existsSync(path.join(installedDir, f)),
+      );
+      if (licenseFile === undefined) {
+        throw new Error(`[build:package] license file not found for inlined ${name}@${version}: ${installedDir}`);
+      }
+      licenseText = normalizeLf(readFileSync(path.join(installedDir, licenseFile), "utf8"));
+      installedVersion = String(readJson(path.join(installedDir, "package.json")).version ?? "");
+    }
+    components.push({
+      name,
+      version,
+      license: known.license,
+      homepage: known.homepage,
+      licenseFile,
+      licenseText,
+      inlinedIn: true,
+      licenseTextFromVersion: installedVersion !== version ? installedVersion : "",
+    });
+  }
+  return components;
+}
+
 function resolveBundledNpmPackages(repoRoot, mcpServerPkgDir, metafile) {
   const packageDirs = new Set();
   const inputs = metafile?.inputs ?? {};
@@ -541,7 +648,16 @@ function stageThirdPartyLicensesAndNotices({
     copyFileSync(src, dest);
   }
 
-  const npmComponents = resolveBundledNpmPackages(repoRoot, mcpServerPkgDir, metafile);
+  const bundledComponents = resolveBundledNpmPackages(repoRoot, mcpServerPkgDir, metafile);
+  const bundledKeys = new Set(bundledComponents.map((comp) => `${comp.name}@${comp.version}`));
+  const npmComponents = [
+    ...bundledComponents,
+    ...resolveSdkInlinedPackages(repoRoot, mcpServerPkgDir, metafile).filter(
+      (comp) => !bundledKeys.has(`${comp.name}@${comp.version}`),
+    ),
+  ].sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : a.version < b.version ? -1 : a.version > b.version ? 1 : 0,
+  );
   const roslynComponents = parseRoslynDepsVersions(roslynDepsJsonPath);
   const rustCrates = parseRustCargoLockCrates(
     path.join(repoRoot, "native", "rust-worker", "Cargo.lock"),
@@ -570,6 +686,14 @@ function stageThirdPartyLicensesAndNotices({
     lines.push("");
     if (comp.homepage.length > 0) {
       lines.push(`- Homepage / Repository: ${comp.homepage}`);
+    }
+    if (comp.inlinedIn === true) {
+      lines.push(
+        "- Inlined into the `@modelcontextprotocol/server` dist files that are bundled (no separate package in the bundle)",
+      );
+      if (comp.licenseTextFromVersion.length > 0) {
+        lines.push(`- License text taken from the installed ${comp.name} ${comp.licenseTextFromVersion} package`);
+      }
     }
     if (comp.name === "typescript") {
       lines.push(

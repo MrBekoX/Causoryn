@@ -22,7 +22,7 @@ Fixture tablosunda bu sonraki değişiklikler için süre raporlanmaz; tablo yal
 ### Ölçüm Yöntemi
 
 - **Fixture:** Deterministik sentetik TypeScript workspace, 1,000 dosya (`tests/bench-release/fixture.ts`; aynı `fileCount` bayt düzeyinde aynı içeriği üretir; sha256: `2b14c5ab89f5f1c2059f3152d5da6156d726d9d498343acd2fbf2aea64e8d958`).
-- **Ölçüm katmanı:** MCP protokol katmanı (`@modelcontextprotocol/sdk` `InMemoryTransport` üzerinden `client.callTool`), süre `process.hrtime.bigint()` ile ölçülür; 1 ölçülmeyen ısınma çağrısı + medyanı raporlanan N=3 ölçülen koşum (çağrı başına deadline: `30000 ms`). Deadline aşımı veya istisna satırı `not measured` olarak işaretler.
+- **Ölçüm katmanı:** MCP protokol katmanı (`@modelcontextprotocol/client` `InMemoryTransport` üzerinden `client.callTool`), süre `process.hrtime.bigint()` ile ölçülür; 1 ölçülmeyen ısınma çağrısı + medyanı raporlanan N=3 ölçülen koşum (çağrı başına deadline: `30000 ms`). Deadline aşımı veya istisna satırı `not measured` olarak işaretler.
 - **Referans hedefler:** tablodaki hedefler (1,000 dosyalık bir TypeScript fixture üzerinde sıcak workspace özeti < 1 sn, küçük graf komşuluğu < 500 ms, 200 düğümle sınırlı harita < 2 sn) orijinal tasarım dokümanındaki tasarım hedefleridir, sonuç değildir.
 - **Soğuk indeks (bilgi amaçlı):** `16370.3 ms` (1,000 dosya); soğuk indeksleme için sabit bir duvar saati SLA'sı vaat edilmez. Snapshot durumu `ready`, `0` ayrıştırma tanısı (tanısız fixture).
 - **Ortam:** Node.js `v24.16.0`, `win32 10.0.26300 x64`, Intel Core i7-10750H @ 2.60 GHz, 32 GB RAM.
