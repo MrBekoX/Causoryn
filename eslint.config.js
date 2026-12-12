@@ -125,6 +125,9 @@ export default tseslint.config(
       ".zcode/**",
       ".causoryn/**",
       ".causoryn-runtime/**",
+      // causoryn-export:local-only begin
+      ".audit-scratch/**",
+      // causoryn-export:local-only end
     ],
   },
   ...tseslint.configs.recommended,

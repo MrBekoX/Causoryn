@@ -58,3 +58,10 @@ native/tree-sitter-worker/dist/
 
 # The Rust standard fixtures keep the layout of real crates, such as a src/bin/ target
 !tests/fixtures/standard/rust/**/bin/
+
+# causoryn-export:local-only begin
+# Local audit reports and private research/wiki trees (never committed)
+.audit-scratch/
+/raw/
+/wiki/
+# causoryn-export:local-only end
