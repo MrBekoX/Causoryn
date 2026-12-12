@@ -10,5 +10,6 @@
       "ROUTE-AUTO HEAD /legacy -> main.legacy"
     ]
   },
-  "model": "positive"
+  "model": "outside",
+  "notes": "Starlette 1.0 removed Starlette.route decorators while the recorded oracle is Starlette 0.52.1; per the cross-version divergence policy (docs/en/language-analyzers.md) the worker keeps the route as heuristic rather than verified."
 }

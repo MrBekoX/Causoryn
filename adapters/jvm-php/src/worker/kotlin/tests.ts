@@ -79,6 +79,13 @@ export function classifyAnnotation(
   const written = annotation.name;
   const known = (fqn: string): KnownAnnotation | undefined => KNOWN_ANNOTATIONS.find((item) => item.fqn === fqn);
   if (isQualified(written)) {
+    if (written === `${KOTEST_PACKAGE}.AnnotationSpec.Test`) {
+      return { framework: "kotest", classification: "verified", spec: true, head: "io" };
+    }
+    if (written === "AnnotationSpec.Test") {
+      const proven = importedFrom(state.imports, "AnnotationSpec", [KOTEST_PACKAGE]);
+      return { framework: "kotest", classification: proven ? "verified" : "heuristic", spec: true };
+    }
     const found = known(written);
     return found === undefined ? undefined : { framework: found.framework, classification: "verified", spec: false, head: written.slice(0, written.indexOf(".")) };
   }

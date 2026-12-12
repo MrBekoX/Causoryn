@@ -19,10 +19,10 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Pay.Checkout.Total -> Method:Pay.Gateway.Fee",
         "Method:Pay.Checkout.constructor -> Class:Pay.Bank",
@@ -33,5 +33,6 @@
         "Method:Pay.Program.Main -> UnknownExternal:System.Console.WriteLine"
       ]
     }
-  }
+  },
+  "notes": "Abstract method dispatch g.Fee(amount) has no base body and selects a concrete subclass override dynamically (ECMA-334 §15.6.4; Dean et al. CHA, ECOOP 1995); verified-only-when-proven policy requires heuristic with CHA candidates."
 }

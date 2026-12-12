@@ -22,6 +22,8 @@ export function buildRoutes(
   const resources = new Map<TypeScope, JaxrsClass | undefined>();
   for (const member of members) {
     if (!member.isMethod || member.annotations.length === 0 || !isResourceType(member.owner)) continue;
+    // Jakarta REST §3.3.1: only public, non-static methods may be exposed as resource methods.
+    if (member.symbol.access !== undefined || member.symbol.isStatic === true) continue;
     if (!resources.has(member.owner)) resources.set(member.owner, jaxrsClass(imports, member.owner.annotations));
     const resource = resources.get(member.owner);
     if (resource !== undefined) {

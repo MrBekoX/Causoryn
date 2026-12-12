@@ -33,6 +33,7 @@ from .protocol import (
 )
 from .routes import collect_routes, emit_routes
 from .scopes import ScopeTree, build_scopes
+from .source_roots import SourceRootIndex
 from .teststyle import class_style as class_style_of
 from .teststyle import function_style
 
@@ -61,6 +62,8 @@ class FileAnalyzer:
         self.class_members: Dict[str, Dict[str, Tuple[str, str]]] = {}
         # Module-level import bindings: local_name -> ("module", dotted) | ("symbol", dotted, name)
         self.import_bindings: Dict[str, Tuple[str, ...]] = {}
+        # Module-level conditional/fallback import bindings (try/except, if/else, with, loops).
+        self.conditional_import_bindings: Dict[str, List[Tuple[str, ...]]] = {}
         # Module-level import origins: local_name -> dotted origin of the
         # imported module or symbol (base-class resolution, heritage.py).
         self.import_origins: Dict[str, str] = {}
@@ -431,6 +434,11 @@ def analyze_request(
         analyzers.append(
             FileAnalyzer(relative_path, content, tree, collector, spine_depth_fn=spine_depth_fn)
         )
+
+    # Source roots (pyproject.toml / setup.cfg / pytest.ini / PyPA src/) and
+    # complete request file set for relative imports under hyphenated ancestors.
+    collector.all_files.update(entry["path"] for entry in files)
+    collector.source_roots = SourceRootIndex(collector.all_files, request.get("runnerConfig", []))
 
     # The test runner of the request: which files a bare pytest run collects.
     collector.runner = RunnerModel(

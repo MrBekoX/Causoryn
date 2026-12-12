@@ -175,10 +175,11 @@ export function evaluateContractPair(
       ruleId: "discovery-partial",
       classification: "unknown",
       summary:
-        "these rule evaluations rely on a complete property list or a readable response body and were " +
-        "suppressed because a candidate has certainty=partial, a response body could not be read " +
-        "(unresolved reference, composition keywords, unfollowed response $ref) or the two sides read " +
-        "different media types (no fabricated claim was produced): " +
+        "these rule evaluations rely on a complete property list, resolved property types, or a readable " +
+        "schema/response body and were suppressed because a candidate has certainty=partial, a schema or " +
+        "nested object could not be fully read (unresolved reference, composition keywords, depth/node " +
+        "cap, unfollowed response $ref) or the two sides read different media types (no fabricated claim " +
+        "was produced): " +
         listed +
         omitted,
       evidence: pairEvidence,

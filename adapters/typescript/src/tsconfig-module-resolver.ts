@@ -8,6 +8,7 @@ import {
   canonicalKey,
   normalizePosixAbsolute,
   stripNonRootTrailingSlash,
+  type PackageModuleScope,
   type ScopedTsConfig,
   type VirtualAliasResolutionState,
   type WorkspacePackageManifest,
@@ -16,7 +17,27 @@ import {
   matchScopedPathPatterns,
   resolveViaVirtualAlias,
 } from "./tsconfig-virtual-alias.js";
-import { resolveWorkspacePackageModule } from "./tsconfig-workspace-exports.js";
+import {
+  findNearestPackageScope,
+  resolvePackageSubpathImport,
+  resolveWorkspacePackageModule,
+  type ImporterModuleFormat,
+} from "./tsconfig-workspace-exports.js";
+
+function inferImporterFormat(
+  containingRel: string | undefined,
+  moduleScopes: readonly PackageModuleScope[] | undefined,
+  scopedOptions: ts.CompilerOptions,
+): ImporterModuleFormat {
+  if (containingRel !== undefined) {
+    const lower = containingRel.toLowerCase();
+    if (lower.endsWith(".cts") || lower.endsWith(".cjs")) return "commonjs";
+    if (lower.endsWith(".mts") || lower.endsWith(".mjs")) return "module";
+    const scope = findNearestPackageScope(moduleScopes, containingRel);
+    if (scope?.moduleType !== undefined) return scope.moduleType;
+  }
+  return scopedOptions.module === ts.ModuleKind.CommonJS ? "commonjs" : "module";
+}
 
 /** Cached real-path root keys (workspace roots are few; realpath runs once per root). */
 const REAL_ROOT_KEY_CACHE = new Map<string, string | undefined>();
@@ -58,6 +79,7 @@ export function resolveScopedModuleName(params: {
   readonly programOptions: ts.CompilerOptions;
   readonly configs: readonly ScopedTsConfig[];
   readonly workspacePackages?: ReadonlyMap<string, WorkspacePackageManifest>;
+  readonly moduleScopes?: readonly PackageModuleScope[];
   readonly resolutionHost: ts.ModuleResolutionHost;
   readonly entries: ReadonlyMap<
     string,
@@ -77,6 +99,7 @@ export function resolveScopedModuleName(params: {
     programOptions,
     configs,
     workspacePackages,
+    moduleScopes,
     resolutionHost,
     entries,
     virtualAliasState,
@@ -141,6 +164,29 @@ export function resolveScopedModuleName(params: {
     programOptions,
     scopedConfig,
   );
+  const importerFormat = inferImporterFormat(containingRel, moduleScopes, scopedOptions);
+
+  // Node.js / TypeScript package.json `"imports"` (`#subpath`) in nearest package scope.
+  if (
+    moduleName.startsWith("#") &&
+    containingRel !== undefined &&
+    moduleScopes !== undefined &&
+    moduleScopes.length > 0
+  ) {
+    const subpathResolved = isAllowedResolved(
+      resolvePackageSubpathImport({
+        moduleName,
+        containingRel,
+        rootPosix: normalizedRoot,
+        rootKeyWithSlash,
+        moduleScopes,
+        ...(workspacePackages === undefined ? {} : { workspacePackages }),
+        entries,
+        importerFormat,
+      }),
+    );
+    if (subpathResolved !== undefined) return subpathResolved;
+  }
 
   // Respect explicit tsconfig.json `paths` aliases before workspace package map.
   const hasExplicitTsconfigPathMatch =
@@ -159,6 +205,7 @@ export function resolveScopedModuleName(params: {
         rootKeyWithSlash,
         workspacePackages,
         entries,
+        importerFormat,
       }),
     );
     if (workspaceResolved !== undefined) return workspaceResolved;
@@ -214,6 +261,7 @@ export function resolveScopedModuleName(params: {
         rootKeyWithSlash,
         workspacePackages,
         entries,
+        importerFormat,
       }),
     );
   }

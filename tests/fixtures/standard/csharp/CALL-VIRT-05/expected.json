@@ -19,10 +19,10 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Tpl.Import.Execute -> UnknownExternal:System.Console.WriteLine",
         "Method:Tpl.Import.Prepare -> UnknownExternal:System.Console.WriteLine",
@@ -33,5 +33,6 @@
         "Method:Tpl.Program.Main -> Method:Tpl.Job.Run"
       ]
     }
-  }
+  },
+  "notes": "Overridden virtual Prepare() and abstract Execute() calls on `this` dispatch dynamically to subclass overrides at run time (ECMA-334 §15.6.4; Dean et al. CHA, ECOOP 1995); verified-only-when-proven policy requires heuristic with override candidates."
 }

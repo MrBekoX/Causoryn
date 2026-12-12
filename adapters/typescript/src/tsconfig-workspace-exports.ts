@@ -11,9 +11,12 @@ import {
   normalizePosixAbsolute,
   resolveRelativeWithinRoot,
   toPosix,
+  type PackageModuleScope,
   type WorkspacePackageManifest,
 } from "./tsconfig-paths.js";
 import { expandCandidatePaths, tsExtensionForPath } from "./tsconfig-virtual-alias.js";
+
+export type ImporterModuleFormat = "module" | "commonjs";
 
 const WORKSPACE_OUTPUT_PREFIXES: readonly string[] = [
   "dist/",
@@ -24,7 +27,7 @@ const WORKSPACE_OUTPUT_PREFIXES: readonly string[] = [
   "cjs/",
 ];
 
-const EXPORT_CONDITION_PRIORITY: readonly string[] = [
+const ESM_EXPORT_CONDITION_PRIORITY: readonly string[] = [
   "source",
   "typescript",
   "import",
@@ -34,6 +37,21 @@ const EXPORT_CONDITION_PRIORITY: readonly string[] = [
   "node",
   "browser",
 ];
+
+const CJS_EXPORT_CONDITION_PRIORITY: readonly string[] = [
+  "source",
+  "typescript",
+  "require",
+  "default",
+  "types",
+  "import",
+  "node",
+  "browser",
+];
+
+function conditionPriorityFor(format?: ImporterModuleFormat): readonly string[] {
+  return format === "commonjs" ? CJS_EXPORT_CONDITION_PRIORITY : ESM_EXPORT_CONDITION_PRIORITY;
+}
 
 function parseBarePackageSpecifier(
   moduleName: string,
@@ -69,6 +87,7 @@ function collectExportTargetStrings(
   node: unknown,
   depth: number,
   out: string[],
+  priority: readonly string[],
 ): void {
   if (depth > MAX_EXPORTS_RECURSION_DEPTH || out.length >= MAX_EXPORTS_CANDIDATES) {
     return;
@@ -82,7 +101,7 @@ function collectExportTargetStrings(
   }
   if (Array.isArray(node)) {
     for (const item of node) {
-      collectExportTargetStrings(item, depth + 1, out);
+      collectExportTargetStrings(item, depth + 1, out, priority);
       if (out.length >= MAX_EXPORTS_CANDIDATES) break;
     }
     return;
@@ -90,17 +109,17 @@ function collectExportTargetStrings(
   if (!isPlainRecord(node)) return;
 
   const seen = new Set<string>();
-  for (const condition of EXPORT_CONDITION_PRIORITY) {
+  for (const condition of priority) {
     if (Object.prototype.hasOwnProperty.call(node, condition)) {
       seen.add(condition);
-      collectExportTargetStrings(node[condition], depth + 1, out);
+      collectExportTargetStrings(node[condition], depth + 1, out, priority);
     }
   }
   const remaining = Object.getOwnPropertyNames(node)
-    .filter((k) => !FORBIDDEN_KEYS.has(k) && !seen.has(k) && !k.startsWith("."))
+    .filter((k) => !FORBIDDEN_KEYS.has(k) && !seen.has(k) && !k.startsWith(".") && !k.startsWith("#"))
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const key of remaining) {
-    collectExportTargetStrings(node[key], depth + 1, out);
+    collectExportTargetStrings(node[key], depth + 1, out, priority);
     if (out.length >= MAX_EXPORTS_CANDIDATES) break;
   }
 }
@@ -113,40 +132,42 @@ function substituteSingleStar(target: string, matched: string): string | undefin
   return `${target.slice(0, starIdx)}${matched}${target.slice(starIdx + 1)}`;
 }
 
-function resolvePackageExportsTargets(
-  exportsField: unknown,
+function resolveSubpathMapTargets(
+  mapField: unknown,
   subpath: string,
+  keyPrefix: "." | "#",
+  priority: readonly string[],
 ): readonly string[] {
   const targets: string[] = [];
-  if (typeof exportsField === "string" || Array.isArray(exportsField)) {
+  if (keyPrefix === "." && (typeof mapField === "string" || Array.isArray(mapField))) {
     if (subpath === ".") {
-      collectExportTargetStrings(exportsField, 0, targets);
+      collectExportTargetStrings(mapField, 0, targets, priority);
     }
     return targets;
   }
-  if (!isPlainRecord(exportsField)) return targets;
+  if (!isPlainRecord(mapField)) return targets;
 
-  const keys = Object.getOwnPropertyNames(exportsField).filter(
-    (k) => !FORBIDDEN_KEYS.has(k) && Object.prototype.hasOwnProperty.call(exportsField, k),
+  const keys = Object.getOwnPropertyNames(mapField).filter(
+    (k) => !FORBIDDEN_KEYS.has(k) && Object.prototype.hasOwnProperty.call(mapField, k),
   );
-  const isSubpathMap = keys.some((k) => k.startsWith("."));
+  const isSubpathMap = keys.some((k) => k.startsWith(keyPrefix));
 
   if (!isSubpathMap) {
-    if (subpath === ".") {
-      collectExportTargetStrings(exportsField, 0, targets);
+    if (keyPrefix === "." && subpath === ".") {
+      collectExportTargetStrings(mapField, 0, targets, priority);
     }
     return targets;
   }
 
   // 1) Exact subpath match
-  if (Object.prototype.hasOwnProperty.call(exportsField, subpath)) {
-    const exactVal = exportsField[subpath];
+  if (Object.prototype.hasOwnProperty.call(mapField, subpath)) {
+    const exactVal = mapField[subpath];
     if (exactVal === null) return [];
-    collectExportTargetStrings(exactVal, 0, targets);
+    collectExportTargetStrings(exactVal, 0, targets, priority);
     return targets;
   }
 
-  // 2) Single-star pattern match ("./*" or "./sub/*.js"), longest prefix first
+  // 2) Single-star pattern match ("./*" / "#internal/*"), longest prefix first
   const patternMatches: Array<{
     readonly prefixLen: number;
     readonly suffixLen: number;
@@ -155,7 +176,7 @@ function resolvePackageExportsTargets(
     readonly value: unknown;
   }> = [];
   for (const key of keys) {
-    if (!key.startsWith(".")) continue;
+    if (!key.startsWith(keyPrefix)) continue;
     const starIdx = key.indexOf("*");
     if (starIdx >= 0) {
       if (starIdx !== key.lastIndexOf("*")) continue;
@@ -175,7 +196,7 @@ function resolvePackageExportsTargets(
           suffixLen: suffix.length,
           key,
           matched,
-          value: exportsField[key],
+          value: mapField[key],
         });
       }
     } else if (key.endsWith("/") && subpath.startsWith(key)) {
@@ -185,7 +206,7 @@ function resolvePackageExportsTargets(
         suffixLen: 0,
         key,
         matched,
-        value: exportsField[key],
+        value: mapField[key],
       });
     }
   }
@@ -198,7 +219,7 @@ function resolvePackageExportsTargets(
   for (const match of patternMatches) {
     if (match.value === null) return [];
     const rawTargets: string[] = [];
-    collectExportTargetStrings(match.value, 0, rawTargets);
+    collectExportTargetStrings(match.value, 0, rawTargets, priority);
     for (const rawTarget of rawTargets) {
       let substituted: string | undefined;
       if (match.key.includes("*")) {
@@ -281,44 +302,23 @@ function isWithinPackagePrefix(relativePath: string, dirPrefix: string): boolean
   return relKey === dirKey || relKey.startsWith(`${dirKey}/`);
 }
 
-export function resolveWorkspacePackageModule(params: {
-  readonly moduleName: string;
+function probeTargetsWithinPackage(params: {
+  readonly rawTargets: readonly string[];
+  readonly dirPrefix: string;
+  readonly isRootSubpath: boolean;
   readonly rootPosix: string;
   readonly rootKeyWithSlash: string;
-  readonly workspacePackages: ReadonlyMap<string, WorkspacePackageManifest>;
   readonly entries: ReadonlyMap<
     string,
     { readonly relativePath: string; readonly absolutePath: string }
   >;
 }): ts.ResolvedModuleFull | undefined {
-  const { moduleName, rootPosix, rootKeyWithSlash, workspacePackages, entries } = params;
-  const parsed = parseBarePackageSpecifier(moduleName);
-  if (parsed === undefined) return undefined;
-
-  const pkg = workspacePackages.get(parsed.packageName);
-  if (pkg === undefined) return undefined;
-
-  const isRootSubpath = parsed.subpath === ".";
-  const rawTargets: string[] = [];
-  if (pkg.exports !== undefined) {
-    rawTargets.push(...resolvePackageExportsTargets(pkg.exports, parsed.subpath));
-  } else if (isRootSubpath) {
-    for (const field of [pkg.module, pkg.main, pkg.types, pkg.typings]) {
-      if (field !== undefined && !rawTargets.includes(field)) {
-        rawTargets.push(field);
-      }
-    }
-    rawTargets.push("./src/index", "./index");
-  } else {
-    const subRest = parsed.subpath.slice(2);
-    rawTargets.push(parsed.subpath, `./src/${subRest}`);
-  }
-
+  const { rawTargets, dirPrefix, isRootSubpath, rootPosix, rootKeyWithSlash, entries } = params;
   for (const rawTarget of rawTargets) {
     for (const variant of expandWorkspaceTargetVariants(rawTarget, isRootSubpath)) {
-      const resolvedRel = resolveRelativeWithinRoot(pkg.dirPrefix, variant);
+      const resolvedRel = resolveRelativeWithinRoot(dirPrefix, variant);
       if (!resolvedRel.ok) continue;
-      if (!isWithinPackagePrefix(resolvedRel.relativePath, pkg.dirPrefix)) continue;
+      if (!isWithinPackagePrefix(resolvedRel.relativePath, dirPrefix)) continue;
       if (resolvedRel.relativePath.split("/").some((s) => s.toLowerCase() === "node_modules")) {
         continue;
       }
@@ -339,6 +339,160 @@ export function resolveWorkspacePackageModule(params: {
           };
         }
       }
+    }
+  }
+  return undefined;
+}
+
+export function resolveWorkspacePackageModule(params: {
+  readonly moduleName: string;
+  readonly rootPosix: string;
+  readonly rootKeyWithSlash: string;
+  readonly workspacePackages: ReadonlyMap<string, WorkspacePackageManifest>;
+  readonly entries: ReadonlyMap<
+    string,
+    { readonly relativePath: string; readonly absolutePath: string }
+  >;
+  readonly importerFormat?: ImporterModuleFormat;
+}): ts.ResolvedModuleFull | undefined {
+  const { moduleName, rootPosix, rootKeyWithSlash, workspacePackages, entries, importerFormat } = params;
+  const parsed = parseBarePackageSpecifier(moduleName);
+  if (parsed === undefined) return undefined;
+
+  const pkg = workspacePackages.get(parsed.packageName);
+  if (pkg === undefined) return undefined;
+
+  const isRootSubpath = parsed.subpath === ".";
+  const rawTargets: string[] = [];
+  if (pkg.exports !== undefined) {
+    rawTargets.push(
+      ...resolveSubpathMapTargets(
+        pkg.exports,
+        parsed.subpath,
+        ".",
+        conditionPriorityFor(importerFormat),
+      ),
+    );
+  } else if (isRootSubpath) {
+    const orderedFields =
+      importerFormat === "commonjs"
+        ? [pkg.main, pkg.types, pkg.typings, pkg.module]
+        : [pkg.module, pkg.main, pkg.types, pkg.typings];
+    for (const field of orderedFields) {
+      if (field !== undefined && !rawTargets.includes(field)) {
+        rawTargets.push(field);
+      }
+    }
+    rawTargets.push("./src/index", "./index");
+  } else {
+    const subRest = parsed.subpath.slice(2);
+    rawTargets.push(parsed.subpath, `./src/${subRest}`);
+  }
+
+  return probeTargetsWithinPackage({
+    rawTargets,
+    dirPrefix: pkg.dirPrefix,
+    isRootSubpath,
+    rootPosix,
+    rootKeyWithSlash,
+    entries,
+  });
+}
+
+/** Finds the nearest enclosing `package.json` scope for `containingRel`. */
+export function findNearestPackageScope(
+  moduleScopes: readonly PackageModuleScope[] | undefined,
+  containingRel: string | undefined,
+): PackageModuleScope | undefined {
+  if (moduleScopes === undefined || moduleScopes.length === 0 || containingRel === undefined) {
+    return undefined;
+  }
+  const relKey = canonicalRelKey(toPosix(containingRel));
+  let best: PackageModuleScope | undefined;
+  let bestLen = -1;
+  for (const scope of moduleScopes) {
+    if (scope.dirPrefix === "") {
+      if (bestLen < 0) {
+        best = scope;
+        bestLen = 0;
+      }
+      continue;
+    }
+    const prefixKey = canonicalRelKey(scope.dirPrefix);
+    if (relKey.startsWith(`${prefixKey}/`) && prefixKey.length > bestLen) {
+      best = scope;
+      bestLen = prefixKey.length;
+    }
+  }
+  return best;
+}
+
+/**
+ * Resolves Node.js / TypeScript `package.json` `"imports"` (`#subpath`)
+ * against the nearest enclosing workspace `package.json`.
+ */
+export function resolvePackageSubpathImport(params: {
+  readonly moduleName: string;
+  readonly containingRel: string;
+  readonly rootPosix: string;
+  readonly rootKeyWithSlash: string;
+  readonly moduleScopes: readonly PackageModuleScope[];
+  readonly workspacePackages?: ReadonlyMap<string, WorkspacePackageManifest>;
+  readonly entries: ReadonlyMap<
+    string,
+    { readonly relativePath: string; readonly absolutePath: string }
+  >;
+  readonly importerFormat?: ImporterModuleFormat;
+}): ts.ResolvedModuleFull | undefined {
+  const {
+    moduleName,
+    containingRel,
+    rootPosix,
+    rootKeyWithSlash,
+    moduleScopes,
+    workspacePackages,
+    entries,
+    importerFormat,
+  } = params;
+  if (!moduleName.startsWith("#") || moduleName.length < 2 || moduleName.includes("\0")) {
+    return undefined;
+  }
+  const scope = findNearestPackageScope(moduleScopes, containingRel);
+  if (scope?.imports === undefined) return undefined;
+
+  const rawTargets = resolveSubpathMapTargets(
+    scope.imports,
+    moduleName,
+    "#",
+    conditionPriorityFor(importerFormat),
+  );
+  if (rawTargets.length === 0) return undefined;
+
+  const internalTargets = rawTargets.filter((target) => target.startsWith("./"));
+  if (internalTargets.length > 0) {
+    const internalHit = probeTargetsWithinPackage({
+      rawTargets: internalTargets,
+      dirPrefix: scope.dirPrefix,
+      isRootSubpath: false,
+      rootPosix,
+      rootKeyWithSlash,
+      entries,
+    });
+    if (internalHit !== undefined) return internalHit;
+  }
+
+  if (workspacePackages !== undefined && workspacePackages.size > 0) {
+    for (const target of rawTargets) {
+      if (target.startsWith(".") || target.startsWith("/") || target.startsWith("#")) continue;
+      const pkgHit = resolveWorkspacePackageModule({
+        moduleName: target,
+        rootPosix,
+        rootKeyWithSlash,
+        workspacePackages,
+        entries,
+        ...(importerFormat === undefined ? {} : { importerFormat }),
+      });
+      if (pkgHit !== undefined) return pkgHit;
     }
   }
 

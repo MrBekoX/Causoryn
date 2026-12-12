@@ -183,15 +183,44 @@ public static partial class WorkerAnalyzer
         var viaAlias = !inRegion && IsAliasConfigurationDependent(context.Model, context.Entries, invocation.Expression);
         var otherReason = inRegion || viaAlias ? null : context.Entry.PathUncertain ? PathUncertainReason : RemovedCallReason(context.Model, invocation);
         var gated = inRegion || viaAlias || otherReason is not null;
+
+        if (IsDelegateInvoke(info.Symbol) && info.Symbol is IMethodSymbol delegateInvoke)
+        {
+            EmitDelegateCall(context, invocation, caller, delegateInvoke, gated, viaAlias, otherReason);
+            return;
+        }
+
         var target = ResolveTargetRecord(context, info.Symbol);
         if (target is not null)
         {
-            AddCallEdges(context, caller, target, gated ? "heuristic" : "verified",
-                SpanEvidence(context.Entry, invocation, "semantic-symbol",
-                    gated
-                        ? $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but it stands in a conditional-compilation region, is bound through a using alias that one declares, is removed or omitted by the compiler in some builds, or stands in a file the project may not compile (heuristic)."
-                        : $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified)."),
-                gated ? GatedAmbiguity(viaAlias, target.Node.QualifiedName, otherReason) : null, inWorkspace: true);
+            var polymorphic = TryResolvePolymorphicDispatch(context, invocation, info.Symbol, target);
+            var isHeuristic = gated || polymorphic is not null;
+            AmbiguityOut? ambiguity = null;
+            string rationale;
+            if (polymorphic is not null)
+            {
+                ambiguity = gated
+                    ? new AmbiguityOut
+                    {
+                        Candidates = polymorphic.Candidates,
+                        Reason = $"{polymorphic.Reason} Also gated: {GatedAmbiguity(viaAlias, target.Node.QualifiedName, otherReason).Reason}",
+                    }
+                    : polymorphic;
+                rationale = $"CALLS: the polymorphic call expression in {caller.Node.QualifiedName} bound statically to {target.Node.QualifiedName}, which dispatches dynamically at run time (heuristic).";
+            }
+            else if (gated)
+            {
+                ambiguity = GatedAmbiguity(viaAlias, target.Node.QualifiedName, otherReason);
+                rationale = $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but it stands in a conditional-compilation region, is bound through a using alias that one declares, is removed or omitted by the compiler in some builds, or stands in a file the project may not compile (heuristic).";
+            }
+            else
+            {
+                rationale = $"CALLS: the call expression in {caller.Node.QualifiedName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified).";
+            }
+
+            AddCallEdges(context, caller, target, isHeuristic ? "heuristic" : "verified",
+                SpanEvidence(context.Entry, invocation, "semantic-symbol", rationale),
+                ambiguity, inWorkspace: true);
             return;
         }
 
@@ -355,7 +384,7 @@ public static partial class WorkerAnalyzer
                 AnalyzerVersion = ProtocolConstants.AnalyzerVersion,
                 Rationale = verifiedTest
                     ? $"TESTS: the call in test {testName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model (verified)."
-                    : $"TESTS: the call in test {testName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but {(test.Resolution == "verified" ? "the call stands in a conditional-compilation region" : test.Reason)} (heuristic).",
+                    : $"TESTS: the call in test {testName} was resolved to symbol {target.Node.QualifiedName} by the Roslyn semantic model, but {(test.Resolution == "verified" ? (ambiguity?.Reason ?? "the call target is not statically proven") : test.Reason)} (heuristic).",
             },
             verifiedTest ? null : (test.Resolution == "verified" ? ambiguity : TestHeuristicAmbiguity(test)));
     }

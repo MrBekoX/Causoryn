@@ -16,10 +16,10 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Shapes.Program.Main -> Class:Shapes.Circle",
         "Method:Shapes.Program.Main -> Class:Shapes.Report",
@@ -29,5 +29,5 @@
       ]
     }
   },
-  "notes": "Roslyn binds `s.Name()` to Shape.Name; at run time Circle.Name executes (runtime line)."
+  "notes": "Roslyn binds `s.Name()` to Shape.Name; at run time Circle.Name executes (ECMA-334 §15.6.4; Dean et al. CHA, ECOOP 1995), so verified-only-when-proven policy requires heuristic with override candidates."
 }

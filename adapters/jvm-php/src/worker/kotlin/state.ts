@@ -9,6 +9,7 @@
  */
 import { CyclomaticCounter } from "../common/complexity.js";
 import type {
+  AccessLevel,
   CallReceiver,
   CallSite,
   HeritageDecl,
@@ -76,11 +77,15 @@ export interface TypeScope {
 /** Route registration context of a Ktor block. */
 export interface RouteScope {
   readonly prefix: string;
+  /** HTTP verb set by an enclosing `method(HttpMethod.X)` or `route(path, HttpMethod.X)` selector. */
+  readonly method?: string;
   /** True inside a `route` block that was skipped: nothing below it can be given a path. */
   readonly blocked: boolean;
   readonly classification: "verified" | "heuristic";
   /** The name of the `Route` extension function the block is in: its routes and calls are relative to the place the function is called from. */
   readonly via?: string;
+  /** Visibility of the `Route` extension function (`via`), when not public. */
+  readonly viaAccess?: AccessLevel;
 }
 
 export type FrameKind = "type" | "member" | "scope" | "anonymous" | "suppressed" | "suite" | "test";
@@ -222,6 +227,8 @@ export class KotlinState {
   readonly typeAliases = new Set<string>();
   /** Names of the type aliases declared inside a type or a body: classifiers of that scope that have no symbol of their own. */
   readonly nestedTypeAliases = new Set<string>();
+  /** Targets of `typealias Name = Target` declarations whose RHS is a class/interface type. */
+  readonly typeAliasTargets: { readonly name: string; readonly target: string; readonly owner?: string }[] = [];
   readonly counter = new CyclomaticCounter(KOTLIN_DECISIONS);
   /** Local types seen per holder and name (see `localTypeName`). */
   readonly localCounts = new Map<string, number>();

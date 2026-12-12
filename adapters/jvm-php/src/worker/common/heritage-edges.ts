@@ -6,6 +6,7 @@ import type { ResponseBuilder } from "../facts.js";
 import type { OutlineFile, SourceSpan } from "../types.js";
 import { MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import { boundedName } from "../names.js";
+import { resolveHeritageTarget } from "./alias-tables.js";
 import { CONDITIONAL_REASON, INCOMPLETE_REASON, TYPE_NAME_REASON, edgeFact, externalRef } from "./edge-fact.js";
 import type { SymbolIndex } from "./symbols.js";
 import { BUDGET_REASON } from "./work-budget.js";
@@ -56,7 +57,7 @@ export function emitHeritageEdges(index: SymbolIndex, builder: ResponseBuilder):
       }
       const from = index.refOf(owner);
       const position = { file, startLine: decl.line, endLine: decl.line };
-      const resolved = index.resolveTypeName(owner, decl.target, decl.at);
+      const resolved = resolveHeritageTarget(index, owner, decl.target, decl.at);
       // A spent work budget may have cut the lookup that bound the name (a chain of enclosing classes, a graph): what the lookup then says (an open binding, a name that
       // is outside the request) is not the reason of the doubt, the cut is.
       const cut = index.budget.spent;

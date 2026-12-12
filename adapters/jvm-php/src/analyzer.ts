@@ -220,13 +220,23 @@ export async function analyzeTreeSitterWorkspace(
   const requestId = `analyze:${input.workspaceId}`;
 
   if (entries.length === 0 && plan.withheld.length > 0) {
-    return fallbackResult(
-      language,
-      allEntries,
-      `no ${LANGUAGE_LABEL[language]} file could be sent to the worker`,
-      "",
-      plan.warnings,
-    );
+    return {
+      analyzerId: TREE_SITTER_ADAPTER_IDS[language],
+      analyzerVersion: TREE_SITTER_ADAPTER_VERSION,
+      workerAvailable: true,
+      state: "partial",
+      coverageRatio: 0,
+      capabilities: WORKER_UNAVAILABLE_CAPABILITIES,
+      unsupportedConstructs: [],
+      warnings: [
+        plainText(`no ${LANGUAGE_LABEL[language]} file could be sent to the worker — fell back to L0/L1 file-level facts`),
+        ...plan.warnings,
+      ],
+      diagnostics: withheldDiagnostics(language, plan.withheld.length),
+      nodes: allEntries.map((entry) => fileNode(language, entry)),
+      edges: [],
+      evidence: [],
+    };
   }
   const located = locateWorker({ workerPath: options.workerPath, assetsDir: options.assetsDir });
   if ("detail" in located) {

@@ -326,4 +326,37 @@ describe("compile items of a project", () => {
     expect(unrelated.project?.compileItemsUncertain).toBeUndefined();
     expect(unrelated.project?.excludedSources).toEqual(["App/Legacy/Old.cs"]);
   });
+
+  it("A-02 ReDoS: adversarial repeated ** and * globs finish deterministically in < 50 ms", () => {
+    const deepPath = `App/${"a/".repeat(30)}y.cs`;
+    const deepFile = `App/${"a".repeat(60)}c.cs`;
+    const starStarGlob = `${"**/".repeat(30)}x.cs`;
+    const repeatedStarGlob = `${"a*".repeat(30)}b.cs`;
+    const interleavedGlob = `${"**/a/".repeat(25)}x.cs`;
+
+    const started = performance.now();
+    const res1 = resolve(`<ItemGroup><Compile Remove="${starStarGlob}" /></ItemGroup>`, [deepPath, "App/A.cs"]);
+    const res2 = resolve(`<ItemGroup><Compile Remove="${repeatedStarGlob}" /></ItemGroup>`, [deepFile, "App/A.cs"]);
+    const res3 = resolve(`<ItemGroup><Compile Remove="${interleavedGlob}" /></ItemGroup>`, [deepPath, "App/A.cs"]);
+    const elapsedMs = performance.now() - started;
+
+    expect(elapsedMs).toBeLessThan(50);
+    expect(res1.project?.excludedSources).toBeUndefined();
+    expect(res2.project?.excludedSources).toBeUndefined();
+    expect(res3.project?.excludedSources).toBeUndefined();
+
+    // Positive match still works for collapsed repeated ** and * patterns.
+    const matched = resolve(
+      `<ItemGroup><Compile Remove="${"**/".repeat(10)}Target.cs;${"a*".repeat(5)}Match.cs" /></ItemGroup>`,
+      ["App/x/y/Target.cs", "App/aaaaaMatch.cs", "App/Keep.cs"],
+    );
+    expect(matched.project?.excludedSources).toEqual(["App/aaaaaMatch.cs", "App/x/y/Target.cs"]);
+
+    // Oversized glob spec (> MAX_GLOB_SPEC_CHARS) degrades safely to uncertain in O(1) time.
+    const hugeGlob = `${"a*".repeat(2500)}b.cs`;
+    const hugeStart = performance.now();
+    const hugeRes = resolve(`<ItemGroup><Compile Remove="${hugeGlob}" /></ItemGroup>`, [deepFile]);
+    expect(performance.now() - hugeStart).toBeLessThan(50);
+    expect(hugeRes.project?.compileItemsUncertain).toBe(true);
+  });
 });

@@ -6,10 +6,10 @@
 import type { NodeRef, ResponseBuilder } from "../facts.js";
 import { boundedName, boundedQualifiedName } from "../names.js";
 import type { OutlineFile, RouteDecl } from "../types.js";
-import { CONDITIONAL_HANDLER_REASON, edgeFact } from "./edge-fact.js";
+import { CONDITIONAL_HANDLER_REASON, DOUBT_REASONS, edgeFact } from "./edge-fact.js";
 import { inheritedPhpRoutes } from "./php-inherited.js";
 import { PhpLevels } from "./php-levels.js";
-import type { Hierarchy } from "./hierarchy.js";
+import { doubtOf, type Hierarchy } from "./hierarchy.js";
 import { QUALIFIED_HEAD_REASON, routeWithHeads } from "./qualified-heads.js";
 import { ScopeCaps } from "./call-caps.js";
 import { jaxrsHandlerRoutes } from "./jaxrs-handlers.js";
@@ -31,14 +31,15 @@ function findHandler(
   hierarchy: Hierarchy,
   file: OutlineFile,
   route: RouteDecl,
-): { readonly entry: SymbolEntry; readonly from?: SymbolEntry } | { readonly problem: string } {
+): { readonly entry: SymbolEntry; readonly from?: SymbolEntry; readonly doubt?: string } | { readonly problem: string } {
   const handler = route.handler;
   if (handler === undefined) return { problem: "the handler is inline (a closure or lambda), so there is no ROUTES_TO edge" };
   if (handler.kind === "symbol") {
-    const entry = index.entryOf(handler.file ?? file.path, handler.qualifiedName) ?? index.lookup(handler.qualifiedName)[0];
-    return entry === undefined
-      ? { problem: `the handler ${boundedName(handler.qualifiedName)} was not found in the request` }
-      : { entry };
+    const all = index.lookup(handler.qualifiedName);
+    const entry = index.entryOf(handler.file ?? file.path, handler.qualifiedName) ?? all[0];
+    if (entry === undefined) return { problem: `the handler ${boundedName(handler.qualifiedName)} was not found in the request` };
+    const doubt = handler.file === undefined && new Set(all.map((candidate) => candidate.file.path)).size > 1 ? "more than one declaration of this handler exists in the request" : undefined;
+    return doubt === undefined ? { entry } : { entry, doubt };
   }
   // The type name is written in the routes file: bind it in the scope of that file.
   const scope: SymbolEntry = {
@@ -48,8 +49,21 @@ function findHandler(
   const type = index.resolveTypeName(scope, handler.typeName);
   const label = `${boundedName(handler.typeName)}.${boundedName(handler.member)}`;
   if (type.kind === "external") return { problem: `the handler ${label} was not found in the request` };
-  const found = hierarchy.findMembers(type.entry, handler.member, -1, true).first[0];
-  return found === undefined ? { problem: `the handler ${label} was not found in the request` } : { entry: found, from: type.entry };
+  const lookup = hierarchy.lookupMembers(type.entry, handler.member, -1, true);
+  const found = lookup.found.first[0];
+  if (found === undefined) return { problem: `the handler ${label} was not found in the request` };
+  let doubt: string | undefined;
+  if (found.symbol.access === "private" || found.symbol.access === "protected") {
+    doubt = "the controller handler method is not public and may not be callable by the router";
+  } else if (type.others.length > 0) {
+    doubt = "more than one class of this controller name is declared in the request";
+  } else if (type.open === true || (type.byWildcard === true && index.settings.incomplete === true)) {
+    doubt = "the controller class binding is not proven in this request";
+  } else {
+    const memberDoubt = doubtOf(lookup) ?? (lookup.found.count > 1 ? "several" : undefined);
+    if (memberDoubt !== undefined) doubt = DOUBT_REASONS[memberDoubt];
+  }
+  return doubt === undefined ? { entry: found, from: type.entry } : { entry: found, from: type.entry, doubt };
 }
 
 /**
@@ -127,19 +141,21 @@ export function emitRoutes(index: SymbolIndex, hierarchy: Hierarchy, builder: Re
       // PHP: the method that handles the route is the one of the class that was declared first under its name. A route is capped when a class or a trait on the way from the class of the
       // route to the one that declares the method is conditional (`ScopeCaps.handlerPathIsConditional`); a route whose own class is conditional is capped before (`capConditionalHandlers`).
       const handlerOf = from ?? ("entry" in found && found.from !== undefined ? { owner: found.from, method: found.entry } : undefined);
+      const handlerDoubt = "doubt" in found ? found.doubt : undefined;
       const capped = route.classification === "verified" && handlerOf !== undefined && index.settings.language === "php" && (caps ??= new ScopeCaps(index, hierarchy)).handlerPathIsConditional(handlerOf.owner, declaringClass(index, handlerOf.method));
+      const resolution = capped || handlerDoubt !== undefined ? "heuristic" : route.classification;
       builder.addEdge(
         edgeFact(
           "ROUTES_TO",
           { kind: "Endpoint", qualifiedName: name, relativePath: file.path },
           "ref" in found ? found.ref : index.refOf(found.entry),
-          capped ? "heuristic" : route.classification,
+          resolution,
           { file, startLine: route.line, endLine: route.endLine },
           `${route.framework} route registration`,
           {
             evidenceKind: "route-attribute",
-            ...(capped || route.classification === "heuristic"
-              ? { ambiguity: { candidates: ["ref" in found ? found.ref.qualifiedName : found.entry.symbol.qualifiedName], reason: (capped ? CONDITIONAL_HANDLER_REASON : undefined) ?? route.doubt ?? (written.classification === "verified" ? QUALIFIED_HEAD_REASON : "the framework is recognized only by a simple name, not by an import") } }
+            ...(resolution === "heuristic"
+              ? { ambiguity: { candidates: ["ref" in found ? found.ref.qualifiedName : found.entry.symbol.qualifiedName], reason: (capped ? CONDITIONAL_HANDLER_REASON : undefined) ?? handlerDoubt ?? route.doubt ?? (written.classification === "verified" ? QUALIFIED_HEAD_REASON : "the framework is recognized only by a simple name, not by an import") } }
               : {}),
           },
         ),

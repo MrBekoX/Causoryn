@@ -7,6 +7,7 @@ import {
   resolveEntries,
   type ResolvedEntries,
 } from "./insights-dead-code-entries.js";
+import { isNextjsFrameworkExport } from "./insights-dead-code-nextjs.js";
 import {
   DEAD_CODE_EXCLUSIONS,
   DeadCodeOptionsSchema,
@@ -202,7 +203,11 @@ export function findDeadCode(snapshot: SnapshotGraph, rawOptions?: DeadCodeOptio
       counters.excluded["entry-name"] += 1;
       continue;
     }
-    if (index.registeredNodes.has(node.id) || (path !== undefined && index.registeredPaths.has(path))) {
+    if (
+      index.registeredNodes.has(node.id) ||
+      (path !== undefined && index.registeredPaths.has(path)) ||
+      (!isFile && isNextjsFrameworkExport(path, language, node.kind, simpleName(node.qualifiedName)))
+    ) {
       counters.excluded["framework-registered"] += 1;
       continue;
     }

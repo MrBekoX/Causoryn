@@ -1,3 +1,4 @@
+import { isBuiltin } from "node:module";
 import ts from "typescript";
 
 import { DomainError, sha256Hex, utf8Encode } from "@causoryn/domain";
@@ -64,6 +65,7 @@ export const NODE_BUILTIN_MODULES: ReadonlySet<string> = new Set([
 ]);
 
 export function isNodeBuiltinSpecifier(specifier: string): boolean {
+  if (isBuiltin(specifier)) return true;
   if (specifier.startsWith("node:")) {
     return NODE_BUILTIN_MODULES.has(specifier.slice(5));
   }
@@ -220,6 +222,35 @@ export function displayPathUnderRoot(fileKey: string, rootPosix: string): string
   const rootKeyWithSlash = rootKey.endsWith("/") ? rootKey : `${rootKey}/`;
   if (fileKey.startsWith(rootKeyWithSlash)) return fileKey.slice(rootKeyWithSlash.length);
   return fileKey.slice(fileKey.lastIndexOf("/") + 1);
+}
+
+const REGEX_META = /[.*+?^${}()|[\]\\]/g;
+
+/**
+ * Strips raw absolute workspace root prefixes from TypeScript compiler
+ * diagnostics and error messages so machine paths never leak into MCP outputs.
+ */
+export function sanitizeWorkspacePaths(message: string, rootPosix: string, realRootPosix?: string): string {
+  const roots = [rootPosix, realRootPosix]
+    .filter((value): value is string => value !== undefined && value.length > 1 && value !== "/")
+    .map((value) => stripTrailingSlashes(normalizePosixPath(value)))
+    .filter((value) => value.length > 1 && value !== "/" && !/^[a-zA-Z]:$/.test(value));
+  const uniqueRoots = [...new Set(roots)].sort((a, b) => b.length - a.length);
+  let out = message;
+  for (const root of uniqueRoots) {
+    const flags = !ts.sys.useCaseSensitiveFileNames || /^[a-zA-Z]:/.test(root) ? "gi" : "g";
+    const backslashRoot = root.replace(/\//g, "\\");
+    const escapedBackslashRoot = backslashRoot.replace(/\\/g, "\\\\");
+    for (const [withSep, bare] of [
+      [`${root}/`, root],
+      [`${backslashRoot}\\`, backslashRoot],
+      [`${escapedBackslashRoot}\\\\`, escapedBackslashRoot],
+    ] as const) {
+      out = out.replace(new RegExp(withSep.replace(REGEX_META, "\\$&"), flags), "");
+      out = out.replace(new RegExp(bare.replace(REGEX_META, "\\$&"), flags), "<workspace>");
+    }
+  }
+  return out;
 }
 
 /**

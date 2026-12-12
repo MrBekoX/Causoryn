@@ -11,7 +11,7 @@
  *   may not be declared), which the worker must not call verified either;
  * - `negative`: the tool registers no route and no test for the input, and the worker emits none.
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -38,15 +38,21 @@ interface Fact {
 
 function filesOf(directory: string, base = directory): PhpFile[] {
   const found: PhpFile[] = [];
-  for (const entry of readdirSync(directory).sort()) {
-    const full = path.join(directory, entry);
-    if (statSync(full).isDirectory()) found.push(...filesOf(full, base));
-    else if (directory !== base || (entry !== "expected.json" && entry !== "oracle.txt")) found.push({ path: path.relative(base, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
+  const entries = readdirSync(directory, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const entry of entries) {
+    const full = path.join(directory, entry.name);
+    if (entry.isDirectory()) found.push(...filesOf(full, base));
+    else if (entry.isFile() && (directory !== base || (entry.name !== "expected.json" && entry.name !== "oracle.txt"))) {
+      found.push({ path: path.relative(base, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
+    }
   }
   return found;
 }
 
-const FIXTURES = readdirSync(ROOT).filter((entry) => statSync(path.join(ROOT, entry)).isDirectory()).sort();
+const FIXTURES = readdirSync(ROOT, { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => entry.name)
+  .sort();
 /** The rows of the table, and the fixtures that a fix round added (`<FAMILY>-R<nn>`): a form that a review found and that no row has, run with the real tool and kept with its output (`oracle.txt`). */
 const ROUND = /-R\d+$/u;
 const ROWS = FIXTURES.filter((entry) => !ROUND.test(entry));

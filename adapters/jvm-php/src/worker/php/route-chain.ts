@@ -94,7 +94,7 @@ const NEUTRAL_ROUTE_CALLS: ReadonlySet<string> = new Set([
 ]);
 
 /** The calls above a resource registration that change neither path nor handler (`PendingResourceRegistration`). */
-const NEUTRAL_RESOURCE_CALLS: ReadonlySet<string> = new Set(["names", "name", "middleware", "withoutmiddleware", "where", "missing", "withtrashed", "scoped", "can"]);
+const NEUTRAL_RESOURCE_CALLS: ReadonlySet<string> = new Set(["names", "name", "middleware", "withoutmiddleware", "where", "missing", "withtrashed", "can"]);
 
 function facadeClassification(state: PhpState, scope: TreeNodeLike): "verified" | "heuristic" | undefined {
   if (scope.type !== "name" && scope.type !== "qualified_name") return undefined;

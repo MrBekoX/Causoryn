@@ -96,12 +96,12 @@ function onlyTopLevel(framework: string): boolean {
   return framework === "testng";
 }
 
-/** The test declarations of the methods of a file; each overload gets its own declaration. */
+/** The test declarations of the methods of a file and the classes that JUnit 4 rejects as a whole. */
 export function buildTests(
   members: readonly MemberRecord[],
   imports: readonly ImportDecl[],
   counter: Pick<CyclomaticCounter, "valueOf">,
-): TestDecl[] {
+): { readonly tests: TestDecl[]; readonly unfit: ReadonlySet<string> } {
   const found: { member: MemberRecord; best: Match; valid: boolean; uncertain: boolean }[] = [];
   const unfit = new Set<string>();
   for (const member of members) {
@@ -152,5 +152,5 @@ export function buildTests(
       ...(cyclomatic === undefined ? {} : { cyclomatic }),
     });
   }
-  return tests;
+  return { tests, unfit };
 }

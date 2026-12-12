@@ -43,6 +43,7 @@ import {
   normalizePosixPath,
   normalizeRelativePath,
   normalizeRootPosix,
+  sanitizeWorkspacePaths,
 } from "./analyzer-primitives.js";
 import {
   configureConfinedCompilerHost,
@@ -195,6 +196,7 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
     programOptions: compilerOptions,
     configs: loadedConfigs.configs,
     workspacePackages: loadedPackages.packages,
+    moduleScopes: moduleFormat.scopes,
     resolutionHost,
     entries,
     virtualAliasState,
@@ -224,7 +226,17 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
     if (hit !== undefined) hit.sourceFile = sourceFile;
   }
 
-  const assembler = new GraphAssembler(input.workspaceId);
+  let realRootPosix: string | undefined;
+  try {
+    const real = ts.sys.realpath?.(rootPosix);
+    if (typeof real === "string" && real.length > 0) realRootPosix = normalizeRootPosix(real);
+  } catch {
+    realRootPosix = undefined;
+  }
+  const sanitizeMessage = (text: string): string =>
+    sanitizeWorkspacePaths(text, rootPosix, realRootPosix);
+
+  const assembler = new GraphAssembler(input.workspaceId, sanitizeMessage);
   for (const warning of [...loadedConfigs.warnings, ...loadedPackages.warnings, ...moduleFormat.warnings, ...hostWarnings]) assembler.addWarning(warning);
   const diagnostics: TypeScriptAdapterDiagnostic[] = reportSyntaxDepthLimits(assembler, sortedEntries, depthLimitedKeys, rootPosix);
 
@@ -249,7 +261,7 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
     frameworkLinkers: TS_ADAPTER_FRAMEWORK_LINKERS,
   };
 
-  if (checker === undefined) return buildFileLevelOnlyRun({ assembler, diagnostics, capabilities, program, sortedEntries, optionsSignature, failure: checkerFailure ?? "unknown error", aliasWarnings: virtualAliasState.warnings });
+  if (checker === undefined) return buildFileLevelOnlyRun({ assembler, diagnostics, capabilities, program, sortedEntries, optionsSignature, failure: sanitizeMessage(checkerFailure ?? "unknown error"), aliasWarnings: virtualAliasState.warnings });
   const context: AnalysisContext = {
     workspaceId: input.workspaceId,
     compilerOptions,
@@ -261,7 +273,7 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
     assembler,
     registry: new Map<ts.Symbol, NodeRecord>(),
     declarationNodes: new Map<ts.ClassLikeDeclaration | ts.InterfaceDeclaration, NodeRecord>(),
-    testCallbacks: new Map<ts.Node, NodeRecord>(),
+    testCallbacks: new Map<ts.Node, readonly NodeRecord[]>(),
     testBlockCalls: new Set<ts.CallExpression>(),
     lazy: {},
     readProjectJson: createProjectJsonReader(input.packageFiles, input.rootDir),
@@ -299,7 +311,7 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
       diagnostics.push({
         relativePath: entry.relativePath,
         code: `TS${diag.code}`,
-        message: ts.flattenDiagnosticMessageText(diag.messageText, "\n"),
+        message: sanitizeMessage(ts.flattenDiagnosticMessageText(diag.messageText, "\n")),
         line:
           diag.file !== undefined && diag.start !== undefined
             ? diag.file.getLineAndCharacterOfPosition(diag.start).line + 1
@@ -320,7 +332,7 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
       diagnostics.push({
         relativePath: entry.relativePath,
         code: "ADAPTER_INTERNAL",
-        message: error instanceof Error ? error.message : String(error),
+        message: sanitizeMessage(error instanceof Error ? error.message : String(error)),
         line: 0,
       });
     }
@@ -335,7 +347,7 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
       diagnostics.push({
         relativePath: entry.relativePath,
         code: "ADAPTER_INTERNAL",
-        message: error instanceof Error ? error.message : String(error),
+        message: sanitizeMessage(error instanceof Error ? error.message : String(error)),
         line: 0,
       });
     }
@@ -358,8 +370,11 @@ function runAnalysis(input: TypeScriptAdapterInput): AnalysisRun {
    * (kind, from, to) kenarını kanıt birleştirmeyle (aynı evidence ID)
    * paylaşır. Framework olmayan projelerde bu faz sessizdir — Faz A
    * davranışı bit-bit korunur. */
-  const expressDetection = detectExpressFramework(sortedEntries, (entry, error) => diagnostics.push(internalDiagnostic(entry, error)));
-  const nextDetection = detectNextAppRouterFramework(sortedEntries);
+  const expressDetection = detectExpressFramework(sortedEntries, (entry, error) => {
+    const diag = internalDiagnostic(entry, error);
+    diagnostics.push({ ...diag, message: sanitizeMessage(diag.message) });
+  });
+  const nextDetection = detectNextAppRouterFramework(sortedEntries, context.readProjectJson);
   if (expressDetection !== undefined) {
     context.framework.detections.push(expressDetection);
     for (const entry of sortedEntries) {

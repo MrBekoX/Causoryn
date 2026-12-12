@@ -34,11 +34,14 @@
 import { posix as pathPosix } from "node:path";
 import {
   ASSEMBLY_NAME_PATTERN,
+  attribute,
+  childrenNamed,
   collectItems,
   evaluateCompileCondition,
   evaluateProperties,
   markOverriddenProperties,
   hasPlainImports,
+  projectSdks,
   type ImportResolver,
   snippet,
   type ParsedFile,
@@ -65,6 +68,56 @@ const MAX_DIRECTORY_PROBES = 20_000;
 
 /** `Exists('<literal>')` / `!Exists('<literal>')`, the only file condition an `<Import>` is judged by. */
 const EXISTS_CONDITION_PATTERN = /^(!?)\s*Exists\(\s*'([^']*)'\s*\)$/i;
+
+/** Known C# test framework package IDs (lowercase) used to identify test projects cleanly. */
+const TEST_PACKAGE_PREFIXES: readonly string[] = [
+  "microsoft.net.test.sdk",
+  "xunit",
+  "nunit",
+  "mstest",
+  "tunit",
+];
+
+function isTestPackageReference(id: string): boolean {
+  const lower = id.trim().toLowerCase();
+  return TEST_PACKAGE_PREFIXES.some(
+    (prefix) => lower === prefix || lower.startsWith(`${prefix}.`),
+  );
+}
+
+function isTestProject(files: readonly (ParsedFile | null)[], parsedProject: ParsedFile): boolean {
+  for (const sdk of projectSdks(parsedProject.root)) {
+    const lower = sdk.toLowerCase();
+    if (lower === "mstest.sdk" || lower === "tunit.sdk") return true;
+  }
+  let explicitIsTest: boolean | undefined;
+  for (const file of files) {
+    if (file === null) continue;
+    for (const group of childrenNamed(file.root, "PropertyGroup")) {
+      for (const prop of group.children) {
+        if (prop.name.toLowerCase() === "istestproject") {
+          const val = prop.text.trim().toLowerCase();
+          if (val === "true") explicitIsTest = true;
+          else if (val === "false") explicitIsTest = false;
+        }
+      }
+    }
+  }
+  if (explicitIsTest !== undefined) return explicitIsTest;
+  for (const file of files) {
+    if (file === null) continue;
+    for (const group of childrenNamed(file.root, "ItemGroup")) {
+      for (const item of group.children) {
+        if (item.name.toLowerCase() !== "packagereference") continue;
+        const include = attribute(item, "Include") ?? attribute(item, "Update");
+        if (include !== undefined && include.split(";").some(isTestPackageReference)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
 
 /**
  * Follows a plain `<Import>` for its `Compile` items: a literal path (with `$(MSBuildThisFileDirectory)` and
@@ -100,24 +153,41 @@ function createImportResolver(
         if (target === null) {
           conditional = true;
         } else {
-          const present = source.readText(target, MAX_PROJECT_FILE_BYTES) !== null;
-          if (present === (exists[1] === "!")) return { skipped: true };
+          const state = source.fileState?.(target, MAX_PROJECT_FILE_BYTES);
+          if (state === "oversized" || state === "unsafe") {
+            // An existing file above MAX_PROJECT_FILE_BYTES or an unsafe/unreadable entry is NOT missing.
+            conditional = true;
+          } else if (state === "missing") {
+            if (exists[1] !== "!") return { skipped: true };
+          } else {
+            const readable = source.readText(target, MAX_PROJECT_FILE_BYTES) !== null;
+            if (state === "file" && !readable) {
+              // File exists on disk but could not be read (e.g., permissions/concurrent change).
+              conditional = true;
+            } else if (readable === (exists[1] === "!")) {
+              return { skipped: true };
+            }
+          }
         }
       } else {
-        // Only `$(Configuration)` is known at an import (no other property is evaluated at that point): any other
-        // property makes the condition unknown, so an imported Compile item is capped, never decided.
+        // Configuration-dependent imports (e.g. `'$(Configuration)' == 'Release'`) still apply in other
+        // build configurations, so never silently skip them assuming Debug: mark them conditional/uncertain
+        // (matching msbuild-eval.ts:472). Any other property condition is also unknown -> conditional.
         const result = /^'\$\(Configuration\)'/i.test(condition)
           ? evaluateCompileCondition(condition, new Map([["configuration", "Debug"]]))
           : null;
-        if (result === false) return { skipped: true };
-        if (result === null) conditional = true;
+        if (result !== true) conditional = true;
       }
     }
     if (!parsedImports.has(path)) {
       parsedImports.set(path, readProjectFile(source, path, `C# import '${path}'`, warnings));
     }
     const file = parsedImports.get(path) ?? null;
-    if (file === null) return { unavailable: "unreadable" };
+    if (file === null) {
+      const pathState = source.fileState?.(path, MAX_PROJECT_FILE_BYTES);
+      const uncertain = conditional || pathState === "oversized" || pathState === "unsafe";
+      return uncertain ? { unavailable: "unreadable", uncertain: true } : { unavailable: "unreadable" };
+    }
     return conditional ? { file, conditional: true } : { file };
   };
 }
@@ -373,6 +443,7 @@ export function resolveCSharpProjectsFrom(
       label,
       warnings,
     );
+    const testProject = isTestProject([propsFile, parsedProject, targetsFile], parsedProject);
     projects.push({
       path: projectPath,
       ...(assemblyName !== undefined ? { assemblyName } : {}),
@@ -382,6 +453,7 @@ export function resolveCSharpProjectsFrom(
       ...(compiled.excluded.length > 0 ? { excludedSources: compiled.excluded } : {}),
       ...(compiled.uncertain ? { compileItemsUncertain: true } : {}),
       ...(compiled.uncertainFiles.length > 0 ? { compileUncertainSources: compiled.uncertainFiles } : {}),
+      ...(testProject ? { isTestProject: true } : {}),
     });
   }
 

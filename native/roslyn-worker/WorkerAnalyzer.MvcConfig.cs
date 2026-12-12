@@ -80,7 +80,7 @@ public static partial class WorkerAnalyzer
         }
 
         var receiver = invocation.Expression is MemberAccessExpressionSyntax access ? access.Expression : null;
-        var prefix = receiver is null ? new UnreadablePrefix("the call has no receiver") : EvaluateGroupPrefix(context.Model, receiver, 0);
+        var prefix = receiver is null ? new UnreadablePrefix("the call has no receiver") : EvaluateGroupPrefix(context.Model, receiver, 0, context.Registry);
         var runtimeConditional = IsRuntimeConditional(context.Model, invocation);
         context.Registry.MinimalRoutes.Registrations.Add(new RouteRegistration(
             context.Entry,
@@ -142,11 +142,15 @@ public static partial class WorkerAnalyzer
      * Reads the MVC settings the controllers' routes depend on, in every file of the analysis set.
      * A cheap syntactic filter selects the nodes; the semantic model decides what they are.
      */
-    private static MvcConfiguration ScanMvcConfiguration(IReadOnlyList<SourceEntry> entries, Func<SourceEntry, SemanticModel> modelFor, Action<SourceEntry, Action> isolated)
+    private static MvcConfiguration ScanMvcConfiguration(IReadOnlyList<SourceEntry> entries, Func<SourceEntry, SemanticModel> modelFor, Action<SourceEntry, Action> isolated, IReadOnlySet<string>? testProjectPaths = null)
     {
         var result = new MvcConfiguration();
         foreach (var entry in entries)
         {
+            if (testProjectPaths is not null && entry.OwnerPath is { } ownerPath && testProjectPaths.Contains(ownerPath))
+            {
+                continue;
+            }
             var text = entry.Tree.GetText().ToString();
             var mentions = text.Contains("Conventions", StringComparison.Ordinal) ||
                            text.Contains("SuppressAsyncSuffixInActionNames", StringComparison.Ordinal) ||

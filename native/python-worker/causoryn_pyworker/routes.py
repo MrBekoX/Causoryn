@@ -21,7 +21,13 @@ from .protocol import (
     bounded_text,
     escape_lone_surrogates,
 )
-from .routeadd import emit_added_routes, emit_endpoints, method_names, registered_late
+from .routeadd import (
+    emit_added_routes,
+    emit_endpoints,
+    emit_starlette_ctor_routes,
+    method_names,
+    registered_late,
+)
 from .routefactory import collect_factory_links
 from .routegraph import (
     _graph,
@@ -95,6 +101,7 @@ def emit_routes(collector: RequestCollector) -> None:
     for analyzer, function_node, handler_qn, handler_kind, decorator in graph.candidates:
         _emit(analyzer, function_node, handler_qn, handler_kind, decorator)
     emit_added_routes(collector)
+    emit_starlette_ctor_routes(collector)
 
 
 def _skip(analyzer: FileAnalyzer, label: str, handler_qn: str, reason: str) -> None:
@@ -159,4 +166,16 @@ def _emit(analyzer: FileAnalyzer, function_node: ast.AST, handler_qn: str, handl
         )
         verbs = verbs[:MAX_ROUTE_METHODS]
     handler = analyzer.ref(handler_kind, handler_qn)
-    emit_endpoints(analyzer, decorator, paths, [(verb, handler, handler_qn) for verb in verbs], analyzer.render(decorator))
+    if container.framework == "starlette":
+        reason = "Starlette @app.route decorator was removed in Starlette 1.0 (only valid on Starlette < 1.0)"
+        emit_endpoints(
+            analyzer,
+            decorator,
+            paths,
+            [(verb, handler, handler_qn) for verb in verbs],
+            analyzer.render(decorator),
+            resolution="heuristic",
+            ambiguity={"candidates": [handler_qn], "reason": reason},
+        )
+    else:
+        emit_endpoints(analyzer, decorator, paths, [(verb, handler, handler_qn) for verb in verbs], analyzer.render(decorator))

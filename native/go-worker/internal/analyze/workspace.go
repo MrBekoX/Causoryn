@@ -24,6 +24,7 @@ type fileCtx struct {
 	pkgKey       pkgKey
 	imports      map[string]importSpec // import local adı → importSpec ("_"/"." hariç)
 	importList   []importSpec
+	dotImports   []importSpec // dot-imported packages (`import . "pkg"`)
 	f            *ast.File
 	// gated — why the file's membership in its package depends on the build
 	// configuration (buildctx.go); "" when it does not.
@@ -228,7 +229,7 @@ type parsedWorkspace struct {
 }
 
 // parseWorkspaceFiles — Phase 1: parse files and collect imports, functions, and types.
-func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goModRoot) parsedWorkspace {
+func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goModRoot, workRoots []goWorkRoot) parsedWorkspace {
 	var out parsedWorkspace
 	for _, sf := range files {
 		ctx := &fileCtx{
@@ -296,8 +297,11 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 					local = local[idx+1:]
 				}
 			}
-			if local == "." {
-				if _, matched := resolveImportDir(modRoots, ctx.dir, pathValue); matched {
+			if local == "." && pathValue != "" && pathValue != "C" {
+				out.importCount++
+				spec := newImportSpec(out.importCount, ".", pathValue, true, modRoots, workRoots, ctx.dir)
+				ctx.dotImports = append(ctx.dotImports, spec)
+				if spec.modMatched {
 					ctx.dotAnalysed = true
 				} else {
 					ctx.dotLibrary = true
@@ -305,7 +309,7 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 			}
 			if local != "_" && local != "." && local != "" {
 				out.importCount++
-				spec := newImportSpec(out.importCount, local, pathValue, aliased, modRoots, ctx.dir)
+				spec := newImportSpec(out.importCount, local, pathValue, aliased, modRoots, workRoots, ctx.dir)
 				ctx.imports[local] = spec
 				ctx.importList = append(ctx.importList, spec)
 				// A major-version path ("…/echo/v4", "…/chi/v5") declares the package
@@ -315,7 +319,7 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 					if versionless := versionlessName(pathValue); versionless != "" {
 						if _, taken := ctx.imports[versionless]; !taken {
 							out.importCount++
-							ctx.imports[versionless] = newImportSpec(out.importCount, versionless, pathValue, false, modRoots, ctx.dir)
+							ctx.imports[versionless] = newImportSpec(out.importCount, versionless, pathValue, false, modRoots, workRoots, ctx.dir)
 						}
 					}
 				}
@@ -326,6 +330,9 @@ func parseWorkspaceFiles(fset *token.FileSet, files []SourceFile, modRoots []goM
 		goMinor := 0
 		if root := governingRoot(modRoots, ctx.dir); root != nil {
 			goMinor = root.goMinor
+		}
+		if work := governingWork(workRoots, ctx.dir); work != nil && work.goMinor > goMinor {
+			goMinor = work.goMinor
 		}
 		ctx.gate = fileGate(sf.RelativePath, sf.Content, importsC, goMinor)
 		for _, decl := range parsed.Decls {
@@ -400,7 +407,7 @@ type workspaceIndex struct {
 // buildWorkspaceIndex — Phase 2: build directory+package keyed indexes.
 // Aynı dizindeki çok-dosyalı paketler birleşir, farklı dizinlerdeki aynı adlı
 // paketler asla karışmaz.
-func buildWorkspaceIndex(ws *parsedWorkspace, modRoots []goModRoot) workspaceIndex {
+func buildWorkspaceIndex(ws *parsedWorkspace, modRoots []goModRoot, workRoots []goWorkRoot) workspaceIndex {
 	pkgFuncs := map[pkgKey]map[string][]*funcInfo{} // pkgKey(dir, name) → top-level func adı → bildirimler (derleme kısıtıyla birden çok olabilir)
 	methodsByName := map[string][]*funcInfo{}       // metot adı → adaylar (belge sıralı)
 	ifaceMethods := map[string][]string{}           // arayüz metodu adı → arayüz qname'leri
@@ -482,7 +489,7 @@ func buildWorkspaceIndex(ws *parsedWorkspace, modRoots []goModRoot) workspaceInd
 					if declared != "" && declared != "_" && declared != "." {
 						if _, exists := ctx.imports[declared]; !exists {
 							ws.importCount++
-							ctx.imports[declared] = newImportSpec(ws.importCount, declared, spec.importPath, false, modRoots, ctx.dir)
+							ctx.imports[declared] = newImportSpec(ws.importCount, declared, spec.importPath, false, modRoots, workRoots, ctx.dir)
 						}
 					}
 				}

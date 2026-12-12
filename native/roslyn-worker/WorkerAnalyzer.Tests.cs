@@ -344,32 +344,48 @@ public static partial class WorkerAnalyzer
                     if (model.GetDeclaredSymbol(method) is IMethodSymbol symbol && DetectTestMethod(model, method, symbol) is { } detection)
                     {
                         registry.Detections[symbol] = detection;
+                        if (detection.Resolution == "verified")
+                        {
+                            RecordTestType(symbol.ContainingType, registry);
+                        }
                         if (detection.Framework == "mstest" &&
                             detection.FrameworkAssembly == MsTest4FrameworkAssembly &&
                             symbol.ContainingType is { } owner &&
                             HasMsTestClassAttribute(owner) &&
-                            IsExported(owner) &&
-                            !owner.IsAbstract &&
-                            !IsValidMsTestMethod(symbol))
+                            !owner.IsAbstract)
                         {
-                            NoteFailedMsTestDiscovery(registry, symbol, $"test method {owner.Name}.{symbol.Name} is not a public, non-static, non-generic method returning void or Task");
+                            var discoverInternals = HasMsTestDiscoverInternals(owner.ContainingAssembly, registry);
+                            if (IsMsTestClassVisible(owner, discoverInternals) && !IsValidMsTestMethod(symbol, discoverInternals))
+                            {
+                                NoteFailedMsTestDiscovery(registry, symbol, $"test method {owner.Name}.{symbol.Name} is not a valid accessible, non-static, non-generic method returning void, Task or ValueTask");
+                            }
                         }
                     }
 
                     break;
 
                 case TypeDeclarationSyntax { AttributeLists.Count: > 0 } type:
-                    if (model.GetDeclaredSymbol(type) is INamedTypeSymbol typeSymbol &&
-                        HasMsTestClassAttribute(typeSymbol, out var attributeAssembly) &&
-                        attributeAssembly == MsTest4FrameworkAssembly)
+                    if (model.GetDeclaredSymbol(type) is INamedTypeSymbol typeSymbol)
                     {
-                        if (!IsExported(typeSymbol))
+                        if (HasMsTestClassAttribute(typeSymbol, out var attributeAssembly))
                         {
-                            NoteFailedMsTestDiscovery(registry, typeSymbol, $"test class {typeSymbol.Name} is not public");
+                            RecordTestType(typeSymbol, registry);
+                            if (attributeAssembly == MsTest4FrameworkAssembly)
+                            {
+                                var discoverInternals = HasMsTestDiscoverInternals(typeSymbol.ContainingAssembly, registry);
+                                if (!IsMsTestClassVisible(typeSymbol, discoverInternals))
+                                {
+                                    NoteFailedMsTestDiscovery(registry, typeSymbol, $"test class {typeSymbol.Name} is not public");
+                                }
+                                else if (!typeSymbol.IsAbstract && IsGenericOrNestedInGeneric(typeSymbol))
+                                {
+                                    NoteFailedMsTestDiscovery(registry, typeSymbol, $"test class {typeSymbol.Name} is generic");
+                                }
+                            }
                         }
-                        else if (!typeSymbol.IsAbstract && IsGenericOrNestedInGeneric(typeSymbol))
+                        else if (HasNUnitTestFixtureAttribute(typeSymbol))
                         {
-                            NoteFailedMsTestDiscovery(registry, typeSymbol, $"test class {typeSymbol.Name} is generic");
+                            RecordTestType(typeSymbol, registry);
                         }
                     }
 
@@ -389,68 +405,10 @@ public static partial class WorkerAnalyzer
         registry.FailedMsTestMembers[assembly] = description;
     }
 
-    private static bool IsGenericOrNestedInGeneric(INamedTypeSymbol type)
+    /** MSTest: a test method is public (or internal with [assembly: DiscoverInternals]), an instance method, not generic, and returns void, non-generic Task, or non-generic ValueTask. */
+    private static bool IsValidMsTestMethod(IMethodSymbol method, bool discoverInternals = false)
     {
-        for (var current = type; current is not null; current = current.ContainingType)
-        {
-            if (current.IsGenericType)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** The class (and every class around it) is public: a type the runner can see from outside the assembly. */
-    private static bool IsExported(INamedTypeSymbol type)
-    {
-        for (var current = type; current is not null; current = current.ContainingType)
-        {
-            if (current.DeclaredAccessibility != Accessibility.Public)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private static bool HasMsTestClassAttribute(INamedTypeSymbol type) => HasMsTestClassAttribute(type, out _);
-
-    /** `[TestClass]` or an attribute deriving from it on the class (any part); an attribute that could not be bound counts by its simple name. */
-    private static bool HasMsTestClassAttribute(INamedTypeSymbol type, out string? attributeAssembly)
-    {
-        attributeAssembly = null;
-        foreach (var attribute in type.GetAttributes())
-        {
-            var attributeClass = attribute.AttributeClass;
-            if (attributeClass is { TypeKind: not TypeKind.Error })
-            {
-                for (var current = attributeClass; current is not null; current = current.BaseType)
-                {
-                    if (current.ContainingType is null &&
-                        current.ContainingNamespace is { IsGlobalNamespace: false } ns &&
-                        $"{ns.ToDisplayString()}.{current.Name}" == MsTestClassAttribute)
-                    {
-                        attributeAssembly = current.ContainingAssembly?.Name;
-                        return true;
-                    }
-                }
-            }
-            else if (attribute.ApplicationSyntaxReference?.GetSyntax() is AttributeSyntax syntax && SimpleAttributeName(syntax.Name) == "TestClass")
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /** MSTest: a test method is public, an instance method, not generic, and returns void or a task (an async void method is valid, MS-12). */
-    private static bool IsValidMsTestMethod(IMethodSymbol method)
-    {
-        if (method.DeclaredAccessibility != Accessibility.Public || method.IsStatic || method.IsGenericMethod || method.IsAbstract)
+        if (!IsMsTestMethodAccessible(method, discoverInternals) || method.IsStatic || method.IsGenericMethod || method.IsAbstract)
         {
             return false;
         }
@@ -461,7 +419,8 @@ public static partial class WorkerAnalyzer
         }
 
         var returnType = method.ReturnType.OriginalDefinition;
-        return returnType.Name is "Task" or "ValueTask" &&
+        return returnType is INamedTypeSymbol { Arity: 0 } &&
+               returnType.Name is "Task" or "ValueTask" &&
                returnType.ContainingNamespace is { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } };
     }
 
@@ -494,14 +453,15 @@ public static partial class WorkerAnalyzer
             return false;
         }
 
-        if (!TestClassRuns(type, detection.Framework))
+        if (!TestClassRuns(type, detection.Framework, registry))
         {
             return false;
         }
 
         if (detection.Framework == "mstest")
         {
-            if (!IsValidMsTestMethod(method))
+            var discoverInternals = HasMsTestDiscoverInternals(type.ContainingAssembly, registry);
+            if (!IsValidMsTestMethod(method, discoverInternals))
             {
                 return false;
             }
@@ -515,7 +475,7 @@ public static partial class WorkerAnalyzer
         return true;
     }
 
-    private static bool TestClassRuns(INamedTypeSymbol type, string framework)
+    private static bool TestClassRuns(INamedTypeSymbol type, string framework, SymbolRegistry registry)
     {
         if (type.TypeKind != TypeKind.Class || (type.IsAbstract && !type.IsStatic))
         {
@@ -533,7 +493,7 @@ public static partial class WorkerAnalyzer
         return framework switch
         {
             "xunit" => IsExported(type),
-            "mstest" => HasMsTestClassAttribute(type) && IsExported(type),
+            "mstest" => HasMsTestClassAttribute(type) && IsMsTestClassVisible(type, HasMsTestDiscoverInternals(type.ContainingAssembly, registry)),
             _ => true,
         };
     }
@@ -577,12 +537,16 @@ public static partial class WorkerAnalyzer
                     if (!registry.Detections.TryGetValue(member, out var detection) ||
                         member.MethodKind != MethodKind.Ordinary ||
                         member.IsStatic ||
-                        member.DeclaredAccessibility != Accessibility.Public ||
                         member.IsAbstract ||
                         (member.IsGenericMethod && detection.Framework == "nunit") ||
                         IsOverriddenBy(seen, member) ||
-                        !TestClassRuns(type, detection.Framework) ||
-                        (detection.Framework == "mstest" && (!IsValidMsTestMethod(member) || registry.FailedMsTestAssemblies.Contains(type.ContainingAssembly))) ||
+                        !TestClassRuns(type, detection.Framework, registry))
+                    {
+                        continue;
+                    }
+
+                    var discoverInternals = detection.Framework == "mstest" && HasMsTestDiscoverInternals(type.ContainingAssembly, registry);
+                    if ((detection.Framework == "mstest" ? !IsValidMsTestMethod(member, discoverInternals) || registry.FailedMsTestAssemblies.Contains(type.ContainingAssembly) : member.DeclaredAccessibility != Accessibility.Public) ||
                         RegistryLookupPlain(registry, member) is not { } primary)
                     {
                         continue;

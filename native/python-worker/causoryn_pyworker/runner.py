@@ -462,6 +462,27 @@ class RunnerModel:
             return True
         return any(fnmatch_ex(pattern, path) for model in self.models(path) for pattern in model.python_files)
 
+    def _excluded_by_ignore(self, path: str, settings: Settings) -> bool:
+        """True when an explicit ignore rule (`collect_ignore`, `collect_ignore_glob`,
+        `--ignore`, `--ignore-glob`, or `norecursedirs`) prunes `path` or an ancestor."""
+        base = settings.base
+        if base and not path.startswith(base + "/"):
+            return False
+        segments = path.split("/")
+        skipped = len(base.split("/")) if base else 0
+        entries = self._testpath_entries(settings) if settings.testpaths else []
+        if entries:
+            inside = [entry for entry in entries if path == entry or path.startswith(entry + "/")]
+            if not inside:
+                return False
+            best = max(inside, key=len)
+            skipped = len(best.split("/"))
+        for index in range(skipped, len(segments)):
+            full = "/".join(segments[: index + 1])
+            if self._ignored(full, index < len(segments) - 1, settings):
+                return True
+        return False
+
     def module_state(self, path: str) -> Optional[str]:
         """`"verified"`: every run that may collect the module does, and
         nothing unreadable can change that; `"heuristic"`: it may be collected
@@ -473,6 +494,12 @@ class RunnerModel:
         models = self.models(path)
         results = [self.collected(path, model) for model in models]
         if not any(results):
+            if (
+                all(self._excluded_by_ignore(path, model) for model in models)
+                and not any(model.unknown is not None for model in models)
+                and self.hook_uncertainty(path) is None
+            ):
+                return None
             return "heuristic" if self.conventional(path) else None
         if not all(results):
             return "heuristic"

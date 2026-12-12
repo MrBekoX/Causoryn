@@ -107,6 +107,7 @@ export interface RawTreeSitterOptions {
 
 export interface ResolvedAdapterSettings {
   readonly csharpSettings: RoslynAdapterSettings;
+  readonly hasExplicitCsharpTimeout: boolean;
   readonly pythonSettings: PythonIndexSettings;
   readonly goSettings: GoIndexSettings;
   readonly rustSettings: RustIndexSettings;
@@ -147,6 +148,7 @@ export function resolveAdapterSettings(
   }
   const csharpOptions = options.csharp ?? {};
   const hasCustomCsharpStub = csharpOptions.analyzeCSharp !== undefined;
+  const hasExplicitCsharpTimeout = csharpOptions.requestTimeoutMs !== undefined;
   const csharpSettings: RoslynAdapterSettings = {
     dotnetCommand: csharpOptions.dotnetCommand ?? adapters.csharp.defaultDotnetCommand,
     requestTimeoutMs: csharpOptions.requestTimeoutMs ?? adapters.csharp.defaultRequestTimeoutMs,
@@ -216,6 +218,7 @@ export function resolveAdapterSettings(
 
   return {
     csharpSettings,
+    hasExplicitCsharpTimeout,
     pythonSettings,
     goSettings,
     rustSettings,

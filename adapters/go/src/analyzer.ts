@@ -43,6 +43,7 @@ import {
   type NodeSpanSource,
 } from "./node-span.js";
 import { runGoWorkerAnalyze, type WorkerRunOutcome } from "./worker-process.js";
+import { collectGoWorkFiles } from "./work-files.js";
 import {
   DEFAULT_GO_BINARY_PATH,
   DEFAULT_REQUEST_TIMEOUT_MS,
@@ -509,6 +510,17 @@ export async function analyzeGoWorkspace(
       relativePath,
       content: modFile.content,
     });
+  }
+  const workFiles = collectGoWorkFiles({
+    workspaceRoot: input.workspaceRoot,
+    buildInputs: input.buildInputs,
+    sourcePaths: entries.map((entry) => entry.relativePath),
+    existingModulePaths: seenModuleFiles,
+    normalizePath: normalizeRelativePath,
+  });
+  for (const workFile of workFiles) {
+    seenModuleFiles.add(workFile.relativePath);
+    normalizedModuleFiles.push(workFile);
   }
   normalizedModuleFiles.sort((a, b) =>
     a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0,

@@ -126,10 +126,12 @@ function judgeRoutes(expected: Expected, result: Result): { extra: string[]; mis
     const match = /^ROUTE-AUTO (\S+) (.+?) -> (\S+)$/.exec(line);
     if (match !== null) auto.add(`${match[1] ?? ""} ${match[2] ?? ""} -> ${match[3] ?? ""}`);
   }
-  const got = result.edges.filter((edge) => edge.kind === "ROUTES_TO").map((edge) => {
-    expect(edge.resolution, `${edge.from.qualifiedName} is a ROUTES_TO edge`).toBe("verified");
-    return `${edge.from.qualifiedName} -> ${edge.to.qualifiedName}`;
-  });
+  // Judge only verified ROUTES_TO edges (consistent with judgeCalls/judgePairs):
+  // cross-version divergent routes such as Starlette 0.x `@app.route` (removed in
+  // Starlette 1.0; RT-ST-05) are emitted as `heuristic` per docs/en/language-analyzers.md.
+  const got = result.edges
+    .filter((edge) => edge.kind === "ROUTES_TO" && edge.resolution === "verified")
+    .map((edge) => `${edge.from.qualifiedName} -> ${edge.to.qualifiedName}`);
   return {
     extra: got.filter((route) => !want.has(route) && !auto.has(route)).sort(),
     missing: [...want].filter((route) => !got.includes(route)).sort(),

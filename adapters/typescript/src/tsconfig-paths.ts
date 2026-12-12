@@ -71,6 +71,8 @@ export interface RawConfigEntry {
 
 export interface PartialSafeOptions {
   baseUrl?: string;
+  /** Raw `${configDir}...` baseUrl template deferred until active-config finalization. */
+  baseUrlTemplate?: string;
   paths?: Map<string, readonly string[]>;
   pathsBasePath?: string;
   jsx?: ts.JsxEmit;
@@ -159,6 +161,8 @@ export interface PackageModuleScope {
   readonly manifestRelativePath: string;
   /** `"module"` or `"commonjs"`; absent when the field is missing or has another value. */
   readonly moduleType?: "module" | "commonjs";
+  /** Sanitized `package.json` `"imports"` subpath map (`#...` keys), when present. */
+  readonly imports?: Readonly<Record<string, unknown>>;
 }
 
 /** Deterministic result of `loadPackageModuleScopes`. */

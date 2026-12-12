@@ -58,6 +58,10 @@ export const TREE_SITTER_ASSET_PINS = {
 type TreeSitterAssetName = keyof typeof TREE_SITTER_ASSET_PINS;
 
 const WORKER_BUNDLE_NAME = "tree-sitter-worker.mjs";
+const BUNDLE_MANIFEST_NAME = "bundle-manifest.json";
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/i;
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const MAX_WORKER_BUNDLE_BYTES = 64 * 1024 * 1024;
 
 const GRAMMAR_FILE: Readonly<Record<BuiltInLanguageId, TreeSitterAssetName>> = {
   java: "tree-sitter-java.wasm",
@@ -65,11 +69,12 @@ const GRAMMAR_FILE: Readonly<Record<BuiltInLanguageId, TreeSitterAssetName>> = {
   php: "tree-sitter-php.wasm",
 };
 
-type FileProblem = "missing" | "not-regular" | "size" | "hash";
+type FileProblem = "missing" | "not-regular" | "empty" | "size" | "hash";
 
 const PROBLEM_TEXT: Readonly<Record<FileProblem, string>> = {
   missing: "is missing",
   "not-regular": "is not a regular file",
+  empty: "was changed (its size is 0 bytes)",
   size: "was changed (its size differs from the pinned value)",
   hash: "was changed (its SHA-256 differs from the pinned value)",
 };
@@ -204,11 +209,168 @@ function checkPinnedFile(filePath: string, pin: TreeSitterAssetPin, kind: EntryK
   }
 }
 
-function checkPresentFile(filePath: string): FileProblem | null {
+interface WorkerManifestPin {
+  readonly sha256: string;
+  readonly bytes?: number;
+}
+
+type WorkerManifestPinResult =
+  | { readonly kind: "absent" }
+  | { readonly kind: "unpinned" }
+  | { readonly kind: "invalid" }
+  | ({ readonly kind: "pinned" } & WorkerManifestPin);
+
+function readExactDescriptor(fd: number, bytes: number): Buffer | null {
+  const out = Buffer.allocUnsafe(bytes);
+  const probe = Buffer.allocUnsafe(1);
+  let total = 0;
+  while (total < bytes) {
+    const read = readSync(fd, out, total, Math.min(READ_CHUNK_BYTES, bytes - total), total);
+    if (read === 0) return null;
+    total += read;
+  }
+  const extra = readSync(fd, probe, 0, 1, total);
+  return extra === 0 ? out : null;
+}
+
+function parseWorkerManifestPin(raw: Buffer): WorkerManifestPinResult {
+  let parsed: unknown;
   try {
-    return lstatSync(filePath).isFile() ? null : "not-regular";
+    parsed = JSON.parse(raw.toString("utf8"));
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { kind: "invalid" };
+  }
+  const files = (parsed as Record<string, unknown>)["files"];
+  if (typeof files !== "object" || files === null || Array.isArray(files)) {
+    return { kind: "invalid" };
+  }
+  const entry = (files as Record<string, unknown>)[WORKER_BUNDLE_NAME];
+  if (entry === undefined) return { kind: "unpinned" };
+  if (typeof entry === "string") {
+    return SHA256_HEX_PATTERN.test(entry)
+      ? { kind: "pinned", sha256: entry.toLowerCase() }
+      : { kind: "invalid" };
+  }
+  if (typeof entry === "object" && entry !== null && !Array.isArray(entry)) {
+    const record = entry as Record<string, unknown>;
+    const sha256 = record["sha256"];
+    const bytes = record["bytes"];
+    if (typeof sha256 !== "string" || !SHA256_HEX_PATTERN.test(sha256)) {
+      return { kind: "invalid" };
+    }
+    if (bytes !== undefined && (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes <= 0)) {
+      return { kind: "invalid" };
+    }
+    return {
+      kind: "pinned",
+      sha256: sha256.toLowerCase(),
+      ...(bytes === undefined ? {} : { bytes }),
+    };
+  }
+  return { kind: "invalid" };
+}
+
+/**
+ * Reads `dist/bundle-manifest.json` through one descriptor to obtain the pinned
+ * SHA-256 (and optional byte size) for `tree-sitter-worker.mjs`. Missing manifest
+ * returns `absent`; a present but corrupt/symlink/oversized manifest fails closed.
+ */
+function readWorkerManifestPin(distDir: string, distListing: Listing): WorkerManifestPinResult {
+  const kind = kindFromListing(distListing, BUNDLE_MANIFEST_NAME);
+  if (kind === undefined) return { kind: "absent" };
+  if (kind === "other") return { kind: "invalid" };
+  const manifestPath = path.join(distDir, BUNDLE_MANIFEST_NAME);
+  if (kind === "link") {
+    const linkProblem = settleListedLink(manifestPath);
+    if (linkProblem !== null) return linkProblem === "missing" ? { kind: "absent" } : { kind: "invalid" };
+  }
+  let fd: number;
+  try {
+    fd = openSync(manifestPath, NO_FOLLOW_READ_FLAGS);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "absent" } : { kind: "invalid" };
+  }
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.size === 0n || opened.size > BigInt(MAX_MANIFEST_BYTES)) {
+      return { kind: "invalid" };
+    }
+    const atPath = lstatSync(manifestPath, { bigint: true });
+    if (atPath.isSymbolicLink() || !atPath.isFile()) return { kind: "invalid" };
+    if (atPath.ino !== 0n && (atPath.dev !== opened.dev || atPath.ino !== opened.ino)) {
+      return { kind: "invalid" };
+    }
+    const raw = readExactDescriptor(fd, Number(opened.size));
+    if (raw === null) return { kind: "invalid" };
+    return parseWorkerManifestPin(raw);
+  } catch {
+    return { kind: "invalid" };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function classifyWorkerOpenFailure(
+  filePath: string,
+  expectedBytes: number | undefined,
+  error: unknown,
+): FileProblem {
+  if ((error as NodeJS.ErrnoException).code === "ELOOP") return "not-regular";
+  try {
+    const atPath = lstatSync(filePath, { bigint: true });
+    if (atPath.isSymbolicLink() || !atPath.isFile()) return "not-regular";
+    if (atPath.size === 0n) return "empty";
+    if (expectedBytes !== undefined && atPath.size !== BigInt(expectedBytes)) return "size";
+    return "missing";
   } catch {
     return "missing";
+  }
+}
+
+/**
+ * Checks `dist/tree-sitter-worker.mjs` through one descriptor: must be a regular
+ * non-symlink file with non-zero size, and when `pin` is present from
+ * `dist/bundle-manifest.json`, its size (if pinned) and SHA-256 must match.
+ */
+function checkWorkerBundle(
+  filePath: string,
+  kind: EntryKind | undefined,
+  pin: WorkerManifestPin | undefined,
+): FileProblem | null {
+  if (kind === undefined) return "missing";
+  if (kind === "other") return "not-regular";
+  if (kind === "link") {
+    const linkProblem = settleListedLink(filePath);
+    if (linkProblem !== null) return linkProblem;
+  }
+  let fd: number;
+  try {
+    fd = openSync(filePath, NO_FOLLOW_READ_FLAGS);
+  } catch (error) {
+    return classifyWorkerOpenFailure(filePath, pin?.bytes, error);
+  }
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile()) return "not-regular";
+    const atPath = lstatSync(filePath, { bigint: true });
+    if (atPath.isSymbolicLink() || !atPath.isFile()) return "not-regular";
+    if (atPath.ino !== 0n && (atPath.dev !== opened.dev || atPath.ino !== opened.ino)) return "not-regular";
+    if (opened.size === 0n) return "empty";
+    if (opened.size > BigInt(MAX_WORKER_BUNDLE_BYTES)) return "size";
+    if (pin !== undefined) {
+      if (pin.bytes !== undefined && opened.size !== BigInt(pin.bytes)) return "size";
+      const digest = hashDescriptor(fd, Number(opened.size));
+      if (digest === null) return "size";
+      return digest === pin.sha256 ? null : "hash";
+    }
+    return null;
+  } catch {
+    return "missing";
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -224,22 +386,33 @@ function describeProblem(name: string, problem: FileProblem, suffix: string): st
 function inspectRoot(rootDir: string, suffix: string): RootProblems {
   const distDir = path.join(rootDir, "dist");
   const assetsDir = path.join(distDir, "tree-sitter");
-  const shared: string[] = [];
-  const bundleProblem = checkPresentFile(path.join(distDir, WORKER_BUNDLE_NAME));
-  if (bundleProblem !== null) shared.push(describeProblem(WORKER_BUNDLE_NAME, bundleProblem, suffix));
   const listing = listEntryKinds(assetsDir);
   const runtimeProblem = checkPinnedFile(
     path.join(assetsDir, "web-tree-sitter.wasm"),
     TREE_SITTER_ASSET_PINS["web-tree-sitter.wasm"],
     kindFromListing(listing, "web-tree-sitter.wasm"),
   );
-  if (runtimeProblem !== null) shared.push(describeProblem("web-tree-sitter.wasm", runtimeProblem, suffix));
   const grammar = {} as Record<BuiltInLanguageId, string | null>;
   for (const id of BUILT_IN_LANGUAGE_IDS) {
     const name = GRAMMAR_FILE[id];
     const problem = checkPinnedFile(path.join(assetsDir, name), TREE_SITTER_ASSET_PINS[name], kindFromListing(listing, name));
     grammar[id] = problem === null ? null : describeProblem(name, problem, suffix);
   }
+
+  const distListing = listEntryKinds(distDir);
+  const manifestPin = readWorkerManifestPin(distDir, distListing);
+  const bundleProblem = checkWorkerBundle(
+    path.join(distDir, WORKER_BUNDLE_NAME),
+    kindFromListing(distListing, WORKER_BUNDLE_NAME),
+    manifestPin.kind === "pinned" ? manifestPin : undefined,
+  );
+
+  const shared: string[] = [];
+  if (bundleProblem !== null) shared.push(describeProblem(WORKER_BUNDLE_NAME, bundleProblem, suffix));
+  if (manifestPin.kind === "invalid") {
+    shared.push(`${BUNDLE_MANIFEST_NAME} is invalid or unreadable (cannot verify ${WORKER_BUNDLE_NAME})${suffix}`);
+  }
+  if (runtimeProblem !== null) shared.push(describeProblem("web-tree-sitter.wasm", runtimeProblem, suffix));
   return { shared, grammar };
 }
 

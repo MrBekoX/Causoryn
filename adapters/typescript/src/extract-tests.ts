@@ -13,14 +13,21 @@
 
 import ts from "typescript";
 
-import { lazySlot, type AnalysisContext, type NodeRecord, type SourceEntry } from "./analyzer-graph.js";
+import { evidenceFor, lazySlot, type AnalysisContext, type NodeRecord, type SourceEntry } from "./analyzer-graph.js";
 import { boundName, canonicalPath, ChosenChildren, toPosix, unwrapAliasSymbol, walkPreOrder } from "./analyzer-primitives.js";
+import { resolveInternalCallableRecord, resolveSymbolRecord } from "./symbol-resolution.js";
 import { collectionOf, type Runner } from "./test-collection.js";
 import { setupFilesOf } from "./test-setup-files.js";
 import { expandEachTitles, mentionsTestBlocks, parseBlockCallee, readTitle, type BlockCallee } from "./test-titles.js";
 
 /** Why the edges of a test are candidates, by the test's node; absent for a test whose body runs the real code. */
 const CAVEATS_SLOT = "testCaveats";
+const NAMED_HANDLERS_SLOT = "testNamedHandlers";
+
+interface NamedTestHandlerBinding {
+  readonly tests: readonly NodeRecord[];
+  readonly handler: ts.Identifier;
+}
 
 export interface TestCaveats {
   readonly bodyOf: Map<NodeRecord, string>;
@@ -250,14 +257,16 @@ export function extractTestDefinitions(
 
   const join = (path: string, title: string): string => (path === "" ? title : `${path} > ${title}`);
 
-  const blockOf = (call: ts.CallExpression): { callee: BlockCallee; callback: ts.ArrowFunction | ts.FunctionExpression | undefined } | undefined => {
+  const blockOf = (call: ts.CallExpression): { callee: BlockCallee; callback: ts.ArrowFunction | ts.FunctionExpression | undefined; namedHandler?: ts.Identifier } | undefined => {
     const callee = parseBlockCallee(call.expression);
     if (callee === undefined || call.arguments.length === 0) return undefined;
     const callback = findLastCallbackArgument(call.arguments);
     if (callback === undefined) {
       // A test whose body is a named function reference (`it("x", handler)`); a suite body must be written out.
       const last = call.arguments.length >= 2 ? call.arguments[call.arguments.length - 1] : undefined;
-      if (callee.block === "test" && last !== undefined && isFunctionReference(context, last)) return { callee, callback };
+      if (callee.block === "test" && last !== undefined && ts.isIdentifier(last) && isFunctionReference(context, last)) {
+        return { callee, callback, namedHandler: last };
+      }
     }
     if (callback === undefined && !(callee.block === "test" && callee.mods.has("todo") && call.arguments.length === 1)) return undefined;
     if (callback !== undefined && call.arguments.length < 2) return undefined;
@@ -292,7 +301,7 @@ export function extractTestDefinitions(
       noteMockOrSpy(context, entry, node, info);
       const block = blockOf(node);
       if (block === undefined) return scope;
-      const { callee, callback } = block;
+      const { callee, callback, namedHandler } = block;
       testBlockCalls.add(node);
 
       const ownOnly = callee.mods.has("only");
@@ -328,7 +337,7 @@ export function extractTestDefinitions(
         return new ChosenChildren<Scope>(children);
       }
 
-      let first: NodeRecord | undefined;
+      const blockRecords: NodeRecord[] = [];
       if (!blocked) {
         for (const path of paths) {
           const record = assembler.ensureNode({
@@ -340,9 +349,15 @@ export function extractTestDefinitions(
           });
           addContains(fileNode, record, node, `CONTAINS: test definition '${record.node.qualifiedName}' in ${entry.relativePath}, matched by AST span evidence.`);
           emitted.push({ record, skipped, focused });
-          first ??= record;
+          blockRecords.push(record);
         }
-        if (first !== undefined && callback !== undefined) testCallbacks.set(callback, first);
+        if (blockRecords.length > 0 && callback !== undefined) {
+          const existing = testCallbacks.get(callback);
+          testCallbacks.set(callback, existing === undefined ? blockRecords : [...existing, ...blockRecords]);
+        } else if (blockRecords.length > 0 && namedHandler !== undefined) {
+          const bindings = lazySlot(context, NAMED_HANDLERS_SLOT, () => new Map<ts.CallExpression, NamedTestHandlerBinding>());
+          bindings.set(node, { tests: blockRecords, handler: namedHandler });
+        }
       }
       const children: Array<readonly [ts.Node, Scope]> = [[node.expression, scope]];
       for (const argument of node.arguments) {
@@ -355,5 +370,65 @@ export function extractTestDefinitions(
   for (const { record, skipped, focused } of emitted) {
     if (skipped) caveats.bodyOf.set(record, SKIP_REASON);
     else if (hasOnly && !focused) caveats.bodyOf.set(record, ONLY_REASON);
+  }
+}
+
+/**
+ * Emits `CALLS` and `TESTS` edges for a BDD test registered with a named
+ * function reference (`it("title", handler)`). Called during Phase 3 once all
+ * declarations across the workspace are registered.
+ */
+export function emitNamedTestHandlerEdges(
+  context: AnalysisContext,
+  entry: SourceEntry,
+  sourceFile: ts.SourceFile,
+  call: ts.CallExpression,
+): void {
+  const bindings = context.lazy[NAMED_HANDLERS_SLOT] as Map<ts.CallExpression, NamedTestHandlerBinding> | undefined;
+  const binding = bindings?.get(call);
+  if (binding === undefined) return;
+  const rawSymbol = context.checker.getSymbolAtLocation(binding.handler);
+  const symbol = unwrapAliasSymbol(context.checker, rawSymbol);
+  const declaration = symbol?.getDeclarations()?.[0];
+  for (const testRecord of binding.tests) {
+    const target =
+      resolveSymbolRecord(context, entry, rawSymbol, declaration) ??
+      resolveInternalCallableRecord(context, symbol, testRecord);
+    if (target === undefined || target.node.kind === "Test") continue;
+    const caveat = testEdgeCaveat(context, testRecord, entry.relativePath, target);
+    const resolution = caveat === undefined ? "verified" : "heuristic";
+    const ambiguity = caveat === undefined ? undefined : { candidates: [target.node.qualifiedName], reason: caveat };
+    context.assembler.addEdge({
+      kind: "CALLS",
+      from: testRecord,
+      to: target,
+      resolution,
+      ...(ambiguity === undefined ? {} : { ambiguity }),
+      evidence: evidenceFor(
+        entry,
+        sourceFile,
+        call,
+        "semantic-symbol",
+        resolution === "verified"
+          ? `CALLS: test ${testRecord.node.qualifiedName} registers named handler ${target.node.qualifiedName} (verified).`
+          : `CALLS: test ${testRecord.node.qualifiedName} registers named handler ${target.node.qualifiedName}, but the test does not run that code as written (heuristic).`,
+      ),
+    });
+    context.assembler.addEdge({
+      kind: "TESTS",
+      from: testRecord,
+      to: target,
+      resolution,
+      ...(ambiguity === undefined ? {} : { ambiguity }),
+      evidence: evidenceFor(
+        entry,
+        sourceFile,
+        call,
+        "semantic-symbol",
+        resolution === "verified"
+          ? `TESTS: test ${testRecord.node.qualifiedName} executes named handler ${target.node.qualifiedName} (verified).`
+          : `TESTS: test ${testRecord.node.qualifiedName} executes named handler ${target.node.qualifiedName}, but the test does not run that code as written (heuristic).`,
+      ),
+    });
   }
 }

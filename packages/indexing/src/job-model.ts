@@ -178,22 +178,23 @@ export function progressPercentFromEvent(
   event: IndexProgressEvent,
   fallbackPercent: number,
 ): number {
+  const clamp = (next: number): number => Math.max(fallbackPercent, next);
   switch (event.phase) {
     case "queued":
       return 0;
     case "waiting_for_peer":
-      return Math.max(fallbackPercent, 5);
+      return clamp(5);
     case "inventory":
-      return event.total > 0 && event.completed >= event.total ? 15 : 5;
+      return clamp(event.total > 0 && event.completed >= event.total ? 15 : RUNNING_PROGRESS_PERCENT);
     case "analyzing": {
       const ratio =
         event.total > 0 ? Math.min(1, Math.max(0, event.completed / event.total)) : 0.5;
-      return Math.round(15 + ratio * 60);
+      return clamp(Math.round(15 + ratio * 60));
     }
     case "building":
-      return 85;
+      return clamp(85);
     case "publishing":
-      return 95;
+      return clamp(95);
     case "done":
     case "reused":
       return 100;

@@ -10,7 +10,7 @@ import { z } from "zod";
 
 import { createGitReader } from "../../composition/index.js";
 import { buildEnvelope, type Envelope } from "../../envelope.js";
-import { CausorynToolError, type CausorynToolErrorCode } from "../../errors.js";
+import { CausorynToolError, type CausorynToolErrorCode, type ErrorGuidance } from "../../errors.js";
 import {
   DEFAULT_COMPARE_FRESH_ANALYSES,
   resolveHistoryAnalysisBudget,
@@ -138,6 +138,34 @@ const HISTORY_LIMIT_TOOL_CODES: Readonly<Record<HistoryPointLimitCode, CausorynT
   "analysis-worker-failed": "INTERNAL_ERROR",
 };
 
+const HISTORY_LIMIT_GUIDANCE: Readonly<Partial<Record<HistoryPointLimitCode, ErrorGuidance>>> = {
+  "analysis-deadline-exceeded": {
+    retryable: false,
+    userAction:
+      "Raise CAUSORYN_HISTORY_MAX_ANALYSIS_MS (or compare against a smaller commit / pre-indexed snapshot) and retry",
+  },
+  "request-deadline-exceeded": {
+    retryable: false,
+    userAction: "Run the tool again (cached points are reused) or raise CAUSORYN_HISTORY_MAX_REQUEST_MS",
+  },
+  "commit-byte-budget-exceeded": {
+    retryable: false,
+    userAction: "Raise CAUSORYN_HISTORY_MAX_COMMIT_BYTES or compare a smaller commit",
+  },
+  "request-byte-budget-exceeded": {
+    retryable: false,
+    userAction: "Run the tool again (cached points are reused) or raise CAUSORYN_HISTORY_MAX_REQUEST_BYTES",
+  },
+  "analysis-memory-exceeded": {
+    retryable: false,
+    userAction: "Raise CAUSORYN_HISTORY_MAX_COMMIT_BYTES to increase the analysis worker heap limit",
+  },
+  "analysis-budget-exceeded": {
+    retryable: false,
+    userAction: "Run the tool again (analyzed commits are cached) or raise CAUSORYN_HISTORY_MAX_ANALYSES",
+  },
+};
+
 function unanalyzedCompareSideError(
   trusted: TrustedHistorySources,
   side: "baseRef" | "targetRef",
@@ -146,9 +174,14 @@ function unanalyzedCompareSideError(
 ): Error {
   const message = `${side} '${ref}' could not be analyzed: ${reason}`;
   const limit = trusted.limitCodeOf(ref);
-  return limit === undefined
-    ? new GraphRepositoryError("compare/blob-not-found", message)
-    : new CausorynToolError(HISTORY_LIMIT_TOOL_CODES[limit], message);
+  if (limit === undefined) {
+    return new GraphRepositoryError("compare/blob-not-found", message);
+  }
+  const code = HISTORY_LIMIT_TOOL_CODES[limit];
+  const guidance = HISTORY_LIMIT_GUIDANCE[limit];
+  return guidance === undefined
+    ? new CausorynToolError(code, message)
+    : CausorynToolError.withGuidance({ code, message, guidance });
 }
 
 export async function compareArchitecture(

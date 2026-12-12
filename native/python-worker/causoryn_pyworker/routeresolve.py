@@ -74,11 +74,13 @@ def declaration_in(analyzer: FileAnalyzer, name: str) -> Optional[Declaration]:
     return Declaration(analyzer, name, node, symbol[0], symbol[1])
 
 
-def follow_declaration(collector: RequestCollector, dotted: str, hops: int = MAX_HOPS) -> Optional[Declaration]:
+def follow_declaration(
+    collector: RequestCollector, dotted: str, hops: int = MAX_HOPS, from_path: Optional[str] = None
+) -> Optional[Declaration]:
     """The declaration that the dotted name `module.name` denotes (a name that
     the module imports from another module is followed)."""
     module, _, name = dotted.rpartition(".")
-    path = collector.module_paths.get(module) if module else None
+    path = collector.resolve_module_path(module, from_path) if module else None
     target = collector.analyzers.get(path) if path is not None else None
     if target is None or target.scopes is None:
         return None
@@ -90,7 +92,7 @@ def follow_declaration(collector: RequestCollector, dotted: str, hops: int = MAX
     origin = collector.file_origins.get(path, {}).get(name)
     if origin is None or hops <= 0 or len(bindings) != 1 or bindings[0].kind != "import" or name in root.global_writes:
         return None
-    return follow_declaration(collector, origin, hops - 1)
+    return follow_declaration(collector, origin, hops - 1, path)
 
 
 def resolve_declaration(analyzer: FileAnalyzer, scope: Any, expression: Optional[ast.AST]) -> Optional[Declaration]:
@@ -105,4 +107,4 @@ def resolve_declaration(analyzer: FileAnalyzer, scope: Any, expression: Optional
     origin = import_origin(analyzer, scope, chain[0])
     if origin is None:
         return None
-    return follow_declaration(analyzer.collector, ".".join([origin, *chain[1:]]))
+    return follow_declaration(analyzer.collector, ".".join([origin, *chain[1:]]), from_path=analyzer.path)

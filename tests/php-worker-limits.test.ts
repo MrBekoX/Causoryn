@@ -234,9 +234,10 @@ describe("php golden workload (1 MB)", () => {
       UnknownExternal: 15,
     });
     expect(edgeKinds).toEqual({
-      "CALLS heuristic": 2256,
+      // 94 abstract Base$i::describe() -> $this->name() calls overridden by Service$i::name() are virtual dispatch (heuristic, GAP-03B).
+      "CALLS heuristic": 2350,
       "CALLS unresolved": 1410,
-      "CALLS verified": 4793,
+      "CALLS verified": 4699,
       "CONTAINS verified": 4042,
       "IMPLEMENTS heuristic": 94,
       "IMPLEMENTS verified": 188,

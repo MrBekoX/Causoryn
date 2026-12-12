@@ -14,10 +14,10 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Gi.Bus.Publish -> Method:Gi.IHandler.Handle",
         "Method:Gi.Bus.Subscribe -> UnknownExternal:System.Collections.Generic.List.Add",
@@ -25,5 +25,6 @@
         "Method:Gi.StringHandler.Handle -> UnknownExternal:System.Console.WriteLine"
       ]
     }
-  }
+  },
+  "notes": "Generic interface dispatch h.Handle(m) resolves to concrete implementers dynamically at run time (ECMA-334 §18.6.5; Dean et al. CHA, ECOOP 1995); verified-only-when-proven policy requires heuristic with CHA candidates."
 }

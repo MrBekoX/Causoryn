@@ -10,13 +10,14 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Del3.Calc.Apply -> UnknownExternal:Del3.Operation.Invoke"
       ]
     }
-  }
+  },
+  "notes": "User-defined delegate invocation dispatches indirectly through the runtime target list (ECMA-334 §12.8.9.4); verified-only-when-proven policy requires heuristic rather than verified Invoke."
 }

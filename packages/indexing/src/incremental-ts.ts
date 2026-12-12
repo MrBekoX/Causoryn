@@ -259,7 +259,7 @@ export function tryRunSyncTsIncremental(input: {
   }
   if (cachedTsByPath.size === 0) return undefined;
 
-  const warnings: string[] = [];
+  const warnings: string[] = [...prepared.inventoryWarnings];
   const diagnostics: IndexDiagnostic[] = [];
   const updatedAt = publisher.clock();
   const tsOutcome = runIncrementalTsLanguage({

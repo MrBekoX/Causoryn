@@ -135,6 +135,7 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
   chain.push(scope, ...(parent?.chain ?? []));
   const components = cursor.nodeType === "record_declaration" ? declareRecordComponents(state, cursor, scope) : undefined;
   const implicitMembers = cursor.nodeType === "enum_declaration" ? ENUM_IMPLICIT_MEMBERS : components;
+  const typeMods = modifiersOf(cursor, false);
   const symbol: SymbolDecl = {
     kind,
     qualifiedName,
@@ -145,13 +146,14 @@ export function enterType(state: JavaState, cursor: TreeCursorLike, depth: numbe
     ...(scope.typeVariables.length === 0 ? {} : { typeVariables: scope.typeVariables }),
     ...(local ? { visible: [memberOfAnonymousBody ? (state.starts[depth - 1] ?? node.startIndex) : node.startIndex, state.ends[depth - 1] ?? node.endIndex] as const } : {}),
     ...(enclosing === undefined || enclosing.length === 0 ? {} : { enclosingVariables: enclosing }),
-    ...(parent !== undefined && !local && (parent.isInterface || kind === "Interface" || cursor.nodeType === "enum_declaration" || cursor.nodeType === "record_declaration" || modifiersOf(cursor, false).isStatic) ? { staticMember: true as const } : {}),
+    ...((parent !== undefined && !local && (parent.isInterface || kind === "Interface" || cursor.nodeType === "enum_declaration" || cursor.nodeType === "record_declaration" || typeMods.isStatic)) || (local && state.currentBody?.isStatic === true) ? { staticMember: true as const } : {}),
     ...(cursor.nodeType === "enum_declaration" ? { isEnum: true as const } : {}),
+    ...(cursor.nodeType === "record_declaration" || (cursor.nodeType === "class_declaration" && typeMods.isFinal) ? { isFinal: true as const } : {}),
     ...(cursor.nodeType === "record_declaration" ? canonicalOf(cursor) : {}),
     ...(scope.annotations.length === 0 ? {} : { annotations: scope.annotations }),
-    ...(cursor.nodeType === "class_declaration" && modifiersOf(cursor, false).isAbstract ? { abstractType: true as const } : {}),
+    ...(cursor.nodeType === "class_declaration" && typeMods.isAbstract ? { abstractType: true as const } : {}),
     ...(cursor.nodeType === "annotation_type_declaration" ? { annotationType: true as const } : {}),
-    ...(cursor.nodeType === "class_declaration" && parent !== undefined && !local && !parent.isInterface && !modifiersOf(cursor, false).isStatic ? { instanceMember: true as const } : {}),
+    ...(cursor.nodeType === "class_declaration" && parent !== undefined && !local && !parent.isInterface && !typeMods.isStatic ? { instanceMember: true as const } : {}),
     // The access of a member type decides whether a subclass inherits it (JLS 8.5): private, package access, protected, or public.
     // A top-level type is public or has package access: an import on demand brings in only the public ones from another package (JLS 7.5.2, 6.6.1).
     ...(local ? {} : memberTypeAccess(cursor, parent?.isInterface ?? false)),
@@ -307,10 +309,11 @@ function kidTypeOf(node: TreeNodeLike): TreeNodeLike | null {
  * package access in a class and public in an interface (JLS 9.4), `private` and `protected` are
  * kept, `public` is the absent access.
  */
-function modifiersOf(cursor: TreeCursorLike, inInterface: boolean): { readonly access: AccessLevel | undefined; readonly isStatic: boolean; readonly isAbstract: boolean } {
+function modifiersOf(cursor: TreeCursorLike, inInterface: boolean): { readonly access: AccessLevel | undefined; readonly isStatic: boolean; readonly isAbstract: boolean; readonly isFinal: boolean } {
   let access: AccessLevel | undefined = inInterface ? undefined : "package";
   let isStatic = false;
   let isAbstract = false;
+  let isFinal = false;
   eachChild(cursor, (child) => {
     if (child.nodeType !== "modifiers") return true;
     eachChild(child, (modifier) => {
@@ -330,12 +333,15 @@ function modifiersOf(cursor: TreeCursorLike, inInterface: boolean): { readonly a
         case "abstract":
           isAbstract = true;
           break;
+        case "final":
+          isFinal = true;
+          break;
         default:
       }
     });
     return false;
   });
-  return { access, isStatic, isAbstract };
+  return { access, isStatic, isAbstract, isFinal };
 }
 
 /** The `access` field of the symbol of a member type: absent for a public one, and for any member of an interface (JLS 9.5). */
@@ -374,7 +380,7 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
   if (variablesCut === true) state.cut = true;
   const hasBody = node.childForFieldName("body") !== null;
   const bodyKey = hasBody ? state.nextBodyKey() : undefined;
-  const { access, isStatic } = modifiersOf(cursor, owner.isInterface);
+  const { access, isStatic, isFinal } = modifiersOf(cursor, owner.isInterface);
   const annotations = isMethod ? annotationsOf(cursor) : [];
   const symbol: SymbolDecl = {
     kind: "Method",
@@ -392,11 +398,12 @@ export function enterMember(state: JavaState, cursor: TreeCursorLike, depth: num
     ...(isMethod ? {} : { isConstructor: true }),
     ...(access === undefined ? {} : { access }),
     ...(isStatic ? { isStatic: true as const } : {}),
+    ...(isFinal ? { isFinal: true as const } : {}),
   };
   state.symbols.push({ symbol, bodyKey });
   state.members.push({ symbol, bodyKey, owner, isMethod, annotations });
   if (bodyKey === undefined) return;
-  state.bodyStack.push({ caller: qualifiedName, chain: owner.chain, variables: new Map(), typeVariables, captured: owner.captured });
+  state.bodyStack.push({ caller: qualifiedName, chain: owner.chain, variables: new Map(), typeVariables, captured: owner.captured, ...(isStatic ? { isStatic: true } : {}) });
   state.counter.enter(bodyKey);
   state.onLeave(depth, () => {
     state.counter.exit();

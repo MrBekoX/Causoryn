@@ -1,4 +1,8 @@
-import { IndexJobManager, IndexService } from "@causoryn/indexing";
+import {
+  IndexJobManager,
+  IndexService,
+  terminateAllInventoryAnalysisWorkers,
+} from "@causoryn/indexing";
 import { OutputAccessPolicy, WorkspaceAccessPolicy } from "@causoryn/workspace";
 
 import { runOutsideCallScope } from "./call-scope.js";
@@ -177,6 +181,11 @@ export function createCausorynContext(
         : { liveWatchStatus: liveWatch.status, stopLiveWatch: liveWatch.stop }),
       close: (): void => {
         liveWatch?.stop();
+        try {
+          terminateAllInventoryAnalysisWorkers();
+        } catch (error) {
+          logger(`could not stop history analysis workers: ${errorText(error)}`);
+        }
         try {
           (jobManager as { close?: () => void }).close?.();
         } catch (error) {

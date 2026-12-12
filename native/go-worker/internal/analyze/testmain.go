@@ -164,6 +164,45 @@ func has(n ast.Node, pred func(ast.Node) bool) bool {
 	return found
 }
 
+// hasUnconditional — a node of n (outside function literals and outside the
+// short-circuited right operand of `&&`/`||`) satisfies pred.
+func hasUnconditional(n ast.Node, pred func(ast.Node) bool) bool {
+	if n == nil {
+		return false
+	}
+	found := false
+	var walk func(ast.Node)
+	walk = func(node ast.Node) {
+		if node == nil || found {
+			return
+		}
+		ast.Inspect(node, func(x ast.Node) bool {
+			if found || x == nil {
+				return false
+			}
+			if _, isLit := x.(*ast.FuncLit); isLit {
+				return false
+			}
+			if pred(x) {
+				found = true
+				return false
+			}
+			if bin, ok := x.(*ast.BinaryExpr); ok && (bin.Op == token.LAND || bin.Op == token.LOR) {
+				walk(bin.X)
+				return false // the right operand may be short-circuited
+			}
+			return true
+		})
+	}
+	walk(n)
+	return found
+}
+
+func (t testMainScan) isParam(n ast.Node) bool {
+	id, ok := n.(*ast.Ident)
+	return ok && id.Name == t.param
+}
+
 func (t testMainScan) list(stmts []ast.Stmt) tmState {
 	for _, s := range stmts {
 		if lit := immediateLit(s); lit != nil && lit.Body != nil && t.isRunDeep(lit.Body) {
@@ -193,43 +232,32 @@ func (t testMainScan) classify(s ast.Stmt) tmState {
 	case *ast.LabeledStmt:
 		return t.classify(v.Stmt)
 	case *ast.IfStmt:
-		if has(v.Init, t.isRun) || has(v.Cond, t.isRun) || (t.handOnRuns && (t.handsOnNode(v.Init) || t.handsOnNode(v.Cond))) {
+		if hasUnconditional(v.Init, t.isRun) || hasUnconditional(v.Cond, t.isRun) ||
+			(t.handOnRuns && (hasUnconditional(v.Init, t.isParam) || hasUnconditional(v.Cond, t.isParam))) {
 			return tmRuns
 		}
 		return tmEarly
 	case *ast.SwitchStmt:
-		if has(v.Init, t.isRun) || has(v.Tag, t.isRun) {
+		if hasUnconditional(v.Init, t.isRun) || hasUnconditional(v.Tag, t.isRun) ||
+			(t.handOnRuns && (hasUnconditional(v.Init, t.isParam) || hasUnconditional(v.Tag, t.isParam))) {
 			return tmRuns
 		}
 		return tmEarly
-	case *ast.ForStmt, *ast.RangeStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+	case *ast.ForStmt, *ast.RangeStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.GoStmt, *ast.DeferStmt:
 		return tmEarly
 	}
-	return tmRuns
+	if hasUnconditional(s, t.isRun) || (t.handOnRuns && hasUnconditional(s, t.isParam)) {
+		return tmRuns
+	}
+	return tmEarly
 }
 
 // handsOn — the statement s uses `m` (outside m.Run, which is not in s here).
 func (t testMainScan) handsOn(s ast.Stmt) bool {
-	return has(s, func(n ast.Node) bool {
-		id, ok := n.(*ast.Ident)
-		return ok && id.Name == t.param
-	})
-}
-
-func (t testMainScan) handsOnNode(n ast.Node) bool {
-	if n == nil {
-		return false
-	}
-	return has(n, func(x ast.Node) bool {
-		id, ok := x.(*ast.Ident)
-		return ok && id.Name == t.param
-	})
+	return has(s, t.isParam)
 }
 
 // paramUsed — `m` appears in the body other than as the receiver of m.Run.
 func (t testMainScan) paramUsed(body *ast.BlockStmt) bool {
-	return has(body, func(n ast.Node) bool {
-		id, ok := n.(*ast.Ident)
-		return ok && id.Name == t.param
-	})
+	return has(body, t.isParam)
 }

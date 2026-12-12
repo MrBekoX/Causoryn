@@ -4,8 +4,10 @@ import {
   WikiLinkKindSchema,
   WikiLinkSchema,
   WikiPageKindSchema,
+  WikiSearchHitSchema,
   WikiSearchResultSchema,
   type WikiSearchFilters,
+  type WikiSearchHit,
   type WikiSearchStore,
 } from "@causoryn/wiki";
 import { z } from "zod";
@@ -45,7 +47,32 @@ export const WikiSearchInputSchema = z.strictObject({
   resolution: z.enum(["verified", "heuristic", "unresolved"]).optional(),
 });
 
+export const MAX_WIKI_SEARCH_HIT_EVIDENCE_IDS = 8;
+
+export type BoundedWikiSearchHit = WikiSearchHit & {
+  readonly evidenceIdsOmitted?: number;
+};
+
+export function capWikiSearchHitEvidence(
+  hit: WikiSearchHit,
+  maxEvidenceIds: number = MAX_WIKI_SEARCH_HIT_EVIDENCE_IDS,
+): BoundedWikiSearchHit {
+  if (hit.evidenceIds.length <= maxEvidenceIds) {
+    return hit;
+  }
+  return {
+    ...hit,
+    evidenceIds: hit.evidenceIds.slice(0, maxEvidenceIds),
+    evidenceIdsOmitted: hit.evidenceIds.length - maxEvidenceIds,
+  };
+}
+
+const BoundedWikiSearchHitSchema = WikiSearchHitSchema.extend({
+  evidenceIdsOmitted: z.number().int().positive().optional(),
+});
+
 export const WikiSearchDataSchema = WikiSearchResultSchema.extend({
+  hits: z.array(BoundedWikiSearchHitSchema),
   stale: z.boolean(),
 });
 
@@ -90,6 +117,8 @@ export function wikiSearch(
     { snapshotIdGiven: selection.snapshotIdGiven },
   );
 
+  const boundedHits = result.hits.map((hit) => capWikiSearchHitEvidence(hit));
+
   return buildEnvelope({
     requestId,
     workspaceId,
@@ -100,6 +129,7 @@ export function wikiSearch(
     nextCursor: result.nextCursor,
     data: {
       ...result,
+      hits: boundedHits,
       stale: wikiStaleOf(deps, wiki),
     },
   });

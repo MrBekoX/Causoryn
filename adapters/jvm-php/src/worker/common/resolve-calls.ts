@@ -15,18 +15,11 @@
  * language gives a type without declaring it (an enum's `values`, a record's accessor) is a member of
  * that receiver that is not a graph node: the call binds it, so it is `unresolved`, never another declaration.
  */
-import type { EdgeFact, Resolution } from "../facts.js";
-import { boundedName, isCutName } from "../names.js";
-import type { CallSite, ImportDecl, OutlineFile } from "../types.js";
-import {
-  DAMAGED_REASON,
-  INCOMPLETE_REASON,
-  MAGIC_REASON,
-  INVOKE_CALL_REASON,
-  UNREADABLE_REASON,
-  edgeFact,
-  externalRef,
-} from "./edge-fact.js";
+import type { Resolution } from "../facts.js";
+import { isCutName } from "../names.js";
+import type { CallSite, ImportDecl } from "../types.js";
+import { INCOMPLETE_REASON, INVOKE_CALL_REASON, MAGIC_REASON } from "./edge-fact.js";
+import { callShapeMismatch, emitCallFacts, kotlinCompanionInvoke, sharesKotlinEnumStatics, typeReceiverScope, type ResolvedCall } from "./call-helpers.js";
 import { IMPLICIT_MEMBERS, NO_MEMBERS, doubtOf, type Hierarchy, type MemberLookup } from "./hierarchy.js";
 import { ScopeCaps, boundByDoubt, boundByScope, type Bound, type Inset, type Target } from "./call-caps.js";
 import { otherUnseenStar, unseenFunctionImport } from "./unseen-imports.js";
@@ -38,6 +31,7 @@ import { NO_CONSTRUCTOR_REASON, judgeCall, judgeConstruct } from "./runtime-vali
 import { Rivals } from "./rivals.js";
 import { Shadows } from "./shadows.js";
 import { ValueDoubts } from "./value-doubts.js";
+import { VirtualDispatch } from "./virtual-dispatch.js";
 import { staticSupply } from "./static-supply.js";
 import { NO_SELECTION, selectFirst, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 import {
@@ -48,18 +42,12 @@ import {
   MISMATCH_REASON,
   NOT_FOUND,
   overBudget,
-  STATIC_SCOPE_REASON,
   TYPED_REASON,
   candidateNames,
   unresolved,
 } from "./call-reasons.js";
 
-/** A CALLS edge together with its caller and, when the target is declared in the request, the target. */
-export interface ResolvedCall {
-  readonly fact: EdgeFact;
-  readonly caller: SymbolEntry;
-  readonly targets: readonly SymbolEntry[];
-}
+export type { ResolvedCall };
 
 /** Bound of the memo of static member lookups; it is cleared when it is full. */
 const MAX_STATIC_MEMBER_CACHE = 100_000;
@@ -79,6 +67,7 @@ export class CallResolver {
 
   /** Kotlin: the values and the invoke operators that may bind a name written like a type (see `ValueDoubts`). */
   private readonly values: ValueDoubts;
+  private readonly virtualDispatch: VirtualDispatch;
 
   constructor(
     private readonly index: SymbolIndex,
@@ -92,6 +81,7 @@ export class CallResolver {
       lookupOn: (receiver, name, arity, from) => this.lookupOn(receiver, name, arity, from),
     });
     this.values = new ValueDoubts(index, hierarchy, this.shadows, this.receivers, this.rivals);
+    this.virtualDispatch = new VirtualDispatch(index, hierarchy);
   }
 
   /**
@@ -103,48 +93,11 @@ export class CallResolver {
       for (const site of file.callSites) {
         const caller = this.index.entryOf(file.path, site.caller);
         if (caller === undefined) continue;
-        for (const call of this.emit(file, caller, site, this.resolve(caller, site))) {
+        for (const call of emitCallFacts(this.index, file, caller, site, this.resolve(caller, site))) {
           if (!visit(call)) return;
         }
       }
     }
-  }
-
-  private emit(file: OutlineFile, caller: SymbolEntry, site: CallSite, target: Target): ResolvedCall[] {
-    const from = this.index.refOf(caller);
-    const position = { file, startLine: site.line, endLine: site.endLine };
-    if (target.kind === "external") {
-      const fact = edgeFact("CALLS", from, externalRef(target.name), target.resolution, position, target.detail, {
-        ...(target.resolution === "heuristic"
-          ? { ambiguity: { candidates: [boundedName(target.name)], reason: target.ambiguityReason ?? "the target is named by an import or a declared type outside the request" } }
-          : {}),
-      });
-      return [{ fact, caller, targets: [] }];
-    }
-    // `first` already holds the canonical first candidates, so one call costs the same however many
-    // declarations share the name.
-    const ordered = target.found.first;
-    const distinct = target.found.count > 1;
-    const candidates = target.candidates ?? ordered.map((entry) => entry.symbol.qualifiedName);
-    // A call in a part of the file that the parser could not read proves nothing, whatever else caps it.
-    // An unreadable file proves nothing for its calls, and a call of a name that a file could not read is not proven where it is written (see `markUnreadable`).
-    const unread = file.unreadable === true || this.index.isUnread(site.name);
-    const damaged = site.damaged === true;
-    const resolution: Resolution = distinct || damaged || unread ? "heuristic" : target.base;
-    const ambiguityReason = damaged
-      ? DAMAGED_REASON
-      : unread
-        ? UNREADABLE_REASON
-        : distinct
-        ? "more than one declaration matches the name and argument count"
-        : target.ambiguityReason;
-    return ordered.map((entry) => ({
-      caller,
-      targets: [entry],
-      fact: edgeFact("CALLS", from, this.index.refOf(entry), resolution, position, target.detail, {
-        ...(ambiguityReason === undefined ? {} : { ambiguity: { candidates, reason: ambiguityReason } }),
-      }),
-    }));
   }
 
   private remember(key: string, compute: () => Selection): Selection {
@@ -207,7 +160,7 @@ export class CallResolver {
     if (this.index.settings.language !== "kotlin" || target.kind !== "inset" || target.base !== "verified") return target;
     const kind = site.receiver.kind;
     if (kind !== "none" && kind !== "self" && kind !== "super" && kind !== "type") return target;
-    if (this.shapeMismatch(site, target.found.first)) return boundByDoubt("callShape", target);
+    if (callShapeMismatch(site, target.found.first)) return boundByDoubt("callShape", target);
     // After the members of the receiver the next candidate is a local extension function (spec, Overload resolution, Call with an explicit receiver).
     if (kind !== "none" && site.localExtension === true) return boundByDoubt("localExtension", target);
     if (kind === "type" && this.values.mayBeValue(caller, site, site.receiver.typeName)) return boundByDoubt("valueReceiver", target);
@@ -267,7 +220,16 @@ export class CallResolver {
     const detail = includeSelf ? "member of the enclosing type or of its supertypes" : "member of a supertype";
     const inset: Inset = { kind: "inset", found: lookup.found, base: "verified", detail, ...this.ownPath(owner) };
     const target = boundByDoubt(doubtOf(lookup), this.caps.ownScope(caller, site, inset), candidateNames(lookup.found, [lookup.visible]));
-    return this.refused(caller, site, lookup.found, undefined, target);
+    const dispatched = includeSelf ? this.applyVirtual(owner, site, target) : target;
+    return this.refused(caller, site, lookup.found, undefined, dispatched);
+  }
+
+  /** Downgrades a verified target to `heuristic` when a strict subtype in the request overrides it (virtual dispatch / PHP LSB). */
+  private applyVirtual(receiverType: SymbolEntry, site: CallSite, target: Target): Target {
+    if (target.kind !== "inset" || target.base !== "verified") return target;
+    const overrides = this.virtualDispatch.overridesOf(receiverType, target.found.first, site);
+    if (overrides.length === 0) return target;
+    return boundByDoubt("virtualDispatch", target, candidateNames(target.found, [selectFirst(overrides)]));
   }
 
   /** PHP: the call starts at the class of the code, so every conditional type on its way to the declaration caps it (see `ScopeCaps.conditional`). */
@@ -308,22 +270,6 @@ export class CallResolver {
     return { ...target, base: "heuristic", ambiguityReason: INCOMPLETE_REASON };
   }
 
-  /**
-   * What a call written on the name of a type reaches: only what the type gives to its own name. Java: its static methods (JLS 15.12.3; a class does not
-   * inherit the static methods of its interfaces, 8.4.8). Kotlin: a classifier that is not an object gives its name the members of its companion object and
-   * its implicit statics (the values of an enum), never an instance member; an object or a companion object is the receiver itself (specification, Overload
-   * resolution: Call with an explicit type receiver; Declarations: Companion objects). PHP: the class itself (the rules of `judgeCall` decide a non-static method).
-   */
-  private typeReceiver(site: CallSite, type: SymbolEntry): { readonly owner: SymbolEntry; readonly staticOnly: boolean } | string {
-    const language = this.index.settings.language;
-    if (site.receiver.kind !== "type" || (language !== "java" && language !== "kotlin")) return { owner: type, staticOnly: false };
-    if (language === "java") return { owner: type, staticOnly: true };
-    if (type.symbol.singleton === true) return { owner: type, staticOnly: false };
-    if (this.index.hasImplicitMember(type, site.name, site.arity, true)) return IMPLICIT_NODE;
-    const companion = this.index.companionOf(type);
-    return companion === undefined ? STATIC_SCOPE_REASON : { owner: companion, staticOnly: false };
-  }
-
   private resolveOnType(caller: SymbolEntry, site: CallSite, typeName: string, base: Resolution, detail: string): Target {
     const type = this.index.resolveTypeName(caller, typeName, site.at);
     if (type.kind === "external") {
@@ -331,13 +277,13 @@ export class CallResolver {
         ? { kind: "external", name: `${type.name}.${site.name}`, resolution: "heuristic", detail: "the type is imported from outside the request" }
         : unresolved(site, "the type is neither declared in the request nor imported");
     }
-    const scope = this.typeReceiver(site, type.entry);
+    const scope = typeReceiverScope(this.index, site, type.entry);
     if (typeof scope === "string") return unresolved(site, scope);
     const receiver = scope.owner;
     const lookup = this.hierarchy.lookupMembers(receiver, site.name, site.arity, true, caller, scope.staticOnly);
     if (lookup.implicit === true && lookup.found.count === 0) return unresolved(site, IMPLICIT_NODE);
     // `E.valueOf(x)` names the static scope of the enum E together with its companion (spec, Declarations, Enum class declaration).
-    const enumStatic = site.receiver.kind === "type" && this.sharesEnumStatics(receiver, site);
+    const enumStatic = site.receiver.kind === "type" && sharesKotlinEnumStatics(this.index, receiver, site);
     if (lookup.found.count === 0) {
       return enumStatic ? unresolved(site, IMPLICIT_NODE) : (this.magicTarget(caller, site, receiver, true) ?? unresolved(site, NOT_FOUND));
     }
@@ -352,28 +298,6 @@ export class CallResolver {
     const chained = this.boundByCallerScope(site, boundByDoubt(enumStatic ? "implicitDeclaration" : doubtOf(lookup), target, candidateNames(lookup.found, [lookup.visible])));
     const named = type.byWildcard === true ? this.boundByAbsence(chained) : chained;
     return this.refused(caller, site, lookup.found, receiver, type.open === true ? boundByDoubt("typeName", named) : named);
-  }
-
-  /**
-   * Kotlin: true when every declaration selected is one that the call cannot bind: a named argument that none of its parameters has, or a number of
-   * explicit type arguments other than the type parameters it declares (spec, Overload resolution: the candidates are filtered by the named
-   * parameters and by the specified type arguments). The declaration that the call binds is then another one, which is not a graph node or not selected.
-   */
-  private shapeMismatch(site: CallSite, selected: readonly SymbolEntry[]): boolean {
-    if (site.named === undefined && site.typeArguments === undefined) return false;
-    return selected.every((entry) => {
-      const decl = entry.symbol;
-      const names = decl.parameterNames;
-      if (site.named !== undefined && (names === undefined || site.named.some((name) => !names.includes(name)))) return true;
-      return site.typeArguments !== undefined && (decl.typeParameters ?? decl.typeVariables?.length ?? 0) !== site.typeArguments;
-    });
-  }
-
-  /** Kotlin: true when `type` is the companion of an enum class that has an implicit static member of the call's name, which `Enum.name(...)` reaches next to the members of the companion. */
-  private sharesEnumStatics(type: SymbolEntry, site: CallSite): boolean {
-    if (this.index.settings.language !== "kotlin" || type.symbol.companion !== true || type.symbol.parent === undefined || !KOTLIN_STATIC_MEMBERS.has(site.name)) return false;
-    const owner = this.index.entryOf(type.file.path, type.symbol.parent);
-    return owner !== undefined && this.index.hasImplicitMember(owner, site.name, site.arity, true);
   }
 
   /** A call that PHP refuses at run time binds no declaration (see `judgeCall`): `unresolved`, or only `heuristic` where a supertype outside the request may settle it. */
@@ -484,7 +408,9 @@ export class CallResolver {
     // Where the class scope of the call is not the one of the declaration that holds it, the caller says nothing about access: the scope cap decides.
     const unscoped = site.memberScope === "anonymous" || site.memberScope === "closure" || site.memberScope === "trait";
     const constructors = this.hierarchy.findConstructors(type, site.arity, unscoped ? undefined : caller);
-    if (constructors.unreachable === true) return unresolved(site, CONSTRUCTOR_ACCESS_REASON);
+    if (constructors.unreachable === true) {
+      return kotlinCompanionInvoke(this.index, this.hierarchy, caller, site, type) ?? unresolved(site, CONSTRUCTOR_ACCESS_REASON);
+    }
     const inherited = this.index.settings.inheritedConstructors === true;
     const capped = (target: Target): Target => {
       const absent = byWildcard ? this.boundByAbsence(target) : target;
@@ -495,15 +421,15 @@ export class CallResolver {
       const target: Target = { kind: "inset", found, base: "verified", detail: "constructor of the named type", ...named };
       // A record that declares no canonical or compact constructor has the implicit one (JLS 8.10.4), which a call of its arity may reach instead of the declared ones.
       const implicit = recordMayUseImplicit(this.index.settings.language, type, site.arity, found);
-      // Kotlin: the companion object of the class may take the arguments through `invoke` where the constructor does not.
-      const invoke = this.index.settings.language === "kotlin" && site.receiver.kind !== "self" && site.receiver.kind !== "super" && site.arity > 0 && this.values.companionMayInvoke(caller, type, site.arity);
+      // Kotlin: the companion object of the class may take the arguments through `invoke` where the constructor does not (any arity, including 0).
+      const invoke = this.index.settings.language === "kotlin" && site.receiver.kind !== "self" && site.receiver.kind !== "super" && this.values.companionMayInvoke(caller, type, site.arity);
       return capped(boundByDoubt(implicit ? "implicitDeclaration" : invoke ? "invoke" : inherited || constructors.reach.open ? doubtOf(constructors.reach) : undefined, target, candidateNames(found, [constructors.reach.visible])));
     }
     const typeOnly = selectFirst([type]);
     // `parent::__construct()` is a call of the constructor of the class, and PHP throws when it has none (`ZEND_INIT_STATIC_METHOD_CALL`: `Cannot call constructor`).
     if (inherited && site.receiver.kind === "super" && !constructors.declared && site.memberScope === undefined && !this.hierarchy.hasOpenChain(type)) return unresolved(site, NO_CONSTRUCTOR_REASON);
     if (constructors.declared) {
-      return { kind: "inset", found: typeOnly, base: "heuristic", detail: "the named type declares constructors, none matches the argument count", ambiguityReason: MISMATCH_REASON, ...named };
+      return kotlinCompanionInvoke(this.index, this.hierarchy, caller, site, type) ?? { kind: "inset", found: typeOnly, base: "heuristic", detail: "the named type declares constructors, none matches the argument count", ambiguityReason: MISMATCH_REASON, ...named };
     }
     // A Kotlin class with no constructor has the implicit one without parameters: a call with arguments is no call of it (it may be a companion `invoke` or a function).
     if (this.index.settings.language === "kotlin" && site.receiver.kind !== "self" && site.receiver.kind !== "super" && site.arity > 0 && type.symbol.kind === "Class") {
@@ -542,7 +468,7 @@ export class CallResolver {
         found: lookup.found,
         base: "verified",
         detail:
-          receiver.kind === "type"
+          receiver.kind === "type" || receiver.kind === "static"
             ? at === 0
               ? "member of the enclosing type or of its supertypes"
               : "member of an outer type"
@@ -568,9 +494,10 @@ export class CallResolver {
     const binding = at === 0 ? undefined : this.shadows.nearerBinding(caller, site.name, site.arity, nearer.map((one) => one.type));
     const candidates = candidateNames(lookup.found, [lookup.visible, binding?.candidates ?? NO_SELECTION]);
     const proven = boundByDoubt(binding?.kind, boundByDoubt(doubt, scoped, candidates), candidates);
+    const dispatched = receiver.kind === "type" ? this.applyVirtual(receiver.type, site, proven) : proven;
     // A farther receiver wins only when no extension on a nearer one exists (Kotlin specification, Overload
     // resolution): in an incomplete request such an extension may be declared in a file that was not analyzed.
-    return at > 0 && this.index.settings.language === "kotlin" ? this.boundByAbsence(proven) : proven;
+    return at > 0 && this.index.settings.language === "kotlin" ? this.boundByAbsence(dispatched) : dispatched;
   }
 
   private resolveUnqualified(caller: SymbolEntry, site: CallSite): Target {
@@ -585,9 +512,10 @@ export class CallResolver {
     return this.shadows.propertyBinds(caller, site.name, receivers, at >= 0 ? at : receivers.length - 1) ? boundByDoubt("property", target) : target;
   }
 
-  /** What a receiver has under the name of the call: its accessible members, or, for a type whose instance is not available (Kotlin), its static scope. */
+  /** What a receiver has under the name of the call: its accessible members, or, for a type whose instance is not available, its static scope. */
   private lookupOn(receiver: Receiver, name: string, arity: number, caller: SymbolEntry): MemberLookup {
     if (receiver.kind !== "static") return this.hierarchy.lookupMembers(receiver.type, name, arity, true, caller);
+    if (this.index.settings.language === "java") return this.hierarchy.lookupMembers(receiver.type, name, arity, true, caller, true);
     return KOTLIN_STATIC_MEMBERS.has(name) && this.index.hasImplicitMember(receiver.type, name) ? IMPLICIT_MEMBERS : NO_MEMBERS;
   }
 

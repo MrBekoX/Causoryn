@@ -246,6 +246,12 @@ export function appendCappedUnique(
 ): void {
   for (const pattern of incoming) {
     if (target.length >= cap) break;
+    if (pattern.startsWith("!")) {
+      // A negation resets deduplication for subsequent positive re-assertions.
+      seen.clear();
+      target.push(pattern);
+      continue;
+    }
     if (!seen.has(pattern)) {
       seen.add(pattern);
       target.push(pattern);

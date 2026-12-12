@@ -1,3 +1,4 @@
+import type { GraphNode } from "@causoryn/domain";
 import { z } from "zod";
 
 import { buildEnvelope, type Envelope } from "../../envelope.js";
@@ -43,6 +44,34 @@ export const WorkspaceSummaryDataSchema = z.strictObject({
     unresolved: z.number().int().nonnegative(),
   }),
 });
+
+const ROUTE_ENDPOINT_PATTERNS: readonly RegExp[] = [
+  /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT|ALL|ANY|USE|WS|WSS|HUB|GRPC|RPC|EVENT|QUEUE|TOPIC|JOB|CRON|CLI|MATCH|\*)\s+\S+/u,
+  /^[A-Z][A-Z0-9_|,-]*\s+\/\S*/u,
+  /^\/\S*/u,
+];
+
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isRouteOrEndpointName(name: string): boolean {
+  return ROUTE_ENDPOINT_PATTERNS.some((pattern) => pattern.test(name));
+}
+
+function normalizeSummaryMetaEntrypoints(rawEntrypoints: readonly string[]): string[] {
+  return [...new Set(rawEntrypoints.filter(isRouteOrEndpointName))].sort(compareCodeUnits);
+}
+
+function selectSnapshotEntrypoints(nodes: readonly GraphNode[]): string[] {
+  const names = new Set<string>();
+  for (const node of nodes) {
+    if (node.kind === "Endpoint") {
+      names.add(node.qualifiedName);
+    }
+  }
+  return [...names].sort(compareCodeUnits);
+}
 
 export function workspaceSummary(
   deps: ServiceDeps,
@@ -91,7 +120,7 @@ export function workspaceSummary(
         fileCount: summaryMeta.fileCount,
         languages,
         frameworks: [...summaryMeta.frameworks],
-        entrypoints: [...summaryMeta.entrypoints],
+        entrypoints: normalizeSummaryMetaEntrypoints(summaryMeta.entrypoints),
         edgesByKind,
         resolutions: {
           verified: summaryMeta.resolutions.verified,
@@ -111,10 +140,7 @@ export function workspaceSummary(
       languageCounts.set(node.language, (languageCounts.get(node.language) ?? 0) + 1);
     }
   }
-  const entrypoints = snapshot.nodes
-    .filter((node) => node.kind === "Endpoint" || node.kind === "Handler")
-    .map((node) => node.qualifiedName)
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const entrypoints = selectSnapshotEntrypoints(snapshot.nodes);
   const languages = [...languageCounts.keys()]
     .sort(compareLanguageOrder)
     .map((language) => ({

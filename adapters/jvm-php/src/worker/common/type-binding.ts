@@ -36,7 +36,10 @@ export interface TypeBindingIndex extends NestedTypeIndex {
 const opaque = (name: string): TypeResolution => ({ kind: "external", name, established: false });
 
 /** A name that is bound but not followed: the scope names it (a type alias, a classifier that has no nested classifier of the rest) and the worker does not read what it stands for. */
-const unfollowed = (name: string): TypeResolution => ({ kind: "external", name, established: false, unfollowed: true });
+const unfollowed = (name: string, byWildcard?: true): TypeResolution =>
+  byWildcard === true
+    ? { kind: "external", name, established: false, unfollowed: true, byWildcard: true }
+    : { kind: "external", name, established: false, unfollowed: true };
 
 /** Binds the type name `written`, written inside the declaration `from` at the offset `at`. */
 export function bindTypeName(index: TypeBindingIndex, from: SymbolEntry, written: string, at?: number): TypeResolution {
@@ -101,12 +104,15 @@ function bindOutside(index: TypeBindingIndex, from: SymbolEntry, name: string, h
   if (index.declaresTypeAlias(namespace, head)) return unfollowed(index.join(namespace, name));
   // Every import on demand is asked twice (a type alias of the head, then the type): the scan pays two steps for each, and a spent budget leaves the name open.
   const wildcards = index.budget.charge(2 * scope.wildcards.length) ? scope.wildcards : [];
-  const aliasImport = wildcards.find((decl) => index.declaresTypeAlias(decl.target, head));
-  if (aliasImport !== undefined) return unfollowed(index.join(aliasImport.target, name));
+  const aliasImports = wildcards.filter((decl) => index.declaresTypeAlias(decl.target, head));
+  if (aliasImports.length > 0) {
+    const hit = unfollowed(index.join((aliasImports[0] as (typeof aliasImports)[number]).target, name), true);
+    return aliasImports.length > 1 ? { ...hit, open: true } : hit;
+  }
   for (const decl of wildcards) {
     const resolved = index.typeAt(`${decl.target}${separator}${name}`, from);
     if (resolved?.kind === "inset") return { ...resolved, byWildcard: true };
-    if (qualifiedKotlin && index.typeAt(`${decl.target}${separator}${head}`, from) !== undefined) return unfollowed(`${decl.target}${separator}${name}`);
+    if (qualifiedKotlin && index.typeAt(`${decl.target}${separator}${head}`, from) !== undefined) return unfollowed(`${decl.target}${separator}${name}`, true);
   }
   if (separator === ".") {
     const qualified = index.typeAt(name, from);

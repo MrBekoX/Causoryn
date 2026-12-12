@@ -93,9 +93,13 @@ export function diffResponses(
       suppressed.push(`${label} (response-media-type-comparison)`);
       continue;
     }
-    if (before.bodyType !== undefined && after.bodyType !== undefined && before.bodyType !== after.bodyType) {
+    if (before.bodyType !== undefined && after.bodyType !== undefined) {
       const comparison = compareTypes(base.sourceKind, before.bodyType, after.bodyType);
-      if (comparison.relation !== "equal") {
+      if (before.bodyType === after.bodyType) {
+        if (comparison.relation === "undecidable") {
+          suppressed.push(`${label} (response-body-type-changed)`);
+        }
+      } else if (comparison.relation !== "equal") {
         const classification = classifyTypeChange(comparison.relation, "response");
         findings.push({
           ruleId: "response-body-type-changed",

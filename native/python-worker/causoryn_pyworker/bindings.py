@@ -35,17 +35,11 @@ def _relevant(scope: Scope, bindings: List[Binding]) -> List[Binding]:
 def star_import_may_bind(analyzer: FileAnalyzer, star: ast.ImportFrom, name: str) -> bool:
     """True when `from m import *` may bind `name` (unknown modules always may)."""
     collector = analyzer.collector
-    from .imports import relative_base
-
     level = star.level or 0
-    base = ""
     if level > 0:
-        resolved = relative_base(analyzer.path, level)
-        if resolved is None:
-            return True
-        base = resolved
-    module = f"{base}.{star.module}" if base and star.module else (base or star.module or "")
-    path = collector.module_paths.get(module)
+        path, _, _ = collector.resolve_relative_import(analyzer.path, level, star.module, None)
+    else:
+        path = collector.resolve_module_path(star.module or "", analyzer.path) if star.module else None
     if path is None:
         return True
     exports = collector.file_exports.get(path)

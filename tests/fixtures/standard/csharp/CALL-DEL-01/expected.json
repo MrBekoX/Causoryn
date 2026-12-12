@@ -10,13 +10,14 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Del.Calc.Apply -> UnknownExternal:System.Func.Invoke"
       ]
     }
-  }
+  },
+  "notes": "Delegate invocation dispatches indirectly through the runtime target list (ECMA-334 §12.8.9.4); verified-only-when-proven policy requires heuristic rather than verified Invoke."
 }

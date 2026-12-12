@@ -82,22 +82,36 @@ function chainOf(node: TreeNodeLike): string[] | undefined {
 /** Most source characters of a `this` or `super` expression that are read (the label, the type argument of `super<T>` and the comments in it): a longer one is an untyped receiver. */
 const MAX_KEYWORD_SOURCE = 256;
 
-function rawReceiver(expression: TreeNodeLike | undefined): RawReceiver {
+/** True when `label` names `type` or one of its enclosing types. */
+function hasEnclosingType(type: TypeScope | undefined, label: string): boolean {
+  let current = type;
+  for (let hops = 0; current !== undefined && hops < MAX_TYPE_HOPS; hops += 1) {
+    if (current.name === label) return true;
+    current = current.outer;
+  }
+  return false;
+}
+
+function rawReceiver(expression: TreeNodeLike | undefined, currentType: TypeScope | undefined): RawReceiver {
   const unknown: RawReceiver = { kind: "ready", receiver: { kind: "unknown" } };
   if (expression === undefined) return unknown;
   switch (expression.type) {
     case "this_expression": {
       if (expression.endIndex - expression.startIndex > MAX_KEYWORD_SOURCE) return unknown;
-      // `this@Label` is the receiver of the labelled declaration (Kotlin specification, Expressions, This-expressions):
-      // an enclosing type, an extension function, or a lambda. Only the type is looked for, and what it finds is a typed receiver.
+      // `this@Label` is the receiver of an enclosing type, an extension function, or a labeled lambda;
+      // bind as a typed receiver only when `Label` matches an enclosing named type (never an unrelated class of the same name).
       const written = compactCode(expression.text, "kotlin");
       const label = /^this@(\w+)$/.exec(written)?.[1];
-      if (written.includes("@")) return label === undefined ? unknown : { kind: "ready", receiver: { kind: "typed", typeName: label } };
+      if (written.includes("@")) {
+        return label !== undefined && hasEnclosingType(currentType, label) ? { kind: "ready", receiver: { kind: "typed", typeName: label } } : unknown;
+      }
       return { kind: "ready", receiver: { kind: "self" } };
     }
     case "super_expression": {
       if (expression.endIndex - expression.startIndex > MAX_KEYWORD_SOURCE) return unknown;
       const written = compactCode(expression.text, "kotlin");
+      const qualified = /^super<([A-Za-z_][\w.]*)>$/.exec(written)?.[1];
+      if (qualified !== undefined) return { kind: "ready", receiver: { kind: "qualifiedSuper", typeName: qualified } };
       return written.includes("@") || written.includes("<") ? unknown : { kind: "ready", receiver: { kind: "super" } };
     }
     case "identifier":
@@ -206,6 +220,7 @@ export function handleCall(state: KotlinState, cursor: TreeCursorLike): void {
       args: shape.args,
       lambda: last === undefined ? undefined : lambdaOf(last),
       lambdaCount: shape.lambdas.length,
+      ...(shape.typeArguments === undefined ? {} : { typeArguments: shape.typeArguments }),
     };
     if (handleRouteCall(state, routeShape)) {
       state.consumed.add(innerKey);
@@ -218,7 +233,7 @@ export function handleCall(state: KotlinState, cursor: TreeCursorLike): void {
   const found = builderOf(state, shape);
   if (found !== undefined && recordBuilder(state, found.builder, found.lambda, node)) return;
   const last = shape.lambdas[shape.lambdas.length - 1];
-  if (handleRouteCall(state, { node, head: shape.head, args: shape.args, lambda: last === undefined ? undefined : lambdaOf(last), lambdaCount: shape.lambdas.length })) return;
+  if (handleRouteCall(state, { node, head: shape.head, args: shape.args, lambda: last === undefined ? undefined : lambdaOf(last), lambdaCount: shape.lambdas.length, ...(shape.typeArguments === undefined ? {} : { typeArguments: shape.typeArguments }) })) return;
   emitSite(state, shape, extraLambdas);
 }
 
@@ -381,7 +396,7 @@ function emitSite(state: KotlinState, shape: CallShape, extraLambdas: number): v
       return;
     }
   }
-  state.calls.push(pendingCall(state, { caller, form: "call", name, arity, text, ...span }, rawReceiver(parts[0]), node.startIndex));
+  state.calls.push(pendingCall(state, { caller, form: "call", name, arity, text, ...span }, rawReceiver(parts[0], state.currentType), node.startIndex));
 }
 
 /** `this(...)` and `super(...)` of a secondary constructor. */

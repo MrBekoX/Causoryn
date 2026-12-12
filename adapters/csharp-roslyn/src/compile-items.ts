@@ -46,29 +46,114 @@ export interface CompileResolution {
   readonly uncertainFiles: readonly string[];
 }
 
+/** Maximum character length of a single MSBuild glob spec evaluated statically (ReDoS/CPU guard). */
+export const MAX_GLOB_SPEC_CHARS = 4096;
+
 function normalizeSpec(spec: string): string {
   let text = spec.replace(/\\/g, "/");
   while (text.startsWith("./")) text = text.slice(2);
   return text;
 }
 
-/** An MSBuild glob (`*`, `?`, `**` as a whole segment) as a regular expression over `/`-separated relative paths. */
-function globRegExp(spec: string, ignoreCase: boolean): RegExp {
-  const segments = normalizeSpec(spec).split("/");
-  let source = "";
-  segments.forEach((segment, index) => {
-    const last = index === segments.length - 1;
+/** Collapses adjacent `*` wildcards within a single segment so `*` runs never multiply work. */
+function collapseStars(segment: string): string {
+  let out = "";
+  let prevStar = false;
+  for (let index = 0; index < segment.length; index += 1) {
+    const ch = segment[index]!;
+    if (ch === "*") {
+      if (!prevStar) out += ch;
+      prevStar = true;
+    } else {
+      out += ch;
+      prevStar = false;
+    }
+  }
+  return out;
+}
+
+/** Splits and simplifies a normalized MSBuild glob into segments, collapsing adjacent `**` segments. */
+function compileGlobSegments(spec: string, ignoreCase: boolean): readonly string[] {
+  const normalized = normalizeSpec(spec);
+  const raw = (ignoreCase ? normalized.toLowerCase() : normalized).split("/");
+  const segments: string[] = [];
+  for (const segment of raw) {
     if (segment === "**") {
-      source += last ? ".*" : "(?:[^/]+/)*";
-      return;
+      if (segments[segments.length - 1] !== "**") segments.push("**");
+    } else {
+      segments.push(collapseStars(segment));
     }
-    let part = "";
-    for (const char of segment) {
-      part += char === "*" ? "[^/]*" : char === "?" ? "[^/]" : char.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return segments;
+}
+
+/**
+ * Polynomial two-pointer wildcard match for one path segment (`*` = 0+ chars, `?` = 1 char).
+ * No backtracking RegExp engine: immune to ReDoS on repeated `*` patterns like `"a*".repeat(30) + "b.cs"`.
+ */
+function matchSegment(pattern: string, text: string): boolean {
+  let p = 0;
+  let t = 0;
+  let star = -1;
+  let matchAfterStar = 0;
+  while (t < text.length) {
+    if (p < pattern.length && (pattern[p] === "?" || pattern[p] === text[t])) {
+      p += 1;
+      t += 1;
+    } else if (p < pattern.length && pattern[p] === "*") {
+      star = p;
+      matchAfterStar = t;
+      p += 1;
+    } else if (star !== -1) {
+      p = star + 1;
+      matchAfterStar += 1;
+      t = matchAfterStar;
+    } else {
+      return false;
     }
-    source += last ? part : `${part}/`;
-  });
-  return new RegExp(`^${source}$`, ignoreCase ? "i" : "");
+  }
+  while (p < pattern.length && pattern[p] === "*") p += 1;
+  return p === pattern.length;
+}
+
+/**
+ * Polynomial DP matcher for `/`-separated MSBuild glob segments (`*`, `?`, `**`).
+ * Semantics match MSBuild globs: a trailing `**` matches 1+ remaining segments (requiring the preceding `/`),
+ * while a non-trailing `**` matches 0+ non-empty segments.
+ */
+function matchGlobSegments(patternSegments: readonly string[], pathSegments: readonly string[]): boolean {
+  const pathLen = pathSegments.length;
+  let reachable = new Uint8Array(pathLen + 1);
+  reachable[0] = 1;
+  for (let p = 0; p < patternSegments.length; p += 1) {
+    const segment = patternSegments[p]!;
+    const isLast = p === patternSegments.length - 1;
+    if (segment === "**") {
+      if (isLast) {
+        for (let t = 0; t < pathLen; t += 1) {
+          if (reachable[t] === 1) return true;
+        }
+        return false;
+      }
+      for (let t = 0; t < pathLen; t += 1) {
+        if (reachable[t] === 1 && pathSegments[t]!.length > 0) {
+          reachable[t + 1] = 1;
+        }
+      }
+      continue;
+    }
+    const next = new Uint8Array(pathLen + 1);
+    let any = false;
+    for (let t = 0; t < pathLen; t += 1) {
+      if (reachable[t] === 1 && matchSegment(segment, pathSegments[t]!)) {
+        next[t + 1] = 1;
+        any = true;
+      }
+    }
+    if (!any) return false;
+    reachable = next;
+  }
+  return reachable[pathLen] === 1;
 }
 
 interface Matcher {
@@ -78,11 +163,17 @@ interface Matcher {
 }
 
 function matcherFor(specs: readonly string[]): Matcher {
-  const exact = specs.map((spec) => globRegExp(spec, false));
-  const loose = specs.map((spec) => globRegExp(spec, true));
+  const exact = specs.map((spec) => compileGlobSegments(spec, false));
+  const loose = specs.map((spec) => compileGlobSegments(spec, true));
   return {
-    matches: (path) => exact.some((pattern) => pattern.test(path)),
-    matchesIgnoringCase: (path) => loose.some((pattern) => pattern.test(path)),
+    matches: (path) => {
+      const pathSegments = path.split("/");
+      return exact.some((pattern) => matchGlobSegments(pattern, pathSegments));
+    },
+    matchesIgnoringCase: (path) => {
+      const pathSegments = path.toLowerCase().split("/");
+      return loose.some((pattern) => matchGlobSegments(pattern, pathSegments));
+    },
   };
 }
 
@@ -125,6 +216,15 @@ export function resolveCompileItems(
     for (const operation of operations) {
       const specs = operation.specs.filter((spec) => !isOutside(spec));
       if (specs.length === 0) continue;
+      if (
+        specs.some((spec) => spec.length > MAX_GLOB_SPEC_CHARS) ||
+        operation.excludes.some((spec) => spec.length > MAX_GLOB_SPEC_CHARS)
+      ) {
+        problems.push(
+          `a Compile ${operation.kind} pattern exceeds the ${String(MAX_GLOB_SPEC_CHARS)}-character glob limit and was not evaluated`,
+        );
+        continue;
+      }
       const include = matcherFor(specs);
       const exclude = matcherFor(operation.excludes);
       for (const relative of relativeOf.keys()) {
@@ -141,8 +241,17 @@ export function resolveCompileItems(
   apply(propsOperations);
   const defaultsOn = !isFalse(properties, "enabledefaultitems") && !isFalse(properties, "enabledefaultcompileitems");
   if (defaultsOn) {
-    const custom = (properties.get("defaultitemexcludes") ?? "").split(";").map((part) => part.trim()).filter((part) => part.length > 0);
-    const excluded = matcherFor([...SDK_DEFAULT_EXCLUDES, ...custom.filter((part) => !isOutside(part))]);
+    const custom = (properties.get("defaultitemexcludes") ?? "")
+      .split(";")
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0 && !isOutside(part));
+    if (custom.some((part) => part.length > MAX_GLOB_SPEC_CHARS)) {
+      problems.push(`a DefaultItemExcludes pattern exceeds the ${String(MAX_GLOB_SPEC_CHARS)}-character glob limit and was not evaluated`);
+    }
+    const excluded = matcherFor([
+      ...SDK_DEFAULT_EXCLUDES,
+      ...custom.filter((part) => part.length <= MAX_GLOB_SPEC_CHARS),
+    ]);
     for (const relative of relativeOf.keys()) {
       if (relative.endsWith(".cs") && !excluded.matches(relative)) included.add(relative);
     }
@@ -155,6 +264,10 @@ export function resolveCompileItems(
   for (const remove of uncertainRemoves) {
     const specs = remove.specs.filter((spec) => !isOutside(spec));
     if (specs.length === 0) continue;
+    if (specs.some((spec) => spec.length > MAX_GLOB_SPEC_CHARS)) {
+      problems.push(`a conditional Compile Remove pattern exceeds the ${String(MAX_GLOB_SPEC_CHARS)}-character glob limit`);
+      continue;
+    }
     const matcher = matcherFor(specs);
     const hits = [...included].filter((relative) => matcher.matchesIgnoringCase(relative));
     if (hits.length === 0) continue;

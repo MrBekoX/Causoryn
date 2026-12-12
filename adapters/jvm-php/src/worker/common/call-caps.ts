@@ -18,7 +18,7 @@ import { FieldDoubts } from "./field-doubts.js";
 import { entryKey, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 
 /** Why a target that the search found is not proven: a `Doubt` of the lookup, or something that may bind the call first and is not a graph node. */
-export type Bound = Doubt | "unseen" | "extension" | "implicit" | "local" | "localExtension" | "valueReceiver" | "callShape" | "anonymousType" | "invoke" | "conditional" | "property" | "receiver" | "internal" | "sourceSet" | "typeName" | "classifier" | "thisObject" | "fieldReceiver";
+export type Bound = Doubt | "unseen" | "extension" | "implicit" | "local" | "localExtension" | "valueReceiver" | "callShape" | "anonymousType" | "invoke" | "conditional" | "property" | "receiver" | "internal" | "sourceSet" | "typeName" | "classifier" | "thisObject" | "fieldReceiver" | "virtualDispatch";
 
 /** The outcome of resolving one call site. */
 export type Target =
@@ -69,7 +69,7 @@ export function boundByScope(site: CallSite, target: Inset, scope: CallSite["mem
 export function boundByDoubt(doubt: Bound | undefined, target: Target, candidates?: readonly string[]): Target {
   if (doubt === undefined || target.kind !== "inset" || target.base !== "verified") return target;
   const reason = DOUBT_REASONS[doubt];
-  return { ...target, base: "heuristic", ambiguityReason: reason, ...((doubt === "several" || doubt === "extension") && candidates !== undefined ? { candidates } : {}) };
+  return { ...target, base: "heuristic", ambiguityReason: reason, ...((doubt === "several" || doubt === "extension" || doubt === "virtualDispatch") && candidates !== undefined ? { candidates } : {}) };
 }
 
 /** Most answers of `pathIsConditional` that are kept; the memo is dropped when it is full, which only costs the walks again. */

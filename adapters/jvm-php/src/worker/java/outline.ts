@@ -145,7 +145,7 @@ export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: Walk
   // A walk cut by a budget leaves scopes open; closing them keeps the counted bodies.
   for (let depth = state.leaveAt.length - 1; depth >= 0; depth -= 1) leaveNode(state, depth);
 
-  const tests = buildTests(state.members, state.imports, state.counter);
+  const { tests, unfit } = buildTests(state.members, state.imports, state.counter);
   const { routes, warnings: routeWarnings } = buildRoutes(state.members, state.imports);
   const warnings = [
     ...(damaged ? ["the file has syntax errors; declarations and calls in the damaged region may be missing"] : []),
@@ -162,7 +162,8 @@ export function outlineJava(root: TreeCursorLike, file: SourceFile, limits: Walk
     symbols: state.symbols.map(({ symbol: declared, bodyKey }) => {
       const elements = state.elements.get(declared.qualifiedName);
       const capped = state.cappedOwners.has(declared.qualifiedName) ? { ...declared, membersCut: true as const } : declared;
-      const symbol = elements === undefined ? capped : { ...capped, annotationElements: elements, ...(state.cutElements.has(declared.qualifiedName) ? { annotationElementsCut: true as const } : {}) };
+      const marked = unfit.has(declared.qualifiedName) ? { ...capped, junit4Rejects: true as const } : capped;
+      const symbol = elements === undefined ? marked : { ...marked, annotationElements: elements, ...(state.cutElements.has(declared.qualifiedName) ? { annotationElementsCut: true as const } : {}) };
       const cyclomatic = bodyKey === undefined ? undefined : state.counter.valueOf(bodyKey);
       return cyclomatic === undefined ? symbol : { ...symbol, cyclomatic };
     }),
@@ -192,7 +193,7 @@ export const JAVA_UNSUPPORTED_CONSTRUCTS: readonly string[] = [
   "spring-functional-endpoints (RouterFunction)",
   "composed-route-annotations-declared-outside-the-request (meta-annotations)",
   "jaxrs-sub-resource-locators",
-  "route-paths-with-regular-expression-segments",
+  "route-paths-with-escaped-regular-expression-segments",
   "jaxrs-custom-http-method-annotations (@HttpMethod)",
   "spring-composed-annotations-overriding-a-meta-attribute-by-name (Spring 6.2 and Spring 7 differ)",
   "testng-ignore-on-a-package-and-enabled-given-by-a-constant",

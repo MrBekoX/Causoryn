@@ -33,13 +33,19 @@ import {
   type IndexDiagnostic,
   type PreparedRun,
 } from "./index-service-types.js";
-import { csharpBuildInputs, type BuildInputFile } from "./build-inputs.js";
+import {
+  csharpBuildInputs,
+  goBuildInputs,
+  pythonBuildInputs,
+  type BuildInputFile,
+} from "./build-inputs.js";
 import type { InventoryEntry } from "./inventory.js";
 
 export interface AdapterDispatchContext {
   readonly workspaceId: string;
   readonly adapters: IndexingAdaptersPort;
   readonly csharpSettings: RoslynAdapterSettings;
+  readonly hasExplicitCsharpTimeout?: boolean;
   readonly pythonSettings: PythonIndexSettings;
   readonly goSettings: GoIndexSettings;
   readonly rustSettings: RustIndexSettings;
@@ -116,7 +122,9 @@ export function runCSharpAdapter(
     ...(ctx.buildInputs === undefined ? {} : { buildInputs: csharpBuildInputs(ctx.buildInputs) }),
     options: {
       dotnetCommand: ctx.csharpSettings.dotnetCommand,
-      requestTimeoutMs: ctx.csharpSettings.requestTimeoutMs,
+      ...(ctx.hasExplicitCsharpTimeout === false
+        ? {}
+        : { requestTimeoutMs: ctx.csharpSettings.requestTimeoutMs }),
       workerDllPath: ctx.csharpSettings.workerDllPath,
     },
   });
@@ -134,6 +142,7 @@ export function runPythonAdapter(
       path: entry.relativePath,
       content: entry.content,
     })),
+    ...(ctx.buildInputs === undefined ? {} : { buildInputs: pythonBuildInputs(ctx.buildInputs) }),
     options: {
       pythonCommand: ctx.pythonSettings.pythonCommand,
       requestTimeoutMs: ctx.pythonSettings.requestTimeoutMs,
@@ -164,6 +173,7 @@ export function runGoAdapter(
           })),
         }
       : {}),
+    ...(ctx.buildInputs === undefined ? {} : { buildInputs: goBuildInputs(ctx.buildInputs) }),
     options: {
       goBinaryPath: ctx.goSettings.goBinaryPath,
       ...(ctx.goSettings.goWorkerBinaryPath.length > 0

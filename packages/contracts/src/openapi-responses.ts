@@ -1,7 +1,13 @@
 import { isPlainObject } from "./parse-safety.js";
 import { compareStrings } from "./order.js";
 import { textUnits, type ProjectionBudget } from "./projection-budget.js";
-import type { RefCache, SchemaShapeCache } from "./schema-shape.js";
+import {
+  hasComposition,
+  normalizeJsonSchemaType,
+  propertyTreeEmitUnits,
+  type RefCache,
+  type SchemaShapeCache,
+} from "./schema-shape.js";
 import type { ContractResponseShape } from "./types.js";
 
 /**
@@ -43,7 +49,6 @@ export interface SelectedContent {
 }
 
 const JSON_MEDIA_TYPE = "application/json";
-const COMPOSITION_KEYWORDS = ["allOf", "oneOf", "anyOf"] as const;
 const COMPONENT_RESPONSE_PREFIX = "#/components/responses/";
 
 function schemaOf(entry: unknown): Record<string, unknown> | undefined {
@@ -90,14 +95,10 @@ export function compareStatusCodes(a: string, b: string): number {
   return compareStrings(a, b);
 }
 
-function bodyTypeOf(schema: Record<string, unknown>): string | undefined {
-  const type = schema["type"];
-  if (typeof type === "string" && type.length > 0) return type;
+function bodyTypeOf(schema: Record<string, unknown>, budget: ProjectionBudget): string | undefined {
+  const normalized = normalizeJsonSchemaType(schema["type"], budget);
+  if (normalized !== undefined) return normalized;
   return isPlainObject(schema["properties"]) ? "object" : undefined;
-}
-
-function hasComposition(schema: Record<string, unknown>): boolean {
-  return COMPOSITION_KEYWORDS.some((keyword) => Object.hasOwn(schema, keyword));
 }
 
 /**
@@ -157,7 +158,7 @@ export function responseShapes(
     if (content === undefined) continue;
     const schema = content.schema;
 
-    let bodyType = bodyTypeOf(schema);
+    let bodyType = bodyTypeOf(schema, budget);
     let element: Record<string, unknown> = schema;
     if (bodyType === "array" && isPlainObject(schema["items"])) {
       element = schema["items"] as Record<string, unknown>;
@@ -181,7 +182,7 @@ export function responseShapes(
 
     const shape = resolved ? shapes.shapeOf(source) : undefined;
     if (isArray) bodyType = "array";
-    else if (typeof ref === "string") bodyType = unreadableRef ? "unknown" : bodyTypeOf(source);
+    else if (typeof ref === "string") bodyType = unreadableRef ? "unknown" : bodyTypeOf(source, budget);
 
     const entry: ContractResponseShape = {
       status,
@@ -192,9 +193,9 @@ export function responseShapes(
       properties: shape === undefined ? [] : [...shape.properties],
     };
     // Emitted representation (charged per candidate even when the shape is shared):
-    // the response entry, one unit per property and the text of names and types.
-    let emitUnits = 1 + entry.properties.length + textUnits(status, content.mediaType, schemaId, bodyType);
-    for (const property of entry.properties) emitUnits += textUnits(property.name, property.type);
+    // the response entry, one unit per property (including nested) and text by length.
+    const emitUnits =
+      1 + textUnits(status, content.mediaType, schemaId, bodyType) + propertyTreeEmitUnits(entry.properties);
     budget.charge(emitUnits);
     result.push(entry);
   }

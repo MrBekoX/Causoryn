@@ -4,8 +4,9 @@ import {
   type ContractCompatibilityClassification,
   type ContractCompatibilityFinding,
 } from "./compat-types.js";
-import { compareStrings, sortUnique } from "./order.js";
-import { classifyTypeChange, compareTypes, type TypeDirection } from "./type-compat.js";
+import { appendAll, compareStrings, sortUnique } from "./order.js";
+import { MAX_NESTED_SCHEMA_DEPTH, MAX_NESTED_SCHEMA_NODES } from "./spec-limits.js";
+import { classifyTypeChange, compareTypes, jsonTypeMayBeObject, type TypeDirection } from "./type-compat.js";
 import type { ContractEvidenceSpan, ContractProperty, ContractSourceKind } from "./types.js";
 
 /**
@@ -171,6 +172,24 @@ function pushRule(
   });
 }
 
+function isJsonSchemaKind(sourceKind: ContractSourceKind): boolean {
+  return sourceKind === "openapi" || sourceKind === "asyncapi" || sourceKind === "json-schema";
+}
+
+function canHaveObjectProperties(property: ContractProperty): boolean {
+  return (
+    property.properties !== undefined ||
+    property.nestedPartial === true ||
+    jsonTypeMayBeObject(property.type)
+  );
+}
+
+interface NestedDiffState {
+  remainingNestedNodes: number;
+  readonly visitingBase: Set<readonly ContractProperty[]>;
+  readonly visitingTarget: Set<readonly ContractProperty[]>;
+}
+
 function typeFinding(
   before: ContractProperty,
   after: ContractProperty,
@@ -178,7 +197,6 @@ function typeFinding(
   profile: PropertyRuleProfile,
   ctx: PropertyDiffContext,
 ): ContractCompatibilityFinding | undefined {
-  if (before.type === after.type) return undefined;
   const comparison = compareTypes(ctx.sourceKind, before.type, after.type);
   if (comparison.relation === "equal") return undefined;
   const classification = classifyTypeChange(comparison.relation, profile.direction);
@@ -196,12 +214,13 @@ function typeFinding(
   };
 }
 
-/** Diffs two property lists under one profile; pure and order-independent. */
-export function diffProperties(
+function diffPropertiesBounded(
   base: readonly ContractProperty[],
   target: readonly ContractProperty[],
   profile: PropertyRuleProfile,
   ctx: PropertyDiffContext,
+  depth: number,
+  state: NestedDiffState,
 ): PropertyDiffResult {
   const findings: ContractCompatibilityFinding[] = [];
   const suppressed: string[] = [];
@@ -229,8 +248,66 @@ export function diffProperties(
     if (before !== undefined && after !== undefined) {
       if (before.required && !after.required) gated(profile.relaxed, ctx.bothFull);
       if (!before.required && after.required) gated(profile.tightened, ctx.baseFull);
-      const changed = typeFinding(before, after, label, profile, ctx);
-      if (changed !== undefined) findings.push(changed);
+      if (before.type === after.type) {
+        if (isJsonSchemaKind(ctx.sourceKind)) {
+          const comparison = compareTypes(ctx.sourceKind, before.type, after.type);
+          if (comparison.relation === "undecidable") {
+            suppressed.push(`${label} (${profile.typeRuleId})`);
+          }
+        }
+      } else {
+        const changed = typeFinding(before, after, label, profile, ctx);
+        if (changed !== undefined) findings.push(changed);
+      }
+
+      const hasNested =
+        before.properties !== undefined ||
+        after.properties !== undefined ||
+        before.nestedPartial === true ||
+        after.nestedPartial === true;
+      if (hasNested && canHaveObjectProperties(before) && canHaveObjectProperties(after)) {
+        const nestedBaseFull = ctx.baseFull && before.nestedPartial !== true;
+        const nestedBothFull = ctx.bothFull && before.nestedPartial !== true && after.nestedPartial !== true;
+        const alreadyPartial = before.nestedPartial === true || after.nestedPartial === true;
+        if (alreadyPartial) {
+          suppressed.push(`${label} (nested-object-comparison)`);
+        }
+        const baseChildren = before.properties ?? [];
+        const targetChildren = after.properties ?? [];
+        if (baseChildren.length > 0 || targetChildren.length > 0) {
+          const childCost = Math.max(baseChildren.length, targetChildren.length);
+          const capOrCycle =
+            depth >= MAX_NESTED_SCHEMA_DEPTH ||
+            state.visitingBase.has(baseChildren) ||
+            state.visitingTarget.has(targetChildren) ||
+            childCost > state.remainingNestedNodes;
+          if (capOrCycle) {
+            if (!alreadyPartial) suppressed.push(`${label} (nested-object-comparison)`);
+            if (childCost > state.remainingNestedNodes) state.remainingNestedNodes = 0;
+          } else {
+            state.remainingNestedNodes -= childCost;
+            state.visitingBase.add(baseChildren);
+            state.visitingTarget.add(targetChildren);
+            const nested = diffPropertiesBounded(
+              baseChildren,
+              targetChildren,
+              profile,
+              {
+                ...ctx,
+                baseFull: nestedBaseFull,
+                bothFull: nestedBothFull,
+                qualify: (childName) => `${label}.${childName}`,
+              },
+              depth + 1,
+              state,
+            );
+            state.visitingBase.delete(baseChildren);
+            state.visitingTarget.delete(targetChildren);
+            appendAll(findings, nested.findings);
+            appendAll(suppressed, nested.suppressed);
+          }
+        }
+      }
       continue;
     }
     if (before !== undefined) {
@@ -242,4 +319,19 @@ export function diffProperties(
     }
   }
   return { findings, suppressed };
+}
+
+/** Diffs two property lists (including bounded nested objects) under one profile; pure and order-independent. */
+export function diffProperties(
+  base: readonly ContractProperty[],
+  target: readonly ContractProperty[],
+  profile: PropertyRuleProfile,
+  ctx: PropertyDiffContext,
+): PropertyDiffResult {
+  const state: NestedDiffState = {
+    remainingNestedNodes: MAX_NESTED_SCHEMA_NODES,
+    visitingBase: new Set<readonly ContractProperty[]>([base]),
+    visitingTarget: new Set<readonly ContractProperty[]>([target]),
+  };
+  return diffPropertiesBounded(base, target, profile, ctx, 0, state);
 }

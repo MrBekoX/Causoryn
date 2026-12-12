@@ -210,7 +210,10 @@ export function collectNestedGitignorePatterns(
             MAX_DISCOVERED_IGNORE_PATTERNS,
           );
           for (const p of scopedPatterns) {
-            if (!pruneSeen.has(p)) {
+            if (p.startsWith("!")) {
+              pruneSeen.clear();
+              prunePatterns.push(compileIgnorePattern(p));
+            } else if (!pruneSeen.has(p)) {
               pruneSeen.add(p);
               prunePatterns.push(compileIgnorePattern(p));
             }

@@ -39,7 +39,12 @@ import {
   DEFAULT_DOTNET_COMMAND,
   DEFAULT_REQUEST_TIMEOUT_MS,
   DEFAULT_RESPONSE_MAX_CHARS,
+  MAX_ADAPTIVE_REQUEST_TIMEOUT_MS,
+  MAX_ENV_REQUEST_TIMEOUT_MS,
   MAX_NUGET_REFERENCE_DIRS,
+  MIN_ENV_REQUEST_TIMEOUT_MS,
+  REQUEST_TIMEOUT_PER_FILE_MS,
+  REQUEST_TIMEOUT_PER_PROJECT_MS,
   WORKER_DLL_RELATIVE_PATH,
   WORKER_UNAVAILABLE_CAPABILITIES,
   type AnalyzeCSharpWorkspaceInput,
@@ -92,12 +97,59 @@ function defaultWorkerDllPath(): string
   return join(assetRoot, WORKER_DLL_RELATIVE_PATH);
 }
 
-function resolveOptions(partial?: Partial<RoslynAdapterOptions>): RoslynAdapterOptions
+/**
+ * Resolves the Roslyn request timeout (ms):
+ * 1) Explicit `options.requestTimeoutMs` always wins verbatim (callers/tests keep full control).
+ * 2) `CAUSORYN_ROSLYN_TIMEOUT_MS` env var (validated positive integer, clamped to [5s, 600s]).
+ * 3) Adaptive scaling from file & project counts: floor 30s + 150ms/file + 5s/project, capped at 180s.
+ */
+export function resolveRequestTimeoutMs(
+  fileCount: number,
+  projectCount: number,
+  explicitTimeoutMs?: number,
+  envValue: string | undefined = process.env["CAUSORYN_ROSLYN_TIMEOUT_MS"],
+): number
+{
+  if (explicitTimeoutMs !== undefined)
+  {
+    return explicitTimeoutMs;
+  }
+
+  if (envValue !== undefined)
+  {
+    const trimmed = envValue.trim();
+    if (/^\d+$/.test(trimmed))
+    {
+      const parsed = Number.parseInt(trimmed, 10);
+      if (Number.isSafeInteger(parsed) && parsed > 0)
+      {
+        return Math.min(
+          MAX_ENV_REQUEST_TIMEOUT_MS,
+          Math.max(MIN_ENV_REQUEST_TIMEOUT_MS, parsed),
+        );
+      }
+    }
+  }
+
+  const safeFiles = Number.isFinite(fileCount) && fileCount > 0 ? Math.floor(fileCount) : 0;
+  const safeProjects = Number.isFinite(projectCount) && projectCount > 0 ? Math.floor(projectCount) : 0;
+  const scaled =
+    DEFAULT_REQUEST_TIMEOUT_MS +
+    safeFiles * REQUEST_TIMEOUT_PER_FILE_MS +
+    safeProjects * REQUEST_TIMEOUT_PER_PROJECT_MS;
+  return Math.min(MAX_ADAPTIVE_REQUEST_TIMEOUT_MS, scaled);
+}
+
+function resolveOptions(
+  partial: Partial<RoslynAdapterOptions> | undefined,
+  fileCount: number,
+  projectCount: number,
+): RoslynAdapterOptions
 {
   return {
     workerDllPath: partial?.workerDllPath ?? defaultWorkerDllPath(),
     dotnetCommand: partial?.dotnetCommand ?? DEFAULT_DOTNET_COMMAND,
-    requestTimeoutMs: partial?.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS,
+    requestTimeoutMs: resolveRequestTimeoutMs(fileCount, projectCount, partial?.requestTimeoutMs),
     responseMaxChars: partial?.responseMaxChars ?? DEFAULT_RESPONSE_MAX_CHARS,
     ...(partial?.spawnProcess !== undefined ? { spawnProcess: partial.spawnProcess } : {}),
   };
@@ -270,7 +322,7 @@ export async function analyzeCSharpWorkspace(
         ? resolveCSharpProjects(input.rootDir, sourcePaths)
         : { projects: [], warnings: [] };
 
-  const options = resolveOptions(input.options);
+  const options = resolveOptions(input.options, entries.length, projectModel.projects.length);
   const request = {
     id: `analyze:${workspaceId}`,
     type: "analyze",

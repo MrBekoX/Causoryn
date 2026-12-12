@@ -240,12 +240,39 @@ describe("imports", () => {
   });
 
   it("links a wildcard import only to files whose declarations the file refers to", async () => {
-    const response = await analyzeShop("Declarations.kt", "Imports.kt");
-    const wildcard = response.edges.filter(
-      (edge) => edge.kind === "IMPORTS" && edge.from.qualifiedName.endsWith("Imports.kt") && edge.resolution === "heuristic" && edge.to.kind === "File",
+    const isolated = await session.analyze([
+      source("src/main/kotlin/PointDecl.kt", "package com.shop.decl\n\ndata class Point(val x: Int, val y: Int)\n"),
+      source("src/main/kotlin/UnusedDecl.kt", "package com.shop.decl\n\nclass Unused\n"),
+      source(
+        "src/main/kotlin/WildcardOnly.kt",
+        "package com.shop.app\n\nimport com.shop.decl.*\n\nclass User {\n    fun make(): Int {\n        val p = Point(1, 2)\n        return p.x\n    }\n}\n",
+      ),
+    ]);
+    const wildcard = isolated.edges.filter(
+      (edge) =>
+        edge.kind === "IMPORTS" &&
+        edge.from.qualifiedName.endsWith("WildcardOnly.kt") &&
+        edge.to.kind === "File",
     );
     expect(wildcard).toHaveLength(1);
+    expect(wildcard[0]?.resolution).toBe("heuristic");
+    expect(wildcard[0]?.to.qualifiedName).toBe("src/main/kotlin/PointDecl.kt");
     expect(wildcard[0]?.ambiguity?.candidates).toContain("Point");
+    expect(wildcard.some((edge) => edge.to.qualifiedName.endsWith("UnusedDecl.kt"))).toBe(false);
+
+    // Explicit and wildcard imports targeting the same file merge into one verified edge keeping both evidence records.
+    const response = await analyzeShop("Declarations.kt", "Imports.kt");
+    const merged = response.edges.filter(
+      (edge) =>
+        edge.kind === "IMPORTS" &&
+        edge.from.qualifiedName === "src/main/kotlin/Imports.kt" &&
+        edge.to.kind === "File" &&
+        edge.to.qualifiedName === "src/main/kotlin/Declarations.kt",
+    );
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.resolution).toBe("verified");
+    expect(merged[0]?.ambiguity).toBeUndefined();
+    expect(merged[0]?.evidence.length).toBeGreaterThanOrEqual(2);
   });
 
   it("points a missing member of an in-request package at an unresolved external with a warning", async () => {

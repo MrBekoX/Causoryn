@@ -342,8 +342,8 @@ public static partial class WorkerAnalyzer
      * as XML doc comments excluded). A node declared more than once in one file
      * (method overloads, two `partial` declarations of a type) gets the smallest
      * range that covers every declaration, so the result does not depend on
-     * visit order. Only declaration nodes reach this path (AddContains), so File,
-     * Endpoint and UnknownExternal nodes never carry a span.
+     * visit order. Declaration nodes (AddContains) and Endpoint nodes reach this
+     * path; File and UnknownExternal nodes never carry a span.
      */
     private static NodeRecord WithDeclarationSpan(NodeRecord record, SourceEntry entry, SyntaxNode declaration)
     {

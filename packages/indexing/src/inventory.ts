@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, statSync, type Dirent } from "node:fs";
 import path from "node:path";
 
 import { sha256Hex, utf8Encode } from "@causoryn/domain";
@@ -138,6 +138,66 @@ function assertCanonicalRootIsDirectory(canonicalRoot: string): void {
   }
 }
 
+/** Optional hooks for directory-walk diagnostics and deterministic unit testing. */
+export interface CollectInventoryOptions {
+  /** Receives sanitized warnings using workspace-relative POSIX paths only (never raw absolute machine paths). */
+  readonly onWarning?: (warning: string) => void;
+  /** Injectable directory listing function (defaults to `fs.readdirSync`). */
+  readonly readDirSync?: (absolutePath: string) => readonly Dirent[];
+}
+
+const SKIPPABLE_READDIR_CODES = new Set(["EPERM", "EACCES", "ENOENT"]);
+
+function sanitizeRelativeDirPath(nativeRelative: string): string {
+  if (nativeRelative === "") return ".";
+  const posix = toPosixRelative(nativeRelative);
+  let out = "";
+  for (let i = 0; i < posix.length; i += 1) {
+    const code = posix.charCodeAt(i);
+    const isCtrl = code < 0x20 || (code >= 0x7f && code <= 0x9f);
+    const isBidi =
+      code === 0x200e ||
+      code === 0x200f ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069);
+    if (!isCtrl && !isBidi) out += posix[i];
+    if (out.length > 256) break;
+  }
+  return out.length <= 256 ? out : `${out.slice(0, 253)}...`;
+}
+
+function readDirectoryEntries(
+  absolute: string,
+  nativeRelative: string,
+  options: CollectInventoryOptions | undefined,
+): readonly Dirent[] | undefined {
+  const reader =
+    options?.readDirSync ?? ((dir: string) => readdirSync(dir, { withFileTypes: true }));
+  try {
+    return [...reader(absolute)].sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    if (code !== undefined && SKIPPABLE_READDIR_CODES.has(code)) {
+      const rel = sanitizeRelativeDirPath(nativeRelative);
+      options?.onWarning?.(`inventory skipped unreadable directory '${rel}' (${code})`);
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+function isSafeRelativePosixPath(posixPath: string): boolean {
+  if (posixPath.length === 0 || posixPath.startsWith("/") || posixPath.includes("\\") || posixPath.includes("\0")) {
+    return false;
+  }
+  for (const segment of posixPath.split("/")) {
+    if (segment === "" || segment === "." || segment === "..") return false;
+  }
+  return true;
+}
+
 /**
  * Tek dosyayı fd'ye bağlı sınırlı okumayla envanter girdisine dönüştürür;
  * politika reddederse, dosya okunamaz/sınırı aşarsa veya açılan fd doğrulanan
@@ -149,10 +209,14 @@ function readAllowedFileEntry(
   childRelative: string,
   childPosix: string,
   tally: IgnoreWorkTally,
+  namesFromDirectoryListing = true,
 ): InventoryEntry | undefined {
   // 1) Açılıştan önce: checkFile kendi içinde checkPath (ignore + symlink) + uzantı + boyut uygular.
   const ignoreWork = tally.meter;
-  const preDecision = policy.checkFile(canonicalRoot, childPosix, undefined, { ignoreWork, namesFromDirectoryListing: true });
+  const checkOptions = namesFromDirectoryListing
+    ? { ignoreWork, namesFromDirectoryListing: true }
+    : { ignoreWork };
+  const preDecision = policy.checkFile(canonicalRoot, childPosix, undefined, checkOptions);
   tally.afterDecision(childPosix, deniedByIgnoreBudget(preDecision));
   if (!preDecision.allowed) {
     return undefined;
@@ -164,10 +228,7 @@ function readAllowedFileEntry(
   const read = readBoundedTextFileSync(path.join(canonicalRoot, childRelative), policy.config.maxFileBytes, {
     root: canonicalRoot,
     authorize: (opened) => {
-      const postDecision = policy.checkFile(canonicalRoot, childPosix, opened.bytes, {
-        ignoreWork,
-        namesFromDirectoryListing: true,
-      });
+      const postDecision = policy.checkFile(canonicalRoot, childPosix, opened.bytes, checkOptions);
       postDeniedByBudget = deniedByIgnoreBudget(postDecision);
       return postDecision.allowed && postDecision.relativePath === preDecision.relativePath;
     },
@@ -210,6 +271,7 @@ export function collectInventory(
   maxFiles: number,
   maxDepth = MAX_INVENTORY_DEPTH,
   maxIgnoreWork = MAX_INVENTORY_IGNORE_WORK,
+  options?: CollectInventoryOptions,
 ): InventoryEntry[] {
   assertCanonicalRootIsDirectory(canonicalRoot);
   const entries: InventoryEntry[] = [];
@@ -218,9 +280,8 @@ export function collectInventory(
   const walk = (nativeRelative: string, depth: number): void => {
     const absolute =
       nativeRelative === "" ? canonicalRoot : path.join(canonicalRoot, nativeRelative);
-    const dirents = readdirSync(absolute, { withFileTypes: true }).sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    );
+    const dirents = readDirectoryEntries(absolute, nativeRelative, options);
+    if (dirents === undefined) return;
     for (const dirent of dirents) {
       const childRelative =
         nativeRelative === "" ? dirent.name : `${nativeRelative}${path.sep}${dirent.name}`;
@@ -276,6 +337,7 @@ export async function collectInventoryAsync(
   yieldEvery = 64,
   maxDepth = MAX_INVENTORY_DEPTH,
   maxIgnoreWork = MAX_INVENTORY_IGNORE_WORK,
+  options?: CollectInventoryOptions,
 ): Promise<InventoryEntry[]> {
   assertCanonicalRootIsDirectory(canonicalRoot);
 
@@ -294,9 +356,8 @@ export async function collectInventoryAsync(
   const walk = async (nativeRelative: string, depth: number): Promise<void> => {
     const absolute =
       nativeRelative === "" ? canonicalRoot : path.join(canonicalRoot, nativeRelative);
-    const dirents = readdirSync(absolute, { withFileTypes: true }).sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    );
+    const dirents = readDirectoryEntries(absolute, nativeRelative, options);
+    if (dirents === undefined) return;
     for (const dirent of dirents) {
       await maybeYield();
       const childRelative =
@@ -333,6 +394,75 @@ export async function collectInventoryAsync(
   };
 
   await walk("", 0);
+  tally.finish();
+  entries.sort((a, b) =>
+    a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0,
+  );
+  return entries;
+}
+
+/**
+ * Reads an explicit set of workspace-relative POSIX paths (such as the committed
+ * `HEAD` file list in `causoryn check`) without walking the rest of the working
+ * tree. Preserves every security invariant of `collectInventoryAsync`: top-down
+ * ancestor directory policy checks, `maxDepth`, `maxFiles`, `maxIgnoreWork`,
+ * on-disk spelling / symlink rejection, and fd-bound TOCTOU-checked reads.
+ */
+export async function collectInventoryForPathsAsync(
+  policy: WorkspaceAccessPolicy,
+  canonicalRoot: string,
+  relativePaths: readonly string[],
+  maxFiles: number,
+  yieldEvery = 64,
+  maxDepth = MAX_INVENTORY_DEPTH,
+  maxIgnoreWork = MAX_INVENTORY_IGNORE_WORK,
+): Promise<InventoryEntry[]> {
+  assertCanonicalRootIsDirectory(canonicalRoot);
+
+  const stride = Math.max(1, Math.floor(Number.isFinite(yieldEvery) ? yieldEvery : 64));
+  const entries: InventoryEntry[] = [];
+  const tally = new IgnoreWorkTally(maxIgnoreWork);
+  const dirAllowed = new Map<string, boolean>();
+  const seen = new Set<string>();
+  let processed = 0;
+
+  const isAncestorChainAllowed = (segments: readonly string[]): boolean => {
+    let dirPosix = "";
+    for (let depth = 1; depth < segments.length; depth += 1) {
+      const seg = segments[depth - 1] as string;
+      dirPosix = dirPosix === "" ? seg : `${dirPosix}/${seg}`;
+      let allowed = dirAllowed.get(dirPosix);
+      if (allowed === undefined) {
+        const decision = policy.checkPath(canonicalRoot, dirPosix, { ignoreWork: tally.meter });
+        tally.afterDecision(dirPosix, deniedByIgnoreBudget(decision));
+        allowed = decision.allowed;
+        dirAllowed.set(dirPosix, allowed);
+      }
+      if (!allowed) return false;
+      assertWithinDepth(depth, maxDepth, dirPosix);
+    }
+    return true;
+  };
+
+  for (const rawPath of relativePaths) {
+    processed += 1;
+    if (processed % stride === 0) await yieldToEventLoop();
+    if (!isSafeRelativePosixPath(rawPath) || seen.has(rawPath)) continue;
+    seen.add(rawPath);
+    const segments = rawPath.split("/");
+    if (!isAncestorChainAllowed(segments)) continue;
+    const childRelative = segments.join(path.sep);
+    const entry = readAllowedFileEntry(policy, canonicalRoot, childRelative, rawPath, tally, false);
+    if (entry === undefined) continue;
+    entries.push(entry);
+    if (entries.length > maxFiles) {
+      throw new IndexingError(
+        "indexing/limit-exceeded",
+        `file count exceeded the index.maxFiles limit (${String(maxFiles)})`,
+      );
+    }
+  }
+
   tally.finish();
   entries.sort((a, b) =>
     a.relativePath < b.relativePath ? -1 : a.relativePath > b.relativePath ? 1 : 0,

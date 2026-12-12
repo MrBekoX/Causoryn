@@ -84,6 +84,7 @@ function computeIncrementalOptionsSignature(
     moduleScopes: moduleScopes.map((scope) => [
       scope.manifestRelativePath,
       scope.moduleType ?? null,
+      scope.imports ?? null,
     ]),
   };
   return sha256Hex(utf8Encode(JSON.stringify(signaturePayload)));

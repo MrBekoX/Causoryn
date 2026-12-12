@@ -15,7 +15,7 @@ import type {
 import type { WorkspaceAccessPolicy, WorkspacePolicyConfig } from "@causoryn/workspace";
 
 import type { BuildInputFile } from "./build-inputs.js";
-import type { InventoryEntry } from "./inventory.js";
+import type { CollectInventoryOptions, InventoryEntry } from "./inventory.js";
 import type { ModuleLayerLimits } from "./module-layer.js";
 
 /**
@@ -209,6 +209,8 @@ export interface IndexServiceOptions {
    * read the cancel request (security finding F33).
    */
   readonly isCancelled?: () => boolean;
+  /** Test seam for inventory directory listing (never enters configHash or fingerprint). */
+  readonly inventoryReadDirSync?: CollectInventoryOptions["readDirSync"];
 }
 
 /** Injected inventory (see `IndexServiceOptions.inventorySource`). */
@@ -473,6 +475,8 @@ export interface PreparedRun {
   readonly javaEntries: InventoryEntry[];
   readonly kotlinEntries: InventoryEntry[];
   readonly phpEntries: InventoryEntry[];
+  /** Sanitized warnings emitted during workspace inventory walking (e.g. skipped EPERM/EACCES dirs). */
+  readonly inventoryWarnings: readonly string[];
 }
 
 export interface ActiveBuildLeaseHandle {

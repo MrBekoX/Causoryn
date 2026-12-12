@@ -146,7 +146,13 @@ export function discovers(framework: string, simple: string, symbol: SymbolDecl,
 /** What an annotation name written in the scope of a declaration stands for. */
 export type AnnotationTarget =
   /** An annotation type that the request declares. */
-  | { readonly kind: "declared"; readonly entry: SymbolEntry }
+  | {
+      readonly kind: "declared";
+      readonly entry: SymbolEntry;
+      readonly byWildcard?: true;
+      readonly ambiguous?: true;
+      readonly open?: true;
+    }
   /** A type outside the request, with the qualified names it can have (one when an import or a qualified name proves it). */
   | { readonly kind: "external"; readonly names: readonly string[]; readonly proven: boolean };
 
@@ -156,7 +162,15 @@ export type AnnotationTarget =
  */
 export function resolveAnnotation(index: SymbolIndex, from: SymbolEntry, written: string, imports: readonly ImportDecl[]): AnnotationTarget {
   const bound = index.resolveTypeName(from, written);
-  if (bound.kind === "inset") return { kind: "declared", entry: bound.entry };
+  if (bound.kind === "inset") {
+    return {
+      kind: "declared",
+      entry: bound.entry,
+      ...(bound.byWildcard === true ? { byWildcard: true as const } : {}),
+      ...(bound.others.length > 0 ? { ambiguous: true as const } : {}),
+      ...(bound.open === true ? { open: true as const } : {}),
+    };
+  }
   const separator = index.settings.separator;
   if (bound.established || written.includes(separator)) return { kind: "external", names: [bound.name], proven: true };
   const names = imports.filter((decl) => decl.form === "wildcard").map((decl) => `${decl.target}${separator}${written}`);

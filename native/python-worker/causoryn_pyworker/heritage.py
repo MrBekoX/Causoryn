@@ -215,9 +215,16 @@ def _resolve_dotted(analyzer: FileAnalyzer, dotted: str, hops: int, seen: Set[st
         return BaseResolution("unresolved", dotted)
     for end in range(len(parts) - 1, 0, -1):
         module = ".".join(parts[:end])
-        module_path = collector.module_paths.get(module)
+        module_path = collector.resolve_module_path(module, analyzer.path)
         if module_path is None:
             continue
+        canon_dotted = ".".join([collector.canonical_module_of_path(module_path), *parts[end:]])
+        if canon_dotted in collector.class_table:
+            note = "the module's import bindings" if hops == 0 else "a package re-export"
+            reason = _defining_module_rebinds(collector.class_table[canon_dotted], canon_dotted)
+            if reason is not None:
+                return BaseResolution("rebound", canon_dotted, reason)
+            return BaseResolution("workspace", canon_dotted, note)
         # A workspace module that does not define the class itself: follow the
         # name through that module's own imports (package __init__ re-exports).
         origin = collector.file_origins.get(module_path, {}).get(parts[end])
@@ -229,7 +236,7 @@ def _resolve_dotted(analyzer: FileAnalyzer, dotted: str, hops: int, seen: Set[st
                 return BaseResolution("rebound", target.target, reason)
             return target
         return BaseResolution("unresolved", dotted)
-    if dotted in collector.module_set or parts[0] in collector.workspace_roots():
+    if dotted in collector.module_set or collector.is_workspace_root(parts[0], analyzer.path):
         # A module is not a class, and a workspace root that does not hold the
         # name is neither provably internal nor a foreign package.
         return BaseResolution("unresolved", dotted)

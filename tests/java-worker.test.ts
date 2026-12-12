@@ -159,7 +159,8 @@ describe("CALLS", () => {
     expect(calls).toEqual(
       [
         // same type, inherited, interface default, constructors
-        "com.shop.model.Entity.describe -> com.shop.model.Entity.kind verified",
+        // `Entity.kind()` and `Priced.cents()` are abstract/interface methods overridden by concrete subtypes in the shop fixture (JLS §15.12.4.4 virtual dispatch -> heuristic).
+        "com.shop.model.Entity.describe -> com.shop.model.Entity.kind heuristic",
         "com.shop.model.Money.plus -> com.shop.model.Money.Money verified",
         "com.shop.model.Money.plus -> com.shop.model.Priced.cents heuristic",
         "com.shop.model.Money.Money -> IllegalArgumentException unresolved",
@@ -169,13 +170,12 @@ describe("CALLS", () => {
         "com.shop.model.Order.cents -> com.shop.model.Priced.cents heuristic",
         "com.shop.model.Order.cents -> com.shop.model.Status.cents heuristic",
         "com.shop.model.Order.compareTo -> Long.compare unresolved",
-        "com.shop.model.Order.compareTo -> com.shop.model.Order.cents heuristic",
         "com.shop.model.Order.compareTo -> com.shop.model.Order.cents verified",
         // `Order` implements `Comparable`, outside the request: an inherited member is proven only below a closed supertype graph.
         "com.shop.model.Order.label -> com.shop.model.Entity.describe heuristic",
         "com.shop.model.Order.label -> status.name unresolved",
         "com.shop.model.Order.Line.cents -> com.shop.model.Priced.cents heuristic",
-        "com.shop.model.Priced.free -> com.shop.model.Priced.cents verified",
+        "com.shop.model.Priced.free -> com.shop.model.Priced.cents heuristic",
         "com.shop.model.Priced.free -> com.shop.model.Priced.isGift verified",
         // static import, typed receivers, wildcard-imported types
         "com.shop.service.OrderService.open -> com.shop.model.Order.Order verified",
@@ -208,6 +208,12 @@ describe("CALLS", () => {
     );
     // A constructor that delegates with this(...) is a call of the other overload.
     expect(edges(response, "CALLS", "com.shop.model.Order.Order", "com.shop.model.Order.Order")).toHaveLength(1);
+    // `compareTo` calls `cents()` (verified) and `other.cents()` (heuristic); both merge into one verified edge keeping both evidence spans.
+    const compareToCents = edges(response, "CALLS", "com.shop.model.Order.compareTo", "com.shop.model.Order.cents");
+    expect(compareToCents).toHaveLength(1);
+    expect(compareToCents[0]?.resolution).toBe("verified");
+    expect(compareToCents[0]?.ambiguity).toBeUndefined();
+    expect(compareToCents[0]?.evidence).toHaveLength(2);
   });
 
   it("resolves this, super, this(...), super(...), new and a typed field receiver", async () => {
@@ -618,7 +624,7 @@ describe("routes", () => {
 
   it("emits JAX-RS routes from @Path and the verb annotations", async () => {
     const response = await analyzeOne(
-      "package w;\nimport javax.ws.rs.*;\n@Path(\"items\")\nclass Items {\n  @GET void list() {}\n  @POST @Path(\"/{id}\") void add() {}\n  void helper() {}\n}\n",
+      "package w;\nimport javax.ws.rs.*;\n@Path(\"items\")\nclass Items {\n  @GET public void list() {}\n  @POST @Path(\"/{id}\") public void add() {}\n  void helper() {}\n}\n",
       "Items.java",
     );
     expectLines(edgeLines(response, "ROUTES_TO"), ["GET /items -> w.Items.list verified", "POST /items/{id} -> w.Items.add verified"]);
@@ -740,7 +746,7 @@ describe("contract of the response", () => {
       "spring-functional-endpoints (RouterFunction)",
       "composed-route-annotations-declared-outside-the-request (meta-annotations)",
       "jaxrs-sub-resource-locators",
-      "route-paths-with-regular-expression-segments",
+      "route-paths-with-escaped-regular-expression-segments",
       "jaxrs-custom-http-method-annotations (@HttpMethod)",
       "spring-composed-annotations-overriding-a-meta-attribute-by-name (Spring 6.2 and Spring 7 differ)",
       "testng-ignore-on-a-package-and-enabled-given-by-a-constant",

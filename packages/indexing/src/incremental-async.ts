@@ -94,7 +94,7 @@ export async function tryRunIncrementalPipelineAsync(input: {
     }
   }
 
-  const warnings: string[] = [];
+  const warnings: string[] = [...prepared.inventoryWarnings];
   const diagnostics: IndexDiagnostic[] = [];
   /** Diagnostics without a file, per language of the adapter that reported them. */
   const pathlessByLanguage = new Map<string, number>();

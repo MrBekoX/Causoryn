@@ -9,7 +9,8 @@
  * symbol (`Type.Type`) when it has a primary constructor or property initializers; secondary
  * constructors merge into the same symbol, as overloads do.
  */
-import type { AccessLevel, ImplicitMember, SymbolDecl, SourceSpan, TreeNodeLike, TypeVariableDecl } from "../types.js";
+import type { AccessLevel, SymbolDecl, SourceSpan, TreeNodeLike, TypeVariableDecl } from "../types.js";
+import { ANNOTATION_LIBRARY_BASES, ENUM_IMPLICIT_MEMBERS, ENUM_LIBRARY_BASES, dataImplicitMembers } from "./implicit-members.js";
 import { nthChild, scanLedger } from "../extras.js";
 import { unnamedDamage } from "../common/damaged-headers.js";
 import { localTypeName } from "../common/local-names.js";
@@ -152,47 +153,6 @@ export function noteDamagedHeader(state: KotlinState, node: TreeNodeLike, owner:
   if (holder !== undefined) state.openTypes.add(holder.qualified);
 }
 
-/**
- * The members of an enum class that its declaration does not show (Kotlin specification, Declarations, Enum class declaration):
- * the ones of `kotlin.Enum` (`name`, `ordinal`, `compareTo`, and on the JVM the protected `clone`; the members `equals`, `hashCode`
- * and `toString` are those of `Any`, which every class has) and the static ones of the enum class itself.
- * Sources: https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-enum/ and, for the JVM class it maps to,
- * https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Enum.html (`finalize`, `getDeclaringClass` and
- * `describeConstable` are not members of `kotlin.Enum`; `declaringJavaClass` is an extension).
- */
-const ENUM_IMPLICIT_MEMBERS: readonly ImplicitMember[] = [
-  { name: "values", arity: 0, isStatic: true },
-  { name: "valueOf", arity: 1, isStatic: true },
-  { name: "entries", arity: -1, isStatic: true },
-  { name: "name", arity: -1 },
-  { name: "ordinal", arity: -1 },
-  { name: "compareTo", arity: 1 },
-  { name: "clone", arity: 0 },
-];
-
-/** The library supertypes of every enum class (`kotlin.Enum`, which is `Comparable` and `java.io.Serializable`) and of every annotation class (`kotlin.Annotation`); see `SymbolDecl.libraryBases`. */
-const ENUM_LIBRARY_BASES: readonly string[] = ["Enum", "Comparable", "Serializable"];
-const ANNOTATION_LIBRARY_BASES: readonly string[] = ["Annotation"];
-
-/**
- * The members of a data class that its declaration does not show (Kotlin specification, Declarations, Data class declaration):
- * - `copy` and one `componentN` per primary-constructor parameter. Neither is `replaceable`: "Other functions (copy, componentN) cannot be explicified", so a declaration of such a name that
- *   compiles is an overload of the generated function, never its replacement.
- * - `equals`, `hashCode` and `toString`, generated unless the body declares them or a supertype provides a `final` one with the same signature, and then they override an open or abstract
- *   function of a supertype "as if it was generated with an override modifier": `generated` and `replaceable` (by a body declaration or a final inherited one).
- * A data object has no primary constructor, so no `copy` and no `componentN`; its `toString` is generated like the one of a data class, and its `equals` and `hashCode` are always
- * generated (a data object cannot declare them), so they are `generated` and never `replaceable`.
- */
-function dataImplicitMembers(parameters: number, dataObject: boolean): readonly ImplicitMember[] {
-  const generated: readonly ImplicitMember[] = [
-    { name: "equals", arity: 1, generated: true, ...(dataObject ? {} : { replaceable: true as const }) },
-    { name: "hashCode", arity: 0, generated: true, ...(dataObject ? {} : { replaceable: true as const }) },
-    { name: "toString", arity: 0, generated: true, replaceable: true },
-  ];
-  if (dataObject) return generated;
-  return [{ name: "copy", arity: -1 }, ...Array.from({ length: parameters }, (_unused, at): ImplicitMember => ({ name: `component${String(at + 1)}`, arity: 0 })), ...generated];
-}
-
 /** Most children of a `type_parameters` node that are read. */
 const MAX_TYPE_PARAMETER_CHILDREN = 64;
 
@@ -331,6 +291,7 @@ function constructorSymbol(
   parameters: ParameterList,
   span: SourceSpan,
   qualifiedName: string,
+  access?: AccessLevel,
 ): SymbolDraft {
   const decl: SymbolDecl = {
     kind: "Method",
@@ -342,6 +303,7 @@ function constructorSymbol(
     minArity: parameters.minArity,
     isConstructor: true,
     parameterNames: parameters.entries.map((entry) => entry.name),
+    ...optionalAccess(access),
     ...(parameters.variadic ? { variadic: true } : {}),
   };
   return { decl, body: qualifiedName };
@@ -399,7 +361,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
   const hasProperty = members.some((member) => member.type === "property_declaration");
   const hasConstructor = keyword === "class" && (primary !== undefined || (!hasSecondary && hasProperty));
   const span = spanOf(node);
-  const { access, inner, enumClass, dataClass, annotationClass, abstract, valueClass, unread } = modifiersOf(node);
+  const { access, inner, enumClass, dataClass, annotationClass, open, abstract, valueClass, unread } = modifiersOf(node);
   const annotations = routeAnnotations(annotationsOf(node));
   // Modifiers that were not read completely may hold `data`, `inner`, `enum` or a visibility: the class is open, and a call of its name is not proven (see `noteUnread`).
   if (unread || parameters.unread === true) noteUnread(state, name, unread ? qualified : undefined);
@@ -440,6 +402,7 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
       ...(valueClass ? { valueClass: true as const } : {}),
       ...(keyword === "class" && !enumClass && !annotationClass && constructorShape(primary, members, bodyKids.length > MAX_CHILDREN) !== undefined ? { constructorShape: "other" as const } : {}),
       ...(annotations.length === 0 ? {} : { annotations }),
+      ...(open && !isInterface ? { isOpen: true as const } : {}),
       ...(abstract && !isInterface ? { abstractType: true as const } : {}),
       ...(annotationClass ? { annotationType: true as const } : {}),
       ...(annotationClass ? annotationElementFields(primary === undefined ? undefined : kidOfType(primary, ["class_parameters"], 4)) : {}),
@@ -456,7 +419,9 @@ export function enterType(state: KotlinState, node: TreeNodeLike, depth: number)
     body: undefined,
   });
   if (hasConstructor) {
-    scope.ctor = constructorSymbol(scope, parameters, primary === undefined ? span : spanOf(primary), scope.ctorName);
+    const ctorMods = primary === undefined ? undefined : modifiersOf(primary);
+    if (ctorMods?.unread === true) noteUnread(state, name, qualified);
+    scope.ctor = constructorSymbol(scope, parameters, primary === undefined ? span : spanOf(primary), scope.ctorName, ctorMods?.access);
     state.symbols.push(scope.ctor);
   }
   if (keyword === "companion" && outer !== undefined) state.companions.set(outer.qualified, name);
@@ -514,7 +479,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     return;
   }
   const receiver = receiverOf(node, nameNode);
-  const { access, final, suspend, inheritsAccess, unread } = modifiersOf(node);
+  const { access, final, overridable, suspend, inheritsAccess, unread } = modifiersOf(node);
   if (unread || parameters.unread === true) noteUnread(state, name);
   // A member extension is a symbol of its own: it has an extension receiver that comes before the dispatch receiver (Kotlin specification,
   // Overload resolution, Receivers), so it is not an overload of a member or of a member extension on another type that has the same name; its
@@ -541,6 +506,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     ...typeVariablesOf(node),
     ...(parameters.variadic ? { variadic: true } : {}),
     ...(final ? { isFinal: true as const } : {}),
+    ...(owner !== undefined && overridable ? { isOpen: true as const } : {}),
     ...optionalAccess(access),
     ...(owner !== undefined && inheritsAccess ? { inheritsAccess: true as const } : {}),
     ...(annotations.length === 0 ? {} : { annotations }),
@@ -556,7 +522,7 @@ export function enterFunction(state: KotlinState, node: TreeNodeLike, depth: num
     const test = annotationTest(state, owner, annotationInfos, { qualified, name, span, symbol: decl, suspend });
     if (test !== undefined) state.tests.push(test);
   }
-  const route = receiverRouteScope(state, receiver, name);
+  const route = receiverRouteScope(state, receiver, name, access);
   state.push({
     depth,
     kind: "member",
@@ -594,7 +560,9 @@ export function enterSecondaryConstructor(state: KotlinState, node: TreeNodeLike
     state.push({ depth, kind: "scope", vars });
     return;
   }
-  const draft = constructorSymbol(owner, parameters, spanOf(node), owner.ctorName);
+  const secMods = modifiersOf(node);
+  if (secMods.unread) noteUnread(state, owner.name, owner.qualified);
+  const draft = constructorSymbol(owner, parameters, spanOf(node), owner.ctorName, secMods.access);
   state.symbols.push(draft);
   owner.ctor ??= draft;
   state.push({ depth, kind: "member", vars, caller: owner.ctorName, body: owner.ctorName });

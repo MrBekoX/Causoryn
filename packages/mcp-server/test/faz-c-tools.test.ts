@@ -1521,7 +1521,7 @@ describe("causoryn_architecture_timeline", { timeout: 30_000 }, () => {
           refs: ["t1", "t2"],
         });
         const envelope = expectEnvelope(result);
-        expect(envelope.status).toBe("ok");
+        expect(envelope.status).toBe("partial");
         const timeline = (envelope.data as Record<string, unknown>)
           .timeline as Record<string, unknown>;
         expect(timeline.analyzedPoints).toBe(0);

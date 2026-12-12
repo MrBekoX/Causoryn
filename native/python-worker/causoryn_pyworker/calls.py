@@ -15,11 +15,18 @@ from __future__ import annotations
 import ast
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from .bindings import definitions, last_binding, stable_definition
-from .calls_imported import resolve_imported
+from .bindings import stable_definition
+from .calls_imported import resolve_conditional_imported, resolve_imported
+from .calls_member import (
+    call_super,
+    live_definition_decorator,
+    member_uncertainty,
+    override_targets,
+    resolve_star_import_call,
+)
 from .calls_util import dotted_chain
-from .classgraph import class_graph
-from .decorators import decorator_origin, replacing_decorator, singledispatch_candidates
+from .decorators import replacing_decorator
+from .mro import mangle_name, resolve_mro_member
 from .protocol import MAX_AST_DEPTH, bounded_name, bounded_text
 from .scopes import Scope, first_parameter
 
@@ -27,6 +34,7 @@ if TYPE_CHECKING:
     from .analyzer import FileAnalyzer
 
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+_TYPE_ALIAS = getattr(ast, "TypeAlias", None)
 Owner = Tuple[str, str, Optional[str]]
 
 
@@ -69,22 +77,40 @@ def resolve_file_calls(analyzer: FileAnalyzer) -> None:
         analyzer._release_source_lines()
 
 
-def _header_expressions(node: Any) -> List[Optional[ast.AST]]:
-    """The expressions a nested `def` or `class` statement evaluates in the
-    scope that contains it: decorators, defaults, annotations, bases."""
+def _outer_header_expressions(node: Any) -> List[Optional[ast.AST]]:
+    """Header expressions evaluated in the enclosing scope (before PEP 695 type_params)."""
     found: List[Optional[ast.AST]] = list(node.decorator_list)
+    if not isinstance(node, ast.ClassDef):
+        found.extend(node.args.defaults)
+        found.extend(node.args.kw_defaults)
+    return found
+
+
+def _type_param_header_expressions(node: Any) -> List[Optional[ast.AST]]:
+    """Header expressions evaluated in the PEP 695 type-parameter scope when present."""
+    found: List[Optional[ast.AST]] = []
+    for param in getattr(node, "type_params", None) or []:
+        bound = getattr(param, "bound", None)
+        default_value = getattr(param, "default_value", None)
+        if bound is not None:
+            found.append(bound)
+        if default_value is not None:
+            found.append(default_value)
     if isinstance(node, ast.ClassDef):
         found.extend(node.bases)
         found.extend(keyword.value for keyword in node.keywords)
     else:
         args = node.args
-        found.extend(args.defaults)
-        found.extend(args.kw_defaults)
         for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]:
             if arg is not None:
                 found.append(arg.annotation)
         found.append(node.returns)
     return found
+
+
+def _header_expressions(node: Any) -> List[Optional[ast.AST]]:
+    """All header expressions of a nested `def` or `class` (used by routefactory.py)."""
+    return [*_outer_header_expressions(node), *_type_param_header_expressions(node)]
 
 
 def _walk_calls(walk: _Walk, statement: ast.AST, scope: Optional[Scope], depth: int) -> None:
@@ -96,24 +122,45 @@ def _walk_calls(walk: _Walk, statement: ast.AST, scope: Optional[Scope], depth: 
         return  # nothing more can be admitted
 
     if isinstance(statement, ast.Call):
-        # Each walk level is one Python frame: renders of this call know
-        # at least this many frames are in use (see FileAnalyzer.render).
         analyzer._walk_depth = depth
-        _resolve_call(walk, statement, scope)
+        handled_super = _resolve_call(walk, statement, scope)
         analyzer._walk_depth = 0
+        if handled_super:
+            assert isinstance(statement.func, ast.Attribute) and isinstance(statement.func.value, ast.Call)
+            for child in [*statement.func.value.args, *statement.args, *(kw.value for kw in statement.keywords)]:
+                _walk_calls(walk, child, scope, depth + 1)
+            return
 
     if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        # The body of a nested function is walked under its own callable
-        # entry; its decorators, defaults and bases run in this scope. The
-        # body of a nested class runs when its class statement does, that
-        # is, in the calling function, in the scope of the class body.
-        for child in _header_expressions(statement):
+        for child in _outer_header_expressions(statement):
             if child is not None:
                 _walk_calls(walk, child, scope, depth + 1)
+        tp_scope = (
+            analyzer.scopes.type_param_scope_of(statement)
+            if analyzer.scopes is not None
+            else None
+        ) or scope
+        for child in _type_param_header_expressions(statement):
+            if child is not None:
+                _walk_calls(walk, child, tp_scope, depth + 1)
         if isinstance(statement, ast.ClassDef):
             body_scope = analyzer.scopes.scope_of(statement) if analyzer.scopes is not None else None
             for child in statement.body:
                 _walk_calls(walk, child, body_scope, depth + 1)
+        return
+    if _TYPE_ALIAS is not None and isinstance(statement, _TYPE_ALIAS):
+        tp_scope = (
+            analyzer.scopes.type_param_scope_of(statement)
+            if analyzer.scopes is not None
+            else None
+        ) or scope
+        for param in getattr(statement, "type_params", None) or []:
+            for expr in (getattr(param, "bound", None), getattr(param, "default_value", None)):
+                if expr is not None:
+                    _walk_calls(walk, expr, tp_scope, depth + 1)
+        value = getattr(statement, "value", None)
+        if value is not None:
+            _walk_calls(walk, value, tp_scope, depth + 1)
         return
     inner = analyzer.scopes.scope_of(statement) if analyzer.scopes is not None else None
     if isinstance(statement, ast.Lambda):
@@ -124,7 +171,6 @@ def _walk_calls(walk: _Walk, statement: ast.AST, scope: Optional[Scope], depth: 
         return
     if isinstance(statement, _COMPREHENSIONS):
         for index, generator in enumerate(statement.generators):
-            # The iterable of the first generator is evaluated in the enclosing scope.
             _walk_calls(walk, generator.iter, scope if index == 0 else inner, depth + 1)
             _walk_calls(walk, generator.target, inner, depth + 1)
             for condition in generator.ifs:
@@ -143,7 +189,7 @@ def _unresolved(owner_qn: str, text: str) -> str:
     )
 
 
-def _resolve_call(walk: _Walk, call: ast.Call, scope: Optional[Scope]) -> None:
+def _resolve_call(walk: _Walk, call: ast.Call, scope: Optional[Scope]) -> bool:
     analyzer = walk.analyzer
     owner_kind, owner_qn, _ = walk.owner
     caller_ref = analyzer.ref(owner_kind, owner_qn)
@@ -167,19 +213,22 @@ def _resolve_call(walk: _Walk, call: ast.Call, scope: Optional[Scope]) -> None:
 
     if isinstance(func, ast.Name):
         _call_name(walk, func.id, scope, finish)
-        return
+        return False
 
     if isinstance(func, ast.Attribute):
+        if call_super(walk, call, scope, finish):
+            return True
         chain = dotted_chain(func)
         if chain is None:
             source = analyzer.render(func)
             finish("unresolved", analyzer.external_ref(source), _unresolved(owner_qn, source))
-            return
+            return False
         _call_chain(walk, chain, scope, finish)
-        return
+        return False
 
     source = analyzer.render(func)
     finish("unresolved", analyzer.external_ref(source), _unresolved(owner_qn, source))
+    return False
 
 
 def _lookup(scope: Optional[Scope], name: str) -> Tuple[str, Optional[Scope]]:
@@ -219,11 +268,11 @@ def _call_name(walk: _Walk, name: str, scope: Optional[Scope], finish: Any) -> N
         return
     if name in analyzer.module_symbols:
         target_kind, target_qn = analyzer.module_symbols[name]
-        reason = None
-        if kind == "unknown":
-            reason = "the scopes of the file could not be built"
-        else:
-            reason = _module_symbol_uncertainty(analyzer, name, target_kind)
+        reason = (
+            "the scopes of the file could not be built"
+            if kind == "unknown"
+            else _module_symbol_uncertainty(analyzer, name, target_kind)
+        )
         if reason is None:
             finish(
                 "verified",
@@ -238,27 +287,42 @@ def _call_name(walk: _Walk, name: str, scope: Optional[Scope], finish: Any) -> N
     if name in analyzer.import_bindings:
         resolve_imported(analyzer, analyzer.import_bindings[name], name, [], owner_qn, finish)
         return
+    if name in analyzer.conditional_import_bindings:
+        if resolve_conditional_imported(analyzer, analyzer.conditional_import_bindings[name], name, [], owner_qn, finish):
+            return
+    if resolve_star_import_call(analyzer, name, [], owner_qn, finish):
+        return
     finish("unresolved", analyzer.external_ref(name), _unresolved(owner_qn, name))
 
 
 def _other_candidates(analyzer: FileAnalyzer, name: str, target_qn: str) -> List[Dict[str, Any]]:
-    """Other objects a rebound module name may denote: the imported symbol of
-    the same name and the function an assignment binds it to."""
+    """Other objects a rebound module name may denote: imported symbols of the
+    same name and the function an assignment binds it to."""
     found: List[Dict[str, Any]] = []
+    seen = {target_qn}
     collector = analyzer.collector
-    binding = analyzer.import_bindings.get(name)
-    if binding is not None and binding[0] == "symbol":
-        qualified = f"{binding[1]}.{binding[2]}" if binding[1] else binding[2]
-        entry = collector.symbol_registry.get(qualified)
-        if entry is not None:
-            found.append(_target(analyzer, entry[0], qualified, entry[1]))
+    import_list: List[Tuple[str, ...]] = []
+    direct = analyzer.import_bindings.get(name)
+    if direct is not None:
+        import_list.append(direct)
+    import_list.extend(analyzer.conditional_import_bindings.get(name, []))
+    for binding in import_list:
+        if binding[0] == "symbol":
+            mod_path = collector.resolve_module_path(binding[1], analyzer.path) if binding[1] else None
+            canon_mod = collector.canonical_module_of_path(mod_path) if mod_path is not None else binding[1]
+            qualified = f"{canon_mod}.{binding[2]}" if canon_mod else binding[2]
+            entry = collector.symbol_registry.get(qualified)
+            if entry is not None and qualified not in seen:
+                seen.add(qualified)
+                found.append(_target(analyzer, entry[0], qualified, entry[1]))
     root = analyzer.scopes.root if analyzer.scopes is not None else None
     if root is not None:
         for item in root.bindings.get(name, []):
             node = item.node
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name):
                 other = analyzer.module_symbols.get(node.value.id)
-                if other is not None and other[1] != target_qn:
+                if other is not None and other[1] not in seen:
+                    seen.add(other[1])
                     found.append(analyzer.ref(other[0], other[1]))
     return found
 
@@ -269,22 +333,7 @@ def _module_symbol_uncertainty(analyzer: FileAnalyzer, name: str, kind: str) -> 
     if reason is not None:
         return reason
     if kind in ("Function", "Class"):
-        return _live_definition_decorator(analyzer, root, name)
-    return None
-
-
-def _live_definition_decorator(analyzer: FileAnalyzer, scope: Optional[Scope], name: str) -> Optional[str]:
-    """The decorator that may replace the live definition of `name` in `scope`, if any."""
-    last = last_binding(scope, name)
-    if last is not None and last.kind in ("def", "class") and last.direct:
-        live = [last.node]
-    else:
-        live = [] if scope is None else [b.node for b in scope.bindings.get(name, []) if b.kind in ("def", "class")]
-    for node in live:
-        replaced = replacing_decorator(analyzer, node, scope)
-        if replaced is not None:
-            what = "class" if isinstance(node, ast.ClassDef) else "function"
-            return f"the decorator '{replaced}' of the definition may replace the {what}"
+        return live_definition_decorator(analyzer, root, name)
     return None
 
 
@@ -315,7 +364,7 @@ def _call_local(walk: _Walk, name: str, defining: Scope, finish: Any) -> None:
         if only.kind == "import" and only.alias is not None:
             from .imports import import_binding
 
-            _, binding, _ = import_binding(analyzer.path, only.node, only.alias)
+            _, binding, _ = import_binding(analyzer.path, only.node, only.alias, analyzer.collector)
             resolve_imported(analyzer, binding, name, [], owner_qn, finish)
             return
     finish("unresolved", analyzer.external_ref(name), _unresolved(owner_qn, name))
@@ -328,8 +377,6 @@ def _call_chain(walk: _Walk, chain: List[str], scope: Optional[Scope], finish: A
     text = ".".join(chain)
     kind, defining = _lookup(scope, root)
 
-    # self.<m>: the member table of the enclosing class, unless a subclass or an
-    # instance attribute may redirect the call.
     instance_class = _instance_class(walk, root, kind, defining) if rest else None
     if instance_class is not None:
         _call_self(walk, instance_class, root, rest, finish)
@@ -339,27 +386,49 @@ def _call_chain(walk: _Walk, chain: List[str], scope: Optional[Scope], finish: A
         finish("unresolved", analyzer.external_ref(text), _unresolved(owner_qn, text))
         return
 
-    # SameModuleClass.<m>: class member table in the same module.
+    # SameModuleClass.<m>: own class member table or inherited via C3 MRO.
     if len(rest) == 1 and root in analyzer.module_symbols:
         target_kind, target_qn = analyzer.module_symbols[root]
         if target_kind == "Class":
             member = analyzer.class_members.get(target_qn, {}).get(rest[0])
-            if member is None:
+            defining_class = target_qn
+            defining_analyzer = analyzer
+            mro_reason: Optional[str] = None
+            target_ref: Optional[Dict[str, Any]] = None
+            if member is not None:
+                target_ref = analyzer.ref(member[0], member[1])
+            else:
+                inherited = resolve_mro_member(analyzer.collector, target_qn, rest[0], start_after=True)
+                if inherited is not None:
+                    defining_class = inherited.owner_class
+                    defining_analyzer = inherited.owner_analyzer
+                    mro_reason = inherited.uncertain_reason
+                    target_ref = _target(analyzer, inherited.member_kind, inherited.member_qn, inherited.member_path)
+            if target_ref is None:
                 finish("unresolved", analyzer.external_ref(text), _unresolved(owner_qn, text))
                 return
-            reason = _module_symbol_uncertainty(analyzer, root, "Class") or _member_uncertainty(
-                analyzer, target_qn, rest[0], 1, check_family=False
+            reason = (
+                _module_symbol_uncertainty(analyzer, root, "Class")
+                or mro_reason
+                or member_uncertainty(
+                    analyzer,
+                    target_qn,
+                    rest[0],
+                    1,
+                    check_family=False,
+                    defining_class=defining_class,
+                    defining_analyzer=defining_analyzer,
+                )
             )
-            targets = [analyzer.ref(member[0], member[1])]
             if reason is None:
                 finish(
                     "verified",
-                    targets[0],
-                    f"CALLS: {owner_qn} \u2192 {member[1]} resolved via the member table "
-                    f"of class {target_qn} defined in the same module (verified).",
+                    target_ref,
+                    f"CALLS: {owner_qn} \u2192 {target_ref['qualifiedName']} resolved via the member table "
+                    f"of class {target_qn} (verified).",
                 )
             else:
-                _heuristic(analyzer, owner_qn, finish, targets, reason, text)
+                _heuristic(analyzer, owner_qn, finish, [target_ref], reason, text)
             return
         finish("unresolved", analyzer.external_ref(text), _unresolved(owner_qn, text))
         return
@@ -372,13 +441,19 @@ def _call_chain(walk: _Walk, chain: List[str], scope: Optional[Scope], finish: A
         resolve_imported(analyzer, analyzer.import_bindings[root], root, rest, owner_qn, finish)
         return
 
+    if root in analyzer.conditional_import_bindings:
+        if resolve_conditional_imported(analyzer, analyzer.conditional_import_bindings[root], root, rest, owner_qn, finish):
+            return
+
+    if resolve_star_import_call(analyzer, root, rest, owner_qn, finish):
+        return
+
     finish("unresolved", analyzer.external_ref(text), _unresolved(owner_qn, text))
 
 
 def _instance_class(walk: _Walk, root: str, kind: str, defining: Optional[Scope]) -> Optional[str]:
     """The class whose instance `root` is: `root` is the first parameter of a
-    method, read in that method or, as a free variable, in a function nested
-    in it (a decorator or callback closure that uses `self`)."""
+    method, read in that method or, as a free variable, in a nested function."""
     if kind not in ("local", "free") or defining is None or not isinstance(defining.node, ast.AST):
         return None
     class_qn = walk.method_classes.get(id(defining.node))
@@ -398,120 +473,50 @@ def _call_self(walk: _Walk, owner_class_qn: str, root: str, rest: List[str], fin
     owner_qn = walk.owner[1]
     text = ".".join([root, *rest])
     member = analyzer.class_members.get(owner_class_qn, {}).get(rest[0])
-    if member is None:
+    defining_class = owner_class_qn
+    defining_analyzer = analyzer
+    mro_reason: Optional[str] = None
+    target: Optional[Dict[str, Any]] = None
+    if member is not None:
+        target = analyzer.ref(member[0], member[1])
+    else:
+        mangled_from = owner_class_qn if mangle_name(owner_class_qn, rest[0]) is not None else None
+        inherited = resolve_mro_member(
+            analyzer.collector, owner_class_qn, rest[0], start_after=True, mangled_from=mangled_from
+        )
+        if inherited is not None:
+            defining_class = inherited.owner_class
+            defining_analyzer = inherited.owner_analyzer
+            mro_reason = inherited.uncertain_reason
+            target = _target(analyzer, inherited.member_kind, inherited.member_qn, inherited.member_path)
+
+    if target is None:
         finish("unresolved", analyzer.external_ref(text), _unresolved(owner_qn, text))
         return
-    reason = _member_uncertainty(analyzer, owner_class_qn, rest[0], len(rest), check_family=True)
-    if reason == "":
-        # `self.attr.m()` calls m on another object: no call of `attr` itself.
+
+    uncertainty = member_uncertainty(
+        analyzer,
+        owner_class_qn,
+        rest[0],
+        len(rest),
+        check_family=True,
+        defining_class=defining_class,
+        defining_analyzer=defining_analyzer,
+    )
+    if uncertainty == "":
         finish("unresolved", analyzer.external_ref(text), _unresolved(owner_qn, text))
         return
-    target = analyzer.ref(member[0], member[1])
+    reason = mro_reason or uncertainty
     if reason is None:
         finish(
             "verified",
             target,
-            f"CALLS: {owner_qn} \u2192 {member[1]} resolved '{bounded_text(text if len(rest) == 1 else root + '.' + rest[0])}' "
-            f"via the member table of the enclosing class {owner_class_qn} (verified).",
+            f"CALLS: {owner_qn} \u2192 {target['qualifiedName']} resolved '{bounded_text(text if len(rest) == 1 else root + '.' + rest[0])}' "
+            f"via the MRO member table of {owner_class_qn} (verified).",
         )
         return
-    candidates = [target, *_override_targets(analyzer, owner_class_qn, rest[0])]
+    candidates = [target, *override_targets(analyzer, owner_class_qn, rest[0])]
     _heuristic(analyzer, owner_qn, finish, candidates, reason, text)
-
-
-def _override_targets(analyzer: FileAnalyzer, class_qn: str, name: str) -> List[Dict[str, Any]]:
-    graph = class_graph(analyzer.collector)
-    found: List[Dict[str, Any]] = []
-    for descendant in [*_override_classes(graph, class_qn), *_dynamic_classes(graph, class_qn, name)]:
-        if graph.binds(descendant, name):
-            entry = graph.entry(descendant)
-            member = entry.analyzer.class_members.get(descendant, {}).get(name)
-            if member is not None:
-                found.append(_target(analyzer, member[0], member[1], entry.path))
-    return found
-
-
-def _override_classes(graph: Any, class_qn: str) -> List[str]:
-    """The classes that can run instead of `class_qn` for a call on `self`: its
-    descendants, and the other bases of a descendant (a sibling mixin may come
-    before `class_qn` in the MRO of the descendant and bind the name)."""
-    descendants = graph.descendants(class_qn)
-    lineage = {class_qn, *graph.ancestors(class_qn)}
-    siblings = {other for d in descendants for other in graph.ancestors(d) if other not in lineage}
-    return [*descendants, *sorted(siblings - set(descendants))]
-
-
-def _dynamic_classes(graph: Any, class_qn: str, name: str) -> List[str]:
-    return [other for other in graph.dynamic_binders(name) if other != class_qn]
-
-
-def _member_uncertainty(
-    analyzer: FileAnalyzer, class_qn: str, name: str, depth: int, check_family: bool
-) -> Optional[str]:
-    """Why a call that reaches the member `name` of class `class_qn` may run
-    something else (None: it cannot). The empty string means that the chain
-    after the member is not a call of the member at all."""
-    scope = analyzer.scopes.classes.get(class_qn) if analyzer.scopes is not None else None
-    reason = stable_definition(analyzer, scope, name)
-    if reason is not None:
-        return reason
-    defs = definitions(scope, name)
-    if depth > 1:
-        # `self.attr.m()` runs the getter of a property, and nothing else of `attr`.
-        if not any(_is_property(analyzer, node, scope) for node in defs):
-            return ""
-    else:
-        decorated = _live_definition_decorator(analyzer, scope, name)
-        if decorated is not None:
-            return decorated
-    if not check_family or (name.startswith("__") and not name.endswith("__")):
-        # A name-mangled private name is bound by the class that contains the call.
-        return None
-    graph = class_graph(analyzer.collector)
-    for descendant in graph.descendants(class_qn):
-        if graph.binds(descendant, name):
-            return f"a subclass of the request ({descendant}) binds '{name}', and the call is dispatched on the instance"
-    lineage = {class_qn, *graph.ancestors(class_qn)}
-    for descendant in graph.descendants(class_qn):
-        for other in graph.ancestors(descendant):
-            if other not in lineage and graph.binds(other, name):
-                return (
-                    f"{other}, another base of the subclass {descendant}, binds '{name}' "
-                    f"and may precede {class_qn} in its MRO"
-                )
-    branch = {class_qn, *graph.descendants(class_qn)}
-    for descendant in graph.descendants(class_qn):
-        # index of the first base of D that leads to class_qn
-        leads = [i for target, i in graph.base_index.get(descendant, {}).items() if target in branch]
-        if not leads:
-            continue
-        for opaque, index in graph.opaque.get(descendant, []):
-            if index < min(leads):
-                return f"{opaque}, a base of the subclass {descendant} that the worker cannot resolve, comes before {class_qn} in its bases and may bind '{name}'"
-    for other in _dynamic_classes(graph, class_qn, name):
-        return f"{other} has a base class that the worker cannot resolve (it may derive from {class_qn}) and binds '{name}'"
-    for member_class in [class_qn, *graph.ancestors(class_qn), *graph.descendants(class_qn)]:
-        rewriting = graph.rewriter(member_class)
-        if rewriting is not None and (rewriting[2] or name in rewriting[1]):
-            return f"the class decorator '{rewriting[0]}' of {member_class} may replace its methods (setattr on the class)"
-        outside = graph.written_from_outside(member_class, name)
-        if outside is not None:
-            return outside
-        names, dynamic, intercepts = graph.stores(member_class)
-        if name in names:
-            return f"a method of {member_class} assigns an instance attribute '{name}' that shadows the method"
-        if dynamic:
-            return f"{member_class} writes instance attributes by a computed name, which may shadow '{name}'"
-        if intercepts:
-            return f"{member_class} intercepts attribute access (__getattribute__ or __setattr__)"
-    return None
-
-
-def _is_property(analyzer: FileAnalyzer, node: ast.AST, scope: Optional[Scope]) -> bool:
-    for decorator in getattr(node, "decorator_list", []):
-        if scope is not None and decorator_origin(analyzer, decorator, scope) == "property":
-            return True
-    return False
 
 
 def _add_tests_edge(
@@ -525,9 +530,7 @@ def _add_tests_edge(
     ambiguity: Optional[Dict[str, Any]],
 ) -> None:
     """TESTS edge for a call made by a Test: same target, resolution and
-    ambiguity as the CALLS edge, for in-workspace non-Test targets only
-    (adapters/typescript convention). A heuristic TestCase classification
-    weakens a verified call."""
+    ambiguity as the CALLS edge, for in-workspace non-Test targets only."""
     if target_ref["kind"] in ("UnknownExternal", "Test"):
         return
     if resolution == "unresolved":
@@ -553,6 +556,4 @@ def _add_tests_edge(
     )
 
 
-# dotted_chain lives in calls_util (heritage and the decorator rules import it);
-# it is re-exported here for the package interface.
 __all__ = ["dotted_chain", "resolve_file_calls"]

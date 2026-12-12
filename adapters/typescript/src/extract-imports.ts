@@ -15,6 +15,7 @@ import {
   posixJoin,
   pushChildrenInReverse,
 } from "./analyzer-primitives.js";
+import { isConditionalSite } from "./conditional-site.js";
 import { expandCandidatePaths } from "./tsconfig-loader.js";
 
 /* ------------------------------------------------------------------ */
@@ -41,14 +42,55 @@ export function classifyModuleSpecifier(
   return { status: "external", builtin: false };
 }
 
+export interface CollectedModuleSpecifier {
+  readonly node: ts.StringLiteralLike;
+  readonly text: string;
+  readonly dynamic?: true;
+  readonly conditional?: true;
+  readonly typeOnly?: true;
+}
+
+function isTypeOnlyImportOrExport(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
+  if (ts.isImportDeclaration(node)) {
+    const clause = node.importClause;
+    if (clause === undefined) return false;
+    if (clause.isTypeOnly) return true;
+    if (
+      clause.name === undefined &&
+      clause.namedBindings !== undefined &&
+      ts.isNamedImports(clause.namedBindings) &&
+      clause.namedBindings.elements.length > 0 &&
+      clause.namedBindings.elements.every((el) => el.isTypeOnly)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (node.isTypeOnly) return true;
+  if (
+    node.exportClause !== undefined &&
+    ts.isNamedExports(node.exportClause) &&
+    node.exportClause.elements.length > 0 &&
+    node.exportClause.elements.every((el) => el.isTypeOnly)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /** The specifiers of ESM `import`/`export ... from`, `import x = require("...")`, `import("...")` with a string literal and static CommonJS `require("...")`. */
-export function collectModuleSpecifiers(sourceFile: ts.SourceFile): Array<{ node: ts.StringLiteralLike; text: string; dynamic?: true }> {
-  const specifiers: Array<{ node: ts.StringLiteralLike; text: string; dynamic?: true }> = [];
+export function collectModuleSpecifiers(sourceFile: ts.SourceFile): CollectedModuleSpecifier[] {
+  const specifiers: CollectedModuleSpecifier[] = [];
   const pending: ts.Node[] = [sourceFile]; // explicit-stack pre-order walk (see pushChildrenInReverse)
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       if (node.moduleSpecifier !== undefined && ts.isStringLiteralLike(node.moduleSpecifier)) {
-        specifiers.push({ node: node.moduleSpecifier, text: node.moduleSpecifier.text });
+        const typeOnly = isTypeOnlyImportOrExport(node);
+        specifiers.push({
+          node: node.moduleSpecifier,
+          text: node.moduleSpecifier.text,
+          ...(typeOnly ? { typeOnly: true } : {}),
+        });
       }
       continue;
     }
@@ -57,7 +99,15 @@ export function collectModuleSpecifiers(sourceFile: ts.SourceFile): Array<{ node
       continue;
     }
     const dynamicArg = ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword ? node.arguments[0] : undefined;
-    if (dynamicArg !== undefined && ts.isStringLiteralLike(dynamicArg)) specifiers.push({ node: dynamicArg, text: dynamicArg.text, dynamic: true });
+    if (dynamicArg !== undefined && ts.isStringLiteralLike(dynamicArg)) {
+      const conditional = isConditionalSite(node);
+      specifiers.push({
+        node: dynamicArg,
+        text: dynamicArg.text,
+        dynamic: true,
+        ...(conditional ? { conditional: true } : {}),
+      });
+    }
     const reqArg = isStaticRequireCall(node);
     if (reqArg !== undefined) specifiers.push({ node: reqArg, text: reqArg.text });
     pushChildrenInReverse(pending, node);
@@ -103,6 +153,26 @@ export function extractImports(
         qualifiedName: record.targetRelativePath,
         relativePath: record.targetRelativePath,
       });
+      if (specifier.conditional === true) {
+        assembler.addEdge({
+          kind: "IMPORTS",
+          from: fileNode,
+          to: targetFile,
+          resolution: "heuristic",
+          evidence: evidenceFor(
+            entry,
+            sourceFile,
+            specifier.node,
+            "ast-span",
+            `IMPORTS: branch-conditional dynamic import('${boundName(specifier.text)}') in ${entry.relativePath} resolved by the TypeChecker to ${record.targetRelativePath}, but executes only when its branch runs (heuristic).`,
+          ),
+          ambiguity: {
+            candidates: [record.targetRelativePath],
+            reason: "Dynamic import() is inside a conditional branch and executes only when that branch runs at run time.",
+          },
+        });
+        continue;
+      }
       assembler.addEdge({
         kind: "IMPORTS",
         from: fileNode,
@@ -113,7 +183,9 @@ export function extractImports(
           sourceFile,
           specifier.node,
           "ast-span",
-          `IMPORTS: '${boundName(specifier.text)}' in ${entry.relativePath} was resolved by the TypeChecker to ${record.targetRelativePath}.`,
+          specifier.typeOnly === true
+            ? `IMPORTS: type-only (erased at runtime) '${boundName(specifier.text)}' in ${entry.relativePath} was resolved by the TypeChecker to ${record.targetRelativePath}.`
+            : `IMPORTS: '${boundName(specifier.text)}' in ${entry.relativePath} was resolved by the TypeChecker to ${record.targetRelativePath}.`,
         ),
       });
       continue;
@@ -147,6 +219,26 @@ export function extractImports(
         });
         continue;
       }
+      if (specifier.conditional === true) {
+        assembler.addEdge({
+          kind: "IMPORTS",
+          from: fileNode,
+          to: externalNode,
+          resolution: "heuristic",
+          evidence: evidenceFor(
+            entry,
+            sourceFile,
+            specifier.node,
+            "ast-span",
+            `IMPORTS: branch-conditional dynamic import('${boundName(specifier.text)}') in ${entry.relativePath} resolved to an external module, but executes only when its branch runs (heuristic).`,
+          ),
+          ambiguity: {
+            candidates: [specifier.text],
+            reason: "Dynamic import() is inside a conditional branch and executes only when that branch runs at run time.",
+          },
+        });
+        continue;
+      }
       assembler.addEdge({
         kind: "IMPORTS",
         from: fileNode,
@@ -157,7 +249,9 @@ export function extractImports(
           sourceFile,
           specifier.node,
           "ast-span",
-          `IMPORTS: '${boundName(specifier.text)}' in ${entry.relativePath} resolved to a module outside the analysis set; the external source is represented as an explicit UnknownExternal node.`,
+          specifier.typeOnly === true
+            ? `IMPORTS: type-only (erased at runtime) '${boundName(specifier.text)}' in ${entry.relativePath} resolved to a module outside the analysis set; the external source is represented as an explicit UnknownExternal node.`
+            : `IMPORTS: '${boundName(specifier.text)}' in ${entry.relativePath} resolved to a module outside the analysis set; the external source is represented as an explicit UnknownExternal node.`,
         ),
       });
       continue;

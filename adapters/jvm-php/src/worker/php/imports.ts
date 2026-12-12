@@ -167,14 +167,20 @@ export function includePathOf(value: string): string | undefined {
   return target === undefined ? undefined : boundedQualifiedName(target);
 }
 
-/** The workspace path of the file an include expression names, or `undefined` when the path is not known from the source (the one reading that gives the IMPORTS edge and the include map). */
-export function includeTarget(state: PhpState, node: TreeNodeLike, wordpress = false): string | undefined {
+/** Reads an include expression operand once, returning both workspace path and whether it starts with a bare relative literal. */
+function readIncludeTarget(state: PhpState, node: TreeNodeLike, wordpress = false): { readonly target: string | undefined; readonly bareRelative: boolean } {
   const operand = codeChild(node, 0);
   state.wordpressPaths = wordpress;
   const value = operand === null ? undefined : pathValue(state, operand, 0);
   state.wordpressPaths = false;
-  const target = value === undefined || value.startsWith(ROOT_MARK) ? undefined : workspacePath(value);
-  return target === undefined ? undefined : boundedQualifiedName(target);
+  const raw = value === undefined || value.startsWith(ROOT_MARK) ? undefined : workspacePath(value);
+  const target = raw === undefined ? undefined : boundedQualifiedName(raw);
+  return { target, bareRelative: target !== undefined && operand !== null && startsWithLiteral(operand) };
+}
+
+/** The workspace path of the file an include expression names, or `undefined` when the path is not known from the source (the one reading that gives the IMPORTS edge and the include map). */
+export function includeTarget(state: PhpState, node: TreeNodeLike, wordpress = false): string | undefined {
+  return readIncludeTarget(state, node, wordpress).target;
 }
 
 /** The operands of a chain `a . b . c`, from left to right; `undefined` when the expression is another operation or the chain is too long. A node that is not a concatenation is a chain of one. */
@@ -350,11 +356,12 @@ export function definedConstants(state: PhpState, node: TreeNodeLike): DefinedCo
 /** Records one `require` / `include` statement; the cursor is on the include expression. */
 export function collectInclude(state: PhpState, cursor: TreeCursorLike): void {
   const node = cursor.currentNode;
-  const target = includeTarget(state, node);
+  // PHP manual (`include`): a bare relative string literal searches include_path, calling script dir, and CWD — never proven to resolve from workspace root.
+  const { target, bareRelative } = readIncludeTarget(state, node);
   const line = node.startPosition.row + 1;
   state.imports.push(
     target === undefined
       ? { form: "file", target: "", dynamic: true, line }
-      : { form: "file", target, line },
+      : { form: "file", target, ...(bareRelative ? { bareRelative: true as const } : {}), line },
   );
 }

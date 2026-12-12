@@ -1,5 +1,6 @@
 import ts from "typescript";
 
+import { isConfigDirTemplate } from "./tsconfig-configdir.js";
 import {
   canonicalRelKey,
   checkPrototypeInjection,
@@ -70,6 +71,10 @@ function parseModuleOption(value: unknown): ts.ModuleKind | undefined {
       return ts.ModuleKind.ES2015;
     case "nodenext":
       return ts.ModuleKind.NodeNext;
+    case "node20":
+      return ts.ModuleKind.Node20;
+    case "node18":
+      return ts.ModuleKind.Node18;
     case "node16":
       return ts.ModuleKind.Node16;
     case "commonjs":
@@ -128,13 +133,18 @@ export function extractSafeCompilerOptions(
 
   const rawBaseUrl = ownProperty(rawCompilerOptions, "baseUrl");
   if (typeof rawBaseUrl === "string" && rawBaseUrl.trim().length > 0) {
-    const resolvedBase = resolveRelativeWithinRoot(dirPrefix, rawBaseUrl.trim());
-    if (resolvedBase.ok) {
-      out.baseUrl = joinPosixAbs(rootPosix, resolvedBase.relativePath);
+    const trimmedBase = rawBaseUrl.trim();
+    if (isConfigDirTemplate(trimmedBase)) {
+      out.baseUrlTemplate = trimmedBase;
     } else {
-      addWarning(
-        `rejected tsconfig baseUrl that escapes the root: ${configRelativePath} -> ${rawBaseUrl}`,
-      );
+      const resolvedBase = resolveRelativeWithinRoot(dirPrefix, trimmedBase);
+      if (resolvedBase.ok) {
+        out.baseUrl = joinPosixAbs(rootPosix, resolvedBase.relativePath);
+      } else {
+        addWarning(
+          `rejected tsconfig baseUrl that escapes the root: ${configRelativePath} -> ${rawBaseUrl}`,
+        );
+      }
     }
   }
 
@@ -294,8 +304,15 @@ export function mergeSafeOptions(
   override: PartialSafeOptions,
 ): PartialSafeOptions {
   const merged: PartialSafeOptions = {};
-  const baseUrl = override.baseUrl ?? base.baseUrl;
-  if (baseUrl !== undefined) merged.baseUrl = baseUrl;
+  if (override.baseUrl !== undefined) {
+    merged.baseUrl = override.baseUrl;
+  } else if (override.baseUrlTemplate !== undefined) {
+    merged.baseUrlTemplate = override.baseUrlTemplate;
+  } else if (base.baseUrl !== undefined) {
+    merged.baseUrl = base.baseUrl;
+  } else if (base.baseUrlTemplate !== undefined) {
+    merged.baseUrlTemplate = base.baseUrlTemplate;
+  }
 
   if (override.paths !== undefined) {
     merged.paths = new Map(override.paths);
@@ -377,9 +394,15 @@ function compatibleModuleForResolution(
   preferred: ts.ModuleKind | undefined,
 ): ts.ModuleKind {
   if (resolution === ts.ModuleResolutionKind.NodeNext) {
+    if (preferred === ts.ModuleKind.Node20 || preferred === ts.ModuleKind.Node18) {
+      return preferred;
+    }
     return ts.ModuleKind.NodeNext;
   }
   if (resolution === ts.ModuleResolutionKind.Node16) {
+    if (preferred === ts.ModuleKind.Node20 || preferred === ts.ModuleKind.Node18) {
+      return preferred;
+    }
     return ts.ModuleKind.Node16;
   }
   if (resolution === ts.ModuleResolutionKind.Bundler) {
@@ -397,6 +420,8 @@ function compatibleModuleForResolution(
   if (
     preferred !== undefined &&
     preferred !== ts.ModuleKind.NodeNext &&
+    preferred !== ts.ModuleKind.Node20 &&
+    preferred !== ts.ModuleKind.Node18 &&
     preferred !== ts.ModuleKind.Node16
   ) {
     return preferred;

@@ -74,7 +74,9 @@ export class ReceiverScope {
   }
 
   private compute(caller: SymbolEntry): ImplicitReceivers {
-    const kotlin = this.index.settings.language === "kotlin";
+    const language = this.index.settings.language;
+    const kotlin = language === "kotlin";
+    const java = language === "java";
     const list: Receiver[] = [];
     const seen = new Set<string>();
     let gap: ScopeGap | undefined;
@@ -90,16 +92,19 @@ export class ReceiverScope {
       if (resolved?.kind === "inset") add(resolved.entry, "type");
       else opaque = true;
     }
-    let instance: boolean = true;
+    // Java JLS 8.1.3 / 15.12.3: a static method has no `this` instance; only static members of enclosing types are reachable.
+    let instance: boolean = !(java && caller.symbol.isStatic === true);
     for (const type of this.index.enclosingTypes(caller)) {
-      const available: boolean = !kotlin || instance || type.symbol.singleton === true;
+      const available: boolean = java ? instance : !kotlin || instance || type.symbol.singleton === true;
       if (available) add(type, "type");
-      else if (type.symbol.implicitMembers !== undefined) add(type, "static");
+      else if (java || type.symbol.implicitMembers !== undefined) add(type, "static");
       add(this.index.companionOf(type), "companion");
       for (const superclass of this.hierarchy.superclassesOf(type)) add(this.index.companionOf(superclass), "superclass-companion");
       // What lies between this type and the one that holds it may bind a name before that one (an object expression, a lambda with a receiver, an extension function).
       gap ??= type.symbol.outerScope;
-      instance = available && (type.symbol.inner === true || type.symbol.local === true);
+      instance = java
+        ? available && (type.symbol.instanceMember === true || (type.symbol.visible !== undefined && type.symbol.staticMember !== true))
+        : available && (type.symbol.inner === true || type.symbol.local === true);
     }
     return { list, opaque, ...(gap === undefined ? {} : { gap }) };
   }

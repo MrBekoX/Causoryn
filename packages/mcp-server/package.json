@@ -3,7 +3,7 @@
   "version": "0.6.0",
   "private": true,
   "license": "MIT",
-  "description": "Causoryn MCP server over stdio: an 11-tool default core profile, opt-in wiki, history and full profiles (full keeps the 29 legacy tool names), Zod-validated response envelopes, workspace authorization and resource limits.",
+  "description": "Causoryn MCP server over stdio: an 11-tool default core profile, opt-in wiki, history, insights and full profiles (full registers 34 tools, keeping the 29 legacy tool names), Zod-validated response envelopes, workspace authorization and resource limits.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"

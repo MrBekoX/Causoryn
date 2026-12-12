@@ -44,6 +44,7 @@ import type {
 export type InventoryAnalysisFunction = (
   task: InventoryAnalysisTask,
   onProgress?: IndexProgressCallback,
+  signal?: AbortSignal,
 ) => Promise<InventoryAnalysisResult>;
 
 /**
@@ -88,6 +89,7 @@ function isCancelRequest(value: unknown): value is InventoryAnalysisCancelReques
 export function serveInventoryAnalysisRequests(port: MessagePort, analyze: InventoryAnalysisFunction): void {
   let queue: Promise<void> = Promise.resolve();
   let currentTaskId = -1;
+  let currentController: AbortController | undefined;
   const post = (message: InventoryAnalysisWorkerMessage): void => {
     port.postMessage(message);
   };
@@ -97,17 +99,23 @@ export function serveInventoryAnalysisRequests(port: MessagePort, analyze: Inven
   const serve = async (request: InventoryAnalysisRequest): Promise<void> => {
     const { taskId } = request;
     currentTaskId = taskId;
+    const controller = new AbortController();
+    currentController = controller;
     try {
-      const result = await analyze(request.task, (event) => {
-        post({
-          type: "progress",
-          taskId,
-          phase: event.phase,
-          completed: event.completed,
-          total: event.total,
-          message: event.message,
-        });
-      });
+      const result = await analyze(
+        request.task,
+        (event) => {
+          post({
+            type: "progress",
+            taskId,
+            phase: event.phase,
+            completed: event.completed,
+            total: event.total,
+            message: event.message,
+          });
+        },
+        controller.signal,
+      );
       post({ type: "analysis-done", taskId, result });
     } catch (error) {
       post({
@@ -117,12 +125,14 @@ export function serveInventoryAnalysisRequests(port: MessagePort, analyze: Inven
         message: error instanceof Error ? error.message : String(error),
       });
     } finally {
+      if (currentController === controller) currentController = undefined;
       currentTaskId = -1;
     }
   };
   port.on("message", (raw: unknown) => {
     if (isCancelRequest(raw)) {
       const { taskId } = raw;
+      currentController?.abort();
       void terminateSidecarProcesses(CANCEL_SIDECAR_EXIT_WAIT_MS).then(() => {
         post({ type: "cancelled", taskId });
       });

@@ -273,7 +273,7 @@ describe("F9 / K-022: sürüm kararı — 0.3.0 Pre-1.0 (1.0.0 DEĞİL)", () => 
   it("CHANGELOG.md Keep a Changelog formatında, [0.6.0]..[0.2.0] - tarih ve tarihsel [0.1.0] - tarih girişli", () => {
     const text = readDoc("changelog");
     expect(text).toContain("Keep a Changelog");
-    expect(text).toMatch(/^## \[0\.6\.0\] - 2026-12-10$/m);
+    expect(text).toMatch(/^## \[0\.6\.0\] - 2026-12-11$/m);
     expect(text).toMatch(/^## \[0\.5\.3\] - \d{4}-\d{2}-\d{2}$/m);
     expect(text).toMatch(/^## \[0\.5\.2\] - \d{4}-\d{2}-\d{2}$/m);
     expect(text).toMatch(/^## \[0\.5\.1\] - \d{4}-\d{2}-\d{2}$/m);
@@ -335,7 +335,7 @@ describe("0.6.0 sürüm kararı — Pre-1.0 minor (1.0.0 DEĞİL)", () => {
   it("[0.6.0] Release Decision: 1.0.0 değil, minor bump nedeni, fp4, analyzer 0.2.0, derive segmenti, değişmeyen yüzeyler ve canlı koşu NOT RUN", () => {
     const text = readDoc("changelog");
     const section = changelogSection(text, "0.6.0");
-    expect(text).toMatch(/^## \[0\.6\.0\] - 2026-12-10$/m);
+    expect(text).toMatch(/^## \[0\.6\.0\] - 2026-12-11$/m);
     const decision = changelogSubsection(section, "Release Decision");
     expect(decision).toMatch(/\*\*`0\.6\.0` is a Pre-1\.0 minor release — explicitly NOT `1\.0\.0`\.\*\*/);
     for (const token of [

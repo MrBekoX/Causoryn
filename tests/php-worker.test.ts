@@ -299,12 +299,17 @@ describe("php: calls", () => {
       "App\\Service.run -> App\\Repo.make verified",
       "App\\Service.run -> App\\Repo.save heuristic",
       "App\\Service.run -> App\\Service.__construct verified",
-      "App\\Service.run -> App\\Service.local heuristic",
       "App\\Service.run -> App\\Service.local verified",
       "App\\Service.run -> App\\helper verified",
       "App\\Service.run -> Lib\\Tool heuristic",
       "App\\Service.run -> strlen unresolved",
     ]);
+    // `self::local()` (verified) and `$mine->local()` (heuristic) merge into one verified edge with combined evidence.
+    const localEdges = edges(response, "CALLS", "App\\Service.run", "App\\Service.local");
+    expect(localEdges).toHaveLength(1);
+    expect(localEdges[0]?.resolution).toBe("verified");
+    expect(localEdges[0]?.ambiguity).toBeUndefined();
+    expect(localEdges[0]?.evidence.length).toBeGreaterThanOrEqual(2);
   });
 
   it("marks typed-receiver calls heuristic with the ambiguity reason and verified calls without one", async () => {
@@ -462,7 +467,7 @@ describe("php: PHPUnit tests (Test and TESTS)", () => {
 
   it("does not take #[Test] without an import of the attribute for PHPUnit's attribute: it names the class Test of the namespace of the file", async () => {
     const response = await analyzePhp([
-      { path: "t.php", content: "<?php\nuse PHPUnit\\Framework\\TestCase;\nclass T extends TestCase {\n  #[Test] public function works() { helper(); }\n  public function testRuns() { helper(); }\n}\nfunction helper() {}\n" },
+      { path: "tests/TTest.php", content: "<?php\nuse PHPUnit\\Framework\\TestCase;\nclass T extends TestCase {\n  #[Test] public function works() { helper(); }\n  public function testRuns() { helper(); }\n}\nfunction helper() {}\n" },
     ]);
     expect(names(response, "Test")).toEqual(sorted(["T.testRuns"]));
     expect(edgeLines(response, "TESTS")).toEqual(["T.testRuns -> helper verified"]);
@@ -693,9 +698,10 @@ describe("php: require and include (IMPORTS)", () => {
     const response = await analyzePhp(loadFixture("includes"));
     expect(edgeLines(response, "IMPORTS")).toEqual([
       "app/index.php -> app/inner/e.php verified",
-      "app/index.php -> lib/a.php verified",
+      // Bare relative string literals depend on PHP include_path / script dir / CWD -> heuristic (GAP-11).
+      "app/index.php -> lib/a.php heuristic",
       "app/index.php -> lib/b.php verified",
-      "app/index.php -> lib/c.php verified",
+      "app/index.php -> lib/c.php heuristic",
       "app/index.php -> lib/d.php verified",
       "app/index.php -> vendor/autoload.php heuristic",
     ]);
@@ -755,6 +761,7 @@ describe("php: determinism and declared capability", () => {
       "pest-project-root-outside-the-request",
       "qualified-function-calls",
       "calls-outside-function-and-method-bodies",
+      "php-property-hooks",
       "local-variable-type-inference",
       "include-sites-in-files-under-tests-or-test-directories-read-as-always-loaded (a test bootstrap that picks one of two files by a runtime check, such as the installed PHPUnit version, makes both sure, so a supertype edge can be verified to the copy that is not loaded)",
       "stand-in-classes-that-a-test-bootstrap-loads-under-class-exists (read as sure, so CALLS and TESTS edges into them can be verified even when the real package provides the class and runs instead)",

@@ -51,7 +51,10 @@ describe("compareTypes — JSON-schema style types (openapi, asyncapi, json-sche
   it("an unresolved ref/unknown on either side is undecidable, never a verdict", () => {
     expect(relation("openapi", "ref", "string")).toBe("undecidable");
     expect(relation("openapi", "unknown", "object")).toBe("undecidable");
-    expect(relation("openapi", "ref", "ref")).toBe("equal");
+    expect(relation("openapi", "ref", "ref")).toBe("undecidable");
+    expect(relation("openapi", "unknown", "unknown")).toBe("undecidable");
+    expect(relation("openapi", "$ref:#/$defs/A", "$ref:#/$defs/B")).toBe("undecidable");
+    expect(relation("openapi", "$ref:#/$defs/A", "$ref:#/$defs/A")).toBe("undecidable");
   });
 
   it("every non-equal comparison carries a rationale", () => {

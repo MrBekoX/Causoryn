@@ -1,11 +1,19 @@
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, type Dirent } from "node:fs";
 import path from "node:path";
 
 import { GraphRepositoryError, type GitTreeEntry } from "@causoryn/domain/ports";
-import { isLanguageSource, type InventoryEntry } from "@causoryn/indexing";
-import type { PolicyDeny, WorkspaceAccessPolicy } from "@causoryn/workspace";
+import { isLanguageSource, MAX_INVENTORY_DEPTH, type InventoryEntry } from "@causoryn/indexing";
+import {
+  compileIgnoreRuleSet,
+  IGNORE_MATCH_WORK_BUDGET,
+  type IgnoreMatchBudget,
+  type IgnoreRuleSet,
+  type PolicyDeny,
+  type WorkspaceAccessPolicy,
+} from "@causoryn/workspace";
 import { readGitTree } from "@causoryn/workspace/git";
 
+import { discoverWorkspaceIgnoreConfig } from "../workspace-ignore-discovery.js";
 import type { CheckNotification } from "./check-types.js";
 
 /**
@@ -258,7 +266,7 @@ export function decideUnread(
   };
 }
 
-const NOT_COMPARED: CheckNotification = {
+export const NOT_COMPARED: CheckNotification = {
   code: "tracked-files-not-compared",
   level: "note",
   message:
@@ -275,6 +283,152 @@ async function listTree(canonicalRoot: string, ref: string): Promise<readonly Gi
     if (error instanceof GraphRepositoryError) return undefined;
     throw error;
   }
+}
+
+export interface CommittedTrees {
+  readonly head: readonly GitTreeEntry[];
+  readonly base?: readonly GitTreeEntry[];
+}
+
+/** Resolves HEAD (and `--base` when given) before any working-tree walk so untracked trees can be avoided. */
+export async function resolveCommittedTrees(
+  canonicalRoot: string,
+  baseRef?: string,
+): Promise<CommittedTrees | undefined> {
+  const head = await listTree(canonicalRoot, "HEAD");
+  if (head === undefined) return undefined;
+  if (baseRef === undefined) return { head };
+  const base = await listTree(canonicalRoot, baseRef);
+  if (base === undefined) return undefined;
+  return { head, base };
+}
+
+/**
+ * Selects one working-tree relative path per folded tracked key from `HEAD`,
+ * skipping non-blobs and git symlinks (`120000`). Colliding groups pick the first
+ * regular file on disk in deterministic git raw-byte order so a single on-disk file
+ * is never read twice on case-folding filesystems while preserving SR-2 collision counts.
+ */
+export function selectTrackedCandidatePaths(
+  canonicalRoot: string,
+  tree: readonly GitTreeEntry[],
+  foldCase: boolean = FOLD_CASE,
+): string[] {
+  const groups = new Map<string, GitTreeEntry[]>();
+  for (const entry of tree) {
+    if (entry.type !== "blob" || entry.mode === SYMLINK_MODE) continue;
+    const key = trackedKey(entry.path, foldCase);
+    const list = groups.get(key);
+    if (list === undefined) groups.set(key, [entry]);
+    else list.push(entry);
+  }
+  const paths: string[] = [];
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      paths.push((group[0] as GitTreeEntry).path);
+      continue;
+    }
+    group.sort((left, right) => compareRawPaths(left.path, right.path));
+    const existing = group.find(
+      (entry) => fileKind(path.join(canonicalRoot, ...entry.path.split("/"))) === "regular",
+    );
+    paths.push((existing ?? (group[0] as GitTreeEntry)).path);
+  }
+  return paths;
+}
+
+const MAX_UNTRACKED_SCAN_ENTRIES = 25_000;
+const SKIPPABLE_SCAN_CODES = new Set(["EPERM", "EACCES", "ENOENT"]);
+
+function buildUntrackedGitignoreRules(canonicalRoot: string): IgnoreRuleSet | undefined {
+  const discovered = discoverWorkspaceIgnoreConfig(canonicalRoot, { hasExplicitIgnore: true });
+  if (discovered.extraIgnore.length === 0) return undefined;
+  return compileIgnoreRuleSet(discovered.extraIgnore, {
+    foldedPatterns: discovered.gitignoreIgnoreCase === true ? discovered.extraIgnore : [],
+  });
+}
+
+function ignoredByGitignore(rules: IgnoreRuleSet | undefined, relativePosix: string, isDir: boolean): boolean {
+  if (rules === undefined) return false;
+  const budget: IgnoreMatchBudget = { remaining: IGNORE_MATCH_WORK_BUDGET };
+  const result = rules.match(relativePosix, isDir, budget);
+  return result.kind === "matched";
+}
+
+/**
+ * Lightweight, bounded count of non-ignored untracked source files for the informational
+ * `untracked-files-not-analysed` note. Never opens or hashes files, skips gitignored
+ * trees (e.g. build output directories), skips symlinks, and ignores EPERM/EACCES/ENOENT.
+ */
+export function countUntrackedSourceFiles(
+  canonicalRoot: string,
+  policy: WorkspaceAccessPolicy,
+  tree: readonly GitTreeEntry[],
+): number {
+  const trackedKeys = new Set<string>();
+  for (const entry of tree) {
+    if (entry.type === "blob") trackedKeys.add(trackedKey(entry.path));
+  }
+  const gitignore = buildUntrackedGitignoreRules(canonicalRoot);
+  let untracked = 0;
+  let visited = 0;
+
+  const walk = (nativeRel: string, depth: number): void => {
+    if (visited >= MAX_UNTRACKED_SCAN_ENTRIES || depth > MAX_INVENTORY_DEPTH) return;
+    const abs = nativeRel === "" ? canonicalRoot : path.join(canonicalRoot, nativeRel);
+    let dirents: Dirent[];
+    try {
+      dirents = readdirSync(abs, { withFileTypes: true });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== undefined && SKIPPABLE_SCAN_CODES.has(code)) return;
+      throw error;
+    }
+    for (const dirent of dirents) {
+      visited += 1;
+      if (visited > MAX_UNTRACKED_SCAN_ENTRIES) return;
+      if (dirent.name === ".git") continue;
+      const childNative = nativeRel === "" ? dirent.name : `${nativeRel}${path.sep}${dirent.name}`;
+      const childPosix = childNative.split(path.sep).join("/");
+      if (dirent.isDirectory()) {
+        if (ignoredByGitignore(gitignore, childPosix, true)) continue;
+        if (!policy.checkPath(canonicalRoot, childPosix, { namesFromDirectoryListing: true }).allowed) continue;
+        walk(childNative, depth + 1);
+        continue;
+      }
+      if (!dirent.isFile() || !isSourcePath(childPosix)) continue;
+      if (trackedKeys.has(trackedKey(childPosix))) continue;
+      if (ignoredByGitignore(gitignore, childPosix, false)) continue;
+      if (!policy.checkFile(canonicalRoot, childPosix, undefined, { namesFromDirectoryListing: true }).allowed) continue;
+      untracked += 1;
+    }
+  };
+
+  walk("", 0);
+  return untracked;
+}
+
+export function buildCommittedScope(input: {
+  readonly canonicalRoot: string;
+  readonly policy: WorkspaceAccessPolicy;
+  readonly analysed: readonly InventoryEntry[];
+  readonly untracked: number;
+  readonly tree: readonly GitTreeEntry[];
+  readonly base?: readonly GitTreeEntry[];
+}): CommittedScope {
+  const summary = classifyTrackedFiles({
+    entries: input.tree,
+    analysed: input.analysed.map((entry) => entry.relativePath),
+    decide: decideUnread(input.policy, input.canonicalRoot),
+    ...(input.base === undefined ? {} : { base: input.base }),
+  });
+  const notifications = [
+    trackedFilesNotification(summary),
+    changedNotAnalysedNotification(summary.changedIgnored),
+    collisionNotification(summary.collided),
+    untrackedNotification(input.untracked),
+  ].filter((note): note is CheckNotification => note !== undefined);
+  return { analysed: input.analysed, summary, notifications };
 }
 
 export interface CommittedScopeInput {
@@ -300,23 +454,17 @@ export interface CommittedScope {
  * reads); when either cannot be listed nothing is compared and a strict run exits 2.
  */
 export async function scopeToCommitted(input: CommittedScopeInput): Promise<CommittedScope> {
-  const tree = await listTree(input.canonicalRoot, "HEAD");
-  const base = input.baseRef === undefined || tree === undefined ? undefined : await listTree(input.canonicalRoot, input.baseRef);
-  if (tree === undefined || (input.baseRef !== undefined && base === undefined)) {
+  const trees = await resolveCommittedTrees(input.canonicalRoot, input.baseRef);
+  if (trees === undefined) {
     return { analysed: input.walked, summary: undefined, notifications: [NOT_COMPARED] };
   }
-  const { analysed, untracked } = restrictToTracked(input.walked, tree);
-  const summary = classifyTrackedFiles({
-    entries: tree,
-    analysed: analysed.map((entry) => entry.relativePath),
-    decide: decideUnread(input.policy, input.canonicalRoot),
-    ...(base === undefined ? {} : { base }),
+  const { analysed, untracked } = restrictToTracked(input.walked, trees.head);
+  return buildCommittedScope({
+    canonicalRoot: input.canonicalRoot,
+    policy: input.policy,
+    analysed,
+    untracked,
+    tree: trees.head,
+    ...(trees.base === undefined ? {} : { base: trees.base }),
   });
-  const notifications = [
-    trackedFilesNotification(summary),
-    changedNotAnalysedNotification(summary.changedIgnored),
-    collisionNotification(summary.collided),
-    untrackedNotification(untracked),
-  ].filter((note): note is CheckNotification => note !== undefined);
-  return { analysed, summary, notifications };
 }

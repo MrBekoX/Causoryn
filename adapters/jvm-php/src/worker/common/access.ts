@@ -41,10 +41,18 @@ export type ModuleRelation = "same" | "different" | "unknown";
 /** The direct traits of a type (PHP). */
 export type TraitsOf = (entry: SymbolEntry) => readonly SymbolEntry[];
 
+/** Additional hierarchy queries that visibility checks need (avoids an import cycle with `Hierarchy`). */
+export interface AccessHierarchy {
+  readonly traitsOf: TraitsOf;
+  readonly superclassesOf: (entry: SymbolEntry) => readonly SymbolEntry[];
+  readonly isInGraph: (type: SymbolEntry, member: SymbolEntry) => boolean;
+  readonly traitAdapted: (owner: SymbolEntry, start: SymbolEntry) => boolean;
+}
+
 export class MemberAccess {
   constructor(
     private readonly index: SymbolIndex,
-    private readonly traitsOf: TraitsOf,
+    private readonly hierarchy: AccessHierarchy,
   ) {}
 
   /** True when the language has visibility rules that this module models. */
@@ -59,6 +67,13 @@ export class MemberAccess {
     return `${from.file.path}\u0000${this.index.enclosingTypes(from)[0]?.symbol.qualifiedName ?? ""}`;
   }
 
+  /** Lightweight cache key for Java/Kotlin own-constructor access checks without walking the full enclosing chain. */
+  ownConstructorKey(from: SymbolEntry | undefined): string {
+    if (from === undefined || !this.modelled) return "";
+    const scope = from.symbol.kind === "Class" || from.symbol.kind === "Interface" ? from : this.index.holderOf(from);
+    return `${from.file.path}\u0000${scope?.symbol.qualifiedName ?? ""}`;
+  }
+
   /**
    * True when `member`, declared in the type `owner`, is a member of the type `start` that code in
    * `from` may call. `from` is the declaration that holds the call; `undefined` asks for membership only.
@@ -71,7 +86,11 @@ export class MemberAccess {
       case "kotlin":
         return this.kotlinReaches(member, owner, from, own);
       case "php":
-        return member.access !== "private" || (this.phpOwn(owner, start) && (from === undefined || this.phpScopeIs(from, start)));
+        return (
+          member.access !== "private" ||
+          (this.phpOwn(owner, start) && (from === undefined || this.phpScopeIs(from, start))) ||
+          (owner.symbol.trait === true && this.hierarchy.traitAdapted(owner, start))
+        );
       default:
         return true;
     }
@@ -129,6 +148,27 @@ export class MemberAccess {
     return this.index.settings.language === "kotlin" && entries.some((entry) => sourceSetSees(from.file.path, entry.file.path) === "unknown");
   }
 
+  /** Java and Kotlin: true when code in `from` may invoke the declared constructor `member` of `start`. */
+  ownConstructorReaches(member: SymbolEntry, start: SymbolEntry, from: SymbolEntry | undefined): boolean {
+    const access = member.symbol.access;
+    if (from === undefined || access === undefined) return true;
+    const language = this.index.settings.language;
+    if (language === "java") {
+      if (access === "private") return this.sameOutermost(from, start);
+      if (access === "package") return this.index.namespaceOf(from) === this.index.namespaceOf(start);
+      if (access === "protected") {
+        return this.index.namespaceOf(from) === this.index.namespaceOf(start) || this.index.enclosingTypes(from).some((type) => this.hierarchy.isInGraph(type, start));
+      }
+      return true;
+    }
+    if (language === "kotlin") {
+      if (access === "private") return this.kotlinInside(from, start);
+      if (access === "protected") return this.index.enclosingTypes(from).some((type) => this.hierarchy.isInGraph(type, start));
+      if (access === "internal") return this.moduleRelation(start.file.path, from.file.path) !== "different";
+    }
+    return true;
+  }
+
   private kotlinReaches(member: Declared, owner: SymbolEntry, from: SymbolEntry | undefined, own: boolean): boolean {
     if (member.access === "private") return own && (from === undefined || this.kotlinInside(from, owner));
     return member.access !== "internal" || from === undefined || this.moduleRelation(owner.file.path, from.file.path) !== "different";
@@ -139,7 +179,15 @@ export class MemberAccess {
     if (!own && decl.isStatic === true && owner.symbol.kind === "Interface") return false;
     if (decl.access === "package") {
       const namespace = this.index.namespaceOf(owner);
-      return (own || namespace === this.index.namespaceOf(start)) && (from === undefined || namespace === this.index.namespaceOf(from));
+      if (from !== undefined && namespace !== this.index.namespaceOf(from)) return false;
+      if (own) return true;
+      if (namespace !== this.index.namespaceOf(start)) return false;
+      // JLS 8.2, 8.4.8: a package-private member is inherited only when every intermediate superclass lies in the same package.
+      for (const sup of this.hierarchy.superclassesOf(start)) {
+        if (entryKey(sup) === entryKey(owner)) return true;
+        if (this.index.namespaceOf(sup) !== namespace) return false;
+      }
+      return false;
     }
     return true;
   }
@@ -157,6 +205,7 @@ export class MemberAccess {
 
   /** True when `from` is inside `owner` (nested types included), or `owner` is a companion object and `from` is inside the class that holds it. */
   private kotlinInside(from: SymbolEntry, owner: SymbolEntry): boolean {
+    if (entryKey(from) === entryKey(owner)) return true;
     const chain = this.index.enclosingTypes(from);
     const holder = owner.symbol.companion === true && owner.symbol.parent !== undefined ? this.index.entryOf(owner.file.path, owner.symbol.parent) : undefined;
     return chain.some((type) => entryKey(type) === entryKey(owner) || (holder !== undefined && entryKey(type) === entryKey(holder)));
@@ -177,7 +226,7 @@ export class MemberAccess {
     const seen = new Set<string>([entryKey(start)]);
     const queue: SymbolEntry[] = [start];
     for (let at = 0; at < queue.length; at += 1) {
-      for (const trait of this.traitsOf(queue[at] as SymbolEntry)) {
+      for (const trait of this.hierarchy.traitsOf(queue[at] as SymbolEntry)) {
         if (seen.has(entryKey(trait))) continue;
         seen.add(entryKey(trait));
         queue.push(trait);
@@ -193,7 +242,7 @@ export class MemberAccess {
     if (target === entryKey(start)) return true;
     const queue: SymbolEntry[] = [start];
     for (let at = 0; at < queue.length; at += 1) {
-      for (const trait of this.traitsOf(queue[at] as SymbolEntry)) {
+      for (const trait of this.hierarchy.traitsOf(queue[at] as SymbolEntry)) {
         const key = entryKey(trait);
         if (seen.has(key)) continue;
         if (key === target) return true;

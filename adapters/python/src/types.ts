@@ -136,6 +136,12 @@ export interface PythonAdapterOptions {
   readonly spawnProcess?: SpawnFunction;
 }
 
+/** Workspace-relative configuration/build file passed in memory (history commit analysis). */
+export interface PythonBuildInputFile {
+  readonly relativePath: string;
+  readonly content: string;
+}
+
 export interface AnalyzePythonWorkspaceInput {
   /** Opaque workspace kimliği; boş/boşluk DomainError ile reddedilir. */
   readonly workspaceId: string;
@@ -146,6 +152,13 @@ export interface AnalyzePythonWorkspaceInput {
    * always treated the same way.
    */
   readonly workspaceRoot?: string;
+  /**
+   * In-memory configuration files (pytest.ini, pyproject.toml, setup.cfg, ...)
+   * of an analyzed historical commit. When present (even empty), runner
+   * configuration is read exclusively from this list and never from live disk
+   * under `workspaceRoot`.
+   */
+  readonly buildInputs?: readonly PythonBuildInputFile[];
   readonly options?: Partial<PythonAdapterOptions>;
 }
 

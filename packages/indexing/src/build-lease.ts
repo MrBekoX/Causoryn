@@ -484,6 +484,7 @@ export class BuildLeaseCoordinator {
       latest,
       changeSet,
       totalLangFiles,
+      prepared.inventoryWarnings,
     );
     this.onSequenceObserved(latest.snapshot.meta.revision.sequence);
     return {

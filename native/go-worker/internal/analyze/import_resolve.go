@@ -83,9 +83,10 @@ type pkgCallees struct {
 // calleeKey — cache key of pkgCallees: the import (by id) whose packages are
 // searched (its go.mod directory, or its no-go.mod match), plus the selector.
 type calleeKey struct {
-	goMod    bool
-	importID int
-	sel      string
+	goMod       bool
+	importID    int
+	sel         string
+	minTypeArgs int
 }
 
 // calleesIn finds the packages among pkgs that define sel, once per key.
@@ -95,7 +96,7 @@ func (actx *analysisContext) calleesIn(key calleeKey, pkgs []pkgKey) pkgCallees 
 	}
 	var found, all []*funcInfo
 	for _, pk := range pkgs {
-		if decls := actx.pkgFuncs[pk][key.sel]; len(decls) > 0 {
+		if decls := filterGenericFuncs(nonTestFuncs(actx.pkgFuncs[pk][key.sel]), key.minTypeArgs); len(decls) > 0 {
 			found = append(found, decls[0])
 			all = append(all, decls...)
 		}
@@ -145,6 +146,8 @@ func resolveImportedSelectorCall(
 	imp importSpec,
 	selName string,
 	text string,
+	minTypeArgs int,
+	handler bool,
 ) *callTarget {
 	// 1) go.mod tam modül yolu eşleşmesi → verified!
 	if imp.modMatched {
@@ -152,9 +155,12 @@ func resolveImportedSelectorCall(
 		dirPkgs := actx.pkgsByDir[targetDir]
 		if len(dirPkgs) == 1 {
 			targetPkg := dirPkgs[0]
-			if decls := actx.pkgFuncs[targetPkg][selName]; len(decls) > 0 {
+			if decls := filterGenericFuncs(nonTestFuncs(actx.pkgFuncs[targetPkg][selName]), minTypeArgs); len(decls) > 0 {
 				how := fmt.Sprintf("import path '%s' resolved exactly to directory '%s' via go.mod", imp.pathText, imp.modDirText)
 				return funcDeclsTarget(fi, decls, "CALLS", how)
+			}
+			if !handler && isDeclaredType(actx, targetPkg, selName, minTypeArgs, true) {
+				return nil
 			}
 			return &callTarget{
 				ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
@@ -166,7 +172,7 @@ func resolveImportedSelectorCall(
 			}
 		}
 		if len(dirPkgs) > 1 {
-			callees := actx.calleesIn(calleeKey{goMod: true, importID: imp.id, sel: selName}, dirPkgs)
+			callees := actx.calleesIn(calleeKey{goMod: true, importID: imp.id, sel: selName, minTypeArgs: minTypeArgs}, dirPkgs)
 			if callees.count > 1 {
 				return &callTarget{
 					ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
@@ -203,7 +209,7 @@ func resolveImportedSelectorCall(
 	// Caller dosyası bir go.mod kapsamındaysa ve import hiçbir go.mod modülüne
 	// uymuyorsa dış (stdlib/third-party) pakettir — yerel dizin basename'iyle
 	// yanlış eşleştirme yapılmaz.
-	if fileHasGoverningGoMod(actx.modRoots, fi.file.dir) {
+	if fileHasGoverningModule(actx.modRoots, actx.workRoots, fi.file.dir) {
 		return &callTarget{
 			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
 			resolution: ResolutionHeuristic,
@@ -228,7 +234,7 @@ func resolveImportedSelectorCall(
 	if len(matchedPkgs) == 1 {
 		pk := matchedPkgs[0]
 		label := actx.pkgText(pk)
-		if decls := actx.pkgFuncs[pk][selName]; len(decls) > 0 {
+		if decls := filterGenericFuncs(nonTestFuncs(actx.pkgFuncs[pk][selName]), minTypeArgs); len(decls) > 0 {
 			callee := decls[0]
 			matchKind := "package name"
 			if match.bySuffix {
@@ -254,6 +260,9 @@ func resolveImportedSelectorCall(
 			}
 			return target
 		}
+		if !handler && isDeclaredType(actx, pk, selName, minTypeArgs, true) {
+			return nil
+		}
 		return &callTarget{
 			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
 			resolution: ResolutionUnresolved,
@@ -265,7 +274,7 @@ func resolveImportedSelectorCall(
 	}
 
 	if len(matchedPkgs) > 1 {
-		callees := actx.calleesIn(calleeKey{importID: imp.id, sel: selName}, matchedPkgs)
+		callees := actx.calleesIn(calleeKey{importID: imp.id, sel: selName, minTypeArgs: minTypeArgs}, matchedPkgs)
 		if callees.count > 1 {
 			return &callTarget{
 				ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},

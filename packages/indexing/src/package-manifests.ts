@@ -199,7 +199,9 @@ function nameFromContent(ecosystem: PackageEcosystem, baseName: string, content:
     case "maven":
       return mavenName(content);
     case "gradle":
-      return gradleName(content);
+      return baseName === "settings.gradle" || baseName === "settings.gradle.kts"
+        ? gradleName(content)
+        : undefined;
     case "composer":
       return npmName(content); // composer.json carries a top-level "name" string like package.json
     case "cargo":

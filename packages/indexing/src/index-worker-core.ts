@@ -196,7 +196,17 @@ export async function runInventoryAnalysisTask(
   task: InventoryAnalysisTask,
   adapters: IndexingAdaptersPort,
   onProgress?: IndexProgressCallback,
+  signal?: AbortSignal,
 ): Promise<InventoryAnalysisResult> {
+  const cancelFlag =
+    task.cancelFlag instanceof SharedArrayBuffer && task.cancelFlag.byteLength >= 4
+      ? new Int32Array(task.cancelFlag, 0, 1)
+      : undefined;
+  const isCancelled = (): boolean =>
+    signal?.aborted === true || (cancelFlag !== undefined && Atomics.load(cancelFlag, 0) !== 0);
+  if (isCancelled()) {
+    throw new IndexingError("indexing/internal", "Inventory analysis cancelled before it started");
+  }
   const service = new IndexService({
     workspaceId: task.workspaceId,
     policy: WorkspaceAccessPolicy.create(task.policyConfig),
@@ -208,6 +218,7 @@ export async function runInventoryAnalysisTask(
     // The content set below never carries the derived layer; the layer must not decide the state.
     moduleLayer: false,
     ...(task.buildInputs === undefined ? {} : { buildInputs: task.buildInputs }),
+    ...(signal === undefined && cancelFlag === undefined ? {} : { isCancelled }),
   });
   const run = await service.runIndexAsync(
     task.rootPath,
@@ -264,8 +275,8 @@ export function startInventoryAnalysisWorker(adapters: IndexingAdaptersPort): vo
   if (workerStarted) return;
   if (isMainThread || parentPort === null) return;
   workerStarted = true;
-  serveInventoryAnalysisRequests(parentPort, (task, onProgress) =>
-    runInventoryAnalysisTask(task, adapters, onProgress),
+  serveInventoryAnalysisRequests(parentPort, (task, onProgress, signal) =>
+    runInventoryAnalysisTask(task, adapters, onProgress, signal),
   );
 }
 

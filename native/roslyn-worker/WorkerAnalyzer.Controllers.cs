@@ -54,6 +54,11 @@ public static partial class WorkerAnalyzer
 
     private static void ExtractControllerRoutes(SourceEntry entry, INamedTypeSymbol controller, ControllerRouteContext context)
     {
+        if (IsTestController(entry, controller, context.Registry))
+        {
+            return;
+        }
+
         // ControllerFeatureProvider.IsController: a public, top-level, concrete, non-generic class.
         if (controller.IsAbstract || controller.IsStatic || controller.IsGenericType || controller.ContainingType is not null ||
             controller.DeclaredAccessibility != Accessibility.Public)
@@ -489,11 +494,14 @@ public static partial class WorkerAnalyzer
 
         var assembler = context.Assembler;
         var cappedPath = CapText(path);
-        var endpoint = assembler.EnsureNode(
-            "Endpoint",
-            CapText($"{verb} {cappedPath}"),
-            anchorEntry.RelativePath,
-            new Dictionary<string, object> { ["method"] = verb, ["path"] = cappedPath });
+        var endpoint = WithDeclarationSpan(
+            assembler.EnsureNode(
+                "Endpoint",
+                CapText($"{verb} {cappedPath}"),
+                anchorEntry.RelativePath,
+                new Dictionary<string, object> { ["method"] = verb, ["path"] = cappedPath, ["framework"] = AspNetCoreFrameworkLabel }),
+            anchorEntry,
+            anchorNode);
 
         var reasons = new List<string>();
         var candidates = new List<string>();

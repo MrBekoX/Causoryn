@@ -26,6 +26,8 @@ const MAX_WORK = 2_000_000;
 const OPEN_REASON = "a supertype outside the request may carry the annotation that the framework finds first, so the path or the verb of this route may differ";
 const OVERLOAD_REASON = "the parameter types of this method and of a method it may override cannot be compared, so the annotation that the framework finds first may differ";
 const UNPROVEN_REASON = "an annotation of an overriding method is not proven to be one of JAX-RS, so the annotation that the framework finds first may differ";
+const INTERFACE_CONFLICT_REASON = "several implemented interfaces declare JAX-RS annotations on this method; precedence is implementation-specific (Jakarta REST 3.6)";
+const INHERITED_CLASS_PATH_REASON = "class- or interface-level @Path inheritance is non-portable across Jakarta REST runtimes (Jersey inherits it, while Jakarta REST 3.6 does not require class-level @Path inheritance)";
 
 function signature(symbol: SymbolDecl): string {
   return `${symbol.name}/${String(symbol.arity ?? "?")}`;
@@ -101,6 +103,8 @@ class Walk {
       table = new Map();
       for (const symbol of entry.file.symbols) {
         if (symbol.parent === undefined || symbol.kind !== "Method" || symbol.isConstructor === true) continue;
+        // Jakarta REST §3.3.1: only public, non-static methods are resource methods.
+        if (symbol.access !== undefined || symbol.isStatic === true) continue;
         const list = table.get(symbol.parent);
         if (list === undefined) table.set(symbol.parent, [symbol]);
         else list.push(symbol);
@@ -141,17 +145,25 @@ class Walk {
       return hit;
     }
     const supertypes = this.hierarchy.supertypesOf(entry);
-    for (const parent of supertypes.parent === undefined ? supertypes.interfaces : [supertypes.parent, ...supertypes.interfaces]) {
-      const found = this.findAnnotated(parent, method, seen, doubts);
-      if (found !== undefined) return found;
+    if (supertypes.parent !== undefined) {
+      const fromParent = this.findAnnotated(supertypes.parent, method, seen, doubts);
+      if (fromParent !== undefined) return fromParent;
     }
-    return undefined;
+    let fromInterface: Declared | undefined;
+    for (const iface of supertypes.interfaces) {
+      const found = this.findAnnotated(iface, method, new Set(seen), doubts);
+      if (found === undefined) continue;
+      if (fromInterface === undefined) fromInterface = found;
+      else if (fromInterface.symbol !== found.symbol) doubts.add(INTERFACE_CONFLICT_REASON);
+    }
+    return fromInterface;
   }
 
   private handle(resourceClass: SymbolEntry): void {
     const origin = this.pathOrigin(resourceClass);
     const resource = origin === undefined ? undefined : this.classPathOf(origin);
     if (origin === undefined || resource === undefined) return;
+    const inheritedClassPath = origin !== resourceClass;
     const order = this.order(resourceClass);
     const open = this.hierarchy.hasOpenChain(resourceClass);
     const candidates = new Map<string, Declared[]>();
@@ -175,6 +187,7 @@ class Walk {
         // A Java class that holds the path and the annotations of the method itself has its routes read in its own file.
         const own = origin === resourceClass && annotated.entry === resourceClass;
         if (own && resourceClass.file.language === "java") continue;
+        if (inheritedClassPath) doubts.add(INHERITED_CLASS_PATH_REASON);
         if (open && !own) doubts.add(OPEN_REASON);
         this.route(resourceClass, resource, annotated, handler, [...doubts][0]);
       }

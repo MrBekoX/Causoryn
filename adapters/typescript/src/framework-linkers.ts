@@ -13,6 +13,7 @@ import {
   firstStatementLine,
   hasModifierOfKind,
   toPosix,
+  unwrapAliasSymbol,
 } from "./analyzer-primitives.js";
 import { emitExpressRoutes } from "./express-route-edges.js";
 import { nextBasePathOf } from "./next-config.js";
@@ -58,16 +59,99 @@ export function detectExpressFramework(
   return { framework: "express", basis: [...basis].sort() };
 }
 
+const NEXT_CONFIG_BASENAMES: ReadonlySet<string> = new Set([
+  "next.config.js",
+  "next.config.mjs",
+  "next.config.ts",
+  "next.config.mts",
+]);
+
+/** Next.js App Router intercepting route segment prefixes: `(.)`, `(..)`, `(..)(..)`, `(...)`. */
+const NEXT_INTERCEPTING_SEGMENT = /^(?:\(\.\)|\(\.\.\)|\(\.\.\)\(\.\.\)|\(\.\.\.\)).+/;
+
+function packageDeclaresNext(jsonText: string | undefined): boolean {
+  if (jsonText === undefined) return false;
+  try {
+    const parsed: unknown = JSON.parse(jsonText);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
+    const rec = parsed as Record<string, unknown>;
+    for (const field of ["dependencies", "devDependencies", "peerDependencies"]) {
+      const deps = rec[field];
+      if (typeof deps === "object" && deps !== null && !Array.isArray(deps)) {
+        if (Object.prototype.hasOwnProperty.call(deps, "next")) return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Next.js framework tespiti: App Router dosya kuralı. `app/` veya
- * `src/app/` altındaki route/page kural dosyaları dayanak listelenir.
+ * Discovers Next.js project roots in the workspace: always includes `""` (workspace
+ * root, preserving legacy projects without a `package.json`), plus any subpackage
+ * directory that has a `next.config.{js,mjs,ts,mts}` or declares `"next"` in its
+ * `package.json`. Sorted deepest-first so nested apps claim their own routes.
+ */
+function discoverNextProjectRoots(
+  entries: readonly SourceEntry[],
+  readProjectJson?: (relativePath: string) => string | undefined,
+): readonly string[] {
+  const roots = new Set<string>([""]);
+  const checkedDirs = new Set<string>([""]);
+  for (const entry of entries) {
+    const posix = toPosix(entry.relativePath);
+    const segments = posix.split("/");
+    if (segments.some((segment) => segment.toLowerCase() === "node_modules")) continue;
+    const base = segments[segments.length - 1] ?? "";
+    if (NEXT_CONFIG_BASENAMES.has(base) && segments.length >= 2) {
+      roots.add(segments.slice(0, -1).join("/"));
+    }
+    if (readProjectJson === undefined) continue;
+    for (let len = segments.length - 1; len >= 1; len -= 1) {
+      const dir = segments.slice(0, len).join("/");
+      if (checkedDirs.has(dir)) break;
+      checkedDirs.add(dir);
+      if (packageDeclaresNext(readProjectJson(`${dir}/package.json`))) {
+        roots.add(dir);
+      }
+    }
+  }
+  return [...roots].sort((a, b) => {
+    const depthDiff = (b === "" ? 0 : b.split("/").length) - (a === "" ? 0 : a.split("/").length);
+    if (depthDiff !== 0) return depthDiff;
+    return a < b ? -1 : a > b ? 1 : 0;
+  });
+}
+
+function resolveNextProjectMatch(
+  relativePath: string,
+  projectRoots: readonly string[],
+): { readonly projectRoot: string; readonly localPath: string } {
+  const posix = toPosix(relativePath);
+  for (const root of projectRoots) {
+    if (root === "") return { projectRoot: "", localPath: posix };
+    if (posix.startsWith(`${root}/`)) {
+      return { projectRoot: root, localPath: posix.slice(root.length + 1) };
+    }
+  }
+  return { projectRoot: "", localPath: posix };
+}
+
+/**
+ * Next.js framework tespiti: App Router dosya kuralı. Kök veya monorepo
+ * alt paketlerindeki `app/` ya da `src/app/` altındaki route/page dosyaları
+ * dayanak listelenir.
  */
 export function detectNextAppRouterFramework(
   entries: readonly SourceEntry[],
+  readProjectJson?: (relativePath: string) => string | undefined,
 ): FrameworkDetection | undefined {
+  const projectRoots = discoverNextProjectRoots(entries, readProjectJson);
   const basis: string[] = [];
   for (const entry of entries) {
-    if (nextAppConvention(entry.relativePath) !== undefined) {
+    const match = resolveNextProjectMatch(entry.relativePath, projectRoots);
+    if (nextAppConvention(match.localPath) !== undefined) {
       basis.push(`file-convention:${entry.relativePath}`);
     }
   }
@@ -98,6 +182,8 @@ interface NextConvention {
   readonly routePath: string;
   /** False for an extension outside the default `pageExtensions`: Next.js routes it only when `next.config` says so, so no Endpoint is created. */
   readonly certain: boolean;
+  /** True when any folder segment is an App Router intercepting route marker (`(.)`, `(..)`, `(..)(..)`, `(...)`). */
+  readonly intercepting?: true;
 }
 
 function nextAppConvention(
@@ -127,6 +213,9 @@ function nextAppConvention(
   // A private folder (`_name`) opts the folder and everything below it out of routing; a slot (`@name`) is a part of the
   // layout of its parent route, not a route of its own.
   if (directories.some((segment) => segment.startsWith("_") || segment.startsWith("@"))) return undefined;
+  if (directories.some((segment) => NEXT_INTERCEPTING_SEGMENT.test(segment))) {
+    return { kind: stem, routePath: "/", certain: defaultExtension, intercepting: true };
+  }
   const routeSegments = directories.filter((segment) => !(segment.startsWith("(") && segment.endsWith(")")));
   const routePath = routeSegments.length === 0 ? "/" : `/${routeSegments.join("/")}`;
   return { kind: stem, routePath, certain: defaultExtension };
@@ -182,10 +271,27 @@ function emitNextRouteEdge(
   context.framework.edges.push(edge);
 }
 
+function resolveExportSpecifierRecord(
+  context: AnalysisContext,
+  entry: SourceEntry,
+  statement: ts.ExportDeclaration,
+  element: ts.ExportSpecifier,
+): NodeRecord | undefined {
+  const rawSymbol =
+    statement.moduleSpecifier !== undefined
+      ? context.checker.getSymbolAtLocation(element.name)
+      : (context.checker.getExportSpecifierLocalTargetSymbol(element) ??
+        context.checker.getSymbolAtLocation(element.propertyName ?? element.name));
+  const symbol = unwrapAliasSymbol(context.checker, rawSymbol);
+  const declaration = symbol?.getDeclarations()?.[0];
+  return resolveSymbolRecord(context, entry, symbol, declaration);
+}
+
 /**
  * route.ts fiil exportları: `export function GET(...)` / `export const GET
- * = ...` biçimindeki HTTP fiil adlı exportlar route handler'dır. Hiç tanınan
- * fiil exportu yoksa kenar üretilmez ve tanı notu düşer (uydurma yasak).
+ * = ...` / `export { fn as GET } from ...` biçimindeki HTTP fiil adlı exportlar
+ * route handler'dır. Hiç tanınan fiil exportu yoksa kenar üretilmez ve tanı
+ * notu düşer (uydurma yasak).
  */
 function collectNextRouteHandlers(
   context: AnalysisContext,
@@ -256,6 +362,37 @@ function collectNextRouteHandlers(
       }
       continue;
     }
+
+    if (
+      ts.isExportDeclaration(statement) &&
+      !statement.isTypeOnly &&
+      statement.exportClause !== undefined &&
+      ts.isNamedExports(statement.exportClause)
+    ) {
+      for (const element of statement.exportClause.elements) {
+        if (element.isTypeOnly) continue;
+        const exportedName = element.name.text;
+        if (!NEXT_HTTP_METHODS.has(exportedName)) continue;
+        const record = resolveExportSpecifierRecord(context, entry, statement, element);
+        if (record === undefined) {
+          assembler.addWarning(
+            `Next.js route handler unresolved: ${entry.relativePath} '${exportedName}' (no edge created)`,
+          );
+          continue;
+        }
+        verbExports += 1;
+        emitNextRouteEdge(
+          context,
+          entry,
+          sourceFile,
+          element,
+          record,
+          exportedName,
+          convention,
+        );
+      }
+      continue;
+    }
   }
 
   if (verbExports === 0) {
@@ -309,6 +446,22 @@ function collectNextPageHandler(
       }
       break;
     }
+    if (
+      ts.isExportDeclaration(statement) &&
+      !statement.isTypeOnly &&
+      statement.exportClause !== undefined &&
+      ts.isNamedExports(statement.exportClause)
+    ) {
+      const defaultSpec = statement.exportClause.elements.find(
+        (element) => !element.isTypeOnly && element.name.text === "default",
+      );
+      if (defaultSpec !== undefined) {
+        defaultExportSeen = true;
+        anchor = defaultSpec;
+        handlerRecord = resolveExportSpecifierRecord(context, entry, statement, defaultSpec);
+        break;
+      }
+    }
   }
 
   if (handlerRecord !== undefined && anchor !== undefined) {
@@ -340,9 +493,27 @@ export function collectNextAppRouterRoutes(
   entry: SourceEntry,
   sourceFile: ts.SourceFile,
 ): void {
-  const hasRootApp = lazySlot(context, "nextRootApp", () => [...context.entryByRelativePath.keys()].some((relativePath) => toPosix(relativePath).startsWith("app/")));
-  const convention = nextAppConvention(entry.relativePath, hasRootApp);
+  const projectRoots = lazySlot(context, "nextProjectRoots", () =>
+    discoverNextProjectRoots([...context.entryByRelativePath.values()], context.readProjectJson),
+  );
+  const match = resolveNextProjectMatch(entry.relativePath, projectRoots);
+  const rootAppDirs = lazySlot(context, "nextRootAppByProject", () => new Map<string, boolean>());
+  let hasRootApp = rootAppDirs.get(match.projectRoot);
+  if (hasRootApp === undefined) {
+    const appPrefix = match.projectRoot === "" ? "app/" : `${match.projectRoot}/app/`;
+    hasRootApp = [...context.entryByRelativePath.keys()].some((relativePath) =>
+      toPosix(relativePath).startsWith(appPrefix),
+    );
+    rootAppDirs.set(match.projectRoot, hasRootApp);
+  }
+  const convention = nextAppConvention(match.localPath, hasRootApp);
   if (convention === undefined) return;
+  if (convention.intercepting === true) {
+    context.assembler.addWarning(
+      `Next.js intercepting route not modeled: ${entry.relativePath} uses an App Router intercepting route marker ((.), (..), (..)(..), or (...)); no literal Endpoint created`,
+    );
+    return;
+  }
   if (!convention.certain) {
     context.assembler.addWarning(
       `Next.js route not modeled: ${entry.relativePath} has an extension outside the default pageExtensions (tsx, ts, jsx, js); next.config is not read, no Endpoint created`,
@@ -350,11 +521,12 @@ export function collectNextAppRouterRoutes(
     return;
   }
   // The base path of the project prefixes every route; a configuration the worker cannot read leaves the path unknown.
-  const basePath = nextBasePathOf(context);
+  const basePath = nextBasePathOf(context, match.projectRoot);
   if (basePath.kind === "unreadable") {
     const warned = lazySlot(context, "nextBasePathWarned", () => new Set<string>());
-    if (!warned.has(basePath.reason)) {
-      warned.add(basePath.reason);
+    const warnKey = `${match.projectRoot}:${basePath.reason}`;
+    if (!warned.has(warnKey)) {
+      warned.add(warnKey);
       context.assembler.addWarning(`Next.js route not modeled: the base path of the application is not known (${basePath.reason}); no Endpoint created for its App Router files`);
     }
     return;

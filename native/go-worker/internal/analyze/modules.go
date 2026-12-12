@@ -29,9 +29,9 @@ type importSpec struct {
 	modDirText string // boundName(modDir)
 }
 
-// newImportSpec resolves an import through the go.mod roots once.
-func newImportSpec(id int, localName, importPath string, aliased bool, modRoots []goModRoot, fromDir string) importSpec {
-	modDir, modMatched := resolveImportDir(modRoots, fromDir, importPath)
+// newImportSpec resolves an import through the go.mod and go.work roots once.
+func newImportSpec(id int, localName, importPath string, aliased bool, modRoots []goModRoot, workRoots []goWorkRoot, fromDir string) importSpec {
+	modDir, modMatched := resolveImportDirWithWork(modRoots, workRoots, fromDir, importPath)
 	return importSpec{
 		id:         id,
 		localName:  localName,
@@ -137,6 +137,9 @@ func parseGoModModulePath(content string) string {
 func parseModuleFiles(moduleFiles []ModuleFile) []goModRoot {
 	var roots []goModRoot
 	for _, mf := range moduleFiles {
+		if isGoWorkPath(mf.RelativePath) {
+			continue
+		}
 		modPath := parseGoModModulePath(mf.Content)
 		if modPath == "" {
 			continue
@@ -276,9 +279,28 @@ func parseGoModReplaces(content string) []replaceDirective {
 			inBlock = false
 			continue
 		case inBlock:
-		case strings.HasPrefix(line, "replace") && strings.HasPrefix(strings.TrimSpace(line[len("replace"):]), "("):
+			if strings.HasSuffix(line, ")") {
+				line = strings.TrimSpace(strings.TrimSuffix(line, ")"))
+				inBlock = false
+				if line == "" {
+					continue
+				}
+			}
+		case strings.HasPrefix(line, "replace") && strings.HasPrefix(strings.TrimSpace(line[len("replace"):]), "(") &&
+			(len(line) == len("replace") || line[len("replace")] == ' ' || line[len("replace")] == '\t' || line[len("replace")] == '('):
 			inBlock = true
-			continue
+			rest := strings.TrimSpace(strings.TrimSpace(line[len("replace"):])[1:])
+			if rest == "" {
+				continue
+			}
+			if strings.HasSuffix(rest, ")") {
+				inBlock = false
+				rest = strings.TrimSpace(strings.TrimSuffix(rest, ")"))
+				if rest == "" {
+					continue
+				}
+			}
+			line = rest
 		case strings.HasPrefix(line, "replace") && len(line) > len("replace") && (line[len("replace")] == ' ' || line[len("replace")] == '\t'):
 			line = strings.TrimSpace(line[len("replace"):])
 		default:
@@ -288,7 +310,7 @@ func parseGoModReplaces(content string) []replaceDirective {
 		if !found {
 			continue
 		}
-		oldFields, newFields := strings.Fields(left), strings.Fields(right)
+		oldFields, newFields := splitModFields(left), splitModFields(right)
 		if len(oldFields) == 0 || len(newFields) == 0 {
 			continue
 		}
@@ -400,46 +422,7 @@ func governingRoot(modRoots []goModRoot, dir string) *goModRoot {
 // that two go.mod files of the workspace declare is ambiguous (the build uses
 // the replacement or the module cache, which the worker does not follow).
 func resolveImportDir(modRoots []goModRoot, fromDir, importPath string) (string, bool) {
-	if !isCanonicalImportPath(importPath) {
-		return "", false
-	}
-	if main := governingRoot(modRoots, fromDir); main != nil {
-		var best *replaceDirective
-		for i := range main.replaces {
-			r := &main.replaces[i]
-			if (importPath == r.oldPath || strings.HasPrefix(importPath, r.oldPath+"/")) && (best == nil || len(r.oldPath) > len(best.oldPath)) {
-				best = r
-			}
-		}
-		if best != nil {
-			if !best.local || strings.HasPrefix(best.newPath, "/") {
-				return "", false
-			}
-			base := path.Clean(path.Join(main.rootDir, best.newPath))
-			if base == ".." || strings.HasPrefix(base, "../") {
-				return "", false
-			}
-			if importPath == best.oldPath {
-				return base, true
-			}
-			return path.Join(base, importPath[len(best.oldPath)+1:]), true
-		}
-	}
-	dir, matched := resolveImportDirByGoMod(modRoots, importPath)
-	if !matched {
-		return "", false
-	}
-	// Two modules of the workspace with the same module path: which one the build uses is not known.
-	owners := 0
-	for _, mr := range modRoots {
-		if mr.modulePath == modulePathOf(modRoots, importPath) {
-			owners++
-		}
-	}
-	if owners > 1 {
-		return "", false
-	}
-	return dir, true
+	return resolveImportDirWithWork(modRoots, nil, fromDir, importPath)
 }
 
 // modulePathOf — the longest module path of the workspace that importPath equals

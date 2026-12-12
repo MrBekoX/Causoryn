@@ -97,7 +97,7 @@ def dotted_origin(analyzer: Any, expression: ast.expr) -> Optional[Tuple[Any, li
     full = origin.split(".") + chain[1:]
     collector = analyzer.collector
     for cut in range(len(full) - 1, 0, -1):
-        path = collector.module_paths.get(".".join(full[:cut]))
+        path = collector.resolve_module_path(".".join(full[:cut]), analyzer.path)
         if path is not None:
             other = collector.analyzers.get(path)
             return (other, full[cut:]) if other is not None else None

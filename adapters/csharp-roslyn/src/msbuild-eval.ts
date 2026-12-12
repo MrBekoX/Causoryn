@@ -255,7 +255,13 @@ function collectImport(
   const project = attribute(element, "Project");
   if (project === undefined) return;
   const resolved = resolveImport(file, project, conditionOf(element));
-  if ("skipped" in resolved || "unavailable" in resolved) return;
+  if ("skipped" in resolved) return;
+  if ("unavailable" in resolved) {
+    if (resolved.uncertain === true) {
+      sink.issues.push(`${file.relativePath} imports ${snippet(project)}, which could not be evaluated (${resolved.unavailable})`);
+    }
+    return;
+  }
   const imported = resolved.file;
   if (resolved.conditional === true) {
     if (containsElement(imported.root, "compile")) {

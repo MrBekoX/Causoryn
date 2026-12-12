@@ -58,6 +58,7 @@ type importKey struct {
 	path     string
 	governed bool
 	fromRoot string // the go.mod root that governs the importing file (its replace directives apply)
+	fromWork string // the go.work root that governs the importing file (if any)
 }
 
 func isImportableFile(f *fileCtx) bool {
@@ -214,7 +215,11 @@ func (idx *importIndex) classify(actx *analysisContext, governed bool, fromDir, 
 	if main := governingRoot(actx.modRoots, fromDir); main != nil {
 		fromRoot = main.rootDir
 	}
-	key := importKey{path: importPath, governed: governed, fromRoot: fromRoot}
+	fromWork := ""
+	if work := governingWork(actx.workRoots, fromDir); work != nil {
+		fromWork = work.rootDir
+	}
+	key := importKey{path: importPath, governed: governed, fromRoot: fromRoot, fromWork: fromWork}
 	if out, ok := idx.outcomes[key]; ok {
 		return out
 	}
@@ -230,7 +235,7 @@ func (idx *importIndex) decide(actx *analysisContext, governed bool, fromDir, im
 	if !isCanonicalImportPath(importPath) {
 		return unresolvedOutcome(importPath, "is not a canonical import path (empty, '.' or '..' element, or a leading or trailing '/')")
 	}
-	if modDir, matched := resolveImportDir(actx.modRoots, fromDir, importPath); matched {
+	if modDir, matched := resolveImportDirWithWork(actx.modRoots, actx.workRoots, fromDir, importPath); matched {
 		return idx.dirOutcome(importPath, modDir, true, "through go.mod")
 	}
 	if governed {
@@ -250,7 +255,7 @@ func emitImportEdges(actx *analysisContext, gb *graphBuilder, files []*fileCtx) 
 		if f.f == nil {
 			continue
 		}
-		governed := fileHasGoverningGoMod(actx.modRoots, f.dir)
+		governed := fileHasGoverningModule(actx.modRoots, actx.workRoots, f.dir)
 		seen := map[importSpecKey]struct{}{}
 		for _, spec := range f.f.Imports {
 			if gb.sizeBudget.exceeded {

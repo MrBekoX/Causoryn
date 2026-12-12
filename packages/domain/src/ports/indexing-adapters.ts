@@ -181,6 +181,14 @@ export interface AnalyzePythonWorkspacePortInput {
   readonly workspaceId: string;
   readonly files: readonly AdapterSourceFile[];
   readonly workspaceRoot?: string;
+  /**
+   * In-memory Python runner configuration files (`pytest.toml`, `.pytest.toml`,
+   * `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`) of
+   * an analyzed historical commit. When present (even empty), configuration is
+   * read exclusively from this list and never from live disk under
+   * `workspaceRoot`. Absent: the working tree is read (normal indexing).
+   */
+  readonly buildInputs?: readonly AdapterRelativeSourceFile[];
   readonly options?: PythonAdapterPortOptions;
 }
 
@@ -225,6 +233,13 @@ export interface AnalyzeGoWorkspacePortInput {
   readonly workspaceId: string;
   readonly files: readonly AdapterSourceFile[];
   readonly moduleFiles?: readonly AdapterRelativeSourceFile[];
+  /**
+   * In-memory Go workspace build files (`go.work`) of an analyzed historical
+   * commit. When present (even empty), `go.work` discovery reads exclusively
+   * from this list and never from live disk under `workspaceRoot`. Absent: the
+   * working tree is read (normal indexing).
+   */
+  readonly buildInputs?: readonly AdapterRelativeSourceFile[];
   readonly workspaceRoot?: string;
   readonly options?: GoAdapterPortOptions;
 }
