@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -14,6 +14,7 @@ import {
   type ToolProfile,
 } from "@causoryn/mcp-server";
 
+import { parseSarifOrThrow } from "../packages/mcp-server/test/helpers/sarif-schema.js";
 import {
   BUILT_CAUSORYN_CLI,
   FIXED_CLOCK_T0,
@@ -26,7 +27,10 @@ import {
  * Spec sources:
  * - docs/en/tool-contracts.md (preflight_change, verify_change, insights, git_insights)
  * - CHANGELOG.md [0.6.0] (causoryn check CLI, SARIF 2.1.0, exit codes 0/1/2)
- * - raw/context-inject/standards/sarif-oasis-2.1.0-schema.json (official OASIS JSON Schema)
+ * - SARIF 2.1.0 (OASIS): always validated with the strict structural validator of
+ *   packages/mcp-server/test/helpers/sarif-schema.ts; additionally cross-checked against the
+ *   official OASIS JSON Schema when a local copy exists (the schema is governed by the OASIS
+ *   IPR policy and is not vendored into this MIT repository, so CI checkouts skip that part).
  */
 
 const WS = "ws_audit_tools_cli";
@@ -104,7 +108,8 @@ interface AjvInstance {
 
 const requireCjs = createRequire(import.meta.url);
 
-function buildOfficialSarifValidator(): { validate: (doc: unknown) => boolean; errorsText: () => string } {
+function buildOfficialSarifValidator(): { validate: (doc: unknown) => boolean; errorsText: () => string } | null {
+  if (!existsSync(SARIF_SCHEMA_PATH)) return null;
   const raw = JSON.parse(readFileSync(SARIF_SCHEMA_PATH, "utf8")) as Record<string, unknown>;
   const schema = { ...raw };
   delete schema["$schema"];
@@ -118,6 +123,17 @@ function buildOfficialSarifValidator(): { validate: (doc: unknown) => boolean; e
     validate: (doc: unknown) => Boolean(fn(doc)),
     errorsText: () => ajv.errorsText(fn.errors),
   };
+}
+
+const OFFICIAL_SARIF_VALIDATOR = buildOfficialSarifValidator();
+
+/** Strict structural SARIF 2.1.0 validation, plus the official OASIS schema when a local copy exists. */
+function validateSarifOutput(stdout: string): void {
+  parseSarifOrThrow(stdout);
+  if (OFFICIAL_SARIF_VALIDATOR !== null) {
+    const doc: unknown = JSON.parse(stdout);
+    expect(OFFICIAL_SARIF_VALIDATOR.validate(doc), OFFICIAL_SARIF_VALIDATOR.errorsText()).toBe(true);
+  }
 }
 
 function runCausorynCheck(args: readonly string[]): { status: number | null; stdout: string; stderr: string } {
@@ -378,19 +394,16 @@ describe("causoryn_insights & causoryn_git_insights (insights profile)", { timeo
   });
 });
 
-describe("causoryn check CLI: official OASIS SARIF 2.1.0 schema validation & exit codes 0/1/2", { timeout: 120_000 }, () => {
-  const sarifValidator = buildOfficialSarifValidator();
-
-  it("exits 0 on clean workspace and validates SARIF against official OASIS sarif-oasis-2.1.0-schema.json", () => {
+describe("causoryn check CLI: SARIF 2.1.0 validation & exit codes 0/1/2", { timeout: 120_000 }, () => {
+  it("exits 0 on clean workspace and emits SARIF that passes the strict SARIF 2.1.0 validation", () => {
     const { root } = createGitProject(BASE_PROJECT);
     const run = runCausorynCheck([root, "--format", "sarif", "--base", "HEAD"]);
     expect(run.status, run.stderr).toBe(0);
-    const doc = JSON.parse(run.stdout) as Record<string, unknown>;
-    expect(sarifValidator.validate(doc), sarifValidator.errorsText()).toBe(true);
+    validateSarifOutput(run.stdout);
     expect(run.stdout).not.toContain(root);
   });
 
-  it("exits 1 on architecture + contract + insights findings, validates against OASIS SARIF 2.1.0 schema, and is byte-deterministic", () => {
+  it("exits 1 on architecture + contract + insights findings, emits valid SARIF 2.1.0, and is byte-deterministic", () => {
     const { root } = createGitProject(BASE_PROJECT);
     writeRel(
       root,
@@ -423,8 +436,8 @@ describe("causoryn check CLI: official OASIS SARIF 2.1.0 schema validation & exi
     expect(run1.status, run1.stderr).toBe(1);
     expect(run1.stdout).toBe(run2.stdout); // byte-for-byte deterministic
 
+    validateSarifOutput(run1.stdout);
     const doc = JSON.parse(run1.stdout) as { runs: Array<{ results: Array<{ ruleId: string }> }> };
-    expect(sarifValidator.validate(doc), sarifValidator.errorsText()).toBe(true);
     const ruleIds = (doc.runs[0]?.results ?? []).map((r) => r.ruleId);
     expect(ruleIds.some((id) => id.includes("ui-no-db"))).toBe(true);
     expect(ruleIds.some((id) => id.startsWith("causoryn/contracts/"))).toBe(true);

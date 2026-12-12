@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,13 +15,34 @@ import {
 const cleanups: Array<() => void> = [];
 const spawnedPids: number[] = [];
 
+/**
+ * Whether `pid` is a running process. A sidecar that was killed after its parent worker thread
+ * was terminated stays a zombie on POSIX until its parent process exits; it no longer runs, so a
+ * zombie (`Z`) or dead (`X`) state counts as stopped.
+ */
 function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+  if (process.platform === "linux") {
+    try {
+      const stat = readFileSync(`/proc/${String(pid)}/stat`, "utf8");
+      const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+      return state !== "Z" && state !== "X";
+    } catch {
+      return false;
+    }
+  }
+  if (process.platform === "darwin") {
+    try {
+      return !execFileSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).trim().startsWith("Z");
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 async function waitUntilDead(pid: number, timeoutMs = 8_000): Promise<boolean> {
