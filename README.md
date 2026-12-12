@@ -15,7 +15,7 @@
 
 # Causoryn
 
-**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It analyzes **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, **Rust**, **Java**, **Kotlin**, and **PHP** strictly read-only, exposes a lean **11-tool default `core` profile** (with optional `wiki`, `history`, and backward-compatible `full` profiles), and ships **5 canonical agent skills**.
+**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** for AI coding agents over MCP (`stdio`). It analyzes **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, **Rust**, **Java**, **Kotlin**, and **PHP** strictly read-only, exposes a lean **11-tool default `core` profile** (with optional `wiki`, `history`, `insights`, and backward-compatible `full` profiles), and ships **5 canonical agent skills**.
 
 > **Pre-1.0 Release Status:** `0.6.0` is a **Pre-1.0** release (not `1.0.0`; historical `v0.1.0` remains frozen at `4c9c188f`). Since `0.3.0` the default MCP tool surface is the 11-tool `core` profile (previously 29 tools); start the server with `--tool-profile full` to keep the legacy tool names (see the migration notes in [`CHANGELOG.md`](CHANGELOG.md)). Remaining `1.0.0` release gates are tracked transparently in [`CHANGELOG.md`](CHANGELOG.md) and [`docs/en/implementation-status.md`](docs/en/implementation-status.md).
 >
@@ -42,6 +42,17 @@ flowchart LR
   MCP <-->|"MCP evidence & optional annotations"| AGENT["Your Host Coding Agent<br/>Claude Code · Codex · Antigravity · ZCode"]
   MCP -->|"Fail-Closed Validation + Layout"| PORTAL["Offline Visual Portals<br/>Interactive (SHA-256 CSP) · Zero-JS SVG · Mermaid · Brief"]
 ```
+
+### How Causoryn Works & Where the Host LLM Steps In
+
+Causoryn itself is **100% zero-LLM**: it parses your repository with compiler APIs and AST/tree-sitter analyzers, persists an immutable evidence-backed graph in a shared SQLite database outside your repository, and answers MCP tool calls locally. Your **external host coding agent** (Claude Code, Codex, Antigravity, or ZCode — using whichever model you selected) acts as the **Host LLM** at four clear touchpoints:
+
+| Stage | What Causoryn Does (Local, Zero-LLM) | Where the Host LLM Steps In |
+|---|---|---|
+| **1. Orchestration** | Exposes 11 `core` MCP tools (`tools/list`) and 5 workflow skills (`skills/*/SKILL.md`) over `stdio` | Reads your natural-language prompt, chooses which Causoryn tools to call, and chains them (`status -> map/trace -> preflight -> verify`) |
+| **2. Evidence & Reasoning** | Returns exact symbols, call/route/contract edges, source-span `evidenceId`s, and honest `verified` / `heuristic` / `unresolved` / `gap` labels | Interprets the structured graph output, reads raw source files when needed, and reasons across `heuristic` or `gap` boundaries (for example, dynamic dispatch or factory-returned route handlers) |
+| **3. Editing & Testing** | Stays strictly read-only on your workspace and never runs test commands | Applies code edits with host editing tools, runs your test suite in the host terminal, and optionally passes results to `causoryn_verify_change` (recorded honestly as `host_asserted`) |
+| **4. Visual Portals (Optional)** | Generates structural diagrams (`view: "architecture"` / `"interactive"`) with zero LLM; validates optional `annotations` fail-closed against real snapshot IDs | Drafts optional human-readable `annotations` (`domains`, `moduleNotes`, `flows`, `guidedTour`, `decisions`, `risks`) strictly grounded in Step 1's blueprint IDs and evidence |
 
 ---
 
@@ -93,6 +104,20 @@ npx causoryn@latest setup --client claude-code --uninstall --yes
   ```
 
 > **Security note:** Prefer `causoryn setup` or a host plugin over a bare `npx causoryn mcp` server entry (for example the MCP Registry entry). On macOS and Linux npm starts the command through an `sh` it looks up on a `PATH` that begins with the project's `node_modules/.bin`, so a hostile repository's `node_modules/.bin/sh` runs before Causoryn starts. Causoryn reports this afterwards (`stderr`, `causoryn_status`, `causoryn doctor`) but cannot prevent it. See [`SECURITY.md`](SECURITY.md).
+
+### How Hosts Use the Published `causoryn` npm Package
+
+The `causoryn` npm package is a self-contained runtime bundle (`dist/mcp-server.mjs`, `dist/index-worker.mjs`, `dist/tree-sitter-worker.mjs` + `.wasm` grammars, prebuilt `better-sqlite3`, `native/` sidecar workers, `skills/`, and host plugin manifests) with `"dependencies": {}`. Each host consumes that downloaded npm package in one of two ways:
+
+| Installation Path | How the npm Package Lands on Disk | What Each Host Executes at Session Startup |
+|---|---|---|
+| **Option 1: `npx causoryn@latest setup`** *(all 4 hosts — recommended)* | `npx` downloads `causoryn` into a temporary cache, then `setup` atomically copies the full runtime into a permanent user-private folder **`~/.causoryn/runtime/`**, copies the 5 skills into the host's skills directory, and patches the host's MCP config file (`~/.claude.json`, `$CODEX_HOME/config.toml`, `~/.gemini/config/mcp_config.json`, or `~/.zcode/cli/config.json`). | Host starts **`<absolute node> ~/.causoryn/runtime/scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client <host>`** directly over `stdio`. No `npx` runs at startup, and the entry survives `npx` cache cleanups. |
+| **Option 2: Claude Code Plugin Marketplace** | `.claude-plugin/marketplace.json` declares `source: "npm", package: "causoryn"`. Claude Code downloads the npm tarball into its local plugin cache and reads `.claude-plugin/plugin.json` inside that unpacked package. | Claude Code runs `node ${CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs --expected-version 0.6.0 --project-dir ${CLAUDE_PROJECT_DIR} ...`, which verifies the version and imports `dist/mcp-server.mjs` directly (no nested `npx`). |
+| **Option 2: Codex Plugin Marketplace** | `.agents/plugins/marketplace.json` declares `source: "npm", package: "causoryn"`. Codex unpacks the npm tarball into `$CODEX_HOME/plugins/cache/...` and reads `.codex-plugin/plugin.json` + `.codex-plugin/mcp.json`. | Codex executes `./scripts/causoryn-plugin` (`.cmd` on Windows) inside the plugin root -> `plugin-mcp-launcher.mjs` -> `dist/mcp-server.mjs`, binding the project from Codex's per-call `codex/sandbox-state` metadata. |
+| **Option 2: Antigravity Plugin Loader** | Installing from `https://github.com/MrBekoX/Causoryn` reads root `plugin.json` + `mcp_config.json`; installing from an unpacked `causoryn` npm package reads its bundled `mcp_config.json`. | Repo root runs `scripts/causoryn-antigravity` (`.cmd` on Windows) -> `npx -y --ignore-scripts --prefix "${PLUGIN_DATA}" causoryn@0.6.0 mcp ...` (downloads into `PLUGIN_DATA` outside your workspace); unpacked npm package runs `scripts/causoryn-plugin` directly. Workspace binds via MCP `roots/list`. |
+| **Option 2: ZCode Plugin Marketplace** | ZCode does not install npm sources directly; instead, `causoryn-zcode-marketplace.json` points to the SHA-256-verified GitHub Release zip (`causoryn-zcode-plugin-0.6.0.zip`, identical files to the npm tarball). | ZCode unpacks the zip into `~/.zcode/cli/plugins/cache/...` and runs `node ${ZCODE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs --project-dir ${ZCODE_PROJECT_DIR} ...` -> `dist/mcp-server.mjs`. |
+
+Regardless of which host or installation option you choose, every host opens the **same shared per-workspace index** (`~/.causoryn/workspaces/<slug>-<hash12>/graph.sqlite`) coordinated by single-writer `build_leases`.
 
 ---
 
@@ -182,18 +207,18 @@ Running `causoryn_preflight_change` before editing `src/services/orders-service.
   "status": "ok",
   "coverage": {
     "tier": "L2",
-    "resolvedEdges": 30,
-    "unresolvedEdges": 1,
+    "resolvedEdges": 31,
+    "unresolvedEdges": 0,
     "totalEdges": 31,
-    "coverageRatio": 0.9677,
+    "coverageRatio": 1,
     "byLanguage": {
       "typescript": {
         "tier": "L2",
         "files": 5,
-        "verifiedEdges": 30,
-        "heuristicEdges": 0,
-        "unresolvedEdges": 1,
-        "coverageRatio": 0.9677
+        "verifiedEdges": 24,
+        "heuristicEdges": 2,
+        "unresolvedEdges": 0,
+        "coverageRatio": 1
       }
     }
   },
@@ -205,12 +230,12 @@ Running `causoryn_preflight_change` before editing `src/services/orders-service.
     ],
     "impactCandidates": [
       {
-        "kind": "File",
-        "qualifiedName": "src/routes/orders.ts",
+        "kind": "Function",
+        "qualifiedName": "createOrdersRoute",
         "certainty": "direct",
         "resolution": "verified",
         "minDepth": 1,
-        "pathEvidenceIds": ["evidence:7d09d378..."]
+        "pathEvidenceIds": ["evidence:28d763a4..."]
       },
       {
         "kind": "File",
@@ -218,7 +243,15 @@ Running `causoryn_preflight_change` before editing `src/services/orders-service.
         "certainty": "direct",
         "resolution": "verified",
         "minDepth": 1,
-        "pathEvidenceIds": ["evidence:7847f95a..."]
+        "pathEvidenceIds": ["evidence:a1ee0a04..."]
+      },
+      {
+        "kind": "File",
+        "qualifiedName": "src/routes/orders.ts",
+        "certainty": "direct",
+        "resolution": "verified",
+        "minDepth": 1,
+        "pathEvidenceIds": ["evidence:4815e208..."]
       }
     ]
   }
@@ -266,7 +299,7 @@ Default **`--tool-profile core`** registers **11 consolidated tools**:
 - **Verify:** `causoryn_verify_change` (`.causoryn/architecture.rules.yaml` loaded from trusted `baseRef`)
 - **Explain & Export:** `causoryn_get_evidence`, `causoryn_export_documentation`
 
-Optional profiles add Living Wiki (`--tool-profile wiki`, 8 tools), Git architecture history (`--tool-profile history`, 2 tools), or full legacy compatibility (`--tool-profile full`, all 29 legacy tool names + 3 consolidated core tools). See [`packages/causoryn/README.md`](packages/causoryn/README.md) for the standalone npm package reference.
+Optional profiles add Living Wiki (`--tool-profile wiki`, 8 tools), Git architecture history (`--tool-profile history`, 2 tools), read-only graph & Git insights (`--tool-profile insights`, 2 tools: `causoryn_insights` and `causoryn_git_insights`), or full legacy compatibility (`--tool-profile full`, all 29 legacy tool names + 3 consolidated core tools + 2 insights tools = 34 tools). See [`packages/causoryn/README.md`](packages/causoryn/README.md) for the standalone npm package reference.
 
 ---
 
@@ -277,8 +310,8 @@ Full bilingual engineering documentation is organized by [Diátaxis](https://dia
 | Category | English (`docs/en/`) | Türkçe (`docs/`) |
 |---|---|---|
 | **Documentation Hubs** | [English Documentation Hub](docs/en/README.md) | [Türkçe Dokümantasyon Merkezi](docs/README.md) |
-| **Tutorials & How-To** | **[5-Minute Quickstart Tutorial](docs/en/tutorial-5-minutes.md)** · [Prompting & Architecture Portals](docs/en/prompting-and-architecture-portals.md) · [CLI & Configuration](docs/en/cli-and-configuration.md) · [Host Setup Guides](docs/en/README.md#1-tutorials--how-to-guides) | [Prompt ve Mimari Portal Rehberi](docs/prompting-and-architecture-portals.md) · [CLI ve Konfigürasyon](docs/cli-and-configuration.md) · [Host Kurulum Kılavuzları](docs/README.md#1-başlangıç-ve-uygulama-rehberleri-tutorials--how-to) |
-| **Reference** | [MCP Tool Contracts (11 Core / 32 Full)](docs/en/tool-contracts.md) · [8-Language Analyzers](docs/en/language-analyzers.md) · [Living Wiki Spec](docs/en/wiki-spec.md) · [Compatibility Matrix](docs/en/compatibility-matrix.md) | [MCP Araç Sözleşmeleri](docs/tool-contracts.md) · [8 Dilli Analizörler](docs/language-analyzers.md) · [Living Wiki Belirtimi](docs/wiki-spec.md) · [Uyumluluk Matrisi](docs/compatibility-matrix.md) |
+| **Tutorials & How-To** | **[5-Minute Quickstart Tutorial](docs/en/tutorial-5-minutes.md)** · [Prompting & Architecture Portals](docs/en/prompting-and-architecture-portals.md) · [CLI & Configuration](docs/en/cli-and-configuration.md) · [Host Setup Guides](docs/en/README.md#1-tutorials--how-to-guides) | [Prompt ve Mimari Portal Rehberi](docs/prompting-and-architecture-portals.md) · [CLI ve Konfigürasyon](docs/cli-and-configuration.md) · [Host Kurulum Kılavuzları](docs/README.md#1-eğitimler-ve-uygulama-rehberleri-tutorials--how-to) |
+| **Reference** | [MCP Tool Contracts (11 Core / 34 Full)](docs/en/tool-contracts.md) · [8-Language Analyzers](docs/en/language-analyzers.md) · [Living Wiki Spec](docs/en/wiki-spec.md) · [Compatibility Matrix](docs/en/compatibility-matrix.md) | [MCP Araç Sözleşmeleri](docs/tool-contracts.md) · [8 Dilli Analizörler](docs/language-analyzers.md) · [Living Wiki Belirtimi](docs/wiki-spec.md) · [Uyumluluk Matrisi](docs/compatibility-matrix.md) |
 | **Explanation & Architecture** | [Architecture Overview](docs/en/architecture.md) · [No-LLM Architecture Policy](docs/en/adr/ADR-002-no-llm.md) | [Mimari Özeti](docs/architecture.md) · [No-LLM Politikası](docs/adr/ADR-002-no-llm.md) |
 | **Assurance & Benchmarks** | [Security Audit](docs/en/security-pass.md) · [Benchmarks](docs/en/benchmarks.md) · [Implementation Status](docs/en/implementation-status.md) | [Güvenlik Denetimi](docs/security-pass.md) · [Performans Ölçümleri](docs/benchmarks.md) · [Uygulama Durumu](docs/implementation-status.md) |
 | **Single-File Bilingual Overview** | [Bilingual Architecture & Project Overview (TR · EN)](docs/project-overview.tr-en.md) | [İki Dilli Proje ve Mimari Özeti (TR · EN)](docs/project-overview.tr-en.md) |

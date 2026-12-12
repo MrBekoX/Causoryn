@@ -7,7 +7,7 @@ description: Primary orchestration runbook for the Causoryn local, deterministic
 
 Causoryn is a **local, deterministic, LLM-free** static and architectural analysis engine
 served over MCP across TypeScript/JavaScript (ESM & CommonJS, `tsconfig.json`/`jsconfig.json`),
-C# (Roslyn), Python, Go, and Rust. Analysis reads workspace files, and every verified edge
+C# (Roslyn), Python, Go, Rust, Java, Kotlin, and PHP. Analysis reads workspace files, and every verified edge
 carries source-span provenance. SQLite snapshots and wiki indexes use the authorized data root
 outside the workspace. Artifact writes require a separately authorized output directory. The
 automatic data directory places exports outside the source tree. Repeatable analysis requires

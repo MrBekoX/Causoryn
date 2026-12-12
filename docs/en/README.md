@@ -2,7 +2,7 @@
 
 > **Language:** [Türkçe](../README.md) | **English** · [Root README](../../README.md) · [Bilingual Project Overview (TR · EN)](../project-overview.tr-en.md)
 
-**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** over MCP (`stdio`). It builds an evidence-backed dependency, symbol, hierarchy, route, contract, and test graph for **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, **Rust**, **Java**, **Kotlin**, and **PHP** strictly read-only, exposing a lean **11-tool default `core` profile** (plus optional `wiki`, `history`, and backward-compatible `full` profiles) and **5 canonical agent skills**.
+**Causoryn** is a **local, deterministic, zero-LLM compiler-grade code graph and `preflight -> verify` change guard** over MCP (`stdio`). It builds an evidence-backed dependency, symbol, hierarchy, route, contract, and test graph for **TypeScript / JavaScript**, **C# / Roslyn**, **Python**, **Go**, **Rust**, **Java**, **Kotlin**, and **PHP** strictly read-only, exposing a lean **11-tool default `core` profile** (plus optional `wiki`, `history`, `insights`, and backward-compatible `full` profiles) and **5 canonical agent skills**.
 
 > **Status:** reflects Causoryn 0.6.0, a pre-1.0 release (not `1.0.0`; historical `v0.1.0` remains frozen at `4c9c188f`). The default MCP surface is the 11-tool `core` profile. Remaining `1.0.0` release gates are tracked in [Implementation Status](implementation-status.md), the [Engineering Backlog](BACKLOG.md) and [CHANGELOG.md](../../CHANGELOG.md).
 
@@ -38,7 +38,7 @@ All guides are organized into the four [Diátaxis](https://diataxis.fr/) quadran
 
 | Guide | Scope | Turkish Counterpart |
 |---|---|---|
-| [MCP Tool Contracts (`tool-contracts.md`)](tool-contracts.md) | Default **11-tool `core` profile** (`--tool-profile core\|wiki\|history\|full`), full 29 legacy + 3 consolidated tool specifications, 10-field envelope with `coverage.byLanguage`, `readOnlyHint` annotations, and error codes | [Araç Sözleşmeleri](../tool-contracts.md) |
+| [MCP Tool Contracts (`tool-contracts.md`)](tool-contracts.md) | Default **11-tool `core` profile** (`--tool-profile core\|wiki\|history\|insights\|full`), full 29 legacy + 3 consolidated + 2 insights tool specifications, 10-field envelope with `coverage.byLanguage`, `readOnlyHint` annotations, and error codes | [Araç Sözleşmeleri](../tool-contracts.md) |
 | [8-Language Analyzers (`language-analyzers.md`)](language-analyzers.md) | TypeScript / JavaScript (`tsconfig.json`/`jsconfig.json`, monorepo workspaces, CHA `INHERITS`/`IMPLEMENTS`, ESM+CJS), C#/Roslyn (CHA + read-only NuGet discovery), Python (`-I -B`), Go (`go.mod` + dir keying), Rust (`syn` 3), and Java, Kotlin and PHP through the built-in tree-sitter worker capability matrix & `@causoryn/sidecar-ipc` protocol | [8 Dilli Analizörler](../language-analyzers.md) |
 | [Living Wiki Specification (`wiki-spec.md`)](wiki-spec.md) | 12-category Living Wiki taxonomy, 11-kind link resolution, FTS5 search, CAS annotation overlays, and deterministic offline export | [Living Wiki Belirtimi](../wiki-spec.md) |
 | [Host Compatibility Matrix (`compatibility-matrix.md`)](compatibility-matrix.md) | 4-host verification matrix (`Claude Code`, `Codex`, `ZCode`, `Antigravity`), tool profile behavior, `stdout` hygiene, and honest verification boundaries | [Uyumluluk Matrisi](../compatibility-matrix.md) |
