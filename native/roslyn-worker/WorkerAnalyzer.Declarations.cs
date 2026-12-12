@@ -205,6 +205,11 @@ public static partial class WorkerAnalyzer
             {
                 registry.Classes.Add((entry, symbol));
             }
+
+            if (symbol.TypeKind is TypeKind.Class or TypeKind.Struct && !symbol.IsAbstract)
+            {
+                registry.ConcreteTypes.Add(symbol);
+            }
         }
 
         AddContains(assembler, entry, typeDecl, fileNode, record,

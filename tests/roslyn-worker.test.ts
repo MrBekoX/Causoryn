@@ -520,10 +520,27 @@ describe.skipIf(!workerReady)("roslyn-worker B1 (PROTOCOL.md v1)", () => {
       fixtureLine("Services/OrdersService.cs", "public Order? GetById"),
     );
     for (const node of nodes.filter((candidate) =>
-      ["File", "Endpoint", "UnknownExternal"].includes(candidate.kind),
+      ["File", "UnknownExternal"].includes(candidate.kind),
     )) {
       expect(node.span, `${node.kind} ${node.qualifiedName}`).toBeUndefined();
     }
+    // R-17: Endpoint nodes carry their real 1-based route registration span (previously undefined / line 1).
+    const endpoints = nodes.filter((candidate) => candidate.kind === "Endpoint");
+    expect(endpoints.length).toBeGreaterThanOrEqual(2);
+    const getEndpoint = endpoints.find(
+      (candidate) => candidate.qualifiedName.toLowerCase() === "get /api/orders/{id}",
+    );
+    expect(getEndpoint?.span).toEqual({
+      startLine: fixtureLine("Controllers/OrdersController.cs", '[HttpGet("{id}")]'),
+      endLine: fixtureLine("Controllers/OrdersController.cs", '[HttpGet("{id}")]'),
+    });
+    const postEndpoint = endpoints.find(
+      (candidate) => candidate.qualifiedName.toLowerCase() === "post /api/orders",
+    );
+    expect(postEndpoint?.span).toEqual({
+      startLine: fixtureLine("Controllers/OrdersController.cs", "    [HttpPost]"),
+      endLine: fixtureLine("Controllers/OrdersController.cs", "    [HttpPost]"),
+    });
   });
 
   it("node span: method overloads share one node whose span covers every overload", () => {

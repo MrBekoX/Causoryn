@@ -10,7 +10,8 @@
       "CALL src/a.ts:4 x.run -> src/a.ts:A.run@1  [sig:src/a.ts:A.run@1] scope=fn"
     ]
   },
-  "model": "positive",
+  "model": "outside",
+  "notes": "Call on a union receiver dispatches dynamically among member types at run time; verified-only-when-proven policy requires heuristic with CHA candidates (Dean et al. CHA, ECOOP 1995; precedent: CALL-CLS-03/08).",
   "check": {
     "kind": "calls",
     "sites": [

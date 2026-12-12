@@ -266,4 +266,4 @@ export type ImportResolver = (
 ) =>
   | { readonly file: ParsedFile; /** The import's condition could not be evaluated: it may or may not apply. */ readonly conditional?: boolean }
   | { readonly skipped: true }
-  | { readonly unavailable: string };
+  | { readonly unavailable: string; readonly uncertain?: boolean };

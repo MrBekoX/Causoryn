@@ -49,6 +49,22 @@ describe("target framework symbols", () => {
     expect(targetFrameworkSymbols("net8.0-windows")).toEqual(targetFrameworkSymbols("net8.0"));
     expect(targetFrameworkSymbols("uap10.0")).toEqual([]);
   });
+
+  it("A-03 OOM DoS: rejects unreasonable major versions in < 5 ms without unbounded allocation", () => {
+    for (const crafted of ["net999999999.0", "net100000.0", "net999.0", "net101.0", "netcoreapp999999999.0", "netstandard999999999.0"]) {
+      const started = performance.now();
+      const symbols = targetFrameworkSymbols(crafted);
+      const elapsedMs = performance.now() - started;
+      expect(elapsedMs, crafted).toBeLessThan(5);
+      expect(symbols.length, crafted).toBeLessThanOrEqual(MAX_PREPROCESSOR_SYMBOLS_PER_PROJECT);
+      expect(symbols, crafted).toEqual([]);
+    }
+    // Reasonable future .NET versions up to net100.0 remain modeled and bounded.
+    const maxModeled = targetFrameworkSymbols("net100.0");
+    expect(maxModeled).toContain("NET100_0");
+    expect(maxModeled).toContain("NET100_0_OR_GREATER");
+    expect(maxModeled.length).toBeLessThanOrEqual(MAX_PREPROCESSOR_SYMBOLS_PER_PROJECT);
+  });
 });
 
 describe("project symbols", () => {

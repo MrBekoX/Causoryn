@@ -3,6 +3,7 @@ import ts from "typescript";
 import { utf8Encode } from "@causoryn/domain";
 
 import type { TsAdapterSourceFile } from "./types.js";
+import { expandConfigDirOptions } from "./tsconfig-configdir.js";
 import { collectCandidateDiskDirs, createDiskConfigReader } from "./tsconfig-disk.js";
 import {
   extractSafeCompilerOptions,
@@ -362,13 +363,20 @@ export function loadWorkspaceTsConfigs(
   for (const entry of activeEntries) {
     const outcome = resolveConfigOptions(entry, 0, new Set<string>());
     if (outcome.options === undefined) continue;
-    const resolved = sanitizePathsWithinRoot(
+    const dirPrefix = relativeDirPrefix(entry.relativePath);
+    const expanded = expandConfigDirOptions(
       entry.relativePath,
+      dirPrefix,
       normalizedRoot,
       outcome.options,
       addWarning,
     );
-    const dirPrefix = relativeDirPrefix(entry.relativePath);
+    const resolved = sanitizePathsWithinRoot(
+      entry.relativePath,
+      normalizedRoot,
+      expanded,
+      addWarning,
+    );
     const scoped: ScopedTsConfig = {
       dirPrefix,
       configRelativePath: entry.relativePath,

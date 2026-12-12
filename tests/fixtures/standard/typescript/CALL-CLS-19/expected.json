@@ -11,7 +11,8 @@
       "CALL src/a.ts:7 s.extra -> src/a.ts:Svc.extra@1  [sig:src/a.ts:Svc.extra@1] scope=fn"
     ]
   },
-  "model": "positive",
+  "model": "outside",
+  "notes": "Calling an interface-only member on a merged class+interface type is dynamic interface dispatch; verified-only-when-proven policy requires heuristic (Dean et al. CHA, ECOOP 1995; precedent: CALL-CLS-03/08).",
   "check": {
     "kind": "calls",
     "sites": [

@@ -12,13 +12,13 @@ import { resolveSymbolRecord } from "./symbol-resolution.js";
  * parent's method, so neither is dispatched.
  */
 
-const MAX_OVERRIDE_CANDIDATES = 16;
+export const MAX_OVERRIDE_CANDIDATES = 16;
 
 export const OVERRIDE_REASON =
   "The call goes through `this`; a class of the analysis set that extends the enclosing class declares a member of the same name, so the call can reach the override at run time (the type checker binds it to the declaration visible from the enclosing class).";
 
 /** The descendants of every class-like declaration of the analysis set, keyed by the class symbol, collected once per analysis. */
-interface SubclassIndex {
+export interface SubclassIndex {
   readonly descendants: ReadonlyMap<ts.Symbol, readonly ts.ClassLikeDeclaration[]>;
   /** The classes that name a class in an `implements` clause, keyed by the implemented class and its ancestors (a class that implements `B`, which extends `C`, also matches `C`). A value typed as the implemented class may be one of them. */
   readonly implementers: ReadonlyMap<ts.Symbol, readonly ts.ClassLikeDeclaration[]>;
@@ -29,7 +29,7 @@ function flattenBaseTypes(type: ts.Type): readonly ts.Type[] {
 }
 
 /** The class symbols a class extends, transitively, by the checker's base types (a mixin result and a generic base included). */
-function ancestorSymbolsOf(checker: ts.TypeChecker, type: ts.Type): readonly ts.Symbol[] {
+export function ancestorSymbolsOf(checker: ts.TypeChecker, type: ts.Type): readonly ts.Symbol[] {
   const found = new Set<ts.Symbol>();
   const pending: ts.Type[] = [type];
   const seen = new Set<ts.Type>();
@@ -90,6 +90,11 @@ function buildSubclassIndex(context: AnalysisContext): SubclassIndex {
   return { descendants, implementers };
 }
 
+/** Cached class hierarchy index for the analysis run. */
+export function subclassIndexOf(context: AnalysisContext): SubclassIndex {
+  return lazySlot(context, "subclassIndex", () => buildSubclassIndex(context));
+}
+
 /** The class a `this` expression at `node` stands for, or undefined when `this` is not the instance (or class) of a class member. */
 function enclosingClassOfThis(node: ts.Node): { readonly owner: ts.ClassLikeDeclaration; readonly isStatic: boolean } | undefined {
   for (let current: ts.Node | undefined = node.parent; current !== undefined; current = current.parent) {
@@ -108,14 +113,14 @@ function enclosingClassOfThis(node: ts.Node): { readonly owner: ts.ClassLikeDecl
   return undefined;
 }
 
-function memberNameOf(member: ts.ClassElement): string | undefined {
+export function memberNameOf(member: ts.ClassElement): string | undefined {
   const name = member.name;
   if (name === undefined) return undefined;
   if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)) return name.text;
   return undefined;
 }
 
-function isStaticMember(member: ts.ClassElement): boolean {
+export function isStaticMember(member: ts.ClassElement): boolean {
   return ts.canHaveModifiers(member) && (ts.getModifiers(member)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false);
 }
 

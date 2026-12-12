@@ -24,6 +24,10 @@ import { MAX_PREPROCESSOR_SYMBOLS_PER_PROJECT } from "./types.js";
 
 const SYMBOL_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** Upper bound on modeled .NET major/minor versions to prevent OOM DoS from crafted TFMs like `net999999999.0`. */
+const MAX_MODELED_NET_MAJOR = 100;
+const MAX_MODELED_NET_MINOR = 99;
+
 /** .NET Core / .NET versions with an `_OR_GREATER` symbol (`_NETCoreAppVersionsForDefines`). */
 const NETCOREAPP_VERSIONS_BELOW_5: readonly (readonly [number, number])[] = [
   [1, 0],
@@ -80,36 +84,47 @@ export function targetFrameworkSymbols(tfm: string): string[] {
   const base = (tfm.split("-")[0] ?? "").trim().toLowerCase();
   const symbols: string[] = [];
 
-  const modern = /^net(\d+)\.(\d+)$/.exec(base);
-  if (modern !== null && Number(modern[1]) >= 5) {
+  const modern = /^net(\d{1,3})\.(\d{1,2})$/.exec(base);
+  if (modern !== null) {
     const major = Number(modern[1]);
     const minor = Number(modern[2]);
-    symbols.push("NET", `NET${versionPart([major, minor])}`, "NETCOREAPP");
-    for (let value = 5; value <= major; value += 1) symbols.push(`NET${versionPart([value, 0])}_OR_GREATER`);
-    for (const version of NETCOREAPP_VERSIONS_BELOW_5) symbols.push(`NETCOREAPP${versionPart(version)}_OR_GREATER`);
-    return symbols;
+    if (major >= 5 && major <= MAX_MODELED_NET_MAJOR && minor <= MAX_MODELED_NET_MINOR) {
+      symbols.push("NET", `NET${versionPart([major, minor])}`, "NETCOREAPP");
+      for (let value = 5; value <= major && symbols.length < MAX_PREPROCESSOR_SYMBOLS_PER_PROJECT; value += 1) {
+        symbols.push(`NET${versionPart([value, 0])}_OR_GREATER`);
+      }
+      for (const version of NETCOREAPP_VERSIONS_BELOW_5) {
+        if (symbols.length >= MAX_PREPROCESSOR_SYMBOLS_PER_PROJECT) break;
+        symbols.push(`NETCOREAPP${versionPart(version)}_OR_GREATER`);
+      }
+      return symbols;
+    }
   }
 
-  const core = /^netcoreapp(\d+)\.(\d+)$/.exec(base);
+  const core = /^netcoreapp(\d{1,3})\.(\d{1,2})$/.exec(base);
   if (core !== null) {
     const major = Number(core[1]);
     const minor = Number(core[2]);
-    symbols.push("NETCOREAPP", `NETCOREAPP${versionPart([major, minor])}`);
-    for (const version of NETCOREAPP_VERSIONS_BELOW_5) {
-      if (atMost(version, major, minor)) symbols.push(`NETCOREAPP${versionPart(version)}_OR_GREATER`);
+    if (major <= MAX_MODELED_NET_MAJOR && minor <= MAX_MODELED_NET_MINOR) {
+      symbols.push("NETCOREAPP", `NETCOREAPP${versionPart([major, minor])}`);
+      for (const version of NETCOREAPP_VERSIONS_BELOW_5) {
+        if (atMost(version, major, minor)) symbols.push(`NETCOREAPP${versionPart(version)}_OR_GREATER`);
+      }
+      return symbols;
     }
-    return symbols;
   }
 
-  const standard = /^netstandard(\d+)\.(\d+)$/.exec(base);
+  const standard = /^netstandard(\d{1,3})\.(\d{1,2})$/.exec(base);
   if (standard !== null) {
     const major = Number(standard[1]);
     const minor = Number(standard[2]);
-    symbols.push("NETSTANDARD", `NETSTANDARD${versionPart([major, minor])}`);
-    for (const version of NETSTANDARD_VERSIONS) {
-      if (atMost(version, major, minor)) symbols.push(`NETSTANDARD${versionPart(version)}_OR_GREATER`);
+    if (major <= MAX_MODELED_NET_MAJOR && minor <= MAX_MODELED_NET_MINOR) {
+      symbols.push("NETSTANDARD", `NETSTANDARD${versionPart([major, minor])}`);
+      for (const version of NETSTANDARD_VERSIONS) {
+        if (atMost(version, major, minor)) symbols.push(`NETSTANDARD${versionPart(version)}_OR_GREATER`);
+      }
+      return symbols;
     }
-    return symbols;
   }
 
   const framework = /^net(\d{2,3})$/.exec(base);

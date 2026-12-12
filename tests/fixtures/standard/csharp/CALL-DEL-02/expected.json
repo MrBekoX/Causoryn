@@ -17,10 +17,10 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Lam.Pipeline.Log -> UnknownExternal:System.Console.WriteLine",
         "Method:Lam.Pipeline.Render -> UnknownExternal:System.Int32.ToString",
@@ -32,5 +32,6 @@
         "Method:Lam.Pipeline.Run -> UnknownExternal:System.Collections.Generic.List.ForEach"
       ]
     }
-  }
+  },
+  "notes": "Calls inside lambdas remain verified on the enclosing member; the delegate invocation a() -> System.Action.Invoke dispatches indirectly (ECMA-334 §12.8.9.4) and is heuristic under verified-only-when-proven policy."
 }

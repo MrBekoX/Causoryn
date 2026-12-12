@@ -111,6 +111,30 @@ public static partial class WorkerAnalyzer
         /** Every class declared in the analysis set, with the file of its declaration (the derived classes of a test base). */
         public List<(SourceEntry Entry, INamedTypeSymbol Type)> Classes { get; } = new();
 
+        /** Every concrete class or struct declared in the analysis set (CHA override & interface implementation index). */
+        public List<INamedTypeSymbol> ConcreteTypes { get; } = new();
+
+        /** Precomputed CHA dispatch map (built once after Phase 1 declarations). */
+        public DispatchIndex Dispatch { get; set; } = DispatchIndex.Empty;
+
+        /** Cached `[assembly: DiscoverInternals]` lookup per assembly (CS-02). */
+        public Dictionary<IAssemblySymbol, bool> DiscoverInternalsByAssembly { get; } = new(SymbolEqualityComparer.Default);
+
+        /** Types containing test methods or `[TestClass]`/`[TestFixture]` attributes (R-08 test-route exclusion). */
+        public HashSet<INamedTypeSymbol> TestTypes { get; } = new(SymbolEqualityComparer.Default);
+
+        /** Project paths declared as test projects in `.csproj` (`isTestProject: true`; R-08). */
+        public HashSet<string> TestProjectPaths { get; } = new(StringComparer.Ordinal);
+
+        /** SemanticModel lookup by SyntaxTree for cross-file route-group helper tracing. */
+        public Func<SyntaxTree, SemanticModel>? ModelForTree { get; set; }
+
+        /** Memoized return-prefix summaries for source route-builder helpers (bounds branching DAGs to O(V)). */
+        public Dictionary<IMethodSymbol, GroupPrefix?> RouteBuilderHelperSummaries { get; } = new(SymbolEqualityComparer.Default);
+
+        /** Active helper recursion stack for cycle detection during route-builder summary evaluation. */
+        public HashSet<IMethodSymbol> ActiveRouteBuilderHelpers { get; } = new(SymbolEqualityComparer.Default);
+
         /** Minimal API registrations and route-group hand-overs, joined after every call is visited. */
         public MinimalRouteScope MinimalRoutes { get; } = new();
     }
@@ -245,7 +269,17 @@ public static partial class WorkerAnalyzer
         var diagnostics = CollectCompilationDiagnostics(
             entries, compilationSets, parseDiagnostics, assembler, warnings, out var droppedDiagnostics);
 
-        var registry = new SymbolRegistry();
+        var registry = new SymbolRegistry
+        {
+            ModelForTree = tree => compilationByTree[tree].GetSemanticModel(tree),
+        };
+        foreach (var project in projects)
+        {
+            if (project.IsTestProject)
+            {
+                registry.TestProjectPaths.Add(project.Path);
+            }
+        }
 
         /**
          * Aşama izolasyonu (TS adapter runPhase kuralı): tek dosyadaki
@@ -331,6 +365,7 @@ public static partial class WorkerAnalyzer
 
         // 4.5) Faz 1.5: Class Hierarchy Analysis (CHA — Dean et al. ECOOP 1995):
         //      INHERITS / IMPLEMENTS kenarları (tüm tipler registry'ye girdikten sonra).
+        registry.Dispatch = BuildDispatchIndex(registry);
         foreach (var entry in entries)
         {
             RunPhaseIsolated(entry, () =>
@@ -359,7 +394,7 @@ public static partial class WorkerAnalyzer
         // 6) Faz 3: controller attribute routes (ControllerFeatureProvider / DefaultApplicationModelProvider rules),
         //    after the MVC settings they depend on (conventions, the Async suffix, where MapControllers mounts them) are read.
         var entryByTreeForRoutes = entries.ToDictionary(e => e.Tree);
-        var mvcConfiguration = ScanMvcConfiguration(entries, ModelFor, RunPhaseIsolated);
+        var mvcConfiguration = ScanMvcConfiguration(entries, ModelFor, RunPhaseIsolated, registry.TestProjectPaths);
         var (controllerMounts, planWarnings) = PlanControllerMounts(registry.MinimalRoutes, mvcConfiguration);
         var routeContext = new ControllerRouteContext
         {
