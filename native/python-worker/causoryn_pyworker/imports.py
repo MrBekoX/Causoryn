@@ -49,7 +49,7 @@ def _join(base: str, name: str) -> str:
 
 
 def import_binding(
-    path: str, statement: ast.stmt, alias: ast.alias
+    path: str, statement: ast.stmt, alias: ast.alias, collector: Optional[Any] = None
 ) -> Tuple[str, Tuple[str, ...], str]:
     """(bound name, call binding, dotted origin) of one name of an import statement."""
     if isinstance(statement, ast.Import):
@@ -57,27 +57,48 @@ def import_binding(
         return bind, ("module", alias.name), alias.name if alias.asname else alias.name.split(".")[0]
     assert isinstance(statement, ast.ImportFrom)
     level = statement.level or 0
+    bind = alias.asname or alias.name
+    if level > 0 and collector is not None:
+        mod_file, sub_file, _ = collector.resolve_relative_import(path, level, statement.module, alias.name)
+        if statement.module is None and sub_file is not None:
+            sub_mod = collector.canonical_module_of_path(sub_file)
+            return bind, ("module", sub_mod), sub_mod
+        if mod_file is not None:
+            mod_canon = collector.canonical_module_of_path(mod_file)
+            return bind, ("symbol", mod_canon, alias.name), _join(mod_canon, alias.name)
     # Absolute imports (level=0) take no package base; relative imports
     # (level>0) resolve against the file's enclosing package.
     base = (relative_base(path, level) or "") if level > 0 else ""
     module_origin = _join(base, statement.module or "")
-    bind = alias.asname or alias.name
     if statement.module is None and level > 0:
         return bind, ("module", _join(base, alias.name)), _join(base, alias.name)
     return bind, ("symbol", module_origin, alias.name), _join(module_origin, alias.name)
 
 
 def register_import_bindings(analyzer: FileAnalyzer, body: List[ast.stmt]) -> None:
-    """Fills `import_bindings` (call resolution) and `import_origins`
-    (local name -> dotted origin; base-class resolution) from the module body."""
+    """Fills `import_bindings` (call resolution), `import_origins` (base-class
+    resolution) from direct module-body imports, and `conditional_import_bindings`
+    from imports inside module-level if/try/with/loop blocks."""
+    direct_ids: set = set()
     for statement in body:
         if isinstance(statement, (ast.Import, ast.ImportFrom)):
+            direct_ids.add(id(statement))
             for alias in statement.names:
                 if alias.name == "*":
                     continue
-                bind, binding, origin = import_binding(analyzer.path, statement, alias)
+                bind, binding, origin = import_binding(analyzer.path, statement, alias, analyzer.collector)
                 analyzer.import_bindings[bind] = binding
                 analyzer.import_origins[bind] = origin
+    for statement, _ in _module_level_imports(analyzer):
+        if id(statement) in direct_ids:
+            continue
+        for alias in statement.names:
+            if alias.name == "*":
+                continue
+            bind, binding, _ = import_binding(analyzer.path, statement, alias, analyzer.collector)
+            bucket = analyzer.conditional_import_bindings.setdefault(bind, [])
+            if binding not in bucket:
+                bucket.append(binding)
 
 
 _GUARD_ATTRIBUTES = frozenset(
@@ -161,9 +182,9 @@ def _script_sibling(analyzer: FileAnalyzer, dotted: str, path: str) -> Optional[
     a directory that is not a regular package (it has no `__init__.py`) and
     when that file is not the one the workspace root resolves to."""
     directory = analyzer.path.rsplit("/", 1)[0] if "/" in analyzer.path else ""
-    if not directory:
+    if not directory or not all(seg.isidentifier() for seg in dotted.split(".")):
         return None
-    paths = analyzer.collector.path_set()
+    paths = analyzer.collector.all_files or analyzer.collector.path_set()
     if f"{directory}/__init__.py" in paths:
         return None
     stem = f"{directory}/{dotted.replace('.', '/')}"
@@ -175,17 +196,17 @@ def _script_sibling(analyzer: FileAnalyzer, dotted: str, path: str) -> Optional[
 
 def _classify_absolute(analyzer: FileAnalyzer, dotted: str) -> _Target:
     collector = analyzer.collector
-    path = collector.module_paths.get(dotted)
+    path = collector.resolve_module_path(dotted, analyzer.path)
     if path is not None:
         sibling = _script_sibling(analyzer, dotted, path)
         if sibling is not None:
             return ("ambiguous", f"{path}\n{sibling}")
         return ("file", path)
-    if dotted in collector.namespace_packages():
+    if collector.is_namespace_package(dotted, analyzer.path):
         # A directory of workspace modules without __init__.py (PEP 420): a
         # real package, but with no file to point at.
         return ("namespace", dotted)
-    if dotted.split(".", 1)[0] in collector.workspace_roots():
+    if collector.is_workspace_root(dotted.split(".", 1)[0], analyzer.path):
         # The root is a workspace package/module but this submodule is not in
         # the analysis set: neither provably internal nor a foreign package.
         return ("unresolved", dotted)
@@ -193,7 +214,7 @@ def _classify_absolute(analyzer: FileAnalyzer, dotted: str) -> _Target:
 
 
 def _import_targets(analyzer: FileAnalyzer, statement: ast.stmt) -> List[_Target]:
-    module_paths = analyzer.collector.module_paths
+    collector = analyzer.collector
     targets: List[_Target] = []
     if isinstance(statement, ast.Import):
         for alias in statement.names:
@@ -212,28 +233,41 @@ def _import_targets(analyzer: FileAnalyzer, statement: ast.stmt) -> List[_Target
                 return [("unresolved", _bare_name(written, alias)) for alias in statement.names]
             return [("unresolved", written)]
         module = _join(base, statement.module or "")
-    else:
-        module = statement.module or ""
+        for alias in statement.names:
+            mod_file, sub_file, is_ns = collector.resolve_relative_import(
+                analyzer.path, level, statement.module, alias.name
+            )
+            if sub_file is not None:
+                if mod_file is not None and mod_file != analyzer.path and _module_binds(analyzer, mod_file, alias.name):
+                    targets.append(("file", mod_file))
+                    targets.append(("maybe-file", sub_file))
+                    continue
+                targets.append(("file", sub_file))
+            elif mod_file is not None:
+                targets.append(("file", mod_file))
+            elif bare:
+                targets.append(("unresolved", _bare_name(written, alias)))
+            elif is_ns:
+                targets.append(("namespace", module))
+            else:
+                targets.append(("unresolved", module or written))
+        return targets
+
+    module = statement.module or ""
     for alias in statement.names:
         submodule = _join(module, alias.name) if alias.name != "*" else ""
-        if submodule and submodule in module_paths:
-            package = module_paths.get(module)
-            if package is not None and package != analyzer.path and _module_binds(analyzer, package, alias.name):
+        sub_path = collector.resolve_module_path(submodule, analyzer.path) if submodule else None
+        mod_path = collector.resolve_module_path(module, analyzer.path) if module else None
+        if sub_path is not None:
+            if mod_path is not None and mod_path != analyzer.path and _module_binds(analyzer, mod_path, alias.name):
                 # `from pkg import name`: an attribute that the package binds wins over
                 # the submodule of the same name; the submodule is not imported here.
-                targets.append(("file", package))
-                targets.append(("maybe-file", module_paths[submodule]))
+                targets.append(("file", mod_path))
+                targets.append(("maybe-file", sub_path))
                 continue
-            targets.append(("file", module_paths[submodule]))
-        elif module in module_paths:
-            targets.append(("file", module_paths[module]))
-        elif bare:
-            targets.append(("unresolved", _bare_name(written, alias)))
-        elif level > 0:
-            # A relative import is in-workspace by construction.
-            targets.append(
-                ("namespace", module) if module in analyzer.collector.namespace_packages() else ("unresolved", module)
-            )
+            targets.append(("file", sub_path))
+        elif mod_path is not None:
+            targets.append(("file", mod_path))
         elif module:
             targets.append(_classify_absolute(analyzer, module))
     return targets

@@ -141,8 +141,14 @@ export interface AnalyzeGoWorkspaceInput {
   /** Opaque workspace kimliği; boş/boşluk DomainError ile reddedilir. */
   readonly workspaceId: string;
   readonly files: readonly GoSourceFile[];
-  /** Opsiyonel go.mod dosyaları; varsa <modulePath>/<subdir> import'ları tam çözülür. */
+  /** Opsiyonel go.mod (ve go.work) dosyaları; varsa <modulePath>/<subdir> import'ları tam çözülür. */
   readonly moduleFiles?: readonly GoModuleFile[];
+  /**
+   * Optional in-memory build inputs for historical commit analysis.
+   * When provided (even if empty), `go.work` discovery reads ONLY from
+   * `buildInputs` and never consults the live filesystem under `workspaceRoot`.
+   */
+  readonly buildInputs?: readonly GoModuleFile[];
   /**
    * Absolute root of the analyzed workspace (optional). PATH entries inside
    * it are never used to resolve toolchain executables; the process cwd is

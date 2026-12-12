@@ -26,19 +26,28 @@ from .protocol import (
 )
 
 
+_RESOLUTION_RANK: Dict[str, int] = {"unresolved": 0, "heuristic": 1, "verified": 2}
+_AMBIGUITY_KEY_BYTES = utf8_size(',"ambiguity":')
+
+
 class RequestCollector:
     """Request-scoped node/edge/evidence collector producing deterministic output."""
 
     def __init__(self) -> None:
         self._nodes: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
-        self._edges: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
-        self._edge_order: List[Tuple[str, str, str, str]] = []
+        self._edges: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+        self._edge_order: List[Tuple[str, str, str]] = []
         # Canonical keys of each edge's evidence: merging is a set lookup
         # instead of re-serializing the edge's whole evidence list per call.
-        self._edge_evidence_keys: Dict[Tuple[str, str, str, str], set] = {}
+        self._edge_evidence_keys: Dict[Tuple[str, str, str], set] = {}
         self.warnings: List[str] = []
         self.diagnostics: List[Dict[str, Any]] = []
         self.module_set: set = set()
+        # All .py relative paths in the request (including under hyphenated
+        # monorepo ancestors or configured source roots).
+        self.all_files: set = set()
+        # Configured & PyPA src/ source-root index (set by analyze_request).
+        self.source_roots: Optional[Any] = None
         # module dotted name -> relative path of the file that defines it (a
         # package's __init__.py wins over a same-named module, as in Python).
         self.module_paths: Dict[str, str] = {}
@@ -117,11 +126,12 @@ class RequestCollector:
             return
         self._nodes[key] = node
         if kind == "File" and relative_path is not None:
+            self.all_files.add(relative_path)
             module = module_name_from_path(relative_path)
             if not _is_importable_path(relative_path):
                 # `settings.local.py` or `my-pkg/mod.py` cannot be imported by
-                # name: registering them would invent modules (and workspace
-                # roots) no import statement can reach.
+                # name from the workspace root: registering them would invent
+                # modules (and workspace roots) no root import can reach.
                 return
             self.module_set.add(module)
             current = self.module_paths.get(module)
@@ -130,6 +140,56 @@ class RequestCollector:
             self._workspace_roots = None
             self._namespace_packages = None
             self._path_set = None
+
+    def resolve_module_path(self, dotted: str, from_path: Optional[str] = None) -> Optional[str]:
+        """Resolves a dotted module name to its workspace-relative file path,
+        consulting scoped configured source roots, workspace root, and PyPA src/."""
+        if self.source_roots is not None and from_path is not None:
+            found = self.source_roots.resolve_explicit(dotted, from_path)
+            if found is not None:
+                return found
+        direct = self.module_paths.get(dotted)
+        if direct is not None:
+            return direct
+        if self.source_roots is not None and from_path is not None:
+            return self.source_roots.resolve_implicit(dotted, from_path)
+        return None
+
+    def resolve_relative_import(
+        self,
+        from_path: str,
+        level: int,
+        module_name: Optional[str],
+        attr_name: Optional[str] = None,
+    ) -> Tuple[Optional[str], Optional[str], bool]:
+        """Resolves a relative import (`level >= 1`) against all request files."""
+        if self.source_roots is not None:
+            return self.source_roots.resolve_relative(from_path, level, module_name, attr_name)
+        parts = from_path.split("/")[:-1]
+        drop = level - 1
+        if drop < 0 or drop > len(parts):
+            return None, None, False
+        base = ".".join(parts[: len(parts) - drop])
+        mod = f"{base}.{module_name}" if base and module_name else (base or module_name or "")
+        sub = f"{mod}.{attr_name}" if mod and attr_name and attr_name != "*" else (attr_name or "")
+        mod_file = self.module_paths.get(mod) if mod else None
+        sub_file = self.module_paths.get(sub) if sub and attr_name != "*" else None
+        is_ns = mod_file is None and mod in self.namespace_packages()
+        return mod_file, sub_file, is_ns
+
+    def is_namespace_package(self, dotted: str, from_path: Optional[str] = None) -> bool:
+        if dotted in self.namespace_packages():
+            return True
+        return self.source_roots is not None and from_path is not None and self.source_roots.is_namespace_package(dotted, from_path)
+
+    def is_workspace_root(self, top: str, from_path: Optional[str] = None) -> bool:
+        if top in self.workspace_roots():
+            return True
+        return self.source_roots is not None and from_path is not None and self.source_roots.is_workspace_root(top, from_path)
+
+    def canonical_module_of_path(self, path: str) -> str:
+        other = self.analyzers.get(path)
+        return other.module if other is not None else module_name_from_path(path)
 
     def path_set(self) -> set:
         """Relative paths of the importable module files of the request."""
@@ -225,8 +285,10 @@ class RequestCollector:
         endpoint_ref: Dict[str, Any],
         handler_ref: Dict[str, Any],
         evidence_item: Dict[str, Any],
+        resolution: str = "verified",
+        ambiguity: Optional[Dict[str, Any]] = None,
     ) -> None:
-        self._add_edge("ROUTES_TO", endpoint_ref, handler_ref, "verified", [evidence_item], None)
+        self._add_edge("ROUTES_TO", endpoint_ref, handler_ref, resolution, [evidence_item], ambiguity)
 
     def register_symbol(self, qualified_name: str, kind: str, relative_path: str) -> None:
         self.symbol_registry[qualified_name] = (kind, relative_path)
@@ -260,17 +322,42 @@ class RequestCollector:
         evidence_items: List[Dict[str, Any]],
         ambiguity: Optional[Dict[str, Any]],
     ) -> None:
-        key = (kind, canonical(from_ref), canonical(to_ref), resolution)
+        key = (kind, canonical(from_ref), canonical(to_ref))
         edge = self._edges.get(key)
         if edge is not None:
+            if self.budget_exceeded:
+                return
+            upgrading = _RESOLUTION_RANK.get(resolution, -1) > _RESOLUTION_RANK.get(edge["resolution"], -1)
+            ambiguity_delta = 0
+            if upgrading and ambiguity is not None:
+                old_ambiguity = edge.get("ambiguity")
+                new_size = utf8_size(canonical(ambiguity))
+                if old_ambiguity is None:
+                    ambiguity_delta = _AMBIGUITY_KEY_BYTES + new_size
+                else:
+                    ambiguity_delta = max(0, new_size - utf8_size(canonical(old_ambiguity)))
             seen = self._edge_evidence_keys[key]
+            new_items: List[Tuple[str, Dict[str, Any]]] = []
+            batch_seen: set = set()
+            evidence_bytes = 0
             for item in evidence_items:
                 evidence_key = canonical(item)
-                if evidence_key in seen:
+                if evidence_key in seen or evidence_key in batch_seen:
                     continue
+                batch_seen.add(evidence_key)
+                new_items.append((evidence_key, item))
                 # Charged twice: the edge's list and the top-level evidence list.
-                if not self._charge(2 * (utf8_size(evidence_key) + 1)):
-                    return  # the edge keeps the evidence it already has
+                evidence_bytes += 2 * (utf8_size(evidence_key) + 1)
+            total = ambiguity_delta + evidence_bytes
+            if total > 0 and not self._charge(total):
+                return  # atomic: edge keeps its existing resolution, ambiguity and evidence
+            if upgrading:
+                edge["resolution"] = resolution
+                if ambiguity is None:
+                    edge.pop("ambiguity", None)
+                else:
+                    edge["ambiguity"] = ambiguity
+            for evidence_key, item in new_items:
                 seen.add(evidence_key)
                 edge["evidence"].append(item)
             return

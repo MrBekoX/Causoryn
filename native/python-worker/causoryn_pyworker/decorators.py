@@ -124,7 +124,7 @@ def _workspace_function(analyzer: FileAnalyzer, name: str, hops: int = 0) -> Opt
     binding = analyzer.import_bindings.get(name)
     if hops > 0 or len(bindings) != 1 or binding is None or binding[0] != "symbol" or name in root.global_writes:
         return None
-    path = analyzer.collector.module_paths.get(binding[1])
+    path = analyzer.collector.resolve_module_path(binding[1], analyzer.path)
     other = analyzer.collector.analyzers.get(path) if path is not None else None
     if other is None or other is analyzer:
         return None
@@ -162,7 +162,7 @@ def replacing_decorator(analyzer: FileAnalyzer, function: ast.AST, scope: Option
                 continue
             if is_call and origin.startswith("pytest.mark."):
                 continue
-            if is_class and origin.split(".", 1)[0] not in analyzer.collector.workspace_roots():
+            if is_class and not analyzer.collector.is_workspace_root(origin.split(".", 1)[0], analyzer.path):
                 # A class decorator of an installed library (`attr.s`, `dataclass_json`) is
                 # taken to return the class; a function decorator never gets this benefit.
                 continue
