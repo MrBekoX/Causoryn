@@ -19,7 +19,7 @@ export function unresolved(site: CallSite, detail: string): Target {
   return { kind: "external", name: site.text, resolution: "unresolved", detail };
 }
 
-export const CONSTRUCTOR_ACCESS_REASON = "the constructor is private or protected and the call is made from a class scope that may not reach it, so PHP throws an Error";
+export const CONSTRUCTOR_ACCESS_REASON = "the constructor is not accessible from the calling scope";
 export const ANONYMOUS_THIS = "this or super inside an anonymous class body or an object expression is the anonymous object, which is not a declared type";
 export const IMPLICIT_NODE =
   "the call reaches a member that the language gives the type without a declaration (such as the values of an enum or the accessor of a record); it is not a graph node";

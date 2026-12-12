@@ -151,12 +151,29 @@ export function scanAnnotations(index: SymbolIndex, from: SymbolEntry, annotatio
     const meta = target.entry.symbol.annotations;
     if (meta === undefined) continue;
     const inner = scanAnnotations(index, target.entry, meta, depth + 1, new Set([...visiting, target.entry.symbol]));
+    const targetDoubt =
+      target.ambiguous === true
+        ? "more than one annotation type of this name is declared in the request"
+        : target.open === true
+          ? "a supertype outside the request may declare a nearer annotation type of this name"
+          : target.byWildcard === true && index.settings.incomplete === true
+            ? "the request is incomplete; a closer annotation type of this name may be in a file that was not analyzed"
+            : inner.unread
+              ? "some meta-annotations of the composed annotation were not read completely"
+              : undefined;
     if (depth === 0) {
       const composed = composedMappings(index, target.entry, annotation, file);
-      if (composed.request !== undefined) requests.push(composed.request);
-      if (composed.exchange !== undefined) exchanges.push(composed.exchange);
+      const weaken = (mapping: Mapping | undefined): Mapping | undefined =>
+        mapping === undefined || targetDoubt === undefined ? mapping : { ...mapping, evidence: "heuristic", doubt: mapping.doubt ?? targetDoubt };
+      const req = weaken(composed.request);
+      const ex = weaken(composed.exchange);
+      if (req !== undefined) requests.push(req);
+      if (ex !== undefined) exchanges.push(ex);
     }
-    if (inner.stereotype !== undefined) stereotype = { evidence: weaker(stereotype?.evidence ?? "verified", inner.stereotype.evidence), heads: [...(stereotype?.heads ?? []), ...inner.stereotype.heads] };
+    if (inner.stereotype !== undefined) {
+      const evidence = targetDoubt === undefined ? inner.stereotype.evidence : "heuristic";
+      stereotype = { evidence: weaker(stereotype?.evidence ?? "verified", evidence), heads: [...(stereotype?.heads ?? []), ...inner.stereotype.heads] };
+    }
   }
   // Spring uses the first of the mapping annotations it finds (`createRequestMappingInfo`); of several, which one is first is not modelled.
   const first = requests[0] ?? exchanges[0];

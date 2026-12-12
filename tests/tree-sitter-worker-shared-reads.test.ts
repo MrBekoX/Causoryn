@@ -62,6 +62,7 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       "common/testng-ignore.ts": MEMOIZED,
       "common/tests.ts": { how: "consumer" },
       "common/trait-users.ts": MEMOIZED,
+      "common/virtual-dispatch.ts": CHARGED,
     },
   },
   "imports on demand of a file (FileScope.wildcards)": {
@@ -119,6 +120,7 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       // `closureOf` charges each type it puts into the closure of a test class (the closure is kept for the class).
       "common/test-inheritance.ts": CHARGED,
       "common/trait-users.ts": CHARGED,
+      "common/virtual-dispatch.ts": CHARGED,
     },
   },
   "declarations of one name (callables, extensions, properties, functions)": {
@@ -165,6 +167,8 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       "common/call-caps.ts": MEMOIZED,
       // The collector is a function that a walk calls once for each type it visits, and every walk that calls it charges each type (`OrderedSearch.distinct`, `buildShared`).
       "common/hierarchy.ts": { ...MEMOIZED, sites: { "Hierarchy.memberCollector": OWNER } },
+      // Java inherited member-type lookup charges each visited supertype against the work budget.
+      "common/inherited-member-types.ts": CHARGED,
       // The members that an override may override, one read for each supertype `inheritedAccess` climbs through (each type is charged).
       "common/jvm-names.ts": CHARGED,
       "common/member-types.ts": OWNER,
@@ -173,6 +177,8 @@ const COLLECTIONS: Record<string, { readonly pattern: RegExp; readonly readers: 
       "common/php-route-attributes.ts": CHARGED,
       // The binding of a name asks it once for the name (`tree-sitter-worker-class-call-scaling.test.ts`, the row of the member type probes).
       "common/type-identity.ts": { how: "delegated", through: ".length" },
+      // Virtual-dispatch override lookup is memoized per (type, method, arity) and charges each scanned subtype.
+      "common/virtual-dispatch.ts": MEMOIZED,
     },
   },
   "members of a type (allMembersOf)": {

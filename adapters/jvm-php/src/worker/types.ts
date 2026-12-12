@@ -120,8 +120,10 @@ export interface SymbolDecl {
   readonly access?: AccessLevel;
   /** True for a Java method declared `static` (a static method of an interface is not inherited) and for a PHP `static` method (which has no `$this`). */
   readonly isStatic?: true;
-  /** Kotlin: true for a function declared `final`; a data class does not generate a member that a supertype provides as final (Kotlin specification, Declarations, Data class declaration). */
+  /** True for a `final` class/record/enum or `final` method (Java, Kotlin, PHP); a Kotlin data class does not generate a member that a supertype provides as final. */
   readonly isFinal?: true;
+  /** Kotlin: true for an `open` class or an overridable (`open`, `abstract`, or non-`final` `override`) member function. */
+  readonly isOpen?: true;
   /**
    * PHP only: true for an abstract class, and for a method that has no body (an abstract method, a method of an interface). The method
    * cannot be called with `::` (Zend `zend_std_get_static_method` throws `Cannot call abstract method`), and the class cannot be instantiated
@@ -424,6 +426,8 @@ export interface ImportDecl {
   readonly alias?: string;
   /** True for a `file` import whose path is not a string literal. */
   readonly dynamic?: boolean;
+  /** PHP only: true for a `file` import written as a bare relative string literal (resolved at runtime via `include_path`, calling script dir, and CWD). */
+  readonly bareRelative?: true;
   /** PHP only: `function` for `use function`, `const` for `use const`; absent for a class, interface or trait. The three kinds are separate namespaces. */
   readonly importKind?: "function" | "const";
   /** PHP only: the ordinal of the namespace block that holds the statement (see `SymbolDecl.block`); absent in a file without a namespace declaration. */
@@ -460,8 +464,8 @@ export interface HeritageDecl {
 export type CallReceiver =
   /** `foo()`: no receiver. */
   | { readonly kind: "none" }
-  /** `this.foo()`, `$this->foo()`, `self::foo()`, `static::foo()`. */
-  | { readonly kind: "self" }
+  /** `this.foo()`, `$this->foo()`, `self::foo()` (`earlyBound`), `static::foo()` (`lateBound`). */
+  | { readonly kind: "self"; readonly earlyBound?: true; readonly lateBound?: true }
   /** `super.foo()`, `parent::foo()`. */
   | { readonly kind: "super" }
   /** Java `TypeName.super.foo()` (JLS 15.12.1): the method of the superclass of the class `TypeName`, or of the superinterface `TypeName`; never a static method of `TypeName`. */
@@ -613,6 +617,8 @@ export interface RouteDecl {
   readonly doubt?: string;
   /** Kotlin Ktor: the name of the `Route` extension function that holds the registration; its path is relative to the place the function is called from (`RouteCall`). */
   readonly via?: string;
+  /** Kotlin Ktor: visibility of the `Route` extension function (`via`), when not public. */
+  readonly viaAccess?: AccessLevel;
   readonly line: number;
   readonly endLine: number;
 }
@@ -625,6 +631,8 @@ export interface RouteCall {
   readonly prefix: string;
   /** The name of the `Route` extension function that holds the call; absent in a `routing { }` block. */
   readonly via?: string;
+  /** Visibility of the `Route` extension function (`via`), when not public. */
+  readonly viaAccess?: AccessLevel;
   readonly classification: "verified" | "heuristic";
   readonly line: number;
 }
@@ -712,6 +720,8 @@ export interface OutlineFile {
   readonly topLevelProperties?: readonly string[];
   /** Simple names of the top-level type aliases of the file (Kotlin): classifiers of its package that have no node of their own. */
   readonly typeAliases?: readonly string[];
+  /** Kotlin: target type names of `typealias Name = Target` declarations (when RHS is a class/interface type), used to follow aliased supertypes. */
+  readonly typeAliasTargets?: readonly { readonly name: string; readonly target: string; readonly owner?: string }[];
   /**
    * The type aliases that are declared inside a type or a body (Kotlin 2.2 nested type aliases): classifiers of that scope that have no node of their own. Each entry is
    * the qualified name of the type that declares the alias (empty for an alias declared in a body), a NUL character, and the simple name of the alias.

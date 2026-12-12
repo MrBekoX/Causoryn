@@ -319,6 +319,7 @@ export const PHP_SUPPORT: LanguageSupport = {
     "pest-project-root-outside-the-request",
     "qualified-function-calls",
     "calls-outside-function-and-method-bodies",
+    "php-property-hooks",
     "local-variable-type-inference",
     "include-sites-in-files-under-tests-or-test-directories-read-as-always-loaded (a test bootstrap that picks one of two files by a runtime check, such as the installed PHPUnit version, makes both sure, so a supertype edge can be verified to the copy that is not loaded)",
     "stand-in-classes-that-a-test-bootstrap-loads-under-class-exists (read as sure, so CALLS and TESTS edges into them can be verified even when the real package provides the class and runs instead)",

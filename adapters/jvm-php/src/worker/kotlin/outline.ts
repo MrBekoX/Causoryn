@@ -26,8 +26,9 @@ import {
 import { readImport, readPackage } from "./imports.js";
 import { headerDamaged, unnamedDamage } from "../common/damaged-headers.js";
 import { KotlinState, type TypeScope } from "./state.js";
-import { dottedText, kidOfType, kids, nameOf } from "./shapes.js";
+import { dottedText, kidOfType, kids, nameOf, typeNameOf } from "./shapes.js";
 import { prescanSupertypes } from "./prescan.js";
+import { handleResourceRouteBinary } from "./routes.js";
 import { capClassesJunit4Rejects, handleInfix, maySpec } from "./tests.js";
 import { readMisreadAnnotation } from "./annotation-classes.js";
 import { hasRealError } from "./benign-errors.js";
@@ -295,13 +296,16 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
       return true;
     case "type_alias": {
       const name = nameOf(kidOfType(cursor.currentNode, ["identifier"], 4));
+      const rhs = typeNameOf(kidOfType(cursor.currentNode, ["user_type", "nullable_type", "parenthesized_type", "non_nullable_type"], 16));
       if (name !== undefined && state.frames.length === 0) {
         state.topLevelNames.add(name);
         state.typeAliases.add(name);
+        if (rhs !== undefined) state.typeAliasTargets.push({ name, target: rhs });
       } else if (name !== undefined) {
         // The owner is the type whose body declares the alias, when a type does (an alias declared in a body has no owner a lookup can name).
         const owner = state.top?.kind === "type" ? (state.top.type?.qualified ?? "") : "";
         state.nestedTypeAliases.add(`${owner}\u0000${name}`);
+        if (rhs !== undefined && owner !== "") state.typeAliasTargets.push({ name, target: rhs, owner });
       }
       return true;
     }
@@ -336,8 +340,10 @@ function enterNode(state: KotlinState, cursor: TreeCursorLike, depth: number): b
       if (state.frames.length === 0 && state.kinds[depth - 1] === "source_file") readMisreadAnnotation(state, cursor.currentNode, state.contextDepth === depth);
       return true;
     case "infix_expression":
-    case "binary_expression":
       handleInfix(state, cursor.currentNode);
+      return true;
+    case "binary_expression":
+      if (!handleResourceRouteBinary(state, cursor.currentNode)) handleInfix(state, cursor.currentNode);
       return true;
     case "constructor_delegation_call":
       handleDelegationCall(state, cursor.currentNode);
@@ -411,6 +417,7 @@ export function outlineKotlin(root: TreeCursorLike, file: SourceFile, limits: Wa
     topLevelNames: [...state.topLevelNames].sort(),
     topLevelProperties: [...state.topLevelProperties].sort(),
     typeAliases: [...state.typeAliases].sort(),
+    ...(state.typeAliasTargets.length === 0 ? {} : { typeAliasTargets: state.typeAliasTargets }),
     ...(state.nestedTypeAliases.size === 0 ? {} : { nestedTypeAliases: [...state.nestedTypeAliases].sort() }),
     properties: state.properties,
     ...(state.extensionProperties.length === 0 ? {} : { extensionProperties: state.extensionProperties }),

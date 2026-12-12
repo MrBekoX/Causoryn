@@ -178,6 +178,7 @@ export function enterType(state: PhpState, cursor: TreeCursorLike, depth: number
     ...(kind === "enum" ? { implicitMembers: ENUM_IMPLICIT_MEMBERS } : {}),
     ...(kind === "trait" ? { trait: true as const } : {}),
     ...(kind === "enum" ? { isEnum: true as const } : {}),
+    ...((kind === "class" && modifiers.isFinal) || kind === "enum" ? { isFinal: true as const } : {}),
     ...(kind === "class" && modifiers.isAbstract ? { isAbstract: true as const } : {}),
     ...(isConditional(state, depth) || mayHaveReturned(state) ? { conditional: true as const } : {}),
     ...namespaceOverride(state),
@@ -303,6 +304,7 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
     ...(params.variadic ? { variadic: true } : {}),
     ...(name.toLowerCase() === "__construct" ? { isConstructor: true } : {}),
     ...(modifiers.isStatic ? { isStatic: true as const } : {}),
+    ...(modifiers.isFinal ? { isFinal: true as const } : {}),
     ...(modifiers.isAbstract || !hasBody ? { isAbstract: true as const } : {}),
     // PHP manual, Classes and Objects, Visibility: a method without a modifier is public.
     ...accessOf(modifiers.visibility),
@@ -314,7 +316,7 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
     name,
     qualifiedName,
     span: spanOf(node),
-    isPublic: modifiers.visibility === "public",
+    isPublic: modifiers.visibility.toLowerCase() === "public",
     isStatic: modifiers.isStatic,
     hasBody,
     attributes,
@@ -323,7 +325,8 @@ export function enterMethod(state: PhpState, cursor: TreeCursorLike, depth: numb
   const carriesFacts = frame.kind === "class" || frame.kind === "trait";
   const marker = carriesFacts ? markerOf(state, facts) : undefined;
   noteMethod(state, frame, facts, marker);
-  const routing = carriesFacts ? symfonyMethod(state, frame, attributes, qualifiedName) : undefined;
+  // Symfony AttributeClassLoader::load() iterates $class->getMethods() with no visibility, static, or constructor filter (v6.4.51/v7.4.24/v8.2.0).
+  const routing = carriesFacts && !modifiers.isAbstract && hasBody ? symfonyMethod(state, frame, attributes, qualifiedName) : undefined;
   if (frame.kind === "class") {
     symfonyNoteMethod(frame, name, qualifiedName);
     noteProviderMethod(state, frame, name, node);

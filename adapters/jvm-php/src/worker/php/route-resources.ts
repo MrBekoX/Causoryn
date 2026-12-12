@@ -107,6 +107,10 @@ function readCalls(calls: readonly TreeNodeLike[], options: ResourceOptions): bo
       const value = argument(call, 0);
       if (value !== null && (value.type !== "boolean" || value.text.toLowerCase() !== "true")) return false;
       options.shallow = true;
+    } else if (name === "scoped") {
+      // `->scoped()` with no arguments enables implicit scoped bindings without altering URIs; `->scoped([...])` changes route keys and is not emitted.
+      const args = positionalArguments(call);
+      if (args === undefined || args.length > 0) return false;
     } else if (!isNeutralResourceCall(name)) return false;
   }
   return true;

@@ -119,8 +119,22 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
         return;
       }
       const target = index.outlineOf(decl.target);
-      if (target !== undefined) link(target, "verified", "the included file is part of the request");
-      else external(decl.target, "heuristic", "the included file is not part of the request");
+      if (target !== undefined) {
+        if (decl.bareRelative === true) {
+          if (target.path !== file.path) {
+            builder.addEdge(
+              edgeFact("IMPORTS", from, fileRef(target), "heuristic", position, "the bare relative include path depends on include_path, script directory, or working directory", {
+                ambiguity: {
+                  candidates: [target.path],
+                  reason: "a bare relative PHP include path is resolved at runtime via include_path, the calling script directory, and the current working directory",
+                },
+              }),
+            );
+          }
+        } else {
+          link(target, "verified", "the included file is part of the request");
+        }
+      } else external(decl.target, "heuristic", "the included file is not part of the request");
       return;
     }
     case "type": {
@@ -171,6 +185,16 @@ function emitImport(index: SymbolIndex, builder: ResponseBuilder, file: OutlineF
     case "wildcard": {
       const inset = index.filesOfNamespace(decl.target);
       if (inset.length === 0 && !index.hasNamespace(decl.target)) {
+        // JLS 7.5.2: `import p.Outer.*;` imports the accessible member types of an enclosing type `p.Outer`.
+        const types = index.lookupTypes(decl.target);
+        if (types.length > 0) {
+          const files = [...new Set(types.map((entry) => entry.file))];
+          const resolution = files.length === 1 ? "verified" : "heuristic";
+          for (const target of files) {
+            link(target, resolution, "the type of the wildcard import is declared in the request", resolution === "heuristic" ? [decl.target] : undefined);
+          }
+          return;
+        }
         external(`${decl.target}${index.settings.separator}*`, "heuristic", "the imported package is not part of the request");
         return;
       }
