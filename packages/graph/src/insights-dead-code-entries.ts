@@ -1,4 +1,5 @@
 import { cmp, MAX_LISTED_ITEMS, posixBase, posixDir, posixJoin } from "./insights-graph-shared.js";
+import { classifyNextjsConventionalFile } from "./insights-dead-code-nextjs.js";
 import type { ParsedManifest } from "./insights-manifest-parse.js";
 
 /**
@@ -341,7 +342,7 @@ const CONVENTIONAL_FILE_PATTERNS: readonly RegExp[] = [
   /(^|\/)\.[^/]*rc\.[cm]?[jt]s$/i,
   /\.d\.[cm]?ts$/i,
   /\.(setup|globalsetup)\.[cm]?[jt]s$/i,
-  /(^|\/)(page|layout|route|loading|error|not-found|template|middleware|instrumentation)\.[jt]sx?$/i,
+  /(^|\/)(page|layout|route|loading|error|global-error|not-found|template|middleware|instrumentation)\.(?:[cm]?[jt]s|[jt]sx)$/i,
   /(^|\/)(gulpfile|Gruntfile|Dangerfile)\.[cm]?[jt]s$/i,
   /\.generated\.[a-z]+$/i,
   /\.Designer\.cs$/i,
@@ -350,5 +351,6 @@ const CONVENTIONAL_FILE_PATTERNS: readonly RegExp[] = [
 /** Files executed or loaded by convention without any import edge pointing at them (tests are a separate check). */
 export function isConventionalFile(relativePath: string): boolean {
   if (CONVENTIONAL_FILES.has(posixBase(relativePath))) return true;
+  if (classifyNextjsConventionalFile(relativePath) !== undefined) return true;
   return CONVENTIONAL_FILE_PATTERNS.some((pattern) => pattern.test(relativePath));
 }

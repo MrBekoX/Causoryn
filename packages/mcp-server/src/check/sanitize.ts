@@ -101,3 +101,53 @@ export function toWorkspaceRelativePosix(raw: string): string | undefined {
   if (first === undefined || URL_SCHEME_OR_DRIVE.test(first)) return undefined;
   return segments.join("/");
 }
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function normalizeRootPrefixes(workspaceRoot: string): readonly string[] {
+  const trimmed = workspaceRoot.replace(/[\\/]+$/, "");
+  if (trimmed.length === 0) return [];
+  const posix = trimmed.replace(/\\/g, "/");
+  const native = trimmed.replace(/\//g, "\\");
+  return posix === native ? [posix] : [native, posix];
+}
+
+// Strictly linear-time patterns (single negated character classes, no nested quantifiers).
+const QUOTED_WIN_DRIVE_PATH = /(['"])[A-Za-z]:[\\/][^'"\r\n]*\1/g;
+const QUOTED_UNC_OR_DEVICE_PATH = /(['"])\\\\[^'"\r\n]*\1/g;
+const UNQUOTED_WIN_DRIVE_PATH = /\b[A-Za-z]:[\\/][^\s'"`<>|;,)]*/g;
+const UNQUOTED_UNC_OR_DEVICE_PATH = /\\\\[?.]?\\[^\s'"`<>|;,)]+/g;
+const SYSCALL_QUOTED_POSIX_PATH =
+  /(\b(?:scandir|open|stat|lstat|readdir|mkdir|unlink|rmdir|rename|readlink|realpath|access)\s+)(['"])\/[^'"\r\n]+\2/g;
+const KNOWN_POSIX_ROOT_PATTERN =
+  "/(?:Users|home|tmp|var|etc|opt|mnt|private|root|srv|usr|proc|Volumes|workspaces|runner|github)/";
+const QUOTED_POSIX_ABS_PATH = new RegExp(`(['"])${KNOWN_POSIX_ROOT_PATTERN}[^'"\\r\\n]*\\1`, "g");
+const UNQUOTED_POSIX_ABS_PATH = new RegExp(`(?<![A-Za-z0-9_./:-])${KNOWN_POSIX_ROOT_PATTERN}[^\\s'"\`<>|;,)]*`, "g");
+
+/**
+ * Strips raw absolute machine paths from error and warning text before printing to stderr.
+ * Paths under `workspaceRoot` are rewritten to POSIX workspace-relative paths; any other
+ * absolute Windows, UNC/device, or POSIX system/home path is replaced with `<path>`.
+ */
+export function redactAbsolutePaths(value: string, workspaceRoot?: string): string {
+  let out = value;
+  if (workspaceRoot !== undefined && workspaceRoot.length > 0) {
+    const flags = process.platform === "win32" || /^[A-Za-z]:[\\/]/.test(workspaceRoot) ? "gi" : "g";
+    for (const prefix of normalizeRootPrefixes(workspaceRoot)) {
+      const pattern = new RegExp(`${escapeRegExp(prefix)}[\\\\/]([^'"\\s<>|;,)]*)`, flags);
+      out = out.replace(pattern, (_match, rest: string) => rest.replace(/\\/g, "/"));
+      const bare = new RegExp(escapeRegExp(prefix), flags);
+      out = out.replace(bare, "<workspace>");
+    }
+  }
+  out = out.replace(QUOTED_WIN_DRIVE_PATH, (_match, quote: string) => `${quote}<path>${quote}`);
+  out = out.replace(QUOTED_UNC_OR_DEVICE_PATH, (_match, quote: string) => `${quote}<path>${quote}`);
+  out = out.replace(SYSCALL_QUOTED_POSIX_PATH, (_match, verb: string, quote: string) => `${verb}${quote}<path>${quote}`);
+  out = out.replace(QUOTED_POSIX_ABS_PATH, (_match, quote: string) => `${quote}<path>${quote}`);
+  out = out.replace(UNQUOTED_WIN_DRIVE_PATH, "<path>");
+  out = out.replace(UNQUOTED_UNC_OR_DEVICE_PATH, "<path>");
+  out = out.replace(UNQUOTED_POSIX_ABS_PATH, "<path>");
+  return out;
+}

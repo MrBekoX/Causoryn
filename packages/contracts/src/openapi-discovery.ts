@@ -1,7 +1,7 @@
 import { nodeId } from "@causoryn/domain";
 
 import { ContractDiscoveryError } from "./errors.js";
-import { isPlainObject, parseStructuredSpec, type StructuredSpecOptions } from "./parse-safety.js";
+import { isPlainObject, parseStructuredSpec, type ParsedSpec, type StructuredSpecOptions } from "./parse-safety.js";
 import { compareStrings, sortUnique } from "./order.js";
 import { ProjectionBudget, textUnits } from "./projection-budget.js";
 import {
@@ -27,8 +27,12 @@ import type { ContractCandidate, ContractDiagnostic, DiscoveryOutput } from "./t
  *
  * Belgelenmiş sınırlar (dilim):
  * - Yalnızca `openapi: 3.x` kök alanı; 2.x (Swagger) → contracts/unsupported-spec.
+ * - OpenAPI 3.0.x `paths` gerektirir; OpenAPI 3.1+ en az bir `paths`, `components`
+ *   veya `webhooks` eşlemesi gerektirir (OAS 3.1.0 §Definitions).
  * - Her (path, method) çifti bir ApiContract adayıdır; `operationId` varsa
- *   qualifiedName odur, yoksa `"<METHOD> <route>"`.
+ *   qualifiedName odur, yoksa `"<METHOD> <route>"`. `webhooks` altındaki
+ *   operasyonlar `route` taşımadan (`qualifiedName`: `operationId ?? "<METHOD> webhook:<name>"`)
+ *   ApiContract olarak keşfedilir (HTTP rota ankrajlarıyla yanlış eşleşmez).
  * - requestBody ve response gövdesi için `application/json` (şeması varsa)
  *   tercih edilir, yoksa içerik anahtarlarından ALFABETİK ilki alınır
  *   (determinizm; bkz. openapi-responses.ts) ve seçilen medya türü adayda
@@ -37,7 +41,7 @@ import type { ContractCandidate, ContractDiagnostic, DiscoveryOutput } from "./t
  *   required/properties kanıtı çıkarılır (D2/D3 breaking analizi malzemesi).
  * - parameters (path/query/header) alanları bu dilimde adaya taşınmaz.
  * - $ref ile gösterilmemiş (inline) pathItem/response yapıları için kanıt
- *   satırı path anahtar satırıdır.
+ *   satırı path/webhook anahtar satırıdır.
  * - Cost (CAU-04): line evidence comes from per-document indexes, each `$ref`
  *   string is resolved once and each schema object expanded once; the whole
  *   projection is metered by a ProjectionBudget (default
@@ -47,6 +51,13 @@ import type { ContractCandidate, ContractDiagnostic, DiscoveryOutput } from "./t
 const HTTP_METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"] as const;
 
 type HttpMethod = (typeof HTTP_METHODS)[number];
+
+function isOpenApi31OrHigher(version: string): boolean {
+  const parts = version.trim().split(".");
+  if (parts[0] !== "3") return false;
+  const minor = Number(parts[1]);
+  return Number.isInteger(minor) && minor >= 1;
+}
 
 function resolveLocalComponentsSchema(
   ref: string,
@@ -85,6 +96,147 @@ function responseSchemaIds(
   return sortUnique(ids, compareStrings);
 }
 
+interface PathItemProjectionContext {
+  readonly workspaceId: string;
+  readonly relativePath: string;
+  readonly spec: ParsedSpec;
+  readonly refs: RefCache<ResolvedSchemaRef>;
+  readonly shapes: SchemaShapeCache;
+  readonly budget: ProjectionBudget;
+  readonly componentResponses: Record<string, unknown> | undefined;
+  readonly contracts: ContractCandidate[];
+  readonly report: (diagnostic: ContractDiagnostic) => void;
+}
+
+function projectPathItems(
+  section: "paths" | "webhooks",
+  items: Record<string, unknown>,
+  ctx: PathItemProjectionContext,
+): void {
+  const isWebhook = section === "webhooks";
+  for (const [key, itemRaw] of Object.entries(items)) {
+    const itemLine = ctx.spec.lineOf(section, key) ?? 1;
+    if (!isPlainObject(itemRaw)) {
+      ctx.report({
+        relativePath: ctx.relativePath,
+        code: isWebhook ? "contracts/openapi-webhook-item-invalid" : "contracts/openapi-path-item-invalid",
+        message: `${section}["${key}"] is not a mapping; pathItem ignored`,
+        line: itemLine,
+      });
+      continue;
+    }
+    const item = itemRaw;
+    let recognizedMethod = false;
+
+    for (const method of HTTP_METHODS) {
+      const opRaw = item[method];
+      if (!isPlainObject(opRaw)) continue;
+      recognizedMethod = true;
+
+      const operationId =
+        typeof opRaw["operationId"] === "string" && opRaw["operationId"].trim().length > 0
+          ? opRaw["operationId"]
+          : undefined;
+      const upperMethod = method.toUpperCase() as Uppercase<HttpMethod>;
+      const qualifiedName = operationId ?? (isWebhook ? `${upperMethod} webhook:${key}` : `${upperMethod} ${key}`);
+
+      const requestContent = bodyContent(
+        isPlainObject(opRaw["requestBody"]) ? (opRaw["requestBody"] as Record<string, unknown>) : undefined,
+      );
+      const requestSchema = requestContent?.schema;
+      const requestMediaType = requestContent?.mediaType;
+      let requestSchemaId: string | undefined;
+      const resolvedRefs: string[] = [];
+      let certainty: ContractCandidate["certainty"] = "full";
+      const opDiagnostics: string[] = [];
+
+      let shape: SchemaShape = EMPTY_SCHEMA_SHAPE;
+      if (requestSchema !== undefined) {
+        const refRaw = requestSchema["$ref"];
+        const resolved = typeof refRaw === "string" ? ctx.refs.get(refRaw) : undefined;
+        requestSchemaId = resolved?.id;
+        // A resolved local $ref reads the component's shape (expanded once per
+        // document); otherwise the request schema object itself is read.
+        shape = ctx.shapes.shapeOf(resolved?.target ?? requestSchema);
+        if (typeof refRaw === "string") {
+          if (resolved?.target !== undefined) {
+            // Çözümlenen yerel ref kanıt olarak yazılır (json-schema keşfiyle
+            // tutarlı kanıt taşıma — takım denetimi bulgusu 5).
+            resolvedRefs.push(refRaw);
+          } else if (refRaw.startsWith("#/")) {
+            ctx.report({
+              relativePath: ctx.relativePath,
+              code: "contracts/openapi-ref-unresolved",
+              message: `requestBody $ref could not be resolved within the file: ${refRaw}`,
+              line: itemLine,
+            });
+            certainty = "partial";
+            opDiagnostics.push("openapi: local request $ref could not be resolved — no request body evidence");
+          }
+          // Dış $ref (http vb.): şema kimliği son segment olarak taşınır;
+          // gövde kanıtı çıkarılmaz (salt-okunur yerel keşif dilimi — belgeli).
+        }
+      }
+
+      const responseIds = responseSchemaIds(opRaw, ctx.refs, ctx.componentResponses);
+      const responseBodies = responseShapes(opRaw, ctx.refs, ctx.shapes, ctx.budget, ctx.componentResponses);
+      const route = isWebhook ? undefined : key;
+      // Emitted representation is charged per candidate, even when the shape is
+      // shared: elements plus text by length (name and qualifiedName both carry it).
+      let emitUnits =
+        1 +
+        shape.emitUnits +
+        responseIds.length +
+        textUnits(
+          qualifiedName,
+          qualifiedName,
+          route,
+          ctx.relativePath,
+          requestSchemaId,
+          requestMediaType,
+          ...resolvedRefs,
+          ...opDiagnostics,
+        );
+      for (const id of responseIds) emitUnits += textUnits(id);
+      ctx.budget.charge(emitUnits);
+      const contract: ContractCandidate = {
+        contractId: nodeId({
+          workspaceId: ctx.workspaceId,
+          kind: "ApiContract",
+          qualifiedName,
+          relativePath: ctx.relativePath,
+        }),
+        sourceKind: "openapi",
+        nodeKind: "ApiContract",
+        name: qualifiedName,
+        qualifiedName,
+        method: upperMethod,
+        ...(route === undefined ? {} : { route }),
+        responseSchemaIds: responseIds,
+        ...(responseBodies.length === 0 ? {} : { responses: responseBodies }),
+        properties: [...shape.properties],
+        requiredPropertyNames: [...shape.required],
+        resolvedRefs: sortUnique(resolvedRefs, compareStrings),
+        certainty,
+        evidence: { relativePath: ctx.relativePath, startLine: itemLine, endLine: itemLine },
+        diagnostics: opDiagnostics,
+        ...(requestSchemaId === undefined ? {} : { requestSchemaId }),
+        ...(requestMediaType === undefined ? {} : { requestMediaType }),
+      };
+      ctx.contracts.push(contract);
+    }
+
+    if (!recognizedMethod) {
+      ctx.report({
+        relativePath: ctx.relativePath,
+        code: isWebhook ? "contracts/openapi-webhook-no-operations" : "contracts/openapi-path-no-operations",
+        message: `${section}["${key}"] has no recognized HTTP method (parameters-only or $ref pathItems are not discovered by this parser)`,
+        line: itemLine,
+      });
+    }
+  }
+}
+
 export function discoverOpenApiContracts(
   workspaceId: string,
   relativePath: string,
@@ -117,14 +269,36 @@ export function discoverOpenApiContracts(
       `Only OpenAPI 3.x is discovered; received version: ${version} (OpenAPI 2.x/Swagger is not supported)`,
     );
   }
-  const paths = root["paths"];
-  if (!isPlainObject(paths)) {
+
+  const rawPaths = root["paths"];
+  const rawComponents = root["components"];
+  const rawWebhooks = root["webhooks"];
+  if (isOpenApi31OrHigher(version)) {
+    if (rawPaths !== undefined && !isPlainObject(rawPaths)) {
+      throw new ContractDiscoveryError("contracts/spec-invalid", "OpenAPI 'paths' field must be a mapping");
+    }
+    if (rawComponents !== undefined && !isPlainObject(rawComponents)) {
+      throw new ContractDiscoveryError("contracts/spec-invalid", "OpenAPI 'components' field must be a mapping");
+    }
+    if (rawWebhooks !== undefined && !isPlainObject(rawWebhooks)) {
+      throw new ContractDiscoveryError("contracts/spec-invalid", "OpenAPI 'webhooks' field must be a mapping");
+    }
+    if (!isPlainObject(rawPaths) && !isPlainObject(rawComponents) && !isPlainObject(rawWebhooks)) {
+      throw new ContractDiscoveryError(
+        "contracts/spec-invalid",
+        "OpenAPI 3.1 document must have at least one of 'paths', 'components', or 'webhooks' mappings",
+      );
+    }
+  } else if (!isPlainObject(rawPaths)) {
     throw new ContractDiscoveryError(
       "contracts/spec-invalid",
       "OpenAPI document must have a 'paths' mapping",
     );
   }
-  const components = isPlainObject(root["components"]) ? (root["components"] as Record<string, unknown>) : undefined;
+
+  const paths = isPlainObject(rawPaths) ? (rawPaths as Record<string, unknown>) : undefined;
+  const webhooks = isPlainObject(rawWebhooks) ? (rawWebhooks as Record<string, unknown>) : undefined;
+  const components = isPlainObject(rawComponents) ? (rawComponents as Record<string, unknown>) : undefined;
   const schemas =
     components !== undefined && isPlainObject(components["schemas"])
       ? (components["schemas"] as Record<string, unknown>)
@@ -147,126 +321,19 @@ export function discoverOpenApiContracts(
     diagnostics.push(diagnostic);
   };
 
-  for (const [route, itemRaw] of Object.entries(paths)) {
-    const pathLine = spec.lineOf("paths", route) ?? 1;
-    if (!isPlainObject(itemRaw)) {
-      report({
-        relativePath,
-        code: "contracts/openapi-path-item-invalid",
-        message: `paths["${route}"] is not a mapping; pathItem ignored`,
-        line: pathLine,
-      });
-      continue;
-    }
-    const item = itemRaw;
-    let recognizedMethod = false;
-
-    for (const method of HTTP_METHODS) {
-      const opRaw = item[method];
-      if (!isPlainObject(opRaw)) continue;
-      recognizedMethod = true;
-
-      const operationId =
-        typeof opRaw["operationId"] === "string" && opRaw["operationId"].trim().length > 0
-          ? opRaw["operationId"]
-          : undefined;
-      const upperMethod = method.toUpperCase() as Uppercase<HttpMethod>;
-      const qualifiedName = operationId ?? `${upperMethod} ${route}`;
-
-      const requestContent = bodyContent(
-        isPlainObject(opRaw["requestBody"]) ? (opRaw["requestBody"] as Record<string, unknown>) : undefined,
-      );
-      const requestSchema = requestContent?.schema;
-      const requestMediaType = requestContent?.mediaType;
-      let requestSchemaId: string | undefined;
-      const resolvedRefs: string[] = [];
-      let certainty: ContractCandidate["certainty"] = "full";
-      const opDiagnostics: string[] = [];
-
-      let shape: SchemaShape = EMPTY_SCHEMA_SHAPE;
-      if (requestSchema !== undefined) {
-        const refRaw = requestSchema["$ref"];
-        const resolved = typeof refRaw === "string" ? refs.get(refRaw) : undefined;
-        requestSchemaId = resolved?.id;
-        // A resolved local $ref reads the component's shape (expanded once per
-        // document); otherwise the request schema object itself is read.
-        shape = shapes.shapeOf(resolved?.target ?? requestSchema);
-        if (typeof refRaw === "string") {
-          if (resolved?.target !== undefined) {
-            // Çözümlenen yerel ref kanıt olarak yazılır (json-schema keşfiyle
-            // tutarlı kanıt taşıma — takım denetimi bulgusu 5).
-            resolvedRefs.push(refRaw);
-          } else if (refRaw.startsWith("#/")) {
-            report({
-              relativePath,
-              code: "contracts/openapi-ref-unresolved",
-              message: `requestBody $ref could not be resolved within the file: ${refRaw}`,
-              line: pathLine,
-            });
-            certainty = "partial";
-            opDiagnostics.push("openapi: local request $ref could not be resolved — no request body evidence");
-          }
-          // Dış $ref (http vb.): şema kimliği son segment olarak taşınır;
-          // gövde kanıtı çıkarılmaz (salt-okunur yerel keşif dilimi — belgeli).
-        }
-      }
-
-      const responseIds = responseSchemaIds(opRaw, refs, componentResponses);
-      const responseBodies = responseShapes(opRaw, refs, shapes, budget, componentResponses);
-      // Emitted representation is charged per candidate, even when the shape is
-      // shared: elements plus text by length (name and qualifiedName both carry it).
-      let emitUnits =
-        1 +
-        shape.emitUnits +
-        responseIds.length +
-        textUnits(
-          qualifiedName,
-          qualifiedName,
-          route,
-          relativePath,
-          requestSchemaId,
-          requestMediaType,
-          ...resolvedRefs,
-          ...opDiagnostics,
-        );
-      for (const id of responseIds) emitUnits += textUnits(id);
-      budget.charge(emitUnits);
-      const contract: ContractCandidate = {
-        contractId: nodeId({
-          workspaceId,
-          kind: "ApiContract",
-          qualifiedName,
-          relativePath,
-        }),
-        sourceKind: "openapi",
-        nodeKind: "ApiContract",
-        name: qualifiedName,
-        qualifiedName,
-        method: upperMethod,
-        route,
-        responseSchemaIds: responseIds,
-        ...(responseBodies.length === 0 ? {} : { responses: responseBodies }),
-        properties: [...shape.properties],
-        requiredPropertyNames: [...shape.required],
-        resolvedRefs: sortUnique(resolvedRefs, compareStrings),
-        certainty,
-        evidence: { relativePath, startLine: pathLine, endLine: pathLine },
-        diagnostics: opDiagnostics,
-        ...(requestSchemaId === undefined ? {} : { requestSchemaId }),
-        ...(requestMediaType === undefined ? {} : { requestMediaType }),
-      };
-      contracts.push(contract);
-    }
-
-    if (!recognizedMethod) {
-      report({
-        relativePath,
-        code: "contracts/openapi-path-no-operations",
-        message: `paths["${route}"] has no recognized HTTP method (parameters-only or $ref pathItems are not discovered by this parser)`,
-        line: pathLine,
-      });
-    }
-  }
+  const ctx: PathItemProjectionContext = {
+    workspaceId,
+    relativePath,
+    spec,
+    refs,
+    shapes,
+    budget,
+    componentResponses,
+    contracts,
+    report,
+  };
+  if (paths !== undefined) projectPathItems("paths", paths, ctx);
+  if (webhooks !== undefined) projectPathItems("webhooks", webhooks, ctx);
 
   contracts.sort(compareCandidatesByEvidence);
   return { contracts, diagnostics };

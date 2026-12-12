@@ -61,6 +61,16 @@ export function isCSharpSourcePath(relativePath: string): boolean {
   return CS_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
 }
 
+/** Whether the Python adapter analyzes the path. */
+export function isPythonSourcePath(relativePath: string): boolean {
+  return PY_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
+}
+
+/** Whether the Go adapter analyzes the path. */
+export function isGoSourcePath(relativePath: string): boolean {
+  return GO_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
+}
+
 /** Whether the Java adapter analyzes the path. */
 export function isJavaSourcePath(relativePath: string): boolean {
   return JAVA_EXTENSIONS.has(path.extname(relativePath).toLowerCase());
@@ -130,6 +140,7 @@ export function countLanguageEntries(prepared: PreparedRun): number {
 export function partitionPreparedRun(
   canonicalRoot: string,
   entries: InventoryEntry[],
+  inventoryWarnings: readonly string[] = [],
 ): PreparedRun {
   const tsEntries = entries.filter((entry) =>
     TS_EXTENSIONS.has(path.extname(entry.relativePath).toLowerCase()),
@@ -170,6 +181,7 @@ export function partitionPreparedRun(
     javaEntries,
     kotlinEntries,
     phpEntries,
+    inventoryWarnings,
   };
 }
 
@@ -390,6 +402,7 @@ export function buildNoOpResult(
   latest: NonNullable<ReturnType<GraphRepository["getLatestPublished"]>>,
   changeSet: readonly string[],
   cachedLanguageFileCount = tsFileCount + csFileCount,
+  extraWarnings: readonly string[] = [],
 ): IndexRunResult {
   // Güvenlik bulgusu 3: mutabakat upsert'lerden ÖNCE okunur.
   const previousFilePaths = new Set(
@@ -426,6 +439,7 @@ export function buildNoOpResult(
     // özellik zinciri TS daraltmasını taşımadığı için açık daraltma.
     state: latest.snapshot.meta.state === "ready" ? "ready" : "partial",
     warnings: [
+      ...extraWarnings,
       "incremental no-op: no index-relevant change; the current snapshot was kept and the files table was refreshed",
       `change set: ${changeSet.length === 0 ? "(empty)" : changeSet.join(", ")}`,
     ],

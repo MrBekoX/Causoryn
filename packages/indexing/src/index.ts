@@ -28,8 +28,13 @@ export type {
 
 export { IndexingError } from "./errors.js";
 export type { IndexingErrorCode } from "./errors.js";
-export { collectInventory, collectInventoryAsync } from "./inventory.js";
-export type { InventoryEntry } from "./inventory.js";
+export {
+  collectInventory,
+  collectInventoryAsync,
+  collectInventoryForPathsAsync,
+  MAX_INVENTORY_DEPTH,
+} from "./inventory.js";
+export type { CollectInventoryOptions, InventoryEntry } from "./inventory.js";
 export { isLanguageSource } from "./inventory-planner.js";
 export {
   ANALYZER_FINGERPRINT_SCHEMA_VERSION,
@@ -101,19 +106,28 @@ export type {
 } from "./index-service-types.js";
 export {
   buildInputNotesOf,
+  goBuildInputs,
   isBuildInputPath,
   isCSharpBuildInputPath,
+  isGoBuildInputPath,
   isPackageManifestPath,
+  isPythonBuildInputPath,
   MAX_BUILD_INPUT_NOTE_CHARS,
   MAX_BUILD_INPUT_NOTES,
+  pythonBuildInputs,
   selectCSharpBuildInputPaths,
+  selectGoBuildInputPaths,
+  selectPythonBuildInputPaths,
 } from "./build-inputs.js";
 export type { BuildInputFile } from "./build-inputs.js";
 export {
   isCSharpSourcePath,
+  isGoModFile,
+  isGoSourcePath,
   isJavaSourcePath,
   isKotlinSourcePath,
   isPhpSourcePath,
+  isPythonSourcePath,
   isTypeScriptSourcePath,
 } from "./inventory-planner.js";
 export {
@@ -133,6 +147,7 @@ export type {
 export {
   InventoryAnalysisWorkerError,
   runInventoryAnalysisInWorker,
+  terminateAllInventoryAnalysisWorkers,
 } from "./index-worker-analysis.js";
 export type {
   InventoryAnalysisWorkerFailure,

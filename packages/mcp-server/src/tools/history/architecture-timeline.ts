@@ -204,11 +204,14 @@ export async function architectureTimeline(
     ),
   );
 
+  const status: "ok" | "partial" =
+    timeline.analyzedPoints === 0 && timeline.unanalyzedPoints > 0 ? "partial" : "ok";
+
   return buildEnvelope({
     requestId,
     workspaceId,
     snapshotId: null,
-    status: "ok",
+    status,
     coverage: null,
     warnings: [...timeline.warnings, ...trusted.notes()],
     data: {

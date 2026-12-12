@@ -250,7 +250,10 @@ describe("OpenAPI projection cost (CAU-04)", () => {
     const byRoute = new Map(out.contracts.map((contract) => [contract.route, contract]));
     expect(byRoute.get("/a")?.properties).toEqual([]);
     expect(byRoute.get("/a")?.resolvedRefs).toEqual(["#/components/schemas/A"]);
-    expect(byRoute.get("/node")?.properties).toEqual([{ name: "child", type: "ref", required: true }]);
+    // Property $ref preserves its target string (POLY-CON-02) without recursing into the cycle.
+    expect(byRoute.get("/node")?.properties).toEqual([
+      { name: "child", type: "$ref:#/components/schemas/Node", required: true },
+    ]);
     expect(budget.used).toBeLessThan(100);
   });
 });

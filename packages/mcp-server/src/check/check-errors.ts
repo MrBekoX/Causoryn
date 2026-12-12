@@ -1,4 +1,4 @@
-import { sanitizeText } from "./sanitize.js";
+import { redactAbsolutePaths, sanitizeText } from "./sanitize.js";
 
 /**
  * A runtime failure of `causoryn check` that is the user's to fix (unknown ref, unreadable
@@ -13,7 +13,7 @@ export class CheckRuntimeError extends Error {
 }
 
 /** One printable line for any thrown value (stderr only; reports use fixed templates). */
-export function describeError(error: unknown): string {
+export function describeError(error: unknown, workspaceRoot?: string): string {
   const raw = error instanceof Error ? error.message : String(error);
-  return sanitizeText(raw, 500);
+  return sanitizeText(redactAbsolutePaths(raw, workspaceRoot), 500);
 }

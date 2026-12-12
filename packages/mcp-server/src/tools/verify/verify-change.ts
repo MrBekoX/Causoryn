@@ -25,6 +25,54 @@ import { resolveTrustedCommit } from "./trusted-git.js";
 import type { VerifyChangeInputSchema } from "./verify-schemas.js";
 
 const DEFAULT_VERIFY_CHECKS = ["architecture", "graph-diff", "test-plan"] as const;
+export const MAX_VERIFY_WARNINGS = 50;
+
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Deterministically orders and caps envelope warnings to `MAX_VERIFY_WARNINGS` (50).
+ * High-priority verification warnings (stale snapshot, guard policy, untrusted rules,
+ * contract gaps) always precede sorted working-tree projection warnings so they are
+ * never truncated away by noisy compiler/adapter diagnostics.
+ */
+export function capVerifyWarnings(
+  priorityWarnings: readonly string[],
+  projectionWarnings: readonly string[],
+): string[] {
+  const sortedProjection = [...projectionWarnings].sort(compareCodeUnits);
+  const combined = [...priorityWarnings, ...sortedProjection];
+  if (combined.length <= MAX_VERIFY_WARNINGS) return combined;
+  const keptCount = MAX_VERIFY_WARNINGS - 1;
+  const omittedCount = combined.length - keptCount;
+  return [
+    ...combined.slice(0, keptCount),
+    `... (+${String(omittedCount)} more warning(s) omitted; max ${String(MAX_VERIFY_WARNINGS)})`,
+  ];
+}
+
+/** Produces a verdict-consistent note while preserving the honesty disclaimer on no_findings. */
+export function verdictNoteOf(report: VerificationReport): string {
+  switch (report.verdict) {
+    case "no_findings":
+      return report.verdictNote;
+    case "inconclusive": {
+      const missing = report.incompleteChecks.join(", ");
+      return missing.length > 0
+        ? `inconclusive: requested check(s) could not be evaluated (${missing}); resolve missing inputs or re-index before relying on verification`
+        : "inconclusive: verification could not evaluate all requested checks; inspect verdictRationale and unknowns before relying on this result";
+    }
+    case "blocking_findings":
+      return "blocking_findings: one or more blocking architecture errors or breaking_candidate contract changes were detected; address blocking findings before proceeding";
+    case "review_required": {
+      const primaryRule = report.verdictRationale[0]?.rule;
+      return primaryRule === undefined
+        ? "review_required: manual review is required; inspect verdictRationale, findings, and limitations before proceeding"
+        : `review_required: manual review is required (${primaryRule}); inspect verdictRationale, findings, and limitations before proceeding`;
+    }
+  }
+}
 
 export async function verifyChangeTool(
   deps: VerificationServiceDeps,
@@ -171,19 +219,23 @@ export async function verifyChangeTool(
     }),
   requestId);
 
-  const warnings = staleWarningOf(baseRead);
-  for (const warning of projection.warnings) warnings.push(warning);
-  if (guard.warning !== undefined) warnings.push(guard.warning);
+  const priorityWarnings = staleWarningOf(baseRead);
+  if (guard.warning !== undefined) priorityWarnings.push(guard.warning);
   if (report.trustWarning !== undefined) {
     const reason =
       guard.provenance?.fallbackReason === "rules-not-in-ref"
         ? `not found in git ref ${trustedBaseRef}`
         : `git ref ${trustedBaseRef} could not be read`;
-    warnings.push(
+    priorityWarnings.push(
       `${report.trustWarning}: .causoryn/architecture.rules.yaml was loaded from the untrusted working tree (${reason}); the verdict cannot be no_findings, verify rules were not weakened in this diff`,
     );
   }
-  if (contracts?.warning !== undefined) warnings.push(contracts.warning);
+  if (contracts?.warning !== undefined) priorityWarnings.push(contracts.warning);
+  const warnings = capVerifyWarnings(priorityWarnings, projection.warnings);
+  const data: VerificationReport = {
+    ...report,
+    verdictNote: verdictNoteOf(report),
+  };
 
   return buildEnvelope({
     requestId,
@@ -192,6 +244,6 @@ export async function verifyChangeTool(
     status: envelopeStatusOf(baseRead),
     coverage: coverageOf(baseSnapshot),
     warnings,
-    data: report,
+    data,
   });
 }

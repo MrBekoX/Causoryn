@@ -6,6 +6,7 @@ import {
   languageOf,
   lastIdentifier,
   nodePath,
+  ownerPrefix,
   REGISTRATION_KINDS,
   STRUCTURAL_EDGE_KINDS,
   USAGE_EDGE_KINDS,
@@ -104,16 +105,67 @@ export function collectUsage(snapshot: SnapshotGraph): UsageIndex {
   const usageLanguages = new Set<string>();
   const referenceLanguages = new Set<string>();
 
+  // Structural pre-pass: build containment (`ownersOf`) first so member-to-container usage
+  // propagation is completely independent of edge array order (determinism invariant).
   for (const edge of snapshot.edges) {
+    if (!STRUCTURAL_EDGE_KINDS.has(edge.kind)) continue;
+    const from = nodeById.get(edge.from);
+    const to = nodeById.get(edge.to);
+    if (from === undefined || to === undefined) continue;
+    sample(declaredEvidence, to.id, edge.evidenceIds);
+    if (from.kind !== "File" && from.kind !== "Workspace" && from.id !== to.id) {
+      push(ownersOf, to.id, from.id);
+    }
+  }
+
+  /**
+   * All non-file owning containers of `nodeId` (transitively, cycle-safe, memoized).
+   * Falls back to same-file `Owner.member` naming when no structural containment edge exists.
+   */
+  const ancestorCache = new Map<string, ReadonlySet<string>>();
+  const ancestorOwnersOf = (nodeId: string): ReadonlySet<string> => {
+    const cached = ancestorCache.get(nodeId);
+    if (cached !== undefined) return cached;
+    const result = new Set<string>();
+    const queue: string[] = [nodeId];
+    const visited = new Set<string>([nodeId]);
+    for (let head = 0; head < queue.length; head += 1) {
+      const current = queue[head] as string;
+      let direct = ownersOf.get(current);
+      if (direct === undefined || direct.length === 0) {
+        const currentNode = nodeById.get(current);
+        const prefix = currentNode === undefined ? undefined : ownerPrefix(currentNode.qualifiedName);
+        if (prefix !== undefined && currentNode?.location?.relativePath !== undefined) {
+          const fallbackOwner = idsByQualifiedName.get(prefix)?.find((id) => {
+            const ownerNode = nodeById.get(id);
+            return (
+              ownerNode !== undefined &&
+              ownerNode.kind !== "File" &&
+              ownerNode.kind !== "Workspace" &&
+              ownerNode.location?.relativePath === currentNode.location?.relativePath
+            );
+          });
+          if (fallbackOwner !== undefined) direct = [fallbackOwner];
+        }
+      }
+      if (direct === undefined) continue;
+      for (const ownerId of direct) {
+        if (visited.has(ownerId)) continue;
+        visited.add(ownerId);
+        result.add(ownerId);
+        queue.push(ownerId);
+      }
+    }
+    ancestorCache.set(nodeId, result);
+    return result;
+  };
+
+  for (const edge of snapshot.edges) {
+    if (STRUCTURAL_EDGE_KINDS.has(edge.kind)) continue;
     const from = nodeById.get(edge.from);
     const to = nodeById.get(edge.to);
     if (from === undefined || to === undefined) continue;
 
-    if (STRUCTURAL_EDGE_KINDS.has(edge.kind)) {
-      sample(declaredEvidence, to.id, edge.evidenceIds);
-      if (from.kind !== "File" && from.kind !== "Workspace") push(ownersOf, to.id, from.id);
-      continue;
-    }
     if (edge.ambiguity !== undefined) {
       for (const candidate of edge.ambiguity.candidates) {
         if (nodeById.has(candidate)) ambiguousTargets.add(candidate);
@@ -153,6 +205,23 @@ export function collectUsage(snapshot: SnapshotGraph): UsageIndex {
     const toPath = nodePath(to);
     if (toPath !== undefined && toPath !== fromPath) bump(fileUsage, toPath, isTest);
     if (isTest) sample(testEvidence, to.id, edge.evidenceIds);
+
+    // R-10: external usage of a member (e.g. calling a static/extension method) uses its
+    // owning container type(s). Internal calls between siblings in the same container are excluded.
+    const toOwners = ancestorOwnersOf(to.id);
+    if (toOwners.size > 0) {
+      const fromOwners = ancestorOwnersOf(from.id);
+      for (const ownerId of toOwners) {
+        if (ownerId === from.id || fromOwners.has(ownerId)) continue;
+        bump(usage, ownerId, isTest);
+        if (isTest) sample(testEvidence, ownerId, edge.evidenceIds);
+      }
+    }
+  }
+
+  // If a member is dynamically targeted via heuristic ambiguity candidates, its owning container is too.
+  for (const targetId of [...ambiguousTargets]) {
+    for (const ownerId of ancestorOwnersOf(targetId)) ambiguousTargets.add(ownerId);
   }
 
   return {

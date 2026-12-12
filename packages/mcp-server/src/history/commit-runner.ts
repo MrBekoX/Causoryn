@@ -107,6 +107,7 @@ export async function analyzeCommitContentSet(
     inventory: inventory.entries,
     meter,
   });
+  throwIfCallCancelled();
   meter.checkDeadline();
   const fileCount = inventory.entries.length;
   const heapMb = meter.workerHeapMb;
@@ -125,6 +126,7 @@ export async function analyzeCommitContentSet(
     if (!controller.signal.aborted) controller.abort(abortReasonToError(callSignal?.reason));
   };
   callSignal?.addEventListener("abort", onCallAbort, { once: true });
+  if (callSignal?.aborted === true) onCallAbort();
   deps.logger(
     `history: analyzing commit ${commitSha} in a worker thread (${String(fileCount)} file(s), heap limit ${String(heapMb)} MiB)`,
   );

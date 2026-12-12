@@ -9,6 +9,7 @@ import { discoverGraphqlContracts } from "./graphql-discovery.js";
 import { discoverJsonSchemaContracts } from "./json-schema-discovery.js";
 import { discoverOpenApiContracts } from "./openapi-discovery.js";
 import { discoverProtobufContracts } from "./protobuf-discovery.js";
+import { isJsonSchemaTypeKeyword } from "./schema-shape.js";
 import { discoverSqlContracts } from "./sql-discovery.js";
 import { parseYamlDocument } from "./yaml-document.js";
 import {
@@ -60,7 +61,7 @@ function sniffsAsJsonSchema(root: Record<string, unknown>): boolean {
     isPlainObject(root["properties"]) ||
     isPlainObject(root["$defs"]) ||
     isPlainObject(root["definitions"]) ||
-    typeof root["type"] === "string"
+    isJsonSchemaTypeKeyword(root["type"])
   );
 }
 

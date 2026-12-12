@@ -2,9 +2,16 @@ import { BUILD_INPUT_NOTE_PREFIX } from "@causoryn/domain";
 import { GraphRepositoryError } from "@causoryn/domain/ports";
 import {
   isCSharpSourcePath,
+  isGoBuildInputPath,
+  isGoModFile,
+  isGoSourcePath,
   isPackageManifestPath,
+  isPythonBuildInputPath,
+  isPythonSourcePath,
   isTypeScriptSourcePath,
   selectCSharpBuildInputPaths,
+  selectGoBuildInputPaths,
+  selectPythonBuildInputPaths,
   type BuildInputFile,
   type InventoryEntry,
 } from "@causoryn/indexing";
@@ -17,6 +24,10 @@ import type { CommitAnalysisMeter } from "./types.js";
 export const MAX_BUILD_INPUT_FILES = 4096;
 /** Bytes of one build file (the C# adapter reads project files up to 1 MiB). */
 export const MAX_BUILD_INPUT_FILE_BYTES = 1024 * 1024;
+/** Bytes of one Python runner configuration file (matches adapter-python MAX_CONFIG_BYTES). */
+export const MAX_PYTHON_BUILD_INPUT_FILE_BYTES = 1_000_000;
+/** Bytes of one Go workspace file (matches adapter-go MAX_GO_WORK_BYTES). */
+export const MAX_GO_WORK_BUILD_INPUT_FILE_BYTES = 256 * 1024;
 /** Bytes of all build files one commit analysis reads beyond the inventory. */
 export const MAX_BUILD_INPUT_TOTAL_BYTES = 16 * 1024 * 1024;
 
@@ -58,8 +69,12 @@ function listed(paths: readonly string[]): string {
  * - `package.json`: the manifests the TypeScript analysis uses, chosen the
  *   way its disk loader chooses them (root, workspace patterns, ancestors of
  *   the analyzed sources, then by depth and path, at most 256);
- * - `*.csproj` and `Directory.Build.props`: those in a directory at or above
- *   an analyzed C# source (the owning project and its props).
+ * - `*.csproj`, `Directory.Build.props`, and `Directory.Build.targets`: those in a
+ *   directory at or above an analyzed C# source (the owning project and its props/targets);
+ * - Python runner configs (`pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`,
+ *   `pyproject.toml`, `tox.ini`, `setup.cfg`): those in a directory at or above an
+ *   analyzed Python source;
+ * - Go workspace `go.work`: those in a directory at or above an analyzed Go source or `go.mod`.
  *
  * A file that no analyzer can use is never read. Content already in the
  * inventory is reused (not read or counted twice); the rest is read with the
@@ -83,7 +98,14 @@ export async function readCommitBuildInputs(input: {
   const { canonicalRoot, commitSha, meter } = input;
   const limits = { ...DEFAULT_LIMITS, ...input.limits };
   const manifestBytes = Math.min(limits.maxFileBytes, COMMIT_PACKAGE_MANIFEST_LIMITS.maxManifestBytes);
-  const byteLimitOf = (path: string): number => (isPackageManifestPath(path) ? manifestBytes : limits.maxFileBytes);
+  const pythonBytes = Math.min(limits.maxFileBytes, MAX_PYTHON_BUILD_INPUT_FILE_BYTES);
+  const goWorkBytes = Math.min(limits.maxFileBytes, MAX_GO_WORK_BUILD_INPUT_FILE_BYTES);
+  const byteLimitOf = (path: string): number => {
+    if (isPackageManifestPath(path)) return manifestBytes;
+    if (isGoBuildInputPath(path)) return goWorkBytes;
+    if (isPythonBuildInputPath(path)) return pythonBytes;
+    return limits.maxFileBytes;
+  };
   const inventoryContent = new Map(input.inventory.map((entry) => [entry.relativePath, entry.content]));
   const files = new Map<string, string>();
   const tooLarge: string[] = [];
@@ -123,10 +145,19 @@ export async function readCommitBuildInputs(input: {
     ...(rootManifestContent === undefined ? {} : { rootManifestContent }),
   });
   const csharpFiles = selectCSharpBuildInputPaths(candidates, sourcePaths.filter(isCSharpSourcePath));
+  const pythonFiles = selectPythonBuildInputPaths(candidates, sourcePaths.filter(isPythonSourcePath));
+  const goFiles = selectGoBuildInputPaths(
+    candidates,
+    sourcePaths.filter(isGoSourcePath),
+    sourcePaths.filter(isGoModFile),
+  );
 
   // Path order: inventory content as it is, the rest read from git in small batches.
   const toRead: string[] = [];
-  for (const path of [...manifests.selected, ...csharpFiles].sort(ordinal)) {
+  const selectedPaths = [
+    ...new Set([...manifests.selected, ...csharpFiles, ...pythonFiles, ...goFiles]),
+  ].sort(ordinal);
+  for (const path of selectedPaths) {
     const content = inventoryContent.get(path);
     if (content !== undefined) {
       if (Buffer.byteLength(content, "utf8") > byteLimitOf(path)) tooLarge.push(path);
@@ -177,7 +208,7 @@ export async function readCommitBuildInputs(input: {
   }
   if (tooLarge.length > 0) {
     notes.push(
-      `${BUILD_INPUT_NOTE_PREFIX}${String(tooLarge.length)} build file(s) larger than the analyzers read (${String(limits.maxFileBytes)} bytes, ${String(manifestBytes)} for a package.json) were not used: ${listed(tooLarge)}`,
+      `${BUILD_INPUT_NOTE_PREFIX}${String(tooLarge.length)} build file(s) larger than the analyzers read (${String(limits.maxFileBytes)} bytes, ${String(manifestBytes)} for a package.json, ${String(goWorkBytes)} for a go.work) were not used: ${listed(tooLarge)}`,
     );
   }
   if (omittedByTotal > 0) {

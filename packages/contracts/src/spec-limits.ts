@@ -17,3 +17,9 @@ export const MAX_SPEC_NODES = 250_000;
 
 /** Ham metin taramasında izin verilen en fazla parantez derinliği (parser önü). */
 export const MAX_TEXT_NESTING = 100;
+
+/** Max nested object depth expanded below a schema root (root properties are depth 0). */
+export const MAX_NESTED_SCHEMA_DEPTH = 8;
+
+/** Max total nested properties expanded under one root schema (prevents wide/alias blowup). */
+export const MAX_NESTED_SCHEMA_NODES = 1_000;

@@ -113,6 +113,12 @@ export interface InventoryAnalysisTask {
   readonly buildInputs?: readonly BuildInputFile[];
   /** Clock of the scratch index (the caller's time, so results stay deterministic). */
   readonly fixedClockIso: string;
+  /**
+   * Shared cancel flag (Int32 at index 0; non-zero = cancelled). Set atomically
+   * by the main thread when the analysis deadline or call cancellation fires so
+   * the worker stops spawning further sidecars even before processing `cancel`.
+   */
+  readonly cancelFlag?: SharedArrayBuffer;
 }
 
 export interface InventoryAnalysisResult {

@@ -158,7 +158,30 @@ interface IdleWorker {
 }
 
 const idleWorkers: IdleWorker[] = [];
+const activeAnalysisRuns = new Set<() => void>();
 let nextTaskId = 1;
+
+/**
+ * Stops every running and idle inventory analysis worker immediately (killing
+ * tracked sidecar process trees and hard-terminating threads). Called on server
+ * shutdown / `context.close()` so no analysis worker can spin after exit.
+ */
+export function terminateAllInventoryAnalysisWorkers(): void {
+  for (const stopActive of [...activeAnalysisRuns]) {
+    try {
+      stopActive();
+    } catch {
+      // Best-effort shutdown cleanup.
+    }
+  }
+  while (idleWorkers.length > 0) {
+    const idle = idleWorkers.shift();
+    if (idle === undefined) break;
+    clearTimeout(idle.timer);
+    idle.analysisWorker.worker.off("exit", idle.onExit);
+    idle.analysisWorker.stop();
+  }
+}
 
 /**
  * ESM bootstrap for a worker started from TypeScript sources (Node 24+ type
@@ -361,6 +384,8 @@ export function runInventoryAnalysisInWorker(
   const running = tracked.worker;
   const taskId = nextTaskId;
   nextTaskId += 1;
+  const cancelFlag = new SharedArrayBuffer(4);
+  const cancelView = new Int32Array(cancelFlag, 0, 1);
 
   return new Promise<InventoryAnalysisResult>((resolve, reject) => {
     let settled = false;
@@ -368,6 +393,7 @@ export function runInventoryAnalysisInWorker(
     // and the run settles when the thread is gone or FAILED_RUN_SETTLE_MS later.
     let failure: { readonly error: unknown } | undefined;
     let cancelling = false;
+    let terminated = false;
     let settleTimer: NodeJS.Timeout | undefined;
     let cancelTimer: NodeJS.Timeout | undefined;
     const detach = (): void => {
@@ -378,33 +404,34 @@ export function runInventoryAnalysisInWorker(
     };
     const terminate = (): void => {
       clearTimeout(cancelTimer);
+      if (terminated) return;
+      terminated = true;
+      Atomics.store(cancelView, 0, 1);
       tracked.stop();
     };
     const settleFailure = (error: unknown): void => {
       if (settled) return;
       settled = true;
       clearTimeout(settleTimer);
+      activeAnalysisRuns.delete(forceShutdown);
+      if (!terminated) terminate();
       detach();
       reject(error as Error);
     };
     const succeed = (settle: () => void): void => {
       if (settled || failure !== undefined) return;
       settled = true;
+      activeAnalysisRuns.delete(forceShutdown);
       detach();
       stopWatchingExit();
       releaseIdleWorker(tracked, key);
       releaseThread([]);
       settle();
     };
-    /**
-     * Gives the worker up with `error`: an aborted run (`cancel`) first asks
-     * the worker to stop its sidecar processes and terminates it once it
-     * answered or after ANALYSIS_CANCEL_GRACE_MS; any other failure
-     * terminates it right away.
-     */
     const giveUp = (error: unknown, cancel: boolean): void => {
       if (settled || failure !== undefined) return;
       failure = { error };
+      Atomics.store(cancelView, 0, 1);
       settleTimer = setTimeout(() => {
         settleFailure(error);
       }, FAILED_RUN_SETTLE_MS);
@@ -424,6 +451,17 @@ export function runInventoryAnalysisInWorker(
       cancelTimer = setTimeout(terminate, ANALYSIS_CANCEL_GRACE_MS);
       cancelTimer.unref();
     };
+    const forceShutdown = (): void => {
+      if (failure !== undefined) {
+        if (!terminated) terminate();
+        return;
+      }
+      giveUp(
+        new InventoryAnalysisWorkerError("exited", "the analysis worker was stopped on shutdown"),
+        false,
+      );
+    };
+    activeAnalysisRuns.add(forceShutdown);
     const fail = (error: unknown): void => {
       giveUp(error, false);
     };
@@ -517,7 +555,11 @@ export function runInventoryAnalysisInWorker(
     running.on("error", onError);
     const stopWatchingExit = tracked.onReaped(onReaped);
     signal?.addEventListener("abort", onAbort, { once: true });
-    const request: InventoryAnalysisRequest = { type: "analyze", taskId, task: input };
+    const request: InventoryAnalysisRequest = {
+      type: "analyze",
+      taskId,
+      task: { ...input, cancelFlag },
+    };
     try {
       running.postMessage(request);
     } catch (error) {

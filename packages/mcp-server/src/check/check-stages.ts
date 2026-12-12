@@ -1,6 +1,10 @@
 import type { SnapshotGraph } from "@causoryn/domain";
 import { findViolations } from "@causoryn/graph";
-import { collectInventoryAsync, type InventoryEntry } from "@causoryn/indexing";
+import {
+  collectInventoryAsync,
+  collectInventoryForPathsAsync,
+  type InventoryEntry,
+} from "@causoryn/indexing";
 import type { VerifyRulesProvenance } from "@causoryn/verification";
 
 import type { CausorynContext } from "../context.js";
@@ -19,8 +23,17 @@ import {
   type InsightResult,
 } from "./insight-findings.js";
 import { selectManifests, type ManifestSelection } from "./manifest-reader.js";
-import { sanitizeText } from "./sanitize.js";
-import { scopeToCommitted, strictBlockers, type TrackedFilesSummary } from "./tracked-files.js";
+import { redactAbsolutePaths, sanitizeText } from "./sanitize.js";
+import {
+  buildCommittedScope,
+  countUntrackedSourceFiles,
+  NOT_COMPARED,
+  resolveCommittedTrees,
+  selectTrackedCandidatePaths,
+  strictBlockers,
+  type CommittedScope,
+  type TrackedFilesSummary,
+} from "./tracked-files.js";
 
 /**
  * The stages of one `causoryn check` run (Ring 3): the shared analysis (inventory, scratch
@@ -77,9 +90,13 @@ export function selectChecks(options: CheckOptions): SelectedChecks {
 const MAX_LOGGED_WARNINGS = 20;
 
 /** Prints the index warnings on stderr, sanitised and capped; the report carries only a count. */
-export function logIndexWarnings(warnings: readonly string[], log: (message: string) => void): void {
+export function logIndexWarnings(
+  warnings: readonly string[],
+  log: (message: string) => void,
+  workspaceRoot?: string,
+): void {
   for (const warning of warnings.slice(0, MAX_LOGGED_WARNINGS)) {
-    log(`[causoryn] index warning: ${sanitizeText(warning, 300)}`);
+    log(`[causoryn] index warning: ${sanitizeText(redactAbsolutePaths(warning, workspaceRoot), 300)}`);
   }
   if (warnings.length > MAX_LOGGED_WARNINGS) {
     log(`[causoryn] ${String(warnings.length - MAX_LOGGED_WARNINGS)} more index warning(s) were not printed.`);
@@ -87,30 +104,56 @@ export function logIndexWarnings(warnings: readonly string[], log: (message: str
 }
 
 /**
- * One walk of the workspace feeds the scratch index, the manifest insights and the tracked-file
- * comparison. The analysed set is the committed set (the working-tree content of the files
- * tracked at HEAD) whenever HEAD can be listed; otherwise the whole walk is analysed.
+ * Lists the committed tree (`HEAD`, plus `--base` when given) first so only tracked
+ * working-tree paths are read — avoiding walking massive untracked build/artifact trees.
+ * Falls back to a full workspace walk only when `HEAD` or `--base` cannot be listed.
  */
 export async function prepareAnalysis(env: StageEnv): Promise<Analysis> {
   const { context, canonicalRoot } = env;
-  const walked = await collectInventoryAsync(context.policy, canonicalRoot, context.config.index.maxFiles);
-  const scope = await scopeToCommitted({
-    canonicalRoot,
-    policy: context.policy,
-    walked,
-    ...(env.options.base === undefined ? {} : { baseRef: env.options.base }),
-  });
+  const inventoryWarnings: string[] = [];
+  const trees = await resolveCommittedTrees(canonicalRoot, env.options.base);
+  let scope: CommittedScope;
+  if (trees !== undefined) {
+    const candidatePaths = selectTrackedCandidatePaths(canonicalRoot, trees.head);
+    const trackedEntries = await collectInventoryForPathsAsync(
+      context.policy,
+      canonicalRoot,
+      candidatePaths,
+      context.config.index.maxFiles,
+    );
+    const untracked = countUntrackedSourceFiles(canonicalRoot, context.policy, trees.head);
+    scope = buildCommittedScope({
+      canonicalRoot,
+      policy: context.policy,
+      analysed: trackedEntries,
+      untracked,
+      tree: trees.head,
+      ...(trees.base === undefined ? {} : { base: trees.base }),
+    });
+  } else {
+    const walked = await collectInventoryAsync(
+      context.policy,
+      canonicalRoot,
+      context.config.index.maxFiles,
+      undefined,
+      undefined,
+      undefined,
+      { onWarning: (warning) => inventoryWarnings.push(warning) },
+    );
+    scope = { analysed: walked, summary: undefined, notifications: [NOT_COMPARED] };
+  }
   const entries: readonly InventoryEntry[] = scope.analysed;
   const projection = await projectWorkingTree(context, canonicalRoot, {
     inventorySource: () => Promise.resolve(entries),
   });
+  const allWarnings = [...inventoryWarnings, ...projection.warnings];
   const notifications: CheckNotification[] = [];
-  if (projection.warnings.length > 0) {
-    logIndexWarnings(projection.warnings, env.log);
+  if (allWarnings.length > 0) {
+    logIndexWarnings(allWarnings, env.log, canonicalRoot);
     notifications.push({
       code: "index-warnings",
       level: "note",
-      message: `The index reported ${String(projection.warnings.length)} warning(s); some files may not be analysed (they are printed on stderr).`,
+      message: `The index reported ${String(allWarnings.length)} warning(s); some files may not be analysed (they are printed on stderr).`,
     });
   }
   notifications.push(...scope.notifications);
