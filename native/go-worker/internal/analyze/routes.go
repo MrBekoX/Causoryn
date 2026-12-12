@@ -57,6 +57,7 @@ type analysisContext struct {
 	paramIDs             map[*routerID]bool
 	fset                 *token.FileSet
 	modRoots             []goModRoot
+	workRoots            []goWorkRoot
 	pkgFuncs             map[pkgKey]map[string][]*funcInfo
 	pkgsByDir            map[string][]pkgKey
 	importablePkgs       []pkgKey
@@ -114,28 +115,77 @@ func verbOf(fw, name string) (string, bool) {
 	return "", false
 }
 
+// isHTTPToken reports whether s is a non-empty RFC 9110 HTTP token (Go net/http validMethod).
+func isHTTPToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// parseServeMuxPattern parses a Go 1.22+ net/http.ServeMux pattern of the form
+// "[METHOD ][HOST]/[PATH]". When METHOD is omitted, method is "*". Any host
+// prefix is preserved on the returned path so host-scoped patterns keep their
+// net/http identity.
+func parseServeMuxPattern(raw string) (method, patternPath string, ok bool) {
+	if raw == "" {
+		return "", "", false
+	}
+	method = "*"
+	rest := raw
+	if i := strings.IndexAny(raw, " \t"); i >= 0 {
+		m := raw[:i]
+		if !isHTTPToken(m) {
+			return "", "", false
+		}
+		method = m
+		rest = strings.TrimLeft(raw[i+1:], " \t")
+	}
+	slash := strings.IndexByte(rest, '/')
+	if slash < 0 {
+		return "", "", false
+	}
+	host := rest[:slash]
+	if strings.ContainsAny(host, " \t{}") {
+		return "", "", false
+	}
+	return method, rest, true
+}
+
 // matchRoute — recognises a route registration whose receiver is a proven
 // router; nil when the call is an ordinary call.
 func (e *routeEnv) matchRoute(call *ast.CallExpr) *routeMatch {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return nil
-	}
-	recv, ok := sel.X.(*ast.Ident)
 	if !ok || len(call.Args) < 2 {
 		return nil
 	}
 	var info *routerInfo
-	if importPath, isImport := e.importPathOf(recv); isImport {
-		// http.HandleFunc / http.Handle register on the DefaultServeMux.
-		if importPath == "net/http" {
-			info = &routerInfo{fw: fwHTTP, known: true, id: &defaultMuxID}
-			if e.actx.mounts.defaultMuxMoved {
-				info = &routerInfo{fw: fwHTTP, why: whyDefaultMux, id: &defaultMuxID}
+	if recv, isIdent := sel.X.(*ast.Ident); isIdent {
+		if importPath, isImport := e.importPathOf(recv); isImport {
+			// http.HandleFunc / http.Handle register on the DefaultServeMux.
+			if importPath == "net/http" {
+				info = &routerInfo{fw: fwHTTP, known: true, id: &defaultMuxID}
+				if e.actx.mounts.defaultMuxMoved {
+					info = &routerInfo{fw: fwHTTP, why: whyDefaultMux, id: &defaultMuxID}
+				}
 			}
+		} else {
+			info = e.eval(recv)
 		}
 	} else {
-		info = e.eval(recv)
+		info = e.eval(sel.X)
 	}
 	if info == nil {
 		return nil
@@ -145,7 +195,18 @@ func (e *routeEnv) matchRoute(call *ast.CallExpr) *routeMatch {
 		return nil
 	}
 	lit, ok := literalString(call.Args[0])
-	if !ok || !strings.HasPrefix(lit, "/") {
+	if !ok {
+		return nil
+	}
+	routePath := lit
+	if info.fw == fwHTTP {
+		var muxVerb string
+		muxVerb, routePath, ok = parseServeMuxPattern(lit)
+		if !ok {
+			return nil
+		}
+		verb = muxVerb
+	} else if !strings.HasPrefix(lit, "/") {
 		return nil
 	}
 	handler := call.Args[1]
@@ -160,7 +221,7 @@ func (e *routeEnv) matchRoute(call *ast.CallExpr) *routeMatch {
 		}
 		return match
 	}
-	match.path = joinPrefix(info.fw, info.prefix, lit)
+	match.path = joinPrefix(info.fw, info.prefix, routePath)
 	if info.fw == fwEcho && !strings.HasPrefix(match.path, "/") {
 		// echo router.go normalizePathSlash (v4 and v5): the router adds the leading "/" that
 		// a slash-less group prefix leaves out.
@@ -312,7 +373,7 @@ func classifyHandler(ctx *analysisContext, fi *funcInfo, expr ast.Expr) *callTar
 		return classifyIdent(ctx, fi, h, "ROUTES_TO", true)
 	default:
 		text := sourceText(ctx.fset, fi.file, expr)
-		target := classifyExpr(ctx, fi, expr)
+		target := classifyExprWithMode(ctx, fi, expr, true)
 		if target == nil {
 			return nil
 		}

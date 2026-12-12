@@ -30,6 +30,21 @@ function stripLeading(name: string, separator: string): string {
   return name.startsWith(separator) ? name.slice(1) : name;
 }
 
+/** Default JUnit 4 runners that enforce BlockJUnit4ClassRunner method validation. */
+const DEFAULT_JUNIT4_RUNNERS: ReadonlySet<string> = new Set(["JUnit4", "BlockJUnit4ClassRunner"]);
+
+/** True when a class carries `@RunWith(...)` naming a custom runner other than the default JUnit 4 runner. */
+function hasCustomJunit4Runner(annotations: readonly { readonly name: string; readonly arguments: Readonly<Record<string, readonly { readonly kind: string; readonly value?: string }[]>> }[] | undefined): boolean {
+  return (annotations ?? []).some((annotation) => {
+    const simple = annotation.name.slice(annotation.name.lastIndexOf(".") + 1);
+    if (simple !== "RunWith") return false;
+    const runner = annotation.arguments["value"];
+    if (runner === undefined || runner.length !== 1 || runner[0]?.kind !== "class") return true;
+    const value = runner[0].value ?? "";
+    return !DEFAULT_JUNIT4_RUNNERS.has(value.slice(value.lastIndexOf(".") + 1));
+  });
+}
+
 /** How many tests are looked at between two questions to `shouldStop`. */
 const STOP_CHECK_INTERVAL = 256;
 
@@ -55,6 +70,20 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
     }
     // A test that an unreadable file declares may have been recognized from a misread annotation: it is never stronger than `heuristic`.
     let head = testWithHead(index, file, test);
+    // Kotest AnnotationSpec subclasses: an unimported simple `@Test` on a class whose hierarchy reaches `AnnotationSpec` is a Kotest test.
+    if (index.settings.language === "kotlin" && head.framework === "junit5" && head.classification === "heuristic" && head.parent !== undefined) {
+      const owner = index.entryOf(file.path, head.parent);
+      const method = index.entryOf(file.path, head.qualifiedName);
+      const hasSimpleTest = method?.symbol.annotations?.some((ann) => ann.name === "Test") === true;
+      if (owner !== undefined && hasSimpleTest) {
+        const ancestors = hierarchy.externalAncestors(owner);
+        if (ancestors.includes("io.kotest.core.spec.style.AnnotationSpec")) {
+          head = { ...head, framework: "kotest", classification: "verified" };
+        } else if (ancestors.includes("AnnotationSpec")) {
+          head = { ...head, framework: "kotest", classification: "heuristic" };
+        }
+      }
+    }
     let weak = file.unreadable === true;
     // A test of an interface is reported under the class that implements it, which the request may not show whole: its TESTS edge is a guess, its declaration is not.
     const placed = test.abstractOwner === "interface";
@@ -81,6 +110,10 @@ export function acceptTests(index: SymbolIndex, hierarchy: Hierarchy, shouldStop
       if (runs === "no" && !guessed) return undefined;
       weak = weak || runs === "maybe" || (test.framework === "kotlin-test" && owner !== undefined && rejectedByJunit4(hierarchy, owner) === "maybe");
       doubtful = guessed && runs !== "yes";
+    }
+    if (test.framework === "junit4" && test.classification === "verified" && test.parent !== undefined) {
+      const owner = index.entryOf(file.path, test.parent);
+      if (owner !== undefined && rejectedByJunit4(hierarchy, owner) === "maybe" && !hasCustomJunit4Runner(owner.symbol.annotations)) return undefined;
     }
     if (test.framework === "testng") {
       // `@Ignore` of TestNG on the method, the class, a superclass or the package turns the test off.

@@ -211,6 +211,13 @@ public sealed class ProjectIn
     [JsonPropertyName("compileUncertainSources")]
     public List<string>? CompileUncertainSources { get; set; }
 
+    /**
+     * True when the `.csproj` is a test project (`IsTestProject=true`, test SDK, or xUnit/NUnit/MSTest package references):
+     * test-host route registrations in this project do not emit production `Endpoint` nodes.
+     */
+    [JsonPropertyName("isTestProject")]
+    public bool? IsTestProject { get; set; }
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
@@ -496,9 +503,8 @@ public static class ProtocolJson
 }
 
 /**
- * 1-based, inclusive declaration line range of a symbol node (PROTOCOL.md
- * "Node fields": optional `span`). Only declaration nodes carry it; File,
- * Endpoint and UnknownExternal nodes do not.
+ * 1-based, inclusive declaration/registration line range of a symbol or Endpoint node
+ * (PROTOCOL.md "Node fields": optional `span`). File and UnknownExternal nodes do not carry it.
  */
 public sealed class NodeSpanOut
 {

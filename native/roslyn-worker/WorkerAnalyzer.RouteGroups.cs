@@ -74,8 +74,9 @@ public static partial class WorkerAnalyzer
     }
 
     private static bool IsEndpointBuilderType(ITypeSymbol type) =>
-        type.ToDisplayString() == EndpointRouteBuilderInterface ||
-        type.AllInterfaces.Any(i => i.ToDisplayString() == EndpointRouteBuilderInterface);
+        type.ToDisplayString() is EndpointRouteBuilderInterface or RouteGroupBuilderType or WebApplicationType or VersionedEndpointRouteBuilderInterface ||
+        type.AllInterfaces.Any(i => i.ToDisplayString() == EndpointRouteBuilderInterface) ||
+        (type is ITypeParameterSymbol typeParameter && typeParameter.ConstraintTypes.Any(IsEndpointBuilderType));
 
     private static GroupPrefix WithSegment(GroupPrefix prefix, string segment, bool verified) => prefix switch
     {
@@ -111,7 +112,7 @@ public static partial class WorkerAnalyzer
      * builder (`WithTags`, `RequireAuthorization`) keeps it; a local variable has the prefix of its initializer
      * (when nothing else assigns it); a method parameter is relative to its callers.
      */
-    private static GroupPrefix EvaluateGroupPrefix(SemanticModel model, ExpressionSyntax expression, int depth)
+    private static GroupPrefix EvaluateGroupPrefix(SemanticModel model, ExpressionSyntax expression, int depth, SymbolRegistry? registry = null)
     {
         if (depth > MaxGroupDepth)
         {
@@ -122,7 +123,7 @@ public static partial class WorkerAnalyzer
         var type = model.GetTypeInfo(expression).Type;
         if (expression is InvocationExpressionSyntax invocation)
         {
-            return EvaluateGroupInvocation(model, invocation, type, depth);
+            return EvaluateGroupInvocation(model, invocation, type, depth, registry);
         }
 
         if (type is { TypeKind: not TypeKind.Error } && type.ToDisplayString() == WebApplicationType)
@@ -139,7 +140,7 @@ public static partial class WorkerAnalyzer
                     return new UnreadablePrefix($"the variable '{local.Name}' is assigned more than once");
                 }
 
-                var fromInitializer = EvaluateGroupPrefix(model, initializer.Value, depth + 1);
+                var fromInitializer = EvaluateGroupPrefix(model, initializer.Value, depth + 1, registry);
                 return fromInitializer is UnreadablePrefix && (type is null || type.TypeKind == TypeKind.Error)
                     ? new KnownPrefix([], false)
                     : fromInitializer;
@@ -197,42 +198,53 @@ public static partial class WorkerAnalyzer
             : unreadable;
     }
 
-    private static GroupPrefix EvaluateGroupInvocation(SemanticModel model, InvocationExpressionSyntax invocation, ITypeSymbol? type, int depth)
+    private static GroupPrefix EvaluateGroupInvocation(SemanticModel model, InvocationExpressionSyntax invocation, ITypeSymbol? type, int depth, SymbolRegistry? registry)
     {
+        var method = model.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
+        if (method is not null && TryEvaluateSourceRouteBuilderHelper(model, method, invocation, registry, depth) is { } fromHelper)
+        {
+            return fromHelper;
+        }
+
         if (invocation.Expression is not MemberAccessExpressionSyntax access)
         {
             return new UnreadablePrefix("a route group comes from a call without a receiver");
         }
 
-        var method = model.GetSymbolInfo(invocation).Symbol as IMethodSymbol;
         var name = access.Name.Identifier.ValueText;
-        if (name == "MapGroup" && (method is null || method.ContainingType.ToDisplayString() == EndpointRouteBuilderExtensions))
+        if (name == "MapGroup" && IsMapGroupMethod(method))
         {
-            var receiver = EvaluateGroupPrefix(model, access.Expression, depth + 1);
+            var receiver = EvaluateGroupPrefix(model, access.Expression, depth + 1, registry);
             if (receiver is UnreadablePrefix || invocation.ArgumentList.Arguments.Count == 0)
             {
                 return receiver is UnreadablePrefix ? receiver : new UnreadablePrefix("MapGroup has no prefix argument");
             }
 
-            var value = model.GetConstantValue(invocation.ArgumentList.Arguments[0].Expression);
-            return value.HasValue && value.Value is string text
+            return TryReadConstantRouteString(model, invocation.ArgumentList.Arguments[0].Expression, out var text)
                 ? WithSegment(receiver, CapText(text), method is not null)
                 : new UnreadablePrefix("the MapGroup prefix is not a constant string");
         }
 
-        // `WithTags`, `RequireAuthorization` ...: `TBuilder M<TBuilder>(this TBuilder builder, ...)` returns its own receiver.
-        if (method is { IsExtensionMethod: true, ReducedFrom: { } unreduced } &&
-            unreduced.Parameters.Length > 0 &&
-            unreduced.Parameters[0].Type is ITypeParameterSymbol receiverParameter &&
-            SymbolEqualityComparer.Default.Equals(unreduced.ReturnType, receiverParameter) &&
-            unreduced.ContainingNamespace.ToDisplayString().StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal))
+        if (method is not null && IsFluentBuilderPassthrough(method))
         {
-            return EvaluateGroupPrefix(model, access.Expression, depth + 1);
+            return EvaluateGroupPrefix(model, access.Expression, depth + 1, registry);
         }
 
-        return type is null || type.TypeKind == TypeKind.Error
-            ? new KnownPrefix([], false)
-            : new UnreadablePrefix($"the route builder comes from the call '{CapText(name)}', which is not MapGroup");
+        if (type is null || type.TypeKind == TypeKind.Error)
+        {
+            if (IsUnresolvedFluentConventionCall(name))
+            {
+                var receiver = EvaluateGroupPrefix(model, access.Expression, depth + 1, registry);
+                if (receiver is not UnreadablePrefix)
+                {
+                    return WithPrefixUnverified(receiver);
+                }
+            }
+
+            return new KnownPrefix([], false);
+        }
+
+        return new UnreadablePrefix($"the route builder comes from the call '{CapText(name)}', which is not MapGroup");
     }
 
     /** The locals of each scope (method, accessor, lambda, local function, or the whole file for top-level code) that are assigned, passed by ref/out or incremented: found once per scope. */
@@ -306,7 +318,7 @@ public static partial class WorkerAnalyzer
                 continue;
             }
 
-            arguments.Add((parameter, EvaluateGroupPrefix(context.Model, expression, 0)));
+            arguments.Add((parameter, EvaluateGroupPrefix(context.Model, expression, 0, context.Registry)));
         }
 
         if (arguments.Count > 0)
@@ -516,11 +528,14 @@ public static partial class WorkerAnalyzer
         var semantic = registration.SemanticBasis && prefixVerified;
         foreach (var verb in registration.Verbs)
         {
-            var endpoint = assembler.EnsureNode(
-                "Endpoint",
-                CapText($"{verb} {path}"),
-                entry.RelativePath,
-                new Dictionary<string, object> { ["method"] = verb, ["path"] = path });
+            var endpoint = WithDeclarationSpan(
+                assembler.EnsureNode(
+                    "Endpoint",
+                    CapText($"{verb} {path}"),
+                    entry.RelativePath,
+                    new Dictionary<string, object> { ["method"] = verb, ["path"] = path, ["framework"] = AspNetCoreFrameworkLabel }),
+                entry,
+                registration.Site);
 
             if (registration.Handler is null)
             {

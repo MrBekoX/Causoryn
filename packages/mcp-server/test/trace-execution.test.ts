@@ -391,7 +391,8 @@ describe(
         "OrderRepository.save (TŞ §25/4 zincirinin service→repository parçası); " +
         "kenar başına evidence; built-in String çağrısı da lib.es5.d.ts ile verified çözülür",
       async () => {
-        const pair = await connectClient(makeContext());
+        const context = makeContext();
+        const pair = await connectClient(context);
         try {
           const result = await callTool(pair.client, "causoryn_trace_execution", {
             entrypoint: "createOrdersRoute",
@@ -399,9 +400,15 @@ describe(
             maxPaths: 10,
           });
           const envelope = expectEnvelope(result);
-          // fixture-ts-orders'taki tüm çağrılar (OrderRepository.save, Response.json
-          // ve lib.es5.d.ts built-in String) TypeChecker ile verified çözülür.
+          // fixture-ts-orders'taki concrete çağrılar (OrderRepository.save ve
+          // lib.es5.d.ts built-in String) TypeChecker ile verified çözülür;
+          // workspace interface üyesi Response.json çalışma zamanında silindiği için
+          // CHA heuristic çözülür (TS-01/R-16). Yalnızca unresolved kenarlar
+          // envelope.status'u "partial" yapar; heuristic dal uyarı olarak raporlanır.
           expect(envelope.status).toBe("ok");
+          expect(
+            (envelope.warnings as string[]).some((warning) => warning.includes("heuristic")),
+          ).toBe(true);
 
           const data = envelope.data as Record<string, unknown>;
           const entrypoint = data.entrypoint as Record<string, unknown>;
@@ -457,14 +464,28 @@ describe(
           expect((stringPath?.edges ?? [])[0]?.resolution).toBe("verified");
           expect((stringPath?.edges ?? [])[1]?.resolution).toBe("verified");
 
-          // (c) Response.json dalı verified; uydurma devam yok.
+          // (c) Response.json dalı workspace interface üyesi (TS-01/R-16):
+          // çalışma zamanı hedefi interface dispatch ile belirlenir -> heuristic + CHA ambiguity;
+          // uydurma devam yok (stoppedReason leaf).
           const responsePath = paths.find(
             (candidate) =>
               chainOf(data, candidate).join(" -> ") ===
               "createOrdersRoute -> Response.json",
           );
           expect(responsePath, "Response.json dalı bulunamadı").toBeDefined();
-          expect(responsePath?.resolution).toBe("verified");
+          expect(responsePath?.resolution).toBe("heuristic");
+          expect(responsePath?.stoppedReason).toBe("leaf");
+          const responseEdges = responsePath?.edges ?? [];
+          expect(responseEdges).toHaveLength(1);
+          expect(responseEdges[0]?.kind).toBe("CALLS");
+          expect(responseEdges[0]?.resolution).toBe("heuristic");
+          expect((responseEdges[0]?.evidenceIds as string[]).length).toBeGreaterThanOrEqual(1);
+          const publishedSnapshot = context.repository.getLatestPublished("default")?.snapshot;
+          const snapshotResponseEdge = publishedSnapshot?.edges.find(
+            (edge) => edge.id === responseEdges[0]?.id,
+          );
+          expect(snapshotResponseEdge?.resolution).toBe("heuristic");
+          expect(snapshotResponseEdge?.ambiguity?.candidates).toContain("Response.json");
 
           // Tüm kanıt kimlikleri en az bir kenarın evidenceIds'inde geçer.
           const referenced = new Set<string>();

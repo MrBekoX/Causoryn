@@ -29,6 +29,8 @@ const NO_IMPORTS_REASON = (language: string): string =>
   `no IMPORTS edges for ${language}; file usage is inferred from symbol usage only`;
 const NO_REFERENCES_REASON =
   "type, JSX and value references are not represented as graph edges for this language: a symbol used only as a type annotation, a JSX component or a function passed as a value shows no usage edge";
+const CSHARP_NO_REFERENCES_REASON =
+  "type, parameter, generic-argument and property references are not represented as graph edges for C#: a record/DTO, DI-registered type or property used without a direct call or constructor shows no usage edge";
 const IMPORTED_FILE_REASON =
   "the declaring file is imported by another file (incoming IMPORTS) but the graph does not record which names that import uses, so a named import may use the symbol";
 const DYNAMIC_LOAD_REASON =
@@ -36,9 +38,16 @@ const DYNAMIC_LOAD_REASON =
 const CLOSURE_REASON =
   "the file is reachable from a package entry (main, exports, bin or script) via IMPORTS: the symbol may be used through a named import or re-export that the graph does not record";
 
-/** TS/JS analysis resolves calls but emits no REFERENCES edges, so it is judged per graph, not per language. */
+/** TS/JS and C# analyzers resolve calls but emit no REFERENCES edges, so they are judged per graph, not per language. */
 function isReferenceBlind(language: string | undefined, index: UsageIndex): boolean {
-  return (language === "typescript" || language === "javascript") && !index.referenceLanguages.has(language);
+  return (
+    (language === "typescript" || language === "javascript" || language === "csharp") &&
+    !index.referenceLanguages.has(language)
+  );
+}
+
+function noReferencesReason(language: string | undefined): string {
+  return language === "csharp" ? CSHARP_NO_REFERENCES_REASON : NO_REFERENCES_REASON;
 }
 
 export interface Coverage {
@@ -84,7 +93,7 @@ export function buildCoverage(snapshot: SnapshotGraph, index: UsageIndex): Cover
         if (profile.reason !== undefined) notes.push(profile.reason);
         if (isReferenceBlind(language, index)) {
           maxConfidence = capConfidence(maxConfidence, "medium");
-          notes.push(NO_REFERENCES_REASON);
+          notes.push(noReferencesReason(language));
         }
         if (!hasImportEdges) notes.push(NO_IMPORTS_REASON(language));
       }
@@ -187,6 +196,12 @@ export function createAssessor(input: AssessorInput): Assessor {
       const dir = path === undefined ? undefined : csprojDirOf(path);
       if (dir === undefined || !executableDirs.has(dir)) {
         lower("low", "C# types in a library (or unknown) project can be public API; the graph carries no visibility, so only a known executable project is judged confidently");
+      } else {
+        if (isReferenceBlind(language, index)) lower("medium", CSHARP_NO_REFERENCES_REASON);
+        if (!isFile) {
+          const fileId = path === undefined ? undefined : index.fileByPath.get(path)?.id;
+          if (fileId !== undefined && index.importedFileIds.has(fileId)) lower("medium", IMPORTED_FILE_REASON);
+        }
       }
     } else if (profile.reason !== undefined) {
       lower(profile.cap, profile.reason);

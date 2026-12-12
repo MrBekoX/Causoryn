@@ -2,7 +2,8 @@
   "rule": "Java EE (javax.ws.rs, Jersey 2.47): an override with its own parameter annotation or @Produces hides the interface method's annotations.",
   "source": "Jersey 4.0.3 jersey-common org/glassfish/jersey/model/AnnotatedMethod.java (findAnnotatedMethod); Jersey 4.0.3 jersey-server org/glassfish/jersey/server/model/internal/ModelHelper.java (getAnnotatedResourceClass) and IntrospectionModeller.java:102",
   "oracle": "Jersey 2.47 with javax.ws.rs (jakarta.ws.rs-api 2.1.6)",
-  "model": "positive",
+  "model": "outside",
+  "notes": "UserResource inherits class-level @Path(\"/users\") from interface UserApi (Jersey-specific extension; non-portable under Jakarta REST §3.6); per PROTOCOL.md:269 cross-runtime divergence policy the surviving route is emitted as heuristic, not verified.",
   "routes": [
     "DELETE /users/{id} -> p.UserResource.delete"
   ]

@@ -43,6 +43,8 @@ export interface BodyScope {
   readonly typeVariables: readonly TypeVariableDecl[];
   /** The variables of the bodies around the type that holds the method (see `TypeScope.captured`). */
   readonly captured: readonly Map<string, string | undefined>[];
+  /** True when this body is a `static` method (no enclosing instance for calls or local classes). */
+  readonly isStatic?: boolean;
 }
 
 /** What stands in front of a call, before variables and fields are looked up. */

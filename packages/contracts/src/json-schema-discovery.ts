@@ -3,10 +3,11 @@ import { nodeId } from "@causoryn/domain";
 import { ContractDiscoveryError } from "./errors.js";
 import { isPlainObject, parseStructuredSpec, type StructuredSpecOptions } from "./parse-safety.js";
 import { compareStrings, sortUnique } from "./order.js";
+import { ProjectionBudget } from "./projection-budget.js";
+import { isJsonSchemaTypeKeyword, SchemaShapeCache } from "./schema-shape.js";
 import type {
   ContractCandidate,
   ContractDiagnostic,
-  ContractProperty,
   DiscoveryOutput,
 } from "./types.js";
 
@@ -34,14 +35,6 @@ function stemOf(relativePath: string): string {
   const base = relativePath.split(/[\\/]/u).pop() ?? relativePath;
   const dot = base.lastIndexOf(".");
   return dot <= 0 ? base : base.slice(0, dot);
-}
-
-function propertyType(prop: Record<string, unknown>): string {
-  const typeRaw = prop["type"];
-  if (typeof typeRaw === "string") return typeRaw;
-  if (typeof prop["$ref"] === "string") return "ref";
-  if (isPlainObject(prop["items"]) || isPlainObject(prop["prefixItems"])) return "array";
-  return "unknown";
 }
 
 /** Derin yürüyüşle tüm {"$ref": "..."} işaretçilerini toplar. */
@@ -116,7 +109,8 @@ export function discoverJsonSchemaContracts(
   if (typeof workspaceId !== "string" || workspaceId.trim().length === 0) {
     throw new ContractDiscoveryError("contracts/invalid-input", "workspaceId must not be empty");
   }
-  const spec = parseStructuredSpec(relativePath, text, options);
+  const budget = options.budget ?? new ProjectionBudget();
+  const spec = parseStructuredSpec(relativePath, text, { ...options, budget });
   const root = spec.root;
   const diagnostics: ContractDiagnostic[] = [];
 
@@ -126,7 +120,7 @@ export function discoverJsonSchemaContracts(
     isPlainObject(root["properties"]) ||
     isPlainObject(root["$defs"]) ||
     isPlainObject(root["definitions"]) ||
-    typeof root["type"] === "string";
+    isJsonSchemaTypeKeyword(root["type"]);
 
   if (!isOfficialSchema && !hasSchemaMarks) {
     diagnostics.push({
@@ -155,27 +149,10 @@ export function discoverJsonSchemaContracts(
   const name = id ?? title ?? stem;
   const qualifiedName = id ?? `schema:${stem}`;
 
-  const requiredRaw = root["required"];
-  const required = Array.isArray(requiredRaw)
-    ? requiredRaw.filter((entry): entry is string => typeof entry === "string")
-    : [];
-  // A set keeps the required check constant per property (CAU-04: no
-  // per-property scan of the required list).
-  const requiredNames = new Set(required);
-
-  const properties: ContractProperty[] = [];
-  const propsRoot = root["properties"];
-  if (isPlainObject(propsRoot)) {
-    for (const [propName, propRaw] of Object.entries(propsRoot)) {
-      if (!isPlainObject(propRaw)) continue;
-      properties.push({
-        name: propName,
-        type: propertyType(propRaw),
-        required: requiredNames.has(propName),
-      });
-    }
-  }
-  properties.sort((a, b) => compareStrings(a.name, b.name));
+  const shapes = new SchemaShapeCache(budget, { inferArrayFromItems: true });
+  const shape = shapes.shapeOf(root);
+  const required = shape.required;
+  const properties = [...shape.properties];
 
   const refs: string[] = [];
   collectRefs(root, refs);

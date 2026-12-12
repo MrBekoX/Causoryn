@@ -56,7 +56,11 @@ _CONSTRUCTORS = {
     "starlette.applications.Starlette": ("starlette", "app"),
 }
 ASGI = frozenset({"fastapi", "starlette"})
-ADDED = {"add_api_route": "fastapi", "add_url_rule": "flask"}  # routes registered by a call (routeadd.py)
+ADDED = {
+    "add_api_route": frozenset({"fastapi"}),
+    "add_url_rule": frozenset({"flask"}),
+    "add_route": frozenset({"starlette", "fastapi"}),
+}  # routes registered by a call (routeadd.py)
 LINK_ATTRIBUTES = {"include_router": "include", "register_blueprint": "register", "mount": "mount"}
 # Callees that serve an application below a path of their own.
 MOUNTING_CALLEES = frozenset({"Mount", "Host", "DispatcherMiddleware", "WSGIMiddleware", "mount"})
@@ -93,7 +97,8 @@ class RouteGraph:
         self.expanded: Dict[Tuple[str, int], List[Any]] = {}  # routefactory.py: the containers of those functions, by (module, depth); one mount walk
         # Why a registration of a child is not a link (a factory that may not run, ...).
         self.capped: Dict[Tuple[str, str], str] = {}
-        self.added: List[Any] = []  # (analyzer, call, scope) of the add_api_route / add_url_rule calls
+        self.added: List[Any] = []  # (analyzer, call, scope) of the add_api_route / add_url_rule / add_route calls
+        self.starlette_ctors: List[Tuple[Any, Container, ast.Call, Any]] = []  # Starlette(routes=[...]) constructors
         self.called: Set[Tuple[str, str]] = set()  # top-level functions that the request calls
         self.attribute_stores: Optional[Dict[str, Set[str]]] = None  # name -> attributes written on it (routeadd.py)
         self.candidates: List[Tuple[Any, ast.AST, str, str, ast.Call]] = []
@@ -177,7 +182,10 @@ def collect_containers(analyzer: FileAnalyzer) -> None:
         if found is not None:
             framework, role, call = found
             key = (analyzer.path, name)
-            graph.containers[key] = Container(framework, role, key, _own_prefix(framework, role, call), analyzer, False)
+            container = Container(framework, role, key, _own_prefix(framework, role, call), analyzer, False)
+            graph.containers[key] = container
+            if framework == "starlette":
+                graph.starlette_ctors.append((analyzer, container, call, scopes.root))
 
 
 def _dotted_target(analyzer: FileAnalyzer, scope: Any, expression: ast.AST) -> Optional[Tuple[str, str]]:
@@ -189,13 +197,15 @@ def _dotted_target(analyzer: FileAnalyzer, scope: Any, expression: ast.AST) -> O
     origin = import_origin(analyzer, scope, chain[0])
     if origin is None:
         return None
-    return _follow(analyzer.collector, ".".join([origin, *chain[1:]]), MAX_HOPS)
+    return _follow(analyzer.collector, ".".join([origin, *chain[1:]]), MAX_HOPS, analyzer.path)
 
 
-def _follow(collector: RequestCollector, dotted: str, hops: int) -> Optional[Tuple[str, str]]:
+def _follow(
+    collector: RequestCollector, dotted: str, hops: int, from_path: Optional[str] = None
+) -> Optional[Tuple[str, str]]:
     parts = dotted.split(".")
     for cut in range(len(parts) - 1, 0, -1):
-        path = collector.module_paths.get(".".join(parts[:cut]))
+        path = collector.resolve_module_path(".".join(parts[:cut]), from_path)
         if path is None or cut != len(parts) - 1:
             continue
         name = parts[cut]
@@ -203,7 +213,7 @@ def _follow(collector: RequestCollector, dotted: str, hops: int) -> Optional[Tup
             return path, name
         origin = collector.file_origins.get(path, {}).get(name)
         if origin is not None and hops > 0:
-            return _follow(collector, origin, hops - 1)
+            return _follow(collector, origin, hops - 1, path)
         return None
     return None
 

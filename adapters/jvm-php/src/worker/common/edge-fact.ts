@@ -134,6 +134,10 @@ export const QUALIFIED_SUPER_REASON =
 /** Why a PHP call that no accessible method matches goes to a magic method. */
 export const MAGIC_REASON = "a magic __call/__callStatic may receive the call";
 
+/** Why a call on an overridable method is capped when a subtype in the request overrides it. */
+export const VIRTUAL_DISPATCH_REASON =
+  "a subtype in the request overrides this method, so dynamic dispatch may run the overriding declaration instead";
+
 /** Where an edge is justified in the source. */
 export interface SourcePosition {
   readonly file: OutlineFile;
@@ -200,6 +204,7 @@ export const DOUBT_REASONS = {
   classifier: CLASSIFIER_RIVAL_REASON,
   thisObject: THIS_OBJECT_REASON,
   unseen: UNSEEN_IMPORT_REASON,
+  virtualDispatch: VIRTUAL_DISPATCH_REASON,
 } as const;
 
 /**

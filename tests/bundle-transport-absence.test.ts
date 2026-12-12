@@ -256,7 +256,7 @@ describe("shipped MCP bundles contain no HTTP transport (SDK HTTP adapters, hono
 
 /** Node modules the worker must never import (also under their `node:` names). */
 const WORKER_BANNED_IMPORT =
-  /(?:\bfrom\s*|\bimport\s*\(\s*|require\s*\(\s*)["'](?:node:)?(?:http|https|http2|net|tls|dgram|dns|dns\/promises|child_process|worker_threads|cluster)["']/;
+  /(?:\bfrom\s*|\bimport\s*\(?\s*|require\s*\(\s*)["'](?:node:)?(?:http|https|http2|net|tls|dgram|dns|dns\/promises|child_process|worker_threads|cluster)["']/;
 
 const WEB_TREE_SITTER_MODULE = "node_modules/web-tree-sitter/web-tree-sitter.js";
 const WORKER_ENTRY_MODULE = "adapters/jvm-php/src/worker/main.ts";
@@ -314,13 +314,15 @@ describe("shipped tree-sitter worker bundles import no network or process module
       'import https from "node:https";',
       'import { spawn } from "child_process";',
       'const dynamic = await import("node:net");',
+      'import "node:dns";',
+      "import 'node:http';",
       "const reply = await fetch(address);",
       `// ${WEB_TREE_SITTER_MODULE}`,
       "const loader = fetch(binaryFile);",
       "",
     ].join("\n");
     const findings = findWorkerNetworkAccess(synthetic);
-    expect(findings.bannedImports).toHaveLength(3);
+    expect(findings.bannedImports).toHaveLength(5);
     expect(findings.fetchModules).toEqual([WORKER_ENTRY_MODULE, WEB_TREE_SITTER_MODULE]);
   });
 });

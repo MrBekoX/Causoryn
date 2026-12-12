@@ -69,14 +69,15 @@ func AnalyzeWithModules(files []SourceFile, moduleFiles []ModuleFile, maxNodes i
 	}
 
 	modRoots := parseModuleFiles(moduleFiles)
+	workRoots := parseWorkFiles(moduleFiles)
 	fset := token.NewFileSet()
 
 	// 1) Parse + declaration toplama (dosya sıralı, belge sıralı).
-	ws := parseWorkspaceFiles(fset, files, modRoots)
+	ws := parseWorkspaceFiles(fset, files, modRoots, workRoots)
 	diagnostics := ws.diagnostics
 
 	// 2) Dizin+paket anahtarlı indeksler.
-	idx := buildWorkspaceIndex(&ws, modRoots)
+	idx := buildWorkspaceIndex(&ws, modRoots, workRoots)
 
 	// 3-5) Node/edge/warning toplayıcı + CONTAINS kenarları.
 	gb := newGraphBuilder(fset)
@@ -86,6 +87,7 @@ func AnalyzeWithModules(files []SourceFile, moduleFiles []ModuleFile, maxNodes i
 	actx := &analysisContext{
 		fset:                 fset,
 		modRoots:             modRoots,
+		workRoots:            workRoots,
 		pkgFuncs:             idx.pkgFuncs,
 		pkgsByDir:            idx.pkgsByDir,
 		importablePkgs:       idx.importablePkgs,

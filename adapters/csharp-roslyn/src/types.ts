@@ -27,8 +27,21 @@ export const CSHARP_ROSLYN_ADAPTER_ID = "roslyn-worker";
 /** Adapter sürümü; analyzerFingerprint kurgusunda kullanılır. */
 export const CSHARP_ROSLYN_ADAPTER_VERSION = "0.2.0";
 
-/** Tek analyze isteği için varsayılan üst sınır (TŞ §9 resource budget). */
+/** Tek analyze isteği için varsayılan taban süre sınırı (TŞ §9 resource budget). */
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+
+/** Adaptive Roslyn timeout scaling upper cap (large multi-project cold-start solutions). */
+export const MAX_ADAPTIVE_REQUEST_TIMEOUT_MS = 180_000;
+
+/** Incremental adaptive timeout allowance per analyzed C# file (ms). */
+export const REQUEST_TIMEOUT_PER_FILE_MS = 150;
+
+/** Incremental adaptive timeout allowance per modeled MSBuild project (ms). */
+export const REQUEST_TIMEOUT_PER_PROJECT_MS = 5_000;
+
+/** Floor and ceiling for `CAUSORYN_ROSLYN_TIMEOUT_MS` environment variable overrides (ms). */
+export const MIN_ENV_REQUEST_TIMEOUT_MS = 5_000;
+export const MAX_ENV_REQUEST_TIMEOUT_MS = 600_000;
 
 /**
  * Güvenlik bulgusu 4: tek yanıt satırı için varsayılan üst sınır (char).
@@ -173,6 +186,8 @@ export interface CSharpProjectSpec {
   readonly compileItemsUncertain?: boolean;
   /** Request files an unevaluated `Compile Remove` (literal spec, unknown condition) may remove: their tests and routes are not `verified`. */
   readonly compileUncertainSources?: readonly string[];
+  /** True when the `.csproj` declares a test project (`IsTestProject=true`, test SDK, or xUnit/NUnit/MSTest package references). */
+  readonly isTestProject?: boolean;
 }
 
 /** Result of the read-only MSBuild project model discovery. */

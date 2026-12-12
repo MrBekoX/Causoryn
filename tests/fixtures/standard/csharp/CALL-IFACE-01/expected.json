@@ -16,10 +16,10 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Mail.Notifier.Notify -> Method:Mail.ISender.Send",
         "Method:Mail.Program.Main -> Class:Mail.Notifier",
@@ -28,5 +28,6 @@
         "Method:Mail.SmtpSender.Send -> UnknownExternal:System.Console.WriteLine"
       ]
     }
-  }
+  },
+  "notes": "Interface dispatch (_sender.Send) selects a concrete implementer dynamically at run time (ECMA-334 §18.6.5; Dean et al. CHA, ECOOP 1995); verified-only-when-proven policy requires heuristic with CHA candidates."
 }

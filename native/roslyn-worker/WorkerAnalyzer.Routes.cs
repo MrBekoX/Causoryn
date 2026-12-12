@@ -54,6 +54,11 @@ public static partial class WorkerAnalyzer
      */
     private static void TryMinimalApiRoute(CallContext context, InvocationExpressionSyntax invocation, NodeRecord? caller)
     {
+        if (IsTestRouteContext(context, invocation, caller))
+        {
+            return;
+        }
+
         CollectGroupCallSite(context, invocation);
 
         var name = invocation.Expression switch
@@ -102,8 +107,7 @@ public static partial class WorkerAnalyzer
         }
         else
         {
-            var pathValue = context.Model.GetConstantValue(arguments[0].Expression);
-            if (!pathValue.HasValue || pathValue.Value is not string constantPath)
+            if (!TryReadConstantRouteString(context.Model, arguments[0].Expression, out var constantPath))
             {
                 assembler.AddWarning(
                     $"Minimal API route not modeled: {context.Entry.RelativePath} '{name}(...)' — the route pattern is not a constant string");
@@ -132,7 +136,7 @@ public static partial class WorkerAnalyzer
         var handlerArguments = name == "MapHealthChecks" ? arguments.Skip(arguments.Count) : arguments.Skip(isFallbackWithoutPattern ? 0 : 1);
         var handlerRecord = ResolveHandler(context, handlerArguments);
         var receiver = invocation.Expression is MemberAccessExpressionSyntax receiverAccess ? receiverAccess.Expression : null;
-        var prefix = receiver is null ? new KnownPrefix([], false) : EvaluateGroupPrefix(context.Model, receiver, 0);
+        var prefix = receiver is null ? new KnownPrefix([], false) : EvaluateGroupPrefix(context.Model, receiver, 0, context.Registry);
         var runtimeConditional = IsRuntimeConditional(context.Model, invocation);
         context.Registry.MinimalRoutes.Registrations.Add(new RouteRegistration(
             context.Entry,

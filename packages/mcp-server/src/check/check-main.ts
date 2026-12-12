@@ -88,7 +88,11 @@ export async function runCheckCommand(argv: readonly string[], io: CheckIo): Pro
     }
     return await execute(options, io);
   } catch (error) {
-    io.stderr(`[causoryn] error: ${describeError(error)}\n`);
+    const workspaceRoot =
+      options.workspace.startsWith("\\\\") || options.workspace.startsWith("//")
+        ? undefined
+        : path.resolve(io.cwd, options.workspace);
+    io.stderr(`[causoryn] error: ${describeError(error, workspaceRoot)}\n`);
     return 2;
   }
 }

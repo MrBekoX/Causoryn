@@ -98,9 +98,9 @@ export interface EdgeRecord {
   readonly kind: EdgeKind;
   readonly from: NodeRef;
   readonly to: NodeRef;
-  readonly resolution: Resolution;
+  resolution: Resolution;
   readonly evidence: EvidenceRecord[];
-  readonly ambiguity?: { candidates: string[]; reason: string };
+  ambiguity?: { candidates: string[]; reason: string };
 }
 
 /** A successful response (`status` is `ready` or `partial`). */
@@ -140,6 +140,12 @@ export interface BuilderOptions {
   readonly deadline?: DeadlineView;
 }
 
+const RESOLUTION_RANK: Readonly<Record<Resolution, number>> = {
+  unresolved: 0,
+  heuristic: 1,
+  verified: 2,
+};
+
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
@@ -159,6 +165,8 @@ export function canonical(value: unknown): string {
 function utf8Size(text: string): number {
   return Buffer.byteLength(text, "utf8");
 }
+
+const AMBIGUITY_KEY_BYTES = utf8Size(',"ambiguity":');
 
 function nodeKey(kind: string, qualifiedName: string, relativePath: string | undefined): string {
   return `${kind}\u0000${qualifiedName}\u0000${relativePath ?? ""}`;
@@ -290,20 +298,46 @@ export class ResponseBuilder {
     this.edgeGuard = guard;
   }
 
-  /** Adds an edge unless an endpoint was not admitted; merges evidence into an equal edge. */
+  /** Adds an edge unless an endpoint was not admitted; upgrades resolution and merges evidence into an equal edge. */
   addEdge(given: EdgeFact): void {
     const fact = this.edgeGuard === undefined ? given : this.edgeGuard(given);
-    const key = `${fact.kind}\u0001${refKey(fact.from)}\u0001${refKey(fact.to)}\u0001${fact.resolution}`;
+    const key = `${fact.kind}\u0001${refKey(fact.from)}\u0001${refKey(fact.to)}`;
     const evidence = evidenceOf(fact, this.options.analyzerId, this.analyzerVersion);
     const evidenceKey = canonical(evidence);
     const existing = this.edges.get(key);
     if (existing !== undefined) {
-      const keys = (existing.evidenceKeys ??= new Set(existing.record.evidence.map(canonical)));
-      if (keys.has(evidenceKey)) return;
+      if (this.exceeded) return;
+      const upgrading = RESOLUTION_RANK[fact.resolution] > RESOLUTION_RANK[existing.record.resolution];
+      const nextAmbiguity =
+        upgrading && fact.ambiguity !== undefined
+          ? { candidates: [...fact.ambiguity.candidates], reason: fact.ambiguity.reason }
+          : undefined;
+      let ambiguityDelta = 0;
+      if (nextAmbiguity !== undefined) {
+        const newSize = utf8Size(canonical(nextAmbiguity));
+        ambiguityDelta =
+          existing.record.ambiguity === undefined
+            ? AMBIGUITY_KEY_BYTES + newSize
+            : Math.max(0, newSize - utf8Size(canonical(existing.record.ambiguity)));
+      }
+      const isNewEvidence =
+        existing.evidenceKeys !== undefined
+          ? !existing.evidenceKeys.has(evidenceKey)
+          : !existing.record.evidence.some((item) => canonical(item) === evidenceKey);
       // Charged twice: in the edge and in the top-level evidence list.
-      if (!this.charge(2 * (utf8Size(evidenceKey) + 1))) return;
-      keys.add(evidenceKey);
-      existing.record.evidence.push(evidence);
+      const evidenceBytes = isNewEvidence ? 2 * (utf8Size(evidenceKey) + 1) : 0;
+      const total = ambiguityDelta + evidenceBytes;
+      if (total > 0 && !this.charge(total)) return;
+      if (upgrading) {
+        existing.record.resolution = fact.resolution;
+        if (nextAmbiguity === undefined) delete existing.record.ambiguity;
+        else existing.record.ambiguity = nextAmbiguity;
+      }
+      if (isNewEvidence) {
+        const keys = (existing.evidenceKeys ??= new Set(existing.record.evidence.map(canonical)));
+        keys.add(evidenceKey);
+        existing.record.evidence.push(evidence);
+      }
       return;
     }
     if (this.exceeded) return;

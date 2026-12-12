@@ -4,10 +4,13 @@ import type { TsAdapterSourceFile } from "./types.js";
 import { createDiskConfigReader } from "./tsconfig-disk.js";
 import {
   canonicalRelKey,
+  checkPrototypeInjection,
+  FORBIDDEN_KEYS,
   invalidPackageJsonWarning,
   isPlainRecord,
   isWorkspacePackageJsonPath,
   MAX_PACKAGE_JSON_BYTES,
+  MAX_PATHS_ENTRIES,
   MAX_TSCONFIG_WARNINGS,
   ownProperty,
   relativeDirPrefix,
@@ -19,6 +22,25 @@ import {
 
 /** Upper bound on ancestor directories probed for a `package.json`. */
 const MAX_PACKAGE_SCOPE_DIRS = 4096;
+
+function sanitizePackageImportsMap(
+  rawImports: unknown,
+  manifestRelativePath: string,
+  addWarning: (message: string) => void,
+): Readonly<Record<string, unknown>> | undefined {
+  if (!isPlainRecord(rawImports)) return undefined;
+  checkPrototypeInjection(rawImports, `${manifestRelativePath} imports`, addWarning);
+  const safe = Object.create(null) as Record<string, unknown>;
+  let count = 0;
+  for (const key of Object.getOwnPropertyNames(rawImports)) {
+    if (FORBIDDEN_KEYS.has(key) || !Object.prototype.hasOwnProperty.call(rawImports, key)) continue;
+    if (!key.startsWith("#") || key.includes("\0")) continue;
+    if (count >= MAX_PATHS_ENTRIES) break;
+    safe[key] = rawImports[key];
+    count += 1;
+  }
+  return count > 0 ? safe : undefined;
+}
 
 /**
  * Collects the module-format scopes (`package.json` `"type"`) for every
@@ -111,10 +133,16 @@ export function loadPackageModuleScopes(
       const rawType = ownProperty(parsed, "type");
       const moduleType =
         rawType === "module" || rawType === "commonjs" ? rawType : undefined;
+      const imports = sanitizePackageImportsMap(
+        ownProperty(parsed, "imports"),
+        manifestRelativePath,
+        addWarning,
+      );
       scopes.push({
         dirPrefix: dir,
         manifestRelativePath,
         ...(moduleType === undefined ? {} : { moduleType }),
+        ...(imports === undefined ? {} : { imports }),
       });
     }
   }

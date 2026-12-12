@@ -143,118 +143,28 @@ func classifyExpr(
 	fi *funcInfo,
 	expr ast.Expr,
 ) *callTarget {
-	switch fun := expr.(type) {
-	case *ast.Ident:
-		return classifyIdent(actx, fi, fun, "CALLS", false)
-	case *ast.SelectorExpr:
-		selName := fun.Sel.Name
-		// Call text is bounded before it is used as a name or quoted anywhere.
-		text := sourceText(actx.fset, fi.file, expr)
-		// (a) Doğrudan paket nitelikli çağrı (pkgAlias.Func): import tablosundan çöz.
-		if directX, isDirect := fun.X.(*ast.Ident); isDirect && !fi.file.boundLocally(directX) {
-			if imp, ok := fi.file.imports[directX.Name]; ok {
-				return resolveImportedSelectorCall(actx, fi, imp, selName, text)
-			}
-		}
+	return classifyExprWithMode(actx, fi, expr, false)
+}
 
-		// Zincirli ifadelerde (s.repo.FindAll, json.NewEncoder(w).Encode) sol-temel ident'e inilir.
-		var x *ast.Ident
-		base := ast.Expr(fun.X)
-		for base != nil {
-			switch v := base.(type) {
-			case *ast.Ident:
-				x = v
-				base = nil
-			case *ast.SelectorExpr:
-				base = v.X
-			case *ast.ParenExpr:
-				base = v.X
-			case *ast.CallExpr:
-				base = v.Fun
-			default:
-				base = nil
-			}
-		}
-		if x != nil {
-			// (c) Zincirli import çağrısı (örn. json.NewEncoder(w).Encode) → heuristic + UnknownExternal.
-			if _, ok := fi.file.imports[x.Name]; ok && !fi.file.boundLocally(x) {
-				return &callTarget{
-					ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
-					resolution: ResolutionHeuristic,
-					ambiguity: &Ambiguity{
-						Candidates: []string{text},
-						Reason: fmt.Sprintf(
-							"package call outside the analysis set ('%s'); the call text is represented on UnknownExternal (heuristic).",
-							boundName(x.Name),
-						),
-					},
-					rationale: fmt.Sprintf(
-						"CALLS: %s → %s; package call outside the analysis set, the call text is represented on UnknownExternal (heuristic).",
-						fi.qname, text,
-					),
-				}
-			}
-			// (d) Yerel değişken/parametre alıcısı → metot adı kuralı.
-			if candidates := actx.methodsByName[selName]; len(candidates) == 1 {
-				only := candidates[0]
-				return &callTarget{
-					ref:        NodeRef{Kind: "Method", QualifiedName: only.qname, RelativePath: only.file.relativePath},
-					resolution: ResolutionHeuristic,
-					ambiguity: &Ambiguity{
-						Candidates: []string{only.qname},
-						Reason:     "unique method name rule; the receiver type cannot be verified without go/types (heuristic).",
-					},
-					rationale: fmt.Sprintf(
-						"CALLS: %s → %s; unique method name rule (heuristic — the receiver type cannot be verified without go/types).",
-						fi.qname, only.qname,
-					),
-				}
-			} else if len(candidates) > 1 {
-				names := actx.methodCandidateList(selName)
-				return &callTarget{
-					ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
-					resolution: ResolutionUnresolved,
-					ambiguity:  names.ambiguity("the method name was found on multiple types in the analysis set; the ambiguity could not be resolved (unresolved)."),
-					rationale: fmt.Sprintf(
-						"CALLS: '%s' matched multiple candidate methods (%d candidates); no fabricated target was produced (unresolved).",
-						text, names.total,
-					),
-				}
-			}
-			// (e) Arayüz metodu adı → heuristic + UnknownExternal.
-			if len(actx.ifaceMethods[selName]) > 0 {
-				candidates := actx.ifaceCandidateList(selName)
-				return &callTarget{
-					ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
-					resolution: ResolutionHeuristic,
-					ambiguity:  candidates.ambiguity("the interface method name was found in the analysis set; the concrete implementation cannot be resolved without go/types (heuristic)."),
-					rationale: fmt.Sprintf(
-						"CALLS: %s → %s; the interface method name was found in the analysis set, the concrete implementation cannot be resolved (heuristic).",
-						fi.qname, text,
-					),
-				}
-			}
-			// (f) Hiç eşleşme yok.
-			return &callTarget{
-				ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
-				resolution: ResolutionUnresolved,
-				rationale: fmt.Sprintf(
-					"CALLS: '%s' did not match any defined symbol; no fabricated target was produced (unresolved).",
-					text,
-				),
-			}
-		}
-		// X ident değil (zincirli çağrı vb.).
-		return &callTarget{
-			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
-			resolution: ResolutionUnresolved,
-			rationale: fmt.Sprintf(
-				"CALLS: '%s' chained expression could not be resolved; no fabricated target was produced (unresolved).",
-				text,
-			),
-		}
+func classifyExprWithMode(
+	actx *analysisContext,
+	fi *funcInfo,
+	expr ast.Expr,
+	handler bool,
+) *callTarget {
+	switch fun := expr.(type) {
+	case *ast.ParenExpr:
+		return classifyExprWithMode(actx, fi, fun.X, handler)
+	case *ast.Ident:
+		return classifyIdent(actx, fi, fun, "CALLS", handler)
+	case *ast.IndexExpr:
+		return classifyGenericExpr(actx, fi, expr, fun.X, 1, handler)
+	case *ast.IndexListExpr:
+		return classifyGenericExpr(actx, fi, expr, fun.X, len(fun.Indices), handler)
+	case *ast.SelectorExpr:
+		return classifySelectorExpr(actx, fi, expr, fun, 0, handler)
 	default:
-		// FuncLit çağrısı, generic instantiation vb.
+		// FuncLit çağrısı vb.
 		text := sourceText(actx.fset, fi.file, expr)
 		return &callTarget{
 			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
@@ -264,6 +174,194 @@ func classifyExpr(
 				text,
 			),
 		}
+	}
+}
+
+// classifyGenericExpr resolves an explicit generic instantiation call
+// (`Identity[int](1)`, `Pair[string, int](...)`, `shared.Map[int, string](...)`).
+// Non-generic index expressions (`handlers[0]()`) stay unresolved with their full text.
+func classifyGenericExpr(
+	actx *analysisContext,
+	fi *funcInfo,
+	fullExpr ast.Expr,
+	baseExpr ast.Expr,
+	minTypeArgs int,
+	handler bool,
+) *callTarget {
+	baseExpr = ast.Unparen(baseExpr)
+	switch base := baseExpr.(type) {
+	case *ast.Ident:
+		if fi.file.boundLocally(base) {
+			text := sourceText(actx.fset, fi.file, fullExpr)
+			return &callTarget{
+				ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
+				resolution: ResolutionUnresolved,
+				rationale: fmt.Sprintf(
+					"CALLS: '%s' is bound by a local declaration that hides any package-level generic symbol (unresolved).",
+					text,
+				),
+			}
+		}
+		if decls := filterGenericFuncs(actx.pkgFuncs[fi.pkgKey][base.Name], minTypeArgs); len(decls) > 0 {
+			how := fmt.Sprintf("resolved with go/ast to a generic function defined in package '%s' in the same directory", fi.file.pkgNameText)
+			return funcDeclsTarget(fi, decls, "CALLS", how)
+		}
+		if !handler && isDeclaredType(actx, fi.pkgKey, base.Name, minTypeArgs, false) {
+			return nil
+		}
+		if target, handled := resolveDotImportCall(actx, fi, base.Name, "CALLS", handler, minTypeArgs); handled {
+			return target
+		}
+		text := sourceText(actx.fset, fi.file, fullExpr)
+		return &callTarget{
+			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
+			resolution: ResolutionUnresolved,
+			rationale: fmt.Sprintf(
+				"CALLS: '%s' did not match any defined generic function; no fabricated target was produced (unresolved).",
+				text,
+			),
+		}
+	case *ast.SelectorExpr:
+		return classifySelectorExpr(actx, fi, fullExpr, base, minTypeArgs, handler)
+	default:
+		text := sourceText(actx.fset, fi.file, fullExpr)
+		return &callTarget{
+			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
+			resolution: ResolutionUnresolved,
+			rationale: fmt.Sprintf(
+				"CALLS: '%s' uses an expression pattern that is not resolved yet; no fabricated target was produced (unresolved).",
+				text,
+			),
+		}
+	}
+}
+
+func classifySelectorExpr(
+	actx *analysisContext,
+	fi *funcInfo,
+	fullExpr ast.Expr,
+	fun *ast.SelectorExpr,
+	minTypeArgs int,
+	handler bool,
+) *callTarget {
+	selName := fun.Sel.Name
+	// Call text is bounded before it is used as a name or quoted anywhere.
+	text := sourceText(actx.fset, fi.file, fullExpr)
+	// (a) Doğrudan paket nitelikli çağrı (pkgAlias.Func): import tablosundan çöz.
+	if directX, isDirect := fun.X.(*ast.Ident); isDirect && !fi.file.boundLocally(directX) {
+		if imp, ok := fi.file.imports[directX.Name]; ok {
+			return resolveImportedSelectorCall(actx, fi, imp, selName, text, minTypeArgs, handler)
+		}
+	}
+	if minTypeArgs > 0 {
+		// Go methods cannot declare their own type parameters; an indexed selector
+		// whose base is not an imported package is indexing a field/value, not a
+		// generic method call.
+		return &callTarget{
+			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
+			resolution: ResolutionUnresolved,
+			rationale: fmt.Sprintf(
+				"CALLS: '%s' did not match any imported generic function; no fabricated target was produced (unresolved).",
+				text,
+			),
+		}
+	}
+
+	// Zincirli ifadelerde (s.repo.FindAll, json.NewEncoder(w).Encode) sol-temel ident'e inilir.
+	var x *ast.Ident
+	base := ast.Expr(fun.X)
+	for base != nil {
+		switch v := base.(type) {
+		case *ast.Ident:
+			x = v
+			base = nil
+		case *ast.SelectorExpr:
+			base = v.X
+		case *ast.ParenExpr:
+			base = v.X
+		case *ast.CallExpr:
+			base = v.Fun
+		default:
+			base = nil
+		}
+	}
+	if x != nil {
+		// (c) Zincirli import çağrısı (örn. json.NewEncoder(w).Encode) → heuristic + UnknownExternal.
+		if _, ok := fi.file.imports[x.Name]; ok && !fi.file.boundLocally(x) {
+			return &callTarget{
+				ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
+				resolution: ResolutionHeuristic,
+				ambiguity: &Ambiguity{
+					Candidates: []string{text},
+					Reason: fmt.Sprintf(
+						"package call outside the analysis set ('%s'); the call text is represented on UnknownExternal (heuristic).",
+						boundName(x.Name),
+					),
+				},
+				rationale: fmt.Sprintf(
+					"CALLS: %s → %s; package call outside the analysis set, the call text is represented on UnknownExternal (heuristic).",
+					fi.qname, text,
+				),
+			}
+		}
+		// (d) Yerel değişken/parametre alıcısı → metot adı kuralı.
+		if candidates := actx.methodsByName[selName]; len(candidates) == 1 {
+			only := candidates[0]
+			return &callTarget{
+				ref:        NodeRef{Kind: "Method", QualifiedName: only.qname, RelativePath: only.file.relativePath},
+				resolution: ResolutionHeuristic,
+				ambiguity: &Ambiguity{
+					Candidates: []string{only.qname},
+					Reason:     "unique method name rule; the receiver type cannot be verified without go/types (heuristic).",
+				},
+				rationale: fmt.Sprintf(
+					"CALLS: %s → %s; unique method name rule (heuristic — the receiver type cannot be verified without go/types).",
+					fi.qname, only.qname,
+				),
+			}
+		} else if len(candidates) > 1 {
+			names := actx.methodCandidateList(selName)
+			return &callTarget{
+				ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
+				resolution: ResolutionUnresolved,
+				ambiguity:  names.ambiguity("the method name was found on multiple types in the analysis set; the ambiguity could not be resolved (unresolved)."),
+				rationale: fmt.Sprintf(
+					"CALLS: '%s' matched multiple candidate methods (%d candidates); no fabricated target was produced (unresolved).",
+					text, names.total,
+				),
+			}
+		}
+		// (e) Arayüz metodu adı → heuristic + UnknownExternal.
+		if len(actx.ifaceMethods[selName]) > 0 {
+			candidates := actx.ifaceCandidateList(selName)
+			return &callTarget{
+				ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
+				resolution: ResolutionHeuristic,
+				ambiguity:  candidates.ambiguity("the interface method name was found in the analysis set; the concrete implementation cannot be resolved without go/types (heuristic)."),
+				rationale: fmt.Sprintf(
+					"CALLS: %s → %s; the interface method name was found in the analysis set, the concrete implementation cannot be resolved (heuristic).",
+					fi.qname, text,
+				),
+			}
+		}
+		// (f) Hiç eşleşme yok.
+		return &callTarget{
+			ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
+			resolution: ResolutionUnresolved,
+			rationale: fmt.Sprintf(
+				"CALLS: '%s' did not match any defined symbol; no fabricated target was produced (unresolved).",
+				text,
+			),
+		}
+	}
+	// X ident değil (zincirli çağrı vb.).
+	return &callTarget{
+		ref:        NodeRef{Kind: "UnknownExternal", QualifiedName: text},
+		resolution: ResolutionUnresolved,
+		rationale: fmt.Sprintf(
+			"CALLS: '%s' chained expression could not be resolved; no fabricated target was produced (unresolved).",
+			text,
+		),
 	}
 }
 
@@ -324,6 +422,12 @@ func classifyIdent(actx *analysisContext, fi *funcInfo, id *ast.Ident, kind stri
 			how = fmt.Sprintf("%s is a handler function defined in package '%s' in the same directory (go/ast", decls[0].qname, fi.file.pkgNameText)
 		}
 		return funcDeclsTarget(fi, decls, kind, how)
+	}
+	if !handler && isDeclaredType(actx, fi.pkgKey, id.Name, 0, false) {
+		return nil
+	}
+	if target, handled := resolveDotImportCall(actx, fi, id.Name, kind, handler, 0); handled {
+		return target
 	}
 	if goBuiltins[id.Name] && !handler {
 		return nil

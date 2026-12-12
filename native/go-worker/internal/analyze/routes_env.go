@@ -156,11 +156,21 @@ func joinPrefix(fw, prefix, rel string) string {
 	return prefix + rel // echo Group.prefix + path; net/http patterns as written
 }
 
+// maxRouterEvalDepth bounds chained router expression evaluation (`r.Group(...).Group(...)`).
+const maxRouterEvalDepth = 32
+
 // eval — the router that expr evaluates to (nil: not proven).
 func (e *routeEnv) eval(expr ast.Expr) *routerInfo {
+	return e.evalDepth(expr, 0)
+}
+
+func (e *routeEnv) evalDepth(expr ast.Expr, depth int) *routerInfo {
+	if expr == nil || depth > maxRouterEvalDepth {
+		return nil
+	}
 	switch v := expr.(type) {
 	case *ast.ParenExpr:
-		return e.eval(v.X)
+		return e.evalDepth(v.X, depth+1)
 	case *ast.Ident:
 		if !e.fi.file.boundLocally(v) {
 			return e.actx.pkgRouter(e.fi.file, v.Name) // not hidden by a local declaration: a package-level variable
@@ -179,12 +189,12 @@ func (e *routeEnv) eval(expr ast.Expr) *routerInfo {
 			}
 		}
 	case *ast.CallExpr:
-		return e.evalCall(v)
+		return e.evalCall(v, depth+1)
 	}
 	return nil
 }
 
-func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
+func (e *routeEnv) evalCall(call *ast.CallExpr, depth int) *routerInfo {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return nil
@@ -204,7 +214,7 @@ func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
 		if !ok || prefixSel.Sel.Name != "PathPrefix" {
 			return nil
 		}
-		base := e.eval(prefixSel.X)
+		base := e.evalDepth(prefixSel.X, depth+1)
 		if base == nil || base.fw != fwGorilla {
 			return nil
 		}
@@ -214,7 +224,7 @@ func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
 		}
 		return &routerInfo{fw: fwGorilla, prefix: joinPrefix(fwGorilla, base.prefix, lit), known: true, gate: base.gate, id: base.id}
 	}
-	base := e.eval(sel.X)
+	base := e.evalDepth(sel.X, depth+1)
 	if base == nil {
 		return nil
 	}
@@ -225,6 +235,16 @@ func (e *routeEnv) evalCall(call *ast.CallExpr) *routerInfo {
 			return &routerInfo{fw: base.fw, gate: base.gate, id: base.id}
 		}
 		return &routerInfo{fw: base.fw, prefix: joinPrefix(base.fw, base.prefix, lit), known: true, gate: base.gate, id: base.id}
+	case base.fw == fwGin && sel.Sel.Name == "Use":
+		inline := *base
+		inline.root = false
+		return &inline
+	case base.fw == fwChi && sel.Sel.Name == "Route":
+		lit, isLit := firstArgLiteral(call)
+		if !isLit || !base.known {
+			return &routerInfo{fw: fwChi, gate: base.gate, id: base.id}
+		}
+		return &routerInfo{fw: fwChi, prefix: joinPrefix(fwChi, base.prefix, lit), known: true, gate: base.gate, id: base.id}
 	case base.fw == fwChi && (sel.Sel.Name == "Group" || sel.Sel.Name == "With"):
 		inline := *base // an inline router: the prefix does not change
 		inline.root = false

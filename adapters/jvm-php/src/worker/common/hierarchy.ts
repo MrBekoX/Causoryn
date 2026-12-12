@@ -5,43 +5,20 @@
 import { HERITAGE_CUT, MAX_HERITAGE_HOPS, MAX_HERITAGE_PER_OWNER } from "../limits.js";
 import type { HeritageDecl, OutlineFile } from "../types.js";
 import { MemberAccess } from "./access.js";
+import { resolveHeritageTarget } from "./alias-tables.js";
+import { collectMemberTypes, type MemberTypes } from "./inherited-member-types.js";
+import { hasRealAdaptation } from "./trait-adaptation.js";
 import { sameSignature, implicitRival } from "./overloads.js";
-import { JAVA_LANG_ENUM_MEMBER_TYPES } from "./platform-types.js";
 import { OrderedSearch, type Collect, type LookupOrder } from "./lookup-order.js";
 import { SupertypeLevels } from "./graph-levels.js";
 import { ParentGraphs, bodiesTypes, type ParentBodies } from "./parent-bodies.js";
 import { SharedVisible, withExtras, type SharedSet } from "./shared-visible.js";
 import { entryKey, selectFirst, type DeclaringTypes, type Selection, type SymbolEntry, type SymbolIndex } from "./symbols.js";
 import { IMPLICIT_MEMBERS, NO_CONSTRUCTORS, NO_MEMBERS, OWN_REACH, doubtOf, type ConstructorLookup, type Doubt, type MemberLookup, type Reach } from "./reach.js";
+import type { Supertypes } from "./supertypes.js";
 
 export { IMPLICIT_MEMBERS, NO_MEMBERS, doubtOf };
-export type { ConstructorLookup, Doubt, MemberLookup, Reach };
-
-/** The direct supertypes of a type. */
-export interface Supertypes {
-  readonly inset: readonly SymbolEntry[];
-  readonly external: readonly { readonly name: string; readonly established: boolean }[];
-  /** True when a supertype of the request was bound through a wildcard import (a declaration of the same name in a file that was not analyzed would win). */
-  readonly wildcard: boolean;
-  /** The superclass in the request (the link of the class chain), when the clause names one. */
-  readonly parent: SymbolEntry | undefined;
-  /** The interfaces in the request (Java and PHP). */
-  readonly interfaces: readonly SymbolEntry[];
-  /** The traits in the request that the type uses (PHP `use`). */
-  readonly traits: readonly SymbolEntry[];
-  /** True when the superclass link is not proven: a superclass outside the request, or, in an incomplete request, one bound through a wildcard import. */
-  readonly unknownParent: boolean;
-  /** True when an interface of the type is outside the request, or in an incomplete request bound through a wildcard import. */
-  readonly unknownInterface: boolean;
-  /** True when a trait the type uses is outside the request, or in an incomplete request bound through a wildcard import. */
-  readonly unknownTrait: boolean;
-  /** True when a trait `use` of the type has an adaptation block (PHP `insteadof`, `as`), whose rules are not read. */
-  readonly adapted: boolean;
-  /** True when the clauses of the type were not all read (more than `MAX_HERITAGE_PER_OWNER`): the dropped ones may name any supertype, so the graph is open at this type. */
-  readonly cut: boolean;
-  /** True when a name of a clause stands for more than one declaration of the request (two files declare the type of that name): the link to the supertype is not one type. */
-  readonly ambiguous: boolean;
-}
+export type { ConstructorLookup, Doubt, MemberLookup, Reach, Supertypes };
 
 /** Bound of the memo of member lookups; it is cleared when it is full. */
 const MAX_LOOKUP_CACHE = 100_000;
@@ -64,9 +41,6 @@ interface Ask {
   readonly staticOnly: boolean;
 }
 
-/** What `Hierarchy.memberTypes` answers. */
-type MemberTypes = { readonly found: readonly SymbolEntry[]; readonly open: boolean };
-
 /** Most answers of `memberTypes` that are kept; the memo is dropped when it is full. */
 const MAX_MEMBER_TYPE_ANSWERS = 200_000;
 
@@ -84,6 +58,7 @@ export class Hierarchy {
   private readonly sharedVisible = new SharedVisible();
   private readonly openChains = new Map<string, boolean>();
   private readonly adaptedChains = new Map<string, boolean>();
+  private readonly realAdapted = new Map<string, boolean>();
   private readonly constructorLookups = new Map<string, ConstructorLookup>();
   /** The names of the supertypes outside the request, by type (see `externalAncestors`). */
   private readonly externals = new Map<string, readonly string[]>();
@@ -95,7 +70,12 @@ export class Hierarchy {
   constructor(private readonly index: SymbolIndex) {
     this.graphs = new SupertypeLevels((entry) => this.supertypesOf(entry).inset, index.budget);
     this.ordered = new OrderedSearch((entry) => this.supertypesOf(entry), index.budget);
-    this.access = new MemberAccess(index, (entry) => this.supertypesOf(entry).traits);
+    this.access = new MemberAccess(index, {
+      traitsOf: (entry) => this.supertypesOf(entry).traits,
+      superclassesOf: (entry) => this.superclassesOf(entry),
+      isInGraph: (type, member) => this.isInGraph(type, member),
+      traitAdapted: (owner, start) => this.traitAdapted(owner, start),
+    });
     this.parents = new ParentGraphs(index, (entry) => this.supertypesOf(entry).traits);
     index.useInheritedTypes(
       (outer, name) => this.memberTypes(outer, name),
@@ -128,38 +108,7 @@ export class Hierarchy {
     if (this.collecting.has(key)) return { found: [], open: false };
     this.collecting.add(key);
     try {
-      const found = new Map<string, SymbolEntry>();
-      const namespace = this.index.namespaceOf(outer);
-      let open = false;
-      const seen = new Set<string>([key]);
-      const visit = (type: SymbolEntry, depth: number): void => {
-        // A chain longer than the heritage cap is not followed, and neither is one that the work budget cannot pay for; what lies beyond may declare the name, so the answer is open.
-        if (depth >= MAX_HERITAGE_HOPS || !this.index.budget.charge()) {
-          open = true;
-          return;
-        }
-        const supertypes = this.supertypesOf(type);
-        if (supertypes.unknownParent || supertypes.unknownInterface) open = true;
-        // Every enum has `java.lang.Enum` as its superclass (JLS 8.9), which is outside the request and declares the member class `EnumDesc` (Java 12 and later).
-        if (type.symbol.isEnum === true && this.index.settings.language === "java" && JAVA_LANG_ENUM_MEMBER_TYPES.has(name)) open = true;
-        const direct = supertypes.parent === undefined ? supertypes.interfaces : [supertypes.parent, ...supertypes.interfaces];
-        for (const supertype of direct) {
-          if (seen.has(entryKey(supertype))) continue;
-          seen.add(entryKey(supertype));
-          const declared = this.index.memberTypesNamed(supertype, name);
-          if (declared.length === 0) {
-            visit(supertype, depth + 1);
-            continue;
-          }
-          for (const member of declared) {
-            const access = member.symbol.access;
-            if (access === "private" || (access === "package" && this.index.namespaceOf(member) !== namespace)) continue;
-            found.set(entryKey(member), member);
-          }
-        }
-      };
-      visit(outer, 0);
-      const answer = { found: [...found.values()], open };
+      const answer = collectMemberTypes(this.index, (type) => this.supertypesOf(type), outer, name);
       if (alone) {
         if (this.memberTypeCount >= MAX_MEMBER_TYPE_ANSWERS) {
           this.memberTypeAnswers = new WeakMap();
@@ -235,7 +184,7 @@ export class Hierarchy {
         break;
       }
       if (decl.adapted === true) adapted = true;
-      const resolved = this.index.resolveTypeName(entry, decl.target, decl.at);
+      const resolved = resolveHeritageTarget(this.index, entry, decl.target, decl.at);
       // What the clause makes of the target: the superclass (the `extends` of a class), a trait (`use`), or an interface. Where the syntax does not say (a bare Kotlin supertype) the target decides.
       const role = decl.trait === true ? "trait" : decl.edge === "INHERITS" && entry.symbol.kind === "Class" ? "parent" : decl.edge === "AUTO" ? "either" : "interface";
       if (resolved.kind === "inset") {
@@ -623,10 +572,11 @@ export class Hierarchy {
    */
   findConstructors(start: SymbolEntry, callArity: number, from?: SymbolEntry): ConstructorLookup {
     const inherited = this.index.settings.inheritedConstructors === true;
-    const key = JSON.stringify(["c", entryKey(start), callArity, inherited ? this.access.contextKey(from) : ""]);
+    const scopeKey = inherited ? this.access.contextKey(from) : this.access.ownConstructorKey(from);
+    const key = JSON.stringify(["c", entryKey(start), callArity, scopeKey]);
     const known = this.constructorLookups.get(key);
     if (known !== undefined) return known;
-    const found = inherited ? this.inheritedConstructors(start, callArity, from) : this.ownConstructors(start, callArity);
+    const found = inherited ? this.inheritedConstructors(start, callArity, from) : this.ownConstructors(start, callArity, from);
     if (this.constructorLookups.size >= MAX_LOOKUP_CACHE) this.constructorLookups.clear();
     this.constructorLookups.set(key, found);
     return found;
@@ -679,6 +629,14 @@ export class Hierarchy {
     return [start, ...this.superclassesOf(start)].find((type) => this.access.phpOwn(trait, type));
   }
 
+  /** PHP: true when `trait` is copied into a class in `start`'s chain that carries a trait adaptation block (`use T { secret as public; }`). */
+  private traitAdapted(trait: SymbolEntry, start: SymbolEntry): boolean {
+    const check = (entry: SymbolEntry): boolean => hasRealAdaptation((node) => this.supertypesOf(node), this.index.budget, this.realAdapted, MAX_LOOKUP_CACHE, entry);
+    if (!check(start)) return false;
+    const holder = this.copyHolder(trait, start);
+    return holder !== undefined && (this.supertypesOf(holder).adapted || check(holder));
+  }
+
   private constructorsOf(types: readonly SymbolEntry[]): SymbolEntry[] {
     const all: SymbolEntry[] = [];
     for (const type of types) {
@@ -689,12 +647,14 @@ export class Hierarchy {
     return all;
   }
 
-  private ownConstructors(start: SymbolEntry, callArity: number): ConstructorLookup {
+  private ownConstructors(start: SymbolEntry, callArity: number, from: SymbolEntry | undefined): ConstructorLookup {
     const declared = this.constructorsOf([start]);
     if (declared.length === 0) return NO_CONSTRUCTORS;
+    const accepted = declared.filter((member) => this.index.acceptsConstructor(member.symbol, callArity));
+    const reached = accepted.filter((member) => this.access.ownConstructorReaches(member, start, from));
     // The constructors past the cap of a class were not read: one of them may be the one that the call picks.
     const reach = start.symbol.membersCut === true ? { ...OWN_REACH(selectFirst(declared)), own: false, open: true } : OWN_REACH(selectFirst(declared));
-    return { declared: true, matching: selectFirst(declared.filter((member) => this.index.acceptsConstructor(member.symbol, callArity))), reach };
+    return { declared: true, matching: selectFirst(reached), reach, ...(accepted.length > 0 && reached.length === 0 ? { unreachable: true as const } : {}) };
   }
 
   private inheritedConstructors(start: SymbolEntry, callArity: number, from: SymbolEntry | undefined): ConstructorLookup {

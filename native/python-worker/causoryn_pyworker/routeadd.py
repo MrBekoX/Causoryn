@@ -69,7 +69,13 @@ def registered_late(collector: RequestCollector, key: Any, path: str, line: int,
 
 
 def emit_endpoints(
-    analyzer: FileAnalyzer, node: ast.AST, paths: List[str], handlers: List[Tuple[str, Dict[str, Any], str]], label: str
+    analyzer: FileAnalyzer,
+    node: ast.AST,
+    paths: List[str],
+    handlers: List[Tuple[str, Dict[str, Any], str]],
+    label: str,
+    resolution: str = "verified",
+    ambiguity: Optional[Dict[str, Any]] = None,
 ) -> None:
     """One Endpoint and one ROUTES_TO edge per path and (verb, handler)."""
     for path in paths:
@@ -78,18 +84,25 @@ def emit_endpoints(
         for verb, handler_ref, handler_qn in handlers:
             endpoint_qn = f"{verb} {path}"
             analyzer.collector.add_node("Endpoint", endpoint_qn, analyzer.path, attributes={"method": verb, "path": path})
+            if resolution == "verified":
+                rationale = f"ROUTES_TO: {label} is bound to handler {handler_qn} (verified)."
+            else:
+                why = (ambiguity or {}).get("reason", "route binding is not proven across versions")
+                rationale = f"ROUTES_TO: {label} may bind handler {handler_qn} ({resolution}): {why}."
             analyzer.collector.add_route(
                 analyzer.ref("Endpoint", endpoint_qn),
                 handler_ref,
-                analyzer.evidence(
-                    "route-attribute", node, f"ROUTES_TO: {label} is bound to handler {handler_qn} (verified)."
-                ),
+                analyzer.evidence("route-attribute", node, rationale),
+                resolution=resolution,
+                ambiguity=ambiguity,
             )
 
 
-def _verb_list(analyzer: FileAnalyzer, scope: Any, call: ast.Call) -> Optional[List[str]]:
+def _verb_list(analyzer: FileAnalyzer, scope: Any, call: ast.Call, positional_index: Optional[int] = None) -> Optional[List[str]]:
     present, value = keyword(call, "methods")
-    if not present:
+    if not present and positional_index is not None and len(call.args) > positional_index:
+        present, value = True, call.args[positional_index]
+    if not present or (isinstance(value, ast.Constant) and value.value is None):
         return ["GET"]
     names = method_names(analyzer, scope, value)
     verbs: List[str] = []
@@ -213,6 +226,19 @@ def _fastapi_handlers(
     return [(verb, ref, declaration.qualified) for verb in verbs], None
 
 
+def _starlette_handlers(
+    analyzer: FileAnalyzer, scope: Any, call: ast.Call
+) -> Tuple[List[Tuple[str, Dict[str, Any], str]], Optional[str]]:
+    declaration = resolve_declaration(analyzer, scope, _argument(call, 1, "route"))
+    if declaration is None or declaration.kind != "Function":
+        return [], "the route handler is not a plain function of the request"
+    verbs = _verb_list(analyzer, scope, call, positional_index=2)
+    if verbs is None:
+        return [], "the methods are not a literal collection of strings"
+    ref = declaration.analyzer.ref("Function", declaration.qualified)
+    return [(verb, ref, declaration.qualified) for verb in verbs], None
+
+
 def _warn(analyzer: FileAnalyzer, label: str, call: ast.Call, reason: str) -> None:
     analyzer.collector.add_warning(
         bounded_text(f"{analyzer.path}: '{label}' (line {call.lineno}) gives no endpoint: {reason}")
@@ -249,27 +275,32 @@ def _plain_statements(analyzer: FileAnalyzer) -> Dict[int, Tuple[Optional[ast.Fu
 
 
 def emit_added_routes(collector: RequestCollector) -> None:
-    """Endpoint nodes and ROUTES_TO edges of the `add_api_route` and `add_url_rule` calls."""
+    """Endpoint nodes and ROUTES_TO edges of `add_api_route`, `add_url_rule` and `add_route` calls."""
     graph = _graph(collector)
     plain: Dict[str, Dict[int, Tuple[Optional[ast.FunctionDef], int]]] = {}
     for analyzer, call, scope in graph.added:
         func = call.func
         assert isinstance(func, ast.Attribute)
         container = resolve_container(analyzer, scope, func.value)
-        if container is None or container.framework != ADDED[func.attr]:
+        if container is None or container.framework not in ADDED[func.attr]:
             continue
         label = bounded_text(f"{analyzer.render(func.value)}.{func.attr}")
         if analyzer.path not in plain:
             plain[analyzer.path] = _plain_statements(analyzer)
         reason = _where(analyzer, call, container, plain[analyzer.path])
-        first = _argument(call, 0, "path" if func.attr == "add_api_route" else "rule")
+        first = _argument(call, 0, "rule" if func.attr == "add_url_rule" else "path")
         if reason is None and _opaque(call):
             reason = "the arguments are not all readable"
         if reason is None and not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
             reason = "the route path is not a literal string"
         handlers: List[Tuple[str, Dict[str, Any], str]] = []
         if reason is None:
-            find = _fastapi_handlers if func.attr == "add_api_route" else _flask_handlers
+            if func.attr == "add_api_route":
+                find = _fastapi_handlers
+            elif func.attr == "add_route":
+                find = _starlette_handlers
+            else:
+                find = _flask_handlers
             handlers, reason = find(analyzer, scope, call)
         if reason is None and container.framework == "fastapi" and registered_late(collector, container.key, analyzer.path, call.lineno):
             reason = "the router is included before the route is added"
@@ -287,3 +318,75 @@ def emit_added_routes(collector: RequestCollector) -> None:
             )
             handlers = handlers[:MAX_ROUTE_METHODS]
         emit_endpoints(analyzer, call, paths, handlers, analyzer.render(call))
+
+
+def _walk_starlette_routes(
+    analyzer: FileAnalyzer,
+    container: Any,
+    scope: Any,
+    items: List[ast.expr],
+    prefix: str,
+    depth: int,
+) -> None:
+    if depth > 8:
+        return
+    graph = _graph(analyzer.collector)
+    for element in items:
+        if not isinstance(element, ast.Call):
+            continue
+        origin = decorator_origin(analyzer, element.func, scope)
+        if origin == "starlette.routing.Route":
+            if _opaque(element):
+                _warn(analyzer, "Route", element, "the arguments are not all readable")
+                continue
+            path_arg = _argument(element, 0, "path")
+            if not (isinstance(path_arg, ast.Constant) and isinstance(path_arg.value, str)):
+                _warn(analyzer, "Route", element, "the route path is not a literal string")
+                continue
+            ep_arg = _argument(element, 1, "endpoint")
+            declaration = resolve_declaration(analyzer, scope, ep_arg)
+            if declaration is None or declaration.kind != "Function":
+                _warn(analyzer, "Route", element, "the endpoint is not a plain function of the request")
+                continue
+            verbs = _verb_list(analyzer, scope, element, positional_index=2)
+            if verbs is None:
+                _warn(analyzer, "Route", element, "the methods are not a literal collection of strings")
+                continue
+            joined = (prefix.rstrip("/") + path_arg.value) if prefix else path_arg.value
+            paths, why = paths_of(graph, container.key, joined)
+            paths = sorted({path for path in paths if path.startswith("/")})
+            if not paths:
+                _warn(analyzer, "Route", element, why or "the full path does not start with '/'")
+                continue
+            if len(verbs) > MAX_ROUTE_METHODS:
+                verbs = verbs[:MAX_ROUTE_METHODS]
+            ref = declaration.analyzer.ref("Function", declaration.qualified)
+            handlers = [(verb, ref, declaration.qualified) for verb in verbs]
+            emit_endpoints(analyzer, element, paths, handlers, analyzer.render(element))
+        elif origin == "starlette.routing.Mount":
+            mount_path = _argument(element, 0, "path")
+            present, sub_routes = keyword(element, "routes")
+            if (
+                not _opaque(element)
+                and isinstance(mount_path, ast.Constant)
+                and isinstance(mount_path.value, str)
+                and present
+                and isinstance(sub_routes, (ast.List, ast.Tuple))
+            ):
+                new_prefix = (prefix.rstrip("/") + mount_path.value) if prefix else mount_path.value
+                _walk_starlette_routes(analyzer, container, scope, list(sub_routes.elts), new_prefix, depth + 1)
+            else:
+                _warn(analyzer, "Mount", element, "Starlette Mount() without literal routes list is not modeled")
+
+
+def emit_starlette_ctor_routes(collector: RequestCollector) -> None:
+    """Endpoint nodes and ROUTES_TO edges for inline `Starlette(routes=[Route(...), Mount(...)])`."""
+    graph = _graph(collector)
+    for analyzer, container, call, scope in graph.starlette_ctors:
+        if _opaque(call):
+            continue
+        present, routes_expr = keyword(call, "routes")
+        if not present and len(call.args) >= 2:
+            routes_expr = call.args[1]
+        if isinstance(routes_expr, (ast.List, ast.Tuple)):
+            _walk_starlette_routes(analyzer, container, scope, list(routes_expr.elts), "", 0)

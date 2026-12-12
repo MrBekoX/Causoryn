@@ -17,10 +17,18 @@ export type NextBasePath =
 const CONFIG_FILES = ["next.config.js", "next.config.mjs", "next.config.ts", "next.config.mts"];
 const IGNORED_CONFIG_FILES = ["next.config.cjs", "next.config.cts"];
 
-function readBasePath(context: AnalysisContext): NextBasePath {
-  const name = CONFIG_FILES.find((candidate) => context.entryByRelativePath.has(candidate));
+function joinPrefix(projectRoot: string, fileName: string): string {
+  return projectRoot === "" ? fileName : `${projectRoot}/${fileName}`;
+}
+
+function readBasePath(context: AnalysisContext, projectRoot: string): NextBasePath {
+  const name = CONFIG_FILES.map((candidate) => joinPrefix(projectRoot, candidate)).find((candidate) =>
+    context.entryByRelativePath.has(candidate),
+  );
   if (name === undefined) {
-    const ignored = IGNORED_CONFIG_FILES.find((candidate) => context.entryByRelativePath.has(candidate));
+    const ignored = IGNORED_CONFIG_FILES.map((candidate) => joinPrefix(projectRoot, candidate)).find((candidate) =>
+      context.entryByRelativePath.has(candidate),
+    );
     return ignored === undefined ? { kind: "prefix", prefix: "" } : { kind: "unreadable", reason: `${ignored} is not a configuration file name Next.js 16 loads` };
   }
   const entry = context.entryByRelativePath.get(name);
@@ -39,7 +47,12 @@ function readBasePath(context: AnalysisContext): NextBasePath {
   return { kind: "prefix", prefix: value };
 }
 
-/** The base path of the project root's Next.js configuration, read once per analysis. */
-export function nextBasePathOf(context: AnalysisContext): NextBasePath {
-  return lazySlot(context, "nextBasePath", () => readBasePath(context));
+/** The base path of the Next.js configuration under `projectRoot` (`""` for workspace root), cached per root. */
+export function nextBasePathOf(context: AnalysisContext, projectRoot = ""): NextBasePath {
+  const cache = lazySlot(context, "nextBasePathByRoot", () => new Map<string, NextBasePath>());
+  const known = cache.get(projectRoot);
+  if (known !== undefined) return known;
+  const resolved = readBasePath(context, projectRoot);
+  cache.set(projectRoot, resolved);
+  return resolved;
 }

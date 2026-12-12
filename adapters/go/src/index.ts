@@ -17,6 +17,7 @@ export type {
   GoAdapterDiagnostic,
   GoAdapterOptions,
   GoAdapterResult,
+  GoModuleFile,
   GoSourceFile,
   SpawnFunction,
 } from "./types.js";

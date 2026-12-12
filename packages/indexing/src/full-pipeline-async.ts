@@ -73,7 +73,7 @@ export async function runAsyncFullPipeline(
     kotlinEntries,
     phpEntries,
   } = prepared;
-  const warnings: string[] = [];
+  const warnings: string[] = [...prepared.inventoryWarnings];
   const diagnostics: IndexDiagnostic[] = [];
   /** Diagnostics without a file, per language of the adapter that reported them. */
   const pathlessByLanguage = new Map<string, number>();
@@ -143,6 +143,7 @@ export async function runAsyncFullPipeline(
 
   let csharpResult: CSharpAdapterPortResult | undefined;
   if (csEntries.length > 0) {
+    publisher.throwIfCancelled("analyzing csharp");
     csharpResult = await runCSharpAdapter(dispatch, canonicalRoot, csEntries);
     collectSidecarDiagnostics("csharp", csharpResult, warnings, diagnostics, pathlessByLanguage);
   }
@@ -150,31 +151,37 @@ export async function runAsyncFullPipeline(
   // python/go/rust/java/kotlin/php adapter koşumları (sıra sabittir).
   let pythonResult: PythonAdapterPortResult | undefined;
   if (pyEntries.length > 0) {
+    publisher.throwIfCancelled("analyzing python");
     pythonResult = await runPythonAdapter(dispatch, canonicalRoot, pyEntries);
     collectSidecarDiagnostics("python", pythonResult, warnings, diagnostics, pathlessByLanguage);
   }
   let goResult: GoAdapterPortResult | undefined;
   if (goEntries.length > 0) {
+    publisher.throwIfCancelled("analyzing go");
     goResult = await runGoAdapter(dispatch, canonicalRoot, goEntries, goModEntries);
     collectSidecarDiagnostics("go", goResult, warnings, diagnostics, pathlessByLanguage);
   }
   let rustResult: RustAdapterPortResult | undefined;
   if (rsEntries.length > 0) {
+    publisher.throwIfCancelled("analyzing rust");
     rustResult = await runRustAdapter(dispatch, canonicalRoot, rsEntries);
     collectSidecarDiagnostics("rust", rustResult, warnings, diagnostics, pathlessByLanguage);
   }
   let javaResult: TreeSitterAdapterPortResult | undefined;
   if (javaEntries.length > 0) {
+    publisher.throwIfCancelled("analyzing java");
     javaResult = await runJavaAdapter(dispatch, canonicalRoot, javaEntries);
     collectSidecarDiagnostics("java", javaResult, warnings, diagnostics, pathlessByLanguage);
   }
   let kotlinResult: TreeSitterAdapterPortResult | undefined;
   if (kotlinEntries.length > 0) {
+    publisher.throwIfCancelled("analyzing kotlin");
     kotlinResult = await runKotlinAdapter(dispatch, canonicalRoot, kotlinEntries);
     collectSidecarDiagnostics("kotlin", kotlinResult, warnings, diagnostics, pathlessByLanguage);
   }
   let phpResult: TreeSitterAdapterPortResult | undefined;
   if (phpEntries.length > 0) {
+    publisher.throwIfCancelled("analyzing php");
     phpResult = await runPhpAdapter(dispatch, canonicalRoot, phpEntries);
     collectSidecarDiagnostics("php", phpResult, warnings, diagnostics, pathlessByLanguage);
   }

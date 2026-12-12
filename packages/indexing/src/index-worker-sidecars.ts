@@ -42,6 +42,8 @@ export const SIDECAR_CANCEL_GRACE_MS = 1_000;
 const ORPHAN_KILL_TIMEOUT_MS = DEFAULT_KILL_FALLBACK_MS;
 /** How often a worker that reports running sidecar processes is checked for a stopped thread. */
 const SIDECAR_WATCH_INTERVAL_MS = 1_000;
+/** Bounded retry delay if a terminated worker has not exited yet (e.g. late sidecar kill). */
+const HARD_TERMINATE_RETRY_MS = 1_500;
 
 /** Exit of a worker thread, after its leftover sidecar processes were killed. */
 export interface WorkerReaped {
@@ -88,13 +90,24 @@ export function sidecarEventOf(
  * taskkill has finished or after ORPHAN_KILL_TIMEOUT_MS), elsewhere the
  * process with SIGKILL. Never rejects.
  */
-export function killOrphanedSidecar(pid: number): Promise<void> {
+function directKillPid(pid: number): void {
   if (process.platform !== "win32") {
     try {
-      process.kill(pid, "SIGKILL");
+      process.kill(-pid, "SIGKILL");
     } catch {
-      // Already gone.
+      // Not a process group leader or already gone.
     }
+  }
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // Already gone.
+  }
+}
+
+export function killOrphanedSidecar(pid: number): Promise<void> {
+  if (process.platform !== "win32") {
+    directKillPid(pid);
     return Promise.resolve();
   }
   return new Promise<void>((resolve) => {
@@ -109,11 +122,16 @@ export function killOrphanedSidecar(pid: number): Promise<void> {
         windowsHide: true,
       });
     } catch {
+      directKillPid(pid);
       resolve();
       return;
     }
-    const done = (): void => {
+    let settled = false;
+    const done = (fallbackDirect: boolean): void => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      if (fallbackDirect) directKillPid(pid);
       resolve();
     };
     const timer = setTimeout(() => {
@@ -122,11 +140,11 @@ export function killOrphanedSidecar(pid: number): Promise<void> {
       } catch {
         // taskkill is already gone.
       }
-      done();
+      done(true);
     }, ORPHAN_KILL_TIMEOUT_MS);
     timer.unref();
-    killer.once("error", done);
-    killer.once("exit", done);
+    killer.once("error", () => done(true));
+    killer.once("exit", (code) => done(code !== 0));
   });
 }
 
@@ -145,6 +163,7 @@ export function trackSidecarWorker(worker: Worker): SidecarTrackedWorker {
   let exited = false;
   let reaped: WorkerReaped | undefined;
   let watch: NodeJS.Timeout | undefined;
+  let retryTimer: NodeJS.Timeout | undefined;
   let probing = false;
   const killRunningSidecars = (): void => {
     for (const pid of [...runningSidecars].sort((a, b) => a - b)) {
@@ -207,6 +226,8 @@ export function trackSidecarWorker(worker: Worker): SidecarTrackedWorker {
   worker.once("exit", (exitCode: number) => {
     exited = true;
     stopWatching();
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
     killRunningSidecars();
     void Promise.all(kills).then(() => {
       const done: WorkerReaped = { exitCode, orphanedSidecarPids: [...killedSidecars] };
@@ -217,8 +238,20 @@ export function trackSidecarWorker(worker: Worker): SidecarTrackedWorker {
   });
   const stop = (): void => {
     stopped = true;
+    stopWatching();
     killRunningSidecars();
+    worker.unref();
     void worker.terminate().catch(() => undefined);
+    if (!exited && retryTimer === undefined) {
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        if (exited) return;
+        killRunningSidecars();
+        worker.unref();
+        void worker.terminate().catch(() => undefined);
+      }, HARD_TERMINATE_RETRY_MS);
+      retryTimer.unref();
+    }
   };
   const onReaped = (listener: (done: WorkerReaped) => void): (() => void) => {
     if (reaped !== undefined) {

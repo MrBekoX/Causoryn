@@ -68,7 +68,7 @@ export function runSyncFullPipeline(
     kotlinEntries,
     phpEntries,
   } = prepared;
-  const warnings: string[] = [];
+  const warnings: string[] = [...prepared.inventoryWarnings];
   const diagnostics: IndexDiagnostic[] = [];
   /** Diagnostics without a file (the contract layer's truncation), charged to their producer. */
   const pathlessByLanguage = new Map<string, number>();

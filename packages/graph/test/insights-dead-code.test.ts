@@ -259,6 +259,9 @@ describe("findDeadCode", () => {
     fx.contains(file, live);
     fx.contains(file, dead);
     fx.edge("CALLS", live, fx.external("System.Console.WriteLine"));
+    // The real Roslyn adapter emits no REFERENCES edges, which caps C# confidence at medium
+    // (see insights-dead-code-r10-r15.test.ts). This fixture models a graph that does emit them.
+    fx.edge("REFERENCES", live, fx.external("System.Console"));
     const library = findDeadCode(fx.build(), {
       manifests: [
         {

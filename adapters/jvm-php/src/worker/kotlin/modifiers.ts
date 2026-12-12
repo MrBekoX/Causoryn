@@ -14,6 +14,10 @@ export function modifiersOf(node: TreeNodeLike): {
   /** True for a `suspend` function: it takes a continuation, so a test framework may not run it. */
   readonly suspend: boolean;
   readonly final: boolean;
+  /** True for an `open` class or member declaration. */
+  readonly open: boolean;
+  /** True for an overridable member (`open`, `abstract`, or `override` without `final`). */
+  readonly overridable: boolean;
   /** True for an `abstract` or `sealed` class: it is never instantiated by itself, a subclass is. */
   readonly abstract: boolean;
   /** True for a value class (`value class`, or the older `inline class`): its members are static methods on the JVM, and a function that takes one has a mangled name. */
@@ -31,6 +35,7 @@ export function modifiersOf(node: TreeNodeLike): {
   let annotationClass = false;
   let suspend = false;
   let final = false;
+  let open = false;
   let abstract = false;
   let valueClass = false;
   let override = false;
@@ -38,6 +43,7 @@ export function modifiersOf(node: TreeNodeLike): {
   const scan = list === undefined ? undefined : kidsScan(list, MAX_CHILDREN);
   for (const modifier of scan?.kids ?? []) {
     if (modifier.type === "inheritance_modifier" && modifier.text === "final") final = true;
+    else if (modifier.type === "inheritance_modifier" && modifier.text === "open") open = true;
     else if ((modifier.type === "inheritance_modifier" && modifier.text === "abstract") || (modifier.type === "class_modifier" && modifier.text === "sealed")) abstract = true;
     else if (modifier.type === "class_modifier" && modifier.text === "inner") inner = true;
     else if (modifier.type === "class_modifier" && modifier.text === "enum") enumClass = true;
@@ -52,7 +58,7 @@ export function modifiersOf(node: TreeNodeLike): {
       if (modifier.text === "private" || modifier.text === "protected" || modifier.text === "internal") access = modifier.text;
     }
   }
-  return { access, inner, enumClass, dataClass, annotationClass, suspend, final, abstract, valueClass, inheritsAccess: override && !written, unread: scan !== undefined && !scan.complete };
+  return { access, inner, enumClass, dataClass, annotationClass, suspend, final, open, overridable: !final && (open || abstract || override), abstract, valueClass, inheritsAccess: override && !written, unread: scan !== undefined && !scan.complete };
 }
 
 /**

@@ -6,7 +6,7 @@
  * - `outside`: the input is legal and certain for the framework but is not part of the whitelist; the worker never claims it as `verified`, except the facts that the row lists in `allowVerified` (a `heuristic` fact, or none, is fine);
  * - `negative`: it emits nothing that the framework does not register (no route and no test for the negative form; a row may also hold a valid fact next to it, which the worker emits).
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
@@ -54,10 +54,13 @@ afterAll(async () => {
 function filesOf(directory: string): { path: string; content: string }[] {
   const found: { path: string; content: string }[] = [];
   const visit = (current: string): void => {
-    for (const name of readdirSync(current).sort()) {
-      const full = path.join(current, name);
-      if (statSync(full).isDirectory()) visit(full);
-      else if (name !== "expected.json" && name !== "oracle.txt") found.push({ path: path.relative(directory, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
+    const entries = readdirSync(current, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (entry.isFile() && entry.name !== "expected.json" && entry.name !== "oracle.txt") {
+        found.push({ path: path.relative(directory, full).split(path.sep).join("/"), content: readFileSync(full, "utf8") });
+      }
     }
   };
   visit(directory);

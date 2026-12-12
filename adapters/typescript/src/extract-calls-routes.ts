@@ -21,8 +21,9 @@ import {
 import { keepUnprovenRoute } from "./unproven-routes.js";
 import { plannedDeclarationOf } from "./local-declarations.js";
 import { builtExpressModel } from "./express-routes.js";
-import { testEdgeCaveat } from "./extract-tests.js";
-import { overriddenThisCall } from "./dispatch-overrides.js";
+import { emitNamedTestHandlerEdges, testEdgeCaveat } from "./extract-tests.js";
+import { dispatchEvidenceRationale, overriddenCallDispatch, type DispatchAmbiguity } from "./dispatch-polymorphic.js";
+import { shouldSuppressClientRouteWarning } from "./route-client-guard.js";
 import { calleeSymbolOf, isRebound, writtenSymbolsOf, type WriteSite } from "./reassigned-callees.js";
 import {
   externalQualifiedName,
@@ -217,9 +218,11 @@ export function tryRoutePattern(
   const handlerArg = call.arguments[1];
   if (handlerArg === undefined || !isFunctionValued(context, handlerArg) || !hasInRequestClassType(context, callee.expression)) {
     const kept = keepUnprovenRoute(context, entry, sourceFile, call, callee.name.text.toUpperCase(), pathArg.text, handlerArg);
-    assembler.addWarning(
-      `Route registration not modeled: ${entry.relativePath} '${callee.expression.getText(sourceFile)}.${callee.name.text}("${pathArg.text}", ...)' (the receiver is not proven to be an Express application or router and is not a class of the analysis set, or the handler is not a function; no Endpoint created${kept ? "; kept as an unproven registration site on the File node" : ""})`,
-    );
+    if (!shouldSuppressClientRouteWarning(context, callee.expression, call.arguments.slice(1))) {
+      assembler.addWarning(
+        `Route registration not modeled: ${entry.relativePath} '${callee.expression.getText(sourceFile)}.${callee.name.text}("${pathArg.text}", ...)' (the receiver is not proven to be an Express application or router and is not a class of the analysis set, or the handler is not a function; no Endpoint created${kept ? "; kept as an unproven registration site on the File node" : ""})`,
+      );
+    }
     return true;
   }
 
@@ -388,15 +391,20 @@ function emitCallEdge(
   const rebinding = isNew ? undefined : reboundCallee(context, entry, call);
   // A call from a test that the run replaces (mocked module, spied function) or never executes (skipped, excluded by `.only`) is only a candidate.
   const caveat = registryHit !== undefined && caller.node.kind === "Test" ? testEdgeCaveat(context, caller, entry.relativePath, registryHit) : undefined;
-  // A `this.m()` call reaches the override when a subclass of the enclosing class declares `m`: the visible target is only one candidate.
-  const dispatch = registryHit === undefined || isNew ? undefined : overriddenThisCall(context, entry, call, registryHit);
+  // Dynamic dispatch (this.m(), interface calls, non-this overridden class methods, abstract calls): the static target is only one candidate.
+  const dispatch: DispatchAmbiguity | undefined =
+    registryHit === undefined || isNew
+      ? undefined
+      : overriddenCallDispatch(context, entry, call, registryHit, declaration, resolvedTargetSymbol);
   const callResolution = rebinding === undefined && caveat === undefined && dispatch === undefined ? "verified" : "heuristic";
   const ambiguityOf = (target: NodeRecord): { readonly candidates: readonly string[]; readonly reason: string } | undefined =>
     rebinding !== undefined
       ? { candidates: [...new Set([target.node.qualifiedName, ...rebinding.candidates])], reason: rebinding.reason }
       : caveat !== undefined
         ? { candidates: [target.node.qualifiedName], reason: caveat }
-        : dispatch;
+        : dispatch === undefined
+          ? undefined
+          : { candidates: dispatch.candidates, reason: dispatch.reason };
   if (registryHit !== undefined) {
     const ambiguity = ambiguityOf(registryHit);
     assembler.addEdge({
@@ -415,7 +423,7 @@ function emitCallEdge(
           : rebinding !== undefined
             ? `CALLS: call expression in ${caller.node.qualifiedName} goes through a binding that is assigned again; the TypeChecker resolved it to ${registryHit.node.qualifiedName} by its declared type only (heuristic).`
             : caveat === undefined
-              ? `CALLS: this-call in ${caller.node.qualifiedName} was resolved to ${registryHit.node.qualifiedName}, but a subclass of the enclosing class overrides the member, so the run-time target can differ (heuristic).`
+              ? dispatchEvidenceRationale(caller.node.qualifiedName, registryHit.node.qualifiedName, dispatch)
               : `CALLS: call expression in ${caller.node.qualifiedName} was resolved to ${registryHit.node.qualifiedName}, but the test does not run that code as written (heuristic).`,
       ),
     });
@@ -524,15 +532,15 @@ export function extractCallsAndRoutes(
   // The caller outside each class: a decorator expression runs when the class is defined, in the scope that holds the class
   // (module scope for a top-level class), not when the decorated member runs (TypeScript 5 decorators, ECMAScript decorators
   // proposal: decorators are evaluated during ClassDefinitionEvaluation).
-  const callerOutsideClass = new Map<ts.Node, NodeRecord | undefined>();
-  walkPreOrder<NodeRecord | undefined>(sourceFile, undefined, (node, caller) => {
-    let currentCaller = caller;
+  const callerOutsideClass = new Map<ts.Node, readonly NodeRecord[]>();
+  walkPreOrder<readonly NodeRecord[]>(sourceFile, [], (node, callers) => {
+    let currentCallers = callers;
 
-    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) callerOutsideClass.set(node, caller);
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) callerOutsideClass.set(node, callers);
     if (ts.isDecorator(node)) {
       for (let owner: ts.Node | undefined = node.parent; owner !== undefined; owner = owner.parent) {
         if (ts.isClassDeclaration(owner) || ts.isClassExpression(owner)) {
-          currentCaller = callerOutsideClass.get(owner);
+          currentCallers = callerOutsideClass.get(owner) ?? [];
           break;
         }
       }
@@ -540,38 +548,43 @@ export function extractCallsAndRoutes(
 
     // Field initializers and static blocks: an instance field runs when the object is built (inside the constructor); a static
     // field or block runs when the class is defined, like a decorator.
-    if (ts.isClassStaticBlockDeclaration(node)) currentCaller = callerOutsideClass.get(node.parent);
+    if (ts.isClassStaticBlockDeclaration(node)) currentCallers = callerOutsideClass.get(node.parent) ?? [];
     else if (ts.isPropertyDeclaration(node) && node.initializer !== undefined && (ts.isClassDeclaration(node.parent) || ts.isClassExpression(node.parent))) {
       const initializer = unwrapParenthesizedExpression(node.initializer);
       const functionValued = initializer !== undefined && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer));
       const isStatic = node.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) === true;
-      if (isStatic) currentCaller = functionValued ? caller : callerOutsideClass.get(node.parent);
-      else if (!functionValued) currentCaller = constructorRecordOf(context, entry, node.parent, node);
+      if (isStatic) currentCallers = functionValued ? callers : (callerOutsideClass.get(node.parent) ?? []);
+      else if (!functionValued) {
+        const ctor = constructorRecordOf(context, entry, node.parent, node);
+        currentCallers = ctor === undefined ? [] : [ctor];
+      }
     }
 
-    const testCaller = context.testCallbacks.get(node);
-    if (testCaller !== undefined) {
-      currentCaller = testCaller;
+    const testCallers = context.testCallbacks.get(node);
+    if (testCallers !== undefined) {
+      currentCallers = testCallers;
     } else if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node)) {
       const ref = callerRecordForFunctionLike(context, entry, node);
-      if (ref !== undefined) currentCaller = ref;
+      if (ref !== undefined) currentCallers = [ref];
     } else if (
       (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
-      caller?.node.kind !== "Test"
+      !callers.some((candidate) => candidate.node.kind === "Test")
     ) {
       const ref = callerRecordForFunctionLike(context, entry, node);
-      if (ref !== undefined) currentCaller = ref;
+      if (ref !== undefined) currentCallers = [ref];
     }
 
     if (ts.isCallExpression(node)) {
       tryRoutePattern(context, entry, sourceFile, node);
-      if (!context.testBlockCalls.has(node) && isStaticRequireCall(node) === undefined) {
-        emitCallEdge(context, entry, sourceFile, node, currentCaller);
+      if (context.testBlockCalls.has(node)) {
+        emitNamedTestHandlerEdges(context, entry, sourceFile, node);
+      } else if (isStaticRequireCall(node) === undefined) {
+        for (const active of currentCallers) emitCallEdge(context, entry, sourceFile, node, active);
       }
     } else if (ts.isNewExpression(node)) {
-      emitCallEdge(context, entry, sourceFile, node, currentCaller);
+      for (const active of currentCallers) emitCallEdge(context, entry, sourceFile, node, active);
     }
 
-    return currentCaller;
+    return currentCallers;
   });
 }

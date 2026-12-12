@@ -1,6 +1,6 @@
 # Karar Kaydı: Java, Kotlin ve PHP için Yerleşik Tree-sitter WebAssembly Çözümleyicisi
 
-> **Dil / Language:** **Türkçe** · [Dokümantasyon Merkezi](../README.md) · [Dil Analizörleri](../language-analyzers.md)
+> **Dil / Language:** **Türkçe** | [English](../en/adr/ADR-015-tree-sitter-wasm-languages.md) · [Dokümantasyon Merkezi](../README.md) · [Dil Analizörleri](../language-analyzers.md)
 >
 > **Durum:** **Kabul edildi; 0.6.0'da uygulandı ve yayımlandı (`CHANGELOG.md` `[0.6.0]`); canlı doğrulama bekliyor** — yalnızca otomatik CI kapsar. Canlı dört-host koşusu, Apple Silicon koşusu ve Linux/macOS süre ölçümleri `NOT RUN` durumundadır; bu kayıt onları yapılmış saymaz.
 > **Tarih:** 2026-12-06.
@@ -53,7 +53,7 @@ Java, Kotlin ve PHP, tree-sitter grammar'ları ile **yerleşik** olarak çözüm
 
 - Java, Kotlin ve PHP için `Class`/`Interface`/`Function`/`Method`/`Test` düğümleri, `CONTAINS`, `IMPORTS`, `CALLS`, `INHERITS`, `IMPLEMENTS`, `TESTS` ve L3 rota kenarları (Spring/JAX-RS, Ktor için yalnızca `Endpoint`, Laravel/Symfony) üretilir; çözümleme etiketleri `verified`, `heuristic` ve `unresolved` kurallarına uyar.
 - Dil sayısı 8'e çıkar; `coverage` çıktısı üç dili L2 olarak raporlar.
-- Paket boyutu artar: worker'ın dosyaları 5.538.429 bayttır (gzip'li 627.721) ve tarball paketlenmiş 18.730.370 bayttır (`causoryn@0.5.3`'e göre yaklaşık +%5,8); değerler `9e1e0de` commit'inde paketlenmiş tarball'ın bir dal build'inden 2026-12-07'de ölçüldü (sürüm kapısı ölçümü henüz yapılmadı); büyümenin bir kısmı 0.5.3'ten beri sunucu bundle'larından gelir ([Benchmark'lar](../benchmarks.md)).
+- Paket boyutu artar: worker'ın dosyaları 6.211.888 bayttır (`tree-sitter-worker.mjs` 1.085.974 bayt + dört `.wasm` dosyası 5.125.914 bayt) ve `causoryn@0.6.0` tarball'ı paketlenmiş 19,3 MB, açılmış 67,0 MB (354 dosya; 2026-12-11 `npm pack --dry-run` ölçümü; `causoryn@0.5.3` tabanı 17,7 MB paketlenmiş / 57,6 MB açılmış); büyümenin bir kısmı 0.5.3'ten beri sunucu bundle'larından ve worker geliştirmelerinden gelir ([Benchmark'lar](../benchmarks.md)).
 - Ölçülen bellek zirveleri (1 MB üretilmiş kaynak, Windows): Java 154 MiB, Kotlin 175 MiB, PHP 128 MiB; 20 MB PHP yaklaşık 507 MiB. Linux'ta (geliştirme makinesinde çalışan bir `node:24` konteyneri) aynı girdiler Java 156-161 MiB, Kotlin 176-177 MiB ve PHP 142-149 MiB'ta zirve yapar; macOS yalnızca CI'da ölçülür. Worker yanıtı kaynak boyutunun yaklaşık 26-27 katıdır; workspace'teki her Kotlin dosyasını taşıyan tek bir istekte toplam yaklaşık 1,5 MB Kotlin kaynağı `RESPONSE_TRUNCATED` sınırına ulaşır.
 - Yeni runtime bağımlılığı yalnızca `web-tree-sitter`tır; hiçbir LLM, embedding ya da model bağımlılığı eklenmez ([ADR-002](ADR-002-no-llm.md) korunur). Workspace salt okunur kalır: worker hiçbir şey yazmaz ve ağ modülü içe aktarmaz.
 
@@ -67,7 +67,7 @@ Aşağıdakiler açıkça kabul edilen ve bu tasarımla kapatılmamış risklerd
 - **Kotlin grammar'ı küçük bir bakımcı projesidir ve 2025-01'den beri sürüm çıkmamıştır.** Yeni Kotlin söz dizimi için grammar gecikebilir; böyle yapıların ağaçta hata düğümü olarak görünmesi ve ilgili olguların üretilmemesi beklenir (bu davranış bu sürümde ayrıca ölçülmemiştir).
 - **Süre korumaları makineye bağlıdır.** Bir koruma devreye girerse çıktı bayt düzeyinde aynı olmayabilir; yalnız etkilenen dosyalar tanı kaydı taşır. Süreler koşular arasında yaklaşık %50 oynar, bellek zirveleri kararlıdır.
 - **Doğrulanmamış ortamlar.** Süre ölçümleri yalnızca Windows 11 x64'te alınmıştır; Linux ve macOS süreleri ve Apple Silicon koşusu `NOT RUN`. Canlı dört-host koşusu da sürüm öncesi yapılacak ve bu kayıtta yapılmış sayılmaz.
-- **Bilinen kapsam sınırları.** Laravel `Route::resource` ve `Route::apiResource` rota üretmez; Ktor işleyicileri `ROUTES_TO` almaz; açıklama işlemcileri, yansıma ve tür çıkarımı gerektiren çağrılar çözülmez (tam liste: [Dil Analizörleri](../language-analyzers.md) bölüm 3.3).
+- **Bilinen kapsam sınırları.** Laravel `Route::resource`, `apiResource`, `resources` ve `apiResources` desteklenir (`only`, `except`, `shallow`, iç içe kaynaklar ve eşlemesiz `scoped()`), ancak `Route::singleton` ve yol değiştiren `parameters`/`scoped([...])` haritaları rota üretmez; Ktor işleyicileri `ROUTES_TO` almaz; açıklama işlemcileri, yansıma ve tür çıkarımı gerektiren çağrılar çözülmez (tam liste: [Dil Analizörleri](../language-analyzers.md) bölüm 3.3).
 
 ## İlgili Dokümantasyon
 

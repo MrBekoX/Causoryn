@@ -187,6 +187,9 @@ func (r *embeddingResolver) resolve(owner *typeInfo, ident, pkg *ast.Ident, inIn
 			return r.declared(owner, decls, true,
 				fmt.Sprintf("the type is declared in package '%s' in the same directory (go/ast)", owner.file.pkgNameText))
 		}
+		if dotTarget, ok := resolveDotImportEmbed(r, owner, ident.Name); ok {
+			return dotTarget
+		}
 		predeclared := structPredeclared
 		if inInterface {
 			predeclared = interfacePredeclared
@@ -224,7 +227,7 @@ func (r *embeddingResolver) resolveImported(owner *typeInfo, imp importSpec, nam
 		return r.external(owner, text, ResolutionUnresolved,
 			fmt.Sprintf("the type was not found uniquely in directory '%s' resolved via go.mod; no fabricated target was produced", imp.modDirText))
 	}
-	if fileHasGoverningGoMod(actx.modRoots, owner.file.dir) {
+	if fileHasGoverningModule(actx.modRoots, actx.workRoots, owner.file.dir) {
 		return r.external(owner, text, ResolutionHeuristic,
 			fmt.Sprintf("import path '%s' matches no go.mod module path, so it is outside the analysis set", imp.pathText))
 	}

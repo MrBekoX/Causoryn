@@ -37,7 +37,11 @@ import {
   type PythonIndexOptions,
   type RustIndexOptions,
 } from "./index-service-types.js";
-import { collectInventory, collectInventoryAsync } from "./inventory.js";
+import {
+  collectInventory,
+  collectInventoryAsync,
+  type CollectInventoryOptions,
+} from "./inventory.js";
 import type { ModuleLayerSettings } from "./module-layer.js";
 import {
   analyzeInventoryChanges,
@@ -126,6 +130,8 @@ export class IndexService {
   private readonly moduleLayer: ModuleLayerSettings;
   /** Build files of an analyzed commit (undefined: the analyzers read the working tree). */
   private readonly buildInputs: readonly BuildInputFile[] | undefined;
+  /** Test seam for inventory directory listing (undefined: `node:fs.readdirSync`). */
+  private readonly inventoryReadDirSync: CollectInventoryOptions["readDirSync"] | undefined;
 
   constructor(options: IndexServiceOptions) {
     this.workspaceId = options.workspaceId;
@@ -145,6 +151,7 @@ export class IndexService {
     this.inventorySource = options.inventorySource;
     this.moduleLayer = { limits: options.moduleLayerLimits, enabled: options.moduleLayer !== false };
     this.buildInputs = options.buildInputs;
+    this.inventoryReadDirSync = options.inventoryReadDirSync;
     if (this.buildInputs !== undefined && this.inventorySource === undefined) {
       throw new IndexingError(
         "indexing/internal",
@@ -201,6 +208,7 @@ export class IndexService {
       workspaceId: this.workspaceId,
       adapters: this.adapters,
       csharpSettings: resolvedAdapters.csharpSettings,
+      hasExplicitCsharpTimeout: resolvedAdapters.hasExplicitCsharpTimeout,
       pythonSettings: resolvedAdapters.pythonSettings,
       goSettings: resolvedAdapters.goSettings,
       rustSettings: resolvedAdapters.rustSettings,
@@ -275,7 +283,7 @@ export class IndexService {
       limits: this.limits,
       hasCustomCsharpStub: this.hasCustomCsharpStub,
       hasCustomPidLiveness: this.hasCustomPidLiveness,
-      hasInventorySource: this.inventorySource !== undefined,
+      hasInventorySource: this.inventorySource !== undefined || this.inventoryReadDirSync !== undefined,
       rawCsharpOptions: this.rawCsharpOptions,
       rawPythonOptions: this.rawPythonOptions,
       rawGoOptions: this.rawGoOptions,
@@ -291,21 +299,28 @@ export class IndexService {
     });
   }
 
+  private pipelineRuntime() {
+    return {
+      dispatch: this.dispatch,
+      publisher: this.publisher,
+      moduleLayer: this.moduleLayer,
+    };
+  }
+
+  private inventoryCollectOptions(warnings: string[]): CollectInventoryOptions {
+    return {
+      onWarning: (warning) => warnings.push(warning),
+      ...(this.inventoryReadDirSync === undefined ? {} : { readDirSync: this.inventoryReadDirSync }),
+    };
+  }
+
   /**
    * Kökü yetkilendirir, envanteri çıkarır, TS kaynaklarını adapter'dan
    * geçirir ve snapshot'ı atomik yayımlar. SENKRON köprü: sidecar diller
    * L0 envanter düzeyinde temsil edilir ve partial + warning raporlanır.
    */
   runIndex(rootPath: string): IndexRunResult {
-    const prepared = this.prepareRun(rootPath);
-    return runSyncFullPipeline(
-      {
-        dispatch: this.dispatch,
-        publisher: this.publisher,
-        moduleLayer: this.moduleLayer,
-      },
-      prepared,
-    );
+    return runSyncFullPipeline(this.pipelineRuntime(), this.prepareRun(rootPath));
   }
 
   /**
@@ -317,12 +332,7 @@ export class IndexService {
     rawOptions: IndexRunOptions = {},
   ): Promise<IndexRunResult> {
     const options = this.leaseCoordinator.withPhaseBoundaryRenewal(rawOptions);
-    options.onProgress?.({
-      phase: "inventory",
-      completed: 0,
-      total: 0,
-      message: "Scanning workspace inventory",
-    });
+    options.onProgress?.({ phase: "inventory", completed: 0, total: 0, message: "Scanning workspace inventory" });
     const prepared = await this.prepareRunAsync(rootPath);
     options.onProgress?.({
       phase: "inventory",
@@ -333,20 +343,9 @@ export class IndexService {
     // Finding 6: claim the single-writer lease BEFORE analysis so a second
     // host waits (and can reuse the peer's snapshot) instead of re-analyzing.
     const claim = await this.leaseCoordinator.claimBuildLeaseAsync(prepared, options, []);
-    if (claim.kind === "result") {
-      return claim.result;
-    }
+    if (claim.kind === "result") return claim.result;
     try {
-      return await runAsyncFullPipeline(
-        {
-          dispatch: this.dispatch,
-          publisher: this.publisher,
-          moduleLayer: this.moduleLayer,
-        },
-        prepared,
-        options,
-        claim.lease,
-      );
+      return await runAsyncFullPipeline(this.pipelineRuntime(), prepared, options, claim.lease);
     } finally {
       claim.lease?.release();
     }
@@ -381,6 +380,7 @@ export class IndexService {
           latest,
           changeSet,
           totalLangFiles,
+          prepared.inventoryWarnings,
         );
       }
     }
@@ -396,18 +396,9 @@ export class IndexService {
         prepared,
         prevMeta: latestMeta,
       });
-      if (incremental !== undefined) {
-        return incremental;
-      }
+      if (incremental !== undefined) return incremental;
     }
-    return runSyncFullPipeline(
-      {
-        dispatch: this.dispatch,
-        publisher: this.publisher,
-        moduleLayer: this.moduleLayer,
-      },
-      prepared,
-    );
+    return runSyncFullPipeline(this.pipelineRuntime(), prepared);
   }
 
   /**
@@ -419,12 +410,7 @@ export class IndexService {
     rawOptions: IndexRunOptions = {},
   ): Promise<IndexRunResult> {
     const options = this.leaseCoordinator.withPhaseBoundaryRenewal(rawOptions);
-    options.onProgress?.({
-      phase: "inventory",
-      completed: 0,
-      total: 0,
-      message: "Scanning workspace inventory",
-    });
+    options.onProgress?.({ phase: "inventory", completed: 0, total: 0, message: "Scanning workspace inventory" });
     const prepared = await this.prepareRunAsync(rootPath);
     options.onProgress?.({
       phase: "inventory",
@@ -436,18 +422,18 @@ export class IndexService {
     const change = analyzeInventoryChanges(this.repository, this.workspaceId, prepared.entries);
     const totalLangFiles = countLanguageEntries(prepared);
     const latestMeta = readLatestPublishedMeta(this.repository, this.workspaceId);
-    const degradedSyncSnapshot =
+    const degradedWorkerSnapshot =
       latestMeta !== undefined &&
-      latestMeta.analyzerFingerprint.includes("sync-run-degraded");
-    // Another analyzer build wrote the latest snapshot: no "unchanged" shortcut, no reuse of
-    // its file_facts; the full pipeline analyses every file again under the current fingerprint.
+      (latestMeta.analyzerFingerprint.includes("sync-run-degraded") ||
+        latestMeta.analyzerFingerprint.includes("worker-unavailable"));
+    const degradedOrPartialSnapshot =
+      degradedWorkerSnapshot || latestMeta?.state === "partial";
+    // Another analyzer build wrote the latest snapshot, or the previous snapshot was partial /
+    // had an unavailable worker: never short-circuit to unchanged; re-run so degraded languages recover.
     const fingerprintStale = this.isFingerprintStale(prepared, latestMeta);
-    if (!change && !degradedSyncSnapshot && !fingerprintStale && latestMeta !== undefined) {
+    if (!change && !degradedOrPartialSnapshot && !fingerprintStale && latestMeta !== undefined) {
       const latest = this.repository.getLatestPublished(this.workspaceId);
-      if (
-        latest !== undefined &&
-        (latest.snapshot.meta.state === "ready" || latest.snapshot.meta.state === "partial")
-      ) {
+      if (latest !== undefined && latest.snapshot.meta.state === "ready") {
         options.onProgress?.({
           phase: "reused",
           completed: totalLangFiles,
@@ -465,6 +451,7 @@ export class IndexService {
           latest,
           changeSet,
           totalLangFiles,
+          prepared.inventoryWarnings,
         );
       }
     }
@@ -479,7 +466,8 @@ export class IndexService {
     try {
       if (
         latestMeta !== undefined &&
-        !degradedSyncSnapshot &&
+        !degradedWorkerSnapshot &&
+        (change || latestMeta.state !== "partial") &&
         !fingerprintStale &&
         this.buildInputs === undefined
       ) {
@@ -492,20 +480,9 @@ export class IndexService {
           options,
           claimedLease: claim.lease,
         });
-        if (incremental !== undefined) {
-          return incremental;
-        }
+        if (incremental !== undefined) return incremental;
       }
-      return await runAsyncFullPipeline(
-        {
-          dispatch: this.dispatch,
-          publisher: this.publisher,
-          moduleLayer: this.moduleLayer,
-        },
-        prepared,
-        options,
-        claim.lease,
-      );
+      return await runAsyncFullPipeline(this.pipelineRuntime(), prepared, options, claim.lease);
     } finally {
       claim.lease?.release();
     }
@@ -531,22 +508,35 @@ export class IndexService {
       );
     }
     const canonicalRoot = this.authorizeAndRegister(rootPath);
-    const entries = collectInventory(this.policy, canonicalRoot, this.limits.maxFiles);
-    return partitionPreparedRun(canonicalRoot, entries);
+    const warnings: string[] = [];
+    const entries = collectInventory(
+      this.policy,
+      canonicalRoot,
+      this.limits.maxFiles,
+      undefined,
+      undefined,
+      this.inventoryCollectOptions(warnings),
+    );
+    return partitionPreparedRun(canonicalRoot, entries, warnings);
   }
 
   /** Non-blocking async hazırlık: yetki + workspace kaydı + async envanter (v0.2.3). */
   private async prepareRunAsync(rootPath: string): Promise<PreparedRun> {
     const canonicalRoot = this.authorizeAndRegister(rootPath);
+    const warnings: string[] = [];
     const entries =
       this.inventorySource === undefined
-        ? await collectInventoryAsync(this.policy, canonicalRoot, this.limits.maxFiles)
-        : await collectInjectedInventory(
-            this.inventorySource,
+        ? await collectInventoryAsync(
+            this.policy,
             canonicalRoot,
             this.limits.maxFiles,
-          );
-    return partitionPreparedRun(canonicalRoot, entries);
+            undefined,
+            undefined,
+            undefined,
+            this.inventoryCollectOptions(warnings),
+          )
+        : await collectInjectedInventory(this.inventorySource, canonicalRoot, this.limits.maxFiles);
+    return partitionPreparedRun(canonicalRoot, entries, warnings);
   }
 
   private authorizeAndRegister(rootPath: string): string {

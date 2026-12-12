@@ -62,9 +62,9 @@ export function isTestSupportFile(path: string): boolean {
   return IN_TESTS_DIRECTORY.test(path);
 }
 
-/** True for a file that the default test suite does not load: a file of a `tests` directory whose name does not end in `Test.php`. */
+/** True for a file that the default test suite does not load: anything outside a `tests`/`test` directory or not ending in `Test.php`. */
 export function outsideDefaultSuite(path: string): boolean {
-  return IN_TESTS_DIRECTORY.test(path) && !DEFAULT_SUITE_FILE.test(path);
+  return !IN_TESTS_DIRECTORY.test(path) || !DEFAULT_SUITE_FILE.test(path);
 }
 
 /** Looks at one method of a named class and remembers it as a test candidate. */

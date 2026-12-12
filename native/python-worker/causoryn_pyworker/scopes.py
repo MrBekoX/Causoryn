@@ -78,8 +78,9 @@ class Scope:
                     return "local", scope
             elif name not in scope.nonlocal_decl and name in scope.bindings:
                 return ("local" if own else "free"), scope
+            if scope.kind != "typeparam":
+                own = False
             scope = scope.parent
-            own = False
         return "global", None
 
     def module(self) -> "Scope":
@@ -93,6 +94,7 @@ class ScopeTree:
     def __init__(self, root: Scope) -> None:
         self.root = root
         self.by_node: Dict[int, Scope] = {id(root.node): root}
+        self.type_param_scopes: Dict[int, Scope] = {}
         self.classes: Dict[str, Scope] = {}
         self.functions: Dict[str, Scope] = {}
         # A scope table that could not be built: every fact that needs it is capped.
@@ -100,6 +102,9 @@ class ScopeTree:
 
     def scope_of(self, node: ast.AST) -> Optional[Scope]:
         return self.by_node.get(id(node))
+
+    def type_param_scope_of(self, node: ast.AST) -> Optional[Scope]:
+        return self.type_param_scopes.get(id(node))
 
 
 def _pos(node: ast.AST) -> Tuple[int, int]:
@@ -153,20 +158,38 @@ def _arguments(node: Any, scope: Scope) -> None:
             scope.bind(arg.arg, Binding("param", arg, _pos(arg), False))
 
 
-def _argument_expressions(node: Any) -> List[Optional[ast.AST]]:
+def _argument_defaults(node: Any) -> List[Optional[ast.AST]]:
     args = node.args
-    found: List[Optional[ast.AST]] = [*args.defaults, *args.kw_defaults]
-    if not isinstance(node, ast.Lambda):
-        for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]:
-            if arg is not None:
-                found.append(arg.annotation)
-        found.append(node.returns)
+    return [*args.defaults, *args.kw_defaults]
+
+
+def _argument_annotations(node: Any) -> List[Optional[ast.AST]]:
+    if isinstance(node, ast.Lambda):
+        return []
+    args = node.args
+    found: List[Optional[ast.AST]] = []
+    for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]:
+        if arg is not None:
+            found.append(arg.annotation)
+    found.append(node.returns)
     return found
 
 
 def _type_params(node: Any, scope: Scope) -> None:
     for param in getattr(node, "type_params", None) or []:
         scope.bind(param.name, Binding("typeparam", param, _pos(param), False))
+
+
+def _type_param_expressions(node: Any) -> List[Optional[ast.AST]]:
+    found: List[Optional[ast.AST]] = []
+    for param in getattr(node, "type_params", None) or []:
+        bound = getattr(param, "bound", None)
+        default_value = getattr(param, "default_value", None)
+        if bound is not None:
+            found.append(bound)
+        if default_value is not None:
+            found.append(default_value)
+    return found
 
 
 def _pattern_names(pattern: ast.AST) -> Iterable[Tuple[str, ast.AST]]:
@@ -193,22 +216,44 @@ def _visit(
 ) -> None:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         scope.bind(node.name, Binding("def", node, _pos(node), direct))
-        _push_all(stack, [*node.decorator_list, *_argument_expressions(node)], scope)
-        inner = Scope("function", node, scope, bounded_name(f"{scope.qn}.{node.name}"))
+        tparams = getattr(node, "type_params", None) or []
+        _push_all(stack, [*node.decorator_list, *_argument_defaults(node)], scope)
+        parent_scope = scope
+        if tparams:
+            tp_scope = Scope("typeparam", node, scope, scope.qn)
+            _type_params(node, tp_scope)
+            result.type_param_scopes[id(node)] = tp_scope
+            _push_all(stack, [*_type_param_expressions(node), *_argument_annotations(node)], tp_scope)
+            parent_scope = tp_scope
+        else:
+            _push_all(stack, _argument_annotations(node), scope)
+        inner = Scope("function", node, parent_scope, bounded_name(f"{scope.qn}.{node.name}"))
         result.by_node[id(node)] = inner
         result.functions[inner.qn] = inner
         _arguments(node, inner)
-        _type_params(node, inner)
         for statement in reversed(node.body):
             stack.append((statement, inner, True))
         return
     if isinstance(node, ast.ClassDef):
         scope.bind(node.name, Binding("class", node, _pos(node), direct))
-        _push_all(stack, [*node.decorator_list, *node.bases, *[kw.value for kw in node.keywords]], scope)
-        inner = Scope("class", node, scope, bounded_name(f"{scope.qn}.{node.name}"))
+        tparams = getattr(node, "type_params", None) or []
+        _push_all(stack, list(node.decorator_list), scope)
+        parent_scope = scope
+        if tparams:
+            tp_scope = Scope("typeparam", node, scope, scope.qn)
+            _type_params(node, tp_scope)
+            result.type_param_scopes[id(node)] = tp_scope
+            _push_all(
+                stack,
+                [*_type_param_expressions(node), *node.bases, *[kw.value for kw in node.keywords]],
+                tp_scope,
+            )
+            parent_scope = tp_scope
+        else:
+            _push_all(stack, [*node.bases, *[kw.value for kw in node.keywords]], scope)
+        inner = Scope("class", node, parent_scope, bounded_name(f"{scope.qn}.{node.name}"))
         result.by_node[id(node)] = inner
         result.classes[inner.qn] = inner
-        _type_params(node, inner)
         for statement in reversed(node.body):
             stack.append((statement, inner, True))
         return
@@ -307,6 +352,14 @@ def _visit(
     if _TYPE_ALIAS is not None and isinstance(node, _TYPE_ALIAS):
         if isinstance(node.name, ast.Name):
             scope.bind(node.name.id, Binding("typealias", node, _pos(node), False))
+        tparams = getattr(node, "type_params", None) or []
+        if tparams:
+            tp_scope = Scope("typeparam", node, scope, scope.qn)
+            _type_params(node, tp_scope)
+            result.type_param_scopes[id(node)] = tp_scope
+            _push_all(stack, [*_type_param_expressions(node), getattr(node, "value", None)], tp_scope)
+        elif getattr(node, "value", None) is not None:
+            stack.append((node.value, scope, False))
         return
     if isinstance(node, ast.Name):
         if isinstance(node.ctx, ast.Del):

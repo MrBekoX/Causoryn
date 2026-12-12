@@ -14,15 +14,16 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Dim.ILogger.Log -> UnknownExternal:System.Console.WriteLine",
         "Method:Dim.Program.Main -> Class:Dim.ConsoleLogger",
         "Method:Dim.Program.Main -> Method:Dim.ILogger.Log"
       ]
     }
-  }
+  },
+  "notes": "Default interface method call through interface receiver l.Log() is virtual interface dispatch overridable by implementers (C# 8 DIM spec; Dean et al. CHA, ECOOP 1995); verified-only-when-proven policy requires heuristic."
 }

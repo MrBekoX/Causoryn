@@ -43,6 +43,11 @@ export interface ProjectFileSource {
   targetsState(relativeDir: string): "file" | "missing" | "unsafe";
   /** UTF-8 text of a regular file within `maxBytes`, or null (missing, unsafe, too large). */
   readText(relativePath: string, maxBytes: number): string | null;
+  /**
+   * Presence state of an arbitrary workspace-relative path without following symlinks,
+   * distinguishing a missing file from an existing oversized/unsafe entry (`Exists(...)` in MSBuild).
+   */
+  fileState?(relativePath: string, maxBytes: number): "file" | "missing" | "oversized" | "unsafe";
 }
 
 function ordinal(a: string, b: string): number {
@@ -98,6 +103,47 @@ function regularFileState(absolute: string): "file" | "missing" | "unsafe" {
   }
 }
 
+/**
+ * Inspects a workspace-relative path below `realRoot` segment by segment using `lstatSync`
+ * (never following symlinks), distinguishing truly missing paths from existing oversized or
+ * unsafe entries (symlinks, directories, permission errors).
+ */
+function inspectRelativeFileState(
+  realRoot: string,
+  relativePath: string,
+  maxBytes: number,
+): "file" | "missing" | "oversized" | "unsafe" {
+  if (!isNormalizedRelativePath(relativePath)) return "unsafe";
+  const segments = relativePath.split("/");
+  let current = realRoot;
+  for (let index = 0; index < segments.length; index += 1) {
+    current = join(current, segments[index]!);
+    let stat;
+    try {
+      stat = lstatSync(current, { throwIfNoEntry: false });
+    } catch {
+      return "unsafe";
+    }
+    if (stat === undefined) return "missing";
+    if (stat.isSymbolicLink()) return "unsafe";
+    const isLast = index === segments.length - 1;
+    if (!isLast) {
+      if (!stat.isDirectory()) return "unsafe";
+      continue;
+    }
+    if (!stat.isFile()) return "unsafe";
+    if (stat.size > maxBytes) return "oversized";
+    try {
+      const real = realpathSync(current);
+      if (!isInsideRealDir(realRoot, real) || !isSamePath(real, current)) return "unsafe";
+    } catch {
+      return "unsafe";
+    }
+    return "file";
+  }
+  return "missing";
+}
+
 /** The workspace root on disk; null when the root is unusable (empty, relative, UNC, a link). */
 export function createDiskProjectFileSource(rootDir: string): ProjectFileSource | null {
   const realRoot = resolveSafeRealRoot(rootDir);
@@ -128,6 +174,9 @@ export function createDiskProjectFileSource(rootDir: string): ProjectFileSource 
     },
     readText(relativePath, maxBytes) {
       return readBoundedFileNoFollow(absoluteOf(realRoot, relativePath), realRoot, maxBytes);
+    },
+    fileState(relativePath, maxBytes) {
+      return inspectRelativeFileState(realRoot, relativePath, maxBytes);
     },
   };
 }
@@ -175,6 +224,11 @@ export function createMemoryProjectFileSource(files: readonly InMemoryProjectFil
       const content = contentByPath.get(relativePath);
       if (content === undefined || Buffer.byteLength(content, "utf8") > maxBytes) return null;
       return content;
+    },
+    fileState(relativePath, maxBytes) {
+      const content = contentByPath.get(relativePath);
+      if (content === undefined) return "missing";
+      return Buffer.byteLength(content, "utf8") > maxBytes ? "oversized" : "file";
     },
   };
 }

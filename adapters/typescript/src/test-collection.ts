@@ -546,13 +546,14 @@ export function createProjectJsonReader(
 ): (relativePath: string) => string | undefined {
   const cache = new Map<string, string | undefined>();
   const memory = packageFiles === undefined ? undefined : new Map(packageFiles.map((file) => [toPosix(file.relativePath), file.content]));
-  const disk = createDiskConfigReader(rootDirOnDisk, () => undefined);
+  // When in-memory `packageFiles` are supplied (historical commit analysis or hermetic tests),
+  // never fall through to live disk for runner JSON/YAML configs (`jest.config.json`, `.mocharc.*`).
+  const disk = memory === undefined ? createDiskConfigReader(rootDirOnDisk, () => undefined) : undefined;
   return (relativePath) => {
-    if (cache.has(relativePath)) return cache.get(relativePath);
-    // The request carries the manifests; a runner's own JSON config (`.mocharc.json`, `jest.config.json`) is never part of it, so it is read from the root.
-    const isManifest = relativePath === "package.json" || relativePath.endsWith("/package.json");
-    const text = memory !== undefined && isManifest ? memory.get(relativePath) : disk?.(relativePath);
-    cache.set(relativePath, text);
+    const normalized = toPosix(relativePath);
+    if (cache.has(normalized)) return cache.get(normalized);
+    const text = memory !== undefined ? memory.get(normalized) : disk?.(normalized);
+    cache.set(normalized, text);
     return text;
   };
 }

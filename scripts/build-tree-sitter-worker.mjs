@@ -42,6 +42,7 @@ const LOCK_PATH = path.join(WORKER_DIR, "grammars.lock.json");
 const SOURCE_DIR = path.join(ROOT, "adapters", "jvm-php", "src", "worker");
 const RUNTIME_WASM_SOURCE = path.join(ROOT, "node_modules", "web-tree-sitter", "web-tree-sitter.wasm");
 const RUNTIME_WASM_NAME = "web-tree-sitter.wasm";
+const RUNTIME_JS_SOURCE = path.join(ROOT, "node_modules", "web-tree-sitter", "web-tree-sitter.js");
 const LANGUAGE_IDS = ["java", "kotlin", "php"];
 
 const BUNDLES = {
@@ -83,6 +84,11 @@ function readLocked(file, expected, label) {
 function loadLock() {
   const lock = JSON.parse(readFileSync(LOCK_PATH, "utf8"));
   const runtimeLock = lock.runtime.files[RUNTIME_WASM_NAME];
+  const runtimeJsLock = lock.runtime.files["web-tree-sitter.js"];
+  if (runtimeJsLock === undefined) {
+    throw new Error("web-tree-sitter.js entry is missing from grammars.lock.json; refusing to build");
+  }
+  readLocked(RUNTIME_JS_SOURCE, runtimeJsLock, "web-tree-sitter.js");
   const assets = new Map();
   assets.set(RUNTIME_WASM_NAME, readLocked(RUNTIME_WASM_SOURCE, runtimeLock, RUNTIME_WASM_NAME));
   const embedded = {

@@ -17,10 +17,10 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Dup.Program.Main -> Class:Dup.Worker",
         "Method:Dup.Program.Main -> Method:Dup.IRunner.Run",
@@ -28,5 +28,6 @@
         "Method:Dup.Worker.Run -> UnknownExternal:System.Console.WriteLine"
       ]
     }
-  }
+  },
+  "notes": "Concrete w.Run() remains verified; the interface call ((IRunner)w).Run() dispatches dynamically through IRunner (ECMA-334 §18.6.2; Dean et al. CHA, ECOOP 1995) and is heuristic under verified-only-when-proven policy."
 }

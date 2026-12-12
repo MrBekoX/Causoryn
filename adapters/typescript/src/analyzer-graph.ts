@@ -100,8 +100,8 @@ export interface AnalysisContext {
   readonly assembler: GraphAssembler;
   readonly registry: Map<ts.Symbol, NodeRecord>;
   readonly declarationNodes: Map<ts.ClassLikeDeclaration | ts.InterfaceDeclaration, NodeRecord>;
-  /** Test callback fonksiyonu → Test node kaydı (yalnızca test-affinity dosyalar). */
-  readonly testCallbacks: Map<ts.Node, NodeRecord>;
+  /** Test callback fonksiyonu → Test node kayıtları (yalnızca test-affinity dosyalar; `.each` çoklu satır üretir). */
+  readonly testCallbacks: Map<ts.Node, readonly NodeRecord[]>;
   /** BDD sarmalayıcı çağrıları (`describe`/`it`/`test`); sahte CALLS kenarı üretmez. */
   readonly testBlockCalls: Set<ts.CallExpression>;
   /** Analyses that are computed once, on first use, over the whole analysis set; each phase owns one key (see {@link lazySlot}). */
@@ -182,6 +182,7 @@ export class GraphAssembler {
   private readonly cyclomatic = new CyclomaticTracker<NodeRecord>();
   private readonly workspaceId: string;
   private readonly warningSeen = new Set<string>();
+  private readonly sanitizeMessage?: (text: string) => string;
 
   /** Writes `attributes.cyclomatic` on the Function/Method/Test nodes of one file (call after every node-creating phase). */
   applyCyclomatic(relativePath: string): void {
@@ -190,8 +191,9 @@ export class GraphAssembler {
     });
   }
 
-  constructor(workspaceId: string) {
+  constructor(workspaceId: string, sanitizeMessage?: (text: string) => string) {
     this.workspaceId = workspaceId;
+    if (sanitizeMessage !== undefined) this.sanitizeMessage = sanitizeMessage;
   }
 
   nodeKey(kind: NodeKind, qualifiedName: string, relativePath?: string): string {
@@ -286,9 +288,10 @@ export class GraphAssembler {
   }
 
   addWarning(message: string): void {
-    if (this.warningSeen.has(message)) return;
-    this.warningSeen.add(message);
-    this.warnings.push(message);
+    const clean = this.sanitizeMessage === undefined ? message : this.sanitizeMessage(message);
+    if (this.warningSeen.has(clean)) return;
+    this.warningSeen.add(clean);
+    this.warnings.push(clean);
   }
 
   /** Domain deterministik evidence ID'si (içerik tabanlı, dedupe anahtarı). */

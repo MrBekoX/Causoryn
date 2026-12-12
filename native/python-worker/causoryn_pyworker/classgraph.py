@@ -31,6 +31,10 @@ class ClassGraph:
         self.collector = collector
         self.children: Dict[str, List[str]] = {}
         self.parents: Dict[str, List[str]] = {}
+        # Ordered resolved workspace base classes per class (for C3 MRO).
+        self.direct_bases: Dict[str, List[str]] = {}
+        # Classes with a non-object unmodeled/rebound/external base class.
+        self.unmodeled_base: Dict[str, str] = {}
         # Classes defined in a function body are not in the class table (no base
         # expression can name them from outside), but a local subclass of a
         # module-level class is a subclass at run time: a test that defines
@@ -65,10 +69,18 @@ class ClassGraph:
                     self.base_index.setdefault(qualified, {}).setdefault(target, entry.node.bases.index(base))
                     self.children.setdefault(target, []).append(qualified)
                     self.parents.setdefault(qualified, []).append(target)
+                    bases_list = self.direct_bases.setdefault(qualified, [])
+                    if target not in bases_list:
+                        bases_list.append(target)
+                    if resolution.kind == "rebound":
+                        self.unmodeled_base.setdefault(
+                            qualified, f"base class {target} of {qualified} may be rebound ({resolution.note})"
+                        )
                 elif resolution.kind == "unresolved" and resolution.target and _workspace_attribute(collector, resolution.target, entry.analyzer):
                     # An unresolved base that names an attribute of a module of the
                     # request (an alias `RenderMixin = JsonMixin`, a try/except alias)
                     self.opaque.setdefault(qualified, []).append((resolution.target, entry.node.bases.index(base)))
+                    self.unmodeled_base.setdefault(qualified, f"base class {resolution.target} of {qualified} is unresolved")
                 elif (
                     resolution.kind == "unresolved"
                     and qualified not in self.dynamic
@@ -77,6 +89,11 @@ class ClassGraph:
                     # A base that the worker cannot resolve (a parameter, a call, a
                     # computed name) may be any class of the request.
                     self.dynamic.append(qualified)
+                    self.unmodeled_base.setdefault(qualified, f"a base class of {qualified} could not be resolved statically")
+                elif resolution.kind in ("external", "builtin", "unresolved"):
+                    self.unmodeled_base.setdefault(
+                        qualified, f"base class {resolution.target or '<expr>'} of {qualified} is outside the analysis set"
+                    )
         self._stores: Dict[str, Tuple[Set[str], bool, bool]] = {}
         self._rewriters: Dict[str, Optional[Tuple[str, Set[str], bool]]] = {}
         self._outside: Optional[Dict[str, Any]] = None
@@ -278,14 +295,21 @@ def _guarded_classes(analyzer: Any, listed: Set[int]) -> List[Tuple[str, ast.Cla
 def _targets_request(collector: Any, analyzer: Any, statement: ast.AST, alias: Optional[ast.alias]) -> bool:
     """True when an import statement (one name of it, or its star) names a module of the request."""
     if isinstance(statement, ast.Import):
-        return alias is not None and alias.name in collector.module_paths
+        return alias is not None and collector.resolve_module_path(alias.name, analyzer.path) is not None
     if not isinstance(statement, ast.ImportFrom):
         return False
-    base = (relative_base(analyzer.path, statement.level) or "") if statement.level else ""
-    module = f"{base}.{statement.module}" if base and statement.module else (base or statement.module or "")
-    if module in collector.module_paths:
+    if statement.level:
+        mod_file, sub_file, _ = collector.resolve_relative_import(
+            analyzer.path, statement.level, statement.module, alias.name if alias is not None else None
+        )
+        return mod_file is not None or sub_file is not None
+    module = statement.module or ""
+    if module and collector.resolve_module_path(module, analyzer.path) is not None:
         return True
-    return alias is not None and alias.name != "*" and f"{module}.{alias.name}".strip(".") in collector.module_paths
+    if alias is not None and alias.name != "*":
+        sub = f"{module}.{alias.name}" if module else alias.name
+        return collector.resolve_module_path(sub, analyzer.path) is not None
+    return False
 
 
 def _workspace_attribute(collector: Any, dotted: str, analyzer: Any = None) -> bool:

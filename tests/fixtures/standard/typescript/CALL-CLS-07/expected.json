@@ -11,7 +11,8 @@
       "HERIT src/a.ts:2 SqlRepo IMPLEMENTS Repo -> src/a.ts:Repo@1"
     ]
   },
-  "model": "positive",
+  "model": "outside",
+  "notes": "Interface dispatch is erased at run time and chooses a concrete implementation dynamically; verified-only-when-proven policy requires heuristic with CHA candidates (Dean et al. CHA, ECOOP 1995; precedent: CALL-CLS-03/08).",
   "check": {
     "kind": "calls",
     "sites": [

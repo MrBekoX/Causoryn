@@ -17,10 +17,10 @@
       ]
     }
   },
-  "model": "positive",
+  "model": "outside",
   "variants": {
     "console": {
-      "model": "positive",
+      "model": "outside",
       "calls": [
         "Method:Inh.BaseStore.Save -> UnknownExternal:System.Console.WriteLine",
         "Method:Inh.Program.Main -> Class:Inh.FileStore",
@@ -28,5 +28,6 @@
         "Method:Inh.Program.Main -> Method:Inh.IStore.Save"
       ]
     }
-  }
+  },
+  "notes": "Concrete f.Save() remains verified; the interface call s.Save() through IStore dispatches dynamically (ECMA-334 §18.6.5; Dean et al. CHA, ECOOP 1995) and is heuristic under verified-only-when-proven policy."
 }

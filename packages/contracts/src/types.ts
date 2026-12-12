@@ -40,6 +40,16 @@ export interface ContractProperty {
   readonly name: string;
   readonly type: string;
   readonly required: boolean;
+  /**
+   * Nested properties of an inline object schema (OpenAPI / AsyncAPI / JSON Schema),
+   * expanded up to `MAX_NESTED_SCHEMA_DEPTH` and `MAX_NESTED_SCHEMA_NODES`.
+   */
+  readonly properties?: readonly ContractProperty[];
+  /**
+   * True when this property's nested schema could not be fully expanded (depth/node cap,
+   * cycle, composition keywords such as allOf/oneOf/anyOf, or unexpanded $ref sibling).
+   */
+  readonly nestedPartial?: true;
   /** GraphQL object/interface fields only: the field's arguments (name, type, required = non-null without default). */
   readonly arguments?: readonly ContractProperty[];
 }

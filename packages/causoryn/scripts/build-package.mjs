@@ -379,7 +379,7 @@ const SDK_INLINED_REGION =
 /** Any region marker that points into a node_modules folder, whatever its layout. */
 const ANY_NODE_MODULES_REGION = /^\/\/#region .*node_modules\/.*$/gm;
 
-function resolveSdkInlinedPackages(repoRoot, mcpServerPkgDir, metafile) {
+export function resolveSdkInlinedPackages(repoRoot, mcpServerPkgDir, metafile) {
   const emittedInputs = Object.values(metafile?.outputs ?? {}).flatMap((output) =>
     Object.entries(output.inputs ?? {}),
   );
@@ -387,7 +387,7 @@ function resolveSdkInlinedPackages(repoRoot, mcpServerPkgDir, metafile) {
   const found = new Map();
   let sdkInputsSeen = 0;
   for (const inputKey of Object.keys(metafile?.inputs ?? {})) {
-    if (!/node_modules\/@modelcontextprotocol\/[^/]+\/dist\/[^/]+\.mjs$/.test(inputKey)) continue;
+    if (!/node_modules\/@modelcontextprotocol\/[^/]+\/dist\/(?:[^/]+\/)*[^/]+\.mjs$/.test(inputKey)) continue;
     if (contributing.size > 0 && !contributing.has(inputKey)) continue;
     sdkInputsSeen += 1;
     const source = readFileSync(path.resolve(mcpServerPkgDir, inputKey), "utf8");

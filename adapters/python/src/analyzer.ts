@@ -40,7 +40,7 @@ import {
   nodeSpanWarnings,
   type NodeSpanSource,
 } from "./node-span.js";
-import { readRunnerConfig } from "./runner-config.js";
+import { readRunnerConfig, runnerConfigFromBuildInputs } from "./runner-config.js";
 import { runWorkerAnalyze, type WorkerRunOutcome } from "./worker-process.js";
 import {
   DEFAULT_PYTHON_COMMAND,
@@ -486,10 +486,11 @@ export async function analyzePythonWorkspace(
   );
 
   const options = resolveOptions(input.options);
-  const runnerConfig = await readRunnerConfig(
-    input.workspaceRoot,
-    entries.map((entry) => entry.relativePath),
-  );
+  const sourcePaths = entries.map((entry) => entry.relativePath);
+  const runnerConfig =
+    input.buildInputs !== undefined
+      ? runnerConfigFromBuildInputs(input.buildInputs, sourcePaths)
+      : await readRunnerConfig(input.workspaceRoot, sourcePaths);
   const request = {
     id: `analyze:${workspaceId}`,
     type: "analyze",

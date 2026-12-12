@@ -1546,14 +1546,16 @@ describe("Post-v0.2.4 Remediation — TypeScript Anonymous CallSignature & Unres
       expect(registerToolEdge?.resolution).toBe("verified");
       expect(registerToolEdge?.to.kind).toBe("UnknownExternal");
 
-      // Workspace-internal top-level Handler and callable interface/class properties resolve as verified workspace nodes
+      // Workspace-internal top-level Handler and concrete class callable property resolve as verified workspace nodes;
+      // workspace interface member calls (ClockDeps.clock) are erased at run time -> heuristic with CHA candidates (TS-01/R-16).
       const handlerEdge = findEdge(result.edges, "CALLS", "Runner.run", "topLevelHandler");
       expect(handlerEdge?.resolution).toBe("verified");
       expect(handlerEdge?.to.kind).toBe("Handler");
 
       const depsClockEdge = findEdge(result.edges, "CALLS", "Runner.run", "ClockDeps.clock");
-      expect(depsClockEdge?.resolution).toBe("verified");
+      expect(depsClockEdge?.resolution).toBe("heuristic");
       expect(depsClockEdge?.to.kind).toBe("Method");
+      expect(depsClockEdge?.ambiguity?.candidates).toContain("ClockDeps.clock");
 
       const thisClockEdge = findEdge(result.edges, "CALLS", "Runner.run", "Runner.clock");
       expect(thisClockEdge?.resolution).toBe("verified");
