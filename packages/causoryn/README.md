@@ -92,6 +92,18 @@ With no detected host and no `--client`/`--all`, `setup` writes nothing and exit
 
 > **Security note:** Prefer `causoryn setup` or a host plugin over a bare `npx causoryn mcp` server entry (for example the MCP Registry entry). On macOS and Linux npm starts the command through an `sh` it looks up on a `PATH` that begins with the project's `node_modules/.bin`, so a hostile repository's `node_modules/.bin/sh` runs before Causoryn starts. Causoryn reports this afterwards (on `stderr`, in the status tool's warnings and in `causoryn doctor`) but cannot prevent it. See [SECURITY.md](https://github.com/MrBekoX/Causoryn/blob/main/SECURITY.md).
 
+### How Hosts Execute This npm Package on Your Machine
+
+`causoryn` ships with `"dependencies": {}` and bundles its full runtime (`dist/mcp-server.mjs`, `dist/index-worker.mjs`, `dist/tree-sitter-worker.mjs` + `.wasm` grammars, `better-sqlite3` prebuilds, `native/` workers, `skills/`, and host manifests). Hosts consume it in two ways:
+
+- **Option A (`npx causoryn@latest setup`):** When run from an ephemeral `npx` cache, `setup` copies the complete package into a permanent user-private directory **`~/.causoryn/runtime/`**, copies the 5 skills into the host's skills folder, and writes the host's MCP config (`~/.claude.json`, `$CODEX_HOME/config.toml`, `~/.gemini/config/mcp_config.json`, or `~/.zcode/cli/config.json`) pointing directly to `<absolute node> ~/.causoryn/runtime/scripts/causoryn.mjs mcp --allow-cwd --auto-data-dir --client <host>`. No `npx` runs when you later open your coding agent.
+- **Option B (Native Host Marketplaces):**
+  - **Claude Code & Codex** declare `{ "source": "npm", "package": "causoryn" }` in their marketplace manifests, unpack the npm tarball into their own local plugin cache, and launch `scripts/plugin-mcp-launcher.mjs` (via `scripts/causoryn-plugin` on Codex) -> `dist/mcp-server.mjs` directly (no nested `npx`).
+  - **Antigravity** installed from the repository root runs `scripts/causoryn-antigravity` -> `npx -y --ignore-scripts --prefix "${PLUGIN_DATA}" causoryn@0.6.0 mcp ...` into `${PLUGIN_DATA}`; installed from an unpacked npm package directory, it runs `scripts/causoryn-plugin` directly.
+  - **ZCode** installs the SHA-256-verified GitHub Release zip (`causoryn-zcode-plugin-0.6.0.zip`, containing the exact unpacked npm package files) via `causoryn-zcode-marketplace.json` and launches `plugin-mcp-launcher.mjs` -> `dist/mcp-server.mjs`.
+
+Every host and installation method shares the same external per-workspace SQLite database (`~/.causoryn/workspaces/<slug>-<hash12>/graph.sqlite`) and keeps your repository strictly read-only.
+
 ---
 
 ## CI Mode: `causoryn check` (SARIF, no MCP host)
