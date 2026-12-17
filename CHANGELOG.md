@@ -25,7 +25,7 @@ Before `1.0.0`, a breaking change bumps the minor version.
 
 Closed in this line (no longer gates): `Test` and `TESTS` extraction in the C#, Python, Go and Rust sidecars (see Added under `[0.6.0]`), commit-accurate build inputs for the history tools (see Fixed under `[0.6.0]`; the working-tree residuals are listed under its Known limits), the real-browser acceptance run of the offline portal and visualizer (see Added under `[0.6.0]`) and the default-lib files in the bare monorepo bundle (see Fixed under `[0.6.0]`).
 
-## [0.6.0] - 2026-12-11
+## [0.6.0] - 2026-12-12
 
 ### Release Decision
 
